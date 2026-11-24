@@ -136,6 +136,16 @@ export const SINCE_OVERLAP_MS = 5 * 60_000;
 export const WRITER_TTL_MS = 60 * 60_000;
 
 /**
+ * How long a FAILED permission read holds off the next ask for that login, or — after a `403` that is not a limit — for the whole repo (#595 review).
+ *
+ * A failure caches no verdict, so without this a repo whose permission reads keep failing (a token without push access or scope answers `403` on every
+ * login; a broken GitHub answers `5xx`) would re-ask every unresolved login on every 15-second sync: 240 requests an hour per login, so about twenty member
+ * logins spend the whole 5000/h REST budget and the repo then sleeps on a limit with the board frozen. Five minutes caps that at 12 an hour per login (one
+ * per repo on a `403`), while the login stays unresolved — untrusted, and refusing `allClaims` — exactly as before; only the asking slows down.
+ */
+export const WRITER_RETRY_MS = 5 * 60_000;
+
+/**
  * One permission answer → a verdict, or `null` for "no verdict" (#595). `admin` and `write` are write (GitHub folds `maintain` into `write` in this field;
  * it is accepted too in case it ever surfaces); `read`, `none` and any other stated permission are not; a `404` is "not a collaborator", also not. Every
  * other answer — a 5xx, a timeout, a 403, a limit — says nothing about the account, so nothing is cached and the login stays unresolved, which the trust
@@ -402,6 +412,11 @@ interface RepoState {
   writers: Map<string, { write: boolean; checkedAt: number }>;
   /** A `403` on a permission read has been warned about once for this repo — the token lacks the scope, and saying so per call would be the whole log. */
   writersWarned: boolean;
+  /** When each login's last permission read FAILED (no verdict), so `resolveWriters` holds off for `WRITER_RETRY_MS`; cleared by a verdict. */
+  writerFailedAt: Map<string, number>;
+  /** When a non-limit `403` last refused a permission read on this repo — the token cannot read permissions for ANY login, so every ask waits
+   *  `WRITER_RETRY_MS` from here, not just that login's. `null` until one does. */
+  writersDeniedAt: number | null;
 }
 
 @Injectable()
@@ -693,15 +708,19 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *
    * Only logins with no fresh verdict cost a request, asked one at a time. A limit (`failureVerdict`'s non-null `sleepUntil`) goes through `handleFailure`
    * and stops the rest — `reconcileClaimedIssues`' rule: a limit is a fact about the whole repo's budget — and the answer is `false`, so the sync spends
-   * nothing more. Every other failure is that login's alone and caches nothing (`permissionVerdict`), so the next sync asks again; a `403` that is not a
-   * limit means the token cannot read permissions, warned once per repo. Asleep, it asks nothing and answers `false`.
+   * nothing more. Every other failure caches no verdict (`permissionVerdict`) — the login stays unresolved, so untrusted — and holds off that login's next
+   * ask for `WRITER_RETRY_MS`; a `403` that is not a limit means the token cannot read permissions for anyone, so it stops the rest of this call and holds
+   * off every ask on the repo for the same time, warned once per repo. Asleep, it asks nothing and answers `false`.
    */
   async resolveWriters(repo: string, logins: Iterable<string>, token: string): Promise<boolean> {
     const state = this.stateOf(repo);
     if (this.asleep(state)) return false;
+    if (state.writersDeniedAt !== null && Date.now() - state.writersDeniedAt < WRITER_RETRY_MS) return true;
     for (const login of logins) {
       const known = state.writers.get(login);
       if (known !== undefined && Date.now() - known.checkedAt < WRITER_TTL_MS) continue;
+      const failedAt = state.writerFailedAt.get(login);
+      if (failedAt !== undefined && Date.now() - failedAt < WRITER_RETRY_MS) continue;
       const res = await this.client.collaboratorPermission(repo, login, { token });
       const failure = failureVerdict(res, Date.now());
       if (failure !== null && failure.sleepUntil !== null) {
@@ -711,9 +730,17 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const verdict = permissionVerdict(res);
       if (verdict !== null) {
         state.writers.set(login, { write: verdict, checkedAt: Date.now() });
-      } else if (res.status === 403 && !state.writersWarned) {
-        state.writersWarned = true;
-        console.warn(`tracker ${repo}: cannot read collaborator permissions (${res.error ?? 'HTTP 403'}) — MEMBER/COLLABORATOR claims stay untrusted`);
+        state.writerFailedAt.delete(login);
+        continue;
+      }
+      state.writerFailedAt.set(login, Date.now());
+      if (res.status === 403) {
+        state.writersDeniedAt = Date.now();
+        if (!state.writersWarned) {
+          state.writersWarned = true;
+          console.warn(`tracker ${repo}: cannot read collaborator permissions (${res.error ?? 'HTTP 403'}) — MEMBER/COLLABORATOR claims stay untrusted`);
+        }
+        break;
       }
     }
     return true;
@@ -970,7 +997,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         pulls: new Map(),
         pullBases: new Map(),
         writers: new Map(),
-        writersWarned: false
+        writersWarned: false,
+        writerFailedAt: new Map(),
+        writersDeniedAt: null
       };
       this.repos.set(repo, state);
     }

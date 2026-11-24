@@ -60,7 +60,8 @@ paths: ["server/src/tracker/**"]
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
   login — and `trustedAuthor`, `isUnvetted` and `parseAttention` call it. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
-  failure nothing), one request per `writerLogins` login per `WRITER_TTL_MS`; `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
+  failure nothing and a retry held off `WRITER_RETRY_MS`, repo-wide on a non-limit `403`), one request per `writerLogins` login per `WRITER_TTL_MS`;
+  `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
   `GithubSource.allClaims` resolves the comments it read before deciding a claim, and refuses (`upstream`, a 502) while `unresolvedClaimants` names a
   claimant still unresolved. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
   (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is

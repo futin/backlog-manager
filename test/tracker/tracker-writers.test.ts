@@ -7,7 +7,7 @@ import { ItemsModule } from '../../server/src/items/items.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient, type GithubResponse } from '../../server/src/tracker/github.client';
-import { TrackerPollerService, WRITER_TTL_MS, permissionVerdict } from '../../server/src/tracker/poller.service';
+import { TrackerPollerService, WRITER_RETRY_MS, WRITER_TTL_MS, permissionVerdict } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, type FakeComment } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
@@ -192,7 +192,7 @@ describe('the poller asks, and only as often as it must (#595)', () => {
     expect(permissionCalls()).toEqual([]);
   });
 
-  it('caches nothing on a 500, so the login reads unresolved and the next sync asks again', async () => {
+  it('caches nothing on a 500, holds off that login for WRITER_RETRY_MS, then asks again', async () => {
     gh.issue();
     gh.permissions.set('alice', 'write');
     claimBy('alice', 'MEMBER', 100);
@@ -202,8 +202,38 @@ describe('the poller asks, and only as often as it must (#595)', () => {
     expect(poller().writer(REPO, 'alice')).toBeUndefined();
 
     await sync();
+    expect(permissionCalls()).toEqual([]);
+    expect(poller().writer(REPO, 'alice')).toBeUndefined();
+
+    const real = Date.now;
+    jest.spyOn(Date, 'now').mockImplementation(() => real() + WRITER_RETRY_MS + 1);
+    await sync();
     expect(permissionCalls()).toEqual(['alice']);
     expect(poller().writer(REPO, 'alice')).toBe(true);
+  });
+
+  it('stops at a 403 that is not a limit, and asks nobody on the repo again for WRITER_RETRY_MS', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    gh.issue();
+    gh.permissions.set('alice', 'write');
+    gh.permissions.set('bob', 'write');
+    claimBy('alice', 'MEMBER', 100);
+    claimBy('bob', 'MEMBER', 101, { session: 'B' });
+    gh.failNext = { fragment: '/permission', status: 403, message: 'Must have push access to view collaborator permission.' };
+    await sync();
+    expect(permissionCalls()).toHaveLength(1);
+    expect(poller().writer(REPO, 'alice')).toBeUndefined();
+    expect(poller().writer(REPO, 'bob')).toBeUndefined();
+    expect(poller().summary(REPO)?.access).not.toBe('rate-limited');
+
+    await sync();
+    expect(permissionCalls()).toEqual([]);
+
+    const real = Date.now;
+    jest.spyOn(Date, 'now').mockImplementation(() => real() + WRITER_RETRY_MS + 1);
+    await sync();
+    expect(permissionCalls().sort()).toEqual(['alice', 'bob']);
+    expect(poller().writer(REPO, 'bob')).toBe(true);
   });
 
   it('stops asking for the rest of the sync on a rate limit, and resolves nobody', async () => {
