@@ -298,13 +298,13 @@ line), and every gate that could execute the item refuses it with `this plan awa
 off`, or delete-and-commit on a files project. A tick's groom never promotes an idea, never rejects, never commits and never asks a question. Why it is built
 this way: [invariants.md](invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review).
 
-**A plan an outsider wrote is gated the same way, one rung earlier** (#341). A tracker bug or task whose issue author is not `OWNER`/`MEMBER`/`COLLABORATOR`
-carries `unvetted` on its API item until a trusted groom's `body` write pins the body it wrote (below), and every gate that reads `planReview` reads it too,
-with `filed from outside the repo — groom it to vet the plan`: `trackerExecuteCandidate` in `tick.mjs` skips it; `orchestrate.mjs`'s `unvettedGate` (a
-hand-kept copy of `UNVETTED_REASON`) turns it `ungroomed` in `trackerCandidates`, applied over `planReviewGate` and under `inReviewGate` so the reasons read
-in-review, unvetted, plan-review; and `backlog-execute` refuses an item whose `show --json` carries `item.unvetted`. Removing `plan-review` does not lift it,
-and a tick never grooms one — an outsider's bug with Cause and Fix filled is already `groomed`, so it is a person's groom, or a trusted session's
-([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
+**A plan an outsider wrote is gated the same way, one rung earlier** (#341). A tracker bug or task whose issue author is neither `OWNER` nor a
+`MEMBER`/`COLLABORATOR` with write access (#595) carries `unvetted` on its API item until a trusted groom's `body` write pins the body it wrote (below), and
+every gate that reads `planReview` reads it too, with `filed from outside the repo — groom it to vet the plan`: `trackerExecuteCandidate` in `tick.mjs` skips
+it; `orchestrate.mjs`'s `unvettedGate` (a hand-kept copy of `UNVETTED_REASON`) turns it `ungroomed` in `trackerCandidates`, applied over `planReviewGate` and
+under `inReviewGate` so the reasons read in-review, unvetted, plan-review; and `backlog-execute` refuses an item whose `show --json` carries `item.unvetted`.
+Removing `plan-review` does not lift it, and a tick never grooms one — an outsider's bug with Cause and Fix filled is already `groomed`, so it is a person's
+groom, or a trusted session's ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
 
 **State lives in `~/.backlog-manager/tick/<project-key>/`** (`$BM_TICK_HOME`): a `lock`, a `last-decide.json` (#367 — the caps the last `decide` that took the
 lock, or answered `idle`, saw, for the board's plan-review reading; written without the lock and never read back) and a `state.json` recording each item the

@@ -101,6 +101,8 @@ export interface FakeIssue {
   assignees: { login: string }[];
   /** The author's association (#341). Absent unless a case sets it, which `trustedAssociation` reads as trusted — so every existing fixture stays vetted. */
   author_association?: string;
+  /** The author (#595): a MEMBER or COLLABORATOR author is trusted only once the permission route answers write for this login. */
+  user?: { login: string } | null;
 }
 
 export interface FakeComment {
@@ -109,6 +111,8 @@ export interface FakeComment {
   body: string;
   html_url: string;
   user: { login: string };
+  /** The author's association (#595). Absent on everything this fake mints unless `postAs` says otherwise — absent reads as trusted. */
+  author_association?: string;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +174,18 @@ export class FakeGithub {
     /** Narrows a `/graphql` match to one operation name. */
     operation?: string;
   } | null = null;
+
+  /**
+   * Each login's permission on `FAKE_REPO`, answered by `GET /repos/futin/x/collaborators/<login>/permission` (#595) — `admin`, `write`, `read`, ….
+   * A login absent here is a `404`, which is what GitHub answers for an account that is not a collaborator at all.
+   */
+  readonly permissions = new Map<string, string>();
+
+  /**
+   * Who the comments this fake mints were posted as (#595). `null` — the default — is the token's own `futin` with no `author_association`, which every
+   * existing case relies on; a case about a MEMBER's own session sets it so the claim it posts carries that association and login.
+   */
+  postAs: { login: string; association?: string } | null = null;
 
   /** Open and closed PRs per repo (`addPr`). */
   readonly pulls = new Map<string, FakePr[]>();
@@ -660,11 +676,18 @@ export class FakeGithub {
         issue_url: `https://api.github.com/repos/${FAKE_REPO}/issues/${number}`,
         body: String(body?.body ?? ''),
         html_url: `https://github.com/${FAKE_REPO}/issues/${number}#issuecomment-${id}`,
-        user: { login: 'futin' },
+        user: { login: this.postAs?.login ?? 'futin' },
+        ...(this.postAs?.association === undefined ? {} : { author_association: this.postAs.association }),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       });
       return { status: 201, payload: this.comments.get(id) };
+    }
+
+    const permission = /^\/repos\/futin\/x\/collaborators\/([^/]+)\/permission$/.exec(path);
+    if (permission !== null && method === 'GET') {
+      const level = this.permissions.get(decodeURIComponent(permission[1]));
+      return level === undefined ? { status: 404, payload: { message: 'Not Found' } } : { status: 200, payload: { permission: level } };
     }
 
     const oneComment = /^\/repos\/futin\/x\/issues\/comments\/(\d+)$/.exec(path);

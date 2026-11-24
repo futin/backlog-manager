@@ -95,7 +95,7 @@ function record(over: Partial<ClaimRecord> = {}): ClaimRecord {
 
 function claimIn(id: number): ClaimRecord | null {
   const comment = gh.comments.get(id);
-  return comment === undefined ? null : parseClaim(comment as never);
+  return comment === undefined ? null : parseClaim(comment as never, () => undefined);
 }
 
 /** Seed #31 as claimed and in progress, then let the poller cache it — the state a stopped session leaves behind. */

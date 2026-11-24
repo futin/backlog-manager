@@ -1,7 +1,7 @@
 import { issueUrn, mapIssue, parseUrn } from '../../server/src/tracker/map-issue';
 import { bodyHash } from '../../server/src/tracker/poller.service';
 import type { GithubIssue } from '../../server/src/tracker/github.client';
-import { claimsFor, renderClaim, type ParsedClaim } from '../../server/src/tracker/claim';
+import { claimsFor, renderClaim, type ParsedClaim, type WriterLookup } from '../../server/src/tracker/claim';
 import { CLAIM_STALE_MS } from '../../shared/types';
 import type { BacklogItem, ClaimRecord, RegistryProject } from '../../shared/types';
 
@@ -87,8 +87,11 @@ function claim(over: Partial<ClaimRecord> = {}, commentId = 100): ParsedClaim {
   };
 }
 
-function map(over: Partial<GithubIssue> = {}, claims: ParsedClaim[] = []): ReturnType<typeof mapIssue> {
-  return mapIssue(issue(over), REPO, project, claims);
+/** A write lookup that has resolved nobody (#595) — every fixture here with no `author_association` is trusted without asking it. */
+const NO_WRITERS: WriterLookup = () => undefined;
+
+function map(over: Partial<GithubIssue> = {}, claims: ParsedClaim[] = [], writers: WriterLookup = NO_WRITERS): ReturnType<typeof mapIssue> {
+  return mapIssue(issue(over), REPO, project, claims, writers);
 }
 
 describe('issue → BacklogItem', () => {
@@ -182,13 +185,13 @@ describe('issue → BacklogItem', () => {
      key is ABSENT, never `false`, so every `'inReview' in item` reader agrees; and the label is still consumed, never resurfacing as a tag. */
   it('drops inReview when the review is lifted, and lifting without the label adds nothing', () => {
     const labelled = { labels: [{ name: 'type:task' }, { name: 'in-review' }] };
-    expect(mapIssue(issue(labelled), REPO, project, [], false)?.item.inReview).toBe(true);
+    expect(mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, false)?.item.inReview).toBe(true);
 
-    const lifted = mapIssue(issue(labelled), REPO, project, [], true);
+    const lifted = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, true);
     expect('inReview' in (lifted?.item ?? {})).toBe(false);
     expect(lifted?.item.tags).toEqual([]);
 
-    const plain = mapIssue(issue({ labels: [{ name: 'type:task' }] }), REPO, project, [], true);
+    const plain = mapIssue(issue({ labels: [{ name: 'type:task' }] }), REPO, project, [], NO_WRITERS, true);
     expect('inReview' in (plain?.item ?? {})).toBe(false);
   });
 
@@ -196,23 +199,23 @@ describe('issue → BacklogItem', () => {
      shape. The default (no sixth argument) is "a PR is open", so a caller with no poller keeps today's sentence. */
   it('sets inReviewNoPr beside inReview only when no referencing PR is open', () => {
     const labelled = { labels: [{ name: 'type:task' }, { name: 'in-review' }] };
-    const noPr = mapIssue(issue(labelled), REPO, project, [], false, false)?.item;
+    const noPr = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, false, false)?.item;
     expect(noPr?.inReview).toBe(true);
     expect(noPr?.inReviewNoPr).toBe(true);
 
-    const prOpen = mapIssue(issue(labelled), REPO, project, [], false, true)?.item;
+    const prOpen = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, false, true)?.item;
     expect(prOpen?.inReview).toBe(true);
     expect('inReviewNoPr' in (prOpen ?? {})).toBe(false);
 
-    const lifted = mapIssue(issue(labelled), REPO, project, [], true, false)?.item;
+    const lifted = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, true, false)?.item;
     expect('inReview' in (lifted ?? {})).toBe(false);
     expect('inReviewNoPr' in (lifted ?? {})).toBe(false);
 
-    const unlabelled = mapIssue(issue({ labels: [{ name: 'type:task' }] }), REPO, project, [], false, false)?.item;
+    const unlabelled = mapIssue(issue({ labels: [{ name: 'type:task' }] }), REPO, project, [], NO_WRITERS, false, false)?.item;
     expect('inReview' in (unlabelled ?? {})).toBe(false);
     expect('inReviewNoPr' in (unlabelled ?? {})).toBe(false);
 
-    const defaulted = mapIssue(issue(labelled), REPO, project, [], false)?.item;
+    const defaulted = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, false)?.item;
     expect(defaulted?.inReview).toBe(true);
     expect('inReviewNoPr' in (defaulted ?? {})).toBe(false);
   });
@@ -252,7 +255,7 @@ describe('issue → BacklogItem', () => {
 
   it('maps a not_planned close to terminal and out-of-scope, leaving the type label on the issue', () => {
     const source = issue({ state: 'closed', state_reason: 'not_planned' });
-    const mapped = mapIssue(source, REPO, project, []);
+    const mapped = mapIssue(source, REPO, project, [], NO_WRITERS);
     expect(mapped?.item.status).toBe('terminal');
     expect(mapped?.item.section).toBe('out-of-scope');
     // The recoverability claim, asserted on the SOURCE rather than on the
@@ -315,13 +318,13 @@ describe('issue → BacklogItem', () => {
   });
 
   it('drops a pull request entirely', () => {
-    expect(mapIssue(issue({ pull_request: { url: 'https://api.github.com/…' } }), REPO, project, [])).toBeNull();
+    expect(mapIssue(issue({ pull_request: { url: 'https://api.github.com/…' } }), REPO, project, [], NO_WRITERS)).toBeNull();
   });
 
   it('accepts labels sent as bare strings as well as objects', () => {
     // Both shapes appear in the wild and neither is wrong; a mapper that threw
     // on the string form would fail a whole repo over a shape nobody controls.
-    expect(mapIssue(issue({ labels: ['type:task'] }), REPO, project, [])?.item.section).toBe('tasks');
+    expect(mapIssue(issue({ labels: ['type:task'] }), REPO, project, [], NO_WRITERS)?.item.section).toBe('tasks');
   });
 });
 
@@ -339,8 +342,21 @@ describe('unvetted', () => {
     expect(mapped?.item.groomed).toBe(true);
   });
 
-  it.each(['OWNER', 'MEMBER', 'COLLABORATOR'])('puts no unvetted key on an issue whose author is %s', (association) => {
-    expect('unvetted' in (map({ body: GROOMED, author_association: association })?.item ?? {})).toBe(false);
+  it('puts no unvetted key on an issue whose author is the OWNER, whatever the write lookup says', () => {
+    expect('unvetted' in (map({ body: GROOMED, author_association: 'OWNER', user: { login: 'o' } }, [], () => false)?.item ?? {})).toBe(false);
+  });
+
+  it.each(['MEMBER', 'COLLABORATOR'])('puts no unvetted key on an issue authored by a %s with write access', (association) => {
+    const author = { body: GROOMED, author_association: association, user: { login: 'writer' } };
+    expect('unvetted' in (map(author, [], (login) => login === 'writer')?.item ?? {})).toBe(false);
+  });
+
+  /* #595: a MEMBER or COLLABORATOR without write access is an outsider for vetting — the association alone used to clear it. Unresolved reads the same. */
+  it.each([
+    ['read-only', false],
+    ['unresolved', undefined]
+  ] as const)('marks a groomed bug authored by a %s MEMBER with no pin unvetted', (_label, verdict) => {
+    expect(map({ body: GROOMED, author_association: 'MEMBER', user: { login: 'reader' } }, [], () => verdict)?.item.unvetted).toBe(true);
   });
 
   it('puts no unvetted key on an issue with no author_association at all — a hand-built object, never one off the API', () => {
@@ -377,12 +393,33 @@ describe('unvetted', () => {
       body: renderClaim(forged),
       html_url: 'https://github.com/futin/x/issues/31#issuecomment-500',
       author_association: association,
+      user: { login: 'commenter' },
       created_at: '2026-09-18T10:00:00Z',
       updated_at: new Date().toISOString()
     });
-    expect(map(outsider, claimsFor(31, [comment('NONE')]))?.item.unvetted).toBe(true);
-    // The same comment from a collaborator is a real pin — so the red above is the author check speaking, not a malformed fixture.
-    expect('unvetted' in (map(outsider, claimsFor(31, [comment('COLLABORATOR')]))?.item ?? {})).toBe(false);
+    const write: WriterLookup = () => true;
+    expect(map(outsider, claimsFor(31, [comment('NONE')], write))?.item.unvetted).toBe(true);
+    // The same comment from a collaborator with write access is a real pin — so the red above is the author check speaking, not a malformed fixture.
+    expect('unvetted' in (map(outsider, claimsFor(31, [comment('COLLABORATOR')], write))?.item ?? {})).toBe(false);
+  });
+
+  /* #595: the pin a read-only MEMBER posts is the forged pin above in a member's clothes — `parseClaim` drops it, so the outsider's bug stays unvetted. */
+  it('does not let a read-only MEMBER vet an outsider’s bug with a claim carrying the correct pin', () => {
+    const pinned = claim({ pin: bodyHash(GROOMED) }).record;
+    const memberComment = {
+      id: 501,
+      issue_url: 'https://api.github.com/repos/futin/x/issues/31',
+      body: renderClaim(pinned),
+      html_url: 'https://github.com/futin/x/issues/31#issuecomment-501',
+      author_association: 'MEMBER',
+      user: { login: 'reader' },
+      created_at: '2026-09-18T10:00:00Z',
+      updated_at: new Date().toISOString()
+    };
+    const readOnly: WriterLookup = () => false;
+    expect(map(outsider, claimsFor(31, [memberComment], readOnly), readOnly)?.item.unvetted).toBe(true);
+    const writer: WriterLookup = (login) => login === 'reader';
+    expect('unvetted' in (map(outsider, claimsFor(31, [memberComment], writer), writer)?.item ?? {})).toBe(false);
   });
 
   it('marks a task the same way', () => {

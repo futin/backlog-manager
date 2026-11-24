@@ -6,8 +6,9 @@ paths: ["server/src/tracker/**"]
 
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` is the one implementation of
   what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `winner`, `currentClaim`, `heldClaim`);
-  `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): an `author_association` other
-  than `OWNER`/`MEMBER`/`COLLABORATOR` is not a claim (absent is trusted — only a hand-built comment lacks it), nor is a record whose fields lack the shape
+  `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): a comment `trustedAssociation`
+  refuses is not a claim — anything but `OWNER`, or a `MEMBER`/`COLLABORATOR` GitHub has confirmed can write (#595; absent is trusted — only a hand-built
+  comment lacks it) — nor is a record whose fields lack the shape
   their writers give them (`run` and `finished` held to the write routes' vocabularies), and a heartbeat past the comment's `updated_at` plus
   `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
   is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
@@ -54,9 +55,13 @@ paths: ["server/src/tracker/**"]
   release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
   consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
-- **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc)`
+- **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
   (`server/src/tracker/claim.ts`) is the ONE trust rule over an `author_association`, for an issue, a claim comment and an attention comment alike —
-  `OWNER`/`MEMBER`/`COLLABORATOR`, or absent — and `trustedAuthor` and `parseAttention` call it. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
+  absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
+  login — and `trustedAuthor`, `isUnvetted` and `parseAttention` call it. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
+  per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
+  failure nothing), one request per `writerLogins` login per `WRITER_TTL_MS`; `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
+  `GithubSource.allClaims` resolves the comments it read before deciding a claim. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
   (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is
   untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`PIN_SHAPE`) — released claims included, an outsider's claim comment already dropped
   by `parseClaim` — does not equal `bodyHash(issue.body)` (`poller.service.ts`, the one body hasher), or no such claim exists. `groomed` is untouched: still

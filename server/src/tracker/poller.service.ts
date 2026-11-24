@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
-import { claimsByIssue } from './claim';
+import { claimsByIssue, writerLogins, type WriterLookup } from './claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
@@ -124,6 +124,30 @@ export const RECONCILE_GRACE_MS = 10_000;
  * and the mark itself is still the newest stamp seen — only the REQUEST moves back.
  */
 export const SINCE_OVERLAP_MS = 5 * 60_000;
+
+/**
+ * How long a permission verdict is believed before `resolveWriters` asks again (#595).
+ *
+ * The trust rule asks GitHub whether a `MEMBER`/`COLLABORATOR` may write before it trusts their claim, attention or issue body, and that answer changes
+ * about as often as an org's membership does. An hour keeps a steady-state poll at zero permission requests while bounding how long a revoked write grant
+ * stays trusted — up to an hour plus one poll, which is short enough for what the hole was (Minor). `writer` keeps answering the old verdict past this
+ * until the re-check lands, so a slow GitHub never flips a trusted claimant to untrusted for a tick.
+ */
+export const WRITER_TTL_MS = 60 * 60_000;
+
+/**
+ * One permission answer → a verdict, or `null` for "no verdict" (#595). `admin` and `write` are write (GitHub folds `maintain` into `write` in this field;
+ * it is accepted too in case it ever surfaces); `read`, `none` and any other stated permission are not; a `404` is "not a collaborator", also not. Every
+ * other answer — a 5xx, a timeout, a 403, a limit — says nothing about the account, so nothing is cached and the login stays unresolved, which the trust
+ * rule reads as untrusted (fail closed).
+ */
+export function permissionVerdict(res: GithubResponse<{ permission?: string }>): boolean | null {
+  if (res.status === 404) return false;
+  if (res.status !== 200) return null;
+  const permission = res.data?.permission;
+  if (typeof permission !== 'string') return null;
+  return permission === 'admin' || permission === 'write' || permission === 'maintain';
+}
 
 /** The `since` one incremental read sends for a stored mark: `null` (a first, full read) stays `null`, anything else is moved back by the overlap. A mark
  *  that does not parse is sent as-is rather than dropped, so a surprise from GitHub degrades to the old behaviour instead of to a full re-read per tick. */
@@ -370,6 +394,14 @@ interface RepoState {
    * base can no longer change, so the answer is never re-asked. Absent means "not known yet", which `reviewLifted` reads as not lifted.
    */
   pullBases: Map<number, boolean>;
+  /**
+   * Per login, the last permission verdict read for it and when (#595) — what `writer` answers and what the trust rule reads for a `MEMBER` or
+   * `COLLABORATOR`. Filled by `resolveWriters` only, re-asked after `WRITER_TTL_MS`. Lost on restart like the rest of this state: the first sync resolves
+   * every login it needs again, and until it has, those accounts are untrusted.
+   */
+  writers: Map<string, { write: boolean; checkedAt: number }>;
+  /** A `403` on a permission read has been warned about once for this repo — the token lacks the scope, and saying so per call would be the whole log. */
+  writersWarned: boolean;
 }
 
 @Injectable()
@@ -643,6 +675,51 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
+   * Did the last permission read say `login` may write to `repo` (#595)? `undefined` when no read has answered yet — which the trust rule reads as untrusted.
+   * Synchronous on purpose: every reader of the trust rule runs inside a render or a parse, and the request belongs to `resolveWriters`. A verdict past
+   * `WRITER_TTL_MS` is still answered until the re-check replaces it.
+   */
+  writer(repo: string, login: string): boolean | undefined {
+    return this.repos.get(repo)?.writers.get(login)?.write;
+  }
+
+  /** `writer` bound to one repo — the `WriterLookup` every caller of the trust rule passes. */
+  writerLookup(repo: string): WriterLookup {
+    return (login) => this.writer(repo, login);
+  }
+
+  /**
+   * Ask GitHub, once per login per `WRITER_TTL_MS`, whether each of `logins` may write to `repo` (#595), and cache the verdict `writer` answers.
+   *
+   * Only logins with no fresh verdict cost a request, asked one at a time. A limit (`failureVerdict`'s non-null `sleepUntil`) goes through `handleFailure`
+   * and stops the rest — `reconcileClaimedIssues`' rule: a limit is a fact about the whole repo's budget — and the answer is `false`, so the sync spends
+   * nothing more. Every other failure is that login's alone and caches nothing (`permissionVerdict`), so the next sync asks again; a `403` that is not a
+   * limit means the token cannot read permissions, warned once per repo. Asleep, it asks nothing and answers `false`.
+   */
+  async resolveWriters(repo: string, logins: Iterable<string>, token: string): Promise<boolean> {
+    const state = this.stateOf(repo);
+    if (this.asleep(state)) return false;
+    for (const login of logins) {
+      const known = state.writers.get(login);
+      if (known !== undefined && Date.now() - known.checkedAt < WRITER_TTL_MS) continue;
+      const res = await this.client.collaboratorPermission(repo, login, { token });
+      const failure = failureVerdict(res, Date.now());
+      if (failure !== null && failure.sleepUntil !== null) {
+        this.handleFailure(state, res);
+        return false;
+      }
+      const verdict = permissionVerdict(res);
+      if (verdict !== null) {
+        state.writers.set(login, { write: verdict, checkedAt: Date.now() });
+      } else if (res.status === 403 && !state.writersWarned) {
+        state.writersWarned = true;
+        console.warn(`tracker ${repo}: cannot read collaborator permissions (${res.error ?? 'HTTP 403'}) — MEMBER/COLLABORATOR claims stay untrusted`);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Take one issue straight off a write's response into the cache (task-46,
    * §6.2's "absorption").
    *
@@ -891,7 +968,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         secondaryUntil: null,
         lastSyncAt: null,
         pulls: new Map(),
-        pullBases: new Map()
+        pullBases: new Map(),
+        writers: new Map(),
+        writersWarned: false
       };
       this.repos.set(repo, state);
     }
@@ -988,6 +1067,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       }
     }
 
+    // The permission verdicts the trust rule needs (#595), before the reconcile, which picks the issues to re-read from the claims that parse — and a
+    // MEMBER's claim does not parse until their verdict is in. `false` means a limit, already recorded as `access`.
+    if (!(await this.resolveWriters(repo, writerLogins([...state.issues.values(), ...state.comments.values()]), token))) return;
+
     // Only once BOTH repo-wide reads succeeded (a failure returned above), so
     // the reconcile judges a cache that is as current as the repo-wide stream
     // can make it. It returns `false` when it hit a failure, which has already
@@ -1046,7 +1129,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    */
   private async reconcileClaimedIssues(repo: string, token: string, state: RepoState): Promise<boolean> {
     const claimed: number[] = [];
-    for (const [number, claims] of claimsByIssue(state.comments.values())) {
+    for (const [number, claims] of claimsByIssue(state.comments.values(), this.writerLookup(repo))) {
       if (claims.some((c) => c.record.released === undefined)) claimed.push(number);
     }
     claimed.sort((a, b) => a - b);

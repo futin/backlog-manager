@@ -680,12 +680,11 @@ mark in the write that wrote the plan, and a person removes it to approve the pl
 deleting it. It reuses the in-review rendering — same disabled state, same reason as title — and, in the item modal, draws nothing of its own.
 
 **An outsider's issue that no groom of ours has pinned keeps its control, disabled with `filed from outside the repo — groom it to vet the plan`** (#341).
-`unvettedBlock` (`shared/agent.ts`) sits between the two rungs above — after `inReviewBlock`, before `planReviewBlock` — because approving the plan does not
-vet it, so an item carrying both must say the reason the approval would not clear; the server's `plan`/`dispatch` read the same order through `itemLadderBlock`.
-It
-reads `BacklogItem.unvetted`, which only a tracker bug or task carries: `mapIssue` sets it when the issue's author is not `OWNER`/`MEMBER`/`COLLABORATOR` and
-the body does not hash to the pin a trusted groom's `body` write left in its claim. A files item never carries it. Same in-review rendering, and while it
-speaks `Review plan` is NOT drawn — reviewing is not the way out, grooming is
+`unvettedBlock` (`shared/agent.ts`) sits between the two rungs above — after `inReviewBlock`, before `planReviewBlock` — because approving the plan does not vet
+it, so an item carrying both must say the reason the approval would not clear; the server's `plan`/`dispatch` read the same order through `itemLadderBlock`. It
+reads `BacklogItem.unvetted`, which only a tracker bug or task carries: `mapIssue` sets it when the issue's author is neither `OWNER` nor a
+`MEMBER`/`COLLABORATOR` with write access (#595) and the body does not hash to the pin a trusted groom's `body` write left in its claim. A files item never
+carries it. Same in-review rendering, and while it speaks `Review plan` is NOT drawn — reviewing is not the way out, grooming is
 ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
 
 **On the card, and in the modal, a plan that awaits review is now something to act on** (#367). Given `onReview` — which `ItemCard` passes as its own

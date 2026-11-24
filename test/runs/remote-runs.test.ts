@@ -3,7 +3,7 @@ import * as path from 'node:path';
 
 import { runUsageTotals } from '../../client/src/lib/run-stats';
 import { ATTENTION_LINE, deriveRemoteRuns, parseAttention, readClaimState } from '../../server/src/orchestrator/remote-runs.util';
-import { renderClaim } from '../../server/src/tracker/claim';
+import { renderClaim, type WriterLookup } from '../../server/src/tracker/claim';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { CLAIM_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun } from '../../shared/types';
@@ -57,14 +57,18 @@ function comment(issue: number, body: string, id = nextId++): GithubComment {
   };
 }
 
-function derive(comments: GithubComment[], localRunIds: string[] = []) {
+/** A write lookup that has resolved nobody (#595) — fixtures with no `author_association` are trusted without asking it. */
+const NO_WRITERS: WriterLookup = () => undefined;
+
+function derive(comments: GithubComment[], localRunIds: string[] = [], writers: WriterLookup = NO_WRITERS) {
   return deriveRemoteRuns({
     repo: REPO,
     project: PROJECT,
     comments,
     issueTitle: (n) => (n === 3 ? 'Three' : null),
     localRunIds: new Set(localRunIds),
-    nowMs: NOW
+    nowMs: NOW,
+    writers
   });
 }
 
@@ -174,6 +178,18 @@ describe('deriveRemoteRuns', () => {
       { ...comment(5, `<!-- bm:attention kind=parked run=${RUN_ID} -->\n\n@futin merge conflict in a.ts`), author_association: 'OWNER' }
     ]);
     expect(runs[0].attention).toEqual([{ id: '5', kind: 'parked', detail: 'merge conflict in a.ts' }]);
+  });
+
+  /* #595: MEMBER says nothing about write access, so a member's attention marker hangs a banner only once the poller has verified that login can write. */
+  it("R-10: a read-only MEMBER's attention comment hangs no banner; a writing member's does (#595)", () => {
+    const member = (login: string) => ({
+      ...comment(5, `<!-- bm:attention kind=parked run=${RUN_ID} -->\n\n@futin from ${login}`),
+      author_association: 'MEMBER',
+      user: { login }
+    });
+    const writers: WriterLookup = (login) => login === 'writer';
+    expect(derive([claimComment(5), member('reader')], [], writers)[0].attention).toEqual([]);
+    expect(derive([claimComment(5), member('writer')], [], writers)[0].attention).toEqual([{ id: '5', kind: 'parked', detail: 'from writer' }]);
   });
 
   it('R-11: updatedAt is the latest of every heartbeat, non-stale released.at and finished.at', () => {
@@ -320,7 +336,7 @@ describe('readClaimState', () => {
 
 describe('parseAttention', () => {
   it('R-9: accepts the marker on line 1 and strips the mention', () => {
-    expect(parseAttention({ body: '<!-- bm:attention kind=parked run=run-20260919-120000 -->\n\n@futin detail text' })).toEqual({
+    expect(parseAttention({ body: '<!-- bm:attention kind=parked run=run-20260919-120000 -->\n\n@futin detail text' }, NO_WRITERS)).toEqual({
       kind: 'parked',
       runId: 'run-20260919-120000',
       detail: 'detail text'
@@ -332,7 +348,7 @@ describe('parseAttention', () => {
     ['a run id of the wrong shape', '<!-- bm:attention kind=parked run=run-2026 -->\n\nx'],
     ['the marker anywhere but line 1', 'hello\n<!-- bm:attention kind=parked run=run-20260919-120000 -->\n\nx']
   ])('R-9: refuses %s', (_label, body) => {
-    expect(parseAttention({ body })).toBeNull();
+    expect(parseAttention({ body }, NO_WRITERS)).toBeNull();
   });
 
   const BODY = '<!-- bm:attention kind=parked run=run-20260919-120000 -->\n\n@futin detail text';
@@ -340,11 +356,17 @@ describe('parseAttention', () => {
   // The same trust rule `parseClaim` applies (#266): an attention comment is the run's own report, and only an account a token of ours can belong to
   // writes one — anyone else's is an ordinary comment, however well it imitates the marker.
   it.each(['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN'])('R-9: refuses a comment whose author is %s', (association) => {
-    expect(parseAttention({ body: BODY, author_association: association })).toBeNull();
+    expect(parseAttention({ body: BODY, author_association: association }, () => true)).toBeNull();
   });
 
-  it.each(['OWNER', 'MEMBER', 'COLLABORATOR'])('R-9: accepts a comment whose author is %s', (association) => {
-    expect(parseAttention({ body: BODY, author_association: association })).toMatchObject({ kind: 'parked' });
+  it('R-9: accepts a comment whose author is the OWNER', () => {
+    expect(parseAttention({ body: BODY, author_association: 'OWNER' }, () => false)).toMatchObject({ kind: 'parked' });
+  });
+
+  it.each(['MEMBER', 'COLLABORATOR'])('R-9: accepts a comment whose author is a %s with write access, and refuses a read-only one (#595)', (association) => {
+    const writers: WriterLookup = (login) => login === 'writer';
+    expect(parseAttention({ body: BODY, author_association: association, user: { login: 'writer' } }, writers)).toMatchObject({ kind: 'parked' });
+    expect(parseAttention({ body: BODY, author_association: association, user: { login: 'reader' } }, writers)).toBeNull();
   });
 });
 

@@ -115,7 +115,8 @@ and the orchestrator
 gate turns it `ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` is the one caller of the route, and `off` is how a person approves.
 
 `unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` (`true` or absent) for a bug or task whose
-issue author's `author_association` is not `OWNER`/`MEMBER`/`COLLABORATOR` (`trustedAssociation`, `tracker/claim.ts`) and whose body does not hash to the newest
+issue author is untrusted — `trustedAssociation` (`tracker/claim.ts`): not `OWNER`, and not a `MEMBER`/`COLLABORATOR` the poller has seen GitHub grant
+write access (#595) — and whose body does not hash to the newest
 well-formed `pin` a parsed claim carries. `unvettedBlock` makes `plan`/`dispatch` refuse it with `filed from outside the repo — groom it to vet the plan`, AFTER
 `inReviewBlock` and BEFORE `planReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it `ungroomed` with the same sentence. Removing `plan-review`
 does not lift it;
@@ -151,7 +152,11 @@ cache holds an UNRELEASED claim on — none at all when nothing is held — and 
 never report a deletion and a loser deleted by another machine's server otherwise stayed cached as a phantom claim. Since #411 a tick also makes one
 `GET /pulls/<n>` for each merged PR that could lift an `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
 learned, is never asked again, so a quiet repo spends nothing there; a limit stops the asking for that tick, and any other failure is that one PR's alone, which
-leaves the repo's `access` as it read and the next sync asks again (#441).
+leaves the repo's `access` as it read and the next sync asks again (#441). Since #595 a sync also makes one
+`GET /repos/{repo}/collaborators/{login}/permission` per distinct `MEMBER`/`COLLABORATOR` login among its issues and comments whose verdict is missing or older
+than `WRITER_TTL_MS` (an hour) — none for a repo of owner-only comments — caching `admin`/`maintain`/`write` as true, anything else and a `404` as false, and a
+`5xx` or timeout as nothing; a limit stops the asking and the sync, like the reads above. `GithubSource.allClaims` asks the same for the logins in the
+comments it reads before deciding a claim.
 Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its
 `updated_at` (32 stamps per issue, a stamp seen with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's first successful sync if any is
 missing — the module's one write to GitHub. `map-issue.ts` is the pure issue → `BacklogItem` mapping (spec §5.3). `GET /api/trackers` is read-only and carries

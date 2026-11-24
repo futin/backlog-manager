@@ -101,7 +101,7 @@ function post(route: string, body: Record<string, unknown>): request.Test {
  *  protocol case asserts against. */
 function claimIn(id: number): ClaimRecord | null {
   const comment = gh.comments.get(id);
-  return comment === undefined ? null : parseClaim(comment as never);
+  return comment === undefined ? null : parseClaim(comment as never, () => undefined);
 }
 
 /** The registry entry the routes resolve for `gamma` — what the two

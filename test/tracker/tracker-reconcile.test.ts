@@ -144,7 +144,8 @@ describe('a claim deleted by another machine', () => {
       comments: poller().comments(FAKE_REPO),
       issueTitle: () => 'raced',
       localRunIds: new Set(),
-      nowMs: Date.now()
+      nowMs: Date.now(),
+      writers: poller().writerLookup(FAKE_REPO)
     });
     expect(remote.map((r) => r.runId)).toEqual([WINNER_RUN.runId]);
   });

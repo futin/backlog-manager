@@ -99,7 +99,8 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  *
  * Since #266 three more things read as "not a claim", because on a public
  * repository ANYONE can comment, not only those with write access: a comment
- * by an outsider (`trustedAuthor`), a record whose fields do not have the shape
+ * by an outsider (`trustedAuthor` — since #595 that includes a `MEMBER` or
+ * `COLLABORATOR` whose write permission `writers` has not confirmed), a record whose fields do not have the shape
  * their writers give them (`wellFormed`) — and a heartbeat from the future is
  * clamped (`CLAIM_HEARTBEAT_SKEW_MS`) rather than believed.
  *
@@ -108,7 +109,7 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  * it should have left alone — visible, recoverable, and loud. An old build
  * half-reading one would act on fields it does not understand, which is not.
  */
-export function parseClaim(comment: GithubComment): ClaimRecord | null {
+export function parseClaim(comment: GithubComment, writers: WriterLookup): ClaimRecord | null {
   const body = comment.body ?? '';
   if (!body.includes(CLAIM_MARKER)) return null;
   const fenced = FENCE.exec(body);
@@ -122,7 +123,7 @@ export function parseClaim(comment: GithubComment): ClaimRecord | null {
   }
   if (!isObject(parsed)) return null;
   if (parsed.v !== 1) return null;
-  if (!trustedAuthor(comment)) return null;
+  if (!trustedAuthor(comment, writers)) return null;
   if (!wellFormed(parsed)) return null;
   const record = parsed as unknown as ClaimRecord;
   const ceiling = heartbeatCeiling(comment);
@@ -149,27 +150,62 @@ function heartbeatCeiling(comment: GithubComment): number | null {
 }
 
 /**
- * The authors whose comments can carry a claim (#266): the repository's owner, an organisation member, a collaborator — every account a token this app
- * holds can belong to, since writing a claim needs write access.
+ * The authors whose comments can carry a claim (#266): every account a token this app holds can belong to, since writing a claim needs write access.
  *
  * Read off `author_association`, which GitHub sets on every comment, rather than compared with the token's own login: two machines on one repo may hold
  * two people's tokens, and both are legitimate claimants. An absent field is trusted — it means the comment was built here, not received — because every
  * comment the API returns carries one, so the case this check exists for always states its association.
+ *
+ * `OWNER` is trusted on its say-so. `MEMBER` and `COLLABORATOR` are NOT (#595): on an organisation-owned repo `MEMBER` is any member of the org, whose base
+ * permission may be read or none, and `COLLABORATOR` includes outside collaborators granted read or triage — so the association names a relationship, not
+ * write access, and a read-only account could post a claim with a `pin` (vetting a stranger's plan), a fresh live claim (blocking every real session), or
+ * an attention marker. Those two are trusted only once the server has READ the account's repository permission as write or admin — `writers(login)`,
+ * `TrackerPollerService.writer`, filled by `resolveWriters` from `GET /repos/{repo}/collaborators/{login}/permission`.
  */
-const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const OWNER_ASSOCIATION = 'OWNER';
+
+/** The two associations that say "related to the repository" without saying "may write to it" (#595) — trusted only behind a permission read. */
+const VERIFIED_ASSOCIATIONS: ReadonlySet<string> = new Set(['MEMBER', 'COLLABORATOR']);
 
 /**
- * The one trust rule over an `author_association` (#341), for a comment and an issue alike: `OWNER`, `MEMBER` or `COLLABORATOR`, or absent. Absent is trusted
- * for the reason above — every comment and every issue the API returns states one, so only an object built here carries none. `mapIssue` reads it on the
- * issue's author to decide `unvetted`; `trustedAuthor` reads it on a claim comment's, and `parseAttention` (`remote-runs.util.ts`) on an attention
- * comment's. One function, so the three can never disagree about who is inside.
+ * The verdict a permission read left for one login (#595): `true` write or admin, `false` read, none or not a collaborator, `undefined` not resolved yet.
+ * A REQUIRED parameter of every reader of the trust rule, never defaulted, so no caller can quietly keep the association-only rule this replaced.
  */
-export function trustedAssociation(assoc: string | undefined): boolean {
-  return assoc === undefined || TRUSTED_ASSOCIATIONS.has(assoc);
+export type WriterLookup = (login: string) => boolean | undefined;
+
+/**
+ * The one trust rule over an `author_association` (#341), for a comment and an issue alike: absent, `OWNER`, or `MEMBER`/`COLLABORATOR` whose repository
+ * permission `writers` answers as write (#595). Absent is trusted for the reason above — every comment and every issue the API returns states one, so only an
+ * object built here carries none. `mapIssue` reads it on the issue's author to decide `unvetted`; `trustedAuthor` reads it on a claim comment's, and
+ * `parseAttention` (`remote-runs.util.ts`) on an attention comment's. One function, so the three can never disagree about who is inside.
+ *
+ * FAIL CLOSED: a `MEMBER`/`COLLABORATOR` whose verdict is `false` or not resolved yet (`undefined`), or who carries no login to look up, is untrusted.
+ * Fail-open would reopen the hole whenever GitHub is slow to answer the permission read, and the cost of closed is bounded — the poller resolves every such
+ * login on its next sync, and `GithubSource.allClaims` resolves before it parses, so a real claimant never loses a race to an unresolved cache.
+ */
+export function trustedAssociation(assoc: string | undefined, login: string | null | undefined, writers: WriterLookup): boolean {
+  if (assoc === undefined || assoc === OWNER_ASSOCIATION) return true;
+  if (!VERIFIED_ASSOCIATIONS.has(assoc)) return false;
+  return typeof login === 'string' && login !== '' && writers(login) === true;
 }
 
-function trustedAuthor(comment: GithubComment): boolean {
-  return trustedAssociation(comment.author_association);
+/**
+ * The logins among `authors` whose trust waits on a permission read (#595): every distinct login whose association is `MEMBER` or `COLLABORATOR`. `OWNER`,
+ * absent and outsider associations never cost a request, so a user-owned repo whose comments are all the owner's asks GitHub nothing.
+ */
+export function writerLogins(authors: Iterable<{ author_association?: string; user?: { login: string } | null }>): Set<string> {
+  const out = new Set<string>();
+  for (const author of authors) {
+    const login = author.user?.login;
+    if (author.author_association !== undefined && VERIFIED_ASSOCIATIONS.has(author.author_association) && typeof login === 'string' && login !== '') {
+      out.add(login);
+    }
+  }
+  return out;
+}
+
+function trustedAuthor(comment: GithubComment, writers: WriterLookup): boolean {
+  return trustedAssociation(comment.author_association, comment.user?.login, writers);
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -230,12 +266,12 @@ function wellFormed(raw: Record<string, unknown>): boolean {
  * copying it into an array first would be a second allocation per call on the
  * board's hottest read.
  */
-export function claimsFor(issueNumber: number, comments: Iterable<GithubComment>): ParsedClaim[] {
+export function claimsFor(issueNumber: number, comments: Iterable<GithubComment>, writers: WriterLookup): ParsedClaim[] {
   const suffix = `/issues/${issueNumber}`;
   const out: ParsedClaim[] = [];
   for (const comment of comments) {
     if (typeof comment.issue_url !== 'string' || !comment.issue_url.endsWith(suffix)) continue;
-    const record = parseClaim(comment);
+    const record = parseClaim(comment, writers);
     if (record === null) continue;
     out.push({ commentId: comment.id, record });
   }
@@ -260,13 +296,13 @@ const ISSUE_TAIL = /\/issues\/(\d+)$/;
  * `claimsFor` stays the primitive the PROTOCOL uses, where exactly one issue is
  * in question and building a map of a repo would be the wasteful direction.
  */
-export function claimsByIssue(comments: Iterable<GithubComment>): Map<number, ParsedClaim[]> {
+export function claimsByIssue(comments: Iterable<GithubComment>, writers: WriterLookup): Map<number, ParsedClaim[]> {
   const out = new Map<number, ParsedClaim[]>();
   for (const comment of comments) {
     if (typeof comment.issue_url !== 'string') continue;
     const tail = ISSUE_TAIL.exec(comment.issue_url);
     if (tail === null) continue;
-    const record = parseClaim(comment);
+    const record = parseClaim(comment, writers);
     if (record === null) continue;
     const number = Number(tail[1]);
     const bucket = out.get(number);

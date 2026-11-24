@@ -1,6 +1,17 @@
 import { Injectable } from '@nestjs/common';
 
-import { claimsByIssue, claimsFor, currentClaim, isLive, liveClaims, newestClaim, renderClaim, winner, type ParsedClaim } from '../../tracker/claim';
+import {
+  claimsByIssue,
+  claimsFor,
+  currentClaim,
+  isLive,
+  liveClaims,
+  newestClaim,
+  renderClaim,
+  winner,
+  writerLogins,
+  type ParsedClaim
+} from '../../tracker/claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from '../../tracker/labels';
 import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-issue';
@@ -138,7 +149,8 @@ export class GithubSource implements ItemSource, ItemWriter {
 
     // One pass over the repo's comments for the whole render, rather than one
     // per issue — see `claimsByIssue` for the arithmetic.
-    const claims = claimsByIssue(this.poller.comments(repo));
+    const writers = this.poller.writerLookup(repo);
+    const claims = claimsByIssue(this.poller.comments(repo), writers);
     const items: BacklogItem[] = [];
     const errors: string[] = [];
     for (const issue of this.poller.issues(repo)) {
@@ -147,6 +159,7 @@ export class GithubSource implements ItemSource, ItemWriter {
         repo,
         project,
         claims.get(issue.number) ?? [],
+        writers,
         this.poller.reviewLifted(repo, issue.number),
         this.poller.reviewPullOpen(repo, issue.number)
       );
@@ -208,7 +221,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       found.issue,
       found.repo,
       project,
-      claimsFor(found.issue.number, this.poller.comments(found.repo)),
+      claimsFor(found.issue.number, this.poller.comments(found.repo), this.poller.writerLookup(found.repo)),
+      this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
       this.poller.reviewPullOpen(found.repo, found.issue.number)
     );
@@ -1161,7 +1175,7 @@ export class GithubSource implements ItemSource, ItemWriter {
     const number = issueNumberFor(id, repo);
     if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${id} does not name an issue in ${repo}` } };
 
-    const cached = currentClaim(claimsFor(number, this.poller.comments(repo)), Date.now());
+    const cached = currentClaim(claimsFor(number, this.poller.comments(repo), this.poller.writerLookup(repo)), Date.now());
     if (cached !== null) return { ok: true, value: { commentId: cached.commentId, record: cached.record } };
 
     // The fallback. Serialised on this item's chain like every other call that
@@ -1219,11 +1233,16 @@ export class GithubSource implements ItemSource, ItemWriter {
 
   /** Every claim on one issue, fresh off the network and paginated to the end.
    *  Fresh because the protocol's whole job is to see a comment posted a second
-   *  ago, which no cache can promise. */
+   *  ago, which no cache can promise.
+   *
+   *  The permission verdicts are resolved over THESE comments before they are parsed (#595): a `MEMBER`/`COLLABORATOR` claim counts only once their write
+   *  permission is known, and a second person's machine whose login the poller has not resolved yet would otherwise drop its OWN claim on the post-settle
+   *  read-back and lose every race. A limit there leaves those logins unresolved — untrusted — and the claim protocol reads on. */
   private async allClaims(repo: string, number: number, token: string): Promise<WriteOutcome<ParsedClaim[]>> {
     const comments = await this.allComments(repo, number, token);
     if (!comments.ok) return comments;
-    return { ok: true, value: claimsFor(number, comments.value) };
+    await this.poller.resolveWriters(repo, writerLogins(comments.value), token);
+    return { ok: true, value: claimsFor(number, comments.value, this.poller.writerLookup(repo)) };
   }
 
   /** Every comment on one issue, fresh and paginated to the end, absorbed into the cache — `allClaims`'s read, and `state`'s outcome dedupe (#348), which
