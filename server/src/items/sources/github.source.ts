@@ -8,6 +8,7 @@ import {
   liveClaims,
   newestClaim,
   renderClaim,
+  unresolvedClaimants,
   winner,
   writerLogins,
   type ParsedClaim
@@ -1236,13 +1237,24 @@ export class GithubSource implements ItemSource, ItemWriter {
    *  ago, which no cache can promise.
    *
    *  The permission verdicts are resolved over THESE comments before they are parsed (#595): a `MEMBER`/`COLLABORATOR` claim counts only once their write
-   *  permission is known, and a second person's machine whose login the poller has not resolved yet would otherwise drop its OWN claim on the post-settle
-   *  read-back and lose every race. A limit there leaves those logins unresolved — untrusted — and the claim protocol reads on. */
+   *  permission is known. A rival writer's claim the poller has not resolved yet would otherwise read as untrusted and drop out, its lower id invisible, so
+   *  two sessions could both win. So a claim whose author is STILL unresolved after the read — a 5xx or timeout on the permission request, or the repo
+   *  asleep on a limit — refuses the whole read rather than dropping it, exactly as a failed comment read does: `claim` reports an error instead of a win,
+   *  `editClaim` a refusal instead of `no claim`, and `pinBody` its warning instead of a silent skip. A RESOLVED read-only verdict still drops the claim;
+   *  only "do not know" refuses. */
   private async allClaims(repo: string, number: number, token: string): Promise<WriteOutcome<ParsedClaim[]>> {
     const comments = await this.allComments(repo, number, token);
     if (!comments.ok) return comments;
     await this.poller.resolveWriters(repo, writerLogins(comments.value), token);
-    return { ok: true, value: claimsFor(number, comments.value, this.poller.writerLookup(repo)) };
+    const writers = this.poller.writerLookup(repo);
+    const unresolved = unresolvedClaimants(comments.value, writers);
+    if (unresolved.length > 0) {
+      return {
+        ok: false,
+        refusal: { refused: 'upstream', error: `could not check write access for ${unresolved.join(', ')}, who hold claims on #${number} — try again shortly` }
+      };
+    }
+    return { ok: true, value: claimsFor(number, comments.value, writers) };
   }
 
   /** Every comment on one issue, fresh and paginated to the end, absorbed into the cache — `allClaims`'s read, and `state`'s outcome dedupe (#348), which

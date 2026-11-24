@@ -269,4 +269,29 @@ describe('GithubSource.claim and a MEMBER’s session (#595)', () => {
     expect(res.body.record.session).toBe('B');
     expect(gh.comments.has(100)).toBe(true);
   });
+
+  /* The union always holds this session's own comment, so a case where the claimant wins proves only that a permission read was made. These two pin the
+     other end — the rival — which is what a dropped claim would get wrong: two sessions both winning one issue. */
+  it('loses to a writing MEMBER’s older live claim the poller has never resolved', async () => {
+    gh.issue();
+    gh.permissions.set('rival', 'write');
+    claimBy('rival', 'MEMBER', 100, { session: 'R' });
+    expect(poller().writer(REPO, 'rival')).toBeUndefined();
+
+    const res = await post({ project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(409);
+    expect(res.body.holder.session).toBe('R');
+    expect(res.body.holder.commentId).toBe(100);
+  });
+
+  it('refuses — never wins — while a MEMBER rival’s write access cannot be read', async () => {
+    gh.issue();
+    gh.permissions.set('rival', 'write');
+    claimBy('rival', 'MEMBER', 100, { session: 'R' });
+    gh.failNext = { fragment: '/permission', status: 500 };
+
+    const res = await post({ project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(502);
+    expect(res.body.error).toContain('rival');
+    expect(gh.matching('/comments', 'POST')).toEqual([]);
+    expect(poller().writer(REPO, 'rival')).toBeUndefined();
+  });
 });

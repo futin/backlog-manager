@@ -61,7 +61,8 @@ paths: ["server/src/tracker/**"]
   login — and `trustedAuthor`, `isUnvetted` and `parseAttention` call it. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
   failure nothing), one request per `writerLogins` login per `WRITER_TTL_MS`; `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
-  `GithubSource.allClaims` resolves the comments it read before deciding a claim. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
+  `GithubSource.allClaims` resolves the comments it read before deciding a claim, and refuses (`upstream`, a 502) while `unresolvedClaimants` names a
+  claimant still unresolved. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
   (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is
   untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`PIN_SHAPE`) — released claims included, an outsider's claim comment already dropped
   by `parseClaim` — does not equal `bodyHash(issue.body)` (`poller.service.ts`, the one body hasher), or no such claim exists. `groomed` is untouched: still

@@ -181,7 +181,8 @@ export type WriterLookup = (login: string) => boolean | undefined;
  *
  * FAIL CLOSED: a `MEMBER`/`COLLABORATOR` whose verdict is `false` or not resolved yet (`undefined`), or who carries no login to look up, is untrusted.
  * Fail-open would reopen the hole whenever GitHub is slow to answer the permission read, and the cost of closed is bounded — the poller resolves every such
- * login on its next sync, and `GithubSource.allClaims` resolves before it parses, so a real claimant never loses a race to an unresolved cache.
+ * login on its next sync, and `GithubSource.allClaims` resolves before it parses and refuses outright while a claimant stays unresolved (`unresolvedClaimants`), so a real claimant
+ * never loses — or silently wins — a race on an unresolved cache.
  */
 export function trustedAssociation(assoc: string | undefined, login: string | null | undefined, writers: WriterLookup): boolean {
   if (assoc === undefined || assoc === OWNER_ASSOCIATION) return true;
@@ -202,6 +203,23 @@ export function writerLogins(authors: Iterable<{ author_association?: string; us
     }
   }
   return out;
+}
+
+/**
+ * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment carrying `CLAIM_MARKER` whose
+ * verdict `writers` does not have. `GithubSource.allClaims` refuses its read while this is non-empty, because the claim protocol cannot fail closed the way
+ * every other reader of the trust rule does: dropping a claimant who may in fact write makes their lower-id claim invisible, and two sessions both win.
+ * Only claim-shaped comments count — an unresolved commenter who claimed nothing cannot change who holds the issue.
+ */
+export function unresolvedClaimants(comments: Iterable<GithubComment>, writers: WriterLookup): string[] {
+  const out = new Set<string>();
+  for (const comment of comments) {
+    if (!(comment.body ?? '').includes(CLAIM_MARKER)) continue;
+    const login = comment.user?.login;
+    if (comment.author_association === undefined || !VERIFIED_ASSOCIATIONS.has(comment.author_association)) continue;
+    if (typeof login === 'string' && login !== '' && writers(login) === undefined) out.add(login);
+  }
+  return [...out];
 }
 
 function trustedAuthor(comment: GithubComment, writers: WriterLookup): boolean {

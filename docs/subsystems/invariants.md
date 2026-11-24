@@ -4700,7 +4700,11 @@ asks `GET /repos/{repo}/collaborators/{login}/permission` once per such login pe
 asked, a `5xx`, a timeout or a token that cannot read permissions leaves that author untrusted, because the alternative — trusting until told otherwise — is
 the hole. `OWNER` needs no check (it is the repository's own account) and absent stays trusted for the reason above. `GithubSource.allClaims` resolves the
 logins in the comments it just read before it parses them, so a writing member's own session can win its claim on a cold cache rather than losing to its own
-unread permission. The cost is one request per distinct member login per hour, and nothing for a repo whose comments are all the owner's.
+unread permission. The claim protocol is the one reader that cannot fail closed by dropping: a RIVAL writer's lower-id claim, dropped because its permission
+read failed, is invisible, and two sessions both win. So `allClaims` refuses the whole read while `unresolvedClaimants` names a `MEMBER`/`COLLABORATOR` who
+posted a claim and is still unresolved after the read — `claim` then reports an error rather than a win, `editClaim` a refusal rather than `no claim`, and
+`pinBody` its unpinned warning. A resolved read-only verdict still drops the claim; only "do not know" refuses. The cost is one request per distinct member
+login per hour, and nothing for a repo whose comments are all the owner's.
 
 **Why the pin lives in the claim comment, and not in the body.** The obvious record — the `bm:groomed-at` footer `body` already writes — lives IN the body, and
 the body's author can type it; it also names a commit, not a body. The claim comment is the one record on an issue that only a trusted account can carry:
