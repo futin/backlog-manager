@@ -5,10 +5,11 @@ them (the files on disk, or a polled GitHub repo), reading the orchestrator's ru
 boards `~/.backlog-manager/settings/jira.json` defines (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
 (`gitlab/`), serving the Hub's three read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
 by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
-file and no run file; the only bytes it owns are ten files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
+file and no run file; the only bytes it owns are eleven files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
 `tracker-sync.json`, since Jira phase 2 `jira.json`, since the Jira sessions work its link store `jira-links.json`, for the tick breaker `tick.json`, for
 the machine list `dashboards.json` and, for the board's one
-time zone, `timezone.json`, for the reviewer, `review.json`, and for the GitLab poller's cadence, `gitlab-sync.json` (all `settings/`). Its writes to
+time zone, `timezone.json`, for the reviewer, `review.json`, for the GitLab poller's cadence, `gitlab-sync.json`, and for the orchestrator's plugin allowlist,
+`headless.json` (all `settings/`). Its writes to
 Jira itself (phase 3's issue assign and transition) are calls, not files.
 
 ## Modules
@@ -318,14 +319,21 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 `/api/items/abort` and `/api/dashboards/*` are here; the prefix never decides the module.
 
 - `GET /api/agents/status` — whether dispatch is on and whether `../claude-agents-dashboard` answered.
+- `GET /api/agents/sessions/:id/subagents` (#611) — one session's subagents, proxied fresh from HOME's dashboard `GET /api/sessions/:id`
+  (`dashboardSessionDetail`, `agents/dashboard-sessions.util.ts`, bounded at `SESSION_DETAIL_TIMEOUT_MS`, 8 s) and cached nowhere: this server cannot read
+  `~/.claude` and runs no `ps`, so the dashboard's transcript parse is the one reading. In order: an id `isSessionId` rejects is 400 `not a session id`, agents
+  off is 409 `agents are off` before any fetch, the dashboard's 404 is 404 `the dashboard has no transcript for this session`, and every other failure a 502.
+  Its one reader is the board's `Subagents` disclosure (a Runs item row, a Jira session card), polling every 10 s only while open.
 - `POST /api/agents/plan` — this item's next step, derived from the file, plus a composed default prompt. An execute plan's and a groom plan's prompt have no
   closing clause: the finish clause is the sheet's picker, not editable text (only a capture's keeps its commit rule in the text). An execute or a groom plan
   carries `launchSurface` (`dashboard` | `desktop`) only while HOME's dashboard `/api/health` says `desktopAvailable: true`; its value is that answer's
   `launchSurfaceDefault`, `dashboard` when the dashboard sends none or one outside the two. Absent, the sheet draws no Dashboard | Desktop control.
 - `POST /api/agents/dispatch` — spawns the session in that dashboard. An execute or a home groom dispatch also takes `finish` (`in-place` | `pr`, absent
-  meaning in-place), `base` (a local branch, proved server-side, legal only with `pr` and required by it) and, only with `pr`, the booleans `autoMerge` and
-  `fix` (`fix` needs `autoMerge`; each a 400 otherwise, `autoMerge and fix apply only to finish pr` / `fix requires autoMerge`); the server appends the finish
-  clause from those validated fields after the body, and a body that spells `--finish`, `--base`, `--auto-merge` or `--fix` is a 400. `finish` on a capture, or
+  meaning in-place), `base` (a local branch, proved server-side, legal only with `pr` and required by it) and, only with `pr`, the booleans `autoMerge`, `fix`
+  and, execute only, `lowRiskAutoMerge` (`fix` needs `autoMerge`; each a 400 otherwise, `autoMerge and fix apply only to finish pr` /
+  `fix requires autoMerge` / `lowRiskAutoMerge applies only to execute` / `lowRiskAutoMerge applies only to finish pr`); the server appends the finish
+  clause from those validated fields after the body, and a body that spells `--finish`, `--base`, `--auto-merge`, `--fix` or `--low-risk-auto-merge` is a 400.
+  `finish` on a capture, or
   on a groom sent to a remote machine, is a 400. Both `dispatch` and `orchestrate` take an optional
   `machine`: absent or `home` is the launch above, byte for byte, and a remote's `name` sends it to that machine's dashboard — see "Launching on another
   machine".
@@ -524,12 +532,14 @@ error? }`
 first; `lastDecide` (#367) is `last-decide.json`'s `{ at, verdict, caps: { openPrs, maxPrs, planReview, maxPlans } }`, rebuilt field by field and absent when
 the file is missing or any field is the wrong shape — it rides on an errored row too, since it is a separate file; `error` is set, with `recent` empty, when
 `state.json` exists and cannot be read. `streak`, `halted` and `haltedSince` come from `streakOf` in
-`tick-breaker.util.ts`, the server's copy of the rule `tick.mjs decide` applies, and `config` is `{ haltAfter, maxPlans, maxPrs, source: 'file' | 'default' |
-'unreadable', error? }` — `unreadable` reports `haltAfter` 3 and the caps 3 and 2 for display only. `tick/` is not an outbound-calling module: files only, no network.
+`tick-breaker.util.ts`, the server's copy of the rule `tick.mjs decide` applies, and `config` is
+`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, source: 'file' | 'default' | 'unreadable', error? }` — `unreadable` reports `haltAfter` 3, the caps 3 and 2
+and `lowRiskAutoMerge` false for display only. `tick/` is not an outbound-calling module: files only, no network.
 
 Two POSTs, both behind `SameOriginPostGuard` (content-type and origin, like every agents POST) and the only writes this module makes. `POST /api/ticks/config`
-takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs }` — a present key that is not an integer is a `400` naming it, a body naming none of them is
-`400 nothing to set`, unknown keys are ignored — clamps each to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10), leaves the keys it was not sent as they are on
+takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge }` — a present integer key that is not an integer, or `lowRiskAutoMerge` that is
+not a boolean, is a `400` naming it, a body naming none of them is `400 nothing to set`, unknown keys are ignored — clamps each of the three integers to
+`TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10), leaves the keys it was not sent as they are on
 file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{
 project }` is a `400` for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] =
 max(now, the newest parseable at in its recent)` into `settings/tick.json` and answers the new payload; it is allowed in every state and touches no lock. Both
@@ -570,6 +580,23 @@ client's pickers, the launch routes' `review` override and this route share: exa
 that failed, file untouched. As with `timezone.json`, a file that cannot be read is replaced by the next write: it holds one value and the write replaces it
 whole. The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
+
+### `settings/` — the orchestrator's plugin allowlist
+
+`GET /api/settings/headless` answers the plugin allowlist an orchestrator run's per-item sessions are launched with (#625; `shared/types.ts`'s
+`HeadlessSetting`): `config: { enabled, plugins }` plus `source` — `file`, `default` (no file: `DEFAULT_HEADLESS_PLUGINS`, `backlog-manager` and `superpowers`,
+switched on) or `unreadable` (the file exists but does not parse or fails `parseHeadlessConfig`; the defaults are shown, and runs trim nothing). It reads
+`~/.backlog-manager/settings/headless.json` (`$BM_HEADLESS_FILE` to override) fresh on every call through `readHeadless`, which never throws. The server is
+not the file's only reader: `orchestrate.mjs headless-settings <id>` reads the same path, honouring the same variable, at every per-item launch, and writes the
+one settings file that session is handed (`skills/backlog-orchestrate/references/rationale.md`, "Why a per-item session loads only an allowlist of plugins").
+
+`POST /api/settings/headless` takes a whole `HeadlessConfig`, is behind `SameOriginPostGuard`, answers `200` with the config as written (duplicates dropped),
+and is the file's one writer (`writeHeadless`, through `writeJsonAtomic`); the tool only reads it. The body is checked by `parseHeadlessConfig`
+(`shared/agent.ts`), whose hand twin in `orchestrate.mjs` is pinned by `test/guards/headless-twin.test.ts`: exactly the two keys, `enabled` a boolean,
+`plugins` at most 32 names of the shape `name` or `name@marketplace`. Anything else is a `400` `{ error: "invalid headless config: <member>" }`, file
+untouched. Unlike `review.json`, a file that exists but cannot be read is NOT replaced: the write is a `409` naming the file, which a person fixes or removes
+by hand — the tool reads such a file as "trim nothing", and a board write over it would silently turn trimming back on with a list nobody chose. Not an
+outbound-calling module.
 
 ### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`
 

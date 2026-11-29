@@ -152,6 +152,8 @@ Outline icons, ~1.5 px stroke, 20 px box in nav and 20–22 px in tiles, rounded
 ## 7. Reusable patterns
 
 - **Metric card**: title (19/500) → subtitle (13/400 grey) → figure (30/700) → delta line (12 px, colored number + grey words) → visual.
+- **Warn chip**: `Chip variant="warn"` (`.ui-chip-warn`), the chip base — 12 px radius, 13/500 label — in `.ui-pill-warn`'s amber tint and ink, for the `@ N`
+  mention mark (§8.9.1, §8.9.7) so a thing that waits on you reads as the same amber the other "needs you" pills use.
 - **Filter chip**: 13/500 label + chevron, 12 px radius, 1 px `--border-strong`, white fill, sits top-right of the card it filters.
 - **Progress row**: name + `current / target` (target in grey), 10 px hatched bar over `--bg-track`, 11 px grey caption under.
 - **Two-tone amount**: spent value in `--text-primary`, ceiling in `--text-tertiary`, same size — used for limits and goals alike.
@@ -482,6 +484,27 @@ sentence (`last 12 ticks: 9 ok, 3 failed`) standing in for it, so a screen reade
 
 Stage names sit under the dot at 11 `--ink2`, durations under those at 12/500. Under **700** px each of the seven columns is floored at 64 px — the widest word, `dispatched`, measures 53 px at 11 — and the track scrolls sideways inside itself, as the Matrix does (§8.11), rather than clipping the words (#474). A `×N` fix-loop badge is an 11/500 pill on the `fixing` node — on the node it counts, because the number is a property of that stage and nowhere else. Under the track, the verification line: a `✓` or `✕` glyph, the command in an inline code span (`--ink` on `--steel`, 4 px corner, inheriting the face — §8.1 deletes the monospace default and this span is the reason the fill has to carry the distinction), and the summary at 12 `--ink2`.
 
+#### 8.4.4 Subagent list
+
+`SubagentDisclosure` and `SubagentList` (`client/src/components/ui/SubagentList.tsx`, #611) list one session's subagents where the board already draws that
+session: each History detail item row with a session id (not on a remote run, not while agents are off; an ended item keeps it — its subagents are the
+post-mortem), and the same component under the facts of §8.9's Jira session card. The words are the spec's copy table
+(`docs/superpowers/specs/2026-11-24-subagent-visibility-design.md`), all of them in `client/src/lib/subagents.ts`.
+
+- **The disclosure** is a quiet 12/500 `--ink2` text button, `Subagents` after a right chevron that turns down when open — never a chip, because it opens a
+  reading and launches nothing, and never with a count: a closed one has fetched nothing, so it has nothing to count.
+- **Open**, the body sits under a `--hairline` rule: a header line at 12 `--ink2` with tabular figures — the summary (`3 subagents · 1 working · 1 blocked ·
+  1 ended`), then the parent's badge as a `Pill`, neutral for `waiting on subagent` and `bad` for `waiting on a blocked subagent`. A failed refresh adds one
+  12 `--red` line under it, `couldn’t refresh — <sentence>`, and the last good list stays. Before the first answer, `loading subagents…`; an empty list,
+  `no subagents`; a first failure, the route's sentence in the list's place — each a 12 `--ink3` line.
+- **A row** wraps on a narrow card: the state `Pill` in its tone (working live, quiet neutral, stuck warn, blocked and killed bad, ended done), a blocked
+  row's reason at 11 `--red` after it, an orphan's `orphan` tag — an 11/500 `--amber-ink` pill on a dashed `--hairline2` ring, `cursor: help`, its title
+  saying why it matters; then the label in `--ink`, taking the slack and ellipsising; then `type · fg|bg · model` and the times in `--ink3` (age, and
+  `last write <duration>` while running, or `ran 4m` once ended); the last tool on its own line at 11 `--ink3`, ellipsised with the full text as its title.
+- **A narrow list** (under 520 px of its own width — a phone, or the session card) breaks every row in the same places, by a container query: the state and
+  the label on the first line, the meta and the times on the second, the tool on the third, with 10 px between rows so each row reads as one block. A wide
+  list keeps the one-line row.
+
 ### 8.5 Archive
 
 Archive reuses the Board's own card and column language (§8.3) rather than drawing a second one — the same `ItemCard`, the same column shape — under the four columns `ArchiveView.tsx`'s own list already names: Refactoring, Ideas, Bugs, Out of scope (`ArchiveView.tsx:80-85`). The column is literally `BoardColumn`, whose `BoardColumnSlug` gained `out-of-scope` as its fifth member for this — the union is the two surfaces' columns put together, and its `RAMP_SLUGS` is the one place that decides which of them carries a hue. There is no fifth Tasks column: `leavesBoard` (`client/src/lib/item-stale.ts`) never lets a task leave the Board at all, so a Tasks column here could only ever stand empty. Three of the four keep the ramp hue §8.2 and §8.3 already set for the type they name — refactors `--amber`, ideas `--mustard`, bugs `--red` — because the tick names a type, and a type does not change once an item goes quiet; out of scope carries none of that ramp, a plain `--ink3` dot, because a rejection is a verdict rather than a type, and giving it an accent would put it in the same vocabulary as the three columns that are still live work.
@@ -500,7 +523,7 @@ title over a 13 px line that says where the page saves, the same band every othe
 above borderless `--strip` cards at 16 px radius and 24 px padding, each a title with a scope pill. `SettingsGroup` takes `title` and `pill` separately, because
 the pill answers a different question from the name — whether changing this setting affects anybody but the person changing it — and it now sits on the card,
 where a card that wrote somewhere else would say so, rather than once in the band. Local's four cards are `Display`, `Board`, `Orchestrator` and `Dispatch`,
-each `this browser`; Shared's four are `Sources`, `Orchestrator watchdog`, `Backlog tick` and `Time zone`, each `this machine`. `WatchdogGroup.tsx`'s card is a
+each `this browser`; Shared's six are `Sources`, `Orchestrator watchdog`, `Backlog tick`, `Time zone`, `Reviewer` and `Orchestrator plugins`, each `this machine`. `WatchdogGroup.tsx`'s card is a
 distinct card from `Orchestrator` beside it on the other page, not a second rendering of it, and is rendered from its own file. The redesign restyles the cards,
 not what they group.
 
@@ -520,7 +543,7 @@ each, in `MERGE_MODES` order), because a choice that changes what a run does is 
 **One column.** Local and Shared each draw one readable `.set-col`, top to bottom at every width (spec §4.10): the two hand-balanced columns and their 1100 px
 fold are gone, because a row is a label, a one-line description and a control, and a single column of those reads the same on a phone and a desktop. Local runs
 `Display`, `Board`, `Orchestrator`, `Dispatch`; Shared runs `Sources` first — the one report, which every card after it presumes — then `Orchestrator watchdog`,
-`Backlog tick` and `Time zone`. The reading order that carried meaning in the columns is kept: the watchdog follows the orchestrator pair's subject (what a run
+`Backlog tick`, `Time zone`, `Reviewer` and `Orchestrator plugins`. The reading order that carried meaning in the columns is kept: the watchdog follows the orchestrator pair's subject (what a run
 is started with, then what happens to one that has crashed), now across two pages. The two-column `.set-cols` that folds at 1100 px survives where a page has
 two cards that read side by side — GitHub › Settings and Jira › Setup — and nowhere on Settings itself.
 
@@ -649,6 +672,14 @@ The whole card is a `role="button"` that opens the issue modal (§8.9.2). **`Run
 GitLab project: the MR chip (`MrChip`) on the card's foot after the worktree chip and before `Run ▾`, and on a deck card's own line (`.jira-deck-mr`)
 between the crumb and the meter; the band's GitLab half (`GitlabBandLine`) on the sub-line's row; and a `Delivery` section in the Filters panel, which the List
 draws again above the table as a `Segmented` — one stored filter, two controls.
+
+**The mention mark** (Jira mentions <-> board link, spec `2026-11-24-jira-mentions-board-link-design.md`; §7's `warn` chip, §8.9.7). A ticket with open
+mentions carries an amber `@ N` chip (`MentionMark`, a 28 px `Chip variant="warn"`, the count the ticket's open mentions) in the card's head after the key,
+beside the key on an on-board or off-board lane header (a parent on no board is still asked on, and the modal opens by key; the `No parent` header has no
+key and no mark), and after the title in a List row's Summary cell (a card row and an on-board header row; the `No parent` and off-board List rows have
+none). It draws nothing for a count of zero, and its press opens the mention modal (§8.9.7) and never Detail: the wrapper stops the
+click and Enter/Space that would open the card or row beneath it. Dismissed tickets carry none; the mark reads the shell's one mentions payload, so it is
+absent until a check has stamped.
 
 #### 8.9.2 Detail: the ticket body, the modal and the ticket page
 
@@ -1029,7 +1060,15 @@ loaded comment, a muted line takes the fold row's place at the top — `This men
 in the mock). The footer under it: `You have not commented since this mention.`, `Dismiss`
 and `Reply in Jira ↗` (primary); after Dismiss, `Dismissed. It comes back if someone mentions you on <KEY> again.` with `Undo`; a dismissed mention opens
 with `Restore` in Dismiss's place. Right, **Ticket**: status, assignee, reporter, priority, parent, updated, the description's first lines, `Open ticket in
-Jira ↗`, and the no-board note when it applies. Its data is a fresh read on open, never the list's cache, because the thread is the point.
+Jira ↗`, `Open ticket page` (a text `Chip` under them that closes the modal and goes to the ticket's full page, origin = the page it was opened from; always
+drawn where a caller hosts it, and on that ticket's own page it only closes the dialog). Its data is a fresh read on
+open, never the list's cache, because the thread is the point.
+
+**Where it opens from** (board link). The Mentions page's rows and cards, and the `@ N` mark (§8.9.1) on a board card, lane header or List row and in the
+Detail's summary strip, all through `MentionModalHost`; on the board it has no `Mention i of N` order beyond the ticket's own mentions (newest first). It
+never stacks on the ticket modal: the mark in the Detail strip swaps the Detail for it, and Escape returns to the page beneath. The Mentions page's List rows
+and Cards also carry an `Open ticket page` chip (a document icon in List, a text chip before `Reply in Jira` in Cards, dismissed rows and cards too); a Cmd-,
+Ctrl- or middle-click on a row's key does the same.
 
 **Draft a reply** (phase 2, `ModalDraft.dc.html`) lives inside the same modal, and only on an OPEN ticket; a dismissed one shows none of it
 until restored. Idle: `Draft a reply` (outline) joins the footer between Dismiss and Reply in Jira, disabled with `Map a repository in Jira › Setup first`
@@ -1111,10 +1150,12 @@ so a blocked PR can still be updated or armed. A blocked row is `aria-disabled` 
 first row that is not. A PR that cannot merge shows the **dashed main half** — dashed on its own, `PrActions` passing the `outline` skin only when the half is not blocked, because the later, equal-weight `.ui-split-outline` repainted the border solid and the word ink (ui-verify D4) — word `Blocked` in Inbox and Cards and the reason itself in Matrix (`blockedText`),
 `aria-disabled` and still focusable, the reason reaching a screen reader through a visually hidden `aria-describedby` sibling. `Open on GitHub` is a `Chip
 as="a"` icon (`Open #n on GitHub`) to the PR on github.com, in a new tab with no referrer, and is never disabled. Under the strip, the why-line (Actions and
-their reasons), and under that the resolve line (`PrResolveLine`, `pr-resolve`, `role="status"`, drawn only when it has something to say): a 28 px outline
-`Chip` reading `resolving…` while a resolve session is live — a link to the session once its id is known — or `resolved — waiting for GitHub` while a push
-GitHub has not caught up with still shows; for a stopped session, a note in the why-line's look (`.prs-why`) reading `resolve stopped: <reason>`, with a
-` session ↗` text link (`.prs-textlink`, new tab, no referrer) when the session is known. An up-to-date outcome, or one about another head, draws nothing.
+their reasons), and under that the resolve line (`PrResolveLine`, `pr-resolve`, `role="status"`, drawn only when it has something to say), always a line in
+the why-line's look (`.prs-why`), never a chip: `resolving…` behind a breathing `live` `Dot` while a resolve session is live, or `resolved — waiting for
+GitHub` behind a `done` `Dot` while a push GitHub has not caught up with still shows, or `resolve stopped: <reason>` for a stopped session; the live and
+stopped lines end in a ` session ↗` text link (`.prs-textlink`, new tab, no referrer) when the session is known. An up-to-date outcome, or one about another
+head, draws nothing. The live and pushed lines were 28 px outline `Chip`s until 2026-11-24, and under the Merge split they read as one more button (user
+report) — a state is a dot and a word here, as on the Jira card.
 
 **Matrix** (`PrMatrix`, at every width). A real `<table>` inside a `.prs-matrix-scroll` box (`overflow-x: auto`, an inline-size container — `Ledger`'s own overflow box cannot be one, since guard 7 forbids a page rule on `.ui-ledger`) inside `Ledger` inside a `Sheet` (`pr-matrix`), at the dashboard Management matrices' geometry — 14 px rows centred on the row, the header in 12/400 `--ink2` over a hairline, the table `max-content` wide with a 100 % minimum so the PR column takes the slack on a wide pane, and the open row on a `--strip-hi` ground with a 3 px inset `--ink` bar, its expansion the table row directly under it on the same ground, the bar riding its pinned block — one row per PR in rank order: a dot, the PR (`#n` link and the title on ONE line with an ellipsis — the full title is its `title` attribute — a `draft` pill, and a sub-line of the short repo name (`repoShortName`) · `head → base` — one line with an ellipsis too, its full text in its `title` (#474) — plus the run warning; user override, 2026-11-06: the title wrapped before, and the mock's sub-line is the repo alone — the branches stay, because Matrix's Base column says only `up to date`/`behind`), then Checks, Review, Mergeable, Base, Auto-merge and Updated. Colour is for failure only: a cell's tone is `ok` and `na` in ink, `bad` and `meh` in the needs-you and worth-a-look tones, `live` for in motion (pending, `computing`, `updating…`), and the cell's word is always its text, so colour is never the only carrier; a `bad` or `meh` cell is a `Pill` (`bad`, `warn`) and every other tone is plain text, so the problems are the only filled shapes in the table (restyle spec §4.8). Each header counts the rows whose cell there is `bad` or `meh` (`columnCounts`), the count a `Pill` beside the label. A cell reports its OWN fact whatever the row's level — a draft with failing checks sits among the Quiet rows with a red Checks cell and a counted header, because the dot is the triage and the cells are the evidence; an unnamed `blocked` or `unstable` shows in Mergeable. On a pane narrower than its columns the box scrolls sideways and the table keeps its columns' natural widths: the dot and PR cells are sticky at the box's left edge (`.prs-matrix-sticky`), carrying their row's ground so scrolled cells never show through, and the PR cell's content (`.prs-matrix-pr-inner`) is capped so the two take at most 60 % of the box (`60cqw`), a long title ellipsizing there rather than widening the table. The whole row (`pr-mrow-<key>`, focusable) toggles ONE expansion (`.prs-matrix-expand`, `pr-expand-<key>`), the table row directly under it — one cell across every column, pinned to the box's visible width — which holds the key strip with its why-line, then the foot; inside it the Merge menu is drawn in flow under the split, because the scroll box clips an absolute panel and, as a size container, would pin the phone's fixed one too. **From #473 until the fix for it the expansion rendered AFTER the Ledger instead, so the menu could not be clipped — and with two PRs or more the open row's strip sat under the LAST row and read as that PR's** (an `Auto-merge on` strip under a PR whose Auto-merge cell said `—`). The row under its own PR is the mock's shape and the only one that says which PR the keys act on; the in-flow menu answers the clip without a page rule on a primitive's overflow, which guard 7 forbids. The pinned block keeps `Merge`, `Cancel` and the outcome in view while the table is scrolled. The expansion does NOT draw the failing check names or a `3 of 5 checks` count the mock drew: `PullRequestRow` carries one rolled-up `checks` word and the page polls no per-check read, so there is nothing to list, and the Checks cell's word is the whole reading (restyle spec §4.8). Opening another row replaces it, a click inside an `a`, `button`, `select` or `input` is that control's, and Enter or Space toggles only when the row itself holds focus. Collapsing a row closes the Confirm in it, and the closed expansion is unmounted, for the Escape reason above. A collapsed row's outcome is a pinned row of its own directly under it (`prs-matrix-outcome`); an open row's is the expansion's last line instead. A shown repo with a transient failure is a `Can't read` line below the table, never a row; when no shown repo has a PR and one could not be read, neither the table, its legend nor `no open pull requests` is drawn. A legend (`pr-matrix-legend`) closes the table.
 

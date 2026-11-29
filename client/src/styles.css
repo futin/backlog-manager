@@ -1048,6 +1048,10 @@ button.rail-count { cursor: pointer }
 .reviewer-limit { width: 96px }
 /* The launch sheets' Reviewer section is its own column of controls under the finish rows; the stretch lets its wrapping row use the sheet's width. */
 .reviewer-fields { align-self: stretch }
+/* The Orchestrator plugins card (#625): its kept plugins are a wrapping row of 28 px chips under the label, and the add row is the field beside its button,
+   `.jira-skill-add`'s shape without the prompt. Layout only — the chips and the field keep their own styling. */
+.set-plugins { display: flex; flex-wrap: wrap; gap: 8px }
+.set-plugins-add { flex-direction: row; flex-wrap: wrap; gap: 8px; align-items: center }
 /* One rule for both the anchor (the dashboard link) and the button (the
    watchdog card's `Live view`): the two differ only in whether the destination
    is a URL, and a reader should not be able to tell them apart by looking. */
@@ -2145,7 +2149,6 @@ button.rail-count { cursor: pointer }
 
 /* The mention modal (§8.9.7, mock `ModalA.dc.html`) — `Modal`'s split shape with `lead`, dressed in the Detail dialog's head, labels and panes. What follows
    is only what the mock adds: the walk's position and arrows in the head, the thread card, the amber ask block, the footer and the board note. */
-.jira-mention-nav { margin-left: auto; display: inline-flex; align-items: center; gap: 8px }
 .jira-mention-pos { font-size: 12px; color: var(--ink2); white-space: nowrap }
 .jira-mention-thread { background: var(--strip); border-radius: 12px; padding: 4px 16px; min-width: 0 }
 .jira-mention-more { padding: 10px 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: var(--cyan); cursor: pointer; text-align: left }
@@ -2183,10 +2186,9 @@ button.rail-count { cursor: pointer }
 }
 .jira-mention-done > button { margin-left: auto }
 .jira-mention-ticket { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
-/* The description's first lines: four at 13 px, then cut — the whole of it is one click away (`Open ticket in Jira`). */
+/* The description's first lines: four at 13 px, then cut — the whole of it is one click away (the head's `Open in Jira ↗`). */
 .jira-mention-desc { max-height: calc(4 * 1.45em); overflow: hidden; font-size: 13px; line-height: 1.45; color: var(--ink2); overflow-wrap: anywhere }
 .jira-mention-desc > * { margin: 0 }
-.jira-mention-note { padding: 10px 12px; border-radius: 10px; font-size: 12px; color: var(--ink2); background: var(--strip-hi) }
 /* Draft a reply (phase 2, mock `ModalDraft.dc.html`) — what the modal's footer becomes while a session drafts, once a draft is ready, and after it posts.
    The run card is the thread card's surface (`--strip`, 12 px radius) so the footer reads as part of the left column. The draft box is the mock's one
    bordered card: a head row (title and sub on one line, the head actions right) over a hairline, a borderless textarea, and a `--strip-hi` bar holding the
@@ -4020,6 +4022,9 @@ button.rail-count { cursor: pointer }
 .prs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0 }
 .prs-line > .prs-chips, .prs-line > .prs-meta { display: contents }
 .prs-why { font-size: 12px; color: var(--ink2) }
+/* The resolve line's live and pushed shapes (`PrResolveLine`): the dot leads the words, centred on the first line, so a state reads as a dot and a word and
+   never as a chip under the Merge split (user report, 2026-11-24). `margin: 0` because it is a `<p>`, like the stopped note. */
+.prs-resolve-state { display: flex; align-items: center; gap: 6px; margin: 0 }
 .prs-outcome { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 .prs-outcome-error { color: var(--red) }
 .prs-repo-inner > .prs-outcome { margin-top: 12px }
@@ -4269,6 +4274,14 @@ button.rail-count { cursor: pointer }
 .ui-chip-flat { border-color: transparent; background: none }
 .ui-chip-flat:hover:not(:disabled) { background: var(--hover-fill) }
 .ui-chip-danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--hairline2)) }
+/* `warn` (§8.9.7's `@ N` mention mark): the `.ui-pill-warn` pair — `--amber-ink` on a 14% `--amber-solid` tint — so the mark takes no colour of its own. The
+   border is the tint's own amber at 45% over the chip hairline, as `danger` does with red, and hover deepens the tint rather than adding a second hue. */
+.ui-chip-warn {
+  color: var(--amber-ink);
+  background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip));
+  border-color: color-mix(in srgb, var(--amber-solid) 45%, var(--hairline2));
+}
+.ui-chip-warn:hover:not(:disabled) { background: color-mix(in srgb, var(--amber-solid) 22%, var(--strip)) }
 /* `Confirm` (bug-53) — the question and its two answers, drawn in the row the clicked control came from rather than floating over it (§8.7: nothing
    else on this board floats but `Popover`'s panels). Full `--ink` for the question rather than `.run-controls-note`'s quiet `--ink2`: that tone says "a state,
    not an alert", and this one IS asking for attention. It wraps rather than holding one line, because it names an item id and the consequences, and a Watchdog
@@ -4518,9 +4531,13 @@ button.rail-count { cursor: pointer }
 .ui-seg-track button:hover:not(:disabled) { background: none }
 .ui-seg-track button.on { background: var(--strip); box-shadow: 0 1px 2px var(--shadow) }
 
-/* Select and NumberField — the other two of the 36 px family (§8.6). */
+/* Select and NumberField — the other two of the 36 px family (§8.6).
+   `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — Settings' Jira default action lists every run
+   skill by name, and one long name pushed the page sideways at 375 px (#616). A definite max size is the only thing that clamps a flex item's content-based
+   minimum; the control then clips its chosen label in its own box while the open picker still lists full names. Where the container is sized by the select
+   itself (a desktop `.set-control`), the percentage resolves to the select's own width and changes nothing. */
 .ui-select {
-  height: 36px; padding: 0 10px; border-radius: 12px;
+  height: 36px; max-width: 100%; padding: 0 10px; border-radius: 12px;
   font-size: 13px; color: var(--ink);
   background: var(--strip); border: 1px solid var(--hairline2);
 }
@@ -4944,6 +4961,42 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 .ui-glyph-tile[data-tone='red'] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }
 .ui-glyph-tile[data-tone='amber'] { background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink) }
 .ui-glyph-tile[data-tone='ink'] { background: var(--ink); color: var(--on-accent) }
+
+/* SubagentList — one session's subagents behind a `Subagents` disclosure (§8.4.4; the same look on §8.9's session card). The toggle is a quiet text button
+   with the chevron, never a chip: it opens a reading, it launches nothing. Open, the body is a hairline-topped list of rows at 12 px — the state pill and its
+   reason or `orphan` tag first, the label taking the slack and ellipsising, then the meta and times in quiet ink with tabular figures, the last tool last. */
+.ui-subagents { display: flex; flex-direction: column; gap: 6px; min-width: 0; container-type: inline-size }
+.ui-subagents-toggle {
+  display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 2px 0; border: 0; background: none; cursor: pointer;
+  font-size: 12px; font-weight: 500; color: var(--ink2)
+}
+.ui-subagents-toggle:hover { color: var(--ink) }
+.ui-subagents-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 6px; border-top: 1px solid var(--hairline) }
+.ui-subagents-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums }
+.ui-subagents-note { margin: 0; font-size: 12px; color: var(--ink3) }
+.ui-subagents-note.bad { color: var(--red) }
+.ui-subagents-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none }
+.ui-subagents-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-size: 12px; color: var(--ink2) }
+.ui-subagents-state { display: inline-flex; align-items: baseline; gap: 6px; flex: none }
+.ui-subagents-reason { font-size: 11px; color: var(--red) }
+.ui-subagents-orphan {
+  padding: 0 6px; border-radius: 999px; border: 1px dashed var(--hairline2); font-size: 11px; font-weight: 500; color: var(--amber-ink); cursor: help
+}
+.ui-subagents-label { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink) }
+.ui-subagents-meta { flex: none; color: var(--ink3) }
+.ui-subagents-times { display: inline-flex; gap: 8px; flex: none; color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap }
+.ui-subagents-tool { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ink3) }
+/* A narrow list (a phone, or §8.9's session card) breaks each row in a fixed place instead of wherever the words run out: the state and the label on the
+   first line, the label taking what is left; the meta and the times on the second; the tool on the third. The break is a zero-height flex item ordered
+   between the label and the meta, so the markup stays one row and a wide list is untouched. A container query, not a media query, because the same list
+   sits in a wide run drawer and a narrow card on one desktop screen. */
+@container (max-width: 520px) {
+  .ui-subagents-rows { gap: 10px }
+  .ui-subagents-row::after { content: ''; order: 1; flex-basis: 100%; height: 0 }
+  .ui-subagents-label { flex: 1 1 0 }
+  .ui-subagents-meta, .ui-subagents-times { order: 2 }
+  .ui-subagents-tool { order: 3 }
+}
 
 /* ── end ui primitives ────────────────────────────────────────────────────────
    A closing marker, not decoration. Guard 7 has to be able to say whether a

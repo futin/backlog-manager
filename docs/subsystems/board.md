@@ -146,6 +146,7 @@ table is the documentation half. The two are meant to agree; a primitive added t
 | `Select`               | `.ui-select`      | `value`, `options` (each with an optional `group`, drawn as a native `<optgroup>`), `onChange`, `disabled?`, `label?`, `title?` (a disabled select's sentence) | Settings rows, `WatchdogGroup`'s three ladders, `TickGroup`, both sheets' pickers, the Jira launch sheet, branch section, board sheet, Repositories card and the issue modal's `Move to…` |
 | `NumberField`          | `.ui-number`      | `value`, `min`, `max`, `unit?`, `onCommit`, `label?`, `disabled?`                                | `SuggestCard`'s threshold (Settings › Dashboards) — see below                   |
 | `Switch`               | `.ui-switch`      | `checked`, `onChange`, `label?`, `disabled?`, `onLabel?`, `offLabel?`, `title?`                  | `WatchdogGroup`'s Enabled row, `LaunchSheet`'s toggle, `JiraLaunchSheet`'s toggles, `JiraBranchSection`'s `Open MR when done` |
+| `SubagentDisclosure`, `SubagentList` | `.ui-subagents` | `sessionId` — a `Subagents` toggle, closed by default and fetching nothing; open, `SubagentList` polls `GET /api/agents/sessions/:id/subagents` every 10 s through `useSubagents` and draws the summary, the parent's badge and one row per subagent (#611) | `RunDetail`'s local item rows (agents on), `JiraSessionCard` (agents on) |
 | `Chevron`              | `.chev`           | `dir?: down\|up\|right` (default `down`), `className?` — one 10×10 stroked path, the other two directions rotations of it | `TrackerChip`'s and `JiraChip`'s carets and the Jira board picker's (`up` while the popover is open), `DispatchButton`'s mark (`right`), `JiraRunMenu`'s `Run ▾` caret |
 | `Fact`                 | `.item-fact*`     | `label`, `children` — one label over its value; the call site decides whether it is drawn at all | `ItemModal`, `JiraDetail` (the facts column)                                 |
 | `SettingsRow`, `SettingsGroup` | `.set-row`, `.set-group` | `SettingsRow{name, hint?, children?}`; `SettingsGroup{title, scope, right?, children}` | every Settings card, the Jira Setup cards, `JiraBoardSheet`'s Name & sync rows |
@@ -212,7 +213,9 @@ A dispatch control — on the card and again in the modal — opens a launch she
 picker (`In place` / `PR`, seeded on every open from the `executeDefaultFinish` setting, default `In place`, never from the last launch) and, under PR, a
 **Base** select (the project's local branches, seeded to the literal `main` and never stored; a failed branch fetch leaves `main` alone) and two Switches,
 `auto-merge` and `fix if it fails` (seeded from `prAutoMergeDefault` and `prFixDefault` each time the finish becomes PR, cleared on leaving it; Fix is disabled,
-not hidden, while Auto-merge is off, and turning Auto-merge off takes Fix with it). A groom's sheet draws the same Finish/Base/toggle rows, seeded from
+not hidden, while Auto-merge is off, and turning Auto-merge off takes Fix with it). An **execute** sheet under PR draws a third Switch, `auto-merge if low-risk`
+(seeded from `prLowRiskAutoMergeDefault`; shown checked and disabled while Auto-merge is on, and sent as `lowRiskAutoMerge` only when Auto-merge is off). A
+groom's sheet draws the same Finish/Base/toggle rows, seeded from
 `groomDefaultFinish`, but only for a groom run on home: a remote groom has no finish (the server 400s one, and its clause is always the commit rule), so
 the rows wait for `useRunOn`'s `loading` to clear — until the offers answer `runOn` reads home, and a suggested remote landing a moment later would take a
 Finish the person had already touched away. Below the editable body a read-only line shows the closing clause exactly as the server will append it, tracking
@@ -375,7 +378,9 @@ second.
 **Watchdog** — the sweeper's own page (`WatchdogMonitor`), the only surface that additionally mounts `useWatchdog()`. It opens on a `Runs · Watchdog` band, then
 the STATUS BAND — one `Sheet` row (`watchdog-state`): a ring `GlyphTile`, the phase as a word (`stateWord` beside a `Dot`: `Off · <reason>`,
 `Idle · nothing to watch`, `Watching N`), `stateLine`'s own sentence under it (`watchdog-state-line`, the only place the `next check in 42s` countdown is drawn),
-the sweep meter while armed, and a flat `Policy in Settings ›` chip, because the policy is read here and edited there. The policy is its own `FigureStrip`
+the sweep meter while armed, and a flat `Policy in Settings ›` chip, because the policy is read here and edited there — it opens Settings › Shared, where
+`WatchdogGroup` is, through `onOpenWatchdogSettings` (built in `App`, threaded through `RunsView`), and is not drawn without it (#588: it was an inert
+button). The policy is its own `FigureStrip`
 BELOW the band — `Check every`, `Leave a resumed run alone`, `Give up after` (`N resumes`) — with the enabled switch's state as a line under it. Then the
 Watching sheet: a count pill beside the title and the `⚠ 1 crashed · 2 fresh · 1 not yet watched` split as its sub, one row per `running` run, annotated from
 the sweeper's own set with the skew rendered rather than hidden, each with a heartbeat meter against `RUN_STALE_MS`, and on a crashed row the attempt pips, the
@@ -386,7 +391,8 @@ process's memory and emptied by a restart, which its subtitle says rather than b
 
 **Ticks** — the tick breaker's page (`TickMonitor`, `RunsMode` `'ticks'`), the third Runs page, built as the Watchdog page is and reached only through the
 rail's tree. It mounts `useTicks({ live: true })` — the one source, a 15 s poll while the page is open — and takes no props. Its band (`Runs · Ticks`) carries
-`N halted · M with tick history` and the same flat `Policy in Settings ›` chip, since the threshold is edited in Settings and a Reset is the only write here.
+`N halted · M with tick history` and a flat `Policy in Settings ›` chip, since the threshold is edited in Settings and a Reset is the only write here — still
+inert, where the Watchdog page's twin navigates since #588.
 Three figures: the breaker (the halted count in the `bad` tone, naming the projects, or `none` over `after N failures in a row`), the last 24 hours
 (`ticksLast24h`, the one reading that moves with no new payload, so the page's clock ticks at a minute) and the policy (`halt after N failures`; `tick.json
 cannot be read — showing the default` when the server answers `source: "unreadable"`). Then a Projects sheet, one row per project the server listed, halted
@@ -479,9 +485,10 @@ status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` t
 The `Backlog tick` card (`TickGroup`) sits under the watchdog in the same column, because both are machine-wide controls — a value written to a file on the host
 — where the left column is the host report. It is three `Select`s of 1–10: the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
 the two caps a tick job applies when its prompt carries no flag (#378) — **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`,
-default 2), each hint naming the `--max-plans` / `--max-prs` flag that still wins. Each pick posts only its own key to `settings/tick.json` through `POST
+default 2) — and a fourth row, a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint
+naming the `--max-plans` / `--max-prs` flag that still wins. Each pick posts only its own key to `settings/tick.json` through `POST
 /api/ticks/config`, and the card is drawn from the POST's own answer; it mounts `useTicks({ live: false })`, so it never polls. When the server reports `source:
-"unreadable"` all three are disabled and the first hint names the file, because every write would be a 409; a refused save renders one red line under the
+"unreadable"` all four are disabled and the first hint names the file, because every write would be a 409; a refused save renders one red line under the
 controls while every value shown stays the one the server holds.
 
 The `Time zone` card (`TimeZoneGroup`, #241) sits under the tick breaker, the third host control in that column: one `Select` over the platform's zones
@@ -506,8 +513,16 @@ flips (#534) — and sends a `review` override only when the pick differs from t
 it valid, so leaving PR, picking `Same for all groups` or stepping back from the modes step unlocks the sheet. The Runs detail sheet's facts show who reviewed a run as one line, `Reviewer: …` (`reviewerLabel`, `shared/agent.ts`),
 from the config the run recorded at `init`; a run recorded before the setting existed, or a value that fails `parseReviewConfig`, reads `Reviewer: default`.
 
-The watchdog card is one of six places Settings writes to the server — GitHub › Settings' sync picker, since #17, the `Backlog tick` card's threshold and two
-caps, the `Time zone` card's zone (#241), the `Reviewer` card's config (#507), and the Dashboards page's four `POST /api/dashboards/*` writes —
+The `Orchestrator plugins` card (`HeadlessPluginsGroup`, #625) follows it, with the same pill: which plugins an orchestrator run's per-item sessions still
+load. A `Trim plugins in orchestrator sessions` switch, the kept plugins as a wrapping row of chips — `backlog-manager` first and locked, since the tool keeps
+it whatever the list says; each other chip removes its plugin — and an add field checked against `HEADLESS_PLUGIN_SHAPE` before anything is sent (a bad name
+turns the field red with one inline line and posts nothing). It reads and writes `settings/headless.json` through `GET`/`POST /api/settings/headless`
+(`useHeadlessSetting`), saving on every change; unlike the Reviewer it keeps no optimistic copy — its controls are disabled while a save is out, so one POST is
+in flight at most and the card always shows the server's answer. An `unreadable` answer disables every control and names the file, because the server
+refuses to write over it (409). The derivations — chip order, add, remove — are `lib/headless-plugins.ts`.
+
+The watchdog card is one of seven places Settings writes to the server — GitHub › Settings' sync picker, since #17, the `Backlog tick` card's threshold and two
+caps, the `Time zone` card's zone (#241), the `Reviewer` card's config (#507), the `Orchestrator plugins` card's allowlist (#625), and the Dashboards page's four `POST /api/dashboards/*` writes —
 four knobs that live in `settings/watchdog.json`
 beside the registry rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
 writes, it can be refused, like the sync picker: a rejected `POST /api/agents/watchdog/config` renders one red line in its own row directly under the control it
@@ -735,8 +750,8 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   and window focus, never a poll — the value changes on a person's pick), and `useTimeZone()`: `{ zone, stored, browser, save, saveError }`, `zone` being
   `stored ?? browser`. A component mounted without the provider reads the browser's zone, which is what the jsdom suites rely on.
 - `lib/coalesced-poll.ts` and `hooks/useCoalescedFetch.ts` (#277) — the one home of poll scheduling for `useAgents`, `useBoard`, `useOrchestratorRuns`,
-  `useWatchdog`, `useTicks`, `useOrchestratorArchive`, `useJiraSessions`, `useMachines`, `usePullRequests` and `useGitlab` (all through `useRefreshing`, below),
-  and of `useJiraBoard` directly:
+  `useWatchdog`, `useTicks`, `useOrchestratorArchive`, `useJiraSessions`, `useMachines`, `usePullRequests`, `useGitlab` and `useSubagents` (all through
+  `useRefreshing`, below), and of `useJiraBoard` directly:
   one request in flight at a time, every trigger that lands during it folded into one follow-up, and the next timer armed when an answer settles
   rather than by the wall clock. Where a hook below says "poll", read a `setTimeout` chain re-armed `intervalMs` after each answer, never a `setInterval`.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry those pollers go through, `useMachines`
@@ -760,6 +775,10 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 - `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read: `{ data, error, saveError, save, reset }` over `lib/ticks.ts`. Mount and window focus, plus
   the 15 s poll only while `live` — the Runs › Ticks page passes `true`, Settings' card `false`. A save or a reset redraws from the POST's own answer, never a
   follow-up GET, and a refused write lands in `saveError`, beside the failed-GET `error`, so a refusal never blanks `data`.
+- `lib/subagents.ts` and `hooks/useSubagents.ts` (#611) — one session's subagents: `fetchSubagents` (the route's own error sentence, `malformed response` for a 200
+  with no `agents` array), the copy table's wording (`subagentSummary`, `subagentRowFacts`, `subagentBadge`, `subagentDuration`) over `shared/agent.ts`'s
+  `subagentState`, `isOrphan` and `waitingOnSubagent`, and the hook — `{ data, error, loading }`, a 10 s poll through `useRefreshing` with `armed` constant
+  `true`, mounted only by an open `SubagentDisclosure`, so closing it stops the poll; a failed read after a good one keeps `data` and sets `error`.
 - `hooks/useMachines.ts` (`MACHINES_POLL_MS`, 60 s) — `GET /api/dashboards/machines`, health and usage per machine, for Settings › Dashboards only: `{ machines,
   reload }`, entered through `useRefreshing` with `armed` constant `true` (the page's mount is the arming), and a failed read keeps the previous answer
   silently.

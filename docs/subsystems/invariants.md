@@ -342,9 +342,11 @@ recovers nothing it cannot prove.
 ## `tick.json` has exactly one writer, the server, and a file that cannot be read is never replaced
 
 **The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
-`~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is `{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "resetAt": { "<abs
-main-checkout path>": "<ISO>" } }` — how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), and
-when a person last Reset each one. It is the fourth file the server owns under `settings/` and it keeps the
+`~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
+`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }` — how many failed
+ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick launches in `pr` mode may arm
+auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), and when a person last Reset each one. It is the fourth file the server owns under
+`settings/` and it keeps the
 relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind `POST /api/ticks/config` and `/reset`),
 and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer `GET /api/ticks` and to merge its own write. It
 lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory is the one read-write mount the container has,
@@ -727,6 +729,14 @@ person's later push or approval still lands the PR without the session; not-allo
 itself: `autoMerge`/`fix` are accepted only with finish `pr` (and `fix` only with `autoMerge`), and the clause that carries the flags is composed server-side
 like the finish.
 
+**`--low-risk-auto-merge` is a gate in front of that same procedure, not a second one** (spec:
+[2026-11-24-execute-low-risk-auto-merge-design.md](../superpowers/specs/2026-11-24-execute-low-risk-auto-merge-design.md)):
+execute only, only beside `--finish pr`, ignored beside an explicit `--auto-merge`. Once the PR is open and any claim released, `tools/low-risk.mjs` classifies
+the diff
+once; a low-risk verdict runs `auto-merge.md` as `--auto-merge --fix` would, every other outcome (a verdict of no, a denied call, a failed tool, no PR) arms
+nothing
+and leaves the PR open, because the classifier can only ever unlock arming.
+
 **A Jira Run's push is not a skill's, so it does not contradict this rule** (Jira repo/branch, spec §6). This rule is about this plugin's skills operating on
 backlog items. A Jira Run started with **Open MR when done** ticked is told by its prompt to push its branch and open one merge request once the work is done:
 that push is the spawned session following its prompt, in a foreign repository the board only maps, and only when the person ticked the switch — without it
@@ -1048,6 +1058,16 @@ What a `decide` run settled is recorded by `orchestrate.mjs assume <id> --json <
 replacing, and **the tool refuses it under `park`** — exit `1`, run file byte-identical — the same division of labour `stage <id> merged` under branch mode
 keeps, because SKILL.md is re-read on every one of a run's several hundred turns and prose drifts where a tool refusal does not. The converse is deliberately
 not enforced: `attention --kind needs-answers` stays legal under `decide`, because `decide` is permission to answer and not an obligation to invent.
+
+**Under `decide` the runner decides anything a follow-up commit can undo and parks only for five reasons** — irreversible or outside the repo; contradicts the
+item, a recorded decision or the repo's rules; a wrong premise; a product fork no document settles; a step only the owner can take — after first researching
+the item, its comments, the repo's rules, `docs/` and the code for an answer already written down. The mechanism's one home is
+`skills/backlog-orchestrate/references/questions.md`; a dispatched `backlog-execute` session carries the same five reasons in its marker rules, in either
+mode, because it never escalates. `park` is unchanged: it never answers, and still records every question verbatim. **The order of the `assumptions` array is
+the overrule ranking** — likeliest-to-be-overruled first, each answer one line naming the choice, the alternative it beat and why — and the schema did not
+change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the run drawer already renders it in order. Why: `decide` without a rule parked on
+trivia and answered questions it should never have answered alone, and the assumptions it recorded arrived unranked, so a reviewer could not tell which one to
+check first (#623, #626).
 
 **No fourth `ATTENTION_KIND`** — that list stays the closed set of three and means "a human must look at this item", which a decided-and-merged item does not
 warrant; the same precedent a classifier denial already set, one section above.
@@ -1777,19 +1797,21 @@ execute finishing with a PR, a validated `review`), after the body, and never tr
 **An execute's or a groom's finish clause is the third server-composed piece, beside the orchestrate trigger's flags and the Jira prompt.**
 `finishClause(action, finish, base, flags)` (`shared/agent.ts`) is the whole of it: ` --finish pr --base <base>` plus its sentence for `pr` — an execute's says
 it reviews, a groom's does not — and today's `COMMIT_RULE` for `in-place`, built from `finish` (a member of `EXECUTE_FINISHES`, else a 400) and a `base` that is
-proved the way the orchestrate `base` is (`proveBaseBranch`) and only ever sent under `pr`. `flags` is `{ autoMerge, fix }`: `autoMerge` adds ` --auto-merge`
-and an arm-then-wait sentence, `fix` adds ` --fix` and is read only beside `autoMerge`. Both are validated booleans, accepted only with finish `pr` (`fix` only
-with `autoMerge`), so a lone `fix` or a flag under `in-place` is a 400 rather than a clause that lies; `false` is an untouched toggle and is accepted anywhere.
-`flags.review` is the Reviewer picker's override: accepted only for an execute whose DERIVED finish is `pr` (a remote execute's is, with no `finish` sent) —
-any other launch carrying it, groom included, is a 400 — then run through `parseReviewConfig`, and its `reviewFlags` go last inside the backticks, after
-`--base` and `--auto-merge [--fix]`, where the skill's parser reads them; the prose never names one.
+proved the way the orchestrate `base` is (`proveBaseBranch`) and only ever sent under `pr`. `flags` is `{ autoMerge, fix, lowRiskAutoMerge }`:
+`lowRiskAutoMerge` (execute only, `pr` only, and the sentence is not drawn beside `autoMerge`) adds
+` --low-risk-auto-merge` and a classifier-gated sentence; `autoMerge` adds ` --auto-merge`
+and an arm-then-wait sentence, `fix` adds ` --fix` and is read only beside `autoMerge`. All three are validated booleans, accepted only with finish `pr` (`fix`
+only with `autoMerge`), so a lone `fix` or a flag under `in-place` is a 400 rather than a clause that lies; `false` is an untouched toggle and is accepted
+anywhere. `flags.review` is the Reviewer picker's override: accepted only for an execute whose DERIVED finish is `pr` (a remote execute's is, with no `finish`
+sent) — any other launch carrying it, groom included, is a 400 — then run through `parseReviewConfig`, and its `reviewFlags` go last inside the backticks, after
+`--base` and `--auto-merge [--fix]` or `--low-risk-auto-merge`, where the skill's parser reads them; the prose never names one.
 A groom names its finish only on the home machine — one sent to another machine has none, a 400. The plan's execute and groom prompts carry no closing clause at
 all (`composePrompt` no longer appends `COMMIT_RULE` to a groom; `finishClause` does, byte for byte, under `in-place`), so the sheet's textarea holds the body
 alone and the clause sits read-only below it: deleting ` --finish pr` from an editable box would otherwise silently turn a PR run into an in-place one. For
-the same reason an execute or groom body spelling `--finish`, `--base`, `--auto-merge` or `--fix` (bare, quoted or backticked — a word character or hyphen on
-either side is what spares `--finished` and `--base-ref`) is a 400 rather than being merged with the clause, and so is one spelling a `--review-` flag
-(`REVIEW_FLAG`, which spares `--reviewed` and `--preview-x`); `defuseFinishFlags` swaps either kind of token in an item title for two U+2011s, so the board's
-own untouched prompt never trips the refusal. An old client that sends no `finish` is treated as
+the same reason an execute or groom body spelling `--finish`, `--base`, `--auto-merge`, `--fix` or `--low-risk-auto-merge` (bare, quoted or backticked — a word
+character or hyphen on either side is what spares `--finished` and `--base-ref`) is a 400 rather than being merged with the clause, and so is one spelling a
+`--review-` flag (`REVIEW_FLAG`, which spares `--reviewed` and `--preview-x`); `defuseFinishFlags` swaps either kind of token in an item title for two U+2011s,
+so the board's own untouched prompt never trips the refusal. An old client that sends no `finish` is treated as
 in-place and gets `COMMIT_RULE` appended even if an execute's prompt already ends with it — a doubled sentence, harmless, and never a 400; a groom body's one
 trailing copy is stripped first, so an old tab's groom sends the bytes it always did.
 
@@ -2179,6 +2201,9 @@ not know — because the old write-the-view shape erased a person's hand-edited 
 keeps the same contract. The one exception is a delete, which removes every row of that machine's name, in any case and whether or not it validates (#420):
 a name is one machine case-insensitively, so deleting only the kept row let the next read promote the duplicate it had shadowed into the freed slot, and the
 delete looked like it did nothing. A row of another name — past the cap included — is another machine and stays, the way `jira.json`'s `deleteBoard` works.
+An update or a rename holds the same rule for the name it replaces — the old name on a rename (#588): the kept row is replaced in place and every OTHER raw row
+of that old name goes,
+for the same reason — renaming `Box` to `Cox` freed `Box`'s slot and the next read promoted the shadowed `box` into it as a machine nobody had added.
 
 **Tokens are env-only, and no response carries one.** A remote's token is `BM_AGENTS_TOKEN_<NAME uppercased>`, home's is `BM_AGENTS_TOKEN`, and neither is in
 the file, the view or any error: `DashboardsView` carries `tokenSet` (a boolean) and `tokenVar` (the variable's NAME, so the card can say which one to set), and
@@ -2253,11 +2278,12 @@ work. Each is re-validated against live state before it is used: the repository 
 defaults. And none of them spends: a sticky `max` costs money on every launch it rides, while a repository, a surface or a branch decides only where the work
 happens. Model, effort, permissions and the execute finish are the controls that spend or widen, and they still never come from the last launch, on this
 sheet as on every other.
-
-A groom's sheet is seeded the same way by `groomDefaultFinish` (same default, same `pickOne` clamp), and the two PR toggles beside the picker by
-`prAutoMergeDefault` and `prFixDefault` (booleans, default `false`, clamped by `pickBool`, so a stored string reads as the default). Fix only has meaning once
-auto-merge is on, so Settings disables its row while `prAutoMergeDefault` is off — but the stored `prFixDefault` is left alone, and the sheet sends `fix` only
-with `autoMerge`.
+A groom's sheet is seeded the same way by `groomDefaultFinish` (same default, same `pickOne` clamp), and the PR toggles beside the picker by
+`prAutoMergeDefault`, `prFixDefault` and, for an execute, `prLowRiskAutoMergeDefault` (booleans, default `false`, clamped by `pickBool`, so a stored string
+reads as the default). Fix only has meaning once auto-merge is on, so Settings disables its row while `prAutoMergeDefault` is off — but the stored
+`prFixDefault` is
+left alone, and the sheet sends `fix` only with `autoMerge`. The low-risk row is never disabled by Auto-merge, being the alternative to it, and the sheet draws
+it on only while Auto-merge is off.
 
 `backlog-orchestrate` reaches the same conclusion from the other side. It used to hard-code `--dangerously-skip-permissions` on its headless dispatch, justified
 by a premise the paragraph above disproves — that a prompt inside a headless session is a hang. It now dispatches under `--permission-mode auto` like everything
@@ -2318,8 +2344,11 @@ the shell code the existing cases already cover. The page's row-level `Remove` s
 
 The mention modal makes it nine, and through `Modal` this time: `JiraMentionModal` composes it, its third composer after `ItemModal` and `JiraDetail`, so
 it joined the stack without a line of the hook changing. It is the Detail dialog's reasoning a second time — a ticket's comment thread and its facts, with
-no run's Pause or Resume to give a standing place to — so the rule that kept the run's detail out of a modal does not reach it either. It opens from the
-Mentions page and over nothing else, and the suite gains no case for it: it runs through the shell code the item modal's cases already cover.
+no run's Pause or Resume to give a standing place to — so the rule that kept the run's detail out of a modal does not reach it either. It opened from the
+Mentions page and over nothing else; since the board link it also opens from an `@ N` mark on the board (`MentionModalHost`, hosted by `JiraView`), but it
+reuses this same `JiraMentionModal`, so the count stays ten, and it never stacks: opening it from the ticket modal empties the Detail walk in the same
+handler, so the mark SWAPS one dialog for the other and Escape returns to the page. The suite gains no case for it: it runs through the shell code the item
+modal's cases already cover.
 
 The reply editor makes it ten: `JiraReplyEditor`, `Modal`'s fourth composer, portalled into `.shell` and mounted later than the mention modal it opens
 from, so Escape closes the editor and leaves the mention modal open under it. It is the mention modal's draft box opened large, Write beside Preview, and owns
@@ -2679,8 +2708,8 @@ Since #461 the mount is pinned rather than remembered: `test/guards/server-write
 most specific `docker-compose.yml` mount covering it is read-write, and fails on any `server/src` module that writes a file without a row in its table. It
 exists because `jira-links.json` once defaulted outside `settings/`, in the read-only mount, and every save failed into a log line until #460 moved it.
 
-Two things under `settings/` are now read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
-the server writes and the tool reads" above), and `settings/review.json` (#507, below). Each is still written only by this server — the exception is to the
+Three things under `settings/` are now read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
+the server writes and the tool reads" above), `settings/review.json` (#507, below) and `settings/headless.json` (#625, below). Each is still written only by this server — the exception is to the
 "nothing under here is ever read by a skill" half of the sentence, not to the single-writer half.
 
 The third file is `settings/tracker-sync.json` (#17, `server/src/tracker/sync-config.util.ts`), each connected repo's sync interval on this machine. It joins
@@ -2710,6 +2739,15 @@ unusable, so the Settings card can say it was ignored), one writer (`writeReview
 `parseReviewConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and replaced rather than refused when it does not parse. It
 departs on one point: a skill reads it. `skills/backlog-review/tools/review.mjs` reads the same file (both honour `BM_REVIEW_FILE`) when a launch passes no
 `--review-*` flag, and warns and falls back to the same defaults on a bad one, so the board and the skill agree on what is in force; it never writes it.
+
+`settings/headless.json` (#625, `server/src/settings/headless-config.util.ts`) holds the plugin allowlist an orchestrator run's per-item sessions load. It
+follows `review.json` — read fresh, never cached, one writer (`writeHeadless`, reached only from `POST /api/settings/headless`, which answers a body
+`parseHeadlessConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and read by a skill's tool:
+`orchestrate.mjs headless-settings` reads the same file (both honour `BM_HEADLESS_FILE`) at every per-item launch and never writes it. It departs from
+`review.json` on the unreadable file, both ways: the tool reads it as "trim nothing" rather than as the defaults, because guessing which plugins a person meant
+to keep is how a run loses one it needed; and the writer refuses it with a 409 rather than replacing it, because a board write over a file the tool is
+ignoring would silently switch trimming back on. The default list, the name shape and the cap are a hand twin in the tool — a skill's `tools/` imports
+nothing from `shared/` — pinned by `test/guards/headless-twin.test.ts`.
 
 Two switches guard `watchdog.json`, and they answer different questions. `WatchdogConfig.enabled` (the file's own field, read fresh on every tick) is the
 _user's_ switch: a disabled watchdog still arms, ticks and reports the crashed run it would have resumed — it only withholds the spawn, which is what keeps the

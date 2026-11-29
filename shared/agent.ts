@@ -5,6 +5,7 @@ import type {
   ExecuteFinish,
   FinishAction,
   FinishFlags,
+  HeadlessConfig,
   MachineHealth,
   MergeMode,
   OrchestratorRunsPayload,
@@ -14,7 +15,10 @@ import type {
   ReviewEffort,
   ReviewModel,
   RunQueueItem,
-  RunStage
+  RunStage,
+  SubagentDetail,
+  SubagentJob,
+  SubagentState
 } from './types';
 
 /**
@@ -942,23 +946,25 @@ export function oneLine(text: string): string {
 }
 
 /**
- * The `--finish` / `--base` / `--auto-merge` / `--fix` token, as one pattern. `AgentsService.dispatch` refuses an execute or groom body containing it (rule 8:
- * the sheet's pickers and checkboxes are the only channel for any of them), and `composePrompt` defuses it inside an item title with `defuseFinishFlags` — two
- * uses of one pattern, so what the refusal would match and what the defuser rewrites cannot drift. A word character or hyphen on either side means a longer
- * word (`--finished`, `--base-ref`, `--fix-up`, `--auto-merged`, `base64`), which is not a flag. Non-global on purpose: `.test` on a global regex carries
+ * The `--finish` / `--base` / `--auto-merge` / `--fix` / `--low-risk-auto-merge` token, as one pattern. `AgentsService.dispatch` refuses an
+ * execute or groom body containing it (rule 8: the sheet's pickers and checkboxes are the only channel for any of them), and `composePrompt`
+ * defuses it inside an item title with `defuseFinishFlags` — two uses of one pattern, so what the refusal would match and what the defuser
+ * rewrites cannot drift. A word character or hyphen on either side means a longer word (`--finished`, `--base-ref`, `--fix-up`, `--auto-merged`,
+ * `base64`), which is not a flag. Non-global on purpose: `.test` on a global regex carries
  * `lastIndex` between calls.
  */
-export const FINISH_FLAG = /(?<![\w-])--(finish|base|auto-merge|fix)(?![\w-])/;
+export const FINISH_FLAG = /(?<![\w-])--(finish|base|auto-merge|fix|low-risk-auto-merge)(?![\w-])/;
 
 /**
  * An item title is free text, and this repo's own history has titles that spell `--base` (`On a --base run the orchestrator's branch -d refuses…`). Left as
- * is, the board's own untouched execute or groom prompt would trip rule 8 on its quoted title and 400 the default dispatch. The `--` of each flag token (all
- * four `FINISH_FLAG` names, `--auto-merge` and `--fix` included) becomes two U+2011 NON-BREAKING HYPHENs: a person reads the same title, while neither rule 8
- * nor the skill's flag parser sees a flag. Only the title goes through this — a token a person TYPES into the body is still refused.
+ * is, the board's own untouched execute or groom prompt would trip rule 8 on its quoted title and 400 the default dispatch. The `--` of each flag
+ * token (all five `FINISH_FLAG` names, `--auto-merge`, `--fix` and `--low-risk-auto-merge` included) becomes two U+2011 NON-BREAKING HYPHENs: a
+ * person reads the same title, while neither rule 8 nor the skill's flag parser sees a flag. Only the title goes through this — a token a person
+ * TYPES into the body is still refused.
  *
- * A `REVIEW_FLAG` token (`--review-mode`, `--review-small-max-lines`, …) gets the same swap: the reviewer override is refused in a typed body beside the four
- * finish flags, so a title spelling one would otherwise 400 the board's own untouched prompt — and, unrefused, would reach the skill's parser as a reviewer the
- * person never picked. The swap keeps everything after the `--`, so the visible words are unchanged.
+ * A `REVIEW_FLAG` token (`--review-mode`, `--review-small-max-lines`, …) gets the same swap: the reviewer override is refused in a typed body beside the five
+ * finish flags, so a title spelling one would otherwise 400 the board's own untouched prompt — and, unrefused, would reach the skill's parser as a
+ * reviewer the person never picked. The swap keeps everything after the `--`, so the visible words are unchanged.
  */
 export function defuseFinishFlags(text: string): string {
   return text
@@ -1026,6 +1032,9 @@ export const COMMIT_RULE =
  * `review` (a reviewer override the server has already run through `parseReviewConfig`) appends its `reviewFlags` last inside the same backticks, after
  * `--base` and after `--auto-merge [--fix]`, so the skill's parser reads them with the rest; the prose never names them. Absent, the clause is byte-identical
  * to what it was before the override existed.
+ *
+ * `lowRiskAutoMerge` without `autoMerge` is a third sentence: the same arm-and-fix behaviour, but only if the skill's classifier calls the diff low-risk;
+ * otherwise the run ends as a plain PR run. Beside `autoMerge` it is ignored — the explicit flag wins, and the clause is today's.
  */
 export function finishClause(action: FinishAction, finish: ExecuteFinish, base: string, flags: FinishFlags = {}): string {
   if (finish === 'in-place') return COMMIT_RULE;
@@ -1033,6 +1042,14 @@ export function finishClause(action: FinishAction, finish: ExecuteFinish, base: 
   const fix = autoMerge && flags.fix === true;
   const reviews = action === 'execute' ? 'reviews, ' : '';
   const reviewText = flags.review ? ` ${reviewFlags(flags.review).join(' ')}` : '';
+  if (!autoMerge && flags.lowRiskAutoMerge === true) {
+    // The explicit `--auto-merge` wins, so this form is reached only without it. Same backtick rule as the others: the flag is spelled only inside them.
+    return (
+      `Finish with \`--finish pr --base ${base} --low-risk-auto-merge${reviewText}\`: the skill commits, ${reviews}pushes and opens the PR into ${base}, ` +
+      `then arms GitHub auto-merge and fixes failing checks and conflicts with ${base} only if the PR's diff is docs-only, tests-only or a small patch; ` +
+      'the skill never merges itself.'
+    );
+  }
   if (!autoMerge) {
     return `Finish with \`--finish pr --base ${base}${reviewText}\`: the skill commits, ${reviews}pushes and opens the PR into ${base}, and never merges.`;
   }
@@ -1125,6 +1142,40 @@ export function parseReviewConfig(value: unknown): { ok: true; config: ReviewCon
   return { ok: true, config: { mode: value.mode, same: pairs.same, big: pairs.big, small: pairs.small, smallMaxLines: n } };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Headless plugin allowlist (`~/.backlog-manager/settings/headless.json`). `skills/backlog-orchestrate/tools/orchestrate.mjs` carries the hand twin of
+// DEFAULT_HEADLESS_PLUGINS, HEADLESS_PLUGIN_SHAPE, HEADLESS_PLUGINS_MAX and parseHeadlessConfig (`HEADLESS_DEFAULT_PLUGINS`, …, `parseHeadlessConfigTwin`) —
+// a skill's tools import nothing from `shared/` — and `test/guards/headless-twin.test.ts` imports both and fails when they drift. Change both or neither.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** What a per-item session keeps when nobody has set the list: the plugin its own `/backlog-execute` lives in, and the one its skills name. */
+export const DEFAULT_HEADLESS_PLUGINS: readonly string[] = ['backlog-manager', 'superpowers'];
+/** A bare plugin name or a `name@marketplace` id — shell- and path-inert, so a stored entry can never become a flag or a path. */
+export const HEADLESS_PLUGIN_SHAPE = /^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$/;
+/** Counted before duplicates are dropped, so a body over the cap is refused however many of its entries repeat. */
+export const HEADLESS_PLUGINS_MAX = 32;
+
+export const defaultHeadlessConfig = (): HeadlessConfig => ({ enabled: true, plugins: [...DEFAULT_HEADLESS_PLUGINS] });
+
+/**
+ * Validates a headless.json body or a POSTed config: exactly `enabled` (a boolean) and `plugins` (at most HEADLESS_PLUGINS_MAX strings of
+ * HEADLESS_PLUGIN_SHAPE), duplicates dropped in first-seen order. Strict for the reason `parseReviewConfig` is — a lenient parser would let the board store
+ * what the tool's twin then refuses, and a refused file trims nothing. `member` names the first failure: `headless` for the object itself, `enabled`,
+ * `plugins`, or `plugins[<i>]` for one bad entry.
+ */
+export function parseHeadlessConfig(value: unknown): { ok: true; config: HeadlessConfig } | { ok: false; member: string } {
+  if (!isPlainObject(value) || !hasExactKeys(value, ['enabled', 'plugins'])) return { ok: false, member: 'headless' };
+  if (typeof value.enabled !== 'boolean') return { ok: false, member: 'enabled' };
+  const list = value.plugins;
+  if (!Array.isArray(list) || list.length > HEADLESS_PLUGINS_MAX) return { ok: false, member: 'plugins' };
+  const plugins: string[] = [];
+  for (const [i, name] of list.entries()) {
+    if (typeof name !== 'string' || !HEADLESS_PLUGIN_SHAPE.test(name)) return { ok: false, member: `plugins[${i}]` };
+    if (!plugins.includes(name)) plugins.push(name);
+  }
+  return { ok: true, config: { enabled: value.enabled, plugins } };
+}
+
 /** The `--review-*` flags that hand `c` to a skill, in the spelling `review.mjs config` takes; `default` is how a flag says "unset". A `null` config is `default`. */
 export function reviewFlags(c: ReviewConfig | null): string[] {
   if (c === null) return ['default'];
@@ -1162,3 +1213,61 @@ export function reviewerLabel(c: ReviewConfig | null | undefined): string {
 
 /** A prompt or argument string that carries a review flag. Lookbehind keeps `--reviewed` (no letter after `--review-`) and `--preview-x` out. */
 export const REVIEW_FLAG = /(?<![\w-])--review-[a-z]/;
+
+/**
+ * Subagent visibility (#611, docs/superpowers/specs/2026-11-24-subagent-visibility-design.md, "Shared types and derivation"). A parent waiting on a subagent
+ * writes nothing to its own transcript, so the board cannot tell a healthy wait from a dead one by the parent alone; these derive what the dashboard's
+ * per-subagent facts mean. They live here rather than in `client/src/lib/` because the server proxies the facts and a later server-side reader (a
+ * notification, say) must not grow a second reading of them.
+ *
+ * Time since the subagent's transcript was last written, below which it is `working` — and below `SUBAGENT_STUCK_MS`, `quiet`. Fixed, not per type: a
+ * test-running subagent can be silent for minutes, and v1 accepts that `quiet` covers it (spec Non-goals).
+ */
+export const SUBAGENT_QUIET_MS = 5 * 60_000;
+/** Silent this long or longer, a running subagent is `stuck`. */
+export const SUBAGENT_STUCK_MS = 20 * 60_000;
+
+/** A finished run's end status that means it did not complete: the background notification said failed, killed or stopped. */
+function endedBadly(job: SubagentJob): boolean {
+  return job.endStatus === 'failed' || job.endStatus === 'killed' || job.endStatus === 'stopped';
+}
+
+/**
+ * One subagent's state, in the spec's order: a bad `endStatus` is `killed` whatever `status` says (the dashboard closes a "didn't finish" row but an older one
+ * may leave it running); `done` is `ended`; a running one with a `blockedReason` is `blocked`; then the since-write thresholds. **No `lastWriteAt` is
+ * `working`, never `startedAt` as a stand-in** — today's dashboard sends no `lastWriteAt`, and a long healthy subagent must not read `stuck` just because BM
+ * merged first. An unparseable stamp reads the same as an absent one.
+ */
+export function subagentState(job: SubagentJob, nowMs: number): SubagentState {
+  if (endedBadly(job)) return 'killed';
+  if (job.status === 'done') return 'ended';
+  if (job.blockedReason != null) return 'blocked';
+  const wrote = job.lastWriteAt == null ? NaN : Date.parse(job.lastWriteAt);
+  if (Number.isNaN(wrote)) return 'working';
+  const since = nowMs - wrote;
+  if (since < SUBAGENT_QUIET_MS) return 'working';
+  if (since < SUBAGENT_STUCK_MS) return 'quiet';
+  return 'stuck';
+}
+
+/**
+ * A running BACKGROUND subagent whose parent process is provably gone: nothing will wake that parent when it stops. Only `parentLive === false` proves it —
+ * `null` (the probe failed) and absent (an older dashboard) prove nothing. A foreground subagent is never one: it ran inside the parent's process and died
+ * with it, so there is nothing left to wake.
+ */
+export function isOrphan(job: SubagentJob, detail: SubagentDetail): boolean {
+  return !endedBadly(job) && job.status === 'running' && job.background === true && detail.parentLive === false;
+}
+
+/**
+ * The parent's badge: some running FOREGROUND subagent means the parent's turn is parked on that tool call, so a silent parent is waiting, not stuck —
+ * `waiting-blocked` when one of those foreground jobs is itself `blocked` (a blocked background job does not park the parent). A job with no `background` key
+ * (an older dashboard) never counts, so an older dashboard draws no badge rather than a false one. A dead parent (`parentLive === false`) is `null`: the
+ * dashboard closes a foreground row only on its tool_result, so a killed parent leaves the row `running` forever, and "waiting" on a dead session is false.
+ */
+export function waitingOnSubagent(detail: SubagentDetail): 'waiting' | 'waiting-blocked' | null {
+  if (detail.parentLive === false) return null;
+  const fg = detail.agents.filter((a) => a.status === 'running' && !endedBadly(a) && a.background === false);
+  if (fg.length === 0) return null;
+  return fg.some((a) => a.blockedReason != null) ? 'waiting-blocked' : 'waiting';
+}

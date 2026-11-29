@@ -703,6 +703,25 @@ describe('SettingsView', () => {
       expect(screen.getByRole('switch', { name: 'fix if it fails' })).toBeDisabled();
     });
 
+    // The alternative to Auto-merge, so its row is never disabled — whatever `prAutoMergeDefault` holds.
+    it('offers the low-risk auto-merge default, never disabled', async () => {
+      renderView();
+      const low = await screen.findByRole('switch', { name: 'auto-merge low-risk PRs' });
+      await openMore('Auto-merge low-risk PRs');
+      expect(screen.getByText('preselects Auto-merge if low-risk on an execute PR launch')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          'Only when the PR is docs-only, tests-only or a patch of at most 3 files and 40 lines — then the session arms auto-merge and fixes failures.'
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByRole('switch', { name: 'auto-merge PRs' })).toHaveAttribute('aria-checked', 'false');
+      expect(low).toBeEnabled();
+      await userEvent.click(low);
+      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').prLowRiskAutoMergeDefault).toBe(true);
+      await userEvent.click(screen.getByRole('switch', { name: 'auto-merge PRs' }));
+      expect(screen.getByRole('switch', { name: 'auto-merge low-risk PRs' })).toBeEnabled();
+    });
+
     // Task 7: the orchestrator's own default, seeding the sheet Task 8 adds —
     // not the per-item launch sheet the two rows above feed. Asserted the
     // same way as those: the row offers both real options (never a blank
@@ -797,6 +816,7 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
+        'Auto-merge low-risk PRs',
         'Jira default action',
         'Jira default permission',
         'Dashboard link'
@@ -994,10 +1014,11 @@ describe('SettingsView', () => {
       // `Sources` replaced `Trackers` in the source-sections change and comes FIRST: the spec puts it at the page's top, so the one host report now
       // opens the left column and the three controls moved to the right. `Trackers` is gone from this page — its pickers are GitHub › Settings'.
       // `Reviewer` joined in reviewer coverage task 11, under the time zone — a fourth host control, its file `review.json` on the API host.
-      expect(groupTitles()).toEqual(['Sources', 'Orchestrator watchdog', 'Backlog tick', 'Time zone', 'Reviewer']);
+      // `Orchestrator plugins` joined in #625, last — a fifth host control, its file `headless.json` on the API host.
+      expect(groupTitles()).toEqual(['Sources', 'Orchestrator watchdog', 'Backlog tick', 'Time zone', 'Reviewer', 'Orchestrator plugins']);
       // Task 9 of the app restyle: Shared's cards state their scope with the `this machine` pill, as Local's say `this browser`, and draw no sub-line.
       expect(groupScopes()).toEqual([]);
-      expect(groupPills()).toEqual(['this machine', 'this machine', 'this machine', 'this machine', 'this machine']);
+      expect(groupPills()).toEqual(['this machine', 'this machine', 'this machine', 'this machine', 'this machine', 'this machine']);
     });
 
     /** And the same rows inside them — the three cards this file owns outright.
@@ -1020,6 +1041,7 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
+        'Auto-merge low-risk PRs',
         'Dashboard link'
       ]);
     });

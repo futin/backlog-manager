@@ -273,7 +273,9 @@ the CALLS meter and share the one 429 window; a failure keeps the last rows and 
 `Jira is not being polled` for an unconfigured or `unsupported` site, 429 with the stored `retryAt`), `POST /mentions/dismiss` and `/restore` (the dismissals live in `settings/jira-mentions.json`, `mentions.store.ts`, which
 the server alone writes) and `GET /issue/:key/thread`, the modal's fresh read. `GET /api/jira` carries a `mentions` summary `{ polledAt, count, detail,
 truncated, retryAt }` for the chip's popover row and the rail count. The client is `JiraMentionsView` (List and Cards behind a remembered switch), the
-`JiraMentionModal` (the ninth dialog) and `useJiraMentions`, whose age prints as `checked 1 min ago` through `checkedAge` in `lib/jira-mentions.ts`.
+`JiraMentionModal` (the ninth dialog) and `useJiraMentions`, called once by `JiraMentionsProvider` (mounted by `App`, enabled only while Jira is configured
+and its section is on screen) so the board's `@ N` marks, the Mentions page and the modal (`MentionModalHost`) read one payload; its age prints as `checked 1
+min ago` through `checkedAge` in `lib/jira-mentions.ts`.
 
 **The reply (phase 2).** The modal's `Draft a reply` starts a read-only session on the built-in `reply` action (`POST /api/agents/dispatch-jira` with `action: 'reply'`,
 mode `none`, no assign, no transition, no edited prompt, a dashboard launch sent one-shot — `oneShot: true`, the dashboard's Close when done, derived from the
@@ -398,7 +400,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   (`JiraSessionCard`) come newest first: a state strip with its age (`pollAge`, never a
   clock of the component's own), the linked-how tag, the short id; `Unlink` only on a `branch` link and `Stop` only when the row carries a `stopState`, both
   through the dialog's `sessionWrite`, which reloads the sessions, the status and the board. The waiting question's text is never drawn, only its state
-  label. Under them the history timeline (`<how> · ended <age> ago`, `Reopen`), then `Run ▾`. A `starting` reservation is drawn from `GET /api/jira`'s
+  label. With agents on, a card also carries the `Subagents` disclosure (`ui/SubagentList.tsx`, #611), closed by default and polling the session's
+  subagents every 10 s only while open. Under them the history timeline (`<how> · ended <age> ago`, `Reopen`), then `Run ▾`. A `starting` reservation is drawn from `GET /api/jira`'s
   `live[key]`, never from the sessions payload. `Run ▾` is disabled only while a live `run` link exists or a reservation does: `runChipState` is the UNION of a
   live `run` link in
   the sessions payload and any `status.live` entry (every live `run` link plus the `starting` reservations, never a `branch` or `manual` link), so a Start that
@@ -642,8 +645,9 @@ the link store is not touched.
 `JiraLiveReconciler` (`agents/jira-live.service.ts`) reads the dashboard's session list once per tick (`dashboardSessionRows`: `?limit=50&lookback=168`) and
 keeps the rows in the store (`setRows`). The period is `JIRA_RECONCILE_FAST_MS` (15 s) while a Jira page was read in the last 30 s (`GET /sessions?open=1`) and
 `JIRA_RECONCILE_MS` (60 s) otherwise; a read that opens the page (it was closed) tells `JiraLiveService.onPageOpened`'s listener, which clears a pending slow
-timer and re-arms at 15 s. For each live link with a session id and older than `JIRA_LIVE_GRACE_MS` (2 min): a `working` or `question` row clears
-`quietSince`; anything else marks it on the first such tick, and the link ends — `idle`, or `gone` when the list has no row — once the mark is `JIRA_QUIET_MS`
+timer and re-arms at 15 s. For each live link with a session id: a `working` or `question` row clears `quietSince`; any other row marks it on the
+first such tick at any age, and so does no row once the link is older than `JIRA_LIVE_GRACE_MS` (2 min) — the grace covers absence only, so the Run gate opens
+the tick the row first reads Quiet — and the link ends — `idle`, or `gone` when the list has no row — once the mark is `JIRA_QUIET_MS`
 (2 min) old. A list of 50 rows is full and proves nothing about an absent session, which stays live for the 8-hour backstop. An ended link whose row is
 `working` or `question` again is re-attached on its own entry. One `setTimeout`, armed after `confirm` and at boot and pending only while some link is live or
 Setup maps a repo; an unreadable list (`markUnreachable`) or agents off leaves the store as it was. Its comment holds the long form.

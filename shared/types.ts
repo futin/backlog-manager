@@ -769,7 +769,9 @@ export interface GitlabReview {
 /**
  * One merge request, as the board draws it. `project` is the GitLab namespace path it lives in. `pipeline` is the head pipeline folded to five, read only
  * for an OPEN MR — a merged or closed one carries `null` (not read), never `none` (read, and there is no pipeline). `keys` are the Jira keys its source
- * branch and title carry, over the keys `jira.json` maps its project to; never empty, because an MR that names no ticket is not kept.
+ * branch and title carry, over the keys `jira.json` maps its project to; never empty, because an MR that names no ticket is not kept. `headSha` is the MR's
+ * head commit (GitLab's `sha` on the MR list), `null` when GitLab omits it: a push moves it, a comment, a label or an approval does not — unlike `updatedAt`,
+ * which moves on all of them — so it is what a pipeline Ignore is keyed on (#588).
  */
 export interface GitlabMr {
   project: string;
@@ -783,6 +785,7 @@ export interface GitlabMr {
   createdAt: string;
   updatedAt: string;
   mergedAt: string | null;
+  headSha: string | null;
   pipeline: GitlabPipeline | null;
   keys: string[];
   /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). */
@@ -1116,6 +1119,60 @@ export interface DashboardRow {
   effort?: string;
   contextPct?: number;
 }
+
+/**
+ * One subagent a session launched, as the dashboard's `GET /api/sessions/:id` reports it — a hand-copied contract like `DashboardRow`, mirroring `AgentJob` in
+ * claude-agents-dashboard's `shared/types.ts`. The first ten fields are that type's today; the six optional ones after `resumed` are what the dashboard's own
+ * item (futin/claude-agents-dashboard#547) adds, and every one of them is optional here because BM ships first: an older dashboard sends none, and every
+ * derivation over this shape (`subagentState`, `isOrphan`, `waitingOnSubagent` in `shared/agent.ts`) reads an absent field as "proves nothing", never as a
+ * value. Spec: docs/superpowers/specs/2026-11-24-subagent-visibility-design.md, "The dashboard contract".
+ */
+export interface SubagentJob {
+  /** The Task tool_use id — or, on a `resumed` row, the id of the SendMessage call that woke the agent. */
+  id: string;
+  /** `subagent_type`, e.g. `Explore`; `''` when the record omits it. */
+  type: string;
+  description: string;
+  /** `running` = no matching tool_result yet; `done` = result recorded. */
+  status: 'running' | 'done';
+  startedAt: string | null;
+  endedAt: string | null;
+  /** Run time in ms — the transcript's own figure when reported, else `endedAt − startedAt`; null while running or when neither is known. */
+  durationMs: number | null;
+  tokens: number | null;
+  agentId: string | null;
+  toolUses: number | null;
+  /** Present only on a run started by SendMessage waking a stopped subagent. */
+  resumed?: true;
+  /** Background (`run_in_background`) launch; always `true` on a `resumed` row. Absent on an older dashboard, which is not the same as `false`. */
+  background?: boolean;
+  model?: string | null;
+  /** ISO mtime of the subagent's own transcript; null without an `agentId` or a file. */
+  lastWriteAt?: string | null;
+  /** The subagent transcript's newest tool call, `Name(first arg)`, at most 80 chars. */
+  lastTool?: string | null;
+  /** The terminal status of a background/resumed run, `completed` for a sync result; null while running. */
+  endStatus?: 'completed' | 'failed' | 'killed' | 'stopped' | null;
+  /** Why a RUNNING subagent's last transcript entry says it stopped making progress; null when it says nothing of the kind. */
+  blockedReason?: 'rate-limit' | 'rejected' | 'interrupted' | null;
+}
+
+/**
+ * The body of `GET /api/agents/sessions/:id/subagents` — the dashboard's `SessionDetail` with its `id` and `error` dropped (the route answers those as status
+ * codes). `parentLive` is the dashboard item's always-sent `true | false | null`: `false` only when the process table was read and no process carries the
+ * session, `null` when the probe did not run. Absent means an older dashboard. It is deliberately NOT `DashboardRow.processLive`, which is absent for every
+ * session the dashboard does not hold a handle for and would call each of those parents dead.
+ */
+export interface SubagentDetail {
+  /** Newest first, as the dashboard sends them. */
+  agents: SubagentJob[];
+  running: number;
+  finished: number;
+  parentLive?: boolean | null;
+}
+
+/** One subagent's derived state (`subagentState`, `shared/agent.ts`). `stuck` is the spec's addition to the issue's five: running and silent past 20 min. */
+export type SubagentState = 'working' | 'quiet' | 'stuck' | 'blocked' | 'ended' | 'killed';
 
 /**
  * One live Run session on a ticket, as the board draws it (spec §4). `starting` is the window between `reserve` and the dashboard's answer, when the key is
@@ -1592,6 +1649,11 @@ export interface AgentDispatchRequest {
   autoMerge?: boolean;
   fix?: boolean;
   /**
+   * `--low-risk-auto-merge` (`FinishFlags`): the skill arms auto-merge only if its classifier calls the PR docs-only, tests-only or a small patch. Execute
+   * only, and only beside `finish: 'pr'`; the server owns the 400s for the rest.
+   */
+  lowRiskAutoMerge?: boolean;
+  /**
    * The sheet's Reviewer picker, sent only when it differs from the saved setting (`review.json`). Legal only for an `execute` whose DERIVED finish is `pr` —
    * a remote execute derives `pr` without sending `finish` — and a 400 on any other launch, groom included. Validated with `parseReviewConfig` and composed
    * into the finish clause's backticks by `reviewFlags`, never copied from caller text; absent leaves the clause byte-identical to what it was before.
@@ -1935,6 +1997,11 @@ export type FinishAction = 'execute' | 'groom';
 export interface FinishFlags {
   autoMerge?: boolean;
   fix?: boolean;
+  /**
+   * Arm GitHub auto-merge, and fix failing checks and base conflicts, only when the skill's diff classifier calls the PR docs-only, tests-only or a small
+   * patch (`--low-risk-auto-merge`). The explicit `autoMerge` wins over it, so beside `autoMerge` it changes nothing; `finishClause` ignores it for in-place.
+   */
+  lowRiskAutoMerge?: boolean;
   /** A validated reviewer override (`parseReviewConfig`): its `reviewFlags` go inside the clause's backticks, after `--auto-merge [--fix]`. */
   review?: ReviewConfig;
 }
@@ -3193,14 +3260,16 @@ export interface TickLock {
 }
 
 /**
- * `tick.json`, as the board shows it. `source: 'unreadable'` carries all three numbers — `haltAfter`, `maxPlans`, `maxPrs` — at their defaults for display
- * only and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a
- * person has fixed the file by hand.
+ * `tick.json`, as the board shows it. `source: 'unreadable'` carries all three numbers — `haltAfter`, `maxPlans`, `maxPrs` — at their defaults for display only
+ * and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a person
+ * has fixed the file by hand. `lowRiskAutoMerge` is the one boolean beside them: whether an execute a tick launches in `pr` mode arms auto-merge when the diff
+ * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default.
  */
 export interface TickConfig {
   haltAfter: number;
   maxPlans: number;
   maxPrs: number;
+  lowRiskAutoMerge: boolean;
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }
@@ -3969,6 +4038,25 @@ export interface ReviewConfig {
 
 /** `GET /api/settings/review`: the config in force, and `fileError` when review.json exists but could not be used (the defaults are what is shown). */
 export type ReviewSetting = ReviewConfig & { fileError?: true };
+
+/**
+ * What `~/.backlog-manager/settings/headless.json` holds (`/api/settings/headless`): whether an orchestrator run's per-item sessions are launched with only
+ * the plugins in `plugins` (by bare name, `caveman`, or full id, `caveman@caveman`) and every other enabled one switched off. `backlog-manager` and every
+ * `@builtin` plugin are kept whatever the list says. Validated by `parseHeadlessConfig` (`shared/agent.ts`), whose twin `orchestrate.mjs` reads the file with.
+ */
+export interface HeadlessConfig {
+  enabled: boolean;
+  plugins: string[];
+}
+
+/**
+ * `GET /api/settings/headless`: the config in force and where it came from — `file`, `default` (no file yet) or `unreadable` (a file that exists but is not
+ * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it).
+ */
+export interface HeadlessSetting {
+  config: HeadlessConfig;
+  source: 'file' | 'default' | 'unreadable';
+}
 
 /**
  * A merge request's pipeline folded to the five states the board draws (GitLab connection spec §6.3). `none` covers both "no pipeline" and every status the

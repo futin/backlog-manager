@@ -57,6 +57,12 @@ minutes in the foreground for GitHub to land it and, under `--fix`, repairs a re
 `origin/<base>` into the PR's own branch. A non-merge outcome leaves auto-merge armed and says so; the skill never merges without `--auto`. The procedure is
 `skills/backlog-execute/references/auto-merge.md`, shared with groom, and the sheet's Auto-merge and Fix toggles are seeded from `prAutoMergeDefault` and
 `prFixDefault`.
+`--low-risk-auto-merge` is the opt-in form of both: legal only beside `--finish pr` (refused otherwise), redundant and ignored beside `--auto-merge`, and
+ignored
+under an `[orchestrator-run` marker. After the PR is open execute runs `tools/low-risk.mjs --base <base>` once; a low-risk verdict (docs-only, tests-only or a
+small patch) proceeds exactly as `--auto-merge --fix`, anything else — including a classifier that was denied, failed or never ran for want of a PR — prints
+one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from `prLowRiskAutoMergeDefault`, and a
+tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
 `skills/backlog-execute/references/pr-mode.md` is the whole flow, and
 [invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge) the reasoning.
 `backlog-groom` has the same finish modes: `--finish in-place|pr`, with `--base <ref>` and `--auto-merge`/`--fix` beside `pr`. In place — the default — a groom
@@ -88,7 +94,9 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   the project's, not the machine's. Since task-50 it also carries `import github [owner/repo] [--no-forms]`, which moves a files project's items onto issues
   through the local API and deletes the files last. Since task-46 it has **two modes**, chosen by that marker and nothing else (see below).
 - `skills/backlog-orchestrate/tools/orchestrate.mjs` — `backlog-orchestrate`'s own CLI, and the run file's only writer. Since task-47 it has two modes of its
-  own, chosen by the same committed marker `backlog.mjs` reads (see below).
+  own, chosen by the same committed marker `backlog.mjs` reads (see below). Since #625 its `headless-settings <id>` verb writes the one settings file each per-item
+  session is launched with — the main tree's `settings.local.json` plus `enabledPlugins: false` for every enabled plugin `settings/headless.json`'s allowlist
+  does not name — and every way it can fail prints nothing, so the launch falls back to `settings.local.json` alone.
 - `skills/backlog-tick/tools/tick.mjs` — `backlog-tick`'s own CLI, and the tick home's only writer (through `tick-state.mjs`, the one file that writes). Four
   subcommands: `decide [--dry-run | --peek]` (`--peek` is the scheduler's pre-spawn gate and exits `10` for `idle`/`busy`; reads the project and prints ONE
   JSON verdict — `execute`, `groom`, `recover`, `busy` or `idle` — taking the lock only for the first two), `record <id> ok|failed --kind groom|execute` (the
@@ -260,7 +268,10 @@ open), `groom <id>` (an ungroomed bug's fix, or a refactor promoted to a task, w
 older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — a `running` or `paused` run, a board-started run with no run file, a
 `started:` marker anywhere in the main checkout or a linked worktree, a live claim or a fresh remote run) or `idle` (nothing worth starting, or a tracker
 project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An omitted `--max-prs` / `--max-plans` is
-`tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378).
+`tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378). `tick.json`'s
+boolean `lowRiskAutoMerge`
+(default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's args and print a `lowRiskAutoMerge` field on
+every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 
 **A tracker project's index is believed only once the poller has read its repo.** The server's cache is in memory and per repo, so after every restart
 `/api/items` lists no rows for a project until that repo's first sync lands — and an empty list read as it stands is `nothing to do`. So `decide` also reads
@@ -376,7 +387,8 @@ the manifest's `from` and `to`, never `base` by name, lists every file of its gr
 any earlier finding it was handed `resolved` or `open` — the report grammar `review.mjs merge` parses. Prose-only drift keeps its severity only where an agent
 or tool acts on the stale text — an instruction file, a contract a reader runs, text a tool parses or a test asserts — and is otherwise a Minor tagged
 `drift: `, which `/backlog-retro` totals as `totals.driftMinors` and drafts a per-project sweep from (#559). It reads the item's `## Plan` / `## Fix` first
-and its `## Outcome` last, for the contract-sweep and red-proof check alone, so the executor's own verdict cannot anchor the review; quotes the plan line, as
+and its `## Outcome` last, for the contract-sweep, red-proof and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one Important, a `fail`
+on a change offered as done Critical), so the executor's own verdict cannot anchor the review; quotes the plan line, as
 `plan: "…"`, in every unkept-promise finding; files an observable behaviour change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never
 Critical or Important on that ground; and runs two named lenses inside its correctness check — a silent-failure lens over every hunk, and a git-history lens
 (`git log -L` against the merge base, at most 5 hunks per group) over the lines the change deletes or rewrites, looking for an undone fix (#568).

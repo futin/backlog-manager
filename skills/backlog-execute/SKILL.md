@@ -17,7 +17,7 @@ it refuses and says so.
 
 Look at the words that came with the trigger. The token `[orchestrator-run` appears **anywhere after the id**, never before it — the id is always the first word
 after the trigger, so a rule that expected the marker to come first would never fire. Its presence anywhere in those words means `backlog-orchestrate`
-dispatched this session and owns the item, the worktree, the branch and everything that happens to the work after this session exits. Five rules hold for as
+dispatched this session and owns the item, the worktree, the branch and everything that happens to the work after this session exits. Six rules hold for as
 long as that marker does:
 
 - **Never escalate to the user.** Not "prefer not to" — a message can still arrive through the dashboard, and answering it is the defect this rule exists for.
@@ -43,7 +43,22 @@ long as that marker does:
   closed, before the turn ends. Kill by that recorded pid, never by pattern — `pkill -f` and `killall` match the human's processes too, and the kill-guard
   hook refuses them machine-wide. Tests, typecheck and build stay foreground-only: the exception is for a server the session itself talks to, never for work
   whose result it would wait on.
-- **In a TRACKER project the marker carries a sixth rule, and an `outcome <path>` clause to go with it.** It reads
+- **Decide what a follow-up commit can undo; stop only for the five reasons.** A choice the plan leaves open is not a question to escalate. First look for
+  the answer where it may already be written — the item and its comments, the PRs and issues it links, `CLAUDE.md`, the `.claude/rules/` files scoped to the
+  files in play, `docs/`, the code — and a choice the record settles is followed, not decided. Anything else a follow-up commit can undo — a name, which
+  helper to reuse, the test strategy, where a guard lives, an internal error shape, copy inside an agreed UX, the smaller of two scopes the item allows — you
+  decide, preferring the smallest answer that lets the work proceed. Stop only for one of these five, numbered as `backlog-orchestrate`'s question rule
+  numbers them: **1** irreversible, or acts outside the repo (data deletion, a production write, anything sent to a person); **2** contradicts the item, a
+  recorded decision (a spec, a decision log, an earlier answer on the item) or the repo's rules; **3** wrong premise — it does not reproduce, it is already
+  fixed, or the evidence says the ask makes things worse; **4** a product fork no document settles and users would notice; **5** a step only the owner can
+  take (a credential, an account, an approval, a purchase). Stopping is the verification-failure path below — nothing moves, `## Outcome` is written, the
+  final message says why — and the Outcome's first line says which: for 2 and 3 it is the `Plan no longer holds: <one line>` contract the run already reads
+  and marks the plan stale on; for 1, 4 and 5 it is `Stopped: reason <n> — <one line>`, and the run's existing failure handling retries or parks it. This
+  holds whatever the run's question mode — the marker does not carry one, and this session never escalates in either.
+
+  Every decision made this way goes into `## Outcome` under a `Decided:` list, the one the owner is likeliest to overrule first and the safest last, one line
+  each: the choice — the alternative it beat — why. With no marker none of this applies: a human started the session and the user is the channel.
+- **In a TRACKER project the marker carries a seventh rule, and an `outcome <path>` clause to go with it.** It reads
   `[orchestrator-run <runId> item <n> of <m> branch backlog/<n> outcome <absolute path>: …]`.
   - **Never run `start`, `stop`, `heartbeat`, `move` or `comment` on the item.** The driver holds the issue's claim for the whole item — it claimed before this
     worktree existed and it releases when the item reaches its terminal stage — and it is the driver that closes the issue. A session that ran any of those
@@ -51,8 +66,8 @@ long as that marker does:
     from any session but the holder or the claim's own run, so this one would be refused rather than quietly obeyed — the rule is enforced now, not only
     written down.
   - **Write the whole `## Outcome` to the path the marker names** — the same text, in the same shape, the archiving and failure sections below both describe,
-    contract-sweep and red-proof lines included. Write it **whether verification passed or failed**: the run reads that file to decide what happened, and an
-    empty one reads as "the session died".
+    contract-sweep, red-proof and `Verify` lines included. Write it **whether verification passed or failed**: the run reads that file to decide what happened,
+    and an empty one reads as "the session died".
   - `show <n>` is still how to read the item, and the id is the bare issue number the marker gives.
 
 No marker means a human started this session and the user is the channel, as always. Everything below applies either way **except where it names the user as
@@ -89,6 +104,11 @@ trigger, once, before `show`:
   without the PR. With either present the mode line names them — `finish mode: pr → PR into <base>, auto-merge, fix`, each flag only when present — and
   `${CLAUDE_PLUGIN_ROOT}/skills/backlog-execute/references/auto-merge.md` is read in full where pr-mode.md §8 says, never earlier. Generic "merge" wording
   in a prompt arms nothing.
+- **`--low-risk-auto-merge` is read in the same pass**, from the same place, and refused the same way: without `--finish pr` → stop and name that rule; never
+  fall back to a mode without the flag, nor to one without the PR. It is an opt-in to `--auto-merge --fix` that pr-mode.md §8 grants only when its classifier
+  (`tools/low-risk.mjs`) calls the PR's diff low-risk. Beside `--auto-merge` it is redundant, not an error: the explicit flag wins, the classifier never runs,
+  and the mode line says `auto-merge` as today. Carried alone, the mode line is `finish mode: pr → PR into <base>, auto-merge if low-risk`. Under an
+  `[orchestrator-run` marker it is ignored like every finish flag is.
 - **The `--review-*` flags are read in the same pass**, from the same place — typed, or inside the backticks of a board prompt's closing sentence — and only
   beside `--finish pr`: `--review-mode same|split` and the model, effort and line-limit flags that follow it (`--review-model`, `--review-effort`,
   `--review-big-model`, `--review-big-effort`, `--review-small-model`, `--review-small-effort`, `--review-small-max-lines`, the value `default` meaning the
@@ -165,7 +185,7 @@ session to.
   archive.
 
 **None of that applies under an `[orchestrator-run` marker.** There, the Outcome goes to the path the marker names and nothing else happens: no `stop`, no
-`move`, no `comment`. The run holds the claim and closes the issue itself — see the marker's own sixth rule above, which is the authority for a tracker item
+`move`, no `comment`. The run holds the claim and closes the issue itself — see the marker's own seventh rule above, which is the authority for a tracker item
 inside a run.
 
 **Heartbeat between long steps.** A claim reads stale after 15 minutes without one, and the next session to contest the item retires it. An execute session that
@@ -305,6 +325,14 @@ the marker section's exception describes. Check the layout, every interaction th
 unit test cannot see. Write what each check showed into `## Outcome`. "Needs a human" for the browser check is acceptable only when no Playwright tool is
 loaded in this session, and the Outcome says that is why (#242).
 
+**When the item has `## Verify`, prove every line of it by running what the line names** — the command, the test file, the CLI call, or the browser check —
+and read the output against what the line says must show. `## Verify` is groom's yes/no checklist (`backlog-groom`, Promote step 4): 3–8 `- ` items, numbered
+by position, line 1 the first `- ` item. "The item has no `## Verify`" means the heading is absent, or has no `- ` item under it (an empty slot capture or the
+issue form left, or prose only). Each line's result goes into `## Outcome` in the fixed shapes Archive step 1 lists, one per Verify line, in order.
+**Any `Verify <n>: fail` means verification failed**: take the "If verification fails, nothing moves" path, never the archive. A Verify line this session
+cannot run — no browser tool loaded, a service that is not up — is a `fail` with that reason — never skipped, never `pass`: an unproved check is exactly what
+the list exists to stop being called done. An item with no `## Verify` executes as before and records the single line `Verify: none on item`.
+
 Verification proves the _work_ does what the item asked. Two further checks prove the _diff_ is finished, and they are here because these two findings dominate
 review: a 2026-09-06 sweep of every fix-verdict review on this machine (29 reviews, four projects) put 14 on "another statement of the old contract left
 standing" and 5 on "a new test that still passes with the change reverted" — 19 of 29, against 8 genuine defects. Both are mechanical checks over a diff this
@@ -363,6 +391,17 @@ picked, and a tracker project does not archive at all — `references/pr-mode.md
    Fixed shapes rather than prose, because the reviewer reads these two lines specifically and treats a missing pair as an Important finding. That is the only
    thing standing between the step above and being quietly skipped in a headless run nobody is watching.
 
+   Beside them, the `## Verify` results — one line per Verify item, in order, `<n>` its position — or, for an item with no `## Verify`, the single line below:
+
+   ```
+   Verify <n>: pass — <the evidence: the command and the output line that shows it, or what the browser showed>
+   Verify <n>: fail — <what was seen instead>
+   Verify: none on item
+   ```
+
+   The reviewer counts these against the item's Verify list too: a missing line is an Important finding, and a `fail` on a change offered as done a Critical
+   one. A `fail` never reaches this step at all — it is the failure path below, whose `## Outcome` carries the same lines.
+
 2. Bill the session and clear the phase marker, but keep the record of when it started:
 
    ```bash
@@ -411,7 +450,8 @@ whatever time was spent and drops `started` along with it, because there's nothi
   and let them stage and commit it themselves — or, under an `[orchestrator-run` marker, list them in the final message instead, because the run commits that
   worktree itself in its next step and no user is reading. The marker overrides `pr` mode too. In `pr` mode (`references/pr-mode.md`) it commits only in the
   tree it cut, or verified clean, for this item; pushes only that tree's own branch, never `<base>` and never with force; and never merges; with
-  `--auto-merge` it arms GitHub auto-merge on its own PR and GitHub merges (`references/auto-merge.md`).
+  `--auto-merge` — or `--low-risk-auto-merge`, when its classifier calls the diff low-risk — it arms GitHub auto-merge on its own PR and GitHub merges
+  (`references/auto-merge.md`).
 - **Never touches `ideas/`, `refactors/` or `out-of-scope/`.** An idea isn't executable by definition, and neither is a refactor — promoting either into a task
   is `backlog-groom`'s job. A rejected item is closed. If `show` resolves the id into any of those three directories, refuse immediately (see Pick an item
   above). Nothing but this rule enforces the idea and refactor halves of it: `start` used to refuse an idea and no longer does, because grooming one is real
@@ -428,6 +468,8 @@ whatever time was spent and drops `started` along with it, because there's nothi
 - **If verification fails, nothing moves.** Covered above — restated here because it's a hard limit, not a suggestion: no proof, no archive.
 - **Never escalates to the user while an `[orchestrator-run` marker holds.** Covered above, and a hard limit for the same reason the one above it is: an
   unattended run has nobody to answer, and a session that stops to negotiate keeps the whole queue waiting on a decision the run was going to make by itself.
+  Never escalating means deciding, or stopping through the Outcome for one of the five reasons ("Decide what a follow-up commit can undo" above) — never
+  inventing an answer to a question that hits one of them.
 
 ## Next
 
