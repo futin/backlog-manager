@@ -21,7 +21,7 @@ are GitHub issues rather than files: there the skills still decide every write, 
 | [subsystems/board.md](subsystems/board.md)           | the client: the five sections, and what the browser derives rather than fetches                                         |
 | [subsystems/releases.md](subsystems/releases.md)     | the board's own versions: `GET /api/releases` from the checkout's tags, the rail's version chip and the What's new drawer |
 | [.claude/DESIGN.md](../.claude/DESIGN.md)            | the client's visual language: the reference design (§1–7, copied from the dashboard) and how this board applies it (§8) |
-| [subsystems/skills.md](subsystems/skills.md)         | the ten skills, the CLIs beneath them, and the reviewer agent                                                           |
+| [subsystems/skills.md](subsystems/skills.md)         | the ten skills, the CLIs beneath them, and the two agents                                                               |
 | [subsystems/invariants.md](subsystems/invariants.md) | the rationale behind the rules whose "why" outruns one line — most encode a failure that already happened               |
 | [workflows/development.md](workflows/development.md) | running the app while you work on it: stack or host, ports, verification, failure modes                                 |
 | [workflows/publishing.md](workflows/publishing.md)   | getting a skill edit out of the working tree and into the installed plugin                                              |
@@ -41,7 +41,7 @@ Deliberately not tracked, and each for a stated reason in [`.docs-sync.yml`](.do
 
 ### The data plane
 
-Seven artefacts hold everything, and the single-writer column is the load-bearing part:
+Eight artefacts hold everything, and the single-writer column is the load-bearing part:
 
 | artefact                                             | one writer                                         | read by                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -52,6 +52,7 @@ Seven artefacts hold everything, and the single-writer column is the load-bearin
 | `~/.backlog-manager/retro/`                          | `skills/backlog-retro/tools/retro.mjs record`      | `retro.mjs sweep`, read-only, for the deltas against the newest record of the same scope                    |
 | `~/.backlog-manager/tick/`                           | `skills/backlog-tick/tools/tick.mjs`               | the server's `tick/` module, read-only, for `GET /api/ticks`                                                |
 | `~/.backlog-manager/reviews/`                        | `skills/backlog-review/tools/review.mjs`           | `review.mjs` alone, the next `scope` on the same branch, for an incremental re-review                      |
+| `~/.backlog-manager/pr-resolve/`                     | `skills/pr-resolve/tools/pr-resolve.mjs`           | the server's `agents/` module, read-only, for `GET /api/agents/pr-resolve`                                   |
 
 The `settings/` row is the one exception to the direction of travel: everything else under `~/.backlog-manager` flows tool → server, and the control file — one
 per project, holding a pause request or a stop request (bug-39) — flows server → tool. The retro home travels nowhere at all — one tool writes it and the same tool reads it back on the next sweep. The run file's own single-writer
@@ -81,9 +82,10 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   bodies through a registry-built allowlist so a file outside every registered `backlog/` cannot be read; a `gh:<owner>/<repo>#<n>` URN goes to the tracker
   adapter instead, gated on the registry the same way. Since task-46 it also holds the app's ONLY writes to anybody's items — eleven guarded POST routes (one,
   `abort`, served from `agents/` because it calls the dashboard) that a tracker project's items go through, refused outright for a `files` project,
-  whose credential never leaves the server. Two git-backed reads live here: the last
-  commit touching an item file (memoised against the files git rewrites) and which items differ from the run's base, `main` by default (memoised nowhere — the edit it reports moves
-  neither of those files).
+  whose credential never leaves the server. Three git-backed reads live here: the last
+  commit touching an item file (memoised against the files git rewrites), which items differ from the run's base, `main` by default (memoised nowhere — the edit it reports moves
+  neither of those files), and whether this machine still holds a tracker item's `execute/<n>` branch and worktree (`GET /api/items/held`, per request), which
+  only words the item modal's Lift review confirmation and decides nothing.
   Every git spawn the server makes is async with a 10 s timeout (`git-run.util.ts`, #277), so a slow repository slows only the routes that read it.
 - **`orchestrator/`** — a read-only view of the run-state directory, current run and archived runs alike, plus two pieces of in-memory bookkeeping that are lost
   on restart on purpose: what the watchdog has done, and which projects this process has just asked to start a run. Since task-48 it also derives the runs
@@ -119,9 +121,11 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
 - **`registry/`** — read-only view of the registry file.
 - **`hub/`** — three read-only Lookout widgets (open work, projects, this machine's run state) at `/api/hub/widgets`, served through the `lookout-widgets`
   package (#249). No actions, so no write path; it reads runs through the pure service read, so a hub poll never arms the watchdog. The run widget opens
-  `/?section=runs&runs=history`, the one URL the client reads (`client/src/lib/deep-link.ts`); the other two open `/`. That reader has one more parameter,
+  `/?section=runs&runs=history`, read by the client's one deep-link reader (`client/src/lib/deep-link.ts`); the other two open `/`.
+  That reader has two more parameters:
   `settings=shared|local|dashboards`, honoured only beside `section=settings`: the launch sheets' "Run on" card links to the Dashboards page with it, because
-  the viewer's stored scope defaults to `local`.
+  the viewer's stored scope defaults to `local`; and `ticket=<KEY>`, honoured only beside `section=jira`, the Jira ticket page's own address, which the client
+  keeps in the bar while that page is on screen (`client/src/lib/ticket-url.ts`).
 - **`tick/`** — the tick breaker's three routes under `/api/ticks`: a `GET` that reads the tick home `tick.mjs` writes (one directory per project, holding
   `state.json`, `lock` and `last-decide.json`) and never writes under it, and the two guarded POSTs that write `tick.json`. Not an outbound-calling module.
 - **`releases/`** — `GET /api/releases`, this checkout's own `vX.Y.Z` tags for the rail's version chip, read through release-kit's reader with every git call
@@ -162,7 +166,8 @@ was given `--base`), or leaves a reviewed branch per item in branch mode, or —
 opens one pull request into the base, and for a tracker project it pushes that base — while execute does the work and groom writes the plans. Execute and groom
 commit and push only when their trigger says `--finish pr` (the board's launch sheet picks it per run), and then only their own branch in their own worktree
 (`execute/<id>`, `groom/<id>`), ending in a pull request rather than a merge; with `--auto-merge` (and optionally `--fix`) they may arm GitHub auto-merge on
-that PR and wait for GitHub to land it, which is still not the skill merging.
+that PR and wait for GitHub to land it, which is still not the skill merging. Execute's `--low-risk-auto-merge` is the opt-in form: it arms auto-merge only
+when `tools/low-risk.mjs` calls the PR's diff low-risk, and otherwise leaves the PR open.
 
 An install is a copy of the pushed `HEAD`, never the working tree; see [workflows/publishing.md](workflows/publishing.md).
 
@@ -178,10 +183,12 @@ Moved from CLAUDE.md on 2026-11-02, which now keeps one line per seam.
 
 The mechanism lives in the subsystem docs linked below, the reasoning behind every rule in [docs/subsystems/invariants.md](subsystems/invariants.md).
 
-- `server/src/` — Nest, every route under `/api`: `health/`, `items/` (items, projects, item bodies, `uncommitted`, the read-only claim lookup, the item-source
+- `server/src/` — Nest, every route under `/api`: `health/`, `items/` (items, projects, item bodies, `uncommitted`, the read-only claim and `held` lookups, the item-source
   adapters, and the ten guarded write routes in `items-write.controller.ts`, which with `abort` (in `agents/`) are the ONLY writes this server makes to
   anybody's items), `agents/` (the dashboard calls — the item `abort` among them — plus the run watchdog, `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link` and `/jira-unlink`,
-  and the 15 s / 60 s reconciler that keeps the Jira link store honest, and `agents/dashboards/` — `dashboards.json`'s reader/writer, the machine offers, health
+  and the 15 s / 60 s reconciler that keeps the Jira link store honest, the board's PR conflict resolve — `POST /api/agents/dispatch-pr-resolve`, which starts
+  a `pr-resolve` session, and `GET /api/agents/pr-resolve`, which reads that skill's outcome files back — and
+  `agents/dashboards/` — `dashboards.json`'s reader/writer, the machine offers, health
   and
   usage reads, and a card's or an Orchestrate run's launch and stop on another machine, whose outbound calls go to remote dashboards and remote boards and are
   part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its in-memory cache, the label bootstrap,
@@ -221,18 +228,19 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   the rail bar below 700 px — and two item readings: the card's `untyped`/assignee/link-out/`queued` badge, and the item modal's age beside the cached body —
   all derived in `lib/tracker.ts`, plus GitHub › Settings' `Sync` card, whose one control is each repo's sync interval, and the read-only `Sources` card on
   Shared Settings (token, reach, connect commands, the Jira row). Jira is drawn only
-  while `GET /api/jira` says configured: a second shell chip beside the tracker's, and five pages under its rail entry — Board, Sessions, Mentions, Setup and,
-  while a ticket key is held, that ticket's page — switched by the tree alone — all derived in `lib/jira.ts`. → [docs/subsystems/board.md](subsystems/board.md)
+  while `GET /api/jira` says configured: a second shell chip beside the tracker's, and four pages under its rail entry — Board, Sessions, Mentions and Setup,
+  switched by the tree alone — plus one ticket's page, which has no rail row: its key lives in the address bar (`?section=jira&ticket=<KEY>`), so the page
+  reloads, pastes and shares, and Back returns to the page it was opened from — all derived in `lib/jira.ts`. → [docs/subsystems/board.md](subsystems/board.md)
 - [`.claude/DESIGN.md`](../.claude/DESIGN.md) — the client's visual language: §1–7 copied from the dashboard, §8 how this board applies it; every component must
   cite its subsection in a header comment. Not a `.claude/rules/` file — those hold the mechanism tier for a path scope, every bullet anchored into
   `invariants.md`.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (`deriveAction`, `dispatchGate`, the item-block ladder `itemLadderBlock`,
-  `DEFAULT_REVIEW_CONFIG` and the run/watchdog predicates both sides must agree on), `theme.css`
+  `DEFAULT_REVIEW_CONFIG`, `parseHeadlessConfig` and the run/watchdog predicates both sides must agree on), `theme.css`
   (five theme palettes), `jira-branch.ts` (a Jira Run's branch-naming rules, which server and launch sheet both import; `jira.mjs` keeps its one hand copy),
   `jira-sessions.ts` (a linked Jira session's state, derived — never stored — so server and client cannot disagree on a row) and `review.ts` (a GitLab MR's
   CodeRabbit review state, derived from the cached facts against the clock).
 - `skills/backlog/`, `skills/backlog-capture/`, `skills/backlog-groom/`, `skills/backlog-execute/`, `skills/backlog-orchestrate/`, `skills/backlog-retro/`,
-  `skills/backlog-tick/`, `skills/backlog-review/`, `skills/jira/` — the skills this repo publishes.
+  `skills/backlog-tick/`, `skills/backlog-review/`, `skills/jira/`, `skills/pr-resolve/` — the skills this repo publishes.
   `skills/backlog/tools/backlog.mjs` is the registry's only writer;
   `skills/backlog-orchestrate/tools/orchestrate.mjs` is the run file's only writer. `skills/backlog-retro/tools/retro.mjs` reads the run-state directory, the
   registry and — by recorded lease id — each run's driver transcript, and owns `~/.backlog-manager/retro/`
@@ -242,6 +250,8 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   through `/api/jira` and writes no file of its own (`link` and `unlink`, which tie this session to a ticket on the board, go through `/api/agents`); its one
   exception, `worktree`, is git only — it fetches and makes the ticket's worktree in a mapped repo. `skills/backlog-review/tools/review.mjs` resolves the
   reviewer config from `settings/review.json`, scopes a change into reviewer groups and merges their reports, and owns `~/.backlog-manager/reviews/`.
+  `skills/pr-resolve/tools/pr-resolve.mjs` guards one resolve per PR with a lock and writes the outcome file the board reads, and owns
+  `~/.backlog-manager/pr-resolve/`; the merge of the PR's base into its head is the skill's, never the tool's.
   **Start orchestrator runs from the board, not by typing the trigger into a terminal.** →
   [docs/subsystems/skills.md](subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each, discovered from this root-level directory by Claude Code's own convention. Currently two:
@@ -272,5 +282,5 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

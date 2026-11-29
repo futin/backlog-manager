@@ -1397,7 +1397,7 @@ descend, so there the same property is enforced rather than kept. `backlog-retro
 process, and `retro-lib.test.mjs` for the modules under `tools/lib/` — and BOTH sit at the `tools/` level for exactly this reason:
 `tools/lib/retro-lib.test.mjs` would read as the natural home, match neither glob, and never run, with no red anywhere to say so.
 
-`backlog-orchestrate`'s suite is split across ten `orchestrate*.test.mjs` files, all at the `tools/` level for the same reason, with the harness they share in
+`backlog-orchestrate`'s suite is split across many `orchestrate*.test.mjs` files, all at the `tools/` level for the same reason, with the harness they share in
 `orchestrate-test-lib.mjs` — a name the glob deliberately does not match, so the lib is imported and never run as a suite (#390). The split exists because
 `node --test` runs files in parallel and the tests inside one file one after another, and concurrency inside a file buys nothing here: the helpers block on
 `spawnSync`, which stalls that file's event loop. As one file it was the whole node run's wall time — 205 s alone on an idle 4-core machine, every other
@@ -2241,7 +2241,8 @@ itself ever changing, which is exactly why this section's own heading used to na
 That list has since outgrown those five, which is the point of keeping it there: `pause` and `stop`, the item writes, Jira's `dispatch-jira` (the second
 session-starting POST) and its `jira-stop`, and the four `/api/dashboards` settings POSTs, guarded because they change which machine a launch may be sent to
 and so are as guarded as the launch itself. The POSTs that list does not carry — Jira's `jira.json` and issue writes, the two `/api/ticks` writes and
-`POST /api/trackers/sync` — carry the same `SameOriginPostGuard` and are pinned in their own route suites.
+`POST /api/trackers/sync`, and also the Jira mention writes, GitLab's `sweep` and `sync` and `POST /api/settings/headless` — carry the same
+`SameOriginPostGuard` and are pinned in their own route suites.
 
 That reach is why the guard sits at the server root beside `security.ts` and `allowed-hosts.ts` rather than inside `agents/`: every module with a POST uses
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
@@ -3733,7 +3734,9 @@ The Jira board cache is the second (`JiraPollerService`, one list per board, `po
 honest the same way; everything below is about the tracker's.
 
 **The pull-request cache is the third, and the only one with no clock of its own** (`PullRequestsService`, Plan B of the source-sections change). It is per
-repo and on demand: a `GET /api/prs` re-reads a repo whose entry is older than 60 s and serves it otherwise, and there is no sweep (the only other read is a single PR's, spliced like a write's re-read: `readOne`, which the resolve route calls), because the only list reader is the shell's one `PullRequestsProvider` — the rail counts open PRs on every page, so the read is no longer a page's —
+repo and on demand: a `GET /api/prs` re-reads a repo whose entry is older than 60 s and serves it otherwise, and there is no sweep of its own (the other reads are a single PR's, spliced like a write's re-read: `readOne`, which the resolve route calls; and
+`refreshNow`, behind a person's `POST /api/github/sweep` — past the TTL for an unnamed `Sync now`, and inside it for a press that names the repo, which the
+PRs page also sends after its own merge, #505), because the only list reader is the shell's one `PullRequestsProvider` — the rail counts open PRs on every page, so the read is no longer a page's —
 and GitHub › PRs and GitHub › Settings' Access card read its answer. Its 60 s fetch is the cadence and the only thing that arms the cache, and it is mounted
 only while a GitHub project is registered, so a machine with none spends no GraphQL budget on a list nobody is drawing, which is what "the poller is armed only
 while something is connected" asks of it. It is kept honest the same way as the other two: `polledAt` rides on
@@ -4200,8 +4203,10 @@ whole lookback, so "present" proves nothing and only "not busy" reads as ended. 
 the link records `quietSince`, the first tick that saw it quiet (cleared by any tick that sees it active), and ends only when that mark is two minutes old as
 well as the link itself — one clock would end a session between two turns of the same conversation. The list is capped, so an absent session is judged `gone`
 only from a list shorter than the cap; a full one proves nothing and the 8-hour backstop decides. An ended session the dashboard shows working again is
-re-attached on its own entry, the backstop's clock restarting, so a resumed session comes back without the history growing. A `starting` entry and a link
-younger than two minutes are never judged — a just-spawned session has no transcript, so the list does not carry it, and absent then means "not yet" — a list
+re-attached on its own entry, the backstop's clock restarting, so a resumed session comes back without the history growing. A `starting` entry is never judged,
+and a link younger than two minutes is never judged on ABSENCE — a just-spawned session has no transcript, so the list does not carry it, and absent then means
+"not yet". A row the list does carry is judged at any age (2026-11-27): an idle one stamps `quietSince` on the tick that delivers it, so the Run gate opens in
+the same tick the strip first reads Quiet, and no link ends early for it, because `quietSince` is never earlier than `startedAt`. A list
 that cannot be read leaves the store exactly as it was (an unreadable answer is not an answer), and a verdict ends a link only if it still names the `(key,
 sessionId)` it was judged for, since the list was read across an await in which a Stop and a fresh Start can have replaced it.
 
@@ -5243,5 +5248,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

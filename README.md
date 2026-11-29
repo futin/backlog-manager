@@ -103,7 +103,8 @@ pause, resume or stop the run afterwards.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
   pause, resume or stop a run, and save its own server-side settings under `~/.backlog-manager/settings/` (the run watchdog's, the tick breaker's, the remote
-  dashboards list, the Jira setup and its session links, the shared time zone, the reviewer's model and effort); every item on screen is rendered from what is
+  dashboards list, the Jira setup and its session links, the Jira mentions you dismissed and your reply drafts, the GitLab sync interval, the shared time
+  zone, the reviewer's model and effort, the plugins an orchestrator run's sessions keep); every item on screen is rendered from what is
   already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through eleven guarded `/api/items/*` routes; an open pull request's
@@ -369,17 +370,21 @@ Five sections behind a side rail, each loaded on first visit. A source's section
 - **GitHub › PRs** — every open pull request on the registered GitHub repos, drawn as Inbox, Matrix or Cards, with chips for draft, review, checks, conflicts,
   behind-base and auto-merge. Every layout carries the same keys — `Merge`, `Auto-merge`, `Update` and `Open ↗` — and one foot under the row: Merge asks once
   there, with the method picker inside its confirm, and the outcome line follows (`branch updated` once an update lands). A blocked action is disabled with its
-  reason beside it. GitHub › Settings holds each repo's sync interval.
+  reason beside it. On a conflicting PR, Merge's menu also offers **Resolve conflicts**, which starts a `pr-resolve` session that merges the base in and
+  pushes, or stops and says which files need a person; its status line follows on the row. GitHub › Settings holds each repo's sync interval.
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition; Setup holds the boards,
-  the repositories each project maps to, and the skills a Run can start. A card's Run ▾ starts a session in the ticket's worktree, or copies its prompt.
+  the repositories each project maps to, and the skills a Run or a merge request's review can start. A card's Run ▾ starts a session in the ticket's
+  worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
+  Children & comments), in a modal or on a full ticket page whose address you can reload or share.
   Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before
-  finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. With GitLab connected, a ticket's Detail
-  adds a Delivery pane — Pushed → MR open → Review → Pipeline → Merged — and a **Request review** or **Fix review** button that opens the launch sheet for a
-  session on the merge request's CodeRabbit review.
+  finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions
+  of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab draws one row per
+  target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix review** button
+  that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills instead.
 - **Runs** — History (live and finished orchestrator runs, their cost, time and rework, with pause, resume and stop), Watchdog (the sweeper that resumes a
   crashed run) and Ticks (each project's tick record, its halt, and its Reset).
-- **Settings** — Local (this browser), Shared (this machine: time zone, tick caps, the reviewer's model and effort, each source's token status) and
-  Dashboards (the home dashboard's gates and the other machines this board can launch on).
+- **Settings** — Local (this browser), Shared (this machine: the run watchdog, time zone, tick caps, the reviewer's model and effort, the plugins an
+  orchestrator run's sessions keep, each source's token status) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
 
 Two chips sit above the well while a source is connected: the GitHub poller's POLL and API meters, and Jira's. A version chip at the foot of the rail opens a
 **What's new** drawer with every release ([releases](docs/subsystems/releases.md)).
@@ -396,14 +401,15 @@ on it, and drop the image at `docs/board.png`._
 
 Everything lives in `.env`, and `.env.example` documents each key — except the rows marked "Not in `.env.example`" below (`BM_ORCH_HOME`,
 `BM_ORCH_CONTROL_HOME`, `BM_TRACKER_SYNC_FILE`, `BM_GITLAB_SYNC_FILE`, `BM_JIRA_FILE`, `BM_TICK_FILE`, `BM_TICK_HOME`, `BM_DASHBOARDS_FILE`, `BM_TIMEZONE_FILE`,
-`BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_REVIEW_FILE`, `BM_REVIEW_HOME`, `BM_PR_RESOLVE_HOME`, `BM_GITLAB_REVIEW_BOT`,
+`BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_REVIEW_FILE`, `BM_REVIEW_HOME`, `BM_HEADLESS_FILE`, `BM_PR_RESOLVE_HOME`, `BM_GITLAB_REVIEW_BOT`,
 `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
 only `retro.mjs` reads, `BM_RETRO_HOME` and `BM_CLAUDE_PROJECTS`, come from the shell that runs it, not from `.env`. So does `BM_REVIEW_HOME`, which only
-`review.mjs` reads; `BM_REVIEW_FILE` moves the file only for the process it is set in, so the server and the skill's shell each need it. The tables leave
+`review.mjs` reads; `BM_REVIEW_FILE` moves the file only for the process it is set in, so the server and the skill's shell each need it, and the same holds
+for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. The tables leave
 out, on purpose,
 `BM_IMPORT_PACE_MS` (the pace of `backlog.mjs import`, default 1000 ms, documented in `skills/backlog/SKILL.md`) and the seams that exist for the test suites:
-`BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS` and
-`BM_JIRA_FETCH_TIMEOUT_MS`.
+`BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS`,
+`BM_JIRA_FETCH_TIMEOUT_MS`, `BM_API_TIMEOUT_MS`, `BM_API_CALL_TIMEOUT_MS`, `BM_GH_TIMEOUT_MS` and `BM_HEADLESS_LIST_TIMEOUT_MS`.
 
 ### Core
 
@@ -477,6 +483,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_TIMEZONE_FILE`     | `~/.backlog-manager/settings/timezone.json`         | The board's one shared time zone (Settings › Shared), which every clock, day group and date on the board is drawn in. The server writes it through `POST /api/settings/timezone`; no file, or one that does not parse, means each browser keeps its own zone. Not in `.env.example` |
 | `BM_REVIEW_FILE`       | `~/.backlog-manager/settings/review.json`           | Which model and effort review a change (Settings › Shared › Reviewer). The server is its one writer, through `POST /api/settings/review`; `review.mjs` reads the same path, honouring the same variable, whenever a review is given no `--review-*` flag. No file means the defaults; one that cannot be used means the defaults too, and the card says so. Not in `.env.example` |
 | `BM_REVIEW_HOME`       | `~/.backlog-manager/reviews/`                       | Where `review.mjs` keeps each branch's last review, which an incremental re-review measures from — its one writer and its one reader; the server never touches it. Not in `.env.example` |
+| `BM_HEADLESS_FILE`     | `~/.backlog-manager/settings/headless.json`         | Which plugins an orchestrator run's per-item sessions keep (Settings › Shared › Orchestrator plugins; `backlog-manager` and `superpowers` when absent). The server is its one writer, through `POST /api/settings/headless`, and refuses to replace a file that exists but is not a valid config; `orchestrate.mjs headless-settings` reads the same path, honouring the same variable, and trims nothing when it cannot use it. Not in `.env.example` |
 | `BM_PR_RESOLVE_HOME`   | `~/.backlog-manager/pr-resolve/`                    | One outcome file and one lock per pull request a `pr-resolve` session worked. `pr-resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/pr-resolve.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
 
 </details>
@@ -575,5 +582,5 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

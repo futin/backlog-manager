@@ -53,11 +53,12 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `env.util.ts`        | `jiraEnv()` — the three variables, read per call, trimmed, never cached; `JIRA_ENV` is their one spelling and `isJiraHostname` the site check; `repoRoots()` reads `BM_REPO_ROOTS` (`REPO_ROOTS_ENV`), `null` on a host-run API |
 | `config.util.ts`     | `readJiraConfig()` and the per-entry readers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, the seven writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults` (with `parseRepoDefaultsWrite`), `writeSkill`, `deleteSkill` (with `parseSkillWrite`), `writeSkillOrder` (with `parseSkillOrder`), and their three refusals `JiraConfigUnreadableError`, `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`), `JiraSkillOrderStaleError` |
-| `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`); the gateway, the one auth header, the call counter, the deadline; `jqlString` |
+| `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`), plus since the mention reply a third, `addComment`; the gateway, the one auth header, the call counter, the deadline; `jqlString` |
 | `errors.util.ts`     | `accessOf` and `jiraHttpError` — the one mapping from a Jira response to an access state and to an HTTP error (spec §8)                        |
 | `identity.ts`        | `JiraBootState` — the four boot answers, the token kind, the site-level `access`/`detail`, the 429 window and the 15 s → 5 min back-off        |
 | `map-issue.ts`       | `mapJiraIssue`, `pickSprintField`, `categoryOf`, `JIRA_ISSUE_FIELDS` and the Done window (`JIRA_DONE_WINDOW_DAYS`)                             |
-| `adf.ts`             | `adfToMarkdown` — Atlassian Document Format to Markdown, read side only; `ADF_PLACEHOLDER_RE`                                                  |
+| `adf.ts`             | `adfToMarkdown` — Atlassian Document Format to Markdown, the read side (a `hardBreak` is written as a Markdown hard break, two trailing spaces or a backslash, never a bare `\n` — #573); `ADF_PLACEHOLDER_RE`; re-exports `replyDoc` |
+| `adf-write.ts`       | `replyDoc` — the write side, the one document this server sends Jira: a mention reply's Markdown, lexed by `marked` (the client preview's tokenizer), into the ADF subset a comment body may hold, opening with the @-mention; a construct a container does not allow degrades to text, never an error (#571) |
 | `block.ts`           | `renderTicketBlock` — one issue as plain text: the facts, the description, the subtasks (capped at `JIRA_BLOCK_CHILDREN_CAP`, 30); read by `?format=text` and `jira.mjs show` — no Run prompt carries it since 2026-11-11 |
 | `poller.service.ts`  | `JiraPollerService` — the ticker, the boot sequence, the per-board caches, every fresh read the routes make, and since phase 3 `assignToMe`, `transitionIssue`, the splice and the sweep's newest-wins rule |
 | `unwrap.util.ts`     | `unwrapJira` — a poller outcome as its value or its §8 error, shared by both controllers so a failure means the same on every route (phase 3); `jiraWriteOrThrow` (phase 5a) — an issue write's outcome with its two own refusals, hoisted out of the write controller so the two write routes and `dispatch-jira` answer a failure in the same words |
@@ -72,7 +73,8 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `mentions-check.util.ts` | the pure judge of one ticket's comments: is an open mention the user's own, newer than their latest comment, not dismissed |
 | `mentions.util.ts` | the mentions' shared shapes and helpers (the excerpt, the ADF walk's output, the summary) |
 | `mentions.store.ts` | the dismissals' and reply drafts' file I/O (`~/.backlog-manager/settings/jira-mentions.json`); the server is its one writer, no skill reads it |
-| `jira.module.ts`     | `JiraModule` — the two controllers, the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`) and since phase 5a `JiraLiveService`, all three exported for `AgentsModule` to import, never the reverse |
+| `session-id.util.ts` | `isSessionId`, `SESSION_ID_RE` — the shape a session id must have to be compared, named and put in the dashboard's stop URL; here so the draft route and store can use it, re-exported by `agents/jira-agents.controller.ts` |
+| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`, all four exported for `AgentsModule` to import, never the reverse |
 
 `agents/` holds the other half of Run, in `jira-agents.controller.ts` (five POSTs: `dispatch-jira`, `jira-stop`, `jira-link`, `jira-unlink` and
 `jira-open-desktop`), `jira-dispatch.service.ts` (`JiraDispatchService`: dispatch, stop, link, unlink and the desktop hand-over),
@@ -288,7 +290,9 @@ live `reply` link for that exact key and session id (409 `no reply session for <
 phase-1 code ignores the key — pruned on save by the dismissals' clock. `/mentions/draft/discard` `{ key }` drops it (200 even when there is none). `/mentions/reply`
 `{ key, text }` is the one route that posts (`poller.postReply`): the open-mention check with dismissals and `answeredAt` applied (409 `<KEY> has no open mention — it was
 answered or dismissed`, the draft kept), single-flight per key (409 `a reply to <KEY> is already being posted`), then `POST issue/{key}/comment` with an ADF body that
-opens with an @-mention of the comment's author. A 401 or 403 from Jira gains ` — the token needs write:comment:jira`. A POST Jira never answered — a transport failure,
+opens with an @-mention of the comment's author.
+The draft is Markdown (the reply prompt asks for it) and `replyDoc` (`adf-write.ts`) converts it, so headings, lists, tables, code and quotes reach Jira as
+formatting (#571). A 401 or 403 from Jira gains ` — the token needs write:comment:jira`. A POST Jira never answered — a transport failure,
 the 10 s deadline or a 5xx — may still have landed, so it is not a failure but 502 `Jira did not confirm the reply to <KEY> — it may have posted; …`, the draft kept and
 the key marked uncertain: the next post on that key first reads the thread's newest comments and adopts one of mine made since the attempt as the posted reply (the same
 200, no second POST), and posts only when there is none; a read that fails posts nothing. On success the ticket leaves the cache, `answeredAt[key]`
@@ -807,5 +811,5 @@ another's links.
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

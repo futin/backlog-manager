@@ -106,6 +106,8 @@ click, so a review is decided on the age of the last read and the sheet's half i
 - **`GET /api/gitlab`** → `GitlabPayload { status, jiraProjects, mrs }`, built from memory. `status` is `GitlabStatus` (state, site, user, `armed`,
   `retryAt`, `mappedRepos`, `foundHosts`, `problems`, `interval`); `jiraProjects` maps each Jira key to its `GitlabProjectView`s (`path`, `repo`, `polledAt`,
   `capped`, `failed`, `repos` — the review candidates); `mrs` is every cached `GitlabMr` with its `keys` and `review`.
+  Each also carries `headSha`, GitLab's `sha` from the MR list (`null` when the payload omits it): a push moves it, a comment or an approval does not, so it
+  is what the client keys a pipeline Ignore on (#588, `lib/ignored-steps.ts`).
 - **`POST /api/gitlab/sweep`** (`SameOriginPostGuard`) → `arm()`, then `sweepNow()`: 200 `{ ok: true }`, 409 when not armed, 429 with `retryAt` inside the
   window. It waits for the sweep up to `GITLAB_SWEEP_WAIT_MS`, then answers 200 and lets the sweep finish behind it. The Sources row's Read again calls it
   beside the GitHub and Jira sweeps (`lib/sweep.ts`).
@@ -143,5 +145,5 @@ suites that mount `SettingsView` (whose Sources card needs the provider) without
   sources:
     - server/src/gitlab
   kind: subsystem
-  verified: eb9940783be8b1731d3a383b463654ad76976cc9
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

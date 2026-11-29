@@ -5,12 +5,12 @@ them (the files on disk, or a polled GitHub repo), reading the orchestrator's ru
 boards `~/.backlog-manager/settings/jira.json` defines (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
 (`gitlab/`), serving the Hub's three read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
 by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
-file and no run file; the only bytes it owns are eleven files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
+file and no run file; the only bytes it owns are files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
 `tracker-sync.json`, since Jira phase 2 `jira.json`, since the Jira sessions work its link store `jira-links.json`, for the tick breaker `tick.json`, for
 the machine list `dashboards.json` and, for the board's one
-time zone, `timezone.json`, for the reviewer, `review.json`, for the GitLab poller's cadence, `gitlab-sync.json`, and for the orchestrator's plugin allowlist,
-`headless.json` (all `settings/`). Its writes to
-Jira itself (phase 3's issue assign and transition) are calls, not files.
+time zone, `timezone.json`, for the reviewer, `review.json`, for the GitLab poller's cadence, `gitlab-sync.json`, for the orchestrator's plugin allowlist,
+`headless.json`, and for the Jira mentions' dismissals and reply drafts, `jira-mentions.json` (all `settings/`). Its writes to
+Jira itself (phase 3's issue assign and transition, and the mentions' reply comment) are calls, not files.
 
 ## Modules
 
@@ -37,11 +37,13 @@ write routes still reach `writerFor`, whose refusal names the bad repo. It never
 project whose marker this build cannot read would otherwise render a stale clone's files as ghosts. A project with no store at all still reads `missing: true`
 and `source: null`. `ItemsService` dispatches over the registered adapters and refuses two claiming one kind at boot.
 
-Two git-backed reads live here and they cache differently on purpose. The last commit touching an item file (`git-dates.util.ts`) is memoised per project
+Three git-backed reads live here and they cache differently on purpose. The last commit touching an item file (`git-dates.util.ts`) is memoised per project
 against the mtimes of `index` and `logs/HEAD` — the files git rewrites whenever the answer can change. The uncommitted read (`uncommitted.util.ts`) is memoised
 **nowhere**: a working-tree edit, the exact event it reports, moves neither of those files, so the same key would answer "clean" forever after its first hit.
+The held lookup (`held.util.ts`, below) is memoised nowhere too: a branch deleted a second ago has to read as gone on the next open.
 
-Both are async and time-bounded since #277: every git spawn in this server goes through `runGit` (`git-run.util.ts`) with a 10 s timeout, so a slow repository
+All three are async and time-bounded (the first two since #277): every git spawn in this server goes through `runGit` (`git-run.util.ts`) with a 10 s timeout,
+so a slow repository
 makes the routes that need git slow and leaves every other route (`/api/health` included) answering normally. A timeout lands in each site's existing failure
 branch — the date read falls back to `created`, the uncommitted read answers `known: false`, `originRepo` answers `null`, an unprovable base is the 400 a
 missing branch gets, an unreadable branch list is empty. The date read also shares one in-flight spawn between concurrent misses for the same project and
@@ -193,7 +195,8 @@ the poller's to record and is a 200 here.
 **The PRs page** ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2). `pulls.query.ts` holds the GraphQL — one list query per repo
 (open PRs and the repo's merge settings), the single-PR query, the two auto-merge mutations — sent through `GithubClient.graphql`, whose answers are recorded
 into GraphQL's own rate pool (`graphqlRate`), never REST's. `pulls.service.ts` (`PullRequestsService`) is the per-repo, on-demand cache: no timer, a read only
-inside `GET /api/prs` or a write; an entry is re-read once the later of its last success (`polledAt`) and its last attempt is `PR_TTL_MS` (60 s) old, so a
+inside `GET /api/prs`, a write's re-read, a GitHub sweep (`refreshNow`) or the resolve route's one-PR read (`readOne`, spliced like a re-read, below under
+`agents/`); an entry is re-read once the later of its last success (`polledAt`) and its last attempt is `PR_TTL_MS` (60 s) old, so a
 failing repo is retried once a minute too; a failure keeps the last rows and their `polledAt`; a limit sleeps one pool of the entry — `rest` or `graphql`, the one the
 failed request spent, since GitHub counts them apart (#395) — and a secondary one the poller's repo as well (marking it `rate-limited` there too). The list
 read checks `graphql`; merge and update-branch check `rest` and the poller's own REST sleep. A sweep naming the repo makes the entry due at once (above). An accepted update-branch makes the entry due again `PR_UPDATING_MS` (30 s) later, inside the TTL, so the
@@ -444,8 +447,9 @@ the run `stop` stay home-only: they act on a run file, and a remote run has none
 Every new outbound read — the offers' dashboard and board reads, usage, and a remote's status — is held to 5 s. Home keeps its 4 s health and 15 s management
 reads, and every spawn and stop keeps 10 s.
 
-`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `orchestrate` and `resume` — the four that spawn something (`jira-stop`, `jira-link` and
-`jira-open-desktop` answer 409 with the same sentence; `jira-unlink` calls nothing and is not gated). `status` exists to report that gate, so it answers either
+`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `orchestrate` and `resume` — the five that spawn something (`jira-stop`,
+`jira-link` and `jira-open-desktop` answer 409 with the same sentence, `sessions/:id/subagents` a 409 `agents are off`; `jira-unlink` calls nothing and is
+not gated). `status` exists to report that gate, so it answers either
 way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes its own
 settings file, one looks at local git. `pause` being independent of the switch is deliberate rather than incidental — a pause is a fact on this machine's own
 disk about a run that is already going, so gating it would mean a run started while dispatch was on could never be stopped after somebody turned it off.
@@ -638,5 +642,5 @@ origin guard, the derive-never-accept rule for dispatch, and the watchdog's armi
   sources:
     - server/src
   kind: subsystem
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->
