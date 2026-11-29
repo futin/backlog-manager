@@ -14,7 +14,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import { COUPLING_ROWS, rowWatchdog } from '../helpers/watchdog-coupling';
-import { watchdogStoodDown } from '../../shared/agent';
+import { DEFAULT_MODEL, watchdogStoodDown } from '../../shared/agent';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun, RunWatchdog, WatchdogEventKind } from '../../shared/types';
 
@@ -313,6 +313,8 @@ describe('watchdog sweeper', () => {
     expect(body.prompt).toBe('/backlog-orchestrate --resume');
     expect(String(body.name).startsWith('watchdog resume ')).toBe(true);
     expect(body.permissionMode).toBe('auto');
+    // #640 — a watchdog resume goes through spawnResume too, so it names the model.
+    expect(body.model).toBe(DEFAULT_MODEL);
 
     const entry = state().entry(fixture.runId);
     expect(entry?.attempts).toBe(1);

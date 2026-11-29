@@ -218,7 +218,8 @@ export const MODELS: readonly string[] = ['opus', 'sonnet', 'haiku', 'fable'];
 
 /**
  * The model a spawn gets when the caller names none. A bare `claude -p` takes the host CLI's own default, which was Sonnet on this machine — so "no
- * choice" silently meant a cheaper model than the one the board's runs are meant to use. Applied by `AgentsService` at both spawn sites; the skill's dispatch
+ * choice" silently meant a cheaper model than the one the board's runs are meant to use. Applied by `AgentsService` at every home spawn site — dispatch/launch
+ * and orchestrate when the request names no valid model, resume and abort always (#640); the skill's dispatch
  * lines and the reviewer agent carry the same value literally, since neither can import from here; test/agents/default-model.test.ts holds them to it.
  */
 export const DEFAULT_MODEL = 'opus';

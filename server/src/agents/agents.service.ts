@@ -1421,11 +1421,20 @@ export class AgentsService {
       // and plan() both document for an unattended session: asking for the
       // most a host allows is how a convenience becomes an incident, and a
       // session that stops on the first tool call it cannot self-approve
-      // does nothing at all. No model/effort/remoteControl: a resume is not
-      // a new choice about how to run the queue, it is the SAME run picking
-      // up where its own heartbeat stopped, so there is no new preference to
-      // express here.
-      permissionMode: clampMode('auto', status.spawnMaxPermission)
+      // does nothing at all. No effort/remoteControl: a resume is not a new
+      // choice about how to run the queue, it is the SAME run picking up where
+      // its own heartbeat stopped, so there is no new preference to express
+      // here — and the request body's `model` is still never read.
+      permissionMode: clampMode('auto', status.spawnMaxPermission),
+      // But the model is NOT omitted (#640). Omitting it does not mean "the
+      // same model as before": the dashboard's argv then carries no
+      // `--model`, so the resumed driver ran on the host CLI's own default —
+      // the silent downgrade DEFAULT_MODEL exists to prevent. The run file
+      // records no model, so there is no earlier choice to repeat, and
+      // DEFAULT_MODEL — what a board-started run with no pick ran on — is the
+      // closest truthful value. A resume is home-only (readAgentsConfig()), so
+      // the home rule is the one that applies.
+      model: DEFAULT_MODEL
     });
 
     // task-17. Two conditions, and the STATUS one is the load-bearing half:
@@ -1672,7 +1681,9 @@ export class AgentsService {
         // 'auto', clamped — the same trade every unattended session in this
         // file makes. An abort removes worktrees and branches, so a session
         // that cannot self-approve its own git calls would do nothing at all.
-        permissionMode: clampMode('auto', status.spawnMaxPermission)
+        permissionMode: clampMode('auto', status.spawnMaxPermission),
+        // Never omitted (#640): no `--model` means the host CLI's default — see DEFAULT_MODEL's comment in shared/agent.ts.
+        model: DEFAULT_MODEL
       });
       return { abortSession: result.sessionId, abortRefused: null };
     } catch (e) {

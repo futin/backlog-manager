@@ -8,7 +8,7 @@ import request from 'supertest';
 import { AppModule } from '../../server/src/app.module';
 import { AgentsService } from '../../server/src/agents/agents.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
-import { projectDispatchGate } from '../../shared/agent';
+import { DEFAULT_MODEL, projectDispatchGate } from '../../shared/agent';
 import { listenLoopback } from '../helpers/app';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -265,7 +265,8 @@ describe('POST /api/agents/resume', () => {
       project: '-abs-alpha',
       prompt: '/backlog-orchestrate --resume',
       name: `resume ${basename(projectPath)}`,
-      permissionMode: 'auto'
+      permissionMode: 'auto',
+      model: DEFAULT_MODEL
     });
   });
 
@@ -327,7 +328,7 @@ describe('POST /api/agents/resume', () => {
 
   // --- Case 10: nothing from the body reaches the spawn but `project` -------
 
-  it('drops a caller-supplied prompt, ids and model — only the constant prompt reaches the dashboard', async () => {
+  it('drops a caller-supplied prompt and ids, and sends DEFAULT_MODEL rather than the caller’s model — only constants reach the dashboard', async () => {
     const sent = stubDashboard({ ok: true }, 'auto');
     writeRun({
       ...fixture,
@@ -340,7 +341,9 @@ describe('POST /api/agents/resume', () => {
       project: projectPath,
       prompt: 'rm -rf /',
       ids: ['x'],
-      model: 'opus'
+      // Not 'opus': the caller's value must differ from DEFAULT_MODEL, or the
+      // assertion below could not tell the constant from a value passed through.
+      model: 'haiku'
     }).expect(201);
 
     const spawn = sent.find((s) => s.url.endsWith('/api/spawn'));
@@ -349,7 +352,10 @@ describe('POST /api/agents/resume', () => {
       project: '-abs-alpha',
       prompt: '/backlog-orchestrate --resume',
       name: `resume ${basename(projectPath)}`,
-      permissionMode: 'auto'
+      permissionMode: 'auto',
+      // #640 — never omitted: no `--model` would run the resumed driver on the
+      // host CLI's own default.
+      model: DEFAULT_MODEL
     });
   });
 
@@ -422,7 +428,8 @@ describe('POST /api/agents/resume', () => {
       project: '-abs-alpha',
       prompt: '/backlog-orchestrate --resume',
       name: `resume ${basename(projectPath)}`,
-      permissionMode: 'auto'
+      permissionMode: 'auto',
+      model: DEFAULT_MODEL
     });
   });
 

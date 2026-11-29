@@ -2253,7 +2253,8 @@ it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an inj
 `dispatchDefaultModel` / `dispatchDefaultEffort` (`client/src/lib/settings.ts`, mirroring the dashboard's own `spawnDefaultModel` / `spawnDefaultEffort`) are
 per-device like every other key there, default to `''` — no pick — and are clamped against the same `MODELS`/`EFFORTS` the sheet renders, so a stored name can
 never be one the selects cannot show. For the model, "no pick" does not mean the CLI decides: `AgentsService` fills `DEFAULT_MODEL` (`shared/agent.ts`, `opus`)
-at both spawn sites when the request names no valid model, because a bare `claude -p` takes the host CLI's own default — Sonnet on this machine — and the
+at every home spawn site — dispatch/launch and orchestrate when the request names no valid model, and the orchestrator resume and abort spawns always,
+since neither reads a model from its request (#640) — because a bare `claude -p` takes the host CLI's own default — Sonnet on this machine — and the
 orchestrator's execute sessions were running on a different model from the driver the board launched. `backlog-orchestrate`'s dispatch lines and the reviewer
 agent carry the same value literally, since neither can import from `shared/`; `test/agents/default-model.test.ts` holds them to the constant. Remembering the _last pick_ stays rejected: a sticky `max` from last week quietly spending on a trivial
 groom is the failure a per-launch control exists to prevent, and a default you set once in a row you can go and read is the opposite arrangement. Permission
