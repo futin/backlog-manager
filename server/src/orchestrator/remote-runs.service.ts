@@ -71,7 +71,8 @@ export class RemoteRunsService {
             comments: this.poller.comments(repo),
             issueTitle: (n) => this.poller.issue(repo, n)?.title ?? null,
             localRunIds,
-            nowMs
+            nowMs,
+            writers: this.poller.writerLookup(repo)
           })
         );
       } catch (err) {
@@ -97,7 +98,11 @@ export class RemoteRunsService {
     if (number === null) return [];
     const resolved = resolveSource(project, KNOWN);
     if (resolved.kind !== 'tracker' || !isRepo(resolved.marker.repo)) return [];
-    return claimsFor(Number(number[1]), this.poller.comments(resolved.marker.repo)).map((c) => ({ commentId: c.commentId, host: c.record.host ?? null }));
+    const repo = resolved.marker.repo;
+    return claimsFor(Number(number[1]), this.poller.comments(repo), this.poller.writerLookup(repo)).map((c) => ({
+      commentId: c.commentId,
+      host: c.record.host ?? null
+    }));
   }
 
   /** The floor `RemoteStartingService.markItem` records: the highest claim comment id on the item right now, `0` when it has none. */

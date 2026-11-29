@@ -1907,11 +1907,11 @@ answer:
   so without this a click, or an orchestrator run through `executeHeldGate`, executes it twice. Execute only, a files item only, per request; a failed read is not held.
   A session that reused a clean linked worktree on its own branch made neither name, and nothing on disk ties that branch to the item, so its item stays unguarded
   until the PR merges, and its final message says so.
-- **An outsider filed this item and no groom has pinned its body** — `unvettedBlock` (`shared/agent.ts`, #341): a tracker bug or task whose author is not
-  OWNER, MEMBER or COLLABORATOR, mapped to `unvetted: true` until a live claim of ours carries `pin` equal to the body's hash. It reads `UNVETTED_REASON`, and
-  the server's `plan` and `dispatch()` refuse with the same sentence, for the same reason the open PR does: the mark is derived from the tracker, which any
-  machine's spawn can see. It sits after the open PR, which is the stronger fact, and before plan-review, because a groom has to vet the body first;
-  `itemLadderBlock` holds that order.
+- **An outsider filed this item and no groom has pinned its body** — `unvettedBlock` (`shared/agent.ts`, #341): a tracker bug or task whose author is not OWNER,
+  nor a MEMBER or COLLABORATOR with write access (#595), mapped to `unvetted: true` until a live claim of ours carries `pin` equal to the body's hash. It reads
+  `UNVETTED_REASON`, and the server's `plan` and `dispatch()` refuse with the same sentence, for the same reason the open PR does: the mark is derived from the
+  tracker, which any machine's spawn can see. It sits after the open PR, which is the stronger fact, and before plan-review, because a groom has to vet the body
+  first; `itemLadderBlock` holds that order.
 - **Its plan awaits a person's review** — `planReviewBlock` (`shared/agent.ts`), the last rung of `itemLadderBlock`: a plan a tick groomed carries
   `plan-review` until a person approves it, and the board, `plan` and `dispatch()` refuse with `PLAN_REVIEW_REASON`. The reasoning is the tick's, in
   [a tick does one unit](#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review). The board's one addition (#368) is that while
@@ -4721,12 +4721,30 @@ a stranger's instructions handed to a headless session with this machine's tools
 body a groom approved, so an issue's author could rewrite the plan after a person had read it, and execute would read the live body.
 
 **Why the gate is on the AUTHOR, not on every issue.** On GitHub only an issue's author and accounts with write access can edit its body. A trusted author
-(`OWNER`/`MEMBER`/`COLLABORATOR`) therefore means every possible editor of that body is trusted, and the only issues that need a vetting record are the ones an
-outsider filed. Gating every issue instead was weighed and rejected: it would have locked every already-groomed item on every tracker board until somebody
-re-groomed it, to close a hole that only exists for one kind of author. The trust rule is ONE function, `trustedAssociation`, shared with `trustedAuthor` —
-the claim-comment check #362 added — and with `parseAttention`, which drops an outsider's imitation of a `bm:attention` comment (#266), so "who is inside the
-repo" cannot mean one thing for a comment and another for an issue. Absent is trusted there for
-the same reason: every issue and comment the API returns states an association, so only an object built in a test lacks one.
+(`OWNER`, or — since #595 — a `MEMBER`/`COLLABORATOR` GitHub confirms can write) therefore means every possible editor of that body is trusted, and the only
+issues that need a vetting record are the ones an outsider filed. Gating every issue instead was weighed and rejected: it would have locked every
+already-groomed item on every tracker board until somebody re-groomed it, to close a hole that only exists for one kind of author. The trust rule is ONE
+function, `trustedAssociation`, shared with `trustedAuthor` — the claim-comment check #362 added — and with `parseAttention`, which drops an outsider's
+imitation of a `bm:attention` comment (#266), so "who is inside the repo" cannot mean one thing for a comment and another for an issue. Absent is trusted there
+for the same reason: every issue and comment the API returns states an association, so only an object built in a test lacks one.
+
+**Why `MEMBER` and `COLLABORATOR` need a write check (#595).** The paragraph above rested on "a trusted author is somebody who can edit the body", and #341
+shipped the trust set as `OWNER`/`MEMBER`/`COLLABORATOR` on that premise. It does not hold for those two: `MEMBER` means the author belongs to the
+repository's organisation, `COLLABORATOR` that they were added to the repository, and either may come with read access only — while anyone can comment on a
+public issue. So a read-only org member could post a claim (blocking a real session by holding the lowest comment id), pin an outsider's body (vetting a
+stranger's plan for execution) or hang a `bm:attention` banner on another machine's run. The association is now evidence to CHECK, not a verdict: the poller
+asks `GET /repos/{repo}/collaborators/{login}/permission` once per such login per `WRITER_TTL_MS` (an hour), caches the answer per repo, and
+`trustedAssociation` reads that cache synchronously — `admin`/`maintain`/`write` trust, anything else and a `404` do not. It FAILS CLOSED: a login not yet
+asked, a `5xx`, a timeout or a token that cannot read permissions leaves that author untrusted, because the alternative — trusting until told otherwise — is
+the hole. `OWNER` needs no check (it is the repository's own account) and absent stays trusted for the reason above. `GithubSource.allClaims` resolves the
+claimants in the comments it just read before it parses them, so a writing member's own session can win its claim on a cold cache rather than losing to its own
+unread permission — and it asks `fresh`, past the `WRITER_RETRY_MS` hold-off the sweep keeps after a failed read, because that hold-off caps what a 15-second
+poll spends, not what a person's start or stop may ask: inheriting it turned one failed read on a restart into five minutes of every claim operation on that
+login's issues refusing, retries included (#595 review). The claim protocol is the one reader that cannot fail closed by dropping: a RIVAL writer's lower-id claim, dropped because its permission
+read failed, is invisible, and two sessions both win. So `allClaims` refuses the whole read while `unresolvedClaimants` names a `MEMBER`/`COLLABORATOR` who
+posted a claim and is still unresolved after the read — `claim` then reports an error rather than a win, `editClaim` a refusal rather than `no claim`, and
+`pinBody` its unpinned warning. A resolved read-only verdict still drops the claim; only "do not know" refuses. The cost is one request per distinct member
+login per hour, and nothing for a repo whose comments are all the owner's.
 
 **Why the pin lives in the claim comment, and not in the body.** The obvious record — the `bm:groomed-at` footer `body` already writes — lives IN the body, and
 the body's author can type it; it also names a commit, not a body. The claim comment is the one record on an issue that only a trusted account can carry:

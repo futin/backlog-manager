@@ -296,6 +296,16 @@ export class GithubClient {
     return this.request<GithubPull>('GET', `${API}/repos/${repo}/pulls/${number}`, opts);
   }
 
+  /** One account's permission on the repository (#595) — `GET /repos/{repo}/collaborators/{login}/permission`, whose `permission` is `admin`, `write`,
+   *  `read` or `none` (GitHub folds `maintain` into `write` and `triage` into `read` there). The trust rule's evidence for a `MEMBER`/`COLLABORATOR`,
+   *  whose association alone does not say they may write; `permissionVerdict` (`poller.service.ts`) maps the answer, a `404` meaning not a collaborator.
+   *  `login` is URL-encoded because it arrives off a comment, not from this code. */
+  async collaboratorPermission(repo: string, login: string, opts: { token: string }): Promise<GithubResponse<{ permission?: string }>> {
+    const bad = refuseRepo<{ permission?: string }>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.request<{ permission?: string }>('GET', `${API}/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, opts);
+  }
+
   /** One page of ONE issue's comments — the claim protocol's read. Paginated
    *  the way `issues` is: this returns a page and its `next` link, and the
    *  caller follows the cursor with `page()`. A per-issue read rather than the
@@ -597,10 +607,13 @@ export interface GithubIssue {
   labels: ({ name: string } | string)[];
   assignees?: { login: string }[] | null;
   pull_request?: { url?: string; merged_at?: string | null } | null;
+  /** The issue's AUTHOR — the login `mapIssue` hands the trust rule (#595), since a `MEMBER`/`COLLABORATOR` author is trusted only once their permission
+   *  was read as write. GitHub returns it on every issue; `null` for a deleted account. */
+  user?: { login: string } | null;
   /** The issue AUTHOR's relationship to the repository, as GitHub states it on every issue it returns — `GithubComment.author_association`'s vocabulary.
-   *  `mapIssue` reads it (#341): only the author and accounts with write access can edit an issue body, so an author outside `OWNER`/`MEMBER`/`COLLABORATOR`
-   *  is the one case whose body nobody trusted wrote. Optional, and absent read as "not stated", for the comment field's reason: only a hand-built issue
-   *  carries none. */
+   *  `mapIssue` reads it (#341): only the author and accounts with write access can edit an issue body, so an author `trustedAssociation` does not trust —
+   *  outside `OWNER`, or a `MEMBER`/`COLLABORATOR` without a write permission read (#595) — is the one case whose body nobody trusted wrote. Optional,
+   *  and absent read as "not stated", for the comment field's reason: only a hand-built issue carries none. */
   author_association?: string;
 }
 
@@ -630,7 +643,8 @@ export interface GithubComment {
   html_url: string;
   user?: { login: string } | null;
   /** The author's relationship to the repository, as GitHub states it on every comment it returns — `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`,
-   *  `NONE` and a few more. `parseClaim` reads it (#266): on a public repo anybody may comment, and only the first three can be a session of ours.
+   *  `NONE` and a few more. `parseClaim` reads it (#266): on a public repo anybody may comment, and only the first three can be a session of ours — the
+   *  last two only when their repository permission was read as write (#595), since neither association implies it.
    *  Optional because a comment this code builds by hand carries none, and absent is read as "not stated", never as an outsider. */
   author_association?: string;
   created_at: string;

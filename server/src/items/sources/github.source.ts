@@ -1,6 +1,18 @@
 import { Injectable } from '@nestjs/common';
 
-import { claimsByIssue, claimsFor, currentClaim, isLive, liveClaims, newestClaim, renderClaim, winner, type ParsedClaim } from '../../tracker/claim';
+import {
+  claimantLogins,
+  claimsByIssue,
+  claimsFor,
+  currentClaim,
+  isLive,
+  liveClaims,
+  newestClaim,
+  renderClaim,
+  unresolvedClaimants,
+  winner,
+  type ParsedClaim
+} from '../../tracker/claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from '../../tracker/labels';
 import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-issue';
@@ -138,7 +150,8 @@ export class GithubSource implements ItemSource, ItemWriter {
 
     // One pass over the repo's comments for the whole render, rather than one
     // per issue — see `claimsByIssue` for the arithmetic.
-    const claims = claimsByIssue(this.poller.comments(repo));
+    const writers = this.poller.writerLookup(repo);
+    const claims = claimsByIssue(this.poller.comments(repo), writers);
     const items: BacklogItem[] = [];
     const errors: string[] = [];
     for (const issue of this.poller.issues(repo)) {
@@ -147,6 +160,7 @@ export class GithubSource implements ItemSource, ItemWriter {
         repo,
         project,
         claims.get(issue.number) ?? [],
+        writers,
         this.poller.reviewLifted(repo, issue.number),
         this.poller.reviewPullOpen(repo, issue.number)
       );
@@ -208,7 +222,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       found.issue,
       found.repo,
       project,
-      claimsFor(found.issue.number, this.poller.comments(found.repo)),
+      claimsFor(found.issue.number, this.poller.comments(found.repo), this.poller.writerLookup(found.repo)),
+      this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
       this.poller.reviewPullOpen(found.repo, found.issue.number)
     );
@@ -1161,7 +1176,7 @@ export class GithubSource implements ItemSource, ItemWriter {
     const number = issueNumberFor(id, repo);
     if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${id} does not name an issue in ${repo}` } };
 
-    const cached = currentClaim(claimsFor(number, this.poller.comments(repo)), Date.now());
+    const cached = currentClaim(claimsFor(number, this.poller.comments(repo), this.poller.writerLookup(repo)), Date.now());
     if (cached !== null) return { ok: true, value: { commentId: cached.commentId, record: cached.record } };
 
     // The fallback. Serialised on this item's chain like every other call that
@@ -1219,11 +1234,31 @@ export class GithubSource implements ItemSource, ItemWriter {
 
   /** Every claim on one issue, fresh off the network and paginated to the end.
    *  Fresh because the protocol's whole job is to see a comment posted a second
-   *  ago, which no cache can promise. */
+   *  ago, which no cache can promise.
+   *
+   *  The permission verdicts are resolved over THESE comments before they are parsed (#595): a `MEMBER`/`COLLABORATOR` claim counts only once their write
+   *  permission is known. A rival writer's claim the poller has not resolved yet would otherwise read as untrusted and drop out, its lower id invisible, so
+   *  two sessions could both win. So a claim whose author is STILL unresolved after the read — a 5xx or timeout on the permission request, or the repo
+   *  asleep on a limit — refuses the whole read rather than dropping it, exactly as a failed comment read does: `claim` reports an error instead of a win,
+   *  `editClaim` a refusal instead of `no claim`, and `pinBody` its warning instead of a silent skip. A RESOLVED read-only verdict still drops the claim;
+   *  only "do not know" refuses.
+   *
+   *  It asks about the CLAIMANTS only (`claimantLogins`) and `fresh` — past the sweep's `WRITER_RETRY_MS` hold-off (#595 review, F4). Inheriting that
+   *  hold-off made one failed read refuse every claim operation on that login's issues for five minutes, retries included; asking fresh costs at most one
+   *  request per unresolved claimant per operation, and a still-failing read refuses exactly as before. */
   private async allClaims(repo: string, number: number, token: string): Promise<WriteOutcome<ParsedClaim[]>> {
     const comments = await this.allComments(repo, number, token);
     if (!comments.ok) return comments;
-    return { ok: true, value: claimsFor(number, comments.value) };
+    await this.poller.resolveWriters(repo, claimantLogins(comments.value), token, { fresh: true });
+    const writers = this.poller.writerLookup(repo);
+    const unresolved = unresolvedClaimants(comments.value, writers);
+    if (unresolved.length > 0) {
+      return {
+        ok: false,
+        refusal: { refused: 'upstream', error: `could not check write access for ${unresolved.join(', ')}, who hold claims on #${number} — try again shortly` }
+      };
+    }
+    return { ok: true, value: claimsFor(number, comments.value, writers) };
   }
 
   /** Every comment on one issue, fresh and paginated to the end, absorbed into the cache — `allClaims`'s read, and `state`'s outcome dedupe (#348), which

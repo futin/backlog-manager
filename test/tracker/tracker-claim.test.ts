@@ -1,4 +1,16 @@
-import { CLAIM_HEARTBEAT_SKEW_MS, claimsFor, currentClaim, isLive, newestClaim, parseClaim, renderClaim, winner } from '../../server/src/tracker/claim';
+import {
+  CLAIM_HEARTBEAT_SKEW_MS,
+  claimsFor,
+  currentClaim,
+  isLive,
+  newestClaim,
+  parseClaim,
+  renderClaim,
+  trustedAssociation,
+  winner,
+  writerLogins,
+  type WriterLookup
+} from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord } from '../../shared/types';
 import type { GithubComment } from '../../server/src/tracker/github.client';
@@ -14,6 +26,16 @@ import type { GithubComment } from '../../server/src/tracker/github.client';
  */
 
 const NOW = Date.parse('2026-09-18T12:00:00.000Z');
+
+/** A lookup that has resolved nobody — what a fresh process reads before the poller's first permission check. Every fixture below with no
+ *  `author_association` reads as trusted without asking it, so this changes nothing for them; the #595 rows pass their own. */
+const NO_WRITERS: WriterLookup = () => undefined;
+
+/** A lookup answering `verdict` for every login — the two ends of #595's write check. */
+const writers =
+  (verdict: boolean | undefined): WriterLookup =>
+  () =>
+    verdict;
 
 function record(over: Partial<ClaimRecord> = {}): ClaimRecord {
   return {
@@ -43,7 +65,7 @@ function comment(over: Partial<GithubComment> = {}): GithubComment {
 describe('renderClaim / parseClaim', () => {
   it('round-trips a plain record', () => {
     const r = record();
-    expect(parseClaim(comment({ body: renderClaim(r) }))).toEqual(r);
+    expect(parseClaim(comment({ body: renderClaim(r) }), NO_WRITERS)).toEqual(r);
   });
 
   /* `released`, `run` and `state` together. `run` became a declared shape in
@@ -57,7 +79,7 @@ describe('renderClaim / parseClaim', () => {
       run: { runId: 'run-1', startedAt: '2026-09-18T11:00:00Z', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' },
       state: ['anything', 7, null]
     });
-    expect(parseClaim(comment({ body: renderClaim(r) }))).toEqual(r);
+    expect(parseClaim(comment({ body: renderClaim(r) }), NO_WRITERS)).toEqual(r);
   });
 
   /* Once, not twice: `parseClaim`'s membership test is a substring check, so a
@@ -99,37 +121,37 @@ describe('renderClaim / parseClaim', () => {
 
   it('round-trips a record carrying a host', () => {
     const r = record({ host: 'futin@linux-box' });
-    expect(parseClaim(comment({ body: renderClaim(r) }))).toEqual(r);
+    expect(parseClaim(comment({ body: renderClaim(r) }), NO_WRITERS)).toEqual(r);
   });
 
   /* No `v: 2` for this field: a claim an older build wrote parses here with
      `host` simply absent, and absent means "the machine was not recorded" —
      never "local", which is the inference this whole bug is about. */
   it('parses a v-1 claim with no host key, leaving host undefined', () => {
-    const parsed = parseClaim(comment());
+    const parsed = parseClaim(comment(), NO_WRITERS);
     expect(parsed?.host).toBeUndefined();
     expect(parsed?.session).toBe('A');
   });
 
   it('answers null for a comment with no marker', () => {
-    expect(parseClaim(comment({ body: 'just a conversation comment' }))).toBeNull();
+    expect(parseClaim(comment({ body: 'just a conversation comment' }), NO_WRITERS)).toBeNull();
   });
 
   it('answers null for a marker with no fenced block', () => {
-    expect(parseClaim(comment({ body: `${CLAIM_MARKER}\n\nsomebody deleted the json\n` }))).toBeNull();
+    expect(parseClaim(comment({ body: `${CLAIM_MARKER}\n\nsomebody deleted the json\n` }), NO_WRITERS)).toBeNull();
   });
 
   it('answers null for a fenced block that is not JSON', () => {
-    expect(parseClaim(comment({ body: `${CLAIM_MARKER}\n\n\`\`\`json\n{ not json\n\`\`\`\n` }))).toBeNull();
+    expect(parseClaim(comment({ body: `${CLAIM_MARKER}\n\n\`\`\`json\n{ not json\n\`\`\`\n` }), NO_WRITERS)).toBeNull();
   });
 
   it('answers null for a version this build does not know', () => {
     const body = renderClaim(record()).replace('"v": 1', '"v": 2');
-    expect(parseClaim(comment({ body }))).toBeNull();
+    expect(parseClaim(comment({ body }), NO_WRITERS)).toBeNull();
   });
 
   it('answers null for a body this app never wrote at all', () => {
-    expect(parseClaim(comment({ body: null }))).toBeNull();
+    expect(parseClaim(comment({ body: null }), NO_WRITERS)).toBeNull();
   });
 });
 
@@ -142,15 +164,29 @@ describe('parseClaim and untrusted comments (#266)', () => {
   }
 
   it.each(['NONE', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN'])('ignores a claim written by an outsider (%s)', (association) => {
-    expect(parseClaim(comment({ author_association: association }))).toBeNull();
+    expect(parseClaim(comment({ author_association: association }), NO_WRITERS)).toBeNull();
   });
 
-  it.each(['OWNER', 'MEMBER', 'COLLABORATOR'])('accepts a claim written by a %s', (association) => {
-    expect(parseClaim(comment({ author_association: association }))).toEqual(record());
+  it('accepts a claim written by the OWNER without asking the write lookup', () => {
+    expect(parseClaim(comment({ author_association: 'OWNER' }), writers(false))).toEqual(record());
+  });
+
+  /* #595: MEMBER and COLLABORATOR say nothing about write access — an org member with read access, or an outside collaborator added read-only, carries one
+     and can comment on any public issue. Each is trusted only once the poller's permission check has answered `write` for that very login. */
+  it.each(['MEMBER', 'COLLABORATOR'])('accepts a claim written by a %s with write access', (association) => {
+    expect(parseClaim(comment({ author_association: association, user: { login: 'writer' } }), (login) => login === 'writer')).toEqual(record());
+  });
+
+  it.each(['MEMBER', 'COLLABORATOR'])('ignores a claim written by a read-only %s (#595)', (association) => {
+    expect(parseClaim(comment({ author_association: association, user: { login: 'reader' } }), writers(false))).toBeNull();
+  });
+
+  it.each(['MEMBER', 'COLLABORATOR'])('ignores a claim written by a %s whose write access is not resolved yet — fail closed', (association) => {
+    expect(parseClaim(comment({ author_association: association, user: { login: 'unknown' } }), NO_WRITERS)).toBeNull();
   });
 
   it('ignores the audit-s repro: a run with nothing but an id, and a null finished', () => {
-    expect(parseClaim(comment({ body: forged({ run: { runId: 'x' }, finished: null }) }))).toBeNull();
+    expect(parseClaim(comment({ body: forged({ run: { runId: 'x' }, finished: null }) }), NO_WRITERS)).toBeNull();
   });
 
   it.each([
@@ -169,20 +205,20 @@ describe('parseClaim and untrusted comments (#266)', () => {
     ['a counter that is not a number', { counters: { groomElapsed: '1', executeElapsed: 0, groomTokens: 0, executeTokens: 0 } }],
     ['a non-string host', { host: 42 }]
   ])('ignores a claim with %s', (_label, patch) => {
-    expect(parseClaim(comment({ body: forged(patch) }))).toBeNull();
+    expect(parseClaim(comment({ body: forged(patch) }), NO_WRITERS)).toBeNull();
   });
 
   /* A heartbeat is stamped by the server a moment before the edit that carries it, so the comment's own `updated_at` — GitHub's clock, not the writer's —
      bounds it. A far-future one is clamped to that bound plus the skew allowance, and then goes stale on the ordinary clock. */
   it('clamps a heartbeat from the future to the comment-s updated_at plus the skew allowance', () => {
-    const parsed = parseClaim(comment({ body: forged({ heartbeat: '2099-01-01T00:00:00.000Z' }), updated_at: '2026-09-18T11:59:00Z' }));
+    const parsed = parseClaim(comment({ body: forged({ heartbeat: '2099-01-01T00:00:00.000Z' }), updated_at: '2026-09-18T11:59:00Z' }), NO_WRITERS);
     expect(parsed?.heartbeat).toBe(new Date(Date.parse('2026-09-18T11:59:00Z') + CLAIM_HEARTBEAT_SKEW_MS).toISOString());
     expect(isLive(parsed!, Date.parse('2026-09-18T11:59:00Z') + CLAIM_HEARTBEAT_SKEW_MS + CLAIM_STALE_MS)).toBe(false);
   });
 
   it('leaves a heartbeat inside the skew allowance exactly as written', () => {
     const heartbeat = new Date(Date.parse('2026-09-18T11:59:00Z') + CLAIM_HEARTBEAT_SKEW_MS - 1000).toISOString();
-    expect(parseClaim(comment({ body: forged({ heartbeat }) }))?.heartbeat).toBe(heartbeat);
+    expect(parseClaim(comment({ body: forged({ heartbeat }) }), NO_WRITERS)?.heartbeat).toBe(heartbeat);
   });
 });
 
@@ -196,12 +232,12 @@ describe('claimsFor', () => {
       comment({ id: 99, issue_url: 'https://api.github.com/repos/futin/x/issues/310' }),
       comment({ id: 33 }),
       comment({ id: 50, body: 'not a claim' })
-    ]);
+    ], NO_WRITERS);
     expect(claims.map((c) => c.commentId)).toEqual([12, 33, 40]);
   });
 
   it('answers an empty list for an issue with no claims', () => {
-    expect(claimsFor(7, [comment({ id: 1 })])).toEqual([]);
+    expect(claimsFor(7, [comment({ id: 1 })], NO_WRITERS)).toEqual([]);
   });
 });
 
@@ -309,5 +345,54 @@ describe('currentClaim', () => {
 
   it('answers null for an issue nobody has claimed', () => {
     expect(currentClaim([], NOW)).toBeNull();
+  });
+});
+
+/* #595. The one trust rule over an `author_association`: absent and OWNER on their own say-so, MEMBER and COLLABORATOR only behind a write verdict for the
+   author's login, and everything else never — whatever the lookup answers. */
+describe('trustedAssociation (#595)', () => {
+  it.each<[string | undefined, string | null | undefined, boolean | undefined, boolean]>([
+    [undefined, undefined, undefined, true],
+    ['OWNER', 'owner', false, true],
+    ['MEMBER', 'm', true, true],
+    ['MEMBER', 'm', false, false],
+    ['COLLABORATOR', 'c', undefined, false],
+    ['COLLABORATOR', 'c', true, true],
+    ['MEMBER', null, true, false],
+    ['MEMBER', undefined, true, false],
+    ['MEMBER', '', true, false],
+    ['CONTRIBUTOR', 'x', true, false],
+    ['NONE', 'x', true, false],
+    ['FIRST_TIME_CONTRIBUTOR', 'x', true, false]
+  ])('%s by %s with the lookup answering %s → %s', (assoc, login, verdict, expected) => {
+    expect(trustedAssociation(assoc, login, writers(verdict))).toBe(expected);
+  });
+
+  it('asks the lookup for the author’s own login, and only for a MEMBER or COLLABORATOR', () => {
+    const asked: string[] = [];
+    const lookup: WriterLookup = (login) => {
+      asked.push(login);
+      return true;
+    };
+    trustedAssociation('OWNER', 'o', lookup);
+    trustedAssociation(undefined, 'a', lookup);
+    trustedAssociation('NONE', 'n', lookup);
+    trustedAssociation('MEMBER', 'm', lookup);
+    expect(asked).toEqual(['m']);
+  });
+});
+
+describe('writerLogins (#595)', () => {
+  it('collects each distinct MEMBER and COLLABORATOR login once, and nobody else', () => {
+    const logins = writerLogins([
+      { author_association: 'OWNER', user: { login: 'o' } },
+      { author_association: 'MEMBER', user: { login: 'm' } },
+      { author_association: 'MEMBER', user: { login: 'm' } },
+      { author_association: 'COLLABORATOR', user: { login: 'c' } },
+      { author_association: 'NONE', user: { login: 'n' } },
+      { user: { login: 'absent' } },
+      { author_association: 'MEMBER', user: null }
+    ]);
+    expect([...logins].sort()).toEqual(['c', 'm']);
   });
 });

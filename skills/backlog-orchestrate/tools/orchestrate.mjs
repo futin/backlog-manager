@@ -2297,7 +2297,7 @@ function executeHeldGate(held, verdict) {
 // cannot import it. The board's Run button, the server's plan/dispatch ladder, this gate and backlog-execute's own refusal all say it.
 const UNVETTED_REASON = 'filed from outside the repo — groom it to vet the plan';
 
-// A tracker issue filed by someone outside the repo (author association not OWNER/MEMBER/COLLABORATOR) whose body no trusted groom has pinned carries
+// A tracker issue filed by someone outside the repo (not OWNER or a writing MEMBER/COLLABORATOR, #595) whose body no trusted groom has pinned carries
 // `unvetted` on the API item. Its plan is text a stranger wrote, and a run that executes it hands a stranger's instructions to a headless session with this
 // machine's tools — so it reads ready to `gateItem` and must not reach dispatch. Shaped exactly like `planReviewGate` — `ungroomed`, the reason first,
 // `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids` naming one says why rather than silently running nothing.

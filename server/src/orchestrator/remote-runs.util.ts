@@ -10,7 +10,7 @@ import type {
   RunStage,
   RunVerification
 } from '../../../shared/types';
-import { claimsByIssue, trustedAssociation } from '../tracker/claim';
+import { claimsByIssue, trustedAssociation, type WriterLookup } from '../tracker/claim';
 import type { ParsedClaim } from '../tracker/claim';
 import type { GithubComment } from '../tracker/github.client';
 
@@ -172,12 +172,13 @@ export interface ParsedAttention {
  * the leading `@login ` mention removed: the mention exists to make a phone
  * buzz, and the Runs page already knows who it is talking to.
  *
- * Its author must pass `trustedAssociation`, the rule `parseClaim` applies (#266): `attention` posts through a token of ours, so a marker in an outsider's
+ * Its author must pass `trustedAssociation`, the rule `parseClaim` applies (#266) — over the author's login and `writers` since #595, so a read-only org member
+ * is as outside as a stranger: `attention` posts through a token of ours, so a marker in an outsider's
  * comment is an imitation — on a public tracker repo anyone can comment, and without this one forged line would hang a "needs answers" banner with text of
  * the outsider's choosing on a real remote run.
  */
-export function parseAttention(comment: Pick<GithubComment, 'body' | 'author_association'>): ParsedAttention | null {
-  if (!trustedAssociation(comment.author_association)) return null;
+export function parseAttention(comment: Pick<GithubComment, 'body' | 'author_association' | 'user'>, writers: WriterLookup): ParsedAttention | null {
+  if (!trustedAssociation(comment.author_association, comment.user?.login, writers)) return null;
   const body = comment.body ?? '';
   const newline = body.indexOf('\n');
   const first = (newline === -1 ? body : body.slice(0, newline)).replace(/\r$/, '');
@@ -204,6 +205,9 @@ export interface DeriveRemoteRunsInput {
   /** Every run id this machine holds a run file for — current or archived. */
   localRunIds: ReadonlySet<string>;
   nowMs: number;
+  /** The poller's permission verdicts for the repo (#595) — `TrackerPollerService.writerLookup`. Claims and attention comments by a `MEMBER` or
+   *  `COLLABORATOR` count only where it answers `true`. */
+  writers: WriterLookup;
 }
 
 const ISSUE_TAIL = /\/issues\/(\d+)$/;
@@ -348,12 +352,12 @@ function statusOf(claims: readonly ParsedClaim[], nowMs: number): { status: Remo
  * to no run and are ignored.
  */
 export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
-  const { repo, project, issueTitle, localRunIds, nowMs } = input;
+  const { repo, project, issueTitle, localRunIds, nowMs, writers } = input;
   const comments = [...input.comments];
 
   // runId → issue number → that issue's claims in this run.
   const groups = new Map<string, Map<number, ParsedClaim[]>>();
-  for (const [issueNumber, claims] of claimsByIssue(comments)) {
+  for (const [issueNumber, claims] of claimsByIssue(comments, writers)) {
     for (const claim of claims) {
       const runId = claim.record.run?.runId;
       if (!isString(runId) || localRunIds.has(runId)) continue;
@@ -369,7 +373,7 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
   // Attention comments, keyed by run.
   const attention = new Map<string, Array<{ at: string; commentId: number; entry: RunAttention }>>();
   for (const comment of comments) {
-    const parsed = parseAttention(comment);
+    const parsed = parseAttention(comment, writers);
     if (parsed === null || !groups.has(parsed.runId)) continue;
     const tail = isString(comment.issue_url) ? ISSUE_TAIL.exec(comment.issue_url) : null;
     if (tail === null) continue;
