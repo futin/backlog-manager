@@ -14,6 +14,7 @@ import {
   UNKNOWN,
   archiveStem,
   gateBug,
+  gateTask,
   isZombieStatState
 } from './orchestrate.mjs';
 import {
@@ -1469,6 +1470,18 @@ test('gateBug refuses a deferral Fix, not only exactly "unknown"', () => {
   for (const fix of ['The real fix — not the placeholder.', 'Not decided by the caller, so default to stratified.']) {
     assert.deepEqual(gateBug(`## Cause\n\nc\n\n## Fix\n\n${fix}\n`).reasons, [], `expected ${JSON.stringify(fix)} to pass`);
   }
+});
+
+// #639: the board (`sectionText`, server/src/items/parse.util.ts) and the tick (tick-lib.mjs) match a section's start heading case-insensitively, so a
+// `## fix` or `## plan` body reads as groomed there. The gate must find the same heading, or it refuses as "heading is missing" an item every other reader
+// calls ready, and the run never drains it. The FIX case pins that a lowercase heading is still gated, not skipped.
+test('gateBug and gateTask find a ## Fix / ## Plan heading whatever its case (#639)', () => {
+  assert.deepEqual(gateBug('## Cause\n\nc\n\n## fix\n\nreal fix\n').reasons, []);
+  const placeholder = gateBug('## Cause\n\nc\n\n## FIX\n\nunknown\n').reasons;
+  assert.equal(placeholder.length, 1);
+  assert.match(placeholder[0], /## Fix is still a placeholder/);
+  assert.deepEqual(gateTask('## Goal\n\ng\n\n## plan\n\nstep one\n').reasons, []);
+  assert.deepEqual(gateTask('## Goal\n\ng\n\n## Plan\n\nstep one\n').reasons, []);
 });
 
 test('the gate\'s UNKNOWN is a copy of server/src/items/parse.util.ts\'s', () => {
