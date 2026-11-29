@@ -26,6 +26,10 @@ as a plain load does — an old `?section=board` included, since it names no sec
 it once, in a `useState` initializer for the no-flash reason — the Runs page through the same `setRunsMode` the tree calls, the Settings page through `update({ settingsScope
 })` in a layout effect — then records the section as a rail click would and strips the parameters with `history.replaceState`, so a reload reopens
 where the reader has gone since.
+One pair is kept rather than stripped (#580): `ticket=<KEY>` beside `section=jira`, valid only as that pair and only when `isJiraKey` passes, is the Jira
+ticket page's address, so `App` opens that page from it and keeps the pair in the bar (rewritten by `ticketAddress`, any other parameter dropped) while the
+page is on screen; a `ticket=` that is not half of a valid pair is stripped. How the address follows the page is
+[jira.md](jira.md#the-client-phase-2-the-modals-controls-phase-3)'s.
 
 `jira` (Jira phase 2) is a member of the list unconditionally, because `resolveLegacySection` runs in a `useState` initializer before `GET /api/jira` has
 answered; the conditional half is the shell's. The rail's `drawn` skips the Jira row unless the shell's one `useJira` says `configured: true`, or the status is
@@ -86,11 +90,15 @@ The chip shares the rail's foot card (`.rail-foot`) with `API connected` or `API
 answer — an error is `down`, an answer `ok`, nothing until either — with no poller of its own.
 
 The rail's pending counts (restyle spec §4.9a, per page since `docs/superpowers/specs/2026-11-16-rail-pending-counts-design.md`) are built by `railCounts`
-(`lib/rail-counts.ts`) from three inputs: the PRs payload and `liveCount`, handed down from `App` as `counts` so the rail reads nothing for them, and
-`useJiraNeedsYou`, which `SideRail` reads itself because `JiraSessionsProvider` mounts inside the shell's own return and a read above it would get the
-context's empty default. Each lands as a `Pill` on the sub-row of the page that holds the items — GitHub › PRs (`openPrCount`, every open PR, amber while
-`needsYouCount` is above zero and grey otherwise), Runs › History (the live runs, grey), Jira › Sessions (amber) — and the section's top row draws
-`sectionTotal`, their sum, as an `aria-hidden` span while its tree is drawn so no count is announced twice. Zero draws no pill.
+(`lib/rail-counts.ts`) from four inputs: the PRs payload and `liveCount`, handed down from `App` as `counts` so the rail reads nothing for them,
+`useJiraNeedsYou`, which `SideRail` reads itself because `JiraSessionsProvider` mounts inside the shell's own return and a read above it would get the context's
+empty default, and the Jira status payload's mentions summary (`mentions.count` off `useJiraContext()`, `null` before the first check reading as none). Each
+lands as a `Pill` on the sub-row of the page that holds the items — GitHub › PRs (`openPrCount`, every open PR, amber while `needsYouCount` is above zero and
+grey otherwise), Runs › History (the live runs, grey), Jira › Sessions (amber), Jira › Mentions (amber, the tickets holding a mention that waits on the reader,
+each ticket once) — and the section's top row draws `sectionTotal`, their sum, as an `aria-hidden` span while its tree is drawn so no count is announced twice.
+Zero draws no pill. The two Jira pills are buttons (`onOpen`, handed into `railCounts` by `SideRail`, which owns the stores they write): Mentions' click sets
+the Jira page to `mentions` and changes section, with no filter to set. The top row's sum keeps a click only while exactly one page counts; with both Jira pages
+counting it is a plain pill and the click reaches the row.
 
 The Jira › Sessions row carries the Needs-you count, summed onto the Jira row (Jira sessions spec §7.4, C4): `useJiraNeedsYou`
 (`client/src/hooks/useJiraNeedsYou.ts`) reads the shell's one
@@ -120,15 +128,15 @@ table is the documentation half. The two are meant to agree; a primitive added t
 | `Band`                 | `.ui-band`        | `title`, `sub?`, `children` (right slot), `className?` (the page's layout class)                 | every page: Board, Runs History, Runs Watchdog, Archive, Settings               |
 | `Sheet`, `SheetHead`   | `.ui-sheet`       | `Sheet{children, as?, className?}`; `SheetHead{title, sub?, right?}`                             | Runs (Live, History, detail), Watchdog (Watching, Activity), `SettingsRow`'s card |
 | `FigureStrip`, `Figure`| `.ui-figure`      | `FigureStrip{children, cols?: 3\|5, testId?, className?}`; `Figure{label, value?, unit?, line?, tone?, wide?, title?, testId?, children?}` | Runs History (six cells, the sixth `wide`), Watchdog (three)                     |
-| `Chip`                 | `.ui-chip`        | `variant?: outline\|ink\|flat\|danger`, `size?: 32\|28`, `pressed?`, `as?: button\|label\|a`, `href?`, `icon?`, `onClick?`, `disabled?`, `title?`, `type?`; forwards a `ref` to the button, so a chip can be a `Popover`'s `anchor` | every band and control row, `RunControls`, `GatedChip`, both sheets, load-more |
+| `Chip`                 | `.ui-chip`        | `variant?: outline\|ink\|flat\|danger\|warn` (`warn`: `.ui-pill-warn`'s tint and ink on the chip base), `size?: 32\|28`, `pressed?`, `as?: button\|label\|a`, `href?`, `icon?`, `onClick?`, `disabled?`, `title?`, `type?`; forwards a `ref` to the button, so a chip can be a `Popover`'s `anchor` | every band and control row, `RunControls`, `GatedChip`, both sheets, load-more, `MentionMark` (`warn`, 28 px) |
 | `GatedChip`            | none (draws `.ui-chip`) | `gateBlock`, `otherBlock`, `idleTitle`, `reverify?`, `recheck`, `onActivate`, `variant?`, `size?`, `children` (a node, or a function of `blocked`) — the disabled half is `gateView` (`lib/gate-view.ts`) | `DispatchButton` (card and modal), the Board band's Orchestrate chip |
 | `Pill`                 | `.ui-pill`        | `tone?: neutral\|live\|warn\|bad\|done`, `title?`, `raised?` (on the page ground: `--strip` + `--hairline`), `off?` (a state any tone can be in — `ui-pill-off` beside the tone class) | column counts, run mode, stage words, `crashed`, `paused`, `uncommitted`, `DashboardDetail`'s model and effort pills (`off` for one the machine may not run) |
 | `Dot`                  | `.ui-dot`         | `size?: 8\|10`, `breathe?`, and either `tone?` or `hue` (1–8, through `project-hue.ts`)          | card foot, column header, run chip, Runs rows, modal facts                     |
 | `PollAge`              | `.ui-poll`        | `tone: StateTone`, `age: string \| null`, `polled` — a 7 px toned dot and the bare age, `polled …` on its title and in sr-only text (§8.9.1, mock A) | the Jira band, twice: `JiraBandSub` and `GitlabBandLine` |
 | `RunOn`                | `.ui-run-on`      | `offers: ProjectOffers`, `value`, `onChange` (draws nothing below two machines)                  | `LaunchSheet`, `ModesStep` (Orchestrate step 3)                                 |
 | `Marker`               | `.ui-marker`      | `tone: groomed\|kind\|done\|stale\|untyped\|machine`, `children`, `title?`    | `ItemCard`'s marker row (Board and Archive draw the same card); the Jira card draws no marker since the Board became parent lanes |
-| `SpreadBar`            | `.ui-spread`      | `done`, `doing`, `todo`, `caption?` — a 4 px track of up to three segments, nothing drawn when all three are zero | `JiraLaneHeader`'s tally, `JiraDetail`'s Children head |
-| `JiraTypeIcon`         | `.ui-type-icon`   | `type` (a `JiraIssue['type']`) — the glyph by what the type is: sub-task, epic or above, bug, story, else task | `IssueTypeTile`, `JiraAgentDeck`, `JiraDetail`'s Children rows, the List and Mentions |
+| `SpreadBar`            | `.ui-spread`      | `done`, `doing`, `todo`, `caption?` — a 4 px track of up to three segments, nothing drawn when all three are zero | `JiraLaneHeader`'s tally, the ticket's Children tab (`ChildrenTree`) |
+| `JiraTypeIcon`         | `.ui-type-icon`   | `type` (a `JiraIssue['type']`) — the glyph by what the type is: sub-task, epic or above, bug, story, else task | `IssueTypeTile`, `JiraAgentDeck`, the Children tab's rows (`ChildrenTree`), the List and Mentions |
 | `IssueTypeTile`        | `.ui-issue-type`  | `type: JiraIssueType \| null` — the 18 px tinted tile round `JiraTypeIcon`, toned bug / story / neutral, the type's name as its title; `null` draws nothing | `JiraCard`, `JiraLaneHeader` (on- and off-board) |
 | `PriorityPill`         | `.ui-prio`        | `priority: string \| null` — Jira's five names fold to high / med / low with a glyph, any other name the `other` look without one; empty or `null` draws nothing | `JiraCard`, `JiraLaneHeader` |
 | `PersonMark`           | `.ui-person`      | `name: string \| null`, `compact?` (the disc alone, the name in its title) — initials disc, dashed and empty for unassigned | `JiraCard` (with the name), `JiraLaneHeader` (`compact`) |
@@ -139,16 +147,16 @@ table is the documentation half. The two are meant to agree; a primitive added t
 | `ProgressRow`          | `.ui-progress`    | `name?`, `value`, `max`, `caption?`, `valueText?`, `hatch?`, `height?: 10\|6`, `fill?: progress\|ink\|warn` | the Watchdog page's sweep meter and per-row heartbeat meter                      |
 | `Meter`                | `.ui-meter`       | `label`, `value`, `fraction` (clamped; `null` draws empty), `tone?: green\|amber\|red`, `width?` (px, default 56, or `'fill'`) | `TrackerChip` — the chip's POLL and API meters, the popover's rows and API block; `JiraChip`'s POLL and CALLS; `RunOn`'s 5 h and week bars; the Dashboards list rows' and detail's usage meters |
 | `Ledger`, `DayKicker`  | `.ui-ledger`      | `Ledger{columns?, children, label?}` owns the `overflow-x` box; `DayKicker{children}`            | Runs History's day groups, the Watchdog activity feed                           |
-| `Modal`                | `.ui-modal`       | `label`, `facts`, `children`, `onClose`                                                          | `ItemModal`, `JiraDetail` — the app's two modals                            |
+| `Modal`                | `.ui-modal`       | `label` or `labelledBy` (exactly one), `facts?` (absent only with `head`: the single shape), `head?`, `lead?`, `foot?`, `over?`, `children`, `onClose` | `ItemModal`, `JiraDetail` (single shape), `JiraMentionModal` (split, `lead`), `JiraReplyEditor` (split, `foot`, `over` the mention modal) — the app's four modals |
 | `FormSheet`            | `.ui-form-sheet`  | `label`, `title`, `steps?`, `footer`, `children`, `onClose`                                      | `LaunchSheet`, `OrchestrateSheet`, `JiraBoardSheet`, `JiraLaunchSheet`, `DashboardSheet` |
 | `Popover`              | `.ui-popover`     | `label`, `width` (px), `anchor`, `onClose`, `children`                                           | `FilterBar` (Filters, Sort), `TrackerChip`, `JiraChip`, the Jira board's picker, `JiraBoardSheet`'s roots search, `JiraRunMenu`'s `Run ▾` panel |
 | `Segmented`            | `.ui-seg`         | `value`, `options`, `onChange`, `disabled?`, `label?`, `pill?`                                   | Settings (density, text size, staleness), the Runs range control (stroked, not `pill`), `JiraBoardSheet`'s sync interval, `JiraBranchSection`'s branch mode |
 | `Select`               | `.ui-select`      | `value`, `options` (each with an optional `group`, drawn as a native `<optgroup>`), `onChange`, `disabled?`, `label?`, `title?` (a disabled select's sentence) | Settings rows, `WatchdogGroup`'s three ladders, `TickGroup`, both sheets' pickers, the Jira launch sheet, branch section, board sheet, Repositories card and the issue modal's `Move to…` |
-| `NumberField`          | `.ui-number`      | `value`, `min`, `max`, `unit?`, `onCommit`, `label?`, `disabled?`                                | `SuggestCard`'s threshold (Settings › Dashboards) — see below                   |
+| `NumberField`          | `.ui-number`      | `value`, `min`, `max`, `unit?`, `onCommit`, `label?`, `disabled?`, `step?`, `ladder?` (rungs shown as text, no textbox), `format?`; a blur that leaves the box empty or non-numeric commits nothing and re-seeds it (#588) | `SuggestCard`'s threshold (Settings › Dashboards), `WatchdogGroup`'s and `TickGroup`'s ladder steppers — see below |
 | `Switch`               | `.ui-switch`      | `checked`, `onChange`, `label?`, `disabled?`, `onLabel?`, `offLabel?`, `title?`                  | `WatchdogGroup`'s Enabled row, `LaunchSheet`'s toggle, `JiraLaunchSheet`'s toggles, `JiraBranchSection`'s `Open MR when done` |
 | `SubagentDisclosure`, `SubagentList` | `.ui-subagents` | `sessionId` — a `Subagents` toggle, closed by default and fetching nothing; open, `SubagentList` polls `GET /api/agents/sessions/:id/subagents` every 10 s through `useSubagents` and draws the summary, the parent's badge and one row per subagent (#611) | `RunDetail`'s local item rows (agents on), `JiraSessionCard` (agents on) |
-| `Chevron`              | `.chev`           | `dir?: down\|up\|right` (default `down`), `className?` — one 10×10 stroked path, the other two directions rotations of it | `TrackerChip`'s and `JiraChip`'s carets and the Jira board picker's (`up` while the popover is open), `DispatchButton`'s mark (`right`), `JiraRunMenu`'s `Run ▾` caret |
-| `Fact`                 | `.item-fact*`     | `label`, `children` — one label over its value; the call site decides whether it is drawn at all | `ItemModal`, `JiraDetail` (the facts column)                                 |
+| `Chevron`              | `.chev`           | `dir?: down\|up\|right\|left` (default `down`), `className?` — one 10×10 stroked path, the other three directions rotations of it | `TrackerChip`'s and `JiraChip`'s carets and the Jira board picker's (`up` while the popover is open), `DispatchButton`'s mark (`right`), `JiraRunMenu`'s `Run ▾` caret |
+| `Fact`                 | `.item-fact*`     | `label`, `children` — one label over its value; the call site decides whether it is drawn at all | `ItemModal` (the facts column), `JiraTicketPane` (the Ticket tab's Details pane), `JiraMentionModal` |
 | `SettingsRow`, `SettingsGroup` | `.set-row`, `.set-group` | `SettingsRow{name, hint?, children?}`; `SettingsGroup{title, scope, right?, children}` | every Settings card, the Jira Setup cards, `JiraBoardSheet`'s Name & sync rows |
 | `LiveStrip`            | `.board-card-live` | `tone`, `label`, `mark` (`null` draws no right-hand reading), `title?` — `stale` is the one tone the stylesheet reads, and it drops `.hatch` | `ItemCard`, `JiraSessionCard` (the Sessions page's live and `starting` strips); a Jira lane card wears `.ui-stripe` and a state line instead |
 
@@ -273,11 +281,11 @@ home, with a warning note (`OFFERS_FAILED_TEXT`), because blocking a local launc
 on them. Jira's launch sheet has no picker: its Start stays home-only ([jira.md](jira.md)).
 
 Both sheets and the item modal — and, since Jira phase 2, the Jira issue modal and board sheet, since the release chip the What's new drawer, and since Jira
-phase 5 the Jira launch sheet, and since the Dashboards form stopped editing in place its add/edit sheet, and since Jira mentions the mention modal — are the nine dialogs on the escape stack, and neither the sheets, the modals nor the drawer binds a key of its own: `Modal` and `FormSheet` call `useDialogEscape` for
-whatever they wrap, and `ReleasesDrawer` calls it itself, since its shell is ui-kit's (#298) and is handed `closeOnEscape={false}`. Two further entries join the same stack
-while they are drawn and are not dialogs: `ui/Confirm` (bug-53), described with the detail sheet below, and `ui/Popover` — the tracker chip's panel, the band's
-Filters and Sort, and Jira's chip, board picker, roots search and `Run ▾` panel — which closes only itself, and whose click-outside is its own `pointerdown`, since the stack
-owns the key and not the pointer.
+phase 5 the Jira launch sheet, and since the Dashboards form stopped editing in place its add/edit sheet, and since Jira mentions the mention modal, and since the Markdown reply the reply editor (`JiraReplyEditor`, stacked `over` the mention modal and ranked above it because it mounts later) — are the ten dialogs on the escape stack, and neither the sheets, the modals nor the drawer binds a key of its own: `Modal` and `FormSheet` call `useDialogEscape` for
+whatever they wrap, and `ReleasesDrawer` calls it itself, since its shell is ui-kit's (#298) and is handed `closeOnEscape={false}`. Three further entries join the same stack
+while they are drawn and are not dialogs: `ui/Confirm` (bug-53), described with the detail sheet below, `ui/Popover` — the tracker chip's panel, the band's
+Filters and Sort, and Jira's chip, board picker, roots search and `Run ▾` panel, the PRs page's `Merge menu` and the Delivery row's `Review menu` — which closes only itself, and whose click-outside is its own `pointerdown`, since the stack
+owns the key and not the pointer — and the Jira Skills card's inline skill editor (`SkillEditor`), whose Escape cancels the edit and nothing under it.
 
 ### What leaves the Board
 
@@ -359,7 +367,9 @@ rail appears only with content width set to full. Watchdog renders no wrapper.
   when the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, the number a link-out opened with `rel="noopener noreferrer"`; then the
   facts grid (glyph-labelled cells: Started with the wall and the finish under it, Machine for a remote run, Base · mode with the question mode under it, Cost), the mode and question notes (`mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded
   one), the count pills (the same testids as the chips they replaced), `git merge --no-ff <branch>` per branched item, the items in pipeline order — each with
-  an outcome pill reading its real stage word (`stagePillTone`), its `RowTime` reading, a `stage span · stage span` line, its seven-node `StageTrack`, its usage line, its assumptions under `decide`, and its last verification as a disclosure, open when failed. Machine time by stage
+  an outcome pill reading its real stage word (`stagePillTone`), its `RowTime` reading, a `stage span · stage span` line, its seven-node `StageTrack`, its usage line, its assumptions under `decide`, and its last verification as a disclosure, open when failed — plus, on a LOCAL run's item with a
+  session id while the dashboard has agents on (`agentsOn`, from `RunsView`'s `useAgents()`), a closed `Subagents` disclosure (`SubagentDisclosure`, #611), kept
+  on an ended item as its post-mortem. Machine time by stage
   for this run alone comes after the items, and the attention entries last of all — an empty attention list is the common case and the chip row already carries
   its count, so the section earns the screen only when it has something in it. Selection is one run across both sheets: the first live run is selected on
   arrival, and with nothing live the newest History row is, so the Board's run chip lands a reader on the current item's stage track with no second click.
@@ -423,14 +433,19 @@ on GitHub › Settings and Jira › Setup). Shared once held `Dashboards` in tha
 Local holds themes, density, text scale, content width, landing section, the staleness window, the two orchestrator run defaults, and `Dispatch` — the default
 model and effort every launch sheet seeds from, the dashboard link base, and the `open dashboard ↗` link, which rides the `Dashboard link` row it reads its href
 from. `Dispatch` also carries `Execute finish` (`executeDefaultFinish`, the execute sheet's Finish seed), `Groom finish` (`groomDefaultFinish`, a home groom's),
-`Auto-merge PRs` (`prAutoMergeDefault`) and `Fix if it fails` (`prFixDefault`, disabled while the row above it is off, its stored value left alone) and, only
-while Jira is configured, `Jira default action` — the action a Jira card's `Run ▾` lists first, read through `resolveJiraAction` so a deleted skill's id reads
+`Auto-merge PRs` (`prAutoMergeDefault`) and `Fix if it fails` (`prFixDefault`, disabled while the row above it is off, its stored value left alone), `Auto-merge
+low-risk PRs` (`prLowRiskAutoMergeDefault`, the execute sheet's `auto-merge if low-risk` seed, never disabled by Auto-merge, since it is the
+alternative to it) and, only while Jira is configured, `Jira default action` — the action a Jira card's `Run ▾` lists first, offered from the two built-ins
+and the `run`-group skills only (a `review` skill runs from an MR's `Review ▾`), read through `resolveJiraAction` so a deleted skill's id reads
 as `Work it end to end` while the stored value is left alone, and `Jira default permission` (`jiraDefaultPermission`, the Jira launch sheet's Permissions
 seed — `Per action` or one mode for every action, capped by the host's ceiling at launch, not here). That card is what the old `Claude Agents` card's per-device half became: that card mixed backends,
 and a page that promises a scope cannot carry one that does. `Sources · this machine` (`SourcesGroup`) is the Shared report and is read-only by design, not by
 phase: one row per source — Files (its project count, any unsupported or missing project, and the connect commands), GitHub (`as <login> · N of M left · resets
 HH:MM`, `token set` or the no-token sentence, its project count, and one `repo · state` line per repo, sync off included) and Jira (`configured · <site> · N
-boards`, `not configured`, `checking…` or `unavailable`) — plus a `Last read` row when a read failed and an earlier answer is shown. A project is connected by
+boards`, `not configured`, `checking…` or `unavailable`) — plus a `Last read` row when a read failed and an earlier answer is shown.
+Its foot reads `Last read <age> ago` (`Not read yet` before any answer), the oldest of the four shell providers' latest answers — projects, trackers,
+Jira, GitLab — each stamped by its provider as it lands (`useAnsweredAt`, #588), never by the card, which mounts when the page opens and would call a
+five-minute-old answer `0 s ago`; its `Read again` runs the three sweeps and re-reads every context. A project is connected by
 committing `backlog/source.json`, so what the card offers instead of a button is the `backlog.mjs connect github <owner>/<repo>` command as copyable text, with
 the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its two links, `GitHub ›
 Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`) threaded down through `SettingsView` and `SharedPage`, and each
@@ -483,7 +498,7 @@ status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` t
 `<site> · every mapped repo, one sweep` hint until the next pick.
 
 The `Backlog tick` card (`TickGroup`) sits under the watchdog in the same column, because both are machine-wide controls — a value written to a file on the host
-— where the left column is the host report. It is three `Select`s of 1–10: the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
+— where the left column is the host report. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
 the two caps a tick job applies when its prompt carries no flag (#378) — **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`,
 default 2) — and a fourth row, a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint
 naming the `--max-plans` / `--max-prs` flag that still wins. Each pick posts only its own key to `settings/tick.json` through `POST
@@ -619,9 +634,10 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   `prRunWarning`'s text, which `PrRow` and Matrix's `MatrixExpand` each pass in); a stopped outcome is no block. A click calls the page's `resolve`, which
   mirrors `write`: the key joins `inFlight`, the old outcome clears, `dispatchPrResolve` posts, a refusal's sentence lands as an error outcome, a success
   records none, and the page re-reads before the key leaves. The resolve states are indexed once by `<repo>#<number>` (`resolveIndex`). `PrResolveLine`
-  draws, from `shownOutcome`: a live session as a `resolving…` chip (a link to the session through Settings' `linkBase` once the spawn has answered with an
-  id), a `pushed` outcome as a `resolved — waiting for GitHub` chip, a `stopped` one as `resolve stopped: <reason>` with a `session ↗` link when the session
-  is known, and nothing for `up-to-date`, an outcome about another head, or no state.
+  draws, from `shownOutcome`: a live session as `resolving…` behind a breathing `live` dot (with a `session ↗` text link through Settings' `linkBase` once the
+  spawn has answered with an id), a `pushed` outcome as `resolved — waiting for GitHub` behind a `done` dot, a `stopped` one as `resolve stopped: <reason>` with
+  a `session ↗` link when the session is known, and nothing for `up-to-date`, an outcome about another head, or no state. Every shape is a line of text in the
+  why-line's look (`.prs-why`, `role="status"`), never a chip (#618): a 28 px chip right under the Merge split read as one more button.
 
 **A claim control in the item modal (#225, #227).** `claimControl` (`lib/tracker.ts`) reads `BacklogItem.holder` and answers `'stop-release'` for a claim
 whose session the board dispatched, live or stale (a `claude -p` waiting on a reply sends no heartbeat, so its age says nothing); `'release'` for any other live
@@ -758,13 +774,14 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   among them, and `TimeZoneProvider`'s read (#241) and `ProjectsProvider`'s, which like `useOrchestratorArchive` pass no `armed` and never poll.
 - `hooks/useFetched.ts` (#285) — the keyed one-shot read: `idle | pending | ok | failed`, a key change reads `pending` on the render that carries it, and a
   superseded or post-unmount answer sets nothing. `useProjectSources`, the item modal's body, `LaunchSheet`'s plan and branch list, `useOrchestrateDraft`'s
-  merge-check, uncommitted flag and branch list, `RunDetail`'s archived run, `JiraDetail`'s detail and worktrees, `JiraLaunchSheet`'s prompt preview and
-  detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree lists, and `useReviewSetting`'s one GET
-  all read through it.
+  merge-check, uncommitted flag and branch list, `RunDetail`'s archived run, the Jira ticket's detail (`useTicketDetail`) and worktrees (`JiraTicketBody`),
+  `JiraLaunchSheet`'s prompt preview and detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree
+  lists, Jira › Setup's projects (#607), `JiraMentionModal`'s thread and detail, and `useReviewSetting`'s and `useHeadlessSetting`'s one GET each all read
+  through it.
 - `hooks/useAgents.ts` — status poll on mount and window focus, plus the one re-ask a click against a project-visibility block provokes.
 - `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
-  `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease` and, since Jira phases 3 and 5, `JiraDetail`'s writes and `JiraLaunchSheet`'s Start keep only their own
-  success and refusal branches.
+  `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
+  `JiraLaunchSheet`'s Start and each session surface's desktop hand-over keep only their own success and refusal branches.
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
   `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click.
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or
@@ -826,7 +843,7 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 
 The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the six per-item dispatch blocks
 (the unvetted rung, `filed from outside the repo — groom it to vet the plan`, the newest, one above `this plan awaits review`) and which one lets a
-click through, the dialog escape stack and its nine dialogs, a crashed run rendering as crashed, "queue wait is not work",
+click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
 [Settings being three pages whose page IS the scope](invariants.md#settings-is-three-pages-the-page-is-the-scope),
 [the Jira section's tree and its configured-only
 row](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured), [the source rows' tree and
@@ -839,5 +856,5 @@ with the failure each one encodes. Not restated here.
     - client/src
     - shared/types.ts
   kind: subsystem
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->

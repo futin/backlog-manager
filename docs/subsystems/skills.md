@@ -5,7 +5,8 @@ the writing to items, the registry and the run file, a third that only reads the
 its failure record in, and `jira.mjs`, which writes no file of its own and reaches Jira only through the local API, its one git command (`worktree`) aside,
 `review.mjs`, which scopes a change into reviewer groups and merges their reports, and `pr-resolve.mjs`, which owns the one directory a PR resolve keeps its
 locks and outcome files in — plus one single-purpose helper `orchestrate.mjs` runs as a child (`api-call.mjs`, task-47). This is the plugin's skill root — never
-duplicated under `.claude/skills/`, which would load the same skills twice and drift.
+duplicated under `.claude/skills/`, which would load the same skills twice and drift. `backlog-execute` carries one more single-purpose tool, `low-risk.mjs`,
+the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open.
 
 ## Mechanism
 
@@ -70,6 +71,9 @@ lands on disk only, so an item has to be committed before an orchestrator run ca
 (`<id>` without any `#`, cut from local `<base>`), stages only the item's own files, commits once, pushes `-u` and opens one PR into `<base>`; there is no
 reviewer, a PR that holds a plan is the person's review, and it never runs under a `[backlog-tick]` marker, so a tick's groom stays on disk. A tick treats
 that tree and branch as a groom already taken. `skills/backlog-groom/references/pr-mode.md` is the flow.
+A groom also writes a `## Verify` checklist — after `## Fix` on a bug, after `## Done when` on a task, 3–8 `- ` lines each answered by running something —
+and `backlog-capture` files a task with it as its fifth heading. Execute records one `Verify <n>:` line per item in `## Outcome`, the reviewer checks them off,
+nothing in the orchestrator reads it, and it is not part of groomed-ness, so an item without one executes as before (#631).
 
 #### Descriptions carry routing only
 
@@ -108,8 +112,9 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   See [`pr-resolve`](#pr-resolve) below.
 - `skills/backlog-orchestrate/tools/api-call.mjs` — one HTTP request and nothing else, run by `orchestrate.mjs` with `spawnSync` (task-47). It exists so the
   parent can stay synchronous: `fetch` is asynchronous and `orchestrate.mjs`'s entry guard rests on nothing holding the event loop open, so the asynchrony is
-  exiled into a child that is reaped before the parent's call returns. Its exit codes are private (`0`/`3`/`5`) and `apiCall` maps them onto the tool's own
-  `8` (the stack is down) and `9` (a refusal this command cannot absorb).
+  exiled into a child that is reaped before the parent's call returns. Its exit codes are private (`0`/`3`/`5`/`6`) and `apiCall` maps them onto the tool's own
+  `8` (the stack is down) and `9` (a refusal this command cannot absorb). `6` is a request that did not answer within 30 s (`BM_API_CALL_TIMEOUT_MS`), and it
+  maps onto `9` too, its sentence saying `a write may have landed; re-read before retrying`.
 - `skills/jira/tools/jira.mjs` — the `jira` skill's CLI (Jira phase 4): `show`, `transitions`, `transition`, `assign` and `status`, each one to three requests to
   `/api/jira` on `127.0.0.1`, plus `thread` (the ticket's recent comments, a fresh read) and `draft` (the reply text on stdin, handed to `/api/jira/mentions/draft`
   with `CLAUDE_CODE_SESSION_ID`; it has no post verb, a person's click posts), plus `link` and `unlink`, one request each to `/api/agents/jira-link`/`jira-unlink` carrying `CLAUDE_CODE_SESSION_ID` (Jira
@@ -151,9 +156,9 @@ comment naming its original ([`backlog-tick`](#backlog-tick)).
 because the run-state directory is none of its business. Each copy is pinned by its own tool's suite.
 One helper crosses every border but one: `isMain`, the run-as-main guard, which compares `process.argv[1]` and `import.meta.url` through `realpathSync` so a
 script started through a symlinked path still runs `main()` instead of exiting `0` having done nothing (#453). `backlog.mjs`'s copy carries the reasoning;
-`orchestrate.mjs`, `api-call.mjs`, `retro.mjs`, `jira.mjs` and `review.mjs` — and `scripts/sync-plugin.mjs`, `ci-scope.mjs`, `tailnet.mjs` and
-`test-tmpdir.mjs` — each carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs` rather than by their own suites. `tick.mjs` has none: it calls
-`main` unguarded.
+`orchestrate.mjs`, `api-call.mjs`, `retro.mjs`, `jira.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs` — and `scripts/sync-plugin.mjs`,
+`ci-scope.mjs`, `tailnet.mjs` and `test-tmpdir.mjs` — each carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs`
+rather than by their own suites. `tick.mjs` has none: it calls `main` unguarded.
 
 #### `backlog.mjs`'s two modes (task-46, spec §6.5)
 
@@ -163,7 +168,8 @@ valid repo is **API mode**: the project has no item files, so every command rout
 whose items live on GitHub.
 
 The stack has to be running: there is no offline queue, because a write parked on one laptop would be a second source of truth invisible to every other machine.
-A refused connection is **exit `5`**, a new code, naming the port and both ways to start the stack.
+A refused connection is **exit `5`**, a new code, naming the port and both ways to start the stack. A request the API takes and never answers is **exit `6`**,
+after 90 s (`BM_API_TIMEOUT_MS`): a read says `nothing was written`, a write says it may have landed and names the `show <id> --json` to run before retrying.
 
 What each verb does differently, and the five that exist only here:
 
@@ -203,8 +209,8 @@ rule is untouched by the `await`: it is `process.exit()` that truncates a pipe, 
 when `main` returns. Each awaits every `fetch` to completion and sends `connection: close`, so no pooled socket outlives the call — the request
 timeouts of `tick.mjs`, `backlog.mjs` and `api-call.mjs` are each an `AbortSignal.timeout`, an unref'd timer, and every child `tick.mjs` runs is `spawnSync`;
 the source guard accepts the awaited form for those four files
-and still requires the synchronous one of `orchestrate.mjs`, `retro.mjs` and `review.mjs`, which hold no asynchronous work at all. `backlog.test.mjs`'s
-`CLI_SOURCES` is where the list of files lives, never a count in prose.
+and still requires the synchronous one of `orchestrate.mjs`, `retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`, which hold no asynchronous
+work at all. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
 
 #### `orchestrate.mjs`'s two modes (task-47, spec §7)
 
@@ -437,5 +443,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
 -->
