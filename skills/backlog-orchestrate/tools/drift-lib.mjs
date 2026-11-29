@@ -50,10 +50,14 @@ export function headSha(root) {
 /**
  * One `## <heading>` section's content: from the line after the heading to the next `## ` line, or the end. `undefined` when the heading is absent — kept
  * apart from `''`, the same distinction `orchestrate.mjs`'s own `extractSection` keeps for its gate.
+ *
+ * The start heading matches case-insensitively, as `sectionText` in `server/src/items/parse.util.ts` and the tick's twin do: items are written by skills
+ * following prose instructions, so a `## plan` the board calls groomed must not hash as an empty plan here (#639).
  */
 export function extractSection(body, heading) {
   const lines = body.split('\n')
-  const idx = lines.findIndex((l) => l.trim() === `## ${heading}`)
+  const wanted = `## ${heading}`.toLowerCase()
+  const idx = lines.findIndex((l) => l.trim().toLowerCase() === wanted)
   if (idx === -1) return undefined
   const rest = lines.slice(idx + 1)
   const end = rest.findIndex((l) => l.trimStart().startsWith('## '))

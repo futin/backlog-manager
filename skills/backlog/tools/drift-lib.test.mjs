@@ -208,6 +208,21 @@ for (const [name, lib] of COPIES) {
     assert.doesNotMatch(lib.planSection(twice, 'tasks'), /groomed-at/)
   })
 
+  // #639: the board and the tick match a section's start heading case-insensitively; drift has to read the same plan, or a `## plan` body hashes the
+  // empty string and its path list is empty — drift measured against nothing.
+  test(`[${name}] planSection finds ## plan / ## fix whatever the heading's case (#639)`, () => {
+    const lower = lib.planSection('## Goal\n\ng\n\n## plan\n\nEdit `src/a.ts`.\n', 'tasks')
+    const upper = lib.planSection('## Goal\n\ng\n\n## Plan\n\nEdit `src/a.ts`.\n', 'tasks')
+    assert.notEqual(lower, undefined)
+    assert.equal(lower, upper)
+    assert.equal(lib.planHash(lower), lib.planHash(upper))
+    assert.deepEqual(lib.pathTokens(lower), ['src/a.ts'])
+    const fix = lib.planSection('## fix\n\nx\n', 'bugs')
+    assert.notEqual(fix, undefined)
+    assert.equal(fix.trim(), 'x')
+    assert.equal(lib.extractSection('## Plan\n\nx\n', 'Missing'), undefined)
+  })
+
   test(`[${name}] planHash ignores CRLF and surrounding whitespace, and nothing else`, () => {
     assert.equal(lib.planHash('one\r\ntwo\r\n'), lib.planHash('\none\ntwo'))
     assert.notEqual(lib.planHash('one\ntwo'), lib.planHash('one\nthree'))

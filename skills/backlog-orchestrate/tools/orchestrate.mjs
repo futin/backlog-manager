@@ -1562,9 +1562,18 @@ function parseItemForGate(text) {
 // heading is there with nothing under it" are two different reasons in the
 // gate below, and backlog-execute's own prose calls out both ("the heading
 // is missing entirely, ... or if all that's there is a placeholder").
+//
+// The start heading matches case-insensitively, as `sectionText` in
+// server/src/items/parse.util.ts, the tick's twin in tick-lib.mjs and
+// drift-lib.mjs's `extractSection` all do (#639). Items are written by
+// skills following prose instructions, so a `## fix` or `## plan` the board
+// and the tick read as groomed must not be refused here as "heading is
+// missing" — that item would be offered every time and never drain. Every
+// caller (Plan, Fix, Done when, Outcome) wants the same leniency.
 function extractSection(body, heading) {
   const lines = body.split('\n');
-  const idx = lines.findIndex((l) => l.trim() === `## ${heading}`);
+  const wanted = `## ${heading}`.toLowerCase();
+  const idx = lines.findIndex((l) => l.trim().toLowerCase() === wanted);
   if (idx === -1) return undefined;
   const rest = lines.slice(idx + 1);
   const end = rest.findIndex((l) => l.trimStart().startsWith('## '));
@@ -1578,7 +1587,7 @@ function extractSection(body, heading) {
 // `questionSection` carries the section text forward for detectQuestions
 // below, so that function never has to re-derive "which section did this
 // item's own gate actually look at."
-function gateTask(body) {
+export function gateTask(body) {
   const plan = extractSection(body, 'Plan');
   if (plan === undefined) {
     return { reasons: ['## Plan heading is missing — nothing for backlog-execute to work'], questionSection: undefined };
