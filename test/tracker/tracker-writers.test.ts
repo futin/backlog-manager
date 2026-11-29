@@ -324,4 +324,90 @@ describe('GithubSource.claim and a MEMBER’s session (#595)', () => {
     expect(gh.matching('/comments', 'POST')).toEqual([]);
     expect(poller().writer(REPO, 'rival')).toBeUndefined();
   });
+
+  /* F4 (review 3): the sweep's WRITER_RETRY_MS hold-off must not reach the claim path. A restart whose first sync fails the operator's own login would
+     otherwise refuse every start on an issue that login ever claimed — its released groom claim counts — for five minutes, retries included. */
+  it('asks again past the sweep’s hold-off after a 500, and wins', async () => {
+    gh.issue();
+    gh.permissions.set('alice', 'write');
+    claimBy('alice', 'MEMBER', 100, { released: { at: new Date().toISOString(), reason: 'stopped', by: 'A' } });
+    gh.failNext = { fragment: '/permission', status: 500 };
+    await sync();
+    expect(poller().writer(REPO, 'alice')).toBeUndefined();
+
+    gh.calls.length = 0;
+    gh.postAs = { login: 'alice', association: 'MEMBER' };
+    const res = await post({ project: trackerPath, id: '#31', phase: 'execute', session: 'B' }).expect(201);
+    expect(res.body.record.session).toBe('B');
+    expect(permissionCalls()).toEqual(['alice']);
+    expect(poller().writer(REPO, 'alice')).toBe(true);
+  });
+
+  it('asks again past the repo-wide hold-off a 403 left, and wins', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    gh.issue();
+    gh.permissions.set('alice', 'write');
+    claimBy('alice', 'MEMBER', 100, { released: { at: new Date().toISOString(), reason: 'stopped', by: 'A' } });
+    gh.failNext = { fragment: '/permission', status: 403, message: 'Must have push access to view collaborator permission.' };
+    await sync();
+    expect(poller().writer(REPO, 'alice')).toBeUndefined();
+
+    gh.calls.length = 0;
+    gh.postAs = { login: 'alice', association: 'MEMBER' };
+    await post({ project: trackerPath, id: '#31', phase: 'execute', session: 'B' }).expect(201);
+    expect(permissionCalls()).toEqual(['alice']);
+  });
+
+  /* M1: only a CLAIM comment's author can change who holds the issue, so a plain MEMBER commenter whose read failed neither refuses the claim nor is
+     re-asked by it — the sweep resolves them on its own schedule. */
+  it('is neither refused nor made to ask by a plain MEMBER comment whose read failed', async () => {
+    gh.issue();
+    gh.permissions.set('chatty', 'write');
+    claimBy('chatty', 'MEMBER', 100).body = 'looks good to me';
+    gh.failNext = { fragment: '/permission', status: 500 };
+    await sync();
+    expect(poller().writer(REPO, 'chatty')).toBeUndefined();
+
+    gh.calls.length = 0;
+    gh.failNext = { fragment: '/permission', status: 500 };
+    const res = await post({ project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(201);
+    expect(res.body.record.session).toBe('B');
+    expect(permissionCalls()).toEqual([]);
+  });
+});
+
+/* M2: the two other callers of `allClaims` — `editClaim` (heartbeat, release) and `pinBody` — each turn an unresolved MEMBER claimant into a refusal or a
+ * warning, never into "no claim" or a silent skip. The rival's read fails on the sync AND on the request, so it is unresolved both times. */
+describe('editClaim and pinBody while a MEMBER claimant is unresolved (#595)', () => {
+  function post(route: string, body: Record<string, unknown>): request.Test {
+    return request(app.getHttpServer()).post(`/api/items/${route}`).send(body);
+  }
+
+  async function seedUnresolvedRival(): Promise<{ updated_at: string }> {
+    const issue = gh.issue();
+    gh.permissions.set('rival', 'write');
+    claimBy('rival', 'MEMBER', 100, { session: 'R', released: { at: new Date().toISOString(), reason: 'stopped', by: 'R' } });
+    gh.claim(record({ session: 'A' }), 31, 101);
+    gh.failNext = { fragment: '/permission', status: 500 };
+    await sync();
+    expect(poller().writer(REPO, 'rival')).toBeUndefined();
+    gh.calls.length = 0;
+    gh.failNext = { fragment: '/permission', status: 500 };
+    return issue;
+  }
+
+  it('a heartbeat answers 502 naming the claimant, not 404 no claim', async () => {
+    await seedUnresolvedRival();
+    const res = await post('heartbeat', { project: trackerPath, id: '#31', commentId: 101, session: 'A' }).expect(502);
+    expect(res.body.error).toContain('rival');
+    expect(gh.matching('/issues/comments/101', 'PATCH')).toEqual([]);
+  });
+
+  it('a body write lands and answers 201 with a pinWarning, never a silent skip', async () => {
+    const issue = await seedUnresolvedRival();
+    const res = await post('body', { project: trackerPath, id: '#31', body: 'groomed text', ifUpdatedAt: issue.updated_at, session: 'A' }).expect(201);
+    expect(gh.issues.get(31)?.body).toBe('groomed text');
+    expect(res.body.pinWarning).toMatch(/^#31's body was written but not pinned/);
+    expect(gh.matching('/issues/comments/101', 'PATCH')).toEqual([]);
+  });
 });

@@ -4737,8 +4737,10 @@ asks `GET /repos/{repo}/collaborators/{login}/permission` once per such login pe
 `trustedAssociation` reads that cache synchronously — `admin`/`maintain`/`write` trust, anything else and a `404` do not. It FAILS CLOSED: a login not yet
 asked, a `5xx`, a timeout or a token that cannot read permissions leaves that author untrusted, because the alternative — trusting until told otherwise — is
 the hole. `OWNER` needs no check (it is the repository's own account) and absent stays trusted for the reason above. `GithubSource.allClaims` resolves the
-logins in the comments it just read before it parses them, so a writing member's own session can win its claim on a cold cache rather than losing to its own
-unread permission. The claim protocol is the one reader that cannot fail closed by dropping: a RIVAL writer's lower-id claim, dropped because its permission
+claimants in the comments it just read before it parses them, so a writing member's own session can win its claim on a cold cache rather than losing to its own
+unread permission — and it asks `fresh`, past the `WRITER_RETRY_MS` hold-off the sweep keeps after a failed read, because that hold-off caps what a 15-second
+poll spends, not what a person's start or stop may ask: inheriting it turned one failed read on a restart into five minutes of every claim operation on that
+login's issues refusing, retries included (#595 review). The claim protocol is the one reader that cannot fail closed by dropping: a RIVAL writer's lower-id claim, dropped because its permission
 read failed, is invisible, and two sessions both win. So `allClaims` refuses the whole read while `unresolvedClaimants` names a `MEMBER`/`COLLABORATOR` who
 posted a claim and is still unresolved after the read — `claim` then reports an error rather than a win, `editClaim` a refusal rather than `no claim`, and
 `pinBody` its unpinned warning. A resolved read-only verdict still drops the claim; only "do not know" refuses. The cost is one request per distinct member

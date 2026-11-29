@@ -206,6 +206,16 @@ export function writerLogins(authors: Iterable<{ author_association?: string; us
 }
 
 /**
+ * `writerLogins` over the CLAIM comments alone (#595 review): the logins `GithubSource.allClaims` asks about, bypassing the poll's hold-off. Only a claim
+ * comment's author can change who holds an issue, so a plain commenter whose read failed is left to the sweep rather than re-asked on every claim operation.
+ */
+export function claimantLogins(comments: Iterable<GithubComment>): Set<string> {
+  const claims: GithubComment[] = [];
+  for (const comment of comments) if ((comment.body ?? '').includes(CLAIM_MARKER)) claims.push(comment);
+  return writerLogins(claims);
+}
+
+/**
  * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment carrying `CLAIM_MARKER` whose
  * verdict `writers` does not have. `GithubSource.allClaims` refuses its read while this is non-empty, because the claim protocol cannot fail closed the way
  * every other reader of the trust rule does: dropping a claimant who may in fact write makes their lower-id claim invisible, and two sessions both win.

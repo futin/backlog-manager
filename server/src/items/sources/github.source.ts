@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import {
+  claimantLogins,
   claimsByIssue,
   claimsFor,
   currentClaim,
@@ -10,7 +11,6 @@ import {
   renderClaim,
   unresolvedClaimants,
   winner,
-  writerLogins,
   type ParsedClaim
 } from '../../tracker/claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
@@ -1241,11 +1241,15 @@ export class GithubSource implements ItemSource, ItemWriter {
    *  two sessions could both win. So a claim whose author is STILL unresolved after the read — a 5xx or timeout on the permission request, or the repo
    *  asleep on a limit — refuses the whole read rather than dropping it, exactly as a failed comment read does: `claim` reports an error instead of a win,
    *  `editClaim` a refusal instead of `no claim`, and `pinBody` its warning instead of a silent skip. A RESOLVED read-only verdict still drops the claim;
-   *  only "do not know" refuses. */
+   *  only "do not know" refuses.
+   *
+   *  It asks about the CLAIMANTS only (`claimantLogins`) and `fresh` — past the sweep's `WRITER_RETRY_MS` hold-off (#595 review, F4). Inheriting that
+   *  hold-off made one failed read refuse every claim operation on that login's issues for five minutes, retries included; asking fresh costs at most one
+   *  request per unresolved claimant per operation, and a still-failing read refuses exactly as before. */
   private async allClaims(repo: string, number: number, token: string): Promise<WriteOutcome<ParsedClaim[]>> {
     const comments = await this.allComments(repo, number, token);
     if (!comments.ok) return comments;
-    await this.poller.resolveWriters(repo, writerLogins(comments.value), token);
+    await this.poller.resolveWriters(repo, claimantLogins(comments.value), token, { fresh: true });
     const writers = this.poller.writerLookup(repo);
     const unresolved = unresolvedClaimants(comments.value, writers);
     if (unresolved.length > 0) {

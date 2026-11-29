@@ -711,16 +711,21 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * nothing more. Every other failure caches no verdict (`permissionVerdict`) — the login stays unresolved, so untrusted — and holds off that login's next
    * ask for `WRITER_RETRY_MS`; a `403` that is not a limit means the token cannot read permissions for anyone, so it stops the rest of this call and holds
    * off every ask on the repo for the same time, warned once per repo. Asleep, it asks nothing and answers `false`.
+   *
+   * `fresh` skips both hold-offs (#595 review, F4) and nothing else: a fresh verdict is still not re-asked, a limit still stops it, and a failure is still
+   * recorded so the POLL keeps backing off. The hold-offs exist to cap what the 15-second sweep spends on a login that keeps failing; `allClaims` is a
+   * user-driven read of one issue's claimants, and inheriting the sweep's hold-off there turned one failed read — a restart's first sync timing out on the
+   * operator's own login — into five minutes of every start, stop and pin on every issue that login ever claimed refusing, with no retry able to help.
    */
-  async resolveWriters(repo: string, logins: Iterable<string>, token: string): Promise<boolean> {
+  async resolveWriters(repo: string, logins: Iterable<string>, token: string, opts: { fresh?: boolean } = {}): Promise<boolean> {
     const state = this.stateOf(repo);
     if (this.asleep(state)) return false;
-    if (state.writersDeniedAt !== null && Date.now() - state.writersDeniedAt < WRITER_RETRY_MS) return true;
+    if (opts.fresh !== true && state.writersDeniedAt !== null && Date.now() - state.writersDeniedAt < WRITER_RETRY_MS) return true;
     for (const login of logins) {
       const known = state.writers.get(login);
       if (known !== undefined && Date.now() - known.checkedAt < WRITER_TTL_MS) continue;
       const failedAt = state.writerFailedAt.get(login);
-      if (failedAt !== undefined && Date.now() - failedAt < WRITER_RETRY_MS) continue;
+      if (opts.fresh !== true && failedAt !== undefined && Date.now() - failedAt < WRITER_RETRY_MS) continue;
       const res = await this.client.collaboratorPermission(repo, login, { token });
       const failure = failureVerdict(res, Date.now());
       if (failure !== null && failure.sleepUntil !== null) {

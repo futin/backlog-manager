@@ -158,8 +158,8 @@ leaves the repo's `access` as it read and the next sync asks again (#441). Since
 than `WRITER_TTL_MS` (an hour) — none for a repo of owner-only comments — caching `admin`/`maintain`/`write` as true, anything else and a `404` as false, and a
 `5xx` or timeout as nothing; a limit stops the asking and the sync, like the reads above. A failed read holds off that login's next ask for `WRITER_RETRY_MS`
 (five minutes), and a `403` that is not a limit — the token cannot read permissions — stops the asking and holds off every login on the repo for the same
-time, so a repo whose permission reads keep failing cannot spend its budget on them. `GithubSource.allClaims` asks the same for the logins in the comments it
-reads before deciding a claim.
+time, so a repo whose permission reads keep failing cannot spend its budget on them. `GithubSource.allClaims` asks the same for the claimants in the comments
+it reads before deciding a claim, past both hold-offs — at most one request per unresolved claimant per claim operation.
 Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its
 `updated_at` (32 stamps per issue, a stamp seen with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's first successful sync if any is
 missing — the module's one write to GitHub. `map-issue.ts` is the pure issue → `BacklogItem` mapping (spec §5.3). `GET /api/trackers` is read-only and carries
