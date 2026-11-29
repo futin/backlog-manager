@@ -12,6 +12,7 @@ import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { stopSessionName } from '../../server/src/agents/prompt.util';
+import { DEFAULT_MODEL } from '../../shared/agent';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { FakeGithub } from '../helpers/github';
@@ -214,7 +215,7 @@ describe('POST /api/agents/stop', () => {
 
   it('spawns the documented trigger and nothing a caller could influence', async () => {
     writeRun(runningRun());
-    await post({ project: projectPath, prompt: 'rm -rf /', ids: ['task-1'] }).expect(200);
+    await post({ project: projectPath, prompt: 'rm -rf /', ids: ['task-1'], model: 'haiku' }).expect(200);
 
     const call = (global.fetch as jest.Mock).mock.calls.find(([url]: [string]) => String(url).endsWith('/api/spawn'));
     const body = JSON.parse(String((call?.[1] as RequestInit).body)) as Record<string, unknown>;
@@ -225,6 +226,9 @@ describe('POST /api/agents/stop', () => {
     expect(body.prompt).toBe('/backlog-orchestrate --abort');
     expect(body.project).toBe('-abs-alpha');
     expect(body).not.toHaveProperty('ids');
+    // #640 — the model is the constant, never omitted (no `--model` runs the
+    // abort on the host CLI's default) and never the caller's 'haiku'.
+    expect(body.model).toBe(DEFAULT_MODEL);
   });
 
   /**
