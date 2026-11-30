@@ -781,7 +781,8 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 - `hooks/useAgents.ts` — status poll on mount and window focus, plus the one re-ask a click against a project-visibility block provokes.
 - `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
   `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
-  `JiraLaunchSheet`'s Start and each session surface's desktop hand-over keep only their own success and refusal branches.
+  `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards) and
+  each session surface's desktop hand-over keep only their own success and refusal branches.
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
   `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click.
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or

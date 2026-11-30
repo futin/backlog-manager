@@ -612,6 +612,44 @@ describe('the board sheet — edit, save, delete', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Edit board/ })).toBeNull());
   });
 
+  /* #642: two clicks dispatched before React re-renders both read the render's `busy` closure, so a state-only guard lets both through — and every create
+     POST mints a fresh board id, so the server stores two identical boards. Both clicks go inside ONE `act`, with no await between them, which is exactly
+     the window a fast double-click lands in: the `disabled` prop has not reached the DOM yet. */
+  it('#642: two clicks on `Create board` in one tick send ONE create', async () => {
+    searchAnswer = (q) => answer(q === 'pay' ? [issue('PAY-1', 'Payments epic')] : []);
+    await renderSetup();
+    const dialog = await openNew();
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Board name' }), 'Sprint 43');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Search issues' }), 'pay');
+    const matches = await screen.findByRole('dialog', { name: 'Matches' });
+    await userEvent.click(within(matches).getByRole('button', { name: /PAY-1/ }));
+    const create = within(dialog).getByRole('button', { name: 'Create board' });
+
+    act(() => {
+      fireEvent.click(create);
+      fireEvent.click(create);
+    });
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New board' })).toBeNull());
+    expect(posts('/api/jira/boards')).toHaveLength(1);
+  });
+
+  it('#642: two accepts on the delete Confirm in one tick send ONE delete, and paint no error', async () => {
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete board' }));
+    const accept = screen.getByTestId('jira-board-delete-accept');
+
+    act(() => {
+      fireEvent.click(accept);
+      fireEvent.click(accept);
+    });
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Edit board/ })).toBeNull());
+    expect(posts('/api/jira/boards/delete')).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('a new board has no `Delete board`', async () => {
     await renderSetup();
     const dialog = await openNew();
