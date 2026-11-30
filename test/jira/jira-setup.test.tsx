@@ -650,6 +650,25 @@ describe('the board sheet — edit, save, delete', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('#642: the delete Confirm’s accept while a save is out sends no delete and leaves `saving…` on the save', async () => {
+    let land: (r: Response) => void = () => undefined;
+    saveAnswer = () => new Promise<Response>((resolve) => (land = resolve));
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete board' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).getByRole('button', { name: 'saving…' })).toBeDisabled();
+
+    await userEvent.click(screen.getByTestId('jira-board-delete-accept'));
+
+    expect(posts('/api/jira/boards/delete')).toEqual([]);
+    expect(within(dialog).queryByRole('button', { name: 'deleting…' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'saving…' })).toBeDisabled();
+    await act(async () => {
+      land({ ok: true, status: 200, json: () => Promise.resolve({ ...ALPHA }) } as Response);
+    });
+  });
+
   it('a new board has no `Delete board`', async () => {
     await renderSetup();
     const dialog = await openNew();

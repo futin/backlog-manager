@@ -148,11 +148,13 @@ export function JiraBoardSheet({
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   // No hand-rolled guard here: `useAction`'s ref is assigned and read in the same synchronous turn, so a second click in one tick is dropped (bug-19, #642).
-  // Every failure is thrown as the sentence the sheet shows, so `useAction`'s `errorMessage` renders it unchanged.
+  // Every failure is thrown as the sentence the sheet shows, so `useAction`'s `errorMessage` renders it unchanged. `doing` is set as the thunk's FIRST
+  // statement, never before `run`: `run` calls the thunk synchronously only once its guard has accepted the call, so a click the guard drops — the delete
+  // Confirm's accept while a save is out — cannot relabel the action that IS in flight (`deleting…` over a save that then closes the sheet, nothing deleted).
   const save = (): void => {
-    setDoing('save');
     run(
       async () => {
+        setDoing('save');
         let answer: Awaited<ReturnType<typeof postJson>>;
         try {
           answer = await postJson('/api/jira/boards', {
@@ -184,9 +186,9 @@ export function JiraBoardSheet({
   const remove = (): void => {
     if (board === null) return;
     setConfirming(false);
-    setDoing('delete');
     run(
       async () => {
+        setDoing('delete');
         let answer: Awaited<ReturnType<typeof postJson>>;
         try {
           answer = await postJson('/api/jira/boards/delete', { id: board.id });
