@@ -44,9 +44,10 @@ function inCandidate(path: string | undefined, repos: readonly string[]): boolea
  * still push when it wakes). Then the row decides: on the MR's branch in a candidate checkout is `branch`; elsewhere it blocks nothing — the 28671 case, a
  * Run started from the MR's branch and since moved on — except a live `review` link on the key, which is `ticket` located or not (one reviewer per MR). A
  * link that is NOT located keeps today's rules: a `run` link on the key is `ticket`, a stored `branch` on the MR's source branch in a candidate repo — or a
- * `working`/`question` row on it in a candidate checkout — is `branch`. Beside the links, a `starting` reservation on the key is `ticket`, and so is a `live` entry no link in `links` accounts for (the sessions payload
- * absent or behind the status poll: location unknown blocks); an entry whose link IS in `links` defers to the per-link table — `live` carries a
- * `starting: false` entry for every live `run` link. Any `ticket` blocker wins over any `branch` one, whatever the links' order.
+ * `working`/`question` row on it in a candidate checkout — is `branch`. Beside the links, a `starting` reservation on the key is `ticket`, and so is a `live`
+ * entry no link in `links` accounts for (the sessions payload absent or behind the status poll: location unknown blocks); an entry whose link IS in `links`
+ * defers to the per-link table — `live` carries a `starting: false` entry for every live `run` link. Any `ticket` blocker wins over any `branch` one, whatever
+ * the links' order.
  * The client sees only the links and rows it already reads; dispatch's 409 covers an in-flight reservation and an unlinked active row.
  */
 export function reviewGate(

@@ -103,8 +103,9 @@ export class JiraLiveService {
    * Claims `key` for a Run (the default) or a reply draft in `repo`. A Run is refused while a `run` reservation holds the key — two Starts never race, whatever
    * `yieldToQuiet` says — and while a live `run` link does, unless `yieldToQuiet` is set and EVERY live `run` link on the key yields (`runYields`: the
    * reconciler marked it quiet AND its row in the latest good read reads Quiet — the quiet-only Run gate, spec 2026-11-17-jira-quiet-run-gate-design.md). The
-   * dispatch sets it for every Run action except a review, which reserves in `review` mode instead (below): it is judged by where the key's sessions are, not by the key.
-   * A key can therefore hold several live `run` links, which is why `get`, `snapshot` and `runBlock` read the newest. A reply is refused while a live `reply` link or a reply reservation does — the kinds never look at each other. Either is refused when
+   * dispatch sets it for every Run action except a review, which reserves in `review` mode instead (below): it is judged by where the key's sessions are, not
+   * by the key. A key can therefore hold several live `run` links, which is why `get`, `snapshot` and `runBlock` read the newest. A reply is refused while a
+   * live `reply` link or a reply reservation does — the kinds never look at each other. Either is refused when
    * the store is full of starting entries. A `review` reserves in the same `starting` map as a Run (once confirmed it IS a `run` link) but is judged by
    * `locate` instead of the Run gate, see the branch below.
    *
