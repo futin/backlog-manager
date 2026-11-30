@@ -733,6 +733,66 @@ describe('GitlabPollerService — the review read', () => {
 });
 
 /** Spec §5.2 "Review candidates": the project views' `repos`, and dispatch's two cache-only reads. */
+describe('GitlabPollerService — the changed-file count', () => {
+  const mrOf = (h: Harness, iid: number) => h.svc.payload().mrs.find((m) => m.iid === iid);
+  const open = (iid: number, count: string) => rawMr(iid, { source_branch: `timify-${iid}-x`, changes_count: count });
+
+  it('an open MR with a 200 detail read carries its count; a failed read, then a stopped sweep, keep it', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [open(412, '23')]);
+    await boot(h);
+    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+
+    h.fake.script.set(detailPath(MS, 412), { status: 500 });
+    h.clock.now = T0 + POLL_MS;
+    await h.svc.tick();
+    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+
+    // A 429 on the detail read is the stop; the next sweep's MR is skipped outright by it.
+    h.fake.seed(MS, 'opened', [open(412, '23'), open(413, '4')]);
+    h.fake.script.set(detailPath(MS, 412), { status: 429 });
+    h.clock.now = T0 + 2 * POLL_MS;
+    await h.svc.tick();
+    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+    expect(mrOf(h, 413)?.changes).toBeNull();
+  });
+
+  it('a stop before the MR is reached keeps its last good count', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [open(412, '23'), open(413, '4')]);
+    await boot(h);
+    h.fake.script.set(detailPath(MS, 412), { status: 429 });
+    h.clock.now = T0 + POLL_MS;
+    await h.svc.tick();
+    expect(mrOf(h, 413)?.changes).toEqual({ files: 4, capped: false });
+  });
+
+  it('an open MR never read successfully is null', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [open(412, '23')]);
+    h.fake.script.set(detailPath(MS, 412), { status: 500 });
+    await boot(h);
+    expect(mrOf(h, 412)?.changes).toBeNull();
+  });
+
+  it('merged and closed MRs are null even with a raw count on the list row', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'merged', [rawMr(398, { state: 'merged', source_branch: 'fix/timify-118', changes_count: '9' })]);
+    h.fake.seed(MS, 'closed', [rawMr(390, { state: 'closed', source_branch: 'timify-117', changes_count: '8' })]);
+    await boot(h);
+    expect(mrOf(h, 398)?.changes).toBeNull();
+    expect(mrOf(h, 390)?.changes).toBeNull();
+  });
+
+  it('two open MRs keep their own counts', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [open(412, '23'), open(413, '4')]);
+    await boot(h);
+    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+    expect(mrOf(h, 413)?.changes).toEqual({ files: 4, capped: false });
+  });
+});
+
 describe('GitlabPollerService — repos per Jira project, findMr and reposFor', () => {
   const GRP = 'grp/proj';
   const mapped = async () => {

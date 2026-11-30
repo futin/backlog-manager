@@ -141,6 +141,7 @@ function mr(over: Partial<GitlabMr> & { iid: number }): GitlabMr {
     mergedAt: null,
     headSha: null,
     pipeline: 'success',
+    changes: null,
     keys: ['PAY-12'],
     review: null,
     ...over

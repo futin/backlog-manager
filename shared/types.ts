@@ -790,6 +790,11 @@ export interface GitlabMr {
   keys: string[];
   /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). */
   review: GitlabReview | null;
+  /**
+   * How many files the MR changes, from the detail read's `changes_count` (spec 2026-11-30 §1). `capped` is GitLab's `"1000+"`: the count is a floor. `null` is
+   * NOT READ (merged, closed, never read successfully, or GitLab sent nothing usable) and never means "no files" — that is `{ files: 0 }`.
+   */
+  changes: { files: number; capped: boolean } | null;
 }
 
 /**

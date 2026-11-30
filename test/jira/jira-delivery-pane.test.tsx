@@ -47,6 +47,7 @@ function mr(over: Partial<GitlabMr> = {}): GitlabMr {
     mergedAt: null,
     headSha: null,
     pipeline: 'success',
+    changes: null,
     keys: ['TIMIFY-123'],
     review: null,
     ...over

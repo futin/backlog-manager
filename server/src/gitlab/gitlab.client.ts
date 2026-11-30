@@ -57,6 +57,10 @@ export interface RawMr {
   /** The MR's head commit; the MR list API returns it on every MR, but it is optional here so a payload without it maps to `null`, never a crash. */
   sha?: string | null;
   head_pipeline?: { status: string } | null;
+  /** Detail read only. GitLab sends a STRING: the file count, or `"1000+"` past its cap; `null` while the diff is still being computed. */
+  changes_count?: string | null;
+  /** Detail read only. Equal `base_sha` and `head_sha` mean the MR has no diff at all. */
+  diff_refs?: { base_sha?: string; head_sha?: string } | null;
 }
 
 export interface MrQuery {

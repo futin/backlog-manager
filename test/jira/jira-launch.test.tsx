@@ -1625,6 +1625,7 @@ describe('JiraView — the review button opens the launch sheet', () => {
     mergedAt: null,
     headSha: null,
     pipeline: 'success',
+    changes: null,
     keys: ['PAY-131'],
     review: {
       open: 2,
@@ -1743,6 +1744,7 @@ describe('JiraLaunchSheet — review skill mode', () => {
     mergedAt: null,
     headSha: null,
     pipeline: null,
+    changes: null,
     keys: ['PAY-131'],
     review: null
   };

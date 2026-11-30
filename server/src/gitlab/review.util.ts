@@ -1,4 +1,5 @@
 import type { GitlabReview, ReviewSeverity } from '../../../shared/types';
+import type { RawMr } from './gitlab.client';
 
 /**
  * The pure fold of a merge request's GitLab discussions into CodeRabbit review FACTS (spec §4.1, §4.2). No state is computed here and no clock is read:
@@ -58,6 +59,20 @@ export function parseSeverity(body: string): ReviewSeverity | 'other' {
 export function countAddedCommits(body: string): number | null {
   const m = /^added (\d+) commits?\b/i.exec(body.trim());
   return m ? Number(m[1]) : null;
+}
+
+/**
+ * The changed-file count of an MR from its detail read (spec 2026-11-30 §1). Equal `diff_refs` shas are an MR with no diff: GitLab's `changes_count` for
+ * that case is unverified (it may be `"0"` or `null`), so the refs decide first. Otherwise `changes_count` must be a string of digits, optionally `+`
+ * (past GitLab's cap); anything else — absent, `null`, a number, a sign, trailing text — is `null`, NOT READ, never a guessed zero.
+ */
+export function parseMrChanges(raw: Partial<Pick<RawMr, 'changes_count' | 'diff_refs'>>): { files: number; capped: boolean } | null {
+  const refs = raw.diff_refs;
+  if (refs && typeof refs.base_sha === 'string' && typeof refs.head_sha === 'string' && refs.base_sha === refs.head_sha) return { files: 0, capped: false };
+  const c = raw.changes_count;
+  if (typeof c !== 'string') return null;
+  const m = /^(\d+)(\+?)$/.exec(c);
+  return m ? { files: Number(m[1]), capped: m[2] === '+' } : null;
 }
 
 const ORDER: ReviewSeverity[] = ['critical', 'major', 'minor', 'trivial'];

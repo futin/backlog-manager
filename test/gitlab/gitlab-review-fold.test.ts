@@ -1,4 +1,4 @@
-import { countAddedCommits, foldReview, isTrigger, parseSeverity, type RawDiscussion, type RawNote } from '../../server/src/gitlab/review.util';
+import { countAddedCommits, foldReview, isTrigger, parseMrChanges, parseSeverity, type RawDiscussion, type RawNote } from '../../server/src/gitlab/review.util';
 
 const BOT = 'coderabbitai';
 const READ = '2026-11-13T15:00:00.000Z';
@@ -70,6 +70,28 @@ describe('countAddedCommits', () => {
     ['added 91 commits', 91],
     ['changed the description', null]
   ])('%j -> %s', (b, want) => expect(countAddedCommits(b)).toBe(want));
+});
+
+describe('parseMrChanges', () => {
+  const eq = { base_sha: 'a1', head_sha: 'a1' };
+  const ne = { base_sha: 'a1', head_sha: 'b2' };
+  it.each([
+    ['"37"', { changes_count: '37' }, { files: 37, capped: false }],
+    ['"1000+"', { changes_count: '1000+' }, { files: 1000, capped: true }],
+    ['"0"', { changes_count: '0' }, { files: 0, capped: false }],
+    ['null', { changes_count: null }, null],
+    ['absent', {}, null],
+    ['"abc"', { changes_count: 'abc' }, null],
+    ['a number 37', { changes_count: 37 as unknown as string }, null],
+    ['"-3"', { changes_count: '-3' }, null],
+    ['"12abc"', { changes_count: '12abc' }, null],
+    ['equal refs, null count', { diff_refs: eq, changes_count: null }, { files: 0, capped: false }],
+    ['equal refs, "5"', { diff_refs: eq, changes_count: '5' }, { files: 0, capped: false }],
+    ['differing refs, null count', { diff_refs: ne, changes_count: null }, null],
+    ['differing refs, "5"', { diff_refs: ne, changes_count: '5' }, { files: 5, capped: false }],
+    ['null refs, "5"', { diff_refs: null, changes_count: '5' }, { files: 5, capped: false }],
+    ['head_sha missing, "5"', { diff_refs: { base_sha: 'a1' }, changes_count: '5' }, { files: 5, capped: false }]
+  ])('%s', (_n, raw, want) => expect(parseMrChanges(raw as { changes_count?: string | null })).toEqual(want));
 });
 
 describe('foldReview', () => {

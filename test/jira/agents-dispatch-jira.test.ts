@@ -805,6 +805,7 @@ describe('review', () => {
     mergedAt: null,
     headSha: null,
     pipeline: null,
+    changes: null,
     keys: ['PAY-1'],
     review: review(),
     ...over
