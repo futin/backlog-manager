@@ -56,7 +56,7 @@ is not on the branch, and, when one is, a review that touches no code.
 - `GitlabMr` merged/closed carry `null` for what was not read (`pipeline`, `review`) — `null` means NOT READ, never "none".
 - Dispatch derives the action and 409s a mismatch with what the sheet sent (`reviewOrThrow`'s `moved on — reopen the sheet`). It never accepts one blindly.
 - The key reservation and the branch gate run in one synchronous turn (`jira-dispatch.service.ts`, the comment above `live.reserve`). Keep it that way.
-- `JIRA_PROMPT_MAX` (4 000 characters) covers the trigger-only prompt with the workspace block and any edit.
+- `JIRA_PROMPT_MAX` (4 000 characters) covers the trigger-only prompt and any edit.
 - The server never writes git (`.claude/rules/security.md`).
 
 ## Approaches
@@ -109,35 +109,41 @@ is not on the branch, and, when one is, a review that touches no code.
 
 ### 3. The location of a session (one rule, client and server)
 
-A live link is **on the MR's branch** when its location is the MR's source branch in a candidate repo (a candidate path, or a worktree whose main checkout is
-one — `inCandidate` client-side, `mainCheckoutOf` server-side, as today). Its location is:
+**The narrowing applies only where a fresh row says where the session is. Everywhere else, today's rules stand unchanged.** *(Doc-review 1-1, 1-10, 1-11: the
+rule is per link, never global, and it never blocks anything today does not.)*
 
-1. **its dashboard row, when it has one** — the row's `gitBranch` and `projectPath`, whatever the row's status (`working`, `question` or idle: an idle session
-   sitting on the branch can still push when it wakes);
-2. **else its stored `branch` and `repo`** — a session with no row yet (a headless Start still coming up, or a dashboard that has not reported it);
-3. **else unknown** — no row and no stored branch (a `none`-mode Run before its row appears). **Unknown blocks** every review, the bot's and the skills', with
-   the sentence the ticket check uses today (`<name> is live on this ticket`).
+**Usable rows.** The rows are usable when the last reconciler tick reached the dashboard and at least one good read exists: server-side `up && rowsAtMs !==
+null` (`live.service.ts`), client-side the sessions payload's `reachable && rowsAt !== null` (`JiraSessionsPayload`). Nothing else makes them unusable — a list
+that came back at its cap still reports every row it carries truthfully; it only fails to report some sessions, and a session with no row falls back below.
 
-**Rows that cannot be trusted make the location unknown, never the stored branch.** *(My call, from the builder check: the anti-goal decides it.)* Step 2's
-fallback is only for a link that has no row while the row list is fresh and complete. In each of these cases every live link without a row is **unknown**,
-and blocks: the dashboard is unreachable and the server is serving its last rows (`markUnreachable`); the rows have not been read since the server started;
-the last row list came back at its cap, so a missing row may only be cut off. A link that HAS a row while the rows are stale is also unknown — the session may
-have moved back onto the MR's branch since. The client applies the same rule from what it reads (the sessions payload's reachability / staleness facts); where
-it cannot see one of these conditions, dispatch's 409 is the authority, as today.
+**A located link.** A live link is *located* when the rows are usable AND it has a row (by session id) AND that row carries both `gitBranch` and `projectPath`
+(both optional on `DashboardRow`). Its location is that row's branch and path, whatever the row's status (`working`, `question` or idle: an idle session
+sitting on the branch can still push when it wakes). It is **on the MR's branch** when the row's `gitBranch` is the MR's source branch and its `projectPath` is
+in a candidate (a candidate path, or a worktree whose main checkout is one — `inCandidate` client-side, `mainCheckoutOf` server-side, as today).
 
-Rows that belong to no link keep counting as today: an ACTIVE row (`working`/`question`) on the branch in a candidate checkout blocks.
+**Per link, the gate's answer:**
 
-A `starting` reservation on the key (`status.live` entry with no link yet) still blocks: it has no location at all. In-flight review dispatches still hold
-their branch (`branchHolds`), unchanged.
+| Link | On the MR's branch | Elsewhere |
+| ---- | ------------------ | --------- |
+| located, any key, any `how` | `branch` | does not block (**new**: this is the 28671 case) |
+| not located, `run` link on the ticket's key | — | `ticket` (today's strict key check, today's sentence `<name> is live on this ticket`) |
+| not located, any link whose stored `branch` is the MR's source branch and stored `repo` a candidate | `branch` (today's branch check) | — |
+| not located, anything else | — | does not block (as today) |
 
-**What goes away:** a live `run` link on the key blocking a review purely because it is on the key. `reviewGate` (`client/src/components/jira/ReviewRow.tsx`)
-loses its first check except for the two cases above (a `starting` entry; a link whose location is unknown); server-side, a review stops calling
-`live.reserve(..., strict)` with today's meaning — the key reservation for a review refuses on a `run` reservation still starting, and on a live `run` link only
-when that link's location is unknown; a live `run` link with a known location is the branch gate's to judge. How `reserve` grows that mode is the builder's,
-provided the check-and-set stays one synchronous turn with the branch gate.
+When one link matches several rows, `ticket` wins over `branch` (it blocks more). Across links, the client reports the first blocker in today's order: the key
+first, then the branch.
 
-The gate's answer becomes `{ name, where, kind }`: `kind` is `branch` (a session located on the MR's branch), `ticket` (unknown location or a starting
-reservation on the key), and `where` stays the branch for `branch` and `null` for `ticket`.
+Beside the links, unchanged: a `starting` reservation on the key (`status.live` entry with no link yet) is `ticket`; an ACTIVE row (`working`/`question`) that
+belongs to no link, on the branch in a candidate checkout, is `branch` (server only — the client never sees unlinked rows); an in-flight review dispatch's
+`branchHolds` entry on the branch is a refusal (server only, §5's sentence).
+
+**What goes away:** a LOCATED `run` link on the key blocking a review because it is on the key, and a located link blocking by the stored branch it started on.
+Server-side, a review's key reservation refuses on a `run` reservation still starting and on a live `run` link on the key that is not located — with today's
+`busy(key, strict)` sentences (`<KEY> is starting`, `<KEY> already has a session`) — and leaves a located `run` link to the branch gate. How `reserve` grows that
+mode is the builder's, provided the check-and-set stays one synchronous turn with the branch gate (the reservation reads the same row memory `setRows` keeps).
+
+The client's gate answer becomes `{ name, where, kind }`: `kind` is `branch` or `ticket` as the table says; `where` is the MR's source branch for `branch` and
+`null` for `ticket`, so `reviewGateText` words both as today.
 
 ### 4. Which control the gate leaves, by half
 
@@ -155,21 +161,35 @@ findings imply code). `changes === null` blocks nothing.
 
 - **Half.** `ReviewHalf` gains `'trigger'` (`shared/types.ts`). The client sends it when the gate is `branch` and the state's half is `request`; the server
   derives the same and 409s a mismatch:
-  - sent `request`, branch occupied → 409 `a session is live on <branch> — reopen the sheet` (the sheet will now offer trigger-only);
+  - sent `request`, branch occupied by a session → 409 `{ error: 'a session is live on <branch> — the sheet now offers trigger-only', half: 'trigger' }`.
+    The `half` field is there because the occupant may be one the client cannot see (an unlinked active row): on a 409 carrying `half: 'trigger'` the open
+    launch sheet switches its single tile to the trigger-only one, re-previews, and shows the error line above it, so a second Start sends `trigger` rather
+    than looping on `request` *(doc-review 1-5)*;
+  - sent `request` or `trigger`, branch held by another review dispatch still starting (`branchHolds`) → 409 `a review is already starting on <branch>`, no
+    `half` (the sheet stays as it is; trying again after that Start lands meets the ordinary gate);
   - sent `trigger`, branch free → 409 `the review on !<iid> moved on — reopen the sheet`;
   - sent `trigger` while the state's half is `fix` → the existing `moved on` 409.
-  `reviewHalf(state)` itself stays `request | fix | null` — `trigger` is a variant of `request` chosen by the branch, never by the review state.
-- **Workspace.** None. The sheet's branch section is locked to `none` for a trigger and says so (`No checkout — posts the review trigger only`); dispatch 400s a
-  trigger whose `choice.mode` is not `none`. No branch hold is taken (it holds no branch). The key reservation is taken as for any review.
+  `reviewHalf(state)` itself stays `request | fix | null` — `trigger` is a variant of `request` chosen by the branch, never by the review state. The derivation
+  that decides is the one made AFTER `live.reserve`, inside the synchronous turn with the branch gate (`jira-dispatch.service.ts`, the block above the branch
+  hold): the state checks in `reviewOrThrow` only accept `trigger` where they would accept `request`.
+- **Wire and preview.** `parseReviewHalf` (`prompt.util.ts`) accepts `'trigger'` too; its 400 becomes `half must be request, fix or trigger`. `GET
+  /api/jira/prompt` with `action=review&half=trigger` composes the trigger text from the sent half and runs no gate check (the preview cannot see the gate —
+  dispatch's 409s above are the authority). *(Doc-review 1-8.)*
+- **Workspace.** None. The sheet's branch section is locked to `none` for a trigger and says so (`No checkout — posts the review trigger only`). In
+  `candidatesOrThrow` (`jira-dispatch.service.ts`), which today 400s every choice but `continue` on the source branch, the choice check splits by the SENT half:
+  `trigger` requires `choice.mode === 'none'` (else 400 `a trigger-only review takes no checkout`), `request`/`fix` keep today's `a review continues <branch>`.
+  No branch hold is taken (it holds no branch). The key reservation is taken as for any review. *(Doc-review 1-3.)*
 - **Prompt** (`reviewText`, new third branch). Same opening as `request` (`readTicket`, `mr-review-loop` on the MR, discovery step for host/project/token only,
   skip Steps 2 and 3, post the trigger comment the trigger step names with the same fallback). Then: stop. Do not wait for the review, do not check out,
   edit, commit or push anything, and say that another session is working on the branch and the findings will be fixed with `Fix review` once it is free. The
-  `missing`-skill sentence stays. It must fit `JIRA_PROMPT_MAX` with the workspace block.
+  `missing`-skill sentence stays. It must fit `JIRA_PROMPT_MAX` (no workspace block is added for mode `none`).
 - **Defaults on the sheet.** As `request`'s (surface, model, assign/transition off). Permission mode: the builder may default it lower than `request`'s
   `acceptEdits`, since it edits nothing; the spawn ceiling still clamps.
 - **Copy.** The split keeps the label `Request review` and is ENABLED. The reason line under the row: `<b>jira TIMIFY-28671</b> is live on <branch> — Request
   review only posts the trigger; fixes wait until it ends.` The sheet's single tile: title `Request review`, sub-line `trigger only · mr-review-loop on !<iid>`.
-- **The link remembers it was a trigger.** *(My call, from the builder check.)* The confirmed link's action metadata carries the half (`trigger`), so:
+- **The link remembers it was a trigger.** *(My call, from the builder check.)* `JiraLink` gains `triggerOnly?: boolean` (optional; absent or `false` = not a
+  trigger, so every link persisted before it reads as an ordinary review; the store's version stays 1), set `true` only for a confirmed `review` with half
+  `trigger`, carried through `JiraConfirmMeta` (`live.service.ts`) like `skillAtSpawn`. *(Doc-review 1-7.)* With it:
   `liveReviewLink` never treats a live trigger session as the review in flight (it never replaces `Fix review` with `Open session` for it — that session was
   told never to edit or push); and History, the List and the session card name it `Request review · trigger only`, not the plain review label.
 - **The review menu under a `branch` gate.** *(My call, from the builder check; the `/ui-verify` target.)* Where the split carries the `More reviewers` chevron,
@@ -183,10 +203,11 @@ findings imply code). `changes === null` blocks nothing.
 
 ### 6. Dispatch, in the order it runs today
 
-`reviewOrThrow` gains, after the state checks: the changes gate (`changes?.files === 0` → 409 `!<iid> has no changes yet`), then the half derivation of §5.
-`reviewSkillOrThrow` gains the changes gate too. `branchBusy` becomes the §3 location rule and returns the blocking session's name (for the 409 sentence) rather
-than a boolean. For a `trigger` the branch gate is not a refusal — it is what made it a trigger — and no hold is set; for `request`, `fix` and skills it
-refuses as today.
+`reviewOrThrow` gains, after the state checks and only when the state's half is `request` (so for a sent `request` or `trigger`, never for `fix` — open
+findings imply code): the changes gate (`changes?.files === 0` → 409 `!<iid> has no changes yet`). `reviewSkillOrThrow` gains the same changes gate,
+unconditionally. *(Doc-review 1-2.)* `branchBusy` becomes the §3 location rule; it may say WHAT occupies the branch (a session vs. another dispatch's hold) so
+§5 can pick between its two sentences, but no sentence names the session. *(Doc-review 1-9.)* For a `trigger` an occupying session is not a refusal — it is what
+made it a trigger — and no hold is set; for `request`, `fix` and skills it refuses as §5 and today say.
 
 ### 7. Documents to bring along
 
@@ -194,6 +215,8 @@ refuses as today.
 - `.claude/rules/jira.md` / `orchestrator.md` / `dispatch-watchdog.md` — wherever the review's strict key check or the branch gate's mechanism is stated (the
   builder greps `strict`, `branchBusy`, `reviewGate`).
 - `.claude/rules/gitlab.md` — the detail read now also yields `changes`.
+- `.claude/rules/board.md` — its review-split paragraph states the strict `reviewGate`, the `continue` branch lock and "every skill row held by the same gate";
+  all three change (§3, §5). *(Doc-review 1-12.)*
 - `.claude/DESIGN.md` §8.9.6 — the head's new meta span and the two new reason lines.
 - `docs/subsystems/` — wherever `GitlabMr`'s fields or the review gate are listed.
 
@@ -205,12 +228,15 @@ refuses as today.
 - Test layout, within the repo's runner rules (`.claude/rules/tests.md`). The cases that must exist:
   - parser: `"37"`, `"1000+"`, `"0"`, `null`, absent, `"abc"`, a number instead of a string; `diff_refs` base == head with `changes_count` `null` → 0
     files; base == head with `"5"` → 0 files; base != head with `null` → `null`; `diff_refs` `null` or missing a sha → `changes_count` decides;
-  - location trust: dashboard unreachable, no rows read yet, row list at its cap — each turns a link without a row (and a link with a stale row) into `ticket`;
+  - location trust (client `reviewGate` and server, same cases): rows unreachable, or no good read yet → the 28671 shape is `ticket` again (not located,
+    `run` link on the key); a located link on ANOTHER key whose stored branch is the MR's branch but whose row is elsewhere → `null`; the same link with rows
+    unusable → `branch` (stored branch, today's rule); a row with `gitBranch` but no `projectPath` → not located;
   - trigger link: a live link whose half is `trigger` is not `liveReviewLink`, and its label reads `Request review · trigger only`;
   - poller: an open MR's `changes` from a 200 detail read; kept on a failed detail read; kept on a stop; `null` for merged/closed;
   - `reviewGate`: the 28671 shape (live `run` link, stored branch = MR branch, row on another branch in the main checkout) → `null`; row on the MR branch
-    (idle) → `branch`; no row, stored branch = MR branch → `branch`; no row, no stored branch → `ticket`; a `starting` entry → `ticket`; an unlinked active row
-    on the branch → `branch`;
+    (idle) → `branch`; no row, stored branch = MR branch → `branch`; no row, no stored branch, `run` on the key → `ticket`; a `starting` entry → `ticket`;
+  - dispatch `branchBusy` (server only — the client never sees unlinked rows, doc-review 1-6): an unlinked active row on the branch → occupied by a session
+    (`request` 409 with `half: 'trigger'`, `trigger` passes); another dispatch's hold on the branch → `a review is already starting on <branch>`;
   - dispatch: each 409/400 of §5 and §6, the 28671 shape dispatching a full `request`, a `trigger` composing the trigger prompt and taking no branch hold, a
     `fix` with the branch occupied refused, a skill with the branch occupied refused, an MR with zero changes refused for `request` and a skill but not `fix`;
   - prompt: the trigger text fits `JIRA_PROMPT_MAX` and never contains the fix/push sentence.
