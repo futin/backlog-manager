@@ -91,7 +91,7 @@ export function NextRow({
   const canReview = onReview !== undefined && repos.length > 0 && agentsOn;
   const reviewSkills = (jira?.skills ?? []).filter((k) => k.group === 'review');
   const withSkills = canReview && onReviewSkill !== undefined && reviewSkills.length > 0;
-  const gate = canReview ? reviewGate(issue, mr, repos, jira?.live ?? {}, sessions?.links ?? []) : null;
+  const gate = canReview ? reviewGate(issue, mr, repos, jira?.live ?? {}, sessions?.links ?? [], { reachable: sessions?.reachable ?? false, rowsAt: sessions?.rowsAt ?? null }) : null;
   const blocked = gate === null ? null : reviewGateText(gate);
   const pickSkill = (id: string): void => onReviewSkill?.(id, mr, repos);
 

@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import '@testing-library/jest-dom';
 
 import { JiraDeliveryTab } from '../../client/src/components/jira/JiraDeliveryTab';
+import { reviewGate } from '../../client/src/components/jira/ReviewRow';
+import { reviewChangesBlock, reviewNoChangesTail, reviewTriggerTail } from '../../client/src/lib/review-copy';
 import { JiraTicketBody } from '../../client/src/components/jira/JiraTicketBody';
 import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
@@ -806,5 +808,83 @@ describe('JiraDeliveryTab — Worktrees', () => {
     expect(selected()).toBe('Ticket');
     await waitFor(() => expect(within(screen.getByRole('tabpanel')).getByText('Worktrees')).toBeInTheDocument());
     await act(async () => {});
+  });
+});
+
+/*
+  `reviewGate` (review-gate-mr-changes spec §3, §4): the pure rule. Where a fresh dashboard row says where a session is, the row decides; where it does not,
+  today's key and stored-branch checks stand. A `ticket` blocker wins over a `branch` one whatever the links' order.
+*/
+describe('reviewGate — a session blocks by where it is (spec §3)', () => {
+  const MR_X = { iid: 16111, sourceBranch: 'feat/x', changes: null } as unknown as GitlabMr;
+  const CAND = ['/r/micro'];
+  const ok: { reachable: boolean; rowsAt: string | null } = { reachable: true, rowsAt: '2026-11-30T10:00:00.000Z' };
+  const rowAt = (gitBranch: string | undefined, projectPath: string | undefined, status = 'idle') =>
+    ({ status, gitBranch, projectPath }) as JiraSessionsPayload['links'][number]['row'];
+  const lk = (over: Partial<SessionLink>): SessionLink =>
+    link({ state: 'working', key: 'PAY-12', action: 'review', branch: 'feat/x', repo: '/r/micro', ...over, sessionId: over.sessionId ?? 's1' });
+  const liveEntry = (over: Partial<JiraStatusPayload['live'][string]> = {}) => ({ 'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over } });
+  const gate = (links: SessionLink[], live: JiraStatusPayload['live'] = {}, rows = ok) => reviewGate(ISSUE, MR_X, CAND, live, links, rows);
+  // The 28671 case: a Run on the ticket, started from `feat/x`, now idle on `develop` in the same repo.
+  const elsewhere = () => lk({ action: 'execute', row: rowAt('develop', '/r/micro') });
+
+  it('1. a located Run on the key, row elsewhere, with the real live entry: does not block', () => {
+    expect(gate([elsewhere()], liveEntry())).toBeNull();
+  });
+  it('2. a row on the MR’s branch in a worktree of a candidate blocks as `branch`, whatever its status', () => {
+    const g = gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('feat/x', '/r/micro/.worktrees/a') })]);
+    expect(g).toMatchObject({ kind: 'branch', where: 'feat/x' });
+  });
+  it.each(['run', 'branch', 'manual'] as const)('3. no row, stored branch on another key’s `%s` link: `branch`', (how) => {
+    expect(gate([lk({ key: 'PAY-99', how, action: how === 'run' ? 'execute' : null })])?.kind).toBe('branch');
+  });
+  it('4. no row, stored branch, `run` on the key: `ticket`', () => {
+    expect(gate([lk({ action: 'execute' })])).toMatchObject({ kind: 'ticket', where: null });
+  });
+  it('5. no row, no stored branch, `run` on the key: `ticket`', () => {
+    expect(gate([lk({ action: 'execute', branch: null })])?.kind).toBe('ticket');
+  });
+  it('6. a `starting` reservation is `ticket`, beside a located link too; a live entry with no links is `ticket`', () => {
+    expect(gate([], liveEntry({ sessionId: null, starting: true }))?.kind).toBe('ticket');
+    expect(gate([elsewhere()], liveEntry({ starting: true }))?.kind).toBe('ticket');
+    expect(gate([], liveEntry())?.kind).toBe('ticket');
+  });
+  it('6a. a `ticket` blocker wins over a `branch` blocker listed before it', () => {
+    const b = lk({ sessionId: 's2', key: 'PAY-99', action: 'execute', row: rowAt('feat/x', '/r/micro') });
+    const t = lk({ sessionId: 's3', action: 'execute', branch: null });
+    expect(gate([b, t])?.kind).toBe('ticket');
+    expect(gate([t, b])?.kind).toBe('ticket');
+  });
+  it('7. a live `review` link on the key is `ticket` even located elsewhere, trigger-only or not', () => {
+    expect(gate([lk({ row: rowAt('develop', '/r/micro') })])?.kind).toBe('ticket');
+    expect(gate([lk({ triggerOnly: true, row: rowAt('develop', '/r/micro') })])?.kind).toBe('ticket');
+  });
+  it('8. unusable rows (unreachable, or never read) fall back to the key rule', () => {
+    expect(gate([elsewhere()], liveEntry(), { reachable: false, rowsAt: ok.rowsAt })?.kind).toBe('ticket');
+    expect(gate([elsewhere()], liveEntry(), { reachable: true, rowsAt: null })?.kind).toBe('ticket');
+  });
+  it('9. a located link on another key, stored on the MR’s branch, row elsewhere: free; with unusable rows, `branch`', () => {
+    const other = lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', '/r/micro') });
+    expect(gate([other])).toBeNull();
+    expect(gate([other], {}, { reachable: false, rowsAt: ok.rowsAt })?.kind).toBe('branch');
+  });
+  it('10. a row with a branch but no project path is not located', () => {
+    expect(gate([lk({ action: 'execute', row: rowAt('feat/x', undefined) })])?.kind).toBe('ticket');
+    expect(gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', undefined) })])?.kind).toBe('branch');
+  });
+});
+
+describe('reviewChangesBlock and the gate’s tails (spec §4, §5)', () => {
+  const mr = (changes: GitlabMr['changes']) => ({ iid: 16111, changes }) as GitlabMr;
+  it('11. blocks only on a known-empty MR', () => {
+    expect(reviewChangesBlock(mr({ files: 0, capped: false }))).toBe('!16111 has no changes yet');
+    expect(reviewChangesBlock(mr({ files: 3, capped: false }))).toBeNull();
+    expect(reviewChangesBlock(mr(null))).toBeNull();
+  });
+  it('12. the tails read exactly', () => {
+    expect(reviewTriggerTail(false)).toBe(' — Request review only posts the trigger; fixes wait until it ends.');
+    expect(reviewTriggerTail(true)).toBe(' — Request review only posts the trigger; fixes and review skills wait until it ends.');
+    expect(reviewNoChangesTail('Request review')).toBe(' — Request review waits for a push.');
+    expect(reviewNoChangesTail('Review')).toBe(' — Review waits for a push.');
   });
 });
