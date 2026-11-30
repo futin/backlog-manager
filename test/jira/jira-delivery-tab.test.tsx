@@ -880,7 +880,7 @@ describe('JiraDeliveryTab — trigger-only review and the changes gate (spec §4
   it('6. `request` with no changes: the split is held with the no-changes reason; the ghost on another row reads `Review waits for a push`', () => {
     mount({
       gitlab: gitlab([REQ({ iid: 16111, changes: { files: 0, capped: false } }), DEMO_LEAD({ iid: 16112, changes: { files: 0, capped: false } })]),
-      skills: [RS1],
+      skills: [RS1]
     });
     expect(splitMain('develop')).toBeDisabled();
     expect(chevronIn('develop')).toBeDisabled();
@@ -925,7 +925,7 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
   const lk = (over: Partial<SessionLink>): SessionLink =>
     link({ state: 'working', key: 'PAY-12', action: 'review', branch: 'feat/x', repo: '/r/micro', ...over, sessionId: over.sessionId ?? 's1' });
   const liveEntry = (over: Partial<JiraStatusPayload['live'][string]> = {}) => ({
-    'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over },
+    'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over }
   });
   const gate = (links: SessionLink[], live: JiraStatusPayload['live'] = {}, rows = ok) => reviewGate(ISSUE, MR_X, CAND, live, links, rows);
   // The 28671 case: a Run on the ticket, started from `feat/x`, now idle on `develop` in the same repo.
@@ -970,6 +970,13 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
     const other = lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', '/r/micro') });
     expect(gate([other])).toBeNull();
     expect(gate([other], {}, { reachable: false, rowsAt: ok.rowsAt })?.kind).toBe('branch');
+  });
+  it('9a. unusable rows, stored branch elsewhere, row `working` on the MR’s branch in a candidate: `branch`; the same row `idle`: free', () => {
+    const un = { reachable: false, rowsAt: ok.rowsAt };
+    const withRow = (status: string) => lk({ key: 'PAY-99', action: 'execute', branch: 'develop', row: rowAt('feat/x', '/r/micro', status) });
+    expect(gate([withRow('working')], {}, un)).toMatchObject({ kind: 'branch', where: 'feat/x' });
+    expect(gate([withRow('question')], {}, un)?.kind).toBe('branch');
+    expect(gate([withRow('idle')], {}, un)).toBeNull();
   });
   it('10. a row with a branch but no project path is not located', () => {
     expect(gate([lk({ action: 'execute', row: rowAt('feat/x', undefined) })])?.kind).toBe('ticket');

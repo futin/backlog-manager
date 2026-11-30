@@ -1330,7 +1330,7 @@ describe('review', () => {
         action: { skill: T_REVIEWER.id },
         half: undefined,
         mr: { project: T_PROJECT, iid: T_IID, url: T_URL, source: T_SOURCE, target: 'develop' },
-        ...over,
+        ...over
       });
     /** A confirmed `run` link: `action` and the `branch` it STORED at spawn, which is not where it is now. */
     const runLink = (key: string, sessionId: string, over: { action?: string; branch?: string | null } = {}): void => {
@@ -1427,6 +1427,25 @@ describe('review', () => {
         nothingDone();
       });
 
+      it('16b. an unplaced link (rows unusable) stored on another branch, whose ACTIVE row is on the MR branch: fix is the plain 409, request the trigger 409', async () => {
+        seed(tmr({ review: review() }));
+        runLink(OTHER, 'sess-other', { branch: 'develop' });
+        rows(row({ id: 'sess-other', status: 'working', gitBranch: T_SOURCE, projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        expect((await post(tbody({ half: 'fix' })).expect(409)).body).toEqual(occupied);
+        nothingDone();
+        seed(tmr());
+        expect((await post(tbody()).expect(409)).body).toEqual(asTrigger);
+        nothingDone();
+      });
+
+      it('16c. the same unplaced link with its row idle is not blocked by that row', async () => {
+        runLink(OTHER, 'sess-other', { branch: 'develop' });
+        rows(row({ id: 'sess-other', status: 'idle', gitBranch: T_SOURCE, projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        await post(tbody()).expect(200);
+      });
+
       it('11. Fix review on an occupied branch: the plain sentence, no half', async () => {
         seed(tmr({ review: review() }));
         occupy();
@@ -1452,7 +1471,7 @@ describe('review', () => {
           mode: 'none',
           mrProject: T_PROJECT,
           mrIid: String(T_IID),
-          half: 'trigger',
+          half: 'trigger'
         });
         const preview = (await request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200)).text;
         expect(sent.spawns).toHaveLength(1);
@@ -1497,7 +1516,7 @@ describe('review', () => {
       it('10. a trigger takes no edited prompt', async () => {
         occupy();
         expect((await post(trigger({ prompt: 'Post the trigger my way.' })).expect(400)).body).toEqual({
-          error: 'a trigger-only review takes no edited prompt',
+          error: 'a trigger-only review takes no edited prompt'
         });
         nothingDone();
       });

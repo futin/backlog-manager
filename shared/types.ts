@@ -1028,8 +1028,8 @@ export const JIRA_BUILTIN_LABELS: Record<'execute' | 'context' | 'review' | 'rep
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
- * `trigger` is the request half of a review whose MR changes no files: it asks CodeRabbit and touches no branch (spec 2026-11-30-review-gate-mr-changes §4);
- * `reviewHalf` never answers it. */
+ * `trigger` is the request half chosen when a session occupies the MR's source branch: it posts the review trigger and touches no git — no checkout,
+ * edit, commit or push (spec 2026-11-30-review-gate-mr-changes §5); an MR with no changes blocks it like any review. `reviewHalf` never answers it. */
 export type ReviewHalf = 'request' | 'fix' | 'trigger';
 
 /**

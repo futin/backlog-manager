@@ -149,7 +149,6 @@ describe('DeliveryPane', () => {
     unmount();
     const bare = draw(payload([mr({ changes: null })]));
     expect(bare.container.querySelectorAll('.jira-dlv-head > .jira-dlv-meta')).toHaveLength(2);
-    expect(container).toBeDefined();
   });
 
   it('draws an open MR with a passing pipeline: head, link, repo → target, polled age, and the five-step track', () => {

@@ -557,7 +557,7 @@ describe('the review built-in', () => {
     expect(prompt).toMatch(/skip[^.]*\(Steps 2 and 3\)/i);
     expect(prompt).toMatch(/Start at the trigger step: post the review trigger comment that step names on it/);
     expect(prompt).toMatch(
-      /names no trigger, mention the repository's review bot account with `review`, as the merge request's earlier review threads show it/,
+      /names no trigger, mention the repository's review bot account with `review`, as the merge request's earlier review threads show it/
     );
     expect(prompt).not.toContain('@coderabbitai');
     expect(prompt).toMatch(/push/);
@@ -609,7 +609,7 @@ describe('the review built-in', () => {
     expect(prompt).toMatch(/\(Steps 2 and 3\)/);
     expect(prompt).toMatch(/post the review trigger comment that step names on it/);
     expect(prompt).toMatch(
-      /names no trigger, mention the repository's review bot account with `review`, as the merge request's earlier review threads show it/,
+      /names no trigger, mention the repository's review bot account with `review`, as the merge request's earlier review threads show it/
     );
     expect(prompt).toMatch(/not installed[^.]*stop/i);
     expect(prompt).not.toMatch(/coderabbit/i);

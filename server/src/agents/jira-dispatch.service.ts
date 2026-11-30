@@ -367,7 +367,8 @@ export class JiraDispatchService {
    *   launch folder otherwise, so a linked worktree is folded back to its main checkout;
    * - `session`: an ACTIVE dashboard row (`working` or `question`) on that branch that belongs to no live link — a session nobody linked to any ticket,
    *   started by hand in the repo or one of its worktrees. An idle one is not pushing anything; a row in a checkout that is not a candidate is another
-   *   clone's branch; a linked row is judged by its link above, so it is left out here (a link the rows cannot place must not be placed by them after all).
+   *   clone's branch; a LOCATED link's row is judged by its link above, so it is left out here; an unlocated link's ACTIVE row on the branch still
+   *   blocks, because unknown location blocks (a stored branch that differs from the MR's must not hide a session the rows show working on it).
    *
    * Synchronous by construction — every read is memory or `mainCheckoutOf`'s plain file read — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.
@@ -388,7 +389,7 @@ export class JiraDispatchService {
       return at === null ? l.branch === branch && inCandidate(l.repo) : at.branch === branch && inCandidate(at.path);
     });
     if (onBranch) return 'session';
-    const linked = new Set(links.map((l) => l.sessionId));
+    const linked = new Set(links.filter((l) => this.live.locate(l) !== null).map((l) => l.sessionId));
     return this.live.activeRows().some((r) => !linked.has(r.id) && r.gitBranch === branch && inCandidate(r.projectPath)) ? 'session' : null;
   }
 

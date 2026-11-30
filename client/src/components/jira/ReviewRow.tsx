@@ -17,7 +17,8 @@ import { Glyph } from '../ui/Glyphs';
  *   (`.ui-split-dashed`, as `Run ▾` with no repo and a blocked Merge do — the ink skin has no :disabled look of its own, so a disabled ink split read as
  *   clickable, 2026-11-16), carries the gate's sentence as its title on each button and on its wrapper (a disabled button takes no hover), and points
  *   (`aria-describedby`) at the reason line. The chevron is held with the half because a skill session on the MR's branch collides with the review exactly
- *   as the bot's would: one gate, one sentence, for every way of starting a review on this MR.
+ *   as the bot's would: one gate, one sentence, for every way of starting a review on this MR (under a `branch` gate on a request row the split stays
+ *   enabled and only the skill rows are held — see `NextRow`'s trigger paragraph).
  * - **`ReviewWhy`** — the reason on screen, under the row rather than inside its pill: the session's name in bold, where it is live, and that the button
  *   waits until it ends or is stopped. The pill ellipsises and a branch name is long; this line wraps instead. Its tail names the control that waits — the
  *   split's own label, or `Review` for the ghost `Review ▾` that offers the skills where the split is not drawn (`ReviewMenu.tsx`).
@@ -42,8 +43,8 @@ function inCandidate(path: string | undefined, repos: readonly string[]): boolea
  * payload's own pair) and a row carrying both `gitBranch` and `projectPath` make a link *located*, whatever its status (an idle session on the branch can
  * still push when it wakes). Then the row decides: on the MR's branch in a candidate checkout is `branch`; elsewhere it blocks nothing — the 28671 case, a
  * Run started from the MR's branch and since moved on — except a live `review` link on the key, which is `ticket` located or not (one reviewer per MR). A
- * link that is NOT located keeps today's rules: a `run` link on the key is `ticket`, a stored `branch` on the MR's source branch in a candidate repo is
- * `branch`. Beside the links, a `starting` reservation on the key is `ticket`, and so is a `live` entry no link in `links` accounts for (the sessions payload
+ * link that is NOT located keeps today's rules: a `run` link on the key is `ticket`, a stored `branch` on the MR's source branch in a candidate repo — or a
+ * `working`/`question` row on it in a candidate checkout — is `branch`. Beside the links, a `starting` reservation on the key is `ticket`, and so is a `live` entry no link in `links` accounts for (the sessions payload
  * absent or behind the status poll: location unknown blocks); an entry whose link IS in `links` defers to the per-link table — `live` carries a
  * `starting: false` entry for every live `run` link. Any `ticket` blocker wins over any `branch` one, whatever the links' order.
  * The client sees only the links and rows it already reads; dispatch's 409 covers an in-flight reservation and an unlinked active row.
@@ -72,7 +73,12 @@ export function reviewGate(
       if (onKeyRun && l.action === 'review') return ticket(l.name);
       if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos)) branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
     } else if (onKeyRun) return ticket(l.name);
-    else if (l.branch === mr.sourceBranch && repos.includes(l.repo)) branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
+    else if (
+      (l.branch === mr.sourceBranch && repos.includes(l.repo)) ||
+      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it.
+      (row !== null && (row.status === 'working' || row.status === 'question') && row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos))
+    )
+      branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
   }
   return branch;
 }

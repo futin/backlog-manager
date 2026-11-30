@@ -222,7 +222,7 @@ export function JiraLaunchSheet({
     actionKey,
     repo,
     choiceKey,
-    half,
+    half
   ]);
   const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
 
