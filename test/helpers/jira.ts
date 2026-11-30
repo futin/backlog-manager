@@ -382,5 +382,6 @@ export const RUN_META = {
   surface: 'dashboard',
   model: null,
   effort: null,
-  snapshot: { summary: 'A ticket', type: 'Task', parentKey: null }
+  snapshot: { summary: 'A ticket', type: 'Task', parentKey: null },
+  skillAtSpawn: null
 } as const;

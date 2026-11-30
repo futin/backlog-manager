@@ -405,7 +405,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   clock of the component's own), the linked-how tag, the short id; `Unlink` only on a `branch` link and `Stop` only when the row carries a `stopState`, both
   through the dialog's `sessionWrite`, which reloads the sessions, the status and the board. The waiting question's text is never drawn, only its state
   label. With agents on, a card also carries the `Subagents` disclosure (`ui/SubagentList.tsx`, #611), closed by default and polling the session's
-  subagents every 10 s only while open. Under them the history timeline (`<how> · ended <age> ago`, `Reopen`), then `Run ▾`. A `starting` reservation is drawn from `GET /api/jira`'s
+  subagents every 10 s only while open. Under them the history timeline (`<what ran> · ended <age> ago` — `runLabel`'s Run name, or `how` for a link with no action — and `Reopen`), then `Run ▾`. A `starting` reservation is drawn from `GET /api/jira`'s
   `live[key]`, never from the sessions payload. `Run ▾` is disabled only while a live `run` link exists or a reservation does: `runChipState` is the UNION of a
   live `run` link in
   the sessions payload and any `status.live` entry (every live `run` link plus the `starting` reservations, never a `branch` or `manual` link), so a Start that
@@ -527,7 +527,8 @@ Jira has moved to another project, where the key keeps its old prefix and the de
 a temp file in the same directory, then `rename`, the server its one writer. The file is `{ version: 1, links, suppressed, neverLink }`. A `JiraLink`
 (`shared/types.ts`) is the key, the session id, `how` (`run`, `branch`, `manual` or `reply`), the action, the session's name, the repo, the branch, the surface, the
 model and effort, a ticket snapshot (summary, type, the parent key Jira reports), `startedAt`, `endedAt` with an `endReason` (`idle`, `stopped`, `expired` or
-`gone`), `quietSince` and `reattachedAt`; `(key, sessionId)` is its identity, so a key may hold several. `suppressed` and `neverLink` are `(key, sessionId)`
+`gone`), `quietSince`, `reattachedAt` and `skillAtSpawn` (a skill Run's skill name and group at spawn, so History still names a Run whose skill was
+since deleted); `(key, sessionId)` is its identity, so a key may hold several. `suppressed` and `neverLink` are `(key, sessionId)`
 pairs, each capped at `JIRA_PAIR_LIST_CAP` (1,000, oldest out). **A file that does not parse, or whose `version` is not 1, loads as empty** with one warning and
 is renamed `jira-links.json.bad-<ISO>` at the first save — never overwritten, and left in place by a boot that saves nothing; an entry missing its key, its
 session id, a known `how` or a `startedAt` is dropped alone, with a warning, and the rest load. A save that throws is logged and ignored, so a launch never

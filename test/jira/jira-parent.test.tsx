@@ -237,7 +237,8 @@ function link(over: Partial<SessionLink> = {}): SessionLink {
     endedAt: null,
     endReason: null,
     quietSince: null,
-    reattachedAt: null
+    reattachedAt: null,
+    skillAtSpawn: null
   };
   return { ...base, state: 'working', row: null, stateSince: minutesAgo(30), ...over };
 }

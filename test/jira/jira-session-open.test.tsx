@@ -278,6 +278,7 @@ describe('JiraSessionCard — subagents (#611)', () => {
       endReason: null,
       quietSince: null,
       reattachedAt: null,
+      skillAtSpawn: null,
       state: 'working',
       row: null,
       stateSince: ago(3_600_000)

@@ -1226,6 +1226,12 @@ export interface JiraLink {
   quietSince: string | null;
   /** When a re-attach (C5) last re-opened this pair, or null while it never has. The 8-hour backstop counts from the later of this and `startedAt`. */
   reattachedAt: string | null;
+  /**
+   * The skill a `{ skill }` Run ran, as Settings named and grouped it at spawn; `null` for every other action, for a `branch` or `manual` link, and for a
+   * link written before this field existed. Kept because a skill's id outlives nothing: delete or re-create the skill in Settings and the id in `action`
+   * resolves to no name, so an ended Run's History row would read as an opaque `s_…` id. `runLabel` reads this first, the live skill list second.
+   */
+  skillAtSpawn: { name: string; group: JiraSkillGroup } | null;
 }
 
 /**

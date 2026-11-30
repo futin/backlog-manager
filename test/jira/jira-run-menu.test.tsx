@@ -94,7 +94,8 @@ function runLink(key: string): SessionLink {
     endedAt: null,
     endReason: null,
     quietSince: null,
-    reattachedAt: null
+    reattachedAt: null,
+    skillAtSpawn: null
   };
   return { ...l, state: 'working', row: null, stateSince: l.startedAt };
 }

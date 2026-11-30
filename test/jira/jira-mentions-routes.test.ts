@@ -558,7 +558,7 @@ describe('GET /api/jira/issue/:key/thread', () => {
 });
 
 describe('POST /api/jira/mentions/draft and /draft/discard (plan Task 4)', () => {
-  const META = { action: 'reply', name: 'jira SUP-208', branch: null, surface: 'dashboard', model: null, effort: null, snapshot: { summary: 'S', type: 'Task', parentKey: null } } as const;
+  const META = { action: 'reply', name: 'jira SUP-208', branch: null, surface: 'dashboard', model: null, effort: null, snapshot: { summary: 'S', type: 'Task', parentKey: null }, skillAtSpawn: null } as const;
   const draft = (payload: Record<string, unknown>) => post('/api/jira/mentions/draft', payload);
   const discard = (key: string) => post('/api/jira/mentions/draft/discard', { key });
   /** A live reply link on `key` for `sessionId`, made the way the dispatch makes one. */

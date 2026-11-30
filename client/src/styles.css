@@ -1863,7 +1863,7 @@ button.rail-count { cursor: pointer }
 .board-card:has(.jira-open-rows) { overflow: visible }
 
 /* The history timeline (spec §7.3): newest first, in its own strip card, one entry per hairline-divided row with a hollow node — the state a session ended
-   in is not a colour. A line's head is `<how> · ended <age> ago`, Reopen at the right of the head, and the meta (surface · duration · name) under both. */
+   in is not a colour. A line's head is `<what ran> · ended <age> ago`, Reopen at the right of the head, and the meta (surface · duration · name) under both. */
 .jira-hist-list { list-style: none; margin: 0; padding: 6px 16px; display: flex; flex-direction: column; background: var(--strip); border-radius: 12px }
 .jira-hist {
   position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: center;

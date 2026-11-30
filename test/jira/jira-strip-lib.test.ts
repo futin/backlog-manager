@@ -114,6 +114,7 @@ function link(over: Partial<SessionLink> & { state: JiraSessionState }): Session
     endReason: null,
     quietSince: null,
     reattachedAt: null,
+    skillAtSpawn: null,
     row: null,
     stateSince: minutesAgo(5),
     ...over

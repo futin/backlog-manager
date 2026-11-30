@@ -23,7 +23,7 @@ export const JIRA_HISTORY_MAX_AGE_MS = 90 * 24 * 3600_000;
 export const JIRA_PAIR_LIST_CAP = 1000;
 
 /** What `confirm` is given beyond the ids: the launch's own facts, for the link it turns the reservation into. */
-export type JiraConfirmMeta = Pick<JiraLink, 'action' | 'name' | 'branch' | 'surface' | 'model' | 'effort' | 'snapshot'>;
+export type JiraConfirmMeta = Pick<JiraLink, 'action' | 'name' | 'branch' | 'surface' | 'model' | 'effort' | 'snapshot' | 'skillAtSpawn'>;
 
 /** A Run reserved on a key whose dashboard has not answered yet. Memory only, never written — a restart drops it and the key is free again (spec §5). */
 interface Starting {
@@ -151,6 +151,7 @@ export class JiraLiveService {
         existing.model = meta.model;
         existing.effort = meta.effort;
         existing.snapshot = { ...meta.snapshot };
+        existing.skillAtSpawn = meta.skillAtSpawn === null ? null : { ...meta.skillAtSpawn };
         this.persist();
       }
       return;
@@ -171,7 +172,8 @@ export class JiraLiveService {
       endedAt: null,
       endReason: null,
       quietSince: null,
-      reattachedAt: null
+      reattachedAt: null,
+      skillAtSpawn: meta.skillAtSpawn === null ? null : { ...meta.skillAtSpawn }
     });
     this.persist();
   }
@@ -294,13 +296,14 @@ export class JiraLiveService {
    * store, live or ended — a pair that ended comes back through `reattach`, never through here. A `run` link is made only by `reserve` + `confirm`, which is
    * the Run gate; adding one here would walk round it.
    */
-  addLink(link: Omit<JiraLink, 'endedAt' | 'endReason' | 'quietSince' | 'reattachedAt'>): 'added' | 'exists' | 'suppressed' {
+  addLink(link: Omit<JiraLink, 'endedAt' | 'endReason' | 'quietSince' | 'reattachedAt' | 'skillAtSpawn'>): 'added' | 'exists' | 'suppressed' {
     if (link.how === 'run' || link.sessionId === null) throw new Error('addLink takes a branch or manual link with a session id');
     this.expire();
     if (this.isSuppressed(link.key, link.sessionId)) return 'suppressed';
     if (this.find(link.key, link.sessionId) !== undefined) return 'exists';
     if (this.liveCount() >= JIRA_LIVE_CAP) this.evictOldestConfirmed();
-    this.entries.push({ ...copy({ ...link, endedAt: null, endReason: null, quietSince: null, reattachedAt: null }) });
+    // A branch or manual link ran no skill of ours: nothing to keep a name for.
+    this.entries.push({ ...copy({ ...link, endedAt: null, endReason: null, quietSince: null, reattachedAt: null, skillAtSpawn: null }) });
     this.persist();
     return 'added';
   }
@@ -555,5 +558,10 @@ export class JiraLiveService {
 }
 
 function copy(l: JiraLink): JiraLink {
-  return { ...l, action: l.action !== null && typeof l.action === 'object' ? { ...l.action } : l.action, snapshot: { ...l.snapshot } };
+  return {
+    ...l,
+    action: l.action !== null && typeof l.action === 'object' ? { ...l.action } : l.action,
+    snapshot: { ...l.snapshot },
+    skillAtSpawn: l.skillAtSpawn === null ? null : { ...l.skillAtSpawn }
+  };
 }

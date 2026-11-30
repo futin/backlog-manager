@@ -665,6 +665,13 @@ describe('Start', () => {
     expect(sent.spawns[0].prompt).toBe(`Review PAY-1 in ${REPO}, then stop.`);
   });
 
+  it("a skill Run's link keeps the skill's name and group as they were at spawn", async () => {
+    await build();
+    stubDashboard();
+    await post({ ...BODY, ...NONE, action: { skill: SKILL.id }, assign: false, transitionId: null }).expect(200);
+    expect(live.links().find((l) => l.sessionId === 'sess-1')).toMatchObject({ action: { skill: SKILL.id }, skillAtSpawn: { name: SKILL.name, group: 'run' } });
+  });
+
   // The launch sheet's edited prompt: spawned as written, after both writes — and the session is still the ticket's, linked and named as
   // a composed launch would be. A 4 000-character prompt is at the cap, not over it.
   it('an edited prompt is spawned verbatim after the writes, and the session is still linked to the ticket', async () => {

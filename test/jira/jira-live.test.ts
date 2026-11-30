@@ -24,7 +24,8 @@ const META = {
   surface: 'dashboard',
   model: null,
   effort: null,
-  snapshot: { summary: 'A ticket', type: 'Task', parentKey: null }
+  snapshot: { summary: 'A ticket', type: 'Task', parentKey: null },
+  skillAtSpawn: null
 } as const;
 
 let live: JiraLiveService;
@@ -331,6 +332,23 @@ describe('the persisted link store', () => {
     expect(again.get('PAY-1')?.sessionId).toBe('s1');
   });
 
+  it("keeps a skill Run's skillAtSpawn through a reload, and gives a branch link none", () => {
+    live.reserve('PAY-1', REPO);
+    live.confirm('PAY-1', 's1', { ...META, action: { skill: 's_0123abcd' }, skillAtSpawn: { name: 'Setup branch', group: 'run' } });
+    expect(live.addLink(link('PAY-3', 'b1'))).toBe('added');
+    const again = new JiraLiveService();
+    expect(again.links().find((l) => l.sessionId === 's1')?.skillAtSpawn).toEqual({ name: 'Setup branch', group: 'run' });
+    expect(again.links().find((l) => l.sessionId === 'b1')?.skillAtSpawn).toBeNull();
+  });
+
+  it('a Run that adopts a detected link takes the skill it ran', () => {
+    expect(live.addLink(link('PAY-1', 's1'))).toBe('added');
+    live.reserve('PAY-1', REPO);
+    live.confirm('PAY-1', 's1', { ...META, action: { skill: 's_0123abcd' }, skillAtSpawn: { name: 'Check MR', group: 'review' } });
+    expect(live.links()).toHaveLength(1);
+    expect(live.links()[0]).toMatchObject({ how: 'run', skillAtSpawn: { name: 'Check MR', group: 'review' } });
+  });
+
   it('never persists a starting entry', () => {
     live.reserve('PAY-2', REPO);
     expect(existsSync(file)).toBe(false);
@@ -552,6 +570,21 @@ describe('a store file that cannot be trusted', () => {
   const quiet = () => jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   const entry = (over: Record<string, unknown> = {}) => ({ ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, ...over });
   afterEach(() => jest.restoreAllMocks());
+
+  // A label is all skillAtSpawn feeds: an entry from before the field, or one whose value is unreadable, loads with `null` rather than being dropped.
+  it.each([
+    ['absent', undefined],
+    ['not an object', 'Setup branch'],
+    ['an empty name', { name: '', group: 'run' }],
+    ['an unknown group', { name: 'Setup branch', group: 'other' }]
+  ])('skillAtSpawn %s loads as null, and the entry keeps the rest', (_name, value) => {
+    const raw: Record<string, unknown> = entry({ key: 'PAY-1', skillAtSpawn: value });
+    if (value === undefined) delete raw.skillAtSpawn;
+    writeFileSync(file, JSON.stringify({ version: 1, links: [raw] }));
+    const again = new JiraLiveService();
+    expect(again.links()).toHaveLength(1);
+    expect(again.links()[0].skillAtSpawn).toBeNull();
+  });
 
   it.each([
     ['truncated JSON', '{"version":1,"links":['],

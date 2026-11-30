@@ -429,7 +429,9 @@ export class JiraDispatchService {
       surface: req.surface ?? 'dashboard',
       model: req.model ?? null,
       effort: req.effort ?? null,
-      snapshot: { summary: detail.summary, type: detail.type.name, parentKey: detail.parent?.key ?? null }
+      snapshot: { summary: detail.summary, type: detail.type.name, parentKey: detail.parent?.key ?? null },
+      // The skill's name and group as Settings holds them now, so History still names this Run after the skill is deleted or re-created.
+      skillAtSpawn: action?.kind === 'skill' ? { name: action.skill.name, group: action.skill.group } : null
     }, kind);
     // The link now stores the review's branch, so the gate's link read covers it from here; holding it too would outlive the session's end.
     this.dropHold(review?.hold ?? null);
