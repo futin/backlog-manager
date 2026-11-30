@@ -28,8 +28,9 @@
 // made) — never `--force`, `-D`, `prune`, `reset` or a merge that is not `--ff-only`, the rule `orchestrate.mjs` keeps for its own worktrees.
 //
 // Exit codes (spec §9): `0` success, `1` usage (including a key that is not one — nothing is sent), `2` a 4xx the server answered, `3` a 5xx (or a 2xx
-// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running. `worktree` exits only `0`,
-// `1` or `4`: it makes no request, so the request codes cannot arise.
+// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running, `6` the API took the request
+// and did not answer within the deadline (90 s, `BM_API_TIMEOUT_MS`). `worktree` exits only `0`, `1` or `4`: it makes no request, so the request codes
+// cannot arise.
 
 import fs from 'node:fs'
 import path from 'node:path'
