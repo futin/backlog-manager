@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 
-import { reviewBlockedTail, reviewGateText } from '../../lib/review-copy';
+import { reviewBlockedTail, reviewGateText, reviewNoChangesTail, reviewTriggerTail } from '../../lib/review-copy';
 import type { GitlabMr, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Glyph } from '../ui/Glyphs';
@@ -126,14 +126,45 @@ export function ReviewSplit({
   );
 }
 
-/** The blocked split's (or ghost's) reason line: who holds the MR (bold), where, and that the button waits. */
-export function ReviewWhy({ gate, label, id }: { gate: { name: string; where: string | null; kind?: 'branch' | 'ticket' }; label: 'Fix review' | 'Request review' | 'Review'; id: string }) {
+/**
+ * The blocked split's (or ghost's) reason line, in one of three voices (review-gate-mr-changes spec §4, §5): a gate that holds the button — the session's name
+ * in bold, where it is live, and that the button waits until it ends or is stopped; the same gate as a `trigger` (`trigger`: a `branch` gate on a
+ * `Request review` row, whose button stays enabled and only posts the trigger — `withSkills` words the tail for the menu's disabled skill rows); or, with
+ * `noChanges`, the MR's own empty diff, which is no session's and so has no bold name. Its tail names the control that waits — the split's own label, or
+ * `Review` for the ghost.
+ */
+export function ReviewWhy({
+  gate,
+  label,
+  id,
+  trigger,
+  withSkills,
+  noChanges
+}: {
+  gate: { name: string; where: string | null; kind?: 'branch' | 'ticket' } | null;
+  label: 'Fix review' | 'Request review' | 'Review';
+  id: string;
+  trigger?: boolean;
+  withSkills?: boolean;
+  noChanges?: string;
+}) {
+  if (noChanges !== undefined) {
+    return (
+      <p className="jira-dlv-next-why" id={id}>
+        <span>
+          {noChanges}
+          {reviewNoChangesTail(label === 'Review' ? 'Review' : 'Request review')}
+        </span>
+      </p>
+    );
+  }
+  if (gate === null) return null;
   return (
     <p className="jira-dlv-next-why" id={id}>
       <span>
         <strong>{gate.name}</strong>
         {reviewGateText(gate).slice(gate.name.length)}
-        {reviewBlockedTail(label)}
+        {trigger === true ? reviewTriggerTail(withSkills === true) : reviewBlockedTail(label)}
       </span>
     </p>
   );

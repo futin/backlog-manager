@@ -338,6 +338,11 @@ describe('historySummary (Jira detail tabs spec §5.2)', () => {
 });
 
 describe('runLabel names a skill by its group', () => {
+  it('8. a `review` link reads `Review the MR`, and `Request review · trigger only` when it only posted the trigger', () => {
+    expect(runLabel(link({ action: 'review' }), [])).toBe('Review the MR');
+    expect(runLabel(link({ action: 'review', triggerOnly: true }), [])).toBe('Request review · trigger only');
+  });
+
   const skills = [
     { id: 's_run', name: 'Groom ticket', group: 'run' as const },
     { id: 's_rev', name: 'Check MR', group: 'review' as const }

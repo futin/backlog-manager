@@ -280,7 +280,7 @@ export function JiraTicketBody({
       openRows={openRows}
       onToggleRow={toggleRow}
       onOpenRow={openRow}
-      liveReviewLink={liveLinks.find((l) => l.action === 'review') ?? null}
+      liveReviewLink={liveLinks.find((l) => l.action === 'review' && l.triggerOnly !== true) ?? null}
       worktrees={worktreesFold}
     />
   );
