@@ -224,9 +224,10 @@ Spec §3 (client), §4, §5 (Copy).
 - Produces:
   - `reviewGate(issue, mr, repos, live, links, rows: { reachable: boolean; rowsAt: string | number | null }): { name: string; where: string | null;
     kind: 'branch' | 'ticket' } | null` — callers pass the sessions payload's `reachable` and `rowsAt`. Rule: §3 table per link; a live `run` link on the key
-    with `action === 'review'` → `ticket`; `live[key].starting === true` → `ticket` (`live` carries a `starting: false` entry for EVERY live `run` link,
-    `live.service.ts:226-235`, so a non-starting entry decides nothing — the links do); any `ticket` blocker wins over any `branch` blocker, whatever the
-    links' order.
+    with `action === 'review'` → `ticket`; `live[key]` → `ticket` when `starting === true` OR when no live `run` link on the key is in `links` (the
+    sessions payload absent or behind the status poll — location unknown blocks, spec §3); an entry whose link IS in `links` defers to the per-link table
+    (`live` carries a `starting: false` entry for EVERY live `run` link, `live.service.ts:226-235`); any `ticket` blocker wins over any `branch` blocker,
+    whatever the links' order.
   - `reviewChangesBlock(mr: GitlabMr): string | null` → `!<iid> has no changes yet` when `changes?.files === 0`, else `null`.
   - `reviewTriggerTail(withSkills: boolean): string` → ` — Request review only posts the trigger; fixes wait until it ends.` /
     ` — Request review only posts the trigger; fixes and review skills wait until it ends.`
@@ -238,7 +239,8 @@ Spec §3 (client), §4, §5 (Copy).
   3. no row, stored branch `feat/x`, link on ANOTHER key → `branch`; same with `how: 'branch'` and `how: 'manual'` → `branch`
   4. no row, stored branch `feat/x`, `run` link on the ticket's key → `ticket`
   5. no row, no stored branch, `run` on the key → `ticket`
-  6. `live[key]` with `starting: true`, no link → `ticket`; same `starting: true` entry beside case 1's located link → `ticket`
+  6. `live[key]` with `starting: true`, no link → `ticket`; same `starting: true` entry beside case 1's located link → `ticket`; `live[key]`
+     `{ starting: false, … }` with `links: []` → `ticket`
   6a. two links: a `branch` blocker (other key, row on `feat/x`) listed BEFORE a `ticket` blocker (`run` on the key, not located) → `kind: 'ticket'`
   7. live `review` link on key, located on `develop` → `ticket`; same with `triggerOnly: true` → `ticket`
   8. case 1 with `reachable: false` → `ticket`; with `rowsAt: null` → `ticket`
