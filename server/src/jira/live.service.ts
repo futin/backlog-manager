@@ -117,8 +117,8 @@ export class JiraLiveService {
     const map = this.reservations(kind === 'review' ? 'run' : kind);
     if (map.has(key)) return false;
     if (kind === 'review') {
-      // A review is judged by WHERE the key's sessions sit, not by whether they are busy (spec 2026-11-30-review-gate-mr-changes §3): another review on the key
-      // refuses (located or not, trigger-only or not — one MR, one reviewer), and so does any Run whose place is unknown, because it might be on the MR's
+      // A review is judged by WHERE the key's sessions sit, not by whether they are busy (spec 2026-11-30-review-gate-mr-changes §3): another review on the
+      // key refuses (located or not, trigger-only or not — one MR, one reviewer), and so does any Run whose place is unknown, because it might be on the MR's
       // branch. A located non-review Run does not refuse here; dispatch's branch gate compares its place with the MR's branch.
       const refused = this.liveRun(key).some((l) => l.action === 'review' || this.locate(l) === null);
       if (refused) return false;

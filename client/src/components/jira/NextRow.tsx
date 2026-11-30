@@ -44,9 +44,9 @@ import { SessionOpen } from './SessionOpen';
  * ghost `Review`. A live review-SKILL session is not `liveReviewLink` (that is the bot's, `action === 'review'`), so it never turns `fix` into `Open
  * session`; the gate still holds the split for it, by its name, since it sits on the same branch.
  *
- * **Trigger-only and the changes gate** (review-gate-mr-changes spec §4, §5): under a `branch` gate a `request` row's split stays enabled and calls `onReview('trigger')`,
- * while the skill rows and `Fix review` stay held; a `ticket` gate holds all. An MR with no changed files holds `Request review` and every skill control, whatever the
- * session gate says (`reviewChangesBlock`), and never `Fix review`.
+ * **Trigger-only and the changes gate** (review-gate-mr-changes spec §4, §5): under a `branch` gate a `request` row's split stays enabled and calls
+ * `onReview('trigger')`, while the skill rows and `Fix review` stay held; a `ticket` gate holds all. An MR with no changed files holds `Request review` and
+ * every skill control, whatever the session gate says (`reviewChangesBlock`), and never `Fix review`.
  *
  * The sentence is `deliveryNext`'s for the Pipeline and Merge rows and today's `reviewRowText` for a ringed Review step (the table leaves it to the caller),
  * amber only for open findings, as the CodeRabbit row was. A row with no sentence, no control and no `Ignore` draws nothing — a waiting `reviewing` MR, a
@@ -95,7 +95,9 @@ export function NextRow({
   const canReview = onReview !== undefined && repos.length > 0 && agentsOn;
   const reviewSkills = (jira?.skills ?? []).filter((k) => k.group === 'review');
   const withSkills = canReview && onReviewSkill !== undefined && reviewSkills.length > 0;
-  const gate = canReview ? reviewGate(issue, mr, repos, jira?.live ?? {}, sessions?.links ?? [], { reachable: sessions?.reachable ?? false, rowsAt: sessions?.rowsAt ?? null }) : null;
+  const gate = canReview
+    ? reviewGate(issue, mr, repos, jira?.live ?? {}, sessions?.links ?? [], { reachable: sessions?.reachable ?? false, rowsAt: sessions?.rowsAt ?? null })
+    : null;
   const gateText = gate === null ? null : reviewGateText(gate);
   // The changes gate (review-gate-mr-changes spec §4): an MR with no changed files holds `Request review` and every skill control whatever the session gate
   // says, since there is nothing to review; `Fix review` is not held by it (open findings imply code).
@@ -125,8 +127,8 @@ export function NextRow({
     const label = half === 'fix' ? 'Fix review' : 'Request review';
     ghost = false;
     if (canReview) {
-      // A `branch` gate on a `Request review` row leaves the button enabled as a trigger-only review (spec §5): another session holds the branch, so the bot may
-      // post the request but not push fixes, and the skill rows stay held. A `ticket` gate, or a `fix` row under either, blocks as it always did.
+      // A `branch` gate on a `Request review` row leaves the button enabled as a trigger-only review (spec §5): another session holds the branch, so the bot
+      // may post the request but not push fixes, and the skill rows stay held. A `ticket` gate, or a `fix` row under either, blocks as it always did.
       const trigger = half === 'request' && noChanges === null && gate !== null && gate.kind === 'branch';
       const botBlocked = half === 'request' && noChanges !== null ? noChanges : trigger ? null : gateText;
       const skillsBlocked = noChanges ?? gateText;

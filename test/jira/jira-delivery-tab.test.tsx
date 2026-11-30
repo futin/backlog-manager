@@ -812,9 +812,9 @@ describe('JiraDeliveryTab — Worktrees', () => {
 });
 
 /*
-  The Delivery row under the live-session and changes gates (review-gate-mr-changes spec §4, §5): a `branch` gate leaves `Request review` enabled as a trigger-only
-  review (`onReview('trigger', …)`), holds every skill control and the `Fix review` half; a `ticket` gate holds all; an MR with no changes holds `Request
-  review` and the skills whatever the session gate says, and never `Fix review`.
+  The Delivery row under the live-session and changes gates (review-gate-mr-changes spec §4, §5): a `branch` gate leaves `Request review` enabled as a
+  trigger-only review (`onReview('trigger', …)`), holds every skill control and the `Fix review` half; a `ticket` gate holds all; an MR with no changes holds
+  `Request review` and the skills whatever the session gate says, and never `Fix review`.
 */
 describe('JiraDeliveryTab — trigger-only review and the changes gate (spec §4, §5)', () => {
   const BRANCH_GATE = (): SessionLink =>
@@ -878,7 +878,10 @@ describe('JiraDeliveryTab — trigger-only review and the changes gate (spec §4
   });
 
   it('6. `request` with no changes: the split is held with the no-changes reason; the ghost on another row reads `Review waits for a push`', () => {
-    mount({ gitlab: gitlab([REQ({ iid: 16111, changes: { files: 0, capped: false } }), DEMO_LEAD({ iid: 16112, changes: { files: 0, capped: false } })]), skills: [RS1] });
+    mount({
+      gitlab: gitlab([REQ({ iid: 16111, changes: { files: 0, capped: false } }), DEMO_LEAD({ iid: 16112, changes: { files: 0, capped: false } })]),
+      skills: [RS1],
+    });
     expect(splitMain('develop')).toBeDisabled();
     expect(chevronIn('develop')).toBeDisabled();
     expect(why('develop')).toBe('!16111 has no changes yet — Request review waits for a push.');
@@ -921,7 +924,9 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
     ({ status, gitBranch, projectPath }) as JiraSessionsPayload['links'][number]['row'];
   const lk = (over: Partial<SessionLink>): SessionLink =>
     link({ state: 'working', key: 'PAY-12', action: 'review', branch: 'feat/x', repo: '/r/micro', ...over, sessionId: over.sessionId ?? 's1' });
-  const liveEntry = (over: Partial<JiraStatusPayload['live'][string]> = {}) => ({ 'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over } });
+  const liveEntry = (over: Partial<JiraStatusPayload['live'][string]> = {}) => ({
+    'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over },
+  });
   const gate = (links: SessionLink[], live: JiraStatusPayload['live'] = {}, rows = ok) => reviewGate(ISSUE, MR_X, CAND, live, links, rows);
   // The 28671 case: a Run on the ticket, started from `feat/x`, now idle on `develop` in the same repo.
   const elsewhere = () => lk({ action: 'execute', row: rowAt('develop', '/r/micro') });

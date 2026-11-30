@@ -1291,10 +1291,10 @@ describe('review', () => {
   });
 
   /**
-   * Where a session is, not which ticket it is on (spec 2026-11-30-review-gate-mr-changes §3–§6). The fixture is the 28671 case itself: the ticket's own Run
-   * started on the MR's branch and is now sitting idle on `develop`, so the review it used to block by key and by stored branch has nothing in its way. A
-   * session the gate CAN place on the branch turns a full review into a trigger-only one (`half: 'trigger'` on the 409, so the sheet switches tiles); a
-   * trigger holds no branch, and a branch with no changes yet has nothing for a reviewer to read.
+   * Where a session is, not which ticket it is on (spec 2026-11-30-review-gate-mr-changes §3–§6). The fixture is the 28671 case itself: the ticket's own
+   * Run started on the MR's branch and is now sitting idle on `develop`, so the review it used to block by key and by stored branch has nothing in its way. A
+   * session the gate CAN place on the branch turns a full review into a trigger-only one (`half: 'trigger'` on the 409, so the sheet switches tiles); a trigger
+   * holds no branch, and a branch with no changes yet has nothing for a reviewer to read.
    */
   describe('the location gate, trigger-only and the changes gate', () => {
     const MICRO = '/r/micro';
@@ -1326,7 +1326,12 @@ describe('review', () => {
       body({ key: KEY, repo: MICRO, mr: { project: T_PROJECT, iid: T_IID }, half: 'request', branch: T_SOURCE, ...over });
     const trigger = (over: Record<string, unknown> = {}): Record<string, unknown> => tbody({ half: 'trigger', mode: 'none', branch: undefined, ...over });
     const skill = (over: Record<string, unknown> = {}): Record<string, unknown> =>
-      tbody({ action: { skill: T_REVIEWER.id }, half: undefined, mr: { project: T_PROJECT, iid: T_IID, url: T_URL, source: T_SOURCE, target: 'develop' }, ...over });
+      tbody({
+        action: { skill: T_REVIEWER.id },
+        half: undefined,
+        mr: { project: T_PROJECT, iid: T_IID, url: T_URL, source: T_SOURCE, target: 'develop' },
+        ...over,
+      });
     /** A confirmed `run` link: `action` and the `branch` it STORED at spawn, which is not where it is now. */
     const runLink = (key: string, sessionId: string, over: { action?: string; branch?: string | null } = {}): void => {
       expect(live.reserve(key, MICRO)).toBe(true);
@@ -1440,7 +1445,15 @@ describe('review', () => {
       it('5. a trigger on an occupied branch spawns the trigger text, the preview byte for byte, and links it triggerOnly with no branch', async () => {
         occupy();
         await post(trigger()).expect(200);
-        const query = new URLSearchParams({ key: KEY, action: 'review', repo: MICRO, mode: 'none', mrProject: T_PROJECT, mrIid: String(T_IID), half: 'trigger' });
+        const query = new URLSearchParams({
+          key: KEY,
+          action: 'review',
+          repo: MICRO,
+          mode: 'none',
+          mrProject: T_PROJECT,
+          mrIid: String(T_IID),
+          half: 'trigger',
+        });
         const preview = (await request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200)).text;
         expect(sent.spawns).toHaveLength(1);
         expect(sent.spawns[0].prompt).toBe(preview);
@@ -1483,7 +1496,9 @@ describe('review', () => {
 
       it('10. a trigger takes no edited prompt', async () => {
         occupy();
-        expect((await post(trigger({ prompt: 'Post the trigger my way.' })).expect(400)).body).toEqual({ error: 'a trigger-only review takes no edited prompt' });
+        expect((await post(trigger({ prompt: 'Post the trigger my way.' })).expect(400)).body).toEqual({
+          error: 'a trigger-only review takes no edited prompt',
+        });
         nothingDone();
       });
     });

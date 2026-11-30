@@ -534,18 +534,18 @@ is renamed `jira-links.json.bad-<ISO>` at the first save — never overwritten, 
 session id, a known `how` or a `startedAt` is dropped alone, with a warning, and the rest load. A save that throws is logged and ignored, so a launch never
 fails for it. Retention (`JIRA_HISTORY_PER_KEY` 20, `JIRA_HISTORY_MAX_AGE_MS` 90 days) runs on every save.
 
-The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run; for a review, by where the key's sessions are — it refuses another review or a Run `locate` cannot place), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the same
-pair it upgrades that entry to `run`), `release` (a `starting` entry only) — and the
-reads that serve them, `get`, `snapshot` (the status payload's `live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's
-and the page's** — `links`, `liveLinks` and `hasLive` (every `how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard
-cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the `working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`,
-`notePageRead`, `pageOpen` and `onPageOpened`, which is memory only and never in the file. `reposChanged`, which `POST /api/jira/repos` calls after a save,
-tells every `onReposChanged` listener — the reconciler and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`,
-`unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are for branch-detected and hand-made links: the reconciler's detection pass makes the first, and no route makes the second yet. There is no
-`clear`: a session ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a `starting` one counted): one more ends the oldest live link as
-`expired`, never a `starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired`
-lazily, with no timer. `JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the
-poller never does.
+The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run; for a review, by where the key's sessions
+are — it refuses another review or a Run `locate` cannot place), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the
+same pair it upgrades that entry to `run`), `release` (a `starting` entry only) — and the reads that serve them, `get`, `snapshot` (the status payload's
+`live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's and the page's** — `links`, `liveLinks` and `hasLive` (every
+`how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the
+`working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`, `notePageRead`, `pageOpen` and `onPageOpened`, which
+is memory only and never in the file. `reposChanged`, which `POST /api/jira/repos` calls after a save, tells every `onReposChanged` listener — the reconciler
+and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`, `unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are
+for branch-detected and hand-made links: the reconciler's detection pass makes the first, and no route makes the second yet. There is no `clear`: a session
+ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a `starting` one counted): one more ends the oldest live link as `expired`, never a
+`starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired` lazily, with no timer.
+`JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the poller never does.
 
 ### `POST /api/agents/dispatch-jira`
 
@@ -590,13 +590,14 @@ review always continues one), and the half the cache still derives (`reviewState
 the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no finding text, and tells the session to use the `mr-review-loop` skill.
 
 Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
-checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch) exists, and `session` when a live link is on that branch — judged by its dashboard row
-(`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the path) when a fresh row places it, else by its stored branch and repo — or an active
-dashboard row that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix` and
-skills and turns `request` into a trigger-only review ([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger
-and stops, in mode `none`, with no branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose
-`GitlabMr.changes.files` is 0 (409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add its
-own comment.
+checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch) exists, and `session` when a live link is on that branch — judged by its
+dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the path) when a fresh row places it, else by its stored branch and
+repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every
+review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
+([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
+branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
+(409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
+its own comment.
 
 ### The review skill action
 
@@ -610,8 +611,8 @@ skill and needs an MR`, 400 `<name> is a run skill and takes no MR` and 400 `hal
 never reads the GitLab poller); `reviewSkillOrThrow` in dispatch runs the bot review's cache checks without its state checks, answers 409 `!<iid> changed since
 the sheet opened — reopen the sheet` when the cached `webUrl`, source or target differs from the sent one, and composes from the cache's values. `skillPrompt`
 fills `{mr.url}`, `{mr.iid}`, `{mr.source}`, `{mr.target}` and `{mr.project}` only for a review skill (a run skill's stay literal), beside the run placeholders
-filled from the `continue` workspace. The key reservation, the location-based branch gate (an occupied branch refuses a skill outright), the changes gate and the branch hold apply as to the bot's `request`; the link is labelled `Review the MR · <skill
-name>` by the client, and is not `liveReviewLink`.
+filled from the `continue` workspace. The key reservation, the location-based branch gate (an occupied branch refuses a skill outright), the changes gate and
+the branch hold apply as to the bot's `request`; the link is labelled `Review the MR · <skill name>` by the client, and is not `liveReviewLink`.
 
 ### `POST /api/agents/jira-stop`
 

@@ -242,8 +242,10 @@ by opening their tickets or their MR.
 - The button is hidden when there are no candidates. With several, the sheet's repo select chooses. *(My call: `mrRepo()` falls back to a path segment
   and never answers "none", so it cannot decide this.)*
 
-**Live-session gate.** *(Amended 2026-11-30: the gate asks where a session is now, and a session on the branch leaves a trigger-only review — see [review-gate-mr-changes](2026-11-30-review-gate-mr-changes-design.md) §3–§5.)* Two sessions pushing one MR branch is the failure to prevent. A sub-task's review continues its parent's branch, possibly in the
-very worktree the parent's session is using. *(My call.)* The button is disabled, with a tooltip naming the session, while either holds:
+**Live-session gate.** *(Amended 2026-11-30: the gate asks where a session is now, and a session on the branch leaves a trigger-only review — see
+[review-gate-mr-changes](2026-11-30-review-gate-mr-changes-design.md) §3–§5.)* Two sessions pushing one MR branch is the failure to prevent. A sub-task's
+review continues its parent's branch, possibly in the very worktree the parent's session is using. *(My call.)* The button is disabled, with a tooltip naming
+the session, while either holds:
 
 - **On the ticket:** a live `run` link or a `starting` reservation on the key — exactly the one-run gate `reserve` already applies to every Run. A
   `branch` or `manual` link on the key does not count here; it is caught by the branch check when it is on the MR's branch.

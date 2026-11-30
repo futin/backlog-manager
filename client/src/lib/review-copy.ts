@@ -122,8 +122,8 @@ export function reviewButtonLabel(state: ReviewState): 'Fix review' | 'Request r
 }
 
 /**
- * The changes gate (review-gate-mr-changes spec §4): why `Request review` and the review skills wait on an MR with no changed files — CodeRabbit has nothing to
- * read — or `null`. Only a counted zero blocks; `changes === null` (not read yet, or the read failed) never does. `Fix review` is not gated by it: open
+ * The changes gate (review-gate-mr-changes spec §4): why `Request review` and the review skills wait on an MR with no changed files — CodeRabbit has nothing
+ * to read — or `null`. Only a counted zero blocks; `changes === null` (not read yet, or the read failed) never does. `Fix review` is not gated by it: open
  * findings imply code.
  */
 export function reviewChangesBlock(mr: GitlabMr): string | null {

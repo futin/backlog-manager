@@ -61,8 +61,8 @@ interface ReviewLaunch {
 }
 
 /**
- * What step 3a hands the reservation: the cached MR, its candidate checkouts (the branch gate reads them), the SENT half — `null` for a review skill, which has
- * none — and the compose action built from the cache.
+ * What step 3a hands the reservation: the cached MR, its candidate checkouts (the branch gate reads them), the SENT half — `null` for a review skill, which
+ * has none — and the compose action built from the cache.
  */
 interface ReviewChecked {
   mr: GitlabMr;
@@ -356,8 +356,8 @@ export class JiraDispatchService {
   }
 
   /**
-   * The live-session gate (spec §5.2, narrowed by spec 2026-11-30-review-gate-mr-changes §3): what, if anything, may already be pushing `branch` in one of the
-   * MR's candidate checkouts. `hold` is checked first, because its sentence is the one that tells the reader to simply try again once that Start lands:
+   * The live-session gate (spec §5.2, narrowed by spec 2026-11-30-review-gate-mr-changes §3): what, if anything, may already be pushing `branch` in one of
+   * the MR's candidate checkouts. `hold` is checked first, because its sentence is the one that tells the reader to simply try again once that Start lands:
    *
    * - `hold`: another review dispatch's hold — a spawn in flight, with no link and no row yet;
    * - `session`: a live link of ANY `how` and any key that sits on the branch. Where the reconciler's rows place it (`locate`: usable rows, a row for its
@@ -404,7 +404,9 @@ export class JiraDispatchService {
     if (busy === 'hold') return new HttpException({ error: `a review is already starting on ${branch}` }, 409);
     if (busy === 'session') {
       if (review.half === 'trigger') return null;
-      if (review.half === 'request') return new HttpException({ error: `a session is live on ${branch} — the sheet now offers trigger-only`, half: 'trigger' }, 409);
+      if (review.half === 'request') {
+        return new HttpException({ error: `a session is live on ${branch} — the sheet now offers trigger-only`, half: 'trigger' }, 409);
+      }
       return new HttpException({ error: `a session is live on ${branch}` }, 409);
     }
     return review.half === 'trigger' ? new HttpException({ error: `the review on !${review.mr.iid} moved on — reopen the sheet` }, 409) : null;

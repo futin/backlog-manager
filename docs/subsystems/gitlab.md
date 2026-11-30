@@ -105,9 +105,9 @@ click, so a review is decided on the age of the last read and the sheet's half i
 
 - **`GET /api/gitlab`** → `GitlabPayload { status, jiraProjects, mrs }`, built from memory. `status` is `GitlabStatus` (state, site, user, `armed`,
   `retryAt`, `mappedRepos`, `foundHosts`, `problems`, `interval`); `jiraProjects` maps each Jira key to its `GitlabProjectView`s (`path`, `repo`, `polledAt`,
-  `capped`, `failed`, `repos` — the review candidates); `mrs` is every cached `GitlabMr` with its `keys`, `review` and `changes` (`{ files, capped }` from the open MR's detail read, `null` when not read or merged/closed).
-  Each also carries `headSha`, GitLab's `sha` from the MR list (`null` when the payload omits it): a push moves it, a comment or an approval does not, so it
-  is what the client keys a pipeline Ignore on (#588, `lib/ignored-steps.ts`).
+  `capped`, `failed`, `repos` — the review candidates); `mrs` is every cached `GitlabMr` with its `keys`, `review` and `changes` (`{ files, capped }` from the
+  open MR's detail read, `null` when not read or merged/closed). Each also carries `headSha`, GitLab's `sha` from the MR list (`null` when the payload omits
+  it): a push moves it, a comment or an approval does not, so it is what the client keys a pipeline Ignore on (#588, `lib/ignored-steps.ts`).
 - **`POST /api/gitlab/sweep`** (`SameOriginPostGuard`) → `arm()`, then `sweepNow()`: 200 `{ ok: true }`, 409 when not armed, 429 with `retryAt` inside the
   window. It waits for the sweep up to `GITLAB_SWEEP_WAIT_MS`, then answers 200 and lets the sweep finish behind it. The Sources row's Read again calls it
   beside the GitHub and Jira sweeps (`lib/sweep.ts`).

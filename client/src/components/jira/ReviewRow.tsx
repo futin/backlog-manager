@@ -34,8 +34,9 @@ function inCandidate(path: string | undefined, repos: readonly string[]): boolea
 
 /**
  * The live-session gate (review-gate-mr-changes spec §3, §4): the session that blocks the button, where it is live (`null` for the ticket, the MR's source
- * branch otherwise) and `kind` — `ticket` or `branch` — or `null` when nothing blocks. Structured rather than a sentence so the reason line can set the name
- * apart (`reviewGateText` words it) and so a caller can tell a `branch` gate, which leaves a trigger-only review, from a `ticket` one, which leaves nothing.
+ * branch otherwise) and `kind` — `ticket` or `branch` — or `null` when nothing blocks. Structured rather than a sentence so the reason line can set the
+ * name apart (`reviewGateText` words it) and so a caller can tell a `branch` gate, which leaves a trigger-only review, from a `ticket` one, which leaves
+ * nothing.
  *
  * The narrowing is per link and applies only where a FRESH dashboard row says where the session is: `rows.reachable && rowsAt !== null` (the sessions
  * payload's own pair) and a row carrying both `gitBranch` and `projectPath` make a link *located*, whatever its status (an idle session on the branch can
@@ -60,7 +61,9 @@ export function reviewGate(
   const ticket = (name: string) => ({ name, where: null, kind: 'ticket' as const });
   let branch: { name: string; where: string | null; kind: 'branch' } | null = null;
   const entry = live[issue.key];
-  if (entry !== undefined && (entry.starting || !open.some((l) => l.key === issue.key && l.how === 'run' && l.sessionId === entry.sessionId))) return ticket(entry.name);
+  if (entry !== undefined && (entry.starting || !open.some((l) => l.key === issue.key && l.how === 'run' && l.sessionId === entry.sessionId))) {
+    return ticket(entry.name);
+  }
   for (const l of open) {
     const row = l.row;
     const located = usable && row !== null && !!row.gitBranch && !!row.projectPath;
@@ -127,8 +130,8 @@ export function ReviewSplit({
 }
 
 /**
- * The blocked split's (or ghost's) reason line, in one of three voices (review-gate-mr-changes spec §4, §5): a gate that holds the button — the session's name
- * in bold, where it is live, and that the button waits until it ends or is stopped; the same gate as a `trigger` (`trigger`: a `branch` gate on a
+ * The blocked split's (or ghost's) reason line, in one of three voices (review-gate-mr-changes spec §4, §5): a gate that holds the button — the session's
+ * name in bold, where it is live, and that the button waits until it ends or is stopped; the same gate as a `trigger` (`trigger`: a `branch` gate on a
  * `Request review` row, whose button stays enabled and only posts the trigger — `withSkills` words the tail for the menu's disabled skill rows); or, with
  * `noChanges`, the MR's own empty diff, which is no session's and so has no bold name. Its tail names the control that waits — the split's own label, or
  * `Review` for the ghost.
