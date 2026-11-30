@@ -331,8 +331,9 @@ tick failed on by content hash, so an item that cannot be done is skipped until 
 plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and `forget` follow one
 to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names another id. The tool
 is self-contained — it imports from no other skill, `server/` or `shared/`, runs
-neither `orchestrate.mjs` nor `backlog.mjs`, and writes no git — and the twins it carries name their originals. A killed tick's lock is recovered by the next
-one, and the only marker it ever clears is the groom `started:` its own stale lock proves was its own
+neither `orchestrate.mjs` nor `backlog.mjs`, and writes no git — and the twins it carries name their originals; four of them (the claim window, the
+execute names, the `source.json` reader, the stale-lock claim) are run against those originals by `test/guards/*-twin.test.ts`. A killed tick's lock is
+recovered by the next one, and the only marker it ever clears is the groom `started:` its own stale lock proves was its own
 ([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
 [invariants.md](invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state).
 
@@ -351,7 +352,8 @@ the trees this session made, releases the lock, writes the outcome file, posts o
 
 **State lives in `~/.backlog-manager/pr-resolve/`** (`$BM_PR_RESOLVE_HOME`): one outcome file per PR, `<owner>__<repo>__<N>.json`
 (`{ sessionId, outcome, reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. The lock is an exclusive create; a lock older than 3 hours, or
-one whose session the board's `--reclaim` names, is claimed by a TWIN of `backlog-tick`'s `claimStaleLock`, and the claimer removes the trees the dead resolve
+one whose session the board's `--reclaim` names, is claimed by a TWIN of `backlog-tick`'s `claimStaleLock` (pinned by
+`test/guards/lock-claim-twin.test.ts`), and the claimer removes the trees the dead resolve
 left. The server reads both and writes neither
 ([invariants.md](invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)). The skill is the third, beside execute's and
 groom's `pr` modes, that writes git outside an orchestrator run — into a PR's own head, never into a base

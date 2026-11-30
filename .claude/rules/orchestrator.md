@@ -213,4 +213,6 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `watchdog-config.util.ts`) and the third, which `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
   `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads first. `trackerCandidates` never calls it. The
-  sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427).
+  sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427),
+  and the branch and tree names all three probe are pinned across `held.util.ts`, `orchestrate.mjs` and `tick-lib.mjs` by
+  `test/guards/execute-held-twin.test.ts` (#657).

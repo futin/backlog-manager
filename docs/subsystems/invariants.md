@@ -227,7 +227,10 @@ from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, b
 never break another. Every function it needs that exists elsewhere — the project key, the gate's readiness and ordering, the live-claim window, the section
 prefixes, the Jira-free subset of the frontmatter reader — is a TWIN, with a comment naming each original, the pattern
 `skills/backlog-retro/tools/lib/paths.mjs` set. The cost is paid where a copy always costs: a rule changed in one home has to be changed in the other, which is
-why each twin names its original and why the tool's own suite pins the behaviours that must agree. Nor does it write git: every git call in the file is a read,
+why each twin names its original and why the tool's own suite pins the behaviours that must agree. Since #657 the twins a change could split without a word —
+the live-claim window, the execute branch and tree names, the `source.json` reader and the stale-lock claim — are also run side by side with their originals by
+`test/guards/claim-window-twin.test.ts`, `execute-held-twin.test.ts`, `source-marker-twin.test.ts` and `lock-claim-twin.test.ts`, every answer stated by hand,
+so a red case names the copy that moved. Nor does it write git: every git call in the file is a read,
 because the tick's units do their own — an execute's `pr` finish owns its branch and its worktree — and a scheduler that also wrote git would be a second hand
 on the same refs.
 
@@ -253,7 +256,8 @@ parse rather than failing the list.
 PR, exactly one wins. Staleness is by age (3 hours) or by a `--reclaim` the server adds only after proving the recorded session dead on the dashboard — never
 by process, because a skill CLI's pid dies with each call and a terminal run has no dashboard to ask. A stale lock is claimed by renaming it aside and
 re-reading it, `claimStale`, a TWIN of `backlog-tick`'s `claimStaleLock` (copied, not imported: a skill's tools import nothing from another skill's, from
-`server/` or from `shared/`), so two claimers of one stale lock cannot both proceed. The server reads the lock to decide whether a click is a second resolve
+`server/` or from `shared/`; `test/guards/lock-claim-twin.test.ts` runs both over the same lock states), so two claimers of one stale lock cannot both
+proceed. The server reads the lock to decide whether a click is a second resolve
 (refused) or a reclaim (named in the trigger it composes), and never deletes one: a server that removed a lock it judged dead would be a second judge of
 liveness, and the race the exclusive create closes would reopen between them.
 
