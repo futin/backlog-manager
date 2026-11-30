@@ -1615,7 +1615,9 @@ button.rail-count { cursor: pointer }
 .jira-wt-fold > summary::-webkit-details-marker,
 .jira-fold > summary::-webkit-details-marker { display: none }
 .jira-dlv-tgt > summary:hover { background: var(--strip-hi) }
-.jira-dlv-into { font-size: 12px; color: var(--ink3); white-space: nowrap }
+/* No `nowrap`: a target branch of ~100 characters pushed the page sideways at 600 px. In a wrapping flex row the span still takes a line of its own before it
+   breaks, so a short branch reads as before and only an overlong one breaks — the same as `.jira-dlv-target` in the head. */
+.jira-dlv-into { font-size: 12px; color: var(--ink3); min-width: 0; overflow-wrap: anywhere }
 .jira-dlv-into b { font-size: 13px; font-weight: 600; color: var(--ink) }
 .jira-dlv-repo { font-size: 12px; font-weight: 500; color: var(--ink2); white-space: nowrap }
 .jira-dlv-title { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink2) }
