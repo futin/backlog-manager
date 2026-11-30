@@ -641,6 +641,16 @@ describe('the reply built-in', () => {
     expect(prompt).not.toContain('Write the reply as plain paragraphs');
   });
 
+  it('writes for a non-technical reader: no code, paths or line numbers unless the question asks for that detail, and no inline code in the Markdown list', () => {
+    const prompt = reply();
+    expect(prompt).toContain('usually not technical and cannot see the code');
+    expect(prompt).toContain('no code, file paths, line numbers');
+    expect(prompt).toContain('unless their question itself asks for that technical detail');
+    expect(prompt).not.toContain('inline code');
+    // The audience rule comes before the format rule, so the session decides what to say before how to lay it out.
+    expect(prompt.indexOf('not technical')).toBeLessThan(prompt.indexOf('Markdown'));
+  });
+
   it('is deterministic — the same text for any ticket state — and far under the cap', () => {
     const moved = detail({ status: { name: 'Done', category: 'done' }, description: 'x'.repeat(10_000) });
     expect(reply(moved)).toBe(reply());
