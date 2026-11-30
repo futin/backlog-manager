@@ -114,7 +114,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `~/.backlog-manager/settings/jira-links.json` (`BM_JIRA_LINKS_FILE` overrides it), version 1, the server its one writer, through
   `writeJsonAtomic`. It holds `links` (`JiraLink`: key, session id, `how` — `run`, `branch`, `manual` or `reply` —
   action, repo, branch, surface, model, effort, a ticket
-  snapshot, `startedAt`, `endedAt` with an `endReason` of `idle`, `stopped`, `expired` or `gone`, `quietSince` and `reattachedAt`), plus the `suppressed` and
+  snapshot, `startedAt`, `endedAt` with an `endReason` of `idle`, `stopped`, `expired` or `gone`, `quietSince`, `reattachedAt`, and `skillAtSpawn` — a skill Run's skill name and group as Settings held them at spawn, `null` otherwise, read by
+  `runLabel` before the live skill list so a deleted skill still names its Run), plus the `suppressed` and
   `neverLink` pairs (each capped at 1,000, oldest out); `(key, sessionId)` is a link's identity, and a key may hold several. A file that does not parse, or
   whose `version` is not 1, loads EMPTY with one warning and is renamed `jira-links.json.bad-<ISO>` at the first save — never overwritten, and left alone by a
   boot that saves nothing — where `jira.json`'s writers refuse with a 409, because this is machine-written history; one unusable entry costs only itself. A save

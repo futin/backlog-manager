@@ -37,6 +37,7 @@ function link(over: Partial<JiraLink> = {}): JiraLink {
     endReason: null,
     quietSince: null,
     reattachedAt: null,
+    skillAtSpawn: null,
     ...over
   };
 }
@@ -342,9 +343,16 @@ describe('runLabel names a skill by its group', () => {
     { id: 's_rev', name: 'Check MR', group: 'review' as const }
   ];
 
-  it('prefixes a review skill, leaves a run skill bare, and reads a deleted id bare', () => {
+  it('prefixes a review skill, leaves a run skill bare, and reads a skill in neither place as deleted', () => {
     expect(runLabel(link({ action: { skill: 's_rev' } }), skills)).toBe('Review the MR · Check MR');
     expect(runLabel(link({ action: { skill: 's_run' } }), skills)).toBe('Groom ticket');
-    expect(runLabel(link({ action: { skill: 's_gone' } }), skills)).toBe('s_gone');
+    expect(runLabel(link({ action: { skill: 's_gone' } }), skills)).toBe('deleted skill');
+  });
+
+  it('reads the name kept at spawn first, so a deleted or renamed skill still names the Run', () => {
+    expect(runLabel(link({ action: { skill: 's_gone' }, skillAtSpawn: { name: 'Setup branch', group: 'run' } }), skills)).toBe('Setup branch');
+    expect(runLabel(link({ action: { skill: 's_gone' }, skillAtSpawn: { name: 'Old check', group: 'review' } }), skills)).toBe('Review the MR · Old check');
+    // Renamed since: what ran wins over today's Settings.
+    expect(runLabel(link({ action: { skill: 's_run' }, skillAtSpawn: { name: 'Groom (v1)', group: 'run' } }), skills)).toBe('Groom (v1)');
   });
 });

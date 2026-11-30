@@ -25,6 +25,7 @@ function link(over: Partial<JiraLink> = {}): JiraLink {
     endReason: null,
     quietSince: null,
     reattachedAt: null,
+    skillAtSpawn: null,
     ...over
   };
 }

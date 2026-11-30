@@ -756,7 +756,7 @@ The waiting question's text is never drawn, only `Waiting on your answer`. With 
 `No session on this ticket` and the sub-line `default: <action label> · last run <age>` (`.jira-detail-agent-*`; the `last run` part only once the ticket
 has ended a session), with no `Run ▾` beside it — that is the frame's. Then `History`, a fold CLOSED by default (`.jira-fold`): the summary `History` with
 `<N> ended · last <date, time>` pushed right (`.jira-fold-meta`), and open, the timeline (`.jira-hist*`): hollow nodes and hairline-divided
-`<how> · ended <age> ago` lines, each with `Reopen` at its right where the row has a session id, and the surface, duration and name under it. No font in the
+`<what ran> · ended <age> ago` lines (the Run's skill or built-in name, `how` for a link with no action), each with `Reopen` at its right where the row has a session id, and the surface, duration and name under it. No font in the
 tab is under 11 px (guard 3).
 
 **Children & comments tab** (`JiraChildrenTab`; spec §6). Two folds: `Children <count>`, open by default, holding the Children section (below) — `loading…`

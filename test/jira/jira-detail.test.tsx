@@ -676,7 +676,8 @@ function link(over: Partial<SessionLink> = {}): SessionLink {
     endedAt: null,
     endReason: null,
     quietSince: null,
-    reattachedAt: null
+    reattachedAt: null,
+    skillAtSpawn: null
   };
   return { ...base, state: 'working', row: null, stateSince: threeHoursAgo(), ...over };
 }
@@ -990,20 +991,29 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     expect(fact('Session')).toHaveTextContent('jira PAY-131 · pay · 3h');
   });
 
-  it('draws the history newest first, `<how> · ended <age> ago` with the age pollAge gives, and a Reopen on each', async () => {
+  it('draws the history newest first, `<what ran> · ended <age> ago` with the age pollAge gives, and a Reopen on each', async () => {
     const run = hoursAgo(2);
     const branch = hoursAgo(5);
     mount({
       sessions: payload(
         link({ sessionId: 'older-br', how: 'branch', action: null, startedAt: hoursAgo(7), endedAt: branch, endReason: 'idle', state: 'ended' }),
-        link({ sessionId: 'newer-run', startedAt: hoursAgo(3), endedAt: run, endReason: 'stopped', state: 'ended' })
+        // A skill since deleted from Settings: the head reads the name the link kept at spawn, not `run` and not the bare id.
+        link({
+          sessionId: 'newer-run',
+          action: { skill: 's_deleted0' },
+          skillAtSpawn: { name: 'Setup branch', group: 'run' },
+          startedAt: hoursAgo(3),
+          endedAt: run,
+          endReason: 'stopped',
+          state: 'ended'
+        })
       )
     });
     await landed();
     openHistory();
     const items = Array.from(document.querySelectorAll<HTMLElement>('.jira-hist'));
     expect(items).toHaveLength(2);
-    expect(within(items[0]).getByText(`run · ended ${pollAge(run, Date.now())} ago`)).toBeInTheDocument();
+    expect(within(items[0]).getByText(`Setup branch · ended ${pollAge(run, Date.now())} ago`)).toBeInTheDocument();
     expect(within(items[1]).getByText(`branch · ended ${pollAge(branch, Date.now())} ago`)).toBeInTheDocument();
     expect(pollAge(run, Date.now())).toBe('2h');
     expect(within(items[0]).getByRole('link', { name: 'Reopen' })).toHaveAttribute('href', expect.stringContaining('newer-run'));

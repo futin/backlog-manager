@@ -216,18 +216,22 @@ export function JiraStartingCard({ session, now }: { session: JiraLiveSession; n
 }
 
 /**
- * One line of the history timeline (spec §7.3): `<how> · ended <age> ago`, the surface it ran on, how long it ran, the session's own name, and Reopen — which
+ * One line of the history timeline (spec §7.3): `<what ran> · ended <age> ago` (`runLabel`; `how` for a link with no action), the surface it ran on, how long it ran, the session's own name, and Reopen — which
  * `openButtons` points at the surface it was started on (`endedTarget`). The age is `pollAge`'s, as every age on this page is.
  */
 export function JiraHistoryLine({ link, now }: { link: SessionLink; now: number }) {
   const phone = useNarrow();
+  const { data } = useJiraContext();
   const age = pollAge(link.endedAt, now);
+  // A Run ▾ link heads with what it ran (the skill, or a built-in's words) — `run` alone could not tell two Runs on one ticket apart. A detected or hand-made
+  // link has no action, and `how` (`branch`, `manual`) is still the most a person can learn from its head.
+  const what = link.action === null ? link.how : runLabel(link, data?.skills ?? []);
   const buttons = openButtons(link, null, 'ended', { phone, wide: true });
   const meta = [surfaceWord(link, null), sessionDuration(link), link.name].filter((p) => p !== null && p !== '').join(' · ');
   return (
     <li className="jira-hist">
       <i className="jira-hist-node" aria-hidden="true" />
-      <span className="jira-hist-head">{age === null ? `${link.how} · ended` : `${link.how} · ended ${age} ago`}</span>
+      <span className="jira-hist-head">{age === null ? `${what} · ended` : `${what} · ended ${age} ago`}</span>
       {link.sessionId !== null && <OpenChip button={buttons.primary} sessionId={link.sessionId} row={null} launch={link.surface} primary={false} onHandover={() => {}} />}
       <span className="jira-hist-meta">{meta}</span>
     </li>

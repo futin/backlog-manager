@@ -64,6 +64,14 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const parses = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
 
+/** The skill a Run ran, as it was named at spawn — or `null` when absent (a link from before the field, or no skill) or unreadable: a label is all it feeds. */
+function readSkillAtSpawn(v: unknown): JiraLink['skillAtSpawn'] {
+  if (!isRecord(v)) return null;
+  const name = str(v.name);
+  if (name === null || name === '' || (v.group !== 'run' && v.group !== 'review')) return null;
+  return { name, group: v.group };
+}
+
 /** One persisted entry, or `null` when it is unusable. Required: a key, a session id, a known `how`, a start. Every other field falls back to its empty value. */
 function readLink(raw: unknown, file: string, index: number): JiraLink | null {
   const drop = (why: string): null => {
@@ -97,7 +105,8 @@ function readLink(raw: unknown, file: string, index: number): JiraLink | null {
     // An ended entry whose reason is unreadable still ended; `gone` is the one reason that claims nothing about what the session was doing.
     endReason: ended ? (REASONS.includes(raw.endReason as JiraEndReason) ? (raw.endReason as JiraEndReason) : 'gone') : null,
     quietSince: parses(raw.quietSince) ? raw.quietSince : null,
-    reattachedAt: parses(raw.reattachedAt) ? raw.reattachedAt : null
+    reattachedAt: parses(raw.reattachedAt) ? raw.reattachedAt : null,
+    skillAtSpawn: readSkillAtSpawn(raw.skillAtSpawn)
   };
 }
 

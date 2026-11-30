@@ -726,6 +726,7 @@ describe('the mention modal — Draft a reply (phase 2, Task 8; mock `ModalDraft
       endReason: null,
       quietSince: null,
       reattachedAt: null,
+      skillAtSpawn: null,
       state: 'working',
       row: null,
       stateSince: hoursAgo(5 / 60)

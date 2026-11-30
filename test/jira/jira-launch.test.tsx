@@ -1228,6 +1228,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
     endReason: 'idle',
     quietSince: null,
     reattachedAt: null,
+    skillAtSpawn: null,
     state: 'ended',
     row: null,
     stateSince: hoursAgo(1),
