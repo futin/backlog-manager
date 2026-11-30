@@ -13,6 +13,7 @@ import type {
   JiraSkill,
   JiraWorkspace,
   PermissionMode,
+  ReviewHalf,
   ReviewSkillMr
 } from '../../../shared/types';
 import { GitlabPollerService } from '../gitlab/poller.service';
@@ -60,6 +61,17 @@ interface ReviewLaunch {
 }
 
 /**
+ * What step 3a hands the reservation: the cached MR, its candidate checkouts (the branch gate reads them), the SENT half — `null` for a review skill, which has
+ * none — and the compose action built from the cache.
+ */
+interface ReviewChecked {
+  mr: GitlabMr;
+  candidates: string[];
+  half: ReviewHalf | null;
+  action: JiraComposeAction;
+}
+
+/**
  * `POST /api/agents/dispatch-jira` — the launch sheet's Start (Jira phase 5; spec §5, §7, §8). Optional assign, optional transition, then ONE dashboard spawn
  * with the composed prompt, in the chosen repository, under the session name `jira <KEY>`.
  *
@@ -76,24 +88,30 @@ interface ReviewLaunch {
  *  3. the dashboard gate, `projectDispatchGate(status, repo)` — 409 with its reason, or 502 when dispatch is on and the dashboard is unreachable, which is
  *     `dispatch()`'s exact mapping. Then, from the same read, a `desktop` surface while the dashboard no longer says `desktopAvailable` — 409.
  *  3a. a REVIEW only (spec §5.5, §6), from the GitLab poller's cache and nothing else: the MR is cached and open (400), the repo is one of its candidates
- *     (`reposFor`, 400), the choice continues the MR's source branch (400), then the state 409s — no review state yet, nothing to review, too many threads,
- *     or a half that no longer matches what the sheet previewed. Before 3b so a review that names the wrong branch reads as the review's sentence, never as
+ *     (`reposFor`, 400), the choice continues the MR's source branch — or, for a trigger-only review, is `none` (400) — a trigger carries no edited prompt
+ *     (400), then the state 409s — no review state yet, nothing to review, too many threads, or a half that no longer matches what the sheet previewed (a
+ *     `trigger` is accepted exactly where `request` is) — then, where the state's half is `request`, the changes gate (409 `!<iid> has no changes yet`;
+ *     spec 2026-11-30-review-gate-mr-changes §6). Before 3b so a review that names the wrong branch reads as the review's sentence, never as
  *     `resolveWorkspace`'s 409 about that wrong branch. A REVIEW SKILL (spec §6) runs the same cache checks but none of the state ones — no review state, no
  *     half — and adds one right after the MR is found open: the `url`, `source` and `target` the sheet previewed must still be the cached MR's (409 `!<iid>
  *     changed since the sheet opened — reopen the sheet`), before the candidate and the choice, so a renamed source branch reads as a stale sheet and not as
- *     a wrong branch. Its compose action then carries the CACHE's five values.
+ *     a wrong branch. It ends on the changes gate too, always: a review skill reads code, and an MR with none has nothing for it. Its compose action then
+ *     carries the CACHE's five values.
  *  3b. the branch choice against the repo's refs (spec §5.3), for every mode but `none`: a new branch whose name is already listed, or a continued one the
  *     mapped checkout holds, is a 409 — and so is the whole read, because it runs BEFORE the reservation: a refusal here has reserved nothing, assigned
  *     nothing, transitioned nothing and spawned nothing, and leaves the live map exactly as it found it. Refs the server cannot read (`available: false`) make
  *     no refusal; `jira.mjs worktree` re-checks both on the host. The resolved workspace is what the composition carries, so the spawned prompt names the
  *     same worktree the preview did.
  *  4. `live.reserve` — the per-ticket Run gate, synchronous, so of two Starts that both cleared step 3 exactly one passes it. A Run passes beside live Runs
- *     on the key that are all quiet (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — keeps the strict
- *     one-session check. A refusal
- *     here reserved nothing and so releases nothing: releasing would drop the OTHER request's starting entry.
- *  4b. a REVIEW (bot or skill) only: the live-session branch gate (spec §5.2), synchronous too, then the branch hold. A refusal releases the key this
- *     request just took and
- *     touches no branch hold — the one it lost to is another dispatch's.
+ *     on the key that are all quiet (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — reserves in
+ *     `review` mode: refused by a starting reservation, by any live review on the key, and by any live Run on the key that no fresh row places (spec
+ *     2026-11-30-review-gate-mr-changes §3) — a located Run is left to 4b, which compares where it is with the MR's branch. A refusal here reserved nothing
+ *     and so releases nothing: releasing would drop the OTHER request's starting entry.
+ *  4b. a REVIEW (bot or skill) only: the live-session branch gate (`branchBusy`, synchronous too), then the branch hold. Another dispatch's hold is 409 `a
+ *     review is already starting on <branch>`; a session on the branch is 409 `a session is live on <branch>` for `fix` and skills, the same sentence with
+ *     ` — the sheet now offers trigger-only` and `half: 'trigger'` for `request`, and no refusal at all for `trigger` — it is what made it one; a `trigger`
+ *     on a free branch is the `moved on` 409. A trigger takes no hold (it checks nothing out). A refusal releases the key this request just took and touches
+ *     no branch hold — the one it lost to is another dispatch's.
  *  5. after the reservation, still before any write: `no identity` (503) when an assign is asked and the poller has no `me`; a fresh detail read (§8's mapping);
  *     the transition offered by that read (400 `transition not offered` — the sheet's list can be minutes old); for a review, the MR's keys carry the key or
  *     its parent's (400 — only the detail knows the parent); the composition fits (400
@@ -103,8 +121,9 @@ interface ReviewLaunch {
  *     nothing and still bumps `updated`.
  *  7. the spawn, with the prompt from step 5. The prompt carries no ticket text (`prompt.util.ts` says why), so the writes change nothing in it and nothing
  *     is recomposed after them. A spawn failure keeps its status and gains WRITES_STAND when a write landed.
- *  8. `live.confirm`, `reconciler.arm()` and the answer — or, for a desktop answer with no id, `live.release` and a `session: null` answer. A review's branch
- *     hold is dropped at either: the confirmed link's stored `branch` takes over the gate, and an id-less session is one nothing can see to gate on.
+ *  8. `live.confirm` (a trigger's link marked `triggerOnly`), `reconciler.arm()` and the answer — or, for a desktop answer with no id, `live.release` and a
+ *     `session: null` answer. A review's branch hold is dropped at either: the confirmed link takes over the gate (its row's place once the reconciler reads
+ *     one, its stored `branch` until then), and an id-less session is one nothing can see to gate on.
  *
  * A REPLY (Jira mentions, "Draft a reply") takes the same path with three differences. Step 2's repo rule is replaced, and preceded by the open-mention gate:
  * the key must be in the mentions payload's `issues` (not cached, or every mention on it dismissed, is 400 `<KEY> has no open mention` — there is nothing to
@@ -190,20 +209,28 @@ export class JiraDispatchService {
     // `none` names no branch and so has nothing to compare: it makes no git read at all.
     const workspace = await this.workspaceFor(req, repo, config.repoDefaults[repo]?.base ?? null);
 
-    // From here to the branch hold's insert there is no `await`: the key reservation, the branch gate's reads (the hold map, the live links, the kept rows,
-    // `mainCheckoutOf`'s synchronous file read) and the insert run in one turn of the event loop, so of two reviews racing for one branch exactly one holds it.
-    // `strict` is any review, the bot's or a skill's: both push to an MR's branch, so neither yields to a quiet Run on the key (spec §6).
+    // From here to the branch hold's insert there is no `await`: the key reservation, the branch gate's reads (the hold map, the live links and the rows that
+    // place them, the kept rows, `mainCheckoutOf`'s synchronous file read) and the insert run in one turn of the event loop, so of two reviews racing for one
+    // branch exactly one holds it. `strict` is any review, the bot's or a skill's: both push to an MR's branch (a trigger excepted, which pushes nothing but
+    // still takes the key: one MR, one reviewer), so none yields to a quiet Run on the key; `review` mode judges the key's Runs by where they are (spec
+    // 2026-11-30-review-gate-mr-changes §3), and the branch gate below finishes the judgement. A review's reservation lives in the Run map, so `kind` stays
+    // `run` for every release and the `confirm`.
     const strict = review !== null;
-    if (!this.live.reserve(req.key, repo, kind, !strict)) throw kind === 'reply' ? this.replyBusy(req.key) : this.busy(req.key, strict);
+    if (!this.live.reserve(req.key, repo, strict ? 'review' : kind, !strict)) throw kind === 'reply' ? this.replyBusy(req.key) : this.busy(req.key, strict);
     let hold: BranchHold | null = null;
     if (review !== null) {
       const branch = review.mr.sourceBranch;
-      if (this.branchBusy(review.candidates, branch)) {
+      const refusal = this.branchRefusal(review, this.branchBusy(review.candidates, branch));
+      if (refusal !== null) {
         this.live.release(req.key);
-        throw new HttpException({ error: `a session is live on ${branch}` }, 409);
+        throw refusal;
       }
-      hold = { key: `${repo}\0${branch}`, token: {} };
-      this.branchHolds.set(hold.key, hold);
+      // A trigger holds nothing: it checks nothing out and pushes nothing, and on a branch a session occupies a hold would only refuse the sibling reviews
+      // the same gate would refuse anyway — while on a free branch it never gets here (moved on).
+      if (review.half !== 'trigger') {
+        hold = { key: `${repo}\0${branch}`, token: {} };
+        this.branchHolds.set(hold.key, hold);
+      }
     }
     try {
       return await this.launch(req, composeAction, repo, workspace, status.spawnMaxPermission, review === null ? null : { mr: review.mr, hold });
@@ -236,20 +263,29 @@ export class JiraDispatchService {
     req: JiraDispatchRequest & { choice: JiraBranchChoice },
     project: string,
     repo: string
-  ): { mr: GitlabMr; candidates: string[]; action: JiraComposeAction } {
+  ): ReviewChecked {
     const mrRef = req.mr;
     const half = req.half;
     // The controller rebuilds a review request with both; a caller that skipped it is the controller's 400, in its words.
     if (mrRef === undefined) throw new HttpException({ error: 'mr must be { project, iid }' }, 400);
     if (half === undefined) throw new HttpException({ error: 'half must be request, fix or trigger' }, 400);
     const mr = this.openMrOrThrow(req.key, mrRef);
-    const candidates = this.candidatesOrThrow(req, project, repo, mr);
+    const candidates = this.candidatesOrThrow(req, project, repo, mr, half);
+    // A trigger spawns only the composed trigger text (spec §5): an edited prompt is spawned as written, and a trigger is let onto a branch another session
+    // occupies precisely because the text it spawns touches nothing there. A 400, with the choice's, before any state 409: the request is malformed whatever
+    // the review's state.
+    if (half === 'trigger' && req.prompt !== undefined) throw new HttpException({ error: 'a trigger-only review takes no edited prompt' }, 400);
     if (mr.review === null) throw new HttpException({ error: `no review state for !${mr.iid} yet` }, 409);
     const state = reviewState(mr.review, Date.now());
     if (state === 'reviewing' || state === 'clean') throw new HttpException({ error: `nothing to review on !${mr.iid}` }, 409);
     if (state === 'unknown') throw new HttpException({ error: `!${mr.iid} has too many threads to read` }, 409);
-    if (reviewHalf(state) !== half) throw new HttpException({ error: `the review on !${mr.iid} moved on — reopen the sheet` }, 409);
-    return { mr, candidates, action: { kind: 'review', half, mr: { project: mr.project, iid: mr.iid } } };
+    // `trigger` is `request` chosen by the branch, never by the state (`reviewHalf` never answers it), so it is accepted exactly where `request` is; whether
+    // the branch really is occupied is the branch gate's, after the reservation.
+    const derived = reviewHalf(state);
+    if (derived !== (half === 'trigger' ? 'request' : half)) throw new HttpException({ error: `the review on !${mr.iid} moved on — reopen the sheet` }, 409);
+    // Only the request side: open findings (`fix`) imply code, so `Fix review` is never changes-gated.
+    if (derived === 'request') noChangesOrThrow(mr);
+    return { mr, candidates, half, action: { kind: 'review', half, mr: { project: mr.project, iid: mr.iid } } };
   }
 
   /**
@@ -268,14 +304,17 @@ export class JiraDispatchService {
     sent: ReviewSkillMr,
     project: string,
     repo: string
-  ): { mr: GitlabMr; candidates: string[]; action: JiraComposeAction } {
+  ): ReviewChecked {
     const mr = this.openMrOrThrow(req.key, sent);
     if (mr.webUrl !== sent.url || mr.sourceBranch !== sent.source || mr.targetBranch !== sent.target) {
       throw new HttpException({ error: `!${mr.iid} changed since the sheet opened — reopen the sheet` }, 409);
     }
-    const candidates = this.candidatesOrThrow(req, project, repo, mr);
+    const candidates = this.candidatesOrThrow(req, project, repo, mr, null);
+    // After the skill's own cache checks, and unconditionally: a review skill has no state to say findings are open, so an MR with no changes has nothing
+    // for it to read (spec 2026-11-30-review-gate-mr-changes §6).
+    noChangesOrThrow(mr);
     const cached: ReviewSkillMr = { project: mr.project, iid: mr.iid, url: mr.webUrl, source: mr.sourceBranch, target: mr.targetBranch };
-    return { mr, candidates, action: { kind: 'skill', skill, mr: cached } };
+    return { mr, candidates, half: null, action: { kind: 'skill', skill, mr: cached } };
   }
 
   /**
@@ -290,14 +329,26 @@ export class JiraDispatchService {
 
   /**
    * The repo and the choice a review takes, shared by the bot review and a review skill: `repo` one of the MR's candidate checkouts (`reposFor(<Jira
-   * project>, <MR project>)`, normalised), then `continue` on the MR's source branch without `openMr`. Answers the candidates, which the branch gate reads.
+   * project>, <MR project>)`, normalised), then the choice by the SENT half — a trigger-only review checks nothing out, so it takes `none` and nothing else
+   * (spec 2026-11-30-review-gate-mr-changes §5); every other review (`half` `request`/`fix`, or `null` for a skill) takes `continue` on the MR's source
+   * branch without `openMr`. Answers the candidates, which the branch gate reads.
    */
-  private candidatesOrThrow(req: JiraDispatchRequest & { choice: JiraBranchChoice }, project: string, repo: string, mr: GitlabMr): string[] {
+  private candidatesOrThrow(
+    req: JiraDispatchRequest & { choice: JiraBranchChoice },
+    project: string,
+    repo: string,
+    mr: GitlabMr,
+    half: ReviewHalf | null
+  ): string[] {
     const candidates = this.gitlab
       .reposFor(project, mr.project)
       .map((p) => normaliseRepoPath(p, homedir()))
       .filter((p): p is string => p !== null);
     if (!candidates.includes(repo)) throw new HttpException({ error: `${req.repo} is not a review candidate for !${mr.iid}` }, 400);
+    if (half === 'trigger') {
+      if (req.choice.mode !== 'none') throw new HttpException({ error: 'a trigger-only review takes no checkout' }, 400);
+      return candidates;
+    }
     if (req.choice.mode !== 'continue' || req.choice.branch !== mr.sourceBranch || req.choice.openMr) {
       throw new HttpException({ error: `a review continues ${mr.sourceBranch}` }, 400);
     }
@@ -305,20 +356,24 @@ export class JiraDispatchService {
   }
 
   /**
-   * The live-session gate (spec §5.2): whether anything may already be pushing `branch` in one of the MR's candidate checkouts. Three sources, because each
-   * covers a session the others cannot see:
+   * The live-session gate (spec §5.2, narrowed by spec 2026-11-30-review-gate-mr-changes §3): what, if anything, may already be pushing `branch` in one of the
+   * MR's candidate checkouts. `hold` is checked first, because its sentence is the one that tells the reader to simply try again once that Start lands:
    *
-   * - another review dispatch's hold — a spawn in flight, with no link and no row yet;
-   * - a live link of ANY `how` and any key storing that branch — a Run of a sibling sub-task, a detected `branch` session, a `/jira link`ed one. Its `repo` is
-   *   the mapped checkout for a Run, but a session's launch folder for the other two, so a linked worktree is folded back to its main checkout;
-   * - an ACTIVE dashboard row (`working` or `question`) on that branch — a session nobody linked to any ticket, started by hand in the repo or one of its
-   *   worktrees. An idle row is not pushing anything, so it does not block; a row in a checkout that is not a candidate is another clone's branch.
+   * - `hold`: another review dispatch's hold — a spawn in flight, with no link and no row yet;
+   * - `session`: a live link of ANY `how` and any key that sits on the branch. Where the reconciler's rows place it (`locate`: usable rows, a row for its
+   *   session carrying both branch and path) its place is that row's, whatever the row's status — an idle session on the branch can push when it wakes —
+   *   and the branch it stored at spawn no longer counts: a Run that started on the MR's branch and has since moved to `develop` blocks nothing (the 28671
+   *   case). Where no row places it, today's rule stands: its stored `branch` and `repo`. Either `repo`/path is a mapped checkout for a Run but a session's
+   *   launch folder otherwise, so a linked worktree is folded back to its main checkout;
+   * - `session`: an ACTIVE dashboard row (`working` or `question`) on that branch that belongs to no live link — a session nobody linked to any ticket,
+   *   started by hand in the repo or one of its worktrees. An idle one is not pushing anything; a row in a checkout that is not a candidate is another
+   *   clone's branch; a linked row is judged by its link above, so it is left out here (a link the rows cannot place must not be placed by them after all).
    *
    * Synchronous by construction — every read is memory or `mainCheckoutOf`'s plain file read — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.
    */
-  private branchBusy(candidates: string[], branch: string): boolean {
-    if (candidates.some((c) => this.branchHolds.has(`${c}\0${branch}`))) return true;
+  private branchBusy(candidates: string[], branch: string): 'session' | 'hold' | null {
+    if (candidates.some((c) => this.branchHolds.has(`${c}\0${branch}`))) return 'hold';
     const inCandidate = (path: string | null | undefined): boolean => {
       if (path === null || path === undefined || path === '') return false;
       const normalised = normaliseRepoPath(path, homedir());
@@ -327,8 +382,32 @@ export class JiraDispatchService {
       const main = mainCheckoutOf(normalised);
       return main !== null && candidates.includes(main);
     };
-    if (this.live.liveLinks().some((l) => l.branch === branch && inCandidate(l.repo))) return true;
-    return this.live.activeRows().some((r) => r.gitBranch === branch && inCandidate(r.projectPath));
+    const links = this.live.liveLinks();
+    const onBranch = links.some((l) => {
+      const at = this.live.locate(l);
+      return at === null ? l.branch === branch && inCandidate(l.repo) : at.branch === branch && inCandidate(at.path);
+    });
+    if (onBranch) return 'session';
+    const linked = new Set(links.map((l) => l.sessionId));
+    return this.live.activeRows().some((r) => !linked.has(r.id) && r.gitBranch === branch && inCandidate(r.projectPath)) ? 'session' : null;
+  }
+
+  /**
+   * Step 4b's verdict, by the sent half (spec 2026-11-30-review-gate-mr-changes §5): the 409 to throw, or `null` to go on. Another dispatch's hold refuses
+   * every review in its own sentence, with no `half` — the sheet stays as it is, and a retry after that Start lands meets the ordinary gate. A session on the
+   * branch is what a `trigger` exists for, so it passes; a `request` gets the same sentence as `fix` and the skills plus `half: 'trigger'`, because the
+   * occupant may be one the client cannot see (an unlinked row) and the sheet must switch its tile rather than loop on `request`. A `trigger` on a free branch
+   * has nothing to defer to — the full review is open again — so it is the state checks' `moved on`. No sentence names the session.
+   */
+  private branchRefusal(review: ReviewChecked, busy: 'session' | 'hold' | null): HttpException | null {
+    const branch = review.mr.sourceBranch;
+    if (busy === 'hold') return new HttpException({ error: `a review is already starting on ${branch}` }, 409);
+    if (busy === 'session') {
+      if (review.half === 'trigger') return null;
+      if (review.half === 'request') return new HttpException({ error: `a session is live on ${branch} — the sheet now offers trigger-only`, half: 'trigger' }, 409);
+      return new HttpException({ error: `a session is live on ${branch}` }, 409);
+    }
+    return review.half === 'trigger' ? new HttpException({ error: `the review on !${review.mr.iid} moved on — reopen the sheet` }, 409) : null;
   }
 
   /** Drops `hold` if the map still holds THIS dispatch's entry under its key; `null` (not a review, or the gate refused) is a no-op. */
@@ -431,7 +510,10 @@ export class JiraDispatchService {
       effort: req.effort ?? null,
       snapshot: { summary: detail.summary, type: detail.type.name, parentKey: detail.parent?.key ?? null },
       // The skill's name and group as Settings holds them now, so History still names this Run after the skill is deleted or re-created.
-      skillAtSpawn: action?.kind === 'skill' ? { name: action.skill.name, group: action.skill.group } : null
+      skillAtSpawn: action?.kind === 'skill' ? { name: action.skill.name, group: action.skill.group } : null,
+      // A trigger-only review is remembered as one (spec §5), so the board never offers `Open session` in place of `Fix review` for a session that was told
+      // never to edit or push. Absent otherwise, as every link persisted before it reads.
+      ...(action.kind === 'review' && action.half === 'trigger' ? { triggerOnly: true } : {})
     }, kind);
     // The link now stores the review's branch, so the gate's link read covers it from here; holding it too would outlive the session's end.
     this.dropHold(review?.hold ?? null);
@@ -618,6 +700,15 @@ export class JiraDispatchService {
     if (this.live.replySession(key) === null) return new HttpException({ error: 'too many Jira sessions are starting — try again in a moment' }, 409);
     return new HttpException({ error: `a reply is already being drafted for ${key}` }, 409);
   }
+}
+
+/**
+ * The changes gate (spec 2026-11-30-review-gate-mr-changes §4, §6): an MR whose changed-file count is known to be zero has no code for a reviewer to read, so
+ * `Request review` (and its trigger-only variant) and every review skill wait for a push. `changes === null` — not read yet, or the read failed — blocks
+ * nothing, and a capped count is never zero.
+ */
+function noChangesOrThrow(mr: GitlabMr): void {
+  if (mr.changes?.files === 0) throw new HttpException({ error: `!${mr.iid} has no changes yet` }, 409);
 }
 
 /** A review's MR is not an open MR of this ticket: not cached, not `opened`, or carrying neither the key nor its parent's (spec §5.5, one sentence). */
