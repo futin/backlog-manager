@@ -14,8 +14,8 @@ import { executeBranchName, executeTreeName } from '../items/held.util';
  * tracker item has its `in-review` label to say so; a files item has only these two names, and without this rung it reads ready to every gate, so a click on
  * Run starts a second execution of work already waiting on a reviewer. The names come from `executeBranchName`/`executeTreeName` (`items/held.util.ts`),
  * which `localHold` reads too; their TWINS are `executeHeld` in `skills/backlog-orchestrate/tools/orchestrate.mjs` and `executeTaken` in
- * `skills/backlog-tick/tools/tick.mjs` (names from `tick-lib.mjs`), all four held together by `test/guards/execute-held-twin.test.ts` — a change to the names is
- * a change to every one. The probe stays `show-ref --verify --quiet`, not `localHold`'s `for-each-ref`, on purpose: here "absent" and "could not check" both
+ * `skills/backlog-tick/tools/tick.mjs` (names from `tick-lib.mjs`), the three builders held together by `test/guards/execute-held-twin.test.ts` — a change
+ * to the names is a change to every one. The probe stays `show-ref --verify --quiet`, not `localHold`'s `for-each-ref`, on purpose: here "absent" and "could not check" both
  * mean "not held", so the cheaper exit-code probe is enough.
  *
  * Files items only, and a tracker item is deliberately not asked: its guard is the label, which a person clears after a closed PR without being asked to
