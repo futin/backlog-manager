@@ -52,7 +52,7 @@ function mention(commentId: string, name: string, excerpt: string, hours: number
 const SUP: JiraMentionIssue = {
   key: 'SUP-208',
   summary: 'Booking widget shows wrong timezone for Lisbon branch',
-  type: 'Bug',
+  type: { name: 'Bug', level: 0, subtask: false },
   status: { name: 'In Progress', category: 'indeterminate' },
   boards: [],
   draft: null,
@@ -65,7 +65,7 @@ const SUP: JiraMentionIssue = {
 const PAY: JiraMentionIssue = {
   key: 'PAY-131',
   summary: 'Refund webhook retries flood the queue',
-  type: 'Story',
+  type: { name: 'Story', level: 0, subtask: false },
   status: { name: 'Code Review', category: 'indeterminate' },
   boards: ['Payments Q4'],
   draft: null,
@@ -75,7 +75,7 @@ const PAY: JiraMentionIssue = {
 const OPS: JiraMentionIssue = {
   key: 'OPS-9',
   summary: 'Staging DB disk at 85%',
-  type: 'Task',
+  type: { name: 'Task', level: 0, subtask: false },
   status: { name: 'Done', category: 'done' },
   boards: [],
   draft: null,
@@ -147,7 +147,7 @@ function detail(issue: JiraMentionIssue, project: string, extra: Partial<JiraIss
     url: `https://acme.atlassian.net/browse/${issue.key}`,
     summary: issue.summary,
     project: { key: issue.key.split('-')[0], name: project },
-    type: { name: issue.type, level: 0, subtask: false },
+    type: issue.type,
     status: issue.status,
     priority: 'High',
     assignee: { accountId: 'acc-petar', name: 'Petar Novak' },

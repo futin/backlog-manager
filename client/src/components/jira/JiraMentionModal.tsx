@@ -17,7 +17,7 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNarrow } from '../../hooks/useNarrow';
 import { elapsedSince } from '../../lib/item-age';
 import { fetchJiraDetail, initialsOf, statusTone, typeTone } from '../../lib/jira';
-import { askedAge, chipMentions, draftState, fetchJiraThread, mentionIssueType, replyMarkdown, replyTo, threadFold } from '../../lib/jira-mentions';
+import { askedAge, chipMentions, draftState, fetchJiraThread, replyMarkdown, replyTo, threadFold } from '../../lib/jira-mentions';
 import { openButtons } from '../../lib/jira-sessions';
 import { renderMarkdown } from '../../lib/markdown';
 import { projectLabel } from '../../lib/project-label';
@@ -196,7 +196,6 @@ export function JiraMentionModal({
     });
   };
 
-  const type = mentionIssueType(issue.type);
   const noBoard = issue.boards.length === 0;
   const project = detail.status === 'ok' && detail.value !== null ? detail.value.project.name : null;
   const ticketUrl = detail.status === 'ok' && detail.value !== null ? detail.value.url : mention.url;
@@ -204,11 +203,11 @@ export function JiraMentionModal({
   const head = (
     <div className="jira-detail-head">
       <div className="jira-detail-crumbs">
-        <span className="jira-card-type" data-tone={typeTone(type)} title={issue.type}>
-          <JiraTypeIcon type={type} />
+        <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name}>
+          <JiraTypeIcon type={issue.type} />
         </span>
         <span className="jira-detail-key">{issue.key}</span>
-        {issue.type !== '' && <span>{`· ${issue.type}`}</span>}
+        {issue.type.name !== '' && <span>{`· ${issue.type.name}`}</span>}
         {project !== null && project !== '' && <span>{`· ${project}`}</span>}
         {noBoard && <span>· on none of your boards</span>}
       </div>

@@ -343,7 +343,7 @@ describe('useJiraMentions', () => {
     });
     expect(outcome).toEqual({ ok: false, message: 'could not save — nothing changed' });
   });
-  const issueRow = { key: 'PAY-1', summary: 's', type: 'Bug', status: { name: 'To Do', category: 'new' }, boards: [], mentions: [], draft: null, session: null };
+  const issueRow = { key: 'PAY-1', summary: 's', type: { name: 'Bug', level: 0, subtask: false }, status: { name: 'To Do', category: 'new' }, boards: [], mentions: [], draft: null, session: null };
 
   it('postReply: a 200 replaces data (the ticket gone) and resolves ok with the posted comment', async () => {
     fetchMock.mockImplementation((u: string, init?: RequestInit) => res(init === undefined ? payload({ issues: [issueRow] as never }) : { ...payload({ me: 'posted' }), posted: { id: '5', url: 'https://x/5' } }));
@@ -420,7 +420,7 @@ describe('useJiraMentions', () => {
     const issue = (session: JiraMentionIssue['session']): JiraMentionIssue => ({
       key: 'SUP-1',
       summary: 's',
-      type: 'Bug',
+      type: { name: 'Bug', level: 0, subtask: false },
       status: { name: 'Open', category: 'new' },
       boards: [],
       mentions: [],

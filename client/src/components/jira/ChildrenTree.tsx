@@ -1,6 +1,6 @@
 import { initialsOf, progressLine, type JiraChildrenIndex, type modalTree } from '../../lib/jira';
 import type { DeckEntry } from '../../lib/jira-deck';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { STATE_LABEL, type JiraSessionState } from '../../../../shared/jira-sessions';
 import type { JiraIssue } from '../../../../shared/types';
@@ -65,7 +65,7 @@ export function ChildrenTree({
               title={pageTitle}
               onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(row) : onOpenIssue(row, childrenOf))}
               onAuxClick={(e) => {
-                if (onOpenPage !== undefined && e.button === 1) onOpenPage(row);
+                if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(row);
               }}
             >
               <JiraTypeIcon type={row.type} />

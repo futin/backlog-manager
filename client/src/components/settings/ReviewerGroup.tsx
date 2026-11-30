@@ -1,5 +1,5 @@
 import { useReviewSetting } from '../../hooks/useReviewSetting';
-import { SettingsGroup } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow } from '../ui/SettingsRow';
 import { ReviewerFields } from './ReviewerFields';
 
 /**
@@ -29,17 +29,10 @@ export function ReviewerGroup() {
       {config !== null ? (
         <ReviewerFields value={config} onChange={(next) => void save(next)} />
       ) : (
-        <div className="set-row set-row-stacked">
-          <div className="set-label">
-            <span className="set-name">{status === 'failed' ? 'Unavailable' : 'Loading'}</span>
-            {status === 'failed' && (
-              <span className="set-hint">
-                Could not read the reviewer{loadError ? ` — ${loadError}` : ''}. This group will fill in once the API answers{' '}
-                <code>GET /api/settings/review</code> again.
-              </span>
-            )}
-          </div>
-        </div>
+        <SettingsLoadRow failed={status === 'failed'}>
+          Could not read the reviewer{loadError ? ` — ${loadError}` : ''}. This group will fill in once the API answers <code>GET /api/settings/review</code>{' '}
+          again.
+        </SettingsLoadRow>
       )}
       {saveError !== null && (
         <div className="set-row set-error-row" role="alert">

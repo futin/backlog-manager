@@ -159,6 +159,17 @@ describe('arming (spec "Poller arming")', () => {
 });
 
 describe('the check', () => {
+  // #644: the cache keeps the type's FACTS, read by the board's own `mapType`, not just its name — so a localized sub-task or a custom-level type wears
+  // the same tile in Mentions as on the board, instead of the client guessing the kind back from an English name.
+  it.each([
+    ['a localized sub-task', { name: 'Unteraufgabe', subtask: true }, { name: 'Unteraufgabe', level: -1, subtask: true }],
+    ['a custom level-2 type', { name: 'Initiative', hierarchyLevel: 2, subtask: false }, { name: 'Initiative', level: 2, subtask: false }]
+  ])('maps %s through the board’s issue-type facts', async (_n, issuetype, type) => {
+    mentionIssue('SUP-208', [comment(MARA, 120, ME)], { summary: 'Refund stuck', issuetype });
+    await poller.tick();
+    expect(poller.mentionsCache().issues[0].type).toEqual(type);
+  });
+
   it('mention found end to end: one issue, one candidate, on no board', async () => {
     const hers = comment(MARA, 120, ME);
     mentionIssue('SUP-208', [comment(IVO, 200), hers], { summary: 'Refund stuck', issuetype: { name: 'Bug' } });
@@ -169,7 +180,7 @@ describe('the check', () => {
     expect(cache.issues[0]).toMatchObject({
       key: 'SUP-208',
       summary: 'Refund stuck',
-      type: 'Bug',
+      type: { name: 'Bug', level: 0, subtask: false },
       status: { name: 'To Do', category: 'new' },
       boards: []
     });

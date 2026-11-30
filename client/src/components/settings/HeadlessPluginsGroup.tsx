@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useHeadlessSetting } from '../../hooks/useHeadlessSetting';
 import { HEADLESS_LOCKED_PLUGIN, addHeadlessPlugin, headlessChips, removeHeadlessPlugin } from '../../lib/headless-plugins';
 import { Chip } from '../ui/Chip';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsRow } from '../ui/SettingsRow';
 import { Switch } from '../ui/Switch';
 import type { HeadlessConfig } from '../../../../shared/types';
 
@@ -29,17 +29,10 @@ export function HeadlessPluginsGroup() {
   if (setting === null) {
     return (
       <SettingsGroup title="Orchestrator plugins" pill="this machine">
-        <div className="set-row set-row-stacked">
-          <div className="set-label">
-            <span className="set-name">{status === 'failed' ? 'Unavailable' : 'Loading'}</span>
-            {status === 'failed' && (
-              <span className="set-hint">
-                Could not read the plugin list{loadError ? ` — ${loadError}` : ''}. This group will fill in once the API answers{' '}
-                <code>GET /api/settings/headless</code> again.
-              </span>
-            )}
-          </div>
-        </div>
+        <SettingsLoadRow failed={status === 'failed'}>
+          Could not read the plugin list{loadError ? ` — ${loadError}` : ''}. This group will fill in once the API answers{' '}
+          <code>GET /api/settings/headless</code> again.
+        </SettingsLoadRow>
       </SettingsGroup>
     );
   }

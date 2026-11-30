@@ -6,13 +6,13 @@ import { ticketDelivery } from '../../lib/delivery';
 import { openDesktopJira } from '../../lib/jira';
 import { deckCrumb, deckTally, type DeckEntry } from '../../lib/jira-deck';
 import { openButtons, stripTitle } from '../../lib/jira-sessions';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
 import type { JiraIssue } from '../../../../shared/types';
 import { FoldMark } from '../ui/FoldMark';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { Meter } from '../ui/Meter';
 import { MrChip } from './MrChip';
 import { SessionOpen } from './SessionOpen';
@@ -26,7 +26,8 @@ import { SessionOpen } from './SessionOpen';
  * line of furniture, and the band's switch already says where the sessions are.
  *
  * **The card is a session's face, not a ticket's.** It wears `.ui-stripe` in the state's tone (`sessionTone`); its first line is the tone's dot, spec §6's
- * words for the state and how long THIS server has seen the session in it (no phase: none is served); the head — type glyph, the session's OWN key and, only
+ * words for the state and how long THIS server has seen the session in it (no phase: none is served); the head — the type as `IssueTypeTile`, the board card's own
+ * tinted tile (#644: the hand-written glyph span here was the one copy #473's `data-tone` missed), the session's OWN key and, only
  * when the session's ticket has a parent, a `↳ <KEY>` pill naming that DIRECT parent, on the board or off it, titled with its summary (parent-lanes spec §5:
  * the lane the ticket's own card sits in, so the pill and the lane header say one key); the summary, a button that opens Detail on that ticket; the crumb
  * `run · repo · surface · model`; the MR chip on a line of its own (below); a 4 px context `Meter`; and `SessionOpen`, the split Open. The card is not a
@@ -104,9 +105,7 @@ function DeckCard({
           {age === null ? STATE_LABEL[state] : `${STATE_LABEL[state]} · ${age}`}
         </div>
         <div className="jira-card-head">
-          <span className="jira-card-type" title={issue.type.name}>
-            <JiraTypeIcon type={issue.type} />
-          </span>
+          <IssueTypeTile type={issue.type} />
           <span className="jira-card-key">{issue.key}</span>
           {entry.parent !== null && <FoldMark issueKey={entry.parent.key} title={entry.parent.summary} />}
         </div>
@@ -116,7 +115,7 @@ function DeckCard({
           title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
           onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : onOpenIssue(issue))}
           onAuxClick={(e) => {
-            if (onOpenPage !== undefined && e.button === 1) onOpenPage(issue);
+            if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
           }}
         >
           {issue.summary}

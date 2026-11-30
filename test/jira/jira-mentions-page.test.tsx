@@ -5,6 +5,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
+import { IssueTypeTile } from '../../client/src/components/ui/IssueTypeTile';
 import { JiraMentionsView } from '../../client/src/components/jira/JiraMentionsView';
 import { JiraMentionsProvider } from '../../client/src/hooks/JiraMentionsContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
@@ -46,7 +47,7 @@ function mention(commentId: string, name: string, excerpt: string, agoMs: number
 const SUP: JiraMentionIssue = {
   key: 'SUP-208',
   summary: 'Booking widget shows wrong timezone for Lisbon branch',
-  type: 'Bug',
+  type: { name: 'Bug', level: 0, subtask: false },
   status: { name: 'In Progress', category: 'indeterminate' },
   boards: [],
   draft: null,
@@ -59,7 +60,7 @@ const SUP: JiraMentionIssue = {
 const PAY: JiraMentionIssue = {
   key: 'PAY-131',
   summary: 'Refund webhook retries flood the queue',
-  type: 'Story',
+  type: { name: 'Story', level: 0, subtask: false },
   status: { name: 'Code Review', category: 'indeterminate' },
   boards: ['Payments Q4'],
   draft: null,
@@ -69,7 +70,7 @@ const PAY: JiraMentionIssue = {
 const OPS: JiraMentionIssue = {
   key: 'OPS-9',
   summary: 'Staging DB disk at 85%',
-  type: 'Task',
+  type: { name: 'Task', level: 0, subtask: false },
   status: { name: 'Done', category: 'done' },
   boards: [],
   draft: null,
@@ -463,6 +464,39 @@ describe('Jira › Mentions — Open ticket page', () => {
     await user.click(key);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onOpenPage).toHaveBeenCalledTimes(3);
+  });
+
+  // #644: `auxclick` fires for the RIGHT button too, so the click rule's modifiers must not be read there — a Ctrl- or Cmd-right-click (on macOS a plain
+  // Ctrl-click, which the OS turns into a secondary click) used to open the page from this row alone. Only the middle button does, as on every other surface.
+  it.each([
+    ['Ctrl', { ctrlKey: true }],
+    ['Cmd', { metaKey: true }]
+  ])('a %s + right-click on the key does not open the page', async (_n, mods) => {
+    renderPage();
+    await settle();
+    const key = within(rowOf('PAY-131')).getByRole('button', { name: 'PAY-131' });
+    act(() => {
+      key.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 2, ...mods }));
+    });
+    expect(onOpenPage).not.toHaveBeenCalled();
+    act(() => {
+      key.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    });
+    expect(onOpenPage).toHaveBeenCalledWith('PAY-131');
+  });
+
+  // #644: a localized sub-task used to be a plain task tile here (the client guessed the kind from English names) while the board drew a sub-task tile.
+  // The row now draws the type the server mapped, through the board card's own tile, so the two match glyph for glyph.
+  it('draws a localized sub-task’s tile exactly as the board card’s IssueTypeTile does', async () => {
+    const type = { name: 'Unteraufgabe', level: -1, subtask: true };
+    answer = payload({ issues: [{ ...SUP, type }, PAY] });
+    renderPage();
+    await settle();
+    const rowTile = rowOf('SUP-208').querySelector('[data-tone]') as HTMLElement;
+    const board = render(<IssueTypeTile type={type} />).container.firstElementChild as HTMLElement;
+    expect(rowTile).toHaveAttribute('data-tone', board.getAttribute('data-tone') as string);
+    expect(rowTile).toHaveAttribute('title', 'Unteraufgabe');
+    expect(rowTile.innerHTML).toBe(board.innerHTML);
   });
 
   it('a dismissed row offers the chip too', async () => {

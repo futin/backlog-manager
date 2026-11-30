@@ -81,6 +81,25 @@ export function SettingsRow({
 }
 
 /**
+ * The one row a host-backed Settings card draws while it has no value to bind a control to (DESIGN.md §8.6): `Loading` before its first read settles,
+ * `Unavailable` plus the card's own hint (`children`: what it could not reach and which route will fill it in) once that read failed.
+ *
+ * #644: four cards drew this block by hand, and the fix that taught two of them (`ReviewerGroup`, `HeadlessPluginsGroup`) to tell loading from failed never
+ * reached the other two (`TickGroup`, `WatchdogGroup`), so every open of Settings › Shared on a slow API read "Could not reach …" until the first GET landed.
+ * One row, one place for the next fix. The hint goes with the failed state alone: "could not reach" is a claim about a read that has not finished yet.
+ */
+export function SettingsLoadRow({ failed, children }: { failed: boolean; children: ReactNode }) {
+  return (
+    <div className="set-row set-row-stacked">
+      <div className="set-label">
+        <span className="set-name">{failed ? 'Unavailable' : 'Loading'}</span>
+        {failed && <span className="set-hint">{children}</span>}
+      </div>
+    </div>
+  );
+}
+
+/**
  * A group of rows as one card (DESIGN.md §8.6): the `Sheet` primitive —
  * borderless `--strip`, 16 px radius, 24 px padding — under a `SheetHead`
  * carrying the title and its one-line subtitle.

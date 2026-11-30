@@ -23,7 +23,7 @@ import {
 } from '../../lib/jira-list';
 import { openButtons, runLabel, stripTitle, surfaceWord } from '../../lib/jira-sessions';
 import type { JiraPage } from '../../lib/jira-page';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { projectLabel } from '../../lib/project-label';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
@@ -331,7 +331,7 @@ function ListRowView({
     if (rowOpens(e.currentTarget, e.target, window.getSelection()?.toString() ?? '')) open(e);
   };
   const onRowAux = (e: MouseEvent<HTMLTableRowElement>): void => {
-    if (onOpenPage !== undefined && e.button === 1 && rowOpens(e.currentTarget, e.target, '')) onOpenPage(issue);
+    if (onOpenPage !== undefined && wantsPageAux(e) && rowOpens(e.currentTarget, e.target, '')) onOpenPage(issue);
   };
   const pageTitle = onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform());
 
@@ -358,7 +358,7 @@ function ListRowView({
           title={pageTitle === undefined ? issue.summary : `${issue.summary}\n${pageTitle}`}
           onClick={open}
           onAuxClick={(e) => {
-            if (onOpenPage !== undefined && e.button === 1) onOpenPage(issue);
+            if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
           }}
         >
           {issue.summary}

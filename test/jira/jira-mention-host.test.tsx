@@ -31,7 +31,7 @@ function m(id: string, name: string, excerpt: string, key: string, days: number)
 const issue = (key: string, mentions: JiraMention[]): JiraMentionIssue => ({
   key,
   summary: `Summary of ${key}`,
-  type: 'Bug',
+  type: { name: 'Bug', level: 0, subtask: false },
   status: { name: 'In Progress', category: 'indeterminate' },
   boards: [],
   draft: null,

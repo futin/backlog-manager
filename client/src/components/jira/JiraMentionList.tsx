@@ -1,8 +1,8 @@
 import type { JiraMentionIssue } from '../../../../shared/types';
 import { elapsedSince } from '../../lib/item-age';
 import { initialsOf, statusTone, typeTone } from '../../lib/jira';
-import { excerptParts, mentionIssueType, type JiraMentionRow } from '../../lib/jira-mentions';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { excerptParts, type JiraMentionRow } from '../../lib/jira-mentions';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
 import { JiraTypeIcon } from '../ui/JiraTypeIcon';
@@ -108,7 +108,6 @@ function MentionRow({
   onOpenPage: (issue: JiraMentionIssue) => void;
 }) {
   const { issue, mention, dismissed } = row;
-  const type = mentionIssueType(issue.type);
   return (
     <tr className="jira-issues-row jira-mentions-row" data-key={issue.key} data-dismissed={dismissed ? '' : undefined}>
       <td className="jira-issues-key">
@@ -118,7 +117,7 @@ function MentionRow({
           title={fullPageTitle(browserPlatform())}
           onClick={(e) => (wantsPage(e) ? onOpenPage(issue) : onOpen(row))}
           onAuxClick={(e) => {
-            if (wantsPage(e)) onOpenPage(issue);
+            if (wantsPageAux(e)) onOpenPage(issue);
           }}
         >
           {issue.key}
@@ -126,8 +125,8 @@ function MentionRow({
       </td>
       <td title={issue.summary}>
         <span className="jira-issues-flex">
-          <span className="jira-card-type" data-tone={typeTone(type)} title={issue.type} aria-hidden="true">
-            <JiraTypeIcon type={type} />
+          <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name} aria-hidden="true">
+            <JiraTypeIcon type={issue.type} />
           </span>
           <span className="jira-issues-cut">{issue.summary}</span>
           {/* Phase 2: a drafted reply waits on the reader — the warn tone, "waiting on a person". Every row of the ticket carries it: the draft is the

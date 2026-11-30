@@ -46,7 +46,7 @@ function mention(commentId: string, agoMs: number, excerpt = '@Ana can you check
 }
 
 function issue(key: string, mentions: JiraMention[]): JiraMentionIssue {
-  return { key, summary: `Summary ${key}`, type: 'Bug', status: { name: 'To Do', category: 'new' }, boards: [], mentions, draft: null, session: null };
+  return { key, summary: `Summary ${key}`, type: { name: 'Bug', level: 0, subtask: false }, status: { name: 'To Do', category: 'new' }, boards: [], mentions, draft: null, session: null };
 }
 
 function data(over: Partial<JiraMentionsConfigured> = {}): JiraMentionsConfigured {
@@ -68,6 +68,11 @@ const band = (over: Partial<Parameters<typeof mentionsBand>[0]> = {}) =>
   mentionsBand({ data: data(), checking: false, access: 'ok', error: null, now: NOW, zone: 'UTC', ...over });
 
 describe('isJiraMentionsPayload', () => {
+  // #644: the type is the board's `JiraIssueType` object now; an older server's bare string would reach the tile as a name-less value, so it is refused.
+  it('refuses a ticket whose type is a bare string', () => {
+    const old = { ...issue('SUP-1', [mention('1', HOUR)]), type: 'Bug' } as unknown as JiraMentionIssue;
+    expect(isJiraMentionsPayload(data({ issues: [old] }))).toBe(false);
+  });
   it('takes an unconfigured answer and a configured one that can be drawn', () => {
     expect(isJiraMentionsPayload({ configured: false, detail: null })).toBe(true);
     expect(isJiraMentionsPayload(data())).toBe(true);

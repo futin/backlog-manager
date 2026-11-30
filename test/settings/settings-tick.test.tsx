@@ -38,14 +38,17 @@ function respond(status: number, body: unknown): Promise<Response> {
 
 /** `GET /api/ticks` answers `get`; `POST /api/ticks/config` answers `post(body)`. Anything else is the agents status, which is all `SettingsView`'s other
  *  cards need to mount quietly. */
-function stubFetch(opts: { get: TicksPayload | 'reject'; post?: (body: { haltAfter?: number }) => { status: number; body: unknown } }): jest.Mock {
+function stubFetch(opts: { get: TicksPayload | 'reject' | 'pending'; post?: (body: { haltAfter?: number }) => { status: number; body: unknown } }): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/ticks/config')) {
       const answer = (opts.post ?? ((b) => ({ status: 200, body: payload(b.haltAfter ?? 3) })))(JSON.parse(String(init?.body ?? '{}')));
       return respond(answer.status, answer.body);
     }
-    if (url.endsWith('/api/ticks')) return opts.get === 'reject' ? Promise.reject(new Error('ticks unreachable')) : respond(200, opts.get);
+    if (url.endsWith('/api/ticks')) {
+      if (opts.get === 'pending') return new Promise<Response>(() => {});
+      return opts.get === 'reject' ? Promise.reject(new Error('ticks unreachable')) : respond(200, opts.get);
+    }
     return respond(200, AGENTS_STATUS);
   });
   global.fetch = fn as unknown as typeof fetch;
@@ -181,12 +184,25 @@ describe('TickGroup', () => {
     expect(screen.queryByText(/A halted project stops ticking/)).toBeNull();
   });
 
-  it('says it is unavailable, and draws no control, while the API has not answered', async () => {
+  it('says it is unavailable, and draws no control, once the GET has failed', async () => {
     stubFetch({ get: 'reject' });
     render(<TickGroup />);
 
     expect(await screen.findByText(/Could not reach the tick settings — ticks unreachable/)).toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  // #644: before the first GET settles the card has no answer AND no error, and that is loading, not a failure — every open of Settings › Shared on a slow
+  // API used to read "Could not reach" until the answer landed.
+  it('says Loading, with no "Could not reach" and no stepper, while the first GET is still out', async () => {
+    stubFetch({ get: 'pending' });
+    render(<TickGroup />);
+
+    expect(await screen.findByText('Loading')).toBeInTheDocument();
+    expect(screen.queryByText('Unavailable')).toBeNull();
+    expect(screen.queryByText(/Could not reach/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Increase/ })).toBeNull();
   });
 });
 
