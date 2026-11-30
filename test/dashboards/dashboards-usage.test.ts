@@ -117,6 +117,22 @@ describe('UsageService.read — the projection', () => {
     const r = await new UsageService().read(machine(), NOW);
     expect(r.usage).toMatchObject({ fiveHour: { pct: 12 }, week: { pct: 28 }, projection: 'unknown', exhaustAt: null });
   });
+
+  // #643: a non-2xx threw without reading or cancelling the body, so its socket waited for the collector — on every failed profile read, every 60 s per
+  // machine. `remote-board.util.ts`'s answer to the same thing is `res.body?.cancel()` before the throw.
+  it('releases the body of a non-2xx profile answer, and still reads usage from the account', async () => {
+    let cancels = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull: () => undefined,
+      cancel: () => {
+        cancels += 1;
+      }
+    });
+    stub({ account: account(), profile: () => Promise.resolve(new Response(body, { status: 404 })) });
+    const r = await new UsageService().read(machine(), NOW);
+    expect(cancels).toBe(1);
+    expect(r.usage).toMatchObject({ fiveHour: { pct: 12 }, week: { pct: 28 }, projection: 'unknown', exhaustAt: null });
+  });
 });
 
 describe('UsageService.read — the cache', () => {

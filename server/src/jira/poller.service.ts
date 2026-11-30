@@ -26,6 +26,7 @@ import {
   type JiraThreadPayload,
   type JiraTransition
 } from '../../../shared/types';
+import { boundedWait } from '../outbound.util';
 import { adfToMarkdown, replyDoc } from './adf';
 import { readJiraConfig, type JiraConfig } from './config.util';
 import { jiraEnv } from './env.util';
@@ -466,20 +467,11 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /**
    * Wait for `p`, at most `JIRA_SAVE_SWEEP_WAIT_MS`; answers whether it settled in time. Either settlement counts as finished, so a rejected sweep never
-   * rejects a route. The bound's timer is unref'd and cleared either way — the GitLab poller's `bounded`, the shape every one of this file's three waiting
-   * routes (`boardSaved`, `sweepNow`, `mentionsSweepNow`) now shares.
+   * rejects a route. The bound's timer is unref'd and cleared either way — `boundedWait` (`outbound.util.ts`), the one body the GitLab and GitHub pollers'
+   * sweep routes share too (#643), and the shape every one of this file's three waiting routes (`boardSaved`, `sweepNow`, `mentionsSweepNow`) uses.
    */
-  private async bounded(p: Promise<unknown>): Promise<boolean> {
-    let timer: NodeJS.Timeout | undefined;
-    const bound = new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), JIRA_SAVE_SWEEP_WAIT_MS);
-      timer.unref?.();
-    });
-    try {
-      return await Promise.race([p.then(() => true as const, () => true as const), bound]);
-    } finally {
-      clearTimeout(timer);
-    }
+  private bounded(p: Promise<unknown>): Promise<boolean> {
+    return boundedWait(p, JIRA_SAVE_SWEEP_WAIT_MS);
   }
 
   /** A board was deleted: its cache goes now, not at the next sweep's hygiene pass — a board re-created under the same id must start cold. */

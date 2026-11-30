@@ -9,6 +9,7 @@ import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { SWEEP_FLOOR_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { GITHUB_SWEEP_WAIT_MS } from '../../shared/types';
 import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
@@ -278,5 +279,63 @@ describe('POST /api/github/sweep', () => {
     await sweep().set('origin', 'http://evil.test').expect(403);
     await request(app.getHttpServer()).post('/api/github/sweep').send('{}').expect(403);
     expect(gh.calls).toEqual([]);
+  });
+});
+
+/**
+ * A stalled GitHub holds one press for `GITHUB_SWEEP_WAIT_MS` and no longer (#643) — the Jira (#586) and GitLab sweep routes' bound, which this one lacked:
+ * a sweep walks every connected repo, each request under the client's own deadline, so an unbounded wait held the request for repos × deadline. `sweep` is
+ * replaced by one that never settles, so the only way `sweepNow` can answer is the bound. `Date` stays real (the suite's `skew` drives it); only the
+ * bound's `setTimeout` is faked.
+ */
+describe('sweepNow under a GitHub that never answers', () => {
+  const stall = () => jest.spyOn(poller as unknown as { sweep(): Promise<void> }, 'sweep').mockImplementation(() => new Promise<void>(() => undefined));
+  const fake = () => jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'setImmediate', 'queueMicrotask'] });
+
+  async function answerAt(p: Promise<unknown>): Promise<unknown> {
+    let answer: unknown = null;
+    void p.then((r) => (answer = r));
+    await jest.advanceTimersByTimeAsync(GITHUB_SWEEP_WAIT_MS - 1);
+    expect(answer).toBeNull();
+    await jest.advanceTimersByTimeAsync(1);
+    return answer;
+  }
+
+  it('a fresh sweep answers done at the bound, and not before', async () => {
+    await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    const sweepSpy = stall();
+    fake();
+    try {
+      expect(await answerAt(poller.sweepNow())).toEqual({ kind: 'done' });
+      expect(sweepSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a press joining an in-flight sweep answers done at the bound', async () => {
+    await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    const sweepSpy = stall();
+    fake();
+    try {
+      void poller.tick();
+      expect(await answerAt(poller.sweepNow())).toEqual({ kind: 'done' });
+      expect(sweepSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('two presses in one tick still join one sweep', async () => {
+    await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    const sweepSpy = stall();
+    fake();
+    try {
+      const both = Promise.all([poller.sweepNow(), poller.sweepNow()]);
+      expect(await answerAt(both)).toEqual([{ kind: 'done' }, { kind: 'done' }]);
+      expect(sweepSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

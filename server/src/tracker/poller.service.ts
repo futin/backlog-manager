@@ -11,7 +11,8 @@ import { githubToken } from './token.util';
 import { resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
-import { SYNC_INTERVALS, type SyncInterval } from '../../../shared/types';
+import { GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, type SyncInterval } from '../../../shared/types';
+import { boundedWait } from '../outbound.util';
 
 /**
  * poller.service.ts — the tracker's read loop (task-45, spec §5.1).
@@ -523,7 +524,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * presses in one tick see the same `inFlight` and join it. Order: nothing armed and nothing running → `not-armed`; `repo` not a connected GitHub project →
    * `unknown`; `repo` asleep → `wait` with the LATER of its hourly and secondary ends, no call (without `repo`, an asleep repo is simply skipped, as a timed
    * sweep skips it); a sweep running → join it; one finished under `SWEEP_FLOOR_MS` ago → `done`, no call; else mark the `sweepTargets` to be synced
-   * regardless of `due` and sweep once. `sweep()` stamps `lastSyncAt` as it always does, so a pressed repo's interval restarts from the press.
+   * regardless of `due` and sweep once. `sweep()` stamps `lastSyncAt` as it always does, so a pressed repo's interval restarts from the press. The join and
+   * the fresh sweep are both bounded by `GITHUB_SWEEP_WAIT_MS`: past it the press answers `done` anyway and the sweep finishes behind it — still stamping
+   * `lastSweepEndAt`, clearing `forceNow` and recording `access`/`detail` — so a stalled GitHub holds one press for that long and no longer, where it used
+   * to hold the request for every connected repo times the client's deadline (#643, the Jira and GitLab routes' #586 bound).
    */
   async sweepNow(repo?: string): Promise<SweepNowResult> {
     const now = Date.now();
@@ -534,14 +538,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       if (until !== null) return { kind: 'wait', retryAt: until };
     }
     if (this.inFlight !== null) {
-      await this.inFlight.catch(() => undefined);
+      await boundedWait(this.inFlight, GITHUB_SWEEP_WAIT_MS);
       return { kind: 'done' };
     }
     if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
     const targets = this.sweepTargets(repo);
     if (targets.length === 0) return { kind: 'done' };
     for (const target of targets) this.forceNow.add(target);
-    await this.tick().catch(() => undefined);
+    await boundedWait(this.tick(), GITHUB_SWEEP_WAIT_MS);
     return { kind: 'done' };
   }
 

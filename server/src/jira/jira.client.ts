@@ -1,4 +1,5 @@
 import type { AdfDoc } from './adf';
+import { numberHeader, transportMessage } from '../outbound.util';
 
 /**
  * A thin client over `fetch` for the dozen endpoints of Jira Cloud's REST API this app reads and — since Jira phase 3 — the two it writes, `PUT issue/{key}/assignee`
@@ -260,25 +261,4 @@ function errorMessage(status: number, parsed: unknown): string {
   // The gateway answers its own 401 and 403 as `{ code, message }` rather than Jira's shape; it is the only sentence those carry.
   if (parts.length === 0 && typeof body.message === 'string' && body.message !== '') parts.push(body.message);
   return parts.length > 0 ? parts.join('; ') : `Jira answered ${status}`;
-}
-
-/**
- * A rejected call's message, with its `cause` appended when it has one. undici rejects every network failure as a bare `TypeError('fetch failed')` and puts
- * the reason — `getaddrinfo ENOTFOUND <host>`, `connect ECONNREFUSED <addr>` — in `cause`, which is the one thing that tells a mistyped site from an outage.
- * Safe to show: the cause is the socket's or the resolver's error, built before any header is written, so it can hold a host but never the credentials.
- */
-function transportMessage(e: unknown): string {
-  if (!(e instanceof Error)) return String(e);
-  const cause: unknown = e.cause;
-  if (!(cause instanceof Error)) return e.message;
-  const code = (cause as { code?: unknown }).code;
-  const reason = cause.message !== '' ? cause.message : typeof code === 'string' ? code : '';
-  return reason === '' ? e.message : `${e.message}: ${reason}`;
-}
-
-function numberHeader(value: string | null): number | null {
-  if (value === null || value.trim() === '') return null;
-  const n = Number(value);
-  // Never negative: a `retry-after: -5` would otherwise put the 429 window in the past.
-  return Number.isFinite(n) && n >= 0 ? n : null;
 }

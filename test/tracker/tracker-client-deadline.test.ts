@@ -1,4 +1,5 @@
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
+import { SECONDARY_BACKOFF_MS, failureVerdict } from '../../server/src/tracker/poller.service';
 
 /**
  * The deadline on every GitHub call (#584). Before it, `request()` passed no signal, so a stalled request — a half-open socket, a slow secondary-limit
@@ -86,5 +87,44 @@ describe('the deadline', () => {
     const res = await new GithubClient(impl as unknown as typeof fetch).issues(REPO, { token: TOKEN, etag: 'W/"a"' });
     expect(res.status).toBe(304);
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+/**
+ * The two request helpers the GitHub client used to keep as pre-fix copies (#643): the Jira and GitLab clients clamped a negative `retry-after` and named
+ * undici's `cause`, this one did neither — so a `retry-after: -5` put the 429 window in the past, and an unreachable host read as a bare "fetch failed".
+ */
+describe('the response helpers it shares with the Jira and GitLab clients', () => {
+  const NOW = Date.parse('2026-11-30T10:00:00.000Z');
+  const limited = (headers: Record<string, string>) => async (): Promise<Response> =>
+    new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 429, headers });
+
+  it('reads a negative retry-after as absent', async () => {
+    const res = await new GithubClient(limited({ 'retry-after': '-5' }) as unknown as typeof fetch).labels(REPO, { token: TOKEN });
+    expect(res.status).toBe(429);
+    expect(res.retryAfter).toBeNull();
+  });
+
+  it('so the 429 window ends at the rate reset, never in the past', async () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const headers = { 'retry-after': '-5', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) };
+    const res = await new GithubClient(limited(headers) as unknown as typeof fetch).labels(REPO, { token: TOKEN });
+    expect(failureVerdict(res, NOW)).toMatchObject({ access: 'rate-limited', sleepUntil: reset * 1000 });
+  });
+
+  it('and with no reset either, at the secondary backoff', async () => {
+    const headers = { 'retry-after': '-5', 'x-ratelimit-remaining': '0' };
+    const res = await new GithubClient(limited(headers) as unknown as typeof fetch).labels(REPO, { token: TOKEN });
+    expect(res.rate.reset).toBeNull();
+    expect(failureVerdict(res, NOW)).toMatchObject({ access: 'rate-limited', sleepUntil: NOW + SECONDARY_BACKOFF_MS });
+  });
+
+  it("names undici's cause on a transport failure", async () => {
+    const impl = async (): Promise<Response> => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND x.test'), { code: 'ENOTFOUND' }) });
+    };
+    const res = await new GithubClient(impl as unknown as typeof fetch).labels(REPO, { token: TOKEN });
+    expect(res.status).toBe(0);
+    expect(res.error).toBe('fetch failed: getaddrinfo ENOTFOUND x.test');
   });
 });

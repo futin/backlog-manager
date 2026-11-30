@@ -81,7 +81,12 @@ async function getJson(cfg: AgentsConfig, path: string): Promise<unknown> {
   });
   const request = (async () => {
     const res = await fetch(`${cfg.url}${path}`, { headers: authHeaders(cfg), signal: abort.signal });
-    if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+    if (!res.ok) {
+      // Released rather than left for the collector: an unread body holds its socket (#643, `remote-board.util.ts`'s rule). A dashboard without
+      // `/api/usage/profile` fails this every read, and `fetchPair` reads it every 60 s per machine.
+      await res.body?.cancel();
+      throw new Error(`${path} answered ${res.status}`);
+    }
     return (await res.json()) as unknown;
   })();
   // `race` subscribes to both, so the loser's later rejection (the abort) is handled and never surfaces as an unhandled rejection.
