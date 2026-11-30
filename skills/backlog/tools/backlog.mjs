@@ -868,7 +868,10 @@ async function apiGetText(path) {
 // marker with a usable repo. `bad` for everything else, INCLUDING a `github` marker whose repo is malformed: the load-bearing negative is the same one
 // `resolveSource` carries, that an unreadable marker must never fall back to files. Falling back would make this tool write item files into a project whose
 // items live on GitHub, on one machine, where nothing would ever report them.
-function sourceMode(backlog) {
+//
+// Exported only for `test/guards/source-marker-twin.test.ts` (#657), which runs this beside `orchestrate.mjs`'s and `tick-lib.mjs`'s `projectSource` and the
+// server's `resolveSource` over the same markers. A change to one is a change to all four.
+export function sourceMode(backlog) {
   const marker = path.join(backlog, SOURCE_MARKER)
   if (!fs.existsSync(marker)) return { kind: 'files' }
 

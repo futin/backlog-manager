@@ -71,7 +71,8 @@ const REPO_SHAPE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 // kind, a github marker whose repo is malformed. The load-bearing negative is theirs too: an unreadable marker is never read as `files`, because a tick that fell
 // back would groom or execute against item files in a project whose items live on a tracker, on one machine, where nothing would report it.
 //
-// `root` is the project's main checkout. Read per call and cached nowhere, as every other reader of the marker is.
+// `root` is the project's main checkout. Read per call and cached nowhere, as every other reader of the marker is. `test/guards/source-marker-twin.test.ts`
+// (#657) runs this beside the other three over the same markers, so a change to one is a change to all four.
 export function projectSource(root) {
   const marker = path.join(root, 'backlog', 'source.json');
   if (!fs.existsSync(marker)) return 'files';

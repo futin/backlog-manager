@@ -195,8 +195,11 @@ function apiErrorText(res, fallback) {
 // of them as ungroomed.
 //
 // Read per call and cached nowhere, the same posture the server takes toward
-// the same file.
-function projectSource(projectRoot) {
+// the same file. Exported only for `test/guards/source-marker-twin.test.ts`
+// (#657), which runs this, `tick-lib.mjs`'s `projectSource`, `backlog.mjs`'s
+// `sourceMode` and the server's `resolveSource` over the same markers: four
+// hand copies of one rule, and a change to one is a change to all four.
+export function projectSource(projectRoot) {
   const marker = path.join(projectRoot, 'backlog', 'source.json');
   if (!fs.existsSync(marker)) return 'files';
 
