@@ -1,7 +1,8 @@
 import { elapsedSince } from './item-age';
 import { runIsLive } from './run-time';
 import { formatZonedClock } from './time-zone';
-import { CLAIM_STALE_MS, SYNC_INTERVALS } from '../../../shared/types';
+import { claimHeartbeatLive } from '../../../shared/agent';
+import { SYNC_INTERVALS } from '../../../shared/types';
 import type { BacklogItem, OrchestratorRun, ProjectSummary, SyncInterval, TrackerPlatform, TrackerProjectRow, TrackersPayload } from '../../../shared/types';
 
 /**
@@ -373,8 +374,7 @@ export function queuedReading(
 export function claimReading(item: Pick<BacklogItem, 'source' | 'holder'>, now: number): 'live' | 'stale' | null {
   const holder = item.holder;
   if (item.source !== 'github' || holder === undefined) return null;
-  const beat = Date.parse(holder.heartbeat);
-  return Number.isFinite(beat) && now - beat < CLAIM_STALE_MS ? 'live' : 'stale';
+  return claimHeartbeatLive(holder.heartbeat, now) ? 'live' : 'stale';
 }
 
 /** Enough of a session id to tell two apart in one sentence; the whole id is on the claim comment. */
