@@ -68,7 +68,7 @@ function jsonOk(body: unknown): Promise<Response> {
  */
 type PostFailure = 'reject' | { status: number; body: unknown };
 
-function stubFetch(opts: { watchdog: WatchdogStatus | 'reject'; onConfigPost?: (patch: Record<string, unknown>) => WatchdogStatus | PostFailure }): jest.Mock {
+function stubFetch(opts: { watchdog: WatchdogStatus | 'reject' | 'pending'; onConfigPost?: (patch: Record<string, unknown>) => WatchdogStatus | PostFailure }): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
 
@@ -91,11 +91,12 @@ function stubFetch(opts: { watchdog: WatchdogStatus | 'reject'; onConfigPost?: (
         }
         return jsonOk(answer);
       }
-      return jsonOk(opts.watchdog === 'reject' ? watchdogStatus() : opts.watchdog);
+      return jsonOk(opts.watchdog === 'reject' || opts.watchdog === 'pending' ? watchdogStatus() : opts.watchdog);
     }
 
     if (url.endsWith('/api/agents/watchdog')) {
       if (opts.watchdog === 'reject') return Promise.reject(new Error('watchdog unreachable'));
+      if (opts.watchdog === 'pending') return new Promise<Response>(() => {});
       return jsonOk(opts.watchdog);
     }
 
@@ -460,6 +461,28 @@ describe('WatchdogGroup', () => {
     expect(line.textContent).not.toMatch(/ago|checked/);
     const link = screen.getByRole('button', { name: 'Live view in Runs' });
     expect(line.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // #644: before the first GET settles there is no status AND no error — loading, not a failure. The card used to read "Could not reach the watchdog"
+  // on every open of Settings › Shared until the answer landed.
+  it('says Loading, with no "Could not reach" and no control, while the first GET is still out', async () => {
+    stubFetch({ watchdog: 'pending' });
+    renderView();
+
+    const card = (await screen.findByText(GROUP_TITLE)).closest('.set-group') as HTMLElement;
+    expect(await within(card).findByText('Loading')).toBeInTheDocument();
+    expect(within(card).queryByText('Unavailable')).toBeNull();
+    expect(within(card).queryByText(/Could not reach/)).toBeNull();
+    expect(within(card).queryByLabelText('Check every')).toBeNull();
+  });
+
+  it('names the failed state Unavailable once the GET has rejected', async () => {
+    stubFetch({ watchdog: 'reject' });
+    renderView();
+
+    const card = (await screen.findByText(/Could not reach the watchdog/)).closest('.set-group') as HTMLElement;
+    expect(within(card).getByText('Unavailable')).toBeInTheDocument();
+    expect(within(card).queryByText('Loading')).toBeNull();
   });
 
   it('draws no status line when the status is missing', async () => {

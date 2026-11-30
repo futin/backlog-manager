@@ -1,6 +1,6 @@
 import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_WINDOW_DAYS, JIRA_THREAD_MAX, type JiraMention, type JiraMentionIssue } from '../../../shared/types';
 import type { JiraAuth, JiraClient, JiraResponse } from './jira.client';
-import { categoryOf } from './map-issue';
+import { categoryOf, mapType } from './map-issue';
 import { MENTION_SEARCH_FIELDS, judgeComments, mentionsJql, type RawComment } from './mentions.util';
 
 /**
@@ -108,7 +108,7 @@ export async function runMentionsCheck(input: MentionsCheckInput): Promise<Menti
     const issue: JiraMentionCacheIssue = {
       key,
       summary: str(fields.summary),
-      type: str(isObj(fields.issuetype) ? fields.issuetype.name : undefined),
+      type: mapType(fields.issuetype),
       status: { name: str(status.name), category: categoryOf(isObj(status.statusCategory) ? status.statusCategory.key : undefined) },
       boards: boardsOf(key),
       mentions: [...candidates],

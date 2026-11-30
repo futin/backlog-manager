@@ -22,6 +22,17 @@ describe('RepoMark', () => {
     expect(container.firstElementChild).toHaveAttribute('title', '/srv/a\n/srv/b');
   });
 
+  // #644: `'/'.replace(...)` is `''`, whose `split('/').pop()` is `''` — never undefined — so the old `?? paths[0]` fallback never fired and the chip was empty.
+  it('draws the root path as `/`, never an empty chip', () => {
+    const { container } = render(<RepoMark paths={['/']} />);
+    expect(container.firstElementChild).toHaveTextContent(/^\/$/);
+  });
+
+  it('keeps a trailing-slash path’s basename', () => {
+    const { container } = render(<RepoMark paths={['/a/b/']} />);
+    expect(container.firstElementChild).toHaveTextContent(/^b$/);
+  });
+
   it('draws nothing when the project maps no path', () => {
     expect(render(<RepoMark paths={[]} />).container).toBeEmptyDOMElement();
   });

@@ -2,7 +2,7 @@ import { useWatchdog } from '../../hooks/useWatchdog';
 import { formatSpanCompact } from '../../lib/run-time';
 import { stateWord } from '../../lib/run-watchdog';
 import { Dot } from '../ui/Dot';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
 import type { WatchdogConfig } from '../../../../shared/types';
@@ -182,19 +182,14 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
   // switch to in that state, so this group renders a one-line notice and
   // nothing else — never a half-built row reading off a value that does
   // not exist, and never a thrown error from dereferencing `status.config`
-  // on a `null` status.
+  // on a `null` status. That notice is `SettingsLoadRow` (#644), and `error` is what tells its two states apart: it starts `null` and only a failed read
+  // sets it, so `status === null && error === null` is the first GET still out (`Loading`, no hint) and a set `error` is that GET failed (`Unavailable`).
   if (status === null) {
     return (
       <SettingsGroup title="Orchestrator watchdog" pill="this machine">
-        <div className="set-row set-row-stacked">
-          <div className="set-label">
-            <span className="set-name">Unavailable</span>
-            <span className="set-hint">
-              Could not reach the watchdog{error ? ` — ${error}` : ''}. This group will fill in once the API answers <code>GET /api/agents/watchdog</code>{' '}
-              again.
-            </span>
-          </div>
-        </div>
+        <SettingsLoadRow failed={error !== null}>
+          Could not reach the watchdog{error ? ` — ${error}` : ''}. This group will fill in once the API answers <code>GET /api/agents/watchdog</code> again.
+        </SettingsLoadRow>
       </SettingsGroup>
     );
   }

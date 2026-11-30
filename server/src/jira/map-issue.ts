@@ -67,8 +67,12 @@ export function categoryOf(key: unknown): JiraStatusCategory {
   return key === 'indeterminate' || key === 'done' ? key : 'new';
 }
 
-/** An issue type from a raw `issuetype`; an issue's own and its parent's go through this one path. A missing name reads as empty. */
-function mapType(raw: unknown): JiraIssue['type'] {
+/**
+ * An issue type from a raw `issuetype`; an issue's own and its parent's go through this one path, and since #644 so does a mentioned ticket's
+ * (`mentions-check.util.ts`) — the mentions cache kept the name alone and the client guessed the kind back from English names, so a localized sub-task or a
+ * custom-level type wore one tile on the board and another in Mentions. A missing name reads as empty.
+ */
+export function mapType(raw: unknown): JiraIssue['type'] {
   const t = isObj(raw) ? raw : {};
   const subtask = t.subtask === true;
   return { name: str(t.name), level: typeof t.hierarchyLevel === 'number' ? t.hierarchyLevel : subtask ? -1 : 0, subtask };

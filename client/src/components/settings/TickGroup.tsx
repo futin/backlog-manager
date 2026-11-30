@@ -1,5 +1,5 @@
 import { useTicks } from '../../hooks/useTicks';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
 import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../../../shared/types';
@@ -28,7 +28,8 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../../../shared/types';
  * the card says 6.
  *
  * Three states beside the ordinary one, each with its own wording rather than a shared "something went wrong":
- *   - no answer yet (the first GET failed): a one-line notice and NO control — there is no value to bind a stepper to, and a stepper defaulting to 3 would be
+ *   - no answer yet: a one-line `SettingsLoadRow` and NO control — `Loading` while the first GET is still out, `Unavailable` with the error once it failed
+ *     (#644; it read "could not reach" in both until then). There is no value to bind a stepper to either way, and a stepper defaulting to 3 would be
  *     a setting that was never read presented as one that was;
  *   - `source: "unreadable"`: `tick.json` exists and cannot be parsed. The server shows all three numbers (and the switch, off) at their defaults for display
  *     only and refuses every write (409, file untouched), so all three steppers and the switch are DISABLED together and the first row's hint names the file
@@ -47,17 +48,14 @@ const PRS_OPTIONS = ladder(TICK_CAP_LIMITS.maxPrs);
 export function TickGroup() {
   const { data, error, saveError, save } = useTicks({ live: false });
 
+  // No `data` is two states, told apart by `error` alone: `useTicks` starts it `null` and sets it only from a failed read, so `null` here is the first GET
+  // still out (Loading) and a string is that GET failed (Unavailable) — no loading flag needed on the hook (#644).
   if (data === null) {
     return (
       <SettingsGroup title="Backlog tick" pill="this machine">
-        <div className="set-row set-row-stacked">
-          <div className="set-label">
-            <span className="set-name">Unavailable</span>
-            <span className="set-hint">
-              Could not reach the tick settings{error ? ` — ${error}` : ''}. This group will fill in once the API answers <code>GET /api/ticks</code> again.
-            </span>
-          </div>
-        </div>
+        <SettingsLoadRow failed={error !== null}>
+          Could not reach the tick settings{error ? ` — ${error}` : ''}. This group will fill in once the API answers <code>GET /api/ticks</code> again.
+        </SettingsLoadRow>
       </SettingsGroup>
     );
   }

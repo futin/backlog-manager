@@ -20,7 +20,7 @@ import {
 } from '../../lib/jira';
 import type { SessionCell } from '../../lib/jira-deck';
 import { rowOpens } from '../../lib/jira-list';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { DeliveryTrack } from '../ui/DeliveryTrack';
@@ -369,7 +369,7 @@ function IssueRow({
   };
   // A middle-click selects nothing, so the selection argument is empty: only the inner-control exclusion applies.
   const onRowAux = (e: MouseEvent<HTMLTableRowElement>): void => {
-    if (onOpenPage !== undefined && e.button === 1 && rowOpens(e.currentTarget, e.target, '')) onOpenPage(issue);
+    if (onOpenPage !== undefined && wantsPageAux(e) && rowOpens(e.currentTarget, e.target, '')) onOpenPage(issue);
   };
   const updated = elapsedSince(issue.updated, now);
   const age = cell === null ? null : pollAge(cell.since, now);
@@ -381,7 +381,7 @@ function IssueRow({
       className="jira-issues-title"
       onClick={open}
       onAuxClick={(e) => {
-        if (onOpenPage !== undefined && e.button === 1) onOpenPage(issue);
+        if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
       }}
     >
       {issue.summary}

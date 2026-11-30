@@ -1377,11 +1377,15 @@ export interface JiraMention {
   url: string;
 }
 
-/** A ticket holding open mentions. `type` is the issue type's name (for the swatch), `boards` the names of the boards holding it (empty for none). */
+/**
+ * A ticket holding open mentions. `type` is the board's own `JiraIssueType`, mapped by the server's `mapType` from the same `issuetype` object a board sweep
+ * reads, so a mention row and a board card wear one tile for one type (#644 — it was the name alone, and the client guessed the facts back from English
+ * names). `boards` the names of the boards holding it (empty for none).
+ */
 export interface JiraMentionIssue {
   key: string;
   summary: string;
-  type: string;
+  type: JiraIssueType;
   status: { name: string; category: JiraStatusCategory };
   boards: string[];
   /** Newest first. */

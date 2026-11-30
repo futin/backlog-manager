@@ -18,7 +18,7 @@ import { PersonMark } from '../ui/PersonMark';
 import { PriorityPill } from '../ui/PriorityPill';
 import { RepoMark } from '../ui/RepoMark';
 import { TreeMark } from '../ui/TreeMark';
-import { browserPlatform, fullPageTitle, wantsPage } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { JiraMentionMarkFor } from './JiraMentionMarkFor';
 import { JiraRunMenu } from './JiraRunMenu';
 import { MrChip } from './MrChip';
@@ -108,7 +108,7 @@ export function JiraCard({
       title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
       onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : open())}
       onAuxClick={(e) => {
-        if (onOpenPage !== undefined && e.button === 1) onOpenPage(issue);
+        if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {

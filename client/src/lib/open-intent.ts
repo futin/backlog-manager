@@ -22,6 +22,16 @@ export function wantsPage(e: ClickLike): boolean {
 }
 
 /**
+ * Whether an `auxclick` asks for the full page: the middle button alone. `auxclick` also fires for the RIGHT button (`button === 2`), and a Cmd- or
+ * Ctrl-right-click — on macOS a plain Ctrl-click, which the OS turns into a secondary click — still carries the modifier, so `wantsPage`'s modifiers must not
+ * be read here or that gesture opens the page. This is the auxclick half of the rule `wantsPage` is the click half of (#644): every `onAuxClick` that opens
+ * Detail reads it, so the surfaces cannot disagree again.
+ */
+export function wantsPageAux(e: ClickLike): boolean {
+  return e.button === 1;
+}
+
+/**
  * The `title` each surface gains, naming the platform's own modifier: `⌘-click: full page` where the platform string says Mac, `Ctrl-click: full page`
  * everywhere else. Takes the string rather than reading `navigator`, so the wording is testable on any machine.
  */

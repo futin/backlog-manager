@@ -40,7 +40,8 @@ export interface JiraMentionsFailure {
  * A wrong shape is a failed read, for `isJiraStatusPayload`'s reason — a throw inside a render would unmount the page.
  *
  * The check goes down to the ROWS, unlike the board's list (`parseJiraBoardIssues` filters a bad row out): `mentionRows` flat-maps every ticket's `mentions`,
- * the search lowercases the key, summary, author and excerpt, `mentionIssueType` the type, and the modal counts `boards` — each without a null-safe
+ * the search lowercases the key, summary, author and excerpt, the type tile reads `type.name` (the server's `JiraIssueType` since #644 — a bare string
+ * from an older server is refused), and the modal counts `boards` — each without a null-safe
  * expression, so a ticket missing one would throw inside the render this guard exists to protect. A whole answer is refused rather than a row dropped
  * because the server builds every row in one place; a malformed one means the body is not what this client was built against, and the page says so.
  */
@@ -64,7 +65,8 @@ function isMentionIssue(v: unknown): boolean {
     isRecord(v) &&
     typeof v.key === 'string' &&
     typeof v.summary === 'string' &&
-    typeof v.type === 'string' &&
+    isRecord(v.type) &&
+    typeof v.type.name === 'string' &&
     isRecord(v.status) &&
     Array.isArray(v.boards) &&
     Array.isArray(v.mentions) &&
@@ -289,15 +291,6 @@ export function excerptParts(excerpt: string, me: string | null): { text: string
   }
   if (from < excerpt.length) parts.push({ text: excerpt.slice(from), me: false });
   return parts;
-}
-
-/**
- * A mention issue carries its type's NAME only (the swatch is all the page draws), but the board's type marks read `JiraIssue['type']`. This rebuilds the
- * part they read from the name Jira uses for its built-in kinds, so a mention row and a board card wear the same tile for the same type.
- */
-export function mentionIssueType(name: string): JiraIssue['type'] {
-  const n = name.toLowerCase();
-  return { name, level: n === 'epic' ? 1 : 0, subtask: n === 'sub-task' || n === 'subtask' };
 }
 
 // ── The band ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

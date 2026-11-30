@@ -243,6 +243,35 @@ describe('the deck card’s MR chip', () => {
   });
 });
 
+// #644: the deck card's type mark was the one hand-written tile #473's `data-tone` never reached — a bare glyph with no tile and no tint. It is the board
+// card's `IssueTypeTile` now, so the two heads draw one type the same way.
+describe('the deck card’s type tile', () => {
+  const deckOf = (key: string, type: JiraIssue['type']): DeckEntry => ({
+    id: key,
+    state: 'starting',
+    group: 'other',
+    issue: issue(key, { type }),
+    parent: null,
+    link: null,
+    starting: { name: key.toLowerCase(), sessionId: null, startedAt: ago(1), repo: '/r/timify', starting: true },
+    startedAt: ago(1),
+    since: ago(1)
+  });
+
+  it.each([
+    ['Bug', 'bug'],
+    ['Story', 'story'],
+    ['Task', 'neutral']
+  ])('a %s draws a tinted tile with data-tone="%s"', (name, tone) => {
+    shell(null, <JiraAgentDeck entries={[deckOf('TIMIFY-7', { name, level: 0, subtask: false })]} now={now} onOpenIssue={jest.fn()} />);
+    const card = screen.getByRole('article', { name: 'Session on TIMIFY-7' });
+    const tile = card.querySelector('.jira-card-head [data-tone]');
+    expect(tile).not.toBeNull();
+    expect(tile).toHaveAttribute('data-tone', tone);
+    expect(tile).toHaveAttribute('title', name);
+  });
+});
+
 describe('the List’s Delivery column', () => {
   /* The List as the page draws it — the loaded issues as lanes, nothing filtered, every lane open — without the page around it: the folds and the off-board
      read are the page's hooks, so they are stood in for here; the Delivery cell reads neither. */

@@ -244,8 +244,9 @@ Phase 1:
   JiraMentionIssue[] }` (`me` is the reader's display name, which the `@chip` is drawn from; `retryAt` is the end of an open 429 window),
   served from the cache, no Jira call. `issues` ordered by their newest open mention, newest first. With Jira unconfigured it answers the same `unconfigured`
   shape `GET /api/jira` uses; before the first check, `polledAt: null` and the page says it is checking, never "Nothing waiting".
-- `JiraMentionIssue`: `key`, `summary`, `type` (name, for the swatch), `status` (name and category, as the board's issues carry it), `boards` (names, empty
-  for none), and `mentions: JiraMention[]` — every open mention on that issue, newest first. The List view draws one row per entry; Cards draws the first and
+- `JiraMentionIssue`: `key`, `summary`, `type` (a `JiraIssueType` — name, level, subtask — mapped by the board's own `mapType`, so the tile draws as the
+  board's does; a bare name until #644), `status` (name and category, as the board's issues carry it), `boards` (names, empty for none), and
+  `mentions: JiraMention[]` — every open mention on that issue, newest first. The List view draws one row per entry; Cards draws the first and
   `+(length − 1) earlier`. Phase 2 adds `draft: { text, at, sessionId } | null` — `text` is what fills the modal's editable box, so this payload is the draft's one read — and
   `session` (the live `reply` link, if any).
 - `POST /api/jira/mentions/sweep` — same-origin guarded, no body. Runs a mentions check now (or joins the one in flight) and answers the fresh

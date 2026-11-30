@@ -18,7 +18,7 @@ const iso = (agoMs: number): string => new Date(Date.now() - agoMs).toISOString(
 const issue = (key: string, n: number): JiraMentionIssue => ({
   key,
   summary: `${key} summary`,
-  type: 'Bug',
+  type: { name: 'Bug', level: 0, subtask: false },
   status: { name: 'In Progress', category: 'indeterminate' },
   boards: [],
   draft: null,

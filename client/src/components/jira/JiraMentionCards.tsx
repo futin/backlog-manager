@@ -1,6 +1,6 @@
 import type { JiraMentionIssue } from '../../../../shared/types';
 import { initialsOf, statusTone, typeTone } from '../../lib/jira';
-import { askedAge, earlierText, excerptParts, mentionCards, mentionIssueType, type JiraMentionCard, type JiraMentionRow } from '../../lib/jira-mentions';
+import { askedAge, earlierText, excerptParts, mentionCards, type JiraMentionCard, type JiraMentionRow } from '../../lib/jira-mentions';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
 import { JiraTypeIcon } from '../ui/JiraTypeIcon';
@@ -53,7 +53,6 @@ export function JiraMentionCards({
     <div className="jira-mentions-cards" role="list" aria-label="Mentions">
       {mentionCards(rows, search).map((card) => {
         const { issue, mention, earlier, dismissed } = card;
-        const type = mentionIssueType(issue.type);
         const more = earlierText(earlier);
         return (
           <article
@@ -67,8 +66,8 @@ export function JiraMentionCards({
             }}
           >
             <div className="jira-mentions-card-head">
-              <span className="jira-card-type" data-tone={typeTone(type)} title={issue.type} aria-hidden="true">
-                <JiraTypeIcon type={type} />
+              <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name} aria-hidden="true">
+                <JiraTypeIcon type={issue.type} />
               </span>
               <span className="jira-card-key">{issue.key}</span>
               <button type="button" className="jira-mentions-open jira-mentions-card-sum" title={issue.summary}>
