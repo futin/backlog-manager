@@ -23,7 +23,7 @@ export const JIRA_HISTORY_MAX_AGE_MS = 90 * 24 * 3600_000;
 export const JIRA_PAIR_LIST_CAP = 1000;
 
 /** What `confirm` is given beyond the ids: the launch's own facts, for the link it turns the reservation into. */
-export type JiraConfirmMeta = Pick<JiraLink, 'action' | 'name' | 'branch' | 'surface' | 'model' | 'effort' | 'snapshot' | 'skillAtSpawn'>;
+export type JiraConfirmMeta = Pick<JiraLink, 'action' | 'name' | 'branch' | 'surface' | 'model' | 'effort' | 'snapshot' | 'skillAtSpawn' | 'triggerOnly'>;
 
 /** A Run reserved on a key whose dashboard has not answered yet. Memory only, never written — a restart drops it and the key is free again (spec §5). */
 interface Starting {
@@ -106,19 +106,28 @@ export class JiraLiveService {
    * dispatch sets it for every Run action except a review, which keeps the strict key check because its own branch gate looks only at the MR's branch and
    * the client's `reviewGate` still blocks on any live Run. A key can therefore hold several live `run` links, which is why `get`, `snapshot` and `runBlock`
    * read the newest. A reply is refused while a live `reply` link or a reply reservation does — the kinds never look at each other. Either is refused when
-   * the store is full of starting entries.
+   * the store is full of starting entries. A `review` reserves in the same `starting` map as a Run (once confirmed it IS a `run` link) but is judged by
+   * `locate` instead of the Run gate, see the branch below.
    *
    * Still one synchronous check-and-set: the rows and reachability it reads are memory the reconciler keeps here (`setRows` / `markUnreachable`), so no
    * `await` sits between the check and the `set`, and of two Starts that both see a quiet key exactly one reserves it.
    */
-  reserve(key: string, repo: string, kind: 'run' | 'reply' = 'run', yieldToQuiet = false): boolean {
+  reserve(key: string, repo: string, kind: 'run' | 'reply' | 'review' = 'run', yieldToQuiet = false): boolean {
     this.expire();
-    const map = this.reservations(kind);
+    const map = this.reservations(kind === 'review' ? 'run' : kind);
     if (map.has(key)) return false;
-    const holders = this.liveOf(key, kind);
-    if (holders.length > 0) {
-      const yields = kind === 'run' && yieldToQuiet && holders.every((l) => runYields(l, this.rowFor(l.sessionId as string) ?? null, this.up));
-      if (!yields) return false;
+    if (kind === 'review') {
+      // A review is judged by WHERE the key's sessions sit, not by whether they are busy (spec 2026-11-30-review-gate-mr-changes §3): another review on the key
+      // refuses (located or not, trigger-only or not — one MR, one reviewer), and so does any Run whose place is unknown, because it might be on the MR's
+      // branch. A located non-review Run does not refuse here; dispatch's branch gate compares its place with the MR's branch.
+      const refused = this.liveRun(key).some((l) => l.action === 'review' || this.locate(l) === null);
+      if (refused) return false;
+    } else {
+      const holders = this.liveOf(key, kind);
+      if (holders.length > 0) {
+        const yields = kind === 'run' && yieldToQuiet && holders.every((l) => runYields(l, this.rowFor(l.sessionId as string) ?? null, this.up));
+        if (!yields) return false;
+      }
     }
     if (this.liveCount() >= JIRA_LIVE_CAP && !this.evictOldestConfirmed()) return false;
     map.set(key, { repo, startedAt: Date.now() });
@@ -152,6 +161,7 @@ export class JiraLiveService {
         existing.effort = meta.effort;
         existing.snapshot = { ...meta.snapshot };
         existing.skillAtSpawn = meta.skillAtSpawn === null ? null : { ...meta.skillAtSpawn };
+        if (meta.triggerOnly === true) existing.triggerOnly = true;
         this.persist();
       }
       return;
@@ -173,7 +183,8 @@ export class JiraLiveService {
       endReason: null,
       quietSince: null,
       reattachedAt: null,
-      skillAtSpawn: meta.skillAtSpawn === null ? null : { ...meta.skillAtSpawn }
+      skillAtSpawn: meta.skillAtSpawn === null ? null : { ...meta.skillAtSpawn },
+      ...(meta.triggerOnly === true ? { triggerOnly: true } : {})
     });
     this.persist();
   }
@@ -381,6 +392,18 @@ export class JiraLiveService {
   /** The dashboard's row for `sessionId` from the latest good read, or undefined (absent from it, or no read yet). */
   rowFor(sessionId: string): DashboardRow | undefined {
     return this.rows.get(sessionId);
+  }
+
+  /**
+   * Where a live link's session sits, from its dashboard row alone: the branch and project path the row reports, or `null` when that is not known — the
+   * dashboard unreachable or never read, the link has no session id, the row is gone, or the row lacks either value. Status is ignored on purpose: an idle
+   * session still holds its branch in its tree. Memory only and synchronous, like `rowFor`, so review `reserve` can ask it with no `await` in between.
+   */
+  locate(link: JiraLink): { branch: string; path: string } | null {
+    if (!this.up || this.rowsAtMs === null || link.sessionId === null) return null;
+    const row = this.rowFor(link.sessionId);
+    if (row === undefined || !row.gitBranch || !row.projectPath) return null;
+    return { branch: row.gitBranch, path: row.projectPath };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 
 import { isJiraKey, parseJiraAction } from '../../../shared/types';
-import type { JiraDispatchRequest, JiraDispatchResult, ReviewSkillMr } from '../../../shared/types';
+import type { JiraDispatchRequest, JiraDispatchResult, ReviewHalf, ReviewSkillMr } from '../../../shared/types';
 import { REPLY_SHAPE_ERROR, parseBranchChoice, replyChoiceIsNarrow } from '../jira/branch-choice.util';
 import { JIRA_TRANSITION_ID_MAX_CHARS } from '../jira/config.util';
 import { isSessionId, SESSION_ID_RE } from '../jira/session-id.util';
@@ -63,7 +63,7 @@ export class JiraAgentsController {
     // a digit string because `GET /api/jira/prompt` reads it from a query, but a body has no reason to quote it, so a quoted one is a malformed body. Any other
     // action but a skill ignores both fields: they are never rebuilt into its request, so they cannot reach a composition that does not expect them (a skill's
     // own MR is read just below, in its own five-field shape).
-    let review: { mr: { project: string; iid: number }; half: 'request' | 'fix' } | null = null;
+    let review: { mr: { project: string; iid: number }; half: ReviewHalf } | null = null;
     if (action === 'review') {
       const rawMr = body.mr;
       const mrBody = typeof rawMr === 'object' && rawMr !== null && !Array.isArray(rawMr) ? (rawMr as Record<string, unknown>) : null;

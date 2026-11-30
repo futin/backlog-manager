@@ -1027,8 +1027,9 @@ export const JIRA_BUILTIN_LABELS: Record<'execute' | 'context' | 'review' | 'rep
   reply: 'Draft a reply'
 };
 
-/** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch. */
-export type ReviewHalf = 'request' | 'fix';
+/** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
+ * `trigger` is the request half of a review whose MR changes no files: it asks CodeRabbit and touches no branch (spec 2026-11-30-review-gate-mr-changes §4); `reviewHalf` never answers it. */
+export type ReviewHalf = 'request' | 'fix' | 'trigger';
 
 /**
  * The workspace a Jira Run is told to work in (spec §5.4, §5.6): `null` where it is carried means mode `none` — no branch, no worktree, no block. `branch`,
@@ -1237,6 +1238,11 @@ export interface JiraLink {
    * resolves to no name, so an ended Run's History row would read as an opaque `s_…` id. `runLabel` reads this first, the live skill list second.
    */
   skillAtSpawn: { name: string; group: JiraSkillGroup } | null;
+  /**
+   * A `review` link that only asked CodeRabbit to review (the `trigger` half) and so changes no code: it holds the key against another review but never a
+   * branch. Written only as `true`; absent for every other link and for a link from before the field (spec 2026-11-30-review-gate-mr-changes §5).
+   */
+  triggerOnly?: boolean;
 }
 
 /**

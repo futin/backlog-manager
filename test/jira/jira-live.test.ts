@@ -786,3 +786,114 @@ describe('the quiet gate', () => {
     expect(fresh.snapshot()['PAY-1'].sessionId).toBe('newer');
   });
 });
+
+/**
+ * Review-gate-by-location (spec 2026-11-30-review-gate-mr-changes §3-§5): `locate` says where a live session sits from the dashboard row alone, the review
+ * kind of `reserve` is judged by it instead of the run gate, and `triggerOnly` is the one fact a review link remembers about its half.
+ */
+describe('location rule, review reserve and triggerOnly', () => {
+  const placed = (id: string, over: Partial<{ status: string; gitBranch: string; projectPath: string }> = {}) => ({
+    id,
+    status: 'working',
+    gitBranch: 'feat/a',
+    projectPath: '/r/main',
+    ...over
+  });
+
+  /** A live `run` link on `key`, written to the store and loaded by a fresh service (the way a restart would have it). */
+  function seedRun(key: string, sessionId: string, over: Record<string, unknown> = {}): JiraLiveService {
+    const run = {
+      ...link(key, sessionId, { action: 'execute', name: `jira ${key}` }),
+      how: 'run',
+      endedAt: null,
+      endReason: null,
+      quietSince: null,
+      ...over
+    };
+    const prior = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { links: unknown[] }).links : [];
+    writeFileSync(file, JSON.stringify({ version: 1, links: [...prior, run] }));
+    return new JiraLiveService();
+  }
+
+  const linkOf = (l: JiraLiveService, key: string): Record<string, unknown> => l.links().find((x) => x.key === key) as unknown as Record<string, unknown>;
+
+  it('locate returns the row branch and path', () => {
+    live.setRows([placed('s1')], Date.now());
+    expect(live.locate({ ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, reattachedAt: null, skillAtSpawn: null })).toEqual({
+      branch: 'feat/a',
+      path: '/r/main'
+    });
+  });
+
+  it('locate ignores status: an idle session is still located', () => {
+    live.setRows([placed('s1', { status: 'idle' })], Date.now());
+    const l = { ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, reattachedAt: null, skillAtSpawn: null };
+    expect(live.locate(l)).toEqual({ branch: 'feat/a', path: '/r/main' });
+  });
+
+  it('locate is null when the row has a branch but no project path', () => {
+    live.setRows([{ id: 's1', status: 'working', gitBranch: 'feat/a' }], Date.now());
+    const l = { ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, reattachedAt: null, skillAtSpawn: null };
+    expect(live.locate(l)).toBeNull();
+  });
+
+  it('locate is null when the dashboard is unreachable or was never read', () => {
+    const l = { ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, reattachedAt: null, skillAtSpawn: null };
+    expect(live.locate(l)).toBeNull();
+    live.setRows([placed('s1')], Date.now());
+    live.markUnreachable(Date.now());
+    expect(live.locate(l)).toBeNull();
+  });
+
+  it('review reserve: a located non-review Run on the key does not refuse', () => {
+    const svc = seedRun('PAY-1', 's1');
+    svc.setRows([placed('s1')], Date.now());
+    expect(svc.reserve('PAY-1', REPO, 'review')).toBe(true);
+  });
+
+  it('review reserve: a Run that is not located refuses', () => {
+    const svc = seedRun('PAY-1', 's1');
+    svc.setRows([placed('s1')], Date.now());
+    svc.markUnreachable(Date.now());
+    expect(svc.reserve('PAY-1', REPO, 'review')).toBe(false);
+  });
+
+  it('review reserve: a live review link refuses, trigger-only or not', () => {
+    const svc = seedRun('PAY-1', 's1', { action: 'review' });
+    svc.setRows([placed('s1')], Date.now());
+    expect(svc.reserve('PAY-1', REPO, 'review')).toBe(false);
+    writeFileSync(file, JSON.stringify({ version: 1, links: [{ ...linkOf(svc, 'PAY-1'), triggerOnly: true }] }));
+    const trig = new JiraLiveService();
+    trig.setRows([placed('s1')], Date.now());
+    expect(trig.reserve('PAY-1', REPO, 'review')).toBe(false);
+  });
+
+  it('review reserve: another review reservation on the key refuses', () => {
+    expect(live.reserve('PAY-1', REPO, 'review')).toBe(true);
+    expect(live.reserve('PAY-1', REPO, 'review')).toBe(false);
+    expect(live.reserve('PAY-1', REPO)).toBe(false);
+  });
+
+  it('review reserve: a Run on another key does not hold this one', () => {
+    const svc = seedRun('PAY-2', 's2');
+    svc.setRows([placed('s2')], Date.now());
+    expect(svc.reserve('PAY-1', REPO, 'review')).toBe(true);
+  });
+
+  it('confirm carries triggerOnly only when given true, and the store round-trips both', () => {
+    live.reserve('PAY-1', REPO, 'review');
+    live.confirm('PAY-1', 's1', { ...META, action: 'review', triggerOnly: true });
+    live.reserve('PAY-2', REPO, 'review');
+    live.confirm('PAY-2', 's2', { ...META, action: 'review' });
+    expect(linkOf(live, 'PAY-1').triggerOnly).toBe(true);
+    expect(linkOf(live, 'PAY-2').triggerOnly).toBeUndefined();
+    const fresh = new JiraLiveService();
+    expect(linkOf(fresh, 'PAY-1').triggerOnly).toBe(true);
+    expect(linkOf(fresh, 'PAY-2').triggerOnly).toBeUndefined();
+  });
+
+  it('the store keeps triggerOnly only for a literal true', () => {
+    const svc = seedRun('PAY-1', 's1', { triggerOnly: 'yes' });
+    expect(linkOf(svc, 'PAY-1').triggerOnly).toBeUndefined();
+  });
+});
