@@ -38,6 +38,14 @@ export function apiBase() {
   return `http://127.0.0.1:${process.env.BM_API_PORT || '4322'}`;
 }
 
+// --- the claim window ----------------------------------------------------
+
+// A tracker claim whose heartbeat is younger than this is a session at work; older, and the claim protocol retires it at the next claimant's `start`, so a
+// tick may go ahead. Twin of `CLAIM_STALE_MS` in shared/types.ts — read by `claimHeartbeatLive` in shared/agent.ts, which the server's `isLive`
+// (server/src/tracker/claim.ts) and the board's `claimReading` call — and of `backlog.mjs`'s own `CLAIM_STALE_MS`. All three are pinned equal by
+// `test/guards/claim-window-twin.test.ts`; a change to one is a change to all three.
+export const CLAIM_STALE_MS = 15 * 60 * 1000;
+
 // --- execute's names -----------------------------------------------------
 
 // Execute's own id for a branch and a tree name: a files id as is (`bug-1`), a tracker id as the bare issue number (`#12` → `12`), because `#` opens a comment

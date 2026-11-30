@@ -34,6 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, readTickSettings, streakOf } from './tick-breaker.mjs';
 import {
+  CLAIM_STALE_MS,
   apiBase,
   deriveGroomed,
   executeBranchName,
@@ -80,10 +81,6 @@ const DEFAULT_BASE = 'main';
 // scheduled step. Every other request gets a longer one only so a wedged server cannot hold a tick forever.
 const HEALTH_TIMEOUT_MS = 2_000;
 const API_TIMEOUT_MS = 15_000;
-
-// Twin: `CLAIM_LIVE_MS` in shared/types.ts (`isLive`). A claim whose heartbeat is younger than this is a session at work; older, and the claim protocol retires
-// it at the next claimant's `start`, so a tick may go ahead.
-const CLAIM_LIVE_MS = 15 * 60 * 1000;
 
 // `gh pr list`'s ceiling, asked for explicitly because gh's default is 30. A result that REACHES it may have been cut, so it cannot be a count.
 const GH_PR_LIMIT = 500;
@@ -582,7 +579,7 @@ function busyReason({ root, tracker, repo }, runs, mine, now) {
   if (!tracker) return startedMarker(root);
   for (const it of mine) {
     const beat = it.holder && typeof it.holder.heartbeat === 'string' ? Date.parse(it.holder.heartbeat) : Number.NaN;
-    if (!Number.isNaN(beat) && now - beat < CLAIM_LIVE_MS) return `live claim on ${it.id}`;
+    if (!Number.isNaN(beat) && now - beat < CLAIM_STALE_MS) return `live claim on ${it.id}`;
   }
   return null;
 }
