@@ -134,7 +134,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   yields: `runYields` (`shared/jira-sessions.ts`) — `quietSince` set, a row for it in the reconciler's latest good read, and `sessionState` Quiet; no row (a
   restart, a row past a full list) or an unreachable dashboard blocks. A key may so hold several live Runs; `get`, `snapshot` and `runBlock` read the newest by
   `startedAt`. A Run's refusal is `<KEY> has a Run <phrase>`, the phrase `runBlockPhrase`'s for the newest live Run that does not yield (`not seen by the
-  dashboard`, `waiting on you`, `still working`, `not quiet yet`); a review keeps the strict check and `<KEY> already has a session`. A live `branch` or
+  dashboard`, `waiting on you`, `still working`, `not quiet yet`); a review (`reserve(..., 'review')`) is judged by WHERE the key's sessions are, not whether they are busy: a `starting` reservation refuses it (`<KEY> is starting`), and so does a live `run` link on the key that is a review (trigger-only or not) or that `locate` cannot place (`<KEY> already has a session`); a LOCATED non-review Run is left to dispatch's branch gate. `locate(link)` is the link's dashboard row's `gitBranch` and `projectPath`, only while `up && rowsAtMs !== null`. A live `branch` or
   `manual` link is the user's own and blocks nothing.
   A `reply` reserves in its own map beside `starting`, refused only by another live or starting `reply` on the key, so a Run and a reply draft on one key
   coexist; `get`/`snapshot`/`confirmed` stay `run`-only, and `unlink` refuses a `reply` link (409). Every failure after the reservation runs
@@ -172,7 +172,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   (`shared/types.ts`) accept `'review'`; `resolveJiraActionOrThrow` refuses a bare one (400 `review needs mr and half`), because a review is composed only with
   its MR and half: `{ kind: 'review', half, mr }` (`prompt.util.ts`, `reviewText`). The controller shapes `mr` (`parseReviewMr`: a project path through
   `isGitlabProjectPath` and a positive iid of at most nine digits — a JSON number on dispatch, a digit string on `GET /api/jira/prompt`'s `mrProject`/`mrIid`)
-  and `half` (`parseReviewHalf`, exactly `request` or `fix`), 400 `mr must be { project, iid }` / `half must be request or fix`, before the branch choice.
+  and `half` (`parseReviewHalf`, exactly `request`, `fix` or `trigger`), 400 `mr must be { project, iid }` / `half must be request, fix or trigger`, before the branch choice.
   **`jira/` imports `gitlab/remote.util.ts` for `isGitlabProjectPath` and for nothing else** — a pure helper, no Nest, no poller, so the one `jira/` → `gitlab/`
   edge cannot drag `GitlabModule` in (`GitlabModule` imports `JiraModule`; the reverse would be a cycle). The prompt carries no finding text: it names the MR as
   `!<iid>` in its project, tells the session to use the `mr-review-loop` skill (both run its Step 1 discovery for host, project and token only; `request` skips Steps 2-3, posts the
@@ -181,13 +181,12 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   open merge request of <KEY>` (not cached, not `opened`, or its `keys` carry neither the key nor — checked once the detail is read — its parent's), 400 `<repo>
   is not a review candidate for !<iid>`, 400 `a review continues <branch>` (anything but `continue` on the MR's source branch without `openMr`), then 409 `no
   review state for !<iid> yet` / `nothing to review on !<iid>` (`reviewing`, `clean`) / `!<iid> has too many threads to read` (`unknown`) / `the review on
-  !<iid> moved on — reopen the sheet` when `reviewHalf(reviewState(...))` is not the sent half. The ticket gate's 409s keep their text; the branch has its own
-  gate (spec 5.2). It is synchronous with the key reservation — no `await` between `live.reserve`, the gate's reads and the insert — so of two reviews racing
+  !<iid> moved on — reopen the sheet` when `reviewHalf(reviewState(...))` is not the sent half (`trigger` is `request` chosen by the branch, never by the state: accepted exactly where `request` is), and, where the state's half is `request`, 409 `!<iid> has no changes yet` when `GitlabMr.changes.files` is 0 (`null` blocks nothing; `fix` is never changes-gated; a skill is, unconditionally). The ticket gate's 409s keep their text; the branch has its own
+  gate (spec 5.2, amended by [review-gate-mr-changes](docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)). It is synchronous with the key reservation — no `await` between `live.reserve`, the gate's reads and the insert — so of two reviews racing
   for one branch exactly one holds it: a memory-only `branchHolds` map keyed `<candidate repo>\0<branch>`, never written, released by token on a failed spawn,
-  on a desktop launch that answered no id, and at `confirm` (the stored link's `branch` then carries the gate). The gate (`branchBusy`) reads another review's
-  hold, any live link of any `how` storing that branch in a candidate (a linked worktree folded to its main checkout by `mainCheckoutOf`), and
-  `JiraLiveService.activeRows()` — `working` / `question` dashboard rows on that branch. Those rows come from the reconciler's list, 15–60 s old by design; the
-  spec accepts that window, and a refusal is 409 `a session is live on <branch>`. `JIRA_BUILTIN_LABELS.review` (`Review the MR`) is a label for links and the
+  on a desktop launch that answered no id, and at `confirm` (the stored link's `branch` then carries the gate). The gate (`branchBusy`, answering `'hold' | 'session' | null`) reads another review's
+  hold, then each live link BY WHERE IT IS — `JiraLiveService.locate`'s row branch and path when the link has a fresh row, else its stored `branch` and `repo` (any `how`; a linked worktree folded to its main checkout by `mainCheckoutOf`) — and `JiraLiveService.activeRows()` — `working` / `question` rows that belong to no link, on that branch. A located link elsewhere blocks nothing; one on the branch blocks whatever its status. Those rows come from the reconciler's list, 15–60 s old by design; the
+  spec accepts that window. `branchRefusal` words it by the sent half: a hold is 409 `a review is already starting on <branch>` for every review; a session on the branch is 409 `a session is live on <branch>` for `fix` and a skill, and for `request` the same with ` — the sheet now offers trigger-only` plus `half: 'trigger'`, so the sheet can switch; for `trigger` it is no refusal at all, and `trigger` on a free branch is the `moved on` 409. **A `trigger` is the review that touches no git:** `candidatesOrThrow` takes choice mode `none` for it (400 `a trigger-only review takes no checkout`), dispatch 400s one that carries `prompt` (`a trigger-only review takes no edited prompt`), it takes no `branchHolds` entry, and its confirmed link carries `triggerOnly: true` (`JiraConfirmMeta`; `liveReviewLink` never counts it, and History and the List read `Request review · trigger only`). `JIRA_BUILTIN_LABELS.review` (`Review the MR`) is a label for links and the
   List, never a menu row. Why: [invariants.md](docs/subsystems/invariants.md#a-review-dispatch-decides-from-the-cache-and-gates-the-branch)
 - **A review skill is a `{ skill }` action whose skill has `group: 'review'`: composed against one MR from the GitLab cache and gated exactly as the bot's
   review.** `readSkill` reads an absent `group` as `run` (nothing migrates, nothing rewrites); `parseSkillWrite` stores `run` on a create without one, keeps the
@@ -201,7 +200,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   the preview from the sent values and never reads the poller. Dispatch's `reviewSkillOrThrow` runs `reviewOrThrow`'s cache checks WITHOUT its state checks —
   the MR open and the ticket's (or its parent's), a candidate repo, `continue` on the source branch, and `openMr` the route's existing 400 `openMr is only for
   execute with a branch` — plus 409 `!<iid> changed since the sheet opened — reopen the sheet` when the cache's `webUrl`, source or target differs from the sent
-  one, then composes from the cache's values; the strict one-session gate and `branchHolds` apply to it exactly as to the bot. The link reads `Review the MR ·
+  one, then composes from the cache's values; the key reservation, the location-based branch gate (a `trigger` does not exist for a skill: an occupied branch refuses it), the changes gate and `branchHolds` apply to it exactly as to the bot's `request`. The link reads `Review the MR ·
   <skill name>` (the client looks the skill's group up; a deleted skill reads as its bare id), and it is NOT `liveReviewLink` — that stays `action ===
   'review'`, the bot's. Why: [invariants.md](docs/subsystems/invariants.md#a-review-skill-is-the-persons-reviewer-held-by-the-bots-gates)
 - **`reply` is the fourth built-in action: a read-only session that drafts an answer to a mention, dispatched only from the mention modal.** `parseJiraAction`

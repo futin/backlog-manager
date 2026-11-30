@@ -65,12 +65,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   run, the link, worktree choice and writes still following the other fields — the session is handed `composeJiraPrompt`'s text (`server/src/jira/prompt.util.ts`), the one function behind
   `GET /api/jira/prompt` and the dispatch's one composition, made before any Jira write — so a preview, a length check and a spawn cannot disagree. With the body's `review` on (execute with a branch only), `execute` reorders: commit, review with the jira skill's `references/review.md`, and only on approve the transition and the closing rule; a skill without that file means stop — no transition, no push, no MR; off, the text is unchanged byte for byte. What a caller can influence is
   `key` (`isJiraKey`), the `repo` (proved against the mapping) and the action pick above.
-  For `review` it also influences `mr` (`{ project, iid }`: the path through `isGitlabProjectPath`, the iid a positive integer) and `half` (`request` or `fix`),
+  For `review` it also influences `mr` (`{ project, iid }`: the path through `isGitlabProjectPath`, the iid a positive integer) and `half` (`request`, `fix` or `trigger`),
   both shape-validated by the controller and then checked against the GitLab poller's cache by `JiraDispatchService` (`findMr`, `reposFor`) — the prompt names
-  the CACHED MR's project and iid, carries no finding text, and a `half` that is not the one the cached review derives is a 409, never a different prompt.
+  the CACHED MR's project and iid, carries no finding text, and a `half` that is not the one the cached review derives is a 409, never a different prompt. `trigger` is `request` chosen by an occupied branch: it composes the trigger-only text, takes no branch hold, no checkout (mode `none`) and no edited prompt (400), and spawns only that text.
   A review SKILL's `{ skill }` carries no `half` but a five-field `mr` (`{ project, iid, url, source, target }`, shaped by the controller), which dispatch
   re-checks against the cache — a differing `webUrl`, source or target is a 409, never a different prompt — and composes from the cache's values, under the same
-  strict gate and branch hold as the bot's review; `openMr` on it is the route's existing 400 (`openMr is only for execute with a branch`), the bot's half
+  key reservation, location-based branch gate, changes gate (409 `!<iid> has no changes yet`) and branch hold as the bot's `request`; `openMr` on it is the route's existing 400 (`openMr is only for execute with a branch`), the bot's half
   checks do not apply.
   A SKILL's prompt is its template — the person's own text from
   `jira.json` — with `{key}`, `{url}` and `{repo}` filled in ONE pass by a replacement function, plus a `Jira ticket: <KEY>` line when the template names no

@@ -180,7 +180,7 @@ half, unchanged.
 - **Dispatch, a review skill:** the bot path's `reviewOrThrow` checks run **except the state checks** — candidate repo (400), `continue` on the MR's source
   branch without `openMr` (400), MR in the cache and `opened` and its keys holding the ticket or its parent (today's 400 `!<iid> is not an open merge
   request of <KEY>`, `jira-dispatch.service.ts:225-226`, `:557-559`), the branch
-  hold and the strict one-session gate (`strict` = any review, bot or skill). It does **not** require review state, `nothing to review`, or a half match: a
+  hold and the strict one-session gate (`strict` = any review, bot or skill; *amended 2026-11-30 — the key check is now by session location, see [review-gate-mr-changes](2026-11-30-review-gate-mr-changes-design.md) §3*). It does **not** require review state, `nothing to review`, or a half match: a
   review skill is a reviewer of the user's choosing, on any open MR.
 - **Preview:** `jira/` may not read the GitLab poller (`gitlab.module.ts` imports `JiraModule`, and `.claude/rules/jira.md` limits `jira/`'s use of
   `gitlab/` to `remote.util.ts`), so the client sends the five wire values from the `GitlabMr` it drew the row from, and the preview shapes them (above) and
