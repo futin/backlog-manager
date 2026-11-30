@@ -33,7 +33,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, readTickSettings, streakOf } from './tick-breaker.mjs';
-import { apiBase, deriveGroomed, isMarked, orchHome, orderExecute, orderGroom, projectDir, projectSource, readFrontmatter, tickHome } from './tick-lib.mjs';
+import {
+  apiBase,
+  deriveGroomed,
+  executeBranchName,
+  executeId,
+  executeTreeName,
+  isMarked,
+  orchHome,
+  orderExecute,
+  orderGroom,
+  projectDir,
+  projectSource,
+  readFrontmatter,
+  tickHome,
+} from './tick-lib.mjs';
 import {
   claimStaleLock,
   contentHash,
@@ -244,9 +258,6 @@ function readText(file) {
   }
 }
 
-// Execute's own id for a branch and a tree name: a files id as is (`bug-1`), a tracker id as the bare issue number (`#12` → `12`), because `#` opens a comment
-// in every shell execute's commands are pasted into (skills/backlog-execute/references/pr-mode.md).
-const executeId = (id) => id.replace(/^#/, '');
 
 // --- the API -------------------------------------------------------------
 
@@ -614,8 +625,10 @@ function isSkippedTree(root, tree) {
 }
 
 // Two twins ask the same question of a files item before running it a second time: `executeHeld` in `orchestrate.mjs` and `executeHeldBlock` in
-// `server/src/agents/execute-held.util.ts` (#427). This one covers a tracker id too, hence the `#`-stripping, and they do not. A change to the names is a change to all three.
-const executeTaken = (root, id) => branchExists(root, `execute/${executeId(id)}`) || fs.existsSync(path.join(root, '.worktrees', `execute-${executeId(id)}`));
+// `server/src/agents/execute-held.util.ts` (#427), with `localHold` in `server/src/items/held.util.ts` reading the same names for the Lift review
+// confirmation. This one covers a tracker id too, hence the `#`-stripping inside `executeBranchName`/`executeTreeName`
+// (`tick-lib.mjs`), and they do not. The names are pinned against both by `test/guards/execute-held-twin.test.ts`; a change to them is a change to all three.
+const executeTaken = (root, id) => branchExists(root, executeBranchName(id)) || fs.existsSync(path.join(root, executeTreeName(id)));
 
 // A pr-mode groom's own branch and tree (`groom/<id>`, `.worktrees/groom-<id>`): the plan lives on that branch, not on disk in the main checkout, so without
 // this the item would look ungroomed on the next tick and be groomed again while its PR is still open. Same shape and same `#`-stripping as `executeTaken`.

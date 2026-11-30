@@ -2283,14 +2283,27 @@ function planReviewGate(flag, verdict) {
 // cannot import it. It says what is known, a branch or a tree, and never that a PR is open: nothing here asked GitHub.
 const EXECUTE_HELD_REASON = 'an execute branch or worktree already holds this item';
 
-// Whether a `--finish pr` execute in a new tree, by hand or a tick's, holds this files item: `execute/<id>` or `.worktrees/execute-<id>`, each an exact name.
-// One that reused a linked worktree on its own branch makes neither and is not caught: nothing on disk ties that branch to the item. TWIN of
-// `executeTaken` in `skills/backlog-tick/tools/tick.mjs` and of `executeHeldBlock` in `server/src/agents/execute-held.util.ts`; a skill's `tools/` imports
-// neither. Its item stays in `open/` on the base until the PR merges, and a tracker item's `in-review` label has nothing to ride on here, so these two names
-// are the only record on this machine that the work has been done. Files only: `trackerCandidates` never calls this, because a tracker item's guard is its
-// label, which a person clears after a closed PR without being asked to delete a branch.
+// The two names a `--finish pr` execute in a new tree leaves for item `id`: its branch and its tree, relative to the project root. TWIN of
+// `executeBranchName`/`executeTreeName` in `server/src/items/held.util.ts` (read there by `localHold` and `executeHeldBlock`) and in
+// `skills/backlog-tick/tools/tick-lib.mjs` (read by `tick.mjs`'s `executeTaken`); a skill's `tools/` imports neither, so
+// `test/guards/execute-held-twin.test.ts` runs all three over the same ids and a change to one is a change to every one. The id is kept as given: this file
+// asks only of a files id, which never starts with `#` — only the tick's copy strips one, because only the tick asks of a tracker item.
+export function executeBranchName(id) {
+  return `execute/${id}`;
+}
+
+export function executeTreeName(id) {
+  return path.join('.worktrees', `execute-${id}`);
+}
+
+// Whether a `--finish pr` execute in a new tree, by hand or a tick's, holds this files item: `execute/<id>` or `.worktrees/execute-<id>`, each an exact name
+// (`executeBranchName`/`executeTreeName`, above). One that reused a linked worktree on its own branch makes neither and is not caught: nothing on disk ties
+// that branch to the item. TWIN of `executeTaken` in `skills/backlog-tick/tools/tick.mjs` and of `executeHeldBlock` in
+// `server/src/agents/execute-held.util.ts`. Its item stays in `open/` on the base until the PR merges, and a tracker item's `in-review` label has nothing to
+// ride on here, so these two names are the only record on this machine that the work has been done. Files only: `trackerCandidates` never calls this, because
+// a tracker item's guard is its label, which a person clears after a closed PR without being asked to delete a branch.
 function executeHeld(projectRoot, id) {
-  return branchExists(projectRoot, `execute/${id}`) || fs.existsSync(path.join(projectRoot, '.worktrees', `execute-${id}`));
+  return branchExists(projectRoot, executeBranchName(id)) || fs.existsSync(path.join(projectRoot, executeTreeName(id)));
 }
 
 // Shaped like `planReviewGate` — `ungroomed`, the reason first, `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids`

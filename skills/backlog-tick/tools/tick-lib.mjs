@@ -38,6 +38,20 @@ export function apiBase() {
   return `http://127.0.0.1:${process.env.BM_API_PORT || '4322'}`;
 }
 
+// --- execute's names -----------------------------------------------------
+
+// Execute's own id for a branch and a tree name: a files id as is (`bug-1`), a tracker id as the bare issue number (`#12` → `12`), because `#` opens a comment
+// in every shell execute's commands are pasted into (skills/backlog-execute/references/pr-mode.md).
+export const executeId = (id) => id.replace(/^#/, '');
+
+// The branch and the tree (relative to the main checkout) a `--finish pr` execute in a new tree leaves for item `id`. TWIN of `executeBranchName`/
+// `executeTreeName` in `server/src/items/held.util.ts` and in `skills/backlog-orchestrate/tools/orchestrate.mjs`, held by
+// `test/guards/execute-held-twin.test.ts`; a change to one is a change to all three. The one deliberate difference is the `#`-strip: `tick.mjs` asks of a
+// tracker item too (`executeTaken` in `trackerExecuteCandidate`), so `#12` names `execute/12` here, while the other copies are only ever handed a files id or a
+// bare number and keep the id as given — for every id they are handed, the answers are the same.
+export const executeBranchName = (id) => `execute/${executeId(id)}`;
+export const executeTreeName = (id) => path.join('.worktrees', `execute-${executeId(id)}`);
+
 // --- the project's source ------------------------------------------------
 
 // Same shape the server validates before interpolating a repo into a GitHub URL path, and `backlog.mjs`'s `REPO_SHAPE` is its twin: exactly one slash, each half
