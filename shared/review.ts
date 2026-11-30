@@ -46,7 +46,7 @@ export function reviewState(review: GitlabReview, now: number): ReviewState {
 }
 
 /** Which half a state offers: `open` fixes, `none` and `stale` request, the rest offer nothing (spec 6). */
-export function reviewHalf(state: ReviewState): ReviewHalf | null {
+export function reviewHalf(state: ReviewState): Exclude<ReviewHalf, 'trigger'> | null {
   if (state === 'open') return 'fix';
   if (state === 'none' || state === 'stale') return 'request';
   return null;

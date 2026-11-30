@@ -4177,17 +4177,17 @@ that has finished its turn holds the dashboard's reply window for up to ten minu
 same ticket was the wait the person asked to lose. So a Run passes beside live Runs on the key once every one of them yields (`runYields`: marked quiet by the
 reconciler AND reading Quiet in its latest good read), and every unknown still blocks — no row since a restart, a row past a full list, an unreachable
 dashboard — because a session the server knows nothing current about may be mid-turn, and two sessions working in one checkout is the failure the gate exists
-to prevent. A review keeps the strict check: its own gate reads only the MR's branch, so a quiet Run on another branch would otherwise pass while the client
-still blocks. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until
-the 8-hour backstop; `release` touches a `starting` entry and nothing else, so a late failure path can never drop a session that did start, and a Start whose
-own `reserve` was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`,
-never deleted — it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, and ending it
-would let a second dispatch pass the gate while the first is still launching. When every slot is starting, `reserve` refuses and the caller says the store is
-busy. The 8-hour backstop is strict and lazy: a live link whose later of `startedAt` and its last re-attach is strictly older than `JIRA_LIVE_TTL_MS` is ended
-`expired` (never deleted, so it keeps its line in the history) at the top of every call, with no timer — it is the backstop for a session nobody stopped and the
+to prevent. A review does not use the quiet check: it is judged by where the key's sessions are (amended 2026-11-30,
+[review-gate-mr-changes](superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
+is no reason to hold a review. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until the 8-hour
+backstop; `release` touches a `starting` entry and nothing else, so a late failure path can never drop a session that did start, and a Start whose own `reserve`
+was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`, never deleted
+— it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, and ending it would let a
+second dispatch pass the gate while the first is still launching. When every slot is starting, `reserve` refuses and the caller says the store is busy. The
+8-hour backstop is strict and lazy: a live link whose later of `startedAt` and its last re-attach is strictly older than `JIRA_LIVE_TTL_MS` is ended `expired`
+(never deleted, so it keeps its line in the history) at the top of every call, with no timer — it is the backstop for a session nobody stopped and the
 reconciler could not judge, and a stale `starting` reservation is dropped by the same check. A link that has ended stays ended: a late `confirm` for it does not
-revive it, because the Start it belonged to is over; only a re-attach does, from the
-dashboard's own row, below.
+revive it, because the Start it belonged to is over; only a re-attach does, from the dashboard's own row, below.
 
 **Stop names one session, and the reconciler only agrees with the dashboard.** A ticket can now hold several live sessions — the Run's and, later, one a person
 started on its branch — so `POST /api/agents/jira-stop` takes `{ key, sessionId }`: a bare key no longer says which to stop, and guessing the newest would stop
@@ -4424,8 +4424,10 @@ a caller cannot point a session at an MR the poller does not hold.
 
 Two reviews on one branch would answer the same findings twice and commit over each other, so dispatch refuses a second one: `branchHolds` (memory only, keyed
 `<main checkout>\0<branch>`, taken synchronously with `live.reserve`, released on a failed spawn and on a desktop launch that answered no id), any live link on
-the branch of any `how`, and any live dashboard row on it. The links and the rows can be 15 to 60 s old; the spec accepts that, because the cost of a second
-session slipping through that window is a redundant comment, and a gate that read GitLab or the dashboard per click would put a request on a button.
+the branch of any `how` — judged by the row it is on now, else the branch it started on (review-gate-mr-changes spec §3) — and any live dashboard row on
+it. A session on the branch does not refuse `Request review` outright: it makes it trigger-only (post the trigger, touch no git, take no hold), the one review
+that cannot be a second pusher. The links and the rows can be 15 to 60 s old; the spec accepts that, because the cost of a second session slipping through that
+window is a redundant comment, and a gate that read GitLab or the dashboard per click would put a request on a button.
 
 A review SKILL is held by the same branch gate and the same cache, but not by the bot's state checks or its half — see
 [a review skill is the person's reviewer](#a-review-skill-is-the-persons-reviewer-held-by-the-bots-gates).
@@ -4436,10 +4438,11 @@ Jira review skills ([spec](../superpowers/specs/2026-11-20-jira-review-skills-de
 person's own — a saved prompt such as `/code-review high {mr.url}` run against one open MR. Everything that protects the bot's review from a second session
 applies to it unchanged, and everything that exists only because the bot has findings does not.
 
-**What it shares.** The branch hold and the strict one-session gate. A review skill commits to the MR's source branch like the bot's `fix` half does, so a
-second session there — a bot review, another skill, a run — would answer the same MR twice and commit over it; the skill therefore takes the same `branchHolds`
-entry and is refused by the same `branchBusy`, and it is held by the same `reviewGate` on the client. Its branch is `continue` on the MR's source branch and
-never anything else, so it cannot cut a branch or open a worktree, and `openMr` on it is the route's existing 400, not a new refusal.
+**What it shares.** The branch hold and the location-based key and branch gates (never the trigger-only variant: a skill may push, so an occupied branch refuses
+it). A review skill commits to the MR's source branch like the bot's `fix` half does, so a second session there — a bot review, another skill, a run — would
+answer the same MR twice and commit over it; the skill therefore takes the same `branchHolds` entry and is refused by the same `branchBusy`, and it is held by
+the same `reviewGate` on the client. Its branch is `continue` on the MR's source branch and never anything else, so it cannot cut a branch or open a worktree,
+and `openMr` on it is the route's existing 400, not a new refusal.
 
 **What it does not.** The state checks (`no review state yet`, `nothing to review`, `moved on`) and a half. They answer "what should the BOT do next on this
 MR"; a review skill is a reviewer of the person's choosing and is allowed on any open MR, including one the bot has called clean. A `half` beside a skill is a
@@ -4452,9 +4455,9 @@ because the prompt they read is then not the prompt this Start would spawn. It c
 passed, so the preview is the spawn byte for byte. The comparison runs before the candidate and branch checks: a renamed source branch arrives with the old name
 in the choice too, and is a stale sheet, not a wrong branch.
 
-**A skill session is not the ticket's live review.** `liveReviewLink` stays `action === 'review'`. The bot's `fix` half turns into `Open session` while the
-bot's session is live because that session is already working the bot's findings; a skill's session is not, so it holds the gate (the reason line names it)
-without changing what the left half says.
+**A skill session is not the ticket's live review.** `liveReviewLink` stays `action === 'review'` (and never a `triggerOnly` link). The bot's `fix` half turns
+into `Open session` while the bot's session is live because that session is already working the bot's findings; a skill's session is not, so it holds the gate
+(the reason line names it) without changing what the left half says.
 
 **The group is a field, not a second list.** A skill is `{ id, name, prompt, group }` in the one list: an id space, one order the card slices per group, and a
 group change that keeps the skill's id and position. An existing file needs no migration because an absent `group` reads `run`. The cost is that one id could be

@@ -795,6 +795,11 @@ export interface GitlabMr {
   keys: string[];
   /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). */
   review: GitlabReview | null;
+  /**
+   * How many files the MR changes, from the detail read's `changes_count` (spec 2026-11-30 §1). `capped` is GitLab's `"1000+"`: the count is a floor. `null`
+   * is NOT READ (merged, closed, never read successfully, or GitLab sent nothing usable) and never means "no files" — that is `{ files: 0 }`.
+   */
+  changes: { files: number; capped: boolean } | null;
 }
 
 /**
@@ -1027,8 +1032,10 @@ export const JIRA_BUILTIN_LABELS: Record<'execute' | 'context' | 'review' | 'rep
   reply: 'Draft a reply'
 };
 
-/** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch. */
-export type ReviewHalf = 'request' | 'fix';
+/** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
+ * `trigger` is the request half chosen when a session occupies the MR's source branch: it posts the review trigger and touches no git — no checkout,
+ * edit, commit or push (spec 2026-11-30-review-gate-mr-changes §5); an MR with no changes blocks it like any review. `reviewHalf` never answers it. */
+export type ReviewHalf = 'request' | 'fix' | 'trigger';
 
 /**
  * The workspace a Jira Run is told to work in (spec §5.4, §5.6): `null` where it is carried means mode `none` — no branch, no worktree, no block. `branch`,
@@ -1237,6 +1244,11 @@ export interface JiraLink {
    * resolves to no name, so an ended Run's History row would read as an opaque `s_…` id. `runLabel` reads this first, the live skill list second.
    */
   skillAtSpawn: { name: string; group: JiraSkillGroup } | null;
+  /**
+   * A `review` link that only asked CodeRabbit to review (the `trigger` half) and so changes no code: it holds the key against another review but never a
+   * branch. Written only as `true`; absent for every other link and for a link from before the field (spec 2026-11-30-review-gate-mr-changes §5).
+   */
+  triggerOnly?: boolean;
 }
 
 /**

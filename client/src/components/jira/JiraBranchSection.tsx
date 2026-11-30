@@ -34,6 +34,8 @@ export interface BranchState {
   offTicket: boolean;
   /** The branch is the MR's, not the person's (a review, bot or skill): the section draws `Continue` and the branch as static values. */
   locked: boolean;
+  /** A trigger-only review (spec §5): no checkout at all, so the section draws one static sentence instead of `Continue` and the branch. */
+  noCheckout: boolean;
 }
 
 /**
@@ -56,6 +58,9 @@ export interface BranchState {
  * `preferred` is the ticket's last session's branch (#503), which the sheet passes only while the repository picked is that session's own — a branch of
  * another repository is not a ref of this one. It is read at each re-seed, never applied to a draft the person has already edited, so it is one more input
  * to the defaults and not a second writer of the draft.
+ *
+ * `noCheckout` is a trigger-only review's lock (spec §5): the choice is `none`, whatever the draft holds, because the server refuses a trigger with any other
+ * mode. It outranks `locked`, so a sheet that opened on the request half (branch locked) and was switched to trigger by a 409 re-derives its choice here.
  */
 export function useBranchState(
   action: JiraAction,
@@ -64,7 +69,8 @@ export function useBranchState(
   summary: string,
   defaults: JiraRepoDefaults | undefined,
   locked: string | null = null,
-  preferred: string | null = null
+  preferred: string | null = null,
+  noCheckout = false
 ): BranchState {
   const actionKey = jiraActionParam(action);
   const refs = useFetched(repo === '' ? null : () => fetchJiraRefs(repo, key), [repo, key]);
@@ -83,7 +89,11 @@ export function useBranchState(
   const ready = repo !== '' && settled && seed.visit === visit.n;
   // A review's branch is the MR's own, never the person's (CodeRabbit spec §5.4): Continue on `locked`, MR switch off. The draft keeps seeding as it always
   // does — the section never draws it — and only what leaves this hook is overridden, so the preview, Copy and Start all carry the one choice.
-  const effective: BranchDraft = locked === null ? draft : { ...draft, mode: 'continue', continueBranch: locked, openMr: false };
+  const effective: BranchDraft = noCheckout
+    ? { ...draft, mode: 'none', openMr: false }
+    : locked === null
+      ? draft
+      : { ...draft, mode: 'continue', continueBranch: locked, openMr: false };
   const choice = branchChoiceOf(effective, action);
   return {
     refs,
@@ -94,7 +104,8 @@ export function useBranchState(
     choice,
     refusal: ready ? draftRefusal(effective, action, key, known) : null,
     offTicket: ready && continueOffTicket(choice, key),
-    locked: locked !== null
+    locked: locked !== null || noCheckout,
+    noCheckout
   };
 }
 
@@ -139,6 +150,16 @@ export function JiraBranchSection({
   const set = (patch: Partial<BranchDraft>): void => setDraft((d) => ({ ...d, ...patch }));
 
   // The lock is the hook's `locked`, not the action's name: a review SKILL's action is `{ skill }` and its branch is the MR's all the same.
+  if (branch.noCheckout) {
+    return (
+      <div className="sheet-field">
+        <span className="set-name">Branch</span>
+        <div className="jira-branch-line">
+          <span className="sheet-static">No checkout — posts the review trigger only</span>
+        </div>
+      </div>
+    );
+  }
   if (branch.locked || action === 'review') {
     return (
       <div className="sheet-field">

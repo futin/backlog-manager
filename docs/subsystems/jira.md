@@ -110,7 +110,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira/search?q=`         | ≤ 20 issues for the roots picker; `q` required (400), trimmed, blank → `[]` with no call, over 100 characters → 400            |
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
 | `GET /api/jira/jql/check?jql=`    | `{ ok: true, count }` or `{ ok: false, message }` (Jira rejected it — still a 200); `jql` required, over 2 000 characters → 400  |
-| `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` only for `action=review`, the iid a string here). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or { skill: <id> }`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request or fix`, the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503, 409 (`jira.json` unreadable), 400 `unknown skill <id>`, the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path), the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
+| `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` only for `action=review`, the iid a string here). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or { skill: <id> }`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503, 409 (`jira.json` unreadable), 400 `unknown skill <id>`, the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path), the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
 | `GET /api/jira/refs?repo&key`     | `JiraRepoRefs` for one mapped repo, as of its last fetch. 400 `repo is required`, 400 `invalid issue key` (`key` is optional), 503, 409, 400 `<repo> is not mapped`; an unreadable repo is a 200 with `available: false` and its reason |
 | `GET /api/jira/worktrees`         | `{ worktrees, unavailable }` — every working tree of every distinct mapped path, and each repo that could not be read with its reason; never an error for one repo |
 | `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list) and `stateSince`, plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); memory only, and answered while unconfigured (no 503). `?open=1` marks a Jira page open, which quickens the reconciler |
@@ -535,18 +535,18 @@ is renamed `jira-links.json.bad-<ISO>` at the first save — never overwritten, 
 session id, a known `how` or a `startedAt` is dropped alone, with a warning, and the rest load. A save that throws is logged and ignored, so a launch never
 fails for it. Retention (`JIRA_HISTORY_PER_KEY` 20, `JIRA_HISTORY_MAX_AGE_MS` 90 days) runs on every save.
 
-The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run, strict for a review), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the same
-pair it upgrades that entry to `run`), `release` (a `starting` entry only) — and the
-reads that serve them, `get`, `snapshot` (the status payload's `live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's
-and the page's** — `links`, `liveLinks` and `hasLive` (every `how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard
-cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the `working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`,
-`notePageRead`, `pageOpen` and `onPageOpened`, which is memory only and never in the file. `reposChanged`, which `POST /api/jira/repos` calls after a save,
-tells every `onReposChanged` listener — the reconciler and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`,
-`unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are for branch-detected and hand-made links: the reconciler's detection pass makes the first, and no route makes the second yet. There is no
-`clear`: a session ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a `starting` one counted): one more ends the oldest live link as
-`expired`, never a `starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired`
-lazily, with no timer. `JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the
-poller never does.
+The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run; for a review, by where the key's sessions
+are — it refuses another review or a Run `locate` cannot place), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the
+same pair it upgrades that entry to `run`), `release` (a `starting` entry only) — and the reads that serve them, `get`, `snapshot` (the status payload's
+`live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's and the page's** — `links`, `liveLinks` and `hasLive` (every
+`how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the
+`working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`, `notePageRead`, `pageOpen` and `onPageOpened`, which
+is memory only and never in the file. `reposChanged`, which `POST /api/jira/repos` calls after a save, tells every `onReposChanged` listener — the reconciler
+and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`, `unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are
+for branch-detected and hand-made links: the reconciler's detection pass makes the first, and no route makes the second yet. There is no `clear`: a session
+ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a `starting` one counted): one more ends the oldest live link as `expired`, never a
+`starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired` lazily, with no timer.
+`JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the poller never does.
 
 ### `POST /api/agents/dispatch-jira`
 
@@ -569,9 +569,9 @@ nothing and written nothing.
 
 | status | `error` |
 | ------ | ------- |
-| 400 | `invalid issue key`; `action must be execute, context, review, reply or { skill: <id> }`; `mr must be { project, iid }`; `half must be request or fix`; `review needs mr and half`; `repo is required`; `surface must be dashboard or desktop`; `prompt must be a non-empty string`; `assign must be true or false`; `transitionId must be null or a non-empty string`; the branch choice's (`mode must be new, continue or none`, `execute needs a branch (mode new or continue)`, `base is only for a new branch`, `branch must carry <KEY>`, `openMr is only for execute with a branch`, `review must be true or false`, `review is only for execute with a branch`, `target is only for continue with openMr or review`, a name failing Table A) |
+| 400 | `invalid issue key`; `action must be execute, context, review, reply or { skill: <id> }`; `mr must be { project, iid }`; `half must be request, fix or trigger`; `a trigger-only review takes no checkout`; `a trigger-only review takes no edited prompt`; `review needs mr and half`; `repo is required`; `surface must be dashboard or desktop`; `prompt must be a non-empty string`; `assign must be true or false`; `transitionId must be null or a non-empty string`; the branch choice's (`mode must be new, continue or none`, `execute needs a branch (mode new or continue)`, `base is only for a new branch`, `branch must carry <KEY>`, `openMr is only for execute with a branch`, `review must be true or false`, `review is only for execute with a branch`, `target is only for continue with openMr or review`, a name failing Table A) |
 | 503 | `Jira is not configured`; `no identity` |
-| 409 | `settings/jira.json <reason> — fix or delete it by hand`; `the desktop app is not available on this machine's dashboard — launch on Dashboard instead`; `<branch> exists — switch to Continue`; `<branch> is checked out in the mapped checkout <repo>`; the dashboard gate's reason; `<KEY> is starting`; `<KEY> has a Run <phrase>` (`not seen by the dashboard`, `waiting on you`, `still working` or `not quiet yet` — a Run beside a live Run on the key that is not quiet); for a review, `<KEY> already has a session`; `too many Jira sessions are starting — try again in a moment`; for a review, `a session is live on <branch>`, `no review state for !<iid> yet`, `nothing to review on !<iid>`, `!<iid> has too many threads to read`, `the review on !<iid> moved on — reopen the sheet` |
+| 409 | `settings/jira.json <reason> — fix or delete it by hand`; `the desktop app is not available on this machine's dashboard — launch on Dashboard instead`; `<branch> exists — switch to Continue`; `<branch> is checked out in the mapped checkout <repo>`; the dashboard gate's reason; `<KEY> is starting`; `<KEY> has a Run <phrase>` (`not seen by the dashboard`, `waiting on you`, `still working` or `not quiet yet` — a Run beside a live Run on the key that is not quiet); for a review, `<KEY> already has a session`; `too many Jira sessions are starting — try again in a moment`; for a review, `a session is live on <branch>` (for `request`, with ` — the sheet now offers trigger-only` and `half: 'trigger'`), `a review is already starting on <branch>`, `!<iid> has no changes yet`, `no review state for !<iid> yet`, `nothing to review on !<iid>`, `!<iid> has too many threads to read`, `the review on !<iid> moved on — reopen the sheet` |
 | 400 | `unknown skill <id>`; `<repo> is not mapped to <PROJECT>`; `transition not offered`; `prompt too long`; for a review (or a review skill), `!<iid> is not an open merge request of <KEY>`, `<repo> is not a review candidate for !<iid>`, `a review continues <branch>` |
 | 502 | dispatch is on and the dashboard is unreachable (the gate's reason); a spawn the dashboard refused |
 | as §8 | the issue read, the assign and the transition, through `unwrapJira` / `jiraWriteOrThrow` — `retryAt` verbatim; an assign or transition failure is prefixed `assign: ` / `transition: ` |
@@ -590,10 +590,15 @@ then runs `reviewOrThrow` as step 3a, after the mapping check and the dashboard 
 review always continues one), and the half the cache still derives (`reviewState(review, now)` → `reviewHalf`), else 409 `the review on !<iid> moved on — reopen
 the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no finding text, and tells the session to use the `mr-review-loop` skill.
 
-Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` refuses a review while another review hold (`branchHolds`, memory only, keyed `<main
-checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch), a live link of any `how` on that branch (`mainCheckoutOf` of its repo), or a
-live dashboard row on it exists. The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add its
-own comment.
+Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
+checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch) exists, and `session` when a live link is on that branch — judged by its
+dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the path) when a fresh row places it, else by its stored branch and
+repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every
+review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
+([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
+branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
+(409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
+its own comment.
 
 ### The review skill action
 
@@ -607,8 +612,8 @@ skill and needs an MR`, 400 `<name> is a run skill and takes no MR` and 400 `hal
 never reads the GitLab poller); `reviewSkillOrThrow` in dispatch runs the bot review's cache checks without its state checks, answers 409 `!<iid> changed since
 the sheet opened — reopen the sheet` when the cached `webUrl`, source or target differs from the sent one, and composes from the cache's values. `skillPrompt`
 fills `{mr.url}`, `{mr.iid}`, `{mr.source}`, `{mr.target}` and `{mr.project}` only for a review skill (a run skill's stay literal), beside the run placeholders
-filled from the `continue` workspace. The strict one-session gate and the branch hold apply as to the bot's review; the link is labelled `Review the MR · <skill
-name>` by the client, and is not `liveReviewLink`.
+filled from the `continue` workspace. The key reservation, the location-based branch gate (an occupied branch refuses a skill outright), the changes gate and
+the branch hold apply as to the bot's `request`; the link is labelled `Review the MR · <skill name>` by the client, and is not `liveReviewLink`.
 
 ### `POST /api/agents/jira-stop`
 

@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import '@testing-library/jest-dom';
 
 import { JiraDeliveryTab } from '../../client/src/components/jira/JiraDeliveryTab';
+import { reviewGate } from '../../client/src/components/jira/ReviewRow';
+import { reviewChangesBlock, reviewNoChangesTail, reviewTriggerTail } from '../../client/src/lib/review-copy';
 import { JiraTicketBody } from '../../client/src/components/jira/JiraTicketBody';
 import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
@@ -141,6 +143,7 @@ function mr(over: Partial<GitlabMr> & { iid: number }): GitlabMr {
     mergedAt: null,
     headSha: null,
     pipeline: 'success',
+    changes: null,
     keys: ['PAY-12'],
     review: null,
     ...over
@@ -805,5 +808,193 @@ describe('JiraDeliveryTab — Worktrees', () => {
     expect(selected()).toBe('Ticket');
     await waitFor(() => expect(within(screen.getByRole('tabpanel')).getByText('Worktrees')).toBeInTheDocument());
     await act(async () => {});
+  });
+});
+
+/*
+  The Delivery row under the live-session and changes gates (review-gate-mr-changes spec §4, §5): a `branch` gate leaves `Request review` enabled as a
+  trigger-only review (`onReview('trigger', …)`), holds every skill control and the `Fix review` half; a `ticket` gate holds all; an MR with no changes holds
+  `Request review` and the skills whatever the session gate says, and never `Fix review`.
+*/
+describe('JiraDeliveryTab — trigger-only review and the changes gate (spec §4, §5)', () => {
+  const BRANCH_GATE = (): SessionLink =>
+    link({ sessionId: 's-other', state: 'working', key: 'PAY-99', how: 'manual', action: null, name: 'jira TIMIFY-28671', branch: 'feat/x', repo: REPOS[0] });
+  const REQ = (over: Partial<GitlabMr> = {}): GitlabMr => REQUEST_42Over({ sourceBranch: 'feat/x', ...over });
+  function REQUEST_42Over(over: Partial<GitlabMr>): GitlabMr {
+    return { ...REQUEST_42(), ...over };
+  }
+  const why = (target: string): string | undefined => row(target).querySelector('.jira-dlv-next-why')?.textContent ?? undefined;
+  const splitMain = (target: string): HTMLButtonElement => within(row(target)).getByRole('button', { name: /^(Request|Fix) review$/ }) as HTMLButtonElement;
+
+  it('1. a `fix` row with a live `review` link carrying `triggerOnly` draws `Fix review`, not `Open session`', () => {
+    const trig = link({ sessionId: 's-trig', state: 'working', action: 'review', triggerOnly: true });
+    mount({ gitlab: gitlab([DEVELOP_LEAD({ review: review(), pipeline: 'success' })]), sessions: liveLinks([trig]) });
+    expect(within(row('develop')).getByRole('button', { name: 'Fix review' })).toBeInTheDocument();
+    expect(within(row('develop')).queryByRole('button', { name: 'Open session' })).toBeNull();
+  });
+
+  it('2. `request` under a `branch` gate: the split is enabled, sends `trigger`, and the reason line says what the trigger does', () => {
+    mount({ gitlab: gitlab([REQ()]), sessions: liveLinks([BRANCH_GATE()]) });
+    const main = splitMain('develop');
+    expect(main).toBeEnabled();
+    expect(main.textContent).toBe('Request review');
+    expect(why('develop')).toBe('jira TIMIFY-28671 is live on feat/x — Request review only posts the trigger; fixes wait until it ends.');
+    fireEvent.click(main);
+    expect(onReview).toHaveBeenCalledTimes(1);
+    expect(onReview.mock.calls[0][1]).toBe('trigger');
+  });
+
+  it('3. the same with a review skill: the chevron and the bot row are enabled and trigger; each skill row is held', () => {
+    mount({ gitlab: gitlab([REQ()]), sessions: liveLinks([BRANCH_GATE()]), skills: [RS1] });
+    expect(why('develop')).toBe('jira TIMIFY-28671 is live on feat/x — Request review only posts the trigger; fixes and review skills wait until it ends.');
+    const more = chevronIn('develop') as HTMLElement;
+    expect(more).toBeEnabled();
+    fireEvent.click(more);
+    const [bot, skill] = menuRows();
+    expect(bot).toBeEnabled();
+    expect(skill).toBeDisabled();
+    expect(skill).toHaveAttribute('title', 'jira TIMIFY-28671 is live on feat/x');
+    fireEvent.click(bot);
+    expect(onReview.mock.calls[0][1]).toBe('trigger');
+    expect(onReviewSkill).not.toHaveBeenCalled();
+  });
+
+  it('4. the ghost `Review ▾` under a `branch` gate is disabled with `Review waits until it ends or you stop it`', () => {
+    mount({ gitlab: gitlab([DEVELOP_LEAD({ sourceBranch: 'feat/x' })]), sessions: liveLinks([BRANCH_GATE()]), skills: [RS1] });
+    expect(ghostIn('develop')).toBeDisabled();
+    expect(why('develop')).toBe('jira TIMIFY-28671 is live on feat/x — Review waits until it ends or you stop it.');
+  });
+
+  it('5. a `fix` row under a `branch` gate is blocked with today’s reason line', () => {
+    mount({ gitlab: gitlab([DEVELOP_LEAD({ review: review(), pipeline: 'success', sourceBranch: 'feat/x' })]), sessions: liveLinks([BRANCH_GATE()]) });
+    expect(splitMain('develop')).toBeDisabled();
+    expect(why('develop')).toBe('jira TIMIFY-28671 is live on feat/x — Fix review waits until it ends or you stop it.');
+  });
+
+  it('a `ticket` gate on a `request` row stays blocked, never a trigger', () => {
+    mount({ gitlab: gitlab([REQ()]), sessions: liveLinks([RUN_LINK()]) });
+    expect(splitMain('develop')).toBeDisabled();
+    expect(why('develop')).toBe('Execute PAY-12 is live on this ticket — Request review waits until it ends or you stop it.');
+  });
+
+  it('6. `request` with no changes: the split is held with the no-changes reason; the ghost on another row reads `Review waits for a push`', () => {
+    mount({
+      gitlab: gitlab([REQ({ iid: 16111, changes: { files: 0, capped: false } }), DEMO_LEAD({ iid: 16112, changes: { files: 0, capped: false } })]),
+      skills: [RS1]
+    });
+    expect(splitMain('develop')).toBeDisabled();
+    expect(chevronIn('develop')).toBeDisabled();
+    expect(why('develop')).toBe('!16111 has no changes yet — Request review waits for a push.');
+    expect(ghostIn('demo')).toBeNull();
+  });
+
+  it('6b. the ghost on a no-changes `run` row reads `Review waits for a push`', () => {
+    mount({ gitlab: gitlab([DEVELOP_LEAD({ iid: 16111, changes: { files: 0, capped: false } })]), skills: [RS1] });
+    expect(ghostIn('develop')).toBeDisabled();
+    expect(why('develop')).toBe('!16111 has no changes yet — Review waits for a push.');
+  });
+
+  it('6a. no changes AND a `branch` gate: the no-changes reason, a held split, and no `onReview`', () => {
+    mount({ gitlab: gitlab([REQ({ iid: 16111, changes: { files: 0, capped: false } })]), sessions: liveLinks([BRANCH_GATE()]) });
+    const main = splitMain('develop');
+    expect(main).toBeDisabled();
+    expect(why('develop')).toBe('!16111 has no changes yet — Request review waits for a push.');
+    fireEvent.click(main);
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it('7. a `fix` row with no changes is enabled and sends `fix`', () => {
+    mount({ gitlab: gitlab([DEVELOP_LEAD({ review: review(), pipeline: 'success', changes: { files: 0, capped: false } })]) });
+    const main = splitMain('develop');
+    expect(main).toBeEnabled();
+    fireEvent.click(main);
+    expect(onReview.mock.calls[0][1]).toBe('fix');
+  });
+});
+
+/*
+  `reviewGate` (review-gate-mr-changes spec §3, §4): the pure rule. Where a fresh dashboard row says where a session is, the row decides; where it does not,
+  today's key and stored-branch checks stand. A `ticket` blocker wins over a `branch` one whatever the links' order.
+*/
+describe('reviewGate — a session blocks by where it is (spec §3)', () => {
+  const MR_X = { iid: 16111, sourceBranch: 'feat/x', changes: null } as unknown as GitlabMr;
+  const CAND = ['/r/micro'];
+  const ok: { reachable: boolean; rowsAt: string | null } = { reachable: true, rowsAt: '2026-11-30T10:00:00.000Z' };
+  const rowAt = (gitBranch: string | undefined, projectPath: string | undefined, status = 'idle') =>
+    ({ status, gitBranch, projectPath }) as JiraSessionsPayload['links'][number]['row'];
+  const lk = (over: Partial<SessionLink>): SessionLink =>
+    link({ state: 'working', key: 'PAY-12', action: 'review', branch: 'feat/x', repo: '/r/micro', ...over, sessionId: over.sessionId ?? 's1' });
+  const liveEntry = (over: Partial<JiraStatusPayload['live'][string]> = {}) => ({
+    'PAY-12': { name: 'jira PAY-12', sessionId: 's1', startedAt: '', repo: '/r/micro', starting: false, ...over }
+  });
+  const gate = (links: SessionLink[], live: JiraStatusPayload['live'] = {}, rows = ok) => reviewGate(ISSUE, MR_X, CAND, live, links, rows);
+  // The 28671 case: a Run on the ticket, started from `feat/x`, now idle on `develop` in the same repo.
+  const elsewhere = () => lk({ action: 'execute', row: rowAt('develop', '/r/micro') });
+
+  it('1. a located Run on the key, row elsewhere, with the real live entry: does not block', () => {
+    expect(gate([elsewhere()], liveEntry())).toBeNull();
+  });
+  it('2. a row on the MR’s branch in a worktree of a candidate blocks as `branch`, whatever its status', () => {
+    const g = gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('feat/x', '/r/micro/.worktrees/a') })]);
+    expect(g).toMatchObject({ kind: 'branch', where: 'feat/x' });
+  });
+  it.each(['run', 'branch', 'manual'] as const)('3. no row, stored branch on another key’s `%s` link: `branch`', (how) => {
+    expect(gate([lk({ key: 'PAY-99', how, action: how === 'run' ? 'execute' : null })])?.kind).toBe('branch');
+  });
+  it('4. no row, stored branch, `run` on the key: `ticket`', () => {
+    expect(gate([lk({ action: 'execute' })])).toMatchObject({ kind: 'ticket', where: null });
+  });
+  it('5. no row, no stored branch, `run` on the key: `ticket`', () => {
+    expect(gate([lk({ action: 'execute', branch: null })])?.kind).toBe('ticket');
+  });
+  it('6. a `starting` reservation is `ticket`, beside a located link too; a live entry with no links is `ticket`', () => {
+    expect(gate([], liveEntry({ sessionId: null, starting: true }))?.kind).toBe('ticket');
+    expect(gate([elsewhere()], liveEntry({ starting: true }))?.kind).toBe('ticket');
+    expect(gate([], liveEntry())?.kind).toBe('ticket');
+  });
+  it('6a. a `ticket` blocker wins over a `branch` blocker listed before it', () => {
+    const b = lk({ sessionId: 's2', key: 'PAY-99', action: 'execute', row: rowAt('feat/x', '/r/micro') });
+    const t = lk({ sessionId: 's3', action: 'execute', branch: null });
+    expect(gate([b, t])?.kind).toBe('ticket');
+    expect(gate([t, b])?.kind).toBe('ticket');
+  });
+  it('7. a live `review` link on the key is `ticket` even located elsewhere, trigger-only or not', () => {
+    expect(gate([lk({ row: rowAt('develop', '/r/micro') })])?.kind).toBe('ticket');
+    expect(gate([lk({ triggerOnly: true, row: rowAt('develop', '/r/micro') })])?.kind).toBe('ticket');
+  });
+  it('8. unusable rows (unreachable, or never read) fall back to the key rule', () => {
+    expect(gate([elsewhere()], liveEntry(), { reachable: false, rowsAt: ok.rowsAt })?.kind).toBe('ticket');
+    expect(gate([elsewhere()], liveEntry(), { reachable: true, rowsAt: null })?.kind).toBe('ticket');
+  });
+  it('9. a located link on another key, stored on the MR’s branch, row elsewhere: free; with unusable rows, `branch`', () => {
+    const other = lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', '/r/micro') });
+    expect(gate([other])).toBeNull();
+    expect(gate([other], {}, { reachable: false, rowsAt: ok.rowsAt })?.kind).toBe('branch');
+  });
+  it('9a. unusable rows, stored branch elsewhere, row `working` on the MR’s branch in a candidate: `branch`; the same row `idle`: free', () => {
+    const un = { reachable: false, rowsAt: ok.rowsAt };
+    const withRow = (status: string) => lk({ key: 'PAY-99', action: 'execute', branch: 'develop', row: rowAt('feat/x', '/r/micro', status) });
+    expect(gate([withRow('working')], {}, un)).toMatchObject({ kind: 'branch', where: 'feat/x' });
+    expect(gate([withRow('question')], {}, un)?.kind).toBe('branch');
+    expect(gate([withRow('idle')], {}, un)).toBeNull();
+  });
+  it('10. a row with a branch but no project path is not located', () => {
+    expect(gate([lk({ action: 'execute', row: rowAt('feat/x', undefined) })])?.kind).toBe('ticket');
+    expect(gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', undefined) })])?.kind).toBe('branch');
+  });
+});
+
+describe('reviewChangesBlock and the gate’s tails (spec §4, §5)', () => {
+  const mr = (changes: GitlabMr['changes']) => ({ iid: 16111, changes }) as GitlabMr;
+  it('11. blocks only on a known-empty MR', () => {
+    expect(reviewChangesBlock(mr({ files: 0, capped: false }))).toBe('!16111 has no changes yet');
+    expect(reviewChangesBlock(mr({ files: 3, capped: false }))).toBeNull();
+    expect(reviewChangesBlock(mr(null))).toBeNull();
+  });
+  it('12. the tails read exactly', () => {
+    expect(reviewTriggerTail(false)).toBe(' — Request review only posts the trigger; fixes wait until it ends.');
+    expect(reviewTriggerTail(true)).toBe(' — Request review only posts the trigger; fixes and review skills wait until it ends.');
+    expect(reviewNoChangesTail('Request review')).toBe(' — Request review waits for a push.');
+    expect(reviewNoChangesTail('Review')).toBe(' — Review waits for a push.');
   });
 });

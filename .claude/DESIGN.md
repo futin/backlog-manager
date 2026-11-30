@@ -859,7 +859,9 @@ The fields, top to bottom: **Action** (three picture tiles in a `role="group"` n
 **Review mode** (CodeRabbit review spec §5.4; opened by the review button on a Delivery target row's next row (§8.9.6), never by `Run ▾`). The Action group is ONE pressed, inert tile — `Fix
 review` or `Request review`, sub-line `mr-review-loop on !<iid>`, the play glyph. The Repository select lists only the MR's candidate repos. Branch is two
 static values, `Continue` and the MR's source branch, in place of the `New` / `Continue` / `No branch` segmented, the picker and the Open MR switch. The
-preview, Copy prompt and Start carry the MR and the half; the rest of the sheet is unchanged.
+preview, Copy prompt and Start carry the MR and the half; the rest of the sheet is unchanged. The trigger-only variant (review-gate-mr-changes spec §5) is the
+same one tile, sub-line `trigger only · mr-review-loop on !<iid>`, with the branch locked to `none` (one static line,
+`No checkout — posts the review trigger only`) and a read-only prompt box (Copy stays); a 409 `half: 'trigger'` switches an open sheet to it.
 
 `Start` is the only thing the environment can hide (the rule is [invariants.md](../docs/subsystems/invariants.md#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake)): none is drawn before the agents status has landed or while the gate says `hidden`, and a `disabled` one carries the first reason that applies as its `title` — `choose a repository`, the dashboard's view of the repository, then the prompt's own refusal (for an edited prompt, the route's: `the prompt is empty`, `prompt too long`). `Copy prompt` waits for the preview and nothing else. A failed Start is the `.sheet-error` `role="alert"` line and the sheet stays open with every field where it was — except when the refusal says the writes stand (`— the assign stands`, `— the Jira writes stand`): the ticket has moved, so the board is reloaded as a landed Start would reload it and `Move to` goes back to `leave as is`, because the fresh read no longer offers that transition; a landed one replaces the form with `started · <session id>`, an `open in dashboard ↗` link and a note that the session's questions appear there — and on the phone, if the dashboard's hooks are installed — and drops the footer, because a second `Start` would be a second session on the same ticket.
 
@@ -928,8 +930,11 @@ It is hidden
 where it can never work and disabled while the live-session gate holds ([board.md](rules/board.md)) — then it wears the dashed skin (`.ui-split-dashed`, the
 look `Run ▾` without a repo and a blocked Merge wear), is titled with the gate's sentence, and a reason line (`.jira-dlv-review-why`) sits under the row: a
 7 px green live dot, the session's name at 500 `--ink`, then `is live on this ticket` / `is live on <branch>` and `— <label> waits until it ends or you stop
-it.` at 12 `--ink2`, wrapping rather than ellipsising. While a live `review` link is on the key, `fix` draws the Agent card's `Open session` instead (it asks
-fix-or-leave). It opens the Run launch sheet in review mode (§8.9.5) with that row's MR.
+it.` at 12 `--ink2`, wrapping rather than ellipsising. Two more reason lines: under a `branch` gate the split stays enabled as a trigger-only review and the
+line ends `— Request review only posts the trigger; fixes wait until it ends.` (`and review skills` added where the `More reviewers` chevron is drawn, whose
+skill rows are then disabled); with a counted zero-file MR it reads `!<iid> has no changes yet — Request review waits for a push.` (`Review
+waits…` for the ghost). While a live `review` link is on the key, `fix` draws the Agent card's `Open session` instead (it asks fix-or-leave). It opens the Run
+launch sheet in review mode (§8.9.5) with that row's MR.
 
 **`Review ▾`** (`ReviewMenu`, `.jira-review`; Jira review skills spec §4; mock `Main.dc.html`'s target row). With at least one review skill the split gains a
 chevron half — always the `Chevron` mark (`components/ui/Chevron.tsx`), never a text `▾`, which the chevrons guard bans — named `More reviewers`; the left half
@@ -997,8 +1002,10 @@ right `<N> targets · <M> MRs` (`1 target`, `1 MR`). `none` and `unknown` draw t
 - **A target row** (`DeliveryTargetRow`, `details.jira-dlv-tgt`). Its summary only folds: the chevron, `into <target>` (`.jira-dlv-into`), the repo basename
   only when the groups span more than one project, the `!iid` link (new tab, no referrer), the title ellipsised, the compact five-dot track, the state pill,
   the review word at `--ink3`, `+N earlier` when older MRs exist, and the age. Expanded, it is `DeliveryPane` for the representative: `!iid ↗`, `<repo> →
-  <target>` at 12 `--ink3`, `polled <age>` pushed right, the full track, then the next row and the older MRs. No `Also:` line — other targets are rows and
-  the rest are older. The first row opens by default, the others are closed, a strip pill opens its row, and nothing is remembered across tickets.
+  <target>` at 12 `--ink3`, then (review-gate-mr-changes spec §2) a `.jira-dlv-meta` span `· 37 files changed` (`changesPhrase`: `1 file changed`, `1000+
+  files changed` when capped, `no changes yet` for a counted zero, nothing for an unread `null`; the same 12 px `--ink3`, never amber), `polled <age>` pushed
+  right, the full track, then the next row and the older MRs. No `Also:` line — other targets are rows and the rest are older. The first row opens by default,
+  the others are closed, a strip pill opens its row, and nothing is remembered across tickets.
 - **The next step** (`deliveryNext`, `lib/delivery.ts`, spec §4.5's table). Detail only: the card, List, band, filters and the strip's pill keep
   `deliveryLook`. The track rings the next step's dot with a dashed `--cyan` outline (`data-next`; dashed so it never reads as a reached green step) and
   writes `next · <word>` — `review`, `fix <n>` (`<n>+` when capped), `re-review`, `fix pipeline`, `re-run`, `merge`, `mark ready` — in cyan under its label;

@@ -479,6 +479,7 @@ describe('the band', () => {
     mergedAt: null,
     headSha: null,
     pipeline: 'failed',
+    changes: null,
     keys: ['PAY-131'],
     review: null,
     ...over
@@ -2608,6 +2609,7 @@ describe('the Delivery quick filter', () => {
     mergedAt: null,
     headSha: null,
     pipeline: 'failed',
+    changes: null,
     keys: ['PAY-131'],
     review: null,
     ...over

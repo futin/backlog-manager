@@ -106,7 +106,9 @@ function readLink(raw: unknown, file: string, index: number): JiraLink | null {
     endReason: ended ? (REASONS.includes(raw.endReason as JiraEndReason) ? (raw.endReason as JiraEndReason) : 'gone') : null,
     quietSince: parses(raw.quietSince) ? raw.quietSince : null,
     reattachedAt: parses(raw.reattachedAt) ? raw.reattachedAt : null,
-    skillAtSpawn: readSkillAtSpawn(raw.skillAtSpawn)
+    skillAtSpawn: readSkillAtSpawn(raw.skillAtSpawn),
+    // Only a literal `true` survives; anything else reads as absent, which is the safe side (the link then holds its branch).
+    ...(raw.triggerOnly === true ? { triggerOnly: true } : {})
   };
 }
 

@@ -218,7 +218,7 @@ export class JiraController {
       const mr = parseReviewMr(mrProject, mrIid);
       if (mr === null) throw new HttpException({ error: 'mr must be { project, iid }' }, 400);
       const parsedHalf = parseReviewHalf(half);
-      if (parsedHalf === null) throw new HttpException({ error: 'half must be request or fix' }, 400);
+      if (parsedHalf === null) throw new HttpException({ error: 'half must be request, fix or trigger' }, 400);
       review = { mr, half: parsedHalf };
     }
     // A skill action may carry an MR (spec 6): any of the five mr* keys present means "an MR was sent" and all five are then parsed, so a half-sent MR is the

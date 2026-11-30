@@ -20,6 +20,9 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
 - **A failed read keeps the last good answer.** A project whose MR list read fails keeps its MRs and `polledAt` and records `failed` (or `cannotRead` on a
   403/404) beside them; a failed detail read keeps that MR's last pipeline. The cache is in memory, per GitLab project, lost on restart and rebuilt by the
   first sweep, and `polledAt` is what the board renders as its age.
+- **The detail read also yields `GitlabMr.changes`, `{ files, capped } | null`.** `parseMrChanges` (`review.util.ts`) reads `changes_count` (a string; `"1000+"`
+  is capped) and treats equal `diff_refs` shas as 0 files; anything else is `null`, NOT READ, never zero. A failed detail read or a stop keeps the last good
+  value, and a merged or closed MR carries `null`. Dispatch's `!<iid> has no changes yet` 409 gates on it.
 - **One sweep reads at most `GITLAB_PAGES_PER_PROJECT` pages of `GITLAB_PER_PAGE` per project, then one detail read per kept open MR.** Opened first, then
   merged and closed updated within `GITLAB_FINISHED_DAYS`, each `order_by=updated_at&sort=desc`, so the budget cuts the oldest finished MRs, never an open one.
   A spent budget after a full page sets `capped`. An unrecognised pipeline folds to `none` (`foldPipeline`) — unknown never reads as green.

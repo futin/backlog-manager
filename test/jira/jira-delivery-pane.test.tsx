@@ -10,6 +10,7 @@ import { JiraDeliveryTab } from '../../client/src/components/jira/JiraDeliveryTa
 import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
+import { changesPhrase } from '../../client/src/lib/review-copy';
 import { deliveryTargets, targetRowId, type DeliveryNext } from '../../client/src/lib/delivery';
 import type { AgentsStatus, GitlabMr, GitlabPayload, GitlabProjectView, GitlabReview, GitlabStatus, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../shared/types';
 import { ruleBlocks, readStyles } from '../helpers/css-rule';
@@ -47,6 +48,7 @@ function mr(over: Partial<GitlabMr> = {}): GitlabMr {
     mergedAt: null,
     headSha: null,
     pipeline: 'success',
+    changes: null,
     keys: ['TIMIFY-123'],
     review: null,
     ...over
@@ -127,7 +129,28 @@ afterEach(() => {
   mockAgents = { enabled: true } as AgentsStatus;
 });
 
+describe('changesPhrase', () => {
+  it('words the changed-file count, a capped one with a plus, a counted zero as no changes yet, and an unread one as null', () => {
+    expect(changesPhrase({ files: 1, capped: false })).toBe('1 file changed');
+    expect(changesPhrase({ files: 37, capped: false })).toBe('37 files changed');
+    expect(changesPhrase({ files: 1000, capped: true })).toBe('1000+ files changed');
+    expect(changesPhrase({ files: 0, capped: false })).toBe('no changes yet');
+    expect(changesPhrase(null)).toBeNull();
+  });
+});
+
 describe('DeliveryPane', () => {
+  it('draws the changed-file count in the head right after the target, and no extra span when it is unread', () => {
+    const { container, unmount } = draw(payload([mr({ changes: { files: 37, capped: false } })]));
+    const target = screen.getByText('microservice → develop');
+    const meta = target.nextElementSibling;
+    expect(meta).toHaveClass('jira-dlv-meta');
+    expect(meta).toHaveTextContent('· 37 files changed');
+    unmount();
+    const bare = draw(payload([mr({ changes: null })]));
+    expect(bare.container.querySelectorAll('.jira-dlv-head > .jira-dlv-meta')).toHaveLength(2);
+  });
+
   it('draws an open MR with a passing pipeline: head, link, repo → target, polled age, and the five-step track', () => {
     const { container } = draw(payload([mr()]));
     expect(screen.getByRole('region', { name: '!412 into develop' })).toBeInTheDocument();
@@ -230,7 +253,9 @@ function drawRow(mrs: GitlabMr[], opts: { links?: JiraSessionsPayload['links']; 
   const jira = { repos: { TIMIFY: REPOS }, live: opts.live ?? {} } as unknown as JiraStatusPayload;
   const wrap = (children: ReactNode) => (
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>
-      <JiraSessionsContext.Provider value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: null }, reload: jest.fn(() => Promise.resolve()) }}>
+      <JiraSessionsContext.Provider
+        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, reload: jest.fn(() => Promise.resolve()) }}
+      >
         <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>{children}</GitlabContext.Provider>
       </JiraSessionsContext.Provider>
     </JiraContext.Provider>
@@ -252,7 +277,9 @@ function drawNext(
   const onReview = opts.onReview;
   return render(
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>
-      <JiraSessionsContext.Provider value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: null }, reload: jest.fn(() => Promise.resolve()) }}>
+      <JiraSessionsContext.Provider
+        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, reload: jest.fn(() => Promise.resolve()) }}
+      >
         <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>
           <JiraDeliveryTab
             issue={issue()}

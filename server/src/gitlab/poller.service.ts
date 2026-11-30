@@ -24,7 +24,7 @@ import { runGit } from '../git-run.util';
 import { boundedWait } from '../outbound.util';
 import { GITLAB_REVIEW_PAGES, gitlabEnv, gitlabReviewBot } from './env.util';
 import { GITLAB_PER_PAGE, GitlabClient, type GitlabResponse, type RawMr } from './gitlab.client';
-import { foldReview, type RawDiscussion } from './review.util';
+import { foldReview, parseMrChanges, type RawDiscussion } from './review.util';
 import { foldMrState, foldPipeline, mrKeys, resolveGitlabProjects, type GitlabMapping, type GitlabProjectTarget } from './mapping.util';
 import { readGitlabInterval } from './sync-config.util';
 
@@ -557,12 +557,15 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         // Finished MRs are not read for a pipeline (spec §6.3 bounds the requests by open MRs), so they carry `null`, never a guessed `none`.
         pipeline: null,
         review: null,
+        // Read from the detail read of an open MR only, like the pipeline.
+        changes: null,
         keys
       });
     }
 
     const lastGood = (iid: number): GitlabPipeline => prev?.mrs.find((m) => m.iid === iid)?.pipeline ?? 'none';
     const lastReview = (iid: number): GitlabReview | null => prev?.mrs.find((m) => m.iid === iid)?.review ?? null;
+    const lastChanges = (iid: number): GitlabMr['changes'] => prev?.mrs.find((m) => m.iid === iid)?.changes ?? null;
     const reviewSeen = new Map<number, string>();
     const bot = gitlabReviewBot(this.env());
     for (const mr of byIid.values()) {
@@ -573,13 +576,17 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         // Unread this sweep, not failed: a stop says nothing about this MR, so its last good facts stand exactly as they were.
         mr.pipeline = lastGood(mr.iid);
         mr.review = lastReview(mr.iid);
+        mr.changes = lastChanges(mr.iid);
         continue;
       }
       const res = await this.client.mergeRequest(run.site, run.token, target.path, mr.iid);
       if (res.status === 200) {
         mr.pipeline = foldPipeline(res.data?.head_pipeline?.status);
+        // A 200 whose count is unusable reads `null` (not read), not the last good: it is GitLab's answer for this read, and a stale count could gate a review.
+        mr.changes = res.data ? parseMrChanges(res.data) : null;
       } else {
         mr.pipeline = lastGood(mr.iid);
+        mr.changes = lastChanges(mr.iid);
         if (res.status === 429) {
           this.openWindow(res);
           run.stop = true;

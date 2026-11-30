@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 
-import { reviewBlockedTail, reviewGateText } from '../../lib/review-copy';
+import { reviewBlockedTail, reviewGateText, reviewNoChangesTail, reviewTriggerTail } from '../../lib/review-copy';
 import type { GitlabMr, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Glyph } from '../ui/Glyphs';
@@ -17,7 +17,8 @@ import { Glyph } from '../ui/Glyphs';
  *   (`.ui-split-dashed`, as `Run ▾` with no repo and a blocked Merge do — the ink skin has no :disabled look of its own, so a disabled ink split read as
  *   clickable, 2026-11-16), carries the gate's sentence as its title on each button and on its wrapper (a disabled button takes no hover), and points
  *   (`aria-describedby`) at the reason line. The chevron is held with the half because a skill session on the MR's branch collides with the review exactly
- *   as the bot's would: one gate, one sentence, for every way of starting a review on this MR.
+ *   as the bot's would: one gate, one sentence, for every way of starting a review on this MR (under a `branch` gate on a request row the split stays
+ *   enabled and only the skill rows are held — see `NextRow`'s trigger paragraph).
  * - **`ReviewWhy`** — the reason on screen, under the row rather than inside its pill: the session's name in bold, where it is live, and that the button
  *   waits until it ends or is stopped. The pill ellipsises and a branch name is long; this line wraps instead. Its tail names the control that waits — the
  *   split's own label, or `Review` for the ghost `Review ▾` that offers the skills where the split is not drawn (`ReviewMenu.tsx`).
@@ -33,30 +34,54 @@ function inCandidate(path: string | undefined, repos: readonly string[]): boolea
 }
 
 /**
- * The live-session gate (spec §5.2): the session that blocks the button and where it is live (`null` for the ticket, the MR's source branch otherwise), or
- * `null` when nothing blocks. Structured rather than a sentence so the reason line can set the name apart; `reviewGateText` words it. Two checks, ticket first:
- * - **On the ticket:** a live `run` link on the key, quiet or not, or any `status.live` entry for it (a `starting` reservation has no link yet) — the strict
- *   ticket check a review's dispatch keeps (a Run's own gate is quiet-only, spec 2026-11-17-jira-quiet-run-gate-design.md). A `branch` or `manual` link on the key does not count here; the branch check catches it when it sits on the MR's branch.
- * - **On the branch:** a live link of any `how` whose stored `branch` is the MR's source branch in a candidate repo, or whose dashboard row is `working` or
- *   `question` on that branch in a candidate checkout.
- * The client sees only the links and rows it already reads; dispatch's 409 covers an in-flight reservation from another tab.
+ * The live-session gate (review-gate-mr-changes spec §3, §4): the session that blocks the button, where it is live (`null` for the ticket, the MR's source
+ * branch otherwise) and `kind` — `ticket` or `branch` — or `null` when nothing blocks. Structured rather than a sentence so the reason line can set the
+ * name apart (`reviewGateText` words it) and so a caller can tell a `branch` gate, which leaves a trigger-only review, from a `ticket` one, which leaves
+ * nothing.
+ *
+ * The narrowing is per link and applies only where a FRESH dashboard row says where the session is: `rows.reachable && rowsAt !== null` (the sessions
+ * payload's own pair) and a row carrying both `gitBranch` and `projectPath` make a link *located*, whatever its status (an idle session on the branch can
+ * still push when it wakes). Then the row decides: on the MR's branch in a candidate checkout is `branch`; elsewhere it blocks nothing — the 28671 case, a
+ * Run started from the MR's branch and since moved on — except a live `review` link on the key, which is `ticket` located or not (one reviewer per MR). A
+ * link that is NOT located keeps today's rules: a `run` link on the key is `ticket`, a stored `branch` on the MR's source branch in a candidate repo — or a
+ * `working`/`question` row on it in a candidate checkout — is `branch`. Beside the links, a `starting` reservation on the key is `ticket`, and so is a `live`
+ * entry no link in `links` accounts for (the sessions payload absent or behind the status poll: location unknown blocks); an entry whose link IS in `links`
+ * defers to the per-link table — `live` carries a `starting: false` entry for every live `run` link. Any `ticket` blocker wins over any `branch` one, whatever
+ * the links' order.
+ * The client sees only the links and rows it already reads; dispatch's 409 covers an in-flight reservation and an unlinked active row.
  */
 export function reviewGate(
   issue: JiraIssue,
   mr: GitlabMr,
   repos: readonly string[],
   live: JiraStatusPayload['live'],
-  links: JiraSessionsPayload['links']
-): { name: string; where: string | null } | null {
+  links: JiraSessionsPayload['links'],
+  rows: { reachable: boolean; rowsAt: string | number | null }
+): { name: string; where: string | null; kind: 'branch' | 'ticket' } | null {
   const open = links.filter((l) => l.endedAt === null);
-  const onKey = live[issue.key] ?? open.find((l) => l.key === issue.key && l.how === 'run');
-  if (onKey !== undefined) return { name: onKey.name, where: null };
-  const onBranch = open.find(
-    (l) =>
+  const usable = rows.reachable && rows.rowsAt !== null;
+  const ticket = (name: string) => ({ name, where: null, kind: 'ticket' as const });
+  let branch: { name: string; where: string | null; kind: 'branch' } | null = null;
+  const entry = live[issue.key];
+  if (entry !== undefined && (entry.starting || !open.some((l) => l.key === issue.key && l.how === 'run' && l.sessionId === entry.sessionId))) {
+    return ticket(entry.name);
+  }
+  for (const l of open) {
+    const row = l.row;
+    const located = usable && row !== null && !!row.gitBranch && !!row.projectPath;
+    const onKeyRun = l.key === issue.key && l.how === 'run';
+    if (located) {
+      if (onKeyRun && l.action === 'review') return ticket(l.name);
+      if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos)) branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
+    } else if (onKeyRun) return ticket(l.name);
+    else if (
       (l.branch === mr.sourceBranch && repos.includes(l.repo)) ||
-      (l.row !== null && (l.row.status === 'working' || l.row.status === 'question') && l.row.gitBranch === mr.sourceBranch && inCandidate(l.row.projectPath, repos))
-  );
-  return onBranch === undefined ? null : { name: onBranch.name, where: mr.sourceBranch };
+      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it.
+      (row !== null && (row.status === 'working' || row.status === 'question') && row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos))
+    )
+      branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
+  }
+  return branch;
 }
 
 /**
@@ -111,14 +136,45 @@ export function ReviewSplit({
   );
 }
 
-/** The blocked split's (or ghost's) reason line: who holds the MR (bold), where, and that the button waits. */
-export function ReviewWhy({ gate, label, id }: { gate: { name: string; where: string | null }; label: 'Fix review' | 'Request review' | 'Review'; id: string }) {
+/**
+ * The blocked split's (or ghost's) reason line, in one of three voices (review-gate-mr-changes spec §4, §5): a gate that holds the button — the session's
+ * name in bold, where it is live, and that the button waits until it ends or is stopped; the same gate as a `trigger` (`trigger`: a `branch` gate on a
+ * `Request review` row, whose button stays enabled and only posts the trigger — `withSkills` words the tail for the menu's disabled skill rows); or, with
+ * `noChanges`, the MR's own empty diff, which is no session's and so has no bold name. Its tail names the control that waits — the split's own label, or
+ * `Review` for the ghost.
+ */
+export function ReviewWhy({
+  gate,
+  label,
+  id,
+  trigger,
+  withSkills,
+  noChanges
+}: {
+  gate: { name: string; where: string | null; kind?: 'branch' | 'ticket' } | null;
+  label: 'Fix review' | 'Request review' | 'Review';
+  id: string;
+  trigger?: boolean;
+  withSkills?: boolean;
+  noChanges?: string;
+}) {
+  if (noChanges !== undefined) {
+    return (
+      <p className="jira-dlv-next-why" id={id}>
+        <span>
+          {noChanges}
+          {reviewNoChangesTail(label === 'Review' ? 'Review' : 'Request review')}
+        </span>
+      </p>
+    );
+  }
+  if (gate === null) return null;
   return (
     <p className="jira-dlv-next-why" id={id}>
       <span>
         <strong>{gate.name}</strong>
         {reviewGateText(gate).slice(gate.name.length)}
-        {reviewBlockedTail(label)}
+        {trigger === true ? reviewTriggerTail(withSkills === true) : reviewBlockedTail(label)}
       </span>
     </p>
   );

@@ -1,6 +1,6 @@
 import { reviewHalf, reviewStaleKind, reviewState } from '../../../shared/review';
 import type { ReviewState } from '../../../shared/review';
-import type { GitlabReview, ReviewSeverity } from '../../../shared/types';
+import type { GitlabMr, GitlabReview, ReviewSeverity } from '../../../shared/types';
 import { elapsedSince } from './item-age';
 
 /**
@@ -119,4 +119,37 @@ export function reviewBlockedTail(label: 'Fix review' | 'Request review' | 'Revi
 export function reviewButtonLabel(state: ReviewState): 'Fix review' | 'Request review' | null {
   const half = reviewHalf(state);
   return half === 'fix' ? 'Fix review' : half === 'request' ? 'Request review' : null;
+}
+
+/**
+ * The changes gate (review-gate-mr-changes spec §4): why `Request review` and the review skills wait on an MR with no changed files — CodeRabbit has nothing
+ * to read — or `null`. Only a counted zero blocks; `changes === null` (not read yet, or the read failed) never does. `Fix review` is not gated by it: open
+ * findings imply code.
+ */
+export function reviewChangesBlock(mr: GitlabMr): string | null {
+  return mr.changes?.files === 0 ? `!${mr.iid} has no changes yet` : null;
+}
+
+/**
+ * The reason line's tail under a `branch` gate, where the split stays enabled as a trigger-only review (spec §5): what the button does now and what waits.
+ * `withSkills` is true where the `More reviewers` menu is drawn, whose skill rows are disabled by the same gate.
+ */
+export function reviewTriggerTail(withSkills: boolean): string {
+  return ` — Request review only posts the trigger; fixes ${withSkills ? 'and review skills ' : ''}wait until it ends.`;
+}
+
+/** The reason line's tail after `reviewChangesBlock`'s sentence: the button that waits and the one thing that releases it. */
+export function reviewNoChangesTail(label: 'Request review' | 'Review'): string {
+  return ` — ${label} waits for a push.`;
+}
+
+/**
+ * The Delivery pane head's changed-file phrase (review-gate-mr-changes spec §2): the MR's file count from the changes read, `+` when the count hit the read's
+ * cap, `no changes yet` for a counted zero (the same fact `reviewChangesBlock` gates on), and `null` for `changes === null` — not read yet or the read
+ * failed — so the head draws nothing rather than a guess.
+ */
+export function changesPhrase(changes: GitlabMr['changes']): string | null {
+  if (changes === null) return null;
+  if (changes.files === 0) return 'no changes yet';
+  return `${changes.files}${changes.capped ? '+' : ''} ${changes.files === 1 ? 'file' : 'files'} changed`;
 }

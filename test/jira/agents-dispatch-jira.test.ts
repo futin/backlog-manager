@@ -805,6 +805,7 @@ describe('review', () => {
     mergedAt: null,
     headSha: null,
     pipeline: null,
+    changes: null,
     keys: ['PAY-1'],
     review: review(),
     ...over
@@ -890,8 +891,8 @@ describe('review', () => {
       ['a zero iid', { mr: { project: PROJECT, iid: 0 } }, 'mr must be { project, iid }'],
       ['a fractional iid', { mr: { project: PROJECT, iid: 4.2 } }, 'mr must be { project, iid }'],
       ['a string iid', { mr: { project: PROJECT, iid: '42' } }, 'mr must be { project, iid }'],
-      ['no half', { half: undefined }, 'half must be request or fix'],
-      ['a capitalised half', { half: 'Fix' }, 'half must be request or fix'],
+      ['no half', { half: undefined }, 'half must be request, fix or trigger'],
+      ['a capitalised half', { half: 'Fix' }, 'half must be request, fix or trigger'],
       ['openMr on a review', { openMr: true }, 'openMr is only for execute with a branch'],
       ['an unknown action, mr and half present', { action: 'reveiw' }, 'action must be execute, context, review, reply or { skill: <id> }']
     ])('400 for %s', async (_label, over, error) => {
@@ -991,7 +992,9 @@ describe('review', () => {
       expect(sent.spawns).toHaveLength(2);
     });
 
-    it('409 <KEY> already has a session for a live run link on the key — the ticket gate is unchanged', async () => {
+    // No row places it (no reconciler read yet), so it may be on the MR's branch: a Run the gate cannot locate keeps the strict key check (spec
+    // 2026-11-30-review-gate-mr-changes §3). A located one is the branch gate's — the location gate's own cases below.
+    it('409 <KEY> already has a session for a live run link on the key that no row places', async () => {
       live.reserve('PAY-2', MAIN);
       live.confirm('PAY-2', 'sess-old', RUN_META);
       expect((await post(body()).expect(409)).body).toEqual({ error: 'PAY-2 already has a session' });
@@ -999,7 +1002,7 @@ describe('review', () => {
     });
 
     // A review keeps the strict key check (spec, Unchanged): a quiet Run that would let the next RUN through still refuses a review, in the old words.
-    it('409 <KEY> already has a session for a QUIET run link on the key — a review does not take the quiet gate', async () => {
+    it('409 <KEY> already has a session for a QUIET run link on the key whose row names no branch — a review does not take the quiet gate', async () => {
       live.reserve('PAY-2', MAIN);
       live.confirm('PAY-2', 'sess-old', RUN_META);
       live.markQuiet('PAY-2', 'sess-old', new Date().toISOString());
@@ -1047,7 +1050,7 @@ describe('review', () => {
       await post(body()).expect(200);
     });
 
-    it('two sub-tasks of one parent on the same MR branch, the second while the first is still spawning: it 409s on the hold, not on a link', async () => {
+    it('two sub-tasks of one parent on the same MR branch, the second while the first is still spawning: it 409s on the hold, in the hold sentence', async () => {
       // `Promise.all` over two posts does not race them: supertest's first request usually finishes before the second reaches the gate, so the second 409s
       // on the first one's LINK and the hold is never exercised. Here the first dispatch is parked inside its spawn — key reserved, branch held, no link —
       // and the second runs every gate in that window, so the only thing that can refuse it is the hold.
@@ -1062,7 +1065,7 @@ describe('review', () => {
         }
         expect(live.liveLinks()).toEqual([]);
         expect(live.get('PAY-2')).toMatchObject({ sessionId: null });
-        expect((await post(body({ key: 'PAY-3' })).expect(409)).body).toEqual(busy);
+        expect((await post(body({ key: 'PAY-3' })).expect(409)).body).toEqual({ error: `a review is already starting on ${SOURCE}` });
         expect(live.get('PAY-3')).toBeNull();
       } finally {
         open();
@@ -1276,7 +1279,7 @@ describe('review', () => {
             await new Promise((resolve) => setTimeout(resolve, 5));
           }
           expect(live.liveLinks()).toEqual([]);
-          expect((await post(skillBody({ key: 'PAY-3' })).expect(409)).body).toEqual({ error: `a session is live on ${SOURCE}` });
+          expect((await post(skillBody({ key: 'PAY-3' })).expect(409)).body).toEqual({ error: `a review is already starting on ${SOURCE}` });
           expect(live.get('PAY-3')).toBeNull();
         } finally {
           open();
@@ -1284,6 +1287,284 @@ describe('review', () => {
         expect((await first).status).toBe(200);
         expect(sent.spawns).toHaveLength(1);
       }, 5_000);
+    });
+  });
+
+  /**
+   * Where a session is, not which ticket it is on (spec 2026-11-30-review-gate-mr-changes §3–§6). The fixture is the 28671 case itself: the ticket's own
+   * Run started on the MR's branch and is now sitting idle on `develop`, so the review it used to block by key and by stored branch has nothing in its way. A
+   * session the gate CAN place on the branch turns a full review into a trigger-only one (`half: 'trigger'` on the 409, so the sheet switches tiles); a trigger
+   * holds no branch, and a branch with no changes yet has nothing for a reviewer to read.
+   */
+  describe('the location gate, trigger-only and the changes gate', () => {
+    const MICRO = '/r/micro';
+    const T_PROJECT = 'grp/micro';
+    const T_IID = 16111;
+    const T_SOURCE = 'feat/timify-28671-x';
+    const KEY = 'TIMIFY-28671';
+    const OTHER = 'TIMIFY-1';
+    const T_URL = `https://gitlab.test/${T_PROJECT}/-/merge_requests/${T_IID}`;
+    const T_REVIEWER = { id: 's_0badc0de', name: 'Deep review', prompt: 'Review {mr.url} for {key}.', group: 'review' };
+    const asTrigger = { error: `a session is live on ${T_SOURCE} — the sheet now offers trigger-only`, half: 'trigger' };
+    const occupied = { error: `a session is live on ${T_SOURCE}` };
+    const movedOn = { error: `the review on !${T_IID} moved on — reopen the sheet` };
+    const noChanges = { error: `!${T_IID} has no changes yet` };
+
+    // `none` — never triggered — so the state's half is `request`; a case that wants `fix` seeds `review()`, whose findings are open.
+    const tmr = (over: Partial<GitlabMr> = {}): GitlabMr =>
+      mr({
+        project: T_PROJECT,
+        iid: T_IID,
+        title: `${KEY} x`,
+        webUrl: T_URL,
+        sourceBranch: T_SOURCE,
+        keys: [KEY],
+        review: review({ open: 0, triggeredAt: null, landedAt: null }),
+        ...over
+      });
+    const tbody = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+      body({ key: KEY, repo: MICRO, mr: { project: T_PROJECT, iid: T_IID }, half: 'request', branch: T_SOURCE, ...over });
+    const trigger = (over: Record<string, unknown> = {}): Record<string, unknown> => tbody({ half: 'trigger', mode: 'none', branch: undefined, ...over });
+    const skill = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+      tbody({
+        action: { skill: T_REVIEWER.id },
+        half: undefined,
+        mr: { project: T_PROJECT, iid: T_IID, url: T_URL, source: T_SOURCE, target: 'develop' },
+        ...over
+      });
+    /** A confirmed `run` link: `action` and the `branch` it STORED at spawn, which is not where it is now. */
+    const runLink = (key: string, sessionId: string, over: { action?: string; branch?: string | null } = {}): void => {
+      expect(live.reserve(key, MICRO)).toBe(true);
+      live.confirm(key, sessionId, { ...RUN_META, name: `jira ${key}`, ...over } as typeof RUN_META);
+    };
+    const rows = (...r: DashboardRow[]): void => live.setRows(r, Date.now());
+    /** Case 3's occupant: another ticket's Run that started on `develop` and whose session now sits idle on the MR's branch in the candidate. */
+    const occupy = (): void => {
+      runLink(OTHER, 'sess-other', { branch: 'develop' });
+      rows(row({ id: 'sess-other', status: 'idle', gitBranch: T_SOURCE, projectPath: MICRO }));
+    };
+    /** Refused with nothing reserved on `key`, nothing spawned, nothing written. */
+    const nothingDone = (key = KEY): void => {
+      expect(sent.spawns).toEqual([]);
+      expect(writes()).toEqual([]);
+      expect(live.get(key)).toBeNull();
+    };
+    /** Parks the first spawn until the returned `open` runs; `reached` resolves once that spawn has arrived. */
+    const parkFirstSpawn = (): { open: () => void; reached: () => Promise<void> } => {
+      let open!: () => void;
+      sent = stubDashboard({ projectPaths: [MICRO], firstSpawnGate: new Promise<void>((resolve) => (open = resolve)) });
+      const reached = async (): Promise<void> => {
+        for (let waited = 0; sent.spawns.length === 0; waited += 5) {
+          if (waited > 5_000) throw new Error('the first dispatch never reached its spawn');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      return { open, reached };
+    };
+
+    beforeEach(() => {
+      writeConfig({ repos: { TIMIFY: [MICRO] }, skills: [SKILL, T_REVIEWER] });
+      fake.issues.set(KEY, makeRawIssue({ key: KEY }));
+      fake.issues.set(OTHER, makeRawIssue({ key: OTHER }));
+      seed(tmr());
+      jest
+        .spyOn(app.get(GitlabPollerService), 'reposFor')
+        .mockImplementation((jiraProject: string, gitlabProject: string) => (jiraProject === 'TIMIFY' && gitlabProject === T_PROJECT ? [MICRO] : []));
+      sent = stubDashboard({ projectPaths: [MICRO] });
+    });
+
+    describe("the ticket's own Run", () => {
+      it('1. a Run on the key, stored on the MR branch but idle on develop now: a full request dispatches', async () => {
+        runLink(KEY, 'sess-old', { action: 'execute', branch: T_SOURCE });
+        rows(row({ id: 'sess-old', status: 'idle', gitBranch: 'develop', projectPath: MICRO }));
+        await post(tbody()).expect(200);
+        expect(sent.spawns).toHaveLength(1);
+        expect(sent.spawns[0].prompt).toContain(`!${T_IID}`);
+      });
+
+      it('2. the same Run with the rows unreachable cannot be placed: the strict key sentence', async () => {
+        runLink(KEY, 'sess-old', { action: 'execute', branch: T_SOURCE });
+        rows(row({ id: 'sess-old', status: 'idle', gitBranch: 'develop', projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        expect((await post(tbody()).expect(409)).body).toEqual({ error: `${KEY} already has a session` });
+        expect(sent.spawns).toEqual([]);
+      });
+
+      it('15. a live review on the key, located elsewhere, still refuses: one MR, one reviewer', async () => {
+        runLink(KEY, 'sess-rev', { action: 'review', branch: T_SOURCE });
+        rows(row({ id: 'sess-rev', status: 'idle', gitBranch: 'develop', projectPath: MICRO }));
+        expect((await post(tbody()).expect(409)).body).toEqual({ error: `${KEY} already has a session` });
+        expect(sent.spawns).toEqual([]);
+      });
+    });
+
+    describe('a session on the branch', () => {
+      it('3. a request meets a located link idle on the branch (stored develop): the trigger 409, the key released', async () => {
+        occupy();
+        expect((await post(tbody()).expect(409)).body).toEqual(asTrigger);
+        nothingDone();
+      });
+
+      it('4. an unlinked WORKING row on the branch is the trigger 409; an unlinked idle one blocks nothing', async () => {
+        rows(row({ id: 'row-u', status: 'working', gitBranch: T_SOURCE, projectPath: MICRO }));
+        expect((await post(tbody()).expect(409)).body).toEqual(asTrigger);
+        nothingDone();
+        rows(row({ id: 'row-u', status: 'idle', gitBranch: T_SOURCE, projectPath: MICRO }));
+        await post(tbody()).expect(200);
+      });
+
+      it('16. a located link whose STORED branch is the MR branch but whose row is on develop blocks nothing', async () => {
+        runLink(OTHER, 'sess-other', { branch: T_SOURCE });
+        rows(row({ id: 'sess-other', status: 'idle', gitBranch: 'develop', projectPath: MICRO }));
+        await post(tbody()).expect(200);
+      });
+
+      it('16. the same link with the rows unusable falls back to its stored branch: the trigger 409', async () => {
+        runLink(OTHER, 'sess-other', { branch: T_SOURCE });
+        rows(row({ id: 'sess-other', status: 'idle', gitBranch: 'develop', projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        expect((await post(tbody()).expect(409)).body).toEqual(asTrigger);
+        nothingDone();
+      });
+
+      it('16b. an unplaced link (rows unusable) stored on another branch, whose ACTIVE row is on the MR branch: fix is the plain 409, request the trigger 409', async () => {
+        seed(tmr({ review: review() }));
+        runLink(OTHER, 'sess-other', { branch: 'develop' });
+        rows(row({ id: 'sess-other', status: 'working', gitBranch: T_SOURCE, projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        expect((await post(tbody({ half: 'fix' })).expect(409)).body).toEqual(occupied);
+        nothingDone();
+        seed(tmr());
+        expect((await post(tbody()).expect(409)).body).toEqual(asTrigger);
+        nothingDone();
+      });
+
+      it('16c. the same unplaced link with its row idle is not blocked by that row', async () => {
+        runLink(OTHER, 'sess-other', { branch: 'develop' });
+        rows(row({ id: 'sess-other', status: 'idle', gitBranch: T_SOURCE, projectPath: MICRO }));
+        live.markUnreachable(Date.now());
+        await post(tbody()).expect(200);
+      });
+
+      it('11. Fix review on an occupied branch: the plain sentence, no half', async () => {
+        seed(tmr({ review: review() }));
+        occupy();
+        expect((await post(tbody({ half: 'fix' })).expect(409)).body).toEqual(occupied);
+        nothingDone();
+      });
+
+      it('12. a review skill on an occupied branch: the plain sentence, no half', async () => {
+        occupy();
+        expect((await post(skill()).expect(409)).body).toEqual(occupied);
+        nothingDone();
+      });
+    });
+
+    describe('trigger-only', () => {
+      it('5. a trigger on an occupied branch spawns the trigger text, the preview byte for byte, and links it triggerOnly with no branch', async () => {
+        occupy();
+        await post(trigger()).expect(200);
+        const query = new URLSearchParams({
+          key: KEY,
+          action: 'review',
+          repo: MICRO,
+          mode: 'none',
+          mrProject: T_PROJECT,
+          mrIid: String(T_IID),
+          half: 'trigger'
+        });
+        const preview = (await request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200)).text;
+        expect(sent.spawns).toHaveLength(1);
+        expect(sent.spawns[0].prompt).toBe(preview);
+        const link = live.links().find((l) => l.key === KEY);
+        expect(link).toMatchObject({ how: 'run', action: 'review', branch: null, sessionId: 'sess-1', triggerOnly: true });
+      });
+
+      it('5. a trigger in flight takes no hold: a request on another key meets the trigger 409, not the hold sentence', async () => {
+        occupy();
+        const { open, reached } = parkFirstSpawn();
+        const first = post(trigger()).then((res) => res);
+        try {
+          await reached();
+          expect(live.get(KEY)).toMatchObject({ sessionId: null });
+          expect((await post(tbody({ key: 'TIMIFY-2' })).expect(409)).body).toEqual(asTrigger);
+        } finally {
+          open();
+        }
+        expect((await first).status).toBe(200);
+      }, 5_000);
+
+      it('6. a trigger on a free branch: moved on', async () => {
+        expect((await post(trigger()).expect(409)).body).toEqual(movedOn);
+        nothingDone();
+      });
+
+      it("7. a trigger while the state's half is fix: moved on", async () => {
+        seed(tmr({ review: review() }));
+        occupy();
+        expect((await post(trigger()).expect(409)).body).toEqual(movedOn);
+        nothingDone();
+      });
+
+      it('9. a trigger takes no checkout; a request takes nothing but the source branch', async () => {
+        occupy();
+        expect((await post(trigger({ mode: 'continue', branch: T_SOURCE })).expect(400)).body).toEqual({ error: 'a trigger-only review takes no checkout' });
+        expect((await post(tbody({ mode: 'none', branch: undefined })).expect(400)).body).toEqual({ error: `a review continues ${T_SOURCE}` });
+        nothingDone();
+      });
+
+      it('10. a trigger takes no edited prompt', async () => {
+        occupy();
+        expect((await post(trigger({ prompt: 'Post the trigger my way.' })).expect(400)).body).toEqual({
+          error: 'a trigger-only review takes no edited prompt'
+        });
+        nothingDone();
+      });
+    });
+
+    describe("another dispatch's hold", () => {
+      it.each([
+        ['request', (): Record<string, unknown> => tbody({ key: 'TIMIFY-2' })],
+        ['trigger', (): Record<string, unknown> => trigger({ key: 'TIMIFY-2' })]
+      ])('8. a %s while a request is still starting on the branch: the hold sentence, no half', async (_label, second) => {
+        const { open, reached } = parkFirstSpawn();
+        const first = post(tbody()).then((res) => res);
+        try {
+          await reached();
+          expect((await post(second()).expect(409)).body).toEqual({ error: `a review is already starting on ${T_SOURCE}` });
+          expect(live.get('TIMIFY-2')).toBeNull();
+        } finally {
+          open();
+        }
+        expect((await first).status).toBe(200);
+      }, 5_000);
+    });
+
+    describe('the changes gate', () => {
+      const none = { files: 0, capped: false };
+
+      it('13. no changes: a request, a trigger on an occupied branch and a review skill all 409', async () => {
+        seed(tmr({ changes: none }));
+        expect((await post(tbody()).expect(409)).body).toEqual(noChanges);
+        expect((await post(skill()).expect(409)).body).toEqual(noChanges);
+        occupy();
+        expect((await post(trigger()).expect(409)).body).toEqual(noChanges);
+        nothingDone();
+      });
+
+      it('13. no changes does not refuse Fix review: open findings imply code', async () => {
+        seed(tmr({ changes: none, review: review() }));
+        await post(tbody({ half: 'fix' })).expect(200);
+      });
+
+      it('14. changes unknown (null) or present block nothing', async () => {
+        seed(tmr({ changes: null }));
+        await post(tbody()).expect(200);
+        live.end(KEY, 'sess-1', 'stopped');
+        seed(tmr({ changes: { files: 3, capped: false } }));
+        await post(tbody()).expect(200);
+        expect(sent.spawns).toHaveLength(2);
+      });
     });
   });
 });

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { deliveryLook, mrRepo, type DeliveryNext, type TrackStep } from '../../lib/delivery';
-import { reviewStepTitleSuffix, reviewStepWord } from '../../lib/review-copy';
+import { changesPhrase, reviewStepTitleSuffix, reviewStepWord } from '../../lib/review-copy';
 import { pollAge, polledPhrase } from '../../lib/tracker';
 import type { GitlabMr, JiraIssue } from '../../../../shared/types';
 import { DeliveryTrack } from '../ui/DeliveryTrack';
@@ -95,12 +95,14 @@ export function DeliveryPane({
       </button>
     );
   }
+  const changes = changesPhrase(mr.changes);
   const polledAt = index?.byPath.get(mr.project)?.polledAt ?? null;
   return (
     <section className="jira-dlv" aria-label={`!${mr.iid} into ${mr.targetBranch}`}>
       <div className="jira-dlv-head">
         <MrLink mr={mr} className="jira-dlv-link" />
         <span className="jira-dlv-meta jira-dlv-target">{`${index === null ? mr.project : mrRepo(mr, index)} → ${mr.targetBranch}`}</span>
+        {changes !== null && <span className="jira-dlv-meta">{`· ${changes}`}</span>}
         <span className="jira-dlv-meta jira-dlv-polled">{polledPhrase(polledAt, now)}</span>
       </div>
       <DeliveryTrack track={deliveryLook(mr, now).track} words={words} titles={stepTitles(mr, now)} compact={false} next={next.step} ignored={ignored} />

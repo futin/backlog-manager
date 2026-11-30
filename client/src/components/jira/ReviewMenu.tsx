@@ -52,6 +52,7 @@ export function ReviewMenu({
   half,
   skills,
   blocked,
+  botBlocked = blocked,
   whyId,
   onBot,
   onSkill,
@@ -65,6 +66,11 @@ export function ReviewMenu({
   skills: readonly JiraSkill[];
   /** `reviewGateText`'s sentence while the gate holds, else `null`. */
   blocked: string | null;
+  /**
+   * The bot row's and the split's own block, apart from the skills' `blocked`: under a `branch` gate on a `Request review` row the bot row (a trigger-only
+   * review) stays open while every skill row is held (review-gate-mr-changes spec §5). Defaults to `blocked`, so every other caller is unchanged.
+   */
+  botBlocked?: string | null;
   /** The row's reason line, which a blocked trigger points at. */
   whyId: string;
   /** The bot row's action — the split's left half. Absent on a ghost. */
@@ -103,15 +109,17 @@ export function ReviewMenu({
     pick: () => choose(() => onSkill(k.id))
   }));
 
-  const row = (r: MenuRow) => (
+  const row = (r: MenuRow) => {
+    const held = r.id === 'bot' ? botBlocked : blocked;
+    return (
     <button
       key={r.id}
       type="button"
       className={r.isDefault ? 'jira-run-opt jira-run-opt-default' : 'jira-run-opt'}
-      title={blocked ?? r.title}
-      disabled={blocked !== null}
+      title={held ?? r.title}
+      disabled={held !== null}
       onClick={() => {
-        if (blocked === null) r.pick();
+        if (held === null) r.pick();
       }}
     >
       <span className="jira-run-tile" aria-hidden="true">
@@ -132,7 +140,8 @@ export function ReviewMenu({
         </span>
       )}
     </button>
-  );
+    );
+  };
 
   const split = bot !== null && half !== null && onBot !== undefined;
   return (
@@ -140,7 +149,7 @@ export function ReviewMenu({
       {split ? (
         <ReviewSplit
           label={half === 'fix' ? 'Fix review' : 'Request review'}
-          blocked={blocked}
+          blocked={botBlocked}
           whyId={whyId}
           onClick={onBot}
           more={{ open, onToggle: toggle, anchor }}
