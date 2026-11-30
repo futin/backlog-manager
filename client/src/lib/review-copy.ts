@@ -142,3 +142,14 @@ export function reviewTriggerTail(withSkills: boolean): string {
 export function reviewNoChangesTail(label: 'Request review' | 'Review'): string {
   return ` — ${label} waits for a push.`;
 }
+
+/**
+ * The Delivery pane head's changed-file phrase (review-gate-mr-changes spec §2): the MR's file count from the changes read, `+` when the count hit the read's
+ * cap, `no changes yet` for a counted zero (the same fact `reviewChangesBlock` gates on), and `null` for `changes === null` — not read yet or the read
+ * failed — so the head draws nothing rather than a guess.
+ */
+export function changesPhrase(changes: GitlabMr['changes']): string | null {
+  if (changes === null) return null;
+  if (changes.files === 0) return 'no changes yet';
+  return `${changes.files}${changes.capped ? '+' : ''} ${changes.files === 1 ? 'file' : 'files'} changed`;
+}
