@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
+import { useAction } from '../../hooks/useAction';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNow } from '../../hooks/useNow';
 import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, parseJiraBoardIssues, type JiraQueryPreset } from '../../lib/jira';
@@ -104,8 +105,11 @@ export function JiraBoardSheet({
   const [rows, setRows] = useState<QueryRowState[]>(() => (board?.queries ?? []).map((q) => ({ key: nextKey.current++, ...q })));
   const [pickingProject, setPickingProject] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The in-flight guard, `busy` and the rendered error are `useAction`'s (#642): a hand-rolled `busy` state cannot stop a second click dispatched before React
+  // re-renders, and every create POST mints a fresh board id, so a fast double-click on Create wrote two identical boards. `busy` is a boolean there, so
+  // which action is in flight — for the `saving…` / `deleting…` words — is `doing`, set just before each `run`.
+  const { busy, error, run } = useAction();
+  const [doing, setDoing] = useState<'save' | 'delete'>('save');
 
   const ready = name.trim() !== '' && (roots.length > 0 || rows.length > 0);
 
@@ -143,54 +147,65 @@ export function JiraBoardSheet({
   const patchRow = (key: number, patch: Partial<Pick<QueryRowState, 'label' | 'jql'>>): void =>
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
-  async function save(): Promise<void> {
-    setBusy('save');
-    setError(null);
-    try {
-      const answer = await postJson('/api/jira/boards', {
-        id: board?.id ?? null,
-        name,
-        interval,
-        roots,
-        queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
-      });
-      // A landed save reloads the status even when the sheet was closed (Escape, Cancel) while it was in flight: the write happened, and the card under the
-      // sheet would otherwise read the pre-save board until the next status poll — which, for a page of `off` boards, is never (the reason the route waits for the sweep at all).
-      if (answer.ok) reload();
-      if (!mounted.current) return;
-      if (!answer.ok) {
-        setError(errorOf(answer.body, `the board was not saved (HTTP ${answer.status})`));
-        return;
+  // No hand-rolled guard here: `useAction`'s ref is assigned and read in the same synchronous turn, so a second click in one tick is dropped (bug-19, #642).
+  // Every failure is thrown as the sentence the sheet shows, so `useAction`'s `errorMessage` renders it unchanged. `doing` is set as the thunk's FIRST
+  // statement, never before `run`: `run` calls the thunk synchronously only once its guard has accepted the call, so a click the guard drops — the delete
+  // Confirm's accept while a save is out — cannot relabel the action that IS in flight (`deleting…` over a save that then closes the sheet, nothing deleted).
+  const save = (): void => {
+    run(
+      async () => {
+        setDoing('save');
+        let answer: Awaited<ReturnType<typeof postJson>>;
+        try {
+          answer = await postJson('/api/jira/boards', {
+            id: board?.id ?? null,
+            name,
+            interval,
+            roots,
+            queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
+          });
+        } catch {
+          throw new Error('the board was not saved — the server did not answer');
+        }
+        if (!answer.ok) throw new Error(errorOf(answer.body, `the board was not saved (HTTP ${answer.status})`));
+        // A landed save reloads the status even when the sheet was closed (Escape, Cancel) while it was in flight: the write happened, and the card under the
+        // sheet would otherwise read the pre-save board until the next status poll — which, for a page of `off` boards, is never (the reason the route waits for the sweep at all).
+        // Called inside the thunk, so the reload stays tied to the write rather than to whether the sheet is still mounted.
+        reload();
+        return answer.body as JiraBoard;
+      },
+      // `useAction` calls its handlers after unmount too, and a sheet closed mid-save must not hand its caller a board to close it again.
+      {
+        onSuccess: (saved) => {
+          if (mounted.current) onSaved(saved);
+        }
       }
-      onSaved(answer.body as JiraBoard);
-    } catch {
-      if (mounted.current) setError('the board was not saved — the server did not answer');
-    } finally {
-      if (mounted.current) setBusy(null);
-    }
-  }
+    );
+  };
 
-  async function remove(): Promise<void> {
+  const remove = (): void => {
     if (board === null) return;
     setConfirming(false);
-    setBusy('delete');
-    setError(null);
-    try {
-      const answer = await postJson('/api/jira/boards/delete', { id: board.id });
-      // Reloaded even if the sheet is already gone, for the reason Save gives.
-      if (answer.ok) reload();
-      if (!mounted.current) return;
-      if (!answer.ok) {
-        setError(errorOf(answer.body, `the board was not deleted (HTTP ${answer.status})`));
-        return;
+    run(
+      async () => {
+        setDoing('delete');
+        let answer: Awaited<ReturnType<typeof postJson>>;
+        try {
+          answer = await postJson('/api/jira/boards/delete', { id: board.id });
+        } catch {
+          throw new Error('the board was not deleted — the server did not answer');
+        }
+        if (!answer.ok) throw new Error(errorOf(answer.body, `the board was not deleted (HTTP ${answer.status})`));
+        // Reloaded even if the sheet is already gone, for the reason Save gives.
+        reload();
+      },
+      {
+        onSuccess: () => {
+          if (mounted.current) onClose();
+        }
       }
-      onClose();
-    } catch {
-      if (mounted.current) setError('the board was not deleted — the server did not answer');
-    } finally {
-      if (mounted.current) setBusy(null);
-    }
-  }
+    );
+  };
 
   const unresolved = JIRA_QUERY_PRESETS.find((p) => p.label.includes('<KEY>'));
 
@@ -214,14 +229,14 @@ export function JiraBoardSheet({
                   testId="jira-board-delete"
                   acceptLabel="Delete"
                   dismissLabel="Keep"
-                  onAccept={() => void remove()}
+                  onAccept={remove}
                   onDismiss={() => setConfirming(false)}
                 >
                   Delete {board.name}? Its roots and queries go from this machine; Jira is untouched.
                 </Confirm>
               ) : (
-                <Chip size={28} variant="danger" disabled={busy !== null} onClick={() => setConfirming(true)}>
-                  {busy === 'delete' ? 'deleting…' : 'Delete board'}
+                <Chip size={28} variant="danger" disabled={busy} onClick={() => setConfirming(true)}>
+                  {busy && doing === 'delete' ? 'deleting…' : 'Delete board'}
                 </Chip>
               ))}
             <span className="jira-sheet-note">{board === null ? 'polled right after you create it' : 'polled again right after you save'}</span>
@@ -231,11 +246,11 @@ export function JiraBoardSheet({
             <Chip
               size={28}
               variant="ink"
-              disabled={!ready || busy !== null}
+              disabled={!ready || busy}
               title={ready ? undefined : 'needs a name and at least one root or query'}
-              onClick={() => void save()}
+              onClick={save}
             >
-              {busy === 'save' ? 'saving…' : board === null ? 'Create board' : 'Save'}
+              {busy && doing === 'save' ? 'saving…' : board === null ? 'Create board' : 'Save'}
             </Chip>
           </div>
           {error !== null && (
