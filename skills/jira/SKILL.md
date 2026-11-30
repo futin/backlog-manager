@@ -133,6 +133,7 @@ and nothing was changed: report it and stop, never pick another branch.
 | `3`  | Jira, or the server, could not do it (a 5xx). | Report the server's sentence: it says whether to wait (`retry after <time>`) or to fix the credentials.        |
 | `4`  | `worktree` only: git refused, or a re-check stopped the Run; nothing changed. | Report the sentence and stop. Never work on another branch or in the mapped checkout instead. |
 | `5`  | The backlog-manager API is not running (never from `worktree`). | Tell the person the stack is down: start it with `pnpm run dev` or `pnpm run docker:up` in the backlog-manager checkout. Never retry in a loop. |
+| `6`  | The API took the request and did not answer within 90 s (never from `worktree`). | Report the sentence. A read wrote nothing; after `transition` or `assign` the write may have landed — run `show <KEY>` before retrying, and never retry in a loop. |
 
 ## Rules
 

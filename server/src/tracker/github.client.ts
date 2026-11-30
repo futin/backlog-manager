@@ -1,4 +1,5 @@
 import type { MergeMethod } from '../../../shared/types';
+import { numberHeader, transportMessage } from '../outbound.util';
 
 /**
  * A thin client over `fetch` for the two dozen lines of GitHub's REST API this
@@ -451,6 +452,9 @@ export class GithubClient {
     // A transport failure is a state, not an exception: the poller records
     // `access: 'error'` with this message and tries again on the next tick,
     // exactly as it would for a 500. Nothing above this needs a try/catch.
+    // The message is `transportMessage`'s, the Jira and GitLab clients' own
+    // (#643): undici's bare `fetch failed` with its `cause` appended, so the
+    // card says `getaddrinfo ENOTFOUND api.github.com` rather than nothing.
     const transport = (e: unknown): GithubResponse<T> => ({
       status: 0,
       data: null,
@@ -458,7 +462,7 @@ export class GithubClient {
       next: null,
       retryAfter: null,
       secondary: false,
-      error: e instanceof Error ? e.message : String(e),
+      error: transportMessage(e),
       rate: rate()
     });
 
@@ -561,14 +565,6 @@ export function refuseRepo<T>(repo: string, rate: RateLimit): GithubResponse<T> 
     error: `not an owner/name repository: ${JSON.stringify(repo)}`,
     rate
   };
-}
-
-/** A header as a finite number, or `null` — an absent, empty or non-numeric
- *  header all read the same, because all three mean "this response did not say". */
-function numberHeader(value: string | null): number | null {
-  if (value === null || value.trim() === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
 }
 
 /** `<https://api.github.com/...>; rel="next", <...>; rel="last"` → the next

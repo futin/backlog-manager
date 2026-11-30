@@ -120,14 +120,15 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   with `CLAUDE_CODE_SESSION_ID`; it has no post verb, a person's click posts), plus `link` and `unlink`, one request each to `/api/agents/jira-link`/`jira-unlink` carrying `CLAUDE_CODE_SESSION_ID` (Jira
   sessions). API-only except `worktree`, which runs git in the mapped repo (below); the API commands have no files mode and write no file,
   and none of it carries a Jira credential, the server being Jira's one caller.
-  Exit `0` success, `1` usage (a key that is not one included — nothing is sent), `2` a 4xx, `3` a 5xx, `5` the stack is down.
+  Exit `0` success, `1` usage (a key that is not one included — nothing is sent), `2` a 4xx, `3` a 5xx, `5` the stack is down, `6` no answer within 90 s
+  (`BM_API_TIMEOUT_MS`, the twin of `backlog.mjs`'s deadline: a read wrote nothing, a write may have landed and names `jira.mjs show <KEY>` to run first).
   Since the repo/branch work it has one more command, `worktree <KEY> --repo <path> --mode new|continue --branch <name> [--base <name>]`, and it is the
   exception to all of that: git only, no request, so it works with the stack down. It fetches (one retry on a lock, `BM_JIRA_FETCH_RETRY_MS` apart; each
   attempt killed after 60 s, `BM_JIRA_FETCH_TIMEOUT_MS`, and ssh run with `BatchMode=yes` unless something already configures it), re-checks
   the Run's choice against the fresh refs, enters or makes the tree at `<repo>/.worktrees/<branch with / as ->`, fast-forwards a clean tree with `--ff-only`,
   writes `.worktrees/` and `node_modules` to `info/exclude` and links `node_modules` for a tree it made, and prints one JSON line
   (`{ worktree, branch, created, notes }`). It never runs `--force`, `-D`, `prune` or `reset`. Exit `0`, `1` usage, or `4` — git refused, or a re-check
-  stopped the Run, and nothing changed — never `2`, `3` or `5`.
+  stopped the Run, and nothing changed — never `2`, `3`, `5` or `6`.
 - `skills/backlog-retro/tools/retro.mjs` — `backlog-retro`'s own CLI, and the only writer of `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`). It is the one
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
@@ -149,7 +150,8 @@ linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, neve
 The Jira repo/branch work added two more pairs, each across a different border: `orchestrate.mjs` and `jira.mjs` each carry `ensureExcludeLines` (the
 idempotent append to `<common dir>/info/exclude` that keeps `.worktrees/` and the `node_modules` link out of `git status`), and `jira.mjs` carries Tables A
 and B — `branchNameProblem` and `branchCarriesKey` — whose other home is not a tool at all but `shared/jira-branch.ts`, which the server and the client import
-and no skill can. `jira.test.mjs` pins the same Table A and B rows as `test/jira/jira-branch.test.ts`.
+and no skill can. `jira.test.mjs` pins the same Table A and B rows as `test/jira/jira-branch.test.ts`. `jira.mjs`'s `apiRequest` is also a copy of
+`backlog.mjs`'s, its API deadline (exit `6`, `BM_API_TIMEOUT_MS`) included (#643).
 `tick.mjs` carries the most, in `tick-lib.mjs` and its own source — `orchHome()` and `projectDir()` among them, so that pair has a third copy — each with a
 comment naming its original ([`backlog-tick`](#backlog-tick)).
 `retro.mjs` has no discriminator at all — it needs no git root, because its subject is every project at once — and `backlog.mjs` has neither path helper,

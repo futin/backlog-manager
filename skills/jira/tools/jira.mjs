@@ -28,8 +28,9 @@
 // made) — never `--force`, `-D`, `prune`, `reset` or a merge that is not `--ff-only`, the rule `orchestrate.mjs` keeps for its own worktrees.
 //
 // Exit codes (spec §9): `0` success, `1` usage (including a key that is not one — nothing is sent), `2` a 4xx the server answered, `3` a 5xx (or a 2xx
-// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running. `worktree` exits only `0`,
-// `1` or `4`: it makes no request, so the request codes cannot arise.
+// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running, `6` the API took the request
+// and did not answer within the deadline (90 s, `BM_API_TIMEOUT_MS`). `worktree` exits only `0`, `1` or `4`: it makes no request, so the request codes
+// cannot arise.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -77,6 +78,33 @@ function apiBase() {
   return `http://127.0.0.1:${apiPort()}`
 }
 
+// Exit 6 (#643): the API took the request and did not answer within `API_TIMEOUT_MS`. A copy of backlog.mjs's deadline (#586/#608), which this file missed
+// when that one landed — a skill's `tools/` cannot import another skill's, nor `server/`, so this is a hand-kept twin and must move when that one does. Its own
+// code, not 5, because something IS listening, and not 3, because nothing answered: for a write the honest answer is "unknown", since the server may have
+// reached Jira before it stalled. Before this, a wedged API held a Jira Run's Bash call for as long as the hang lasted.
+//
+// 90 s is past any answer the API gives in health and inside the two-minute default Bash timeout, so the session reads this sentence rather than its own
+// tool's kill. `BM_API_TIMEOUT_MS` is the variable backlog.mjs reads, for the tests: read per call, ignored unless it is a positive integer.
+export const API_TIMEOUT_CODE = 6
+const API_TIMEOUT_MS = 90_000
+
+function apiTimeoutMs() {
+  const raw = Number(process.env.BM_API_TIMEOUT_MS)
+  return Number.isInteger(raw) && raw > 0 ? raw : API_TIMEOUT_MS
+}
+
+// Split on the method, because what to do next does: a GET wrote nothing and can be retried, a POST may have landed and must be re-read first — the
+// ticket's own key when the request carried one, so the command can be pasted as it stands.
+function apiTimeoutMessage(method, route, body) {
+  const head = `the backlog-manager API did not answer ${method} ${route.split('?')[0]} within ${Math.round(apiTimeoutMs() / 1000)} s — `
+  if (method === 'GET') return `${head}nothing was written`
+  const key = body && typeof body.key === 'string' ? body.key : '<KEY>'
+  return `${head}the write may have landed; run \`jira.mjs show ${key}\` before retrying`
+}
+
+// `AbortSignal.timeout` rejects with a DOMException named `TimeoutError`; anything else reaching a catch below is a transport failure.
+const isAbortTimeout = (e) => e !== null && typeof e === 'object' && e.name === 'TimeoutError'
+
 function apiDownMessage() {
   return `the backlog-manager API is not running on 127.0.0.1:${apiPort()} — start it with \`pnpm run dev\` or \`pnpm run docker:up\` in the backlog-manager checkout; every jira.mjs command but worktree needs it`
 }
@@ -89,23 +117,31 @@ function apiDownMessage() {
 // No `Origin` header, deliberately: `SameOriginPostGuard` allows an absent one, and a made-up one would be this file claiming to be a page it is not. A POST
 // carries `content-type: application/json`, without which that guard answers 403 — which would read here as exit `2` and blame the caller's input.
 //
-// A transport failure is exit 5 and is the ONLY failure translated here; every HTTP status comes back as a value for the caller to read.
+// A transport failure is exit 5 and a timeout exit 6, and those are the ONLY failures translated here; every HTTP status comes back as a value for the
+// caller to read.
+//
+// One signal bounds the whole exchange, body included, so a server that sends headers and then stalls the body is held to the same clock as one that never
+// answers. `AbortSignal.timeout`'s timer is unref'd, so it cannot hold the event loop open after the call — the entry guard's one requirement.
 async function apiRequest(method, route, body) {
+  const signal = AbortSignal.timeout(apiTimeoutMs())
   let res
   try {
     res = await fetch(`${apiBase()}${route}`, {
       method,
+      signal,
       headers: body === undefined ? { connection: 'close' } : { 'content-type': 'application/json', connection: 'close' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-  } catch {
+  } catch (e) {
+    if (isAbortTimeout(e)) throw new JiraCliError(apiTimeoutMessage(method, route, body), API_TIMEOUT_CODE)
     // ECONNREFUSED, EHOSTUNREACH, a malformed base — all mean "there is no API here", which has one fix.
     throw new JiraCliError(apiDownMessage(), API_DOWN_CODE)
   }
   let text
   try {
     text = await res.text()
-  } catch {
+  } catch (e) {
+    if (isAbortTimeout(e)) throw new JiraCliError(apiTimeoutMessage(method, route, body), API_TIMEOUT_CODE)
     // The connection died mid-body. The request reached the server — a POST may already have landed — so this is `3`, never `5` ("not running") or `1`.
     throw unreadable(res)
   }

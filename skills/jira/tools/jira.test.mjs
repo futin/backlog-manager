@@ -237,6 +237,52 @@ test('nothing listening is exit 5 with the stack-down sentence naming the port',
   )
 })
 
+// #643: an API that takes the request and never answers. `apiRequest` had no deadline — #608 gave backlog.mjs's twin one and missed this copy — so these
+// cases did not fail before the fix, they hung, which is why each carries node:test's own timeout. `BM_API_TIMEOUT_MS` shrinks the 90 s bound to milliseconds.
+async function withServer(handler, fn) {
+  const server = http.createServer(handler)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    return await fn(server.address().port)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
+const quick = { BM_API_TIMEOUT_MS: '200' }
+
+test('a read the API never answers is exit 6 and says nothing was written', { timeout: 20_000 }, async () => {
+  const out = await withServer((req) => req.resume(), (port) => runCliEnv(port, quick, 'show', 'PAY-1'))
+  assert.equal(out.status, 6, out.stderr)
+  assert.match(out.stderr, /did not answer GET \/api\/jira\/issue\/PAY-1 within \d+ s — nothing was written/)
+  assert.equal(out.stdout, '')
+})
+
+test('a write the API never answers is exit 6 and says it may have landed, with the show command to check', { timeout: 20_000 }, async () => {
+  const handler = (req, res) => {
+    req.resume()
+    if (req.method !== 'GET') return
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ transitions: [{ id: '11', name: 'Start', to: { name: 'In Progress', category: 'indeterminate' } }] }))
+  }
+  const out = await withServer(handler, (port) => runCliEnv(port, quick, 'transition', 'PAY-1', '11'))
+  assert.equal(out.status, 6, out.stderr)
+  assert.match(out.stderr, /did not answer POST \/api\/jira\/issue\/transition/)
+  assert.match(out.stderr, /the write may have landed; run `jira\.mjs show PAY-1` before retrying/)
+})
+
+test('headers that land and a body that never does is exit 6 too: one deadline bounds the whole exchange', { timeout: 20_000 }, async () => {
+  const handler = (req, res) => {
+    req.resume()
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' })
+    res.write('{"a')
+  }
+  const out = await withServer(handler, (port) => runCliEnv(port, quick, 'status'))
+  assert.equal(out.status, 6, out.stderr)
+  assert.match(out.stderr, /did not answer GET \/api\/jira within \d+ s — nothing was written/)
+})
+
 test('a body cut off mid-read is exit 3 with the unreadable sentence, not a stack trace', async () => {
   // Not the fake: it cannot promise more bytes than it sends. A raw server that announces 1000 and dies after 3 is the connection reset the fetch body meets.
   const server = http.createServer((req, res) => {

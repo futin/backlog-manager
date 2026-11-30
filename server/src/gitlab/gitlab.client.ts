@@ -1,5 +1,6 @@
 import { gitlabProjectId } from './remote.util';
 import type { RawDiscussion } from './review.util';
+import { numberHeader, transportMessage } from '../outbound.util';
 
 /**
  * A thin, read-only client over `fetch` for the four GitLab REST endpoints this app reads: `GET /user`, `GET /projects/:id/merge_requests`,
@@ -159,20 +160,4 @@ function errorMessage(body: unknown): string | null {
   if (typeof b.message === 'string' && b.message !== '') return b.message;
   if (typeof b.error === 'string' && b.error !== '') return b.error;
   return null;
-}
-
-function transportMessage(e: unknown): string {
-  if (!(e instanceof Error)) return String(e);
-  const cause: unknown = e.cause;
-  if (!(cause instanceof Error)) return e.message;
-  const code = (cause as { code?: unknown }).code;
-  const reason = cause.message !== '' ? cause.message : typeof code === 'string' ? code : '';
-  return reason === '' ? e.message : `${e.message}: ${reason}`;
-}
-
-function numberHeader(value: string | null): number | null {
-  if (value === null || value.trim() === '') return null;
-  const n = Number(value);
-  // Never negative: a `retry-after: -5` would otherwise put the 429 window in the past.
-  return Number.isFinite(n) && n >= 0 ? n : null;
 }

@@ -47,7 +47,9 @@ export class TrackerController {
    * payload so the client replaces its cache with the new ages. Guard →
    * validate (400: a `repo` that is not an `owner/name` string) → `sweepNow`: `not-armed` is a 409 (no token, or nothing
    * connected), `unknown` the 404 `GET /api/prs`'s writes use, `wait` a 429 with the later sleep end as `retryAt`. A 401, a 5xx or a transport failure
-   * inside the sweep is the poller's to record (`access`, `detail`) and is a 200 here: the request itself worked. The token is never in a body.
+   * inside the sweep is the poller's to record (`access`, `detail`) and is a 200 here: the request itself worked. The token is never in a body. A stalled
+   * GitHub holds one press for `GITHUB_SWEEP_WAIT_MS` (20 s) and no longer: `sweepNow` stops waiting there and the sweep finishes behind the answer (#643,
+   * #586's sentence for Jira and GitLab).
    */
   @Post('github/sweep')
   @HttpCode(200)

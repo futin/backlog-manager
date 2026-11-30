@@ -735,6 +735,11 @@ export interface PrResolvePayload {
 export const DEFAULT_GITLAB_INTERVAL: SyncInterval = '1m';
 /** How long the sweep route waits on the sweep it joined or started before answering anyway; the `JIRA_SAVE_SWEEP_WAIT_MS` precedent. */
 export const GITLAB_SWEEP_WAIT_MS = 20_000;
+/**
+ * How long `POST /api/github/sweep` waits on the sweep it joined or started before answering anyway (#643) — the GitLab and Jira bound. A GitHub sweep walks
+ * every connected repo, each request under the client's own deadline, so without it a stalled GitHub held one press for repos × deadline.
+ */
+export const GITHUB_SWEEP_WAIT_MS = 20_000;
 /** The 429 window when GitLab sends no `Retry-After`. */
 export const GITLAB_RATE_LIMIT_DEFAULT_MS = 60_000;
 /** Page requests one project may spend per sweep, across all three states; past it the project is `capped` and says `first N shown`. */

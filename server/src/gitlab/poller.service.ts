@@ -21,6 +21,7 @@ import { REVIEW_REREAD_MS, reviewState } from '../../../shared/review';
 import { readJiraConfig } from '../jira/config.util';
 import type { JiraLiveService } from '../jira/live.service';
 import { runGit } from '../git-run.util';
+import { boundedWait } from '../outbound.util';
 import { GITLAB_REVIEW_PAGES, gitlabEnv, gitlabReviewBot } from './env.util';
 import { GITLAB_PER_PAGE, GitlabClient, type GitlabResponse, type RawMr } from './gitlab.client';
 import { foldReview, type RawDiscussion } from './review.util';
@@ -723,17 +724,8 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     this.timer = null;
   }
 
-  /** Wait for `p`, at most `GITLAB_SWEEP_WAIT_MS`; answers whether it finished in time. The bound's timer is unref'd and cleared either way. */
-  private async bounded(p: Promise<void>): Promise<boolean> {
-    let timer: NodeJS.Timeout | undefined;
-    const bound = new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), GITLAB_SWEEP_WAIT_MS);
-      timer.unref?.();
-    });
-    try {
-      return await Promise.race([p.then(() => true as const, () => true as const), bound]);
-    } finally {
-      clearTimeout(timer);
-    }
+  /** Wait for `p`, at most `GITLAB_SWEEP_WAIT_MS`; answers whether it finished in time. `boundedWait` (`outbound.util.ts`), shared with Jira and GitHub. */
+  private bounded(p: Promise<void>): Promise<boolean> {
+    return boundedWait(p, GITLAB_SWEEP_WAIT_MS);
   }
 }
