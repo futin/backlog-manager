@@ -1,5 +1,5 @@
 import { QUIET_TITLE, type JiraSessionState } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
 import { sessionUrl } from './agents';
 import { elapsedSince, formatCreated } from './item-age';
 import { formatZonedClock } from './time-zone';
@@ -253,7 +253,7 @@ export function runLabel(link: JiraLink, skills: readonly { id: string; name: st
   if (a === null) return link.name;
   // A trigger-only review posted the request and nothing else (review-gate-mr-changes spec §5): it must not read as the review itself.
   if (a === 'review' && link.triggerOnly === true) return 'Request review · trigger only';
-  if (a === 'execute' || a === 'context' || a === 'review' || a === 'reply') return JIRA_BUILTIN_LABELS[a];
+  if (isJiraBuiltin(a)) return JIRA_BUILTIN_LABELS[a];
   // The name the skill had when the Run spawned wins over today's Settings: it is what ran, and it survives the skill's deletion. A link from before that was
   // kept falls back to the live list, and a skill found in neither reads as deleted — its bare `s_…` id told a person nothing.
   const skill = link.skillAtSpawn ?? skills.find((k) => k.id === a.skill);
