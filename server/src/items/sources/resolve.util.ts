@@ -62,6 +62,21 @@ export type ResolvedSource =
   | { kind: 'unsupported'; reason: string };
 
 /**
+ * The kinds every caller in this server asks `resolveSource` to honour: `github` alone, the one tracker adapter there is. Six files each held their own
+ * one-member literal until #657 — the poller, the PR cache, the trackers route, the sync route, the remote-runs derivation and `GithubSource`'s own
+ * `connectedRepos` — and a second adapter would have had to find all six, with nothing to say a seventh had been missed; this is now the one to change.
+ *
+ * It lives here, beside the function that reads it, because `items/sources/` is what `tracker/` and `orchestrator/` already import `resolveSource` from: an
+ * export from any of the six consumers would have put a controller or a service on another module's import list (`test/guards/server-layering.test.ts`).
+ * It stays a parameter of `resolveSource`, not a default, for the reason the next comment gives: the resolver knows nothing of which adapters a build has.
+ *
+ * The six loops that walk the registry with it are NOT folded into one helper: they differ in what they keep (a set of repos, repo → first project path, the
+ * projects on one repo, one row per project) and in how a registry that cannot be read is answered (`registry.load()` throws, `registryProjectsOr503` is a
+ * 503), so one helper would carry a mode flag per caller.
+ */
+export const TRACKER_SOURCE_KINDS: ReadonlySet<string> = new Set(['github']);
+
+/**
  * `known` is the set of kinds the CALLER has adapters for, passed in rather
  * than imported, so this function stays a pure read over the filesystem with
  * no knowledge of Nest, of the adapter registry, or of which build it is in.

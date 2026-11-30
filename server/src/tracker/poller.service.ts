@@ -8,7 +8,7 @@ import { GithubClient, isRepo, type GithubComment, type GithubIssue, type Github
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
 import { githubToken } from './token.util';
-import { resolveSource } from '../items/sources/resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
 import { GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, type SyncInterval } from '../../../shared/types';
@@ -846,7 +846,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.
    */
   syncOffBlock(projectPath: string): string | null {
-    const resolved = resolveSource(projectPath, KNOWN);
+    const resolved = resolveSource(projectPath, TRACKER_SOURCE_KINDS);
     if (resolved.kind !== 'tracker') return null;
     const repo = resolved.marker.repo;
     if (!isRepo(repo) || intervalFor(repo) !== 'off') return null;
@@ -861,7 +861,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   connectedRepos(): string[] {
     const seen = new Set<string>();
     for (const project of this.registry.load().projects) {
-      const resolved = resolveSource(project.path, KNOWN);
+      const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
       if (resolved.kind !== 'tracker') continue;
       const repo = resolved.marker.repo;
       if (isRepo(repo)) seen.add(repo);
@@ -1418,11 +1418,6 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     if (ok) state.labelsEnsured = true;
   }
 }
-
-/** The kinds `resolveSource` is told this loop can honour. `github` alone: the
- *  poller has nothing to do with any other adapter, and passing the service's
- *  whole key set in would couple this file to the module's provider list. */
-const KNOWN: ReadonlySet<string> = new Set(['github']);
 
 /** Re-exported so tests and the module can name the client type without
  *  reaching past this file into the transport. */

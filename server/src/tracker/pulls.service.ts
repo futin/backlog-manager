@@ -4,7 +4,7 @@ import { GithubClient, isRepo, type GithubResponse } from './github.client';
 import { TrackerPollerService, failureVerdict, type Access, type FailureVerdict } from './poller.service';
 import { readPull, readPullList, setAutoMerge, type PullOne } from './pulls.query';
 import { githubToken } from './token.util';
-import { resolveSource } from '../items/sources/resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import {
   MERGE_METHODS,
@@ -146,9 +146,6 @@ function openRow(one: PullOne): PullRequestRow | null {
 function answered(status: 200 | 202, outcome: PrWriteOutcome, re: PullOne | null): PrWriteAnswer {
   return { ok: true, status, result: { ok: true, outcome, pr: re === null ? null : openRow(re), reread: re !== null } };
 }
-
-/** The kinds `resolveSource` is asked to honour here — the poller's and the trackers route's set. */
-const KNOWN: ReadonlySet<string> = new Set(['github']);
 
 /** Newest update first — the list query's own order, restored after a splice adds or moves a row. ISO-8601 stamps from one source compare as strings. */
 function byUpdatedDesc(a: PullRequestRow, b: PullRequestRow): number {
@@ -494,7 +491,7 @@ export class PullRequestsService {
   private registeredRepos(): Map<string, string> {
     const repos = new Map<string, string>();
     for (const project of registryProjectsOr503(this.registry)) {
-      const resolved = resolveSource(project.path, KNOWN);
+      const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
       if (resolved.kind !== 'tracker') continue;
       const repo = resolved.marker.repo;
       if (isRepo(repo) && !repos.has(repo)) repos.set(repo, project.path);
