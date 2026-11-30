@@ -262,9 +262,9 @@ Set `BM_GITHUB_TOKEN` in `.env` (the scopes it needs are in [Configuration](#git
 <owner>/<repo>` for an empty store or `backlog.mjs import github` to move an existing one. From then on the project's items are issues, its claims are issue
 comments, and GitHub › PRs lists its open pull requests. The commands and what each refuses are in [the skills doc](docs/subsystems/skills.md).
 
-Tracker behaviour worth knowing: a claim is one issue comment per session, and the lowest live comment id wins; an issue filed by someone outside the repo
-cannot be executed until a groom of ours pins its body; and an `in-review` item becomes ready again by itself once the latest PR referencing it (`Closes`,
-`Fixes`, `Resolves` or `Refs #n`) merged into the default branch.
+Tracker behaviour worth knowing: a claim is one issue comment per session, and the lowest live comment id wins; an issue filed by someone without write
+access to the repo — a read-only org member included (#595) — cannot be executed until a groom of ours pins its body; and an `in-review` item becomes ready
+again by itself once the latest PR referencing it (`Closes`, `Fixes`, `Resolves` or `Refs #n`) merged into the default branch.
 
 ### 6. Optional: dispatch to Claude
 
@@ -582,5 +582,5 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 25e6812e49d1f06d896f68ae686b9367e2686600
 -->
