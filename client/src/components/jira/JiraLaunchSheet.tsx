@@ -9,6 +9,7 @@ import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { EFFORT_OPTIONS, LAUNCH_SURFACE_OPTIONS, MODEL_OPTIONS, modelEffortFlags, sessionUrl } from '../../lib/agents';
 import {
+  AgentsRefusal,
   branchDispatchFields,
   defaultModeFor,
   displayPath,
@@ -135,7 +136,11 @@ export function JiraLaunchSheet({
       ? null
       : { project: skillReview.mr.project, iid: skillReview.mr.iid, url: skillReview.mr.webUrl, source: skillReview.mr.sourceBranch, target: skillReview.mr.targetBranch };
   const botReview = review !== undefined && 'half' in review ? review : null;
-  const reviewWire = botReview === null ? undefined : { half: botReview.half, mr: { project: botReview.mr.project, iid: botReview.mr.iid } };
+  // The half is the sheet's own state, not the prop's: a request Start that finds a session live on the MR's branch is answered 409 `half: 'trigger'` (spec §5,
+  // "409 switch"), and the same sheet then becomes the trigger-only one without closing. It starts as the half the button named.
+  const [half, setHalf] = useState<ReviewHalf | null>(botReview?.half ?? null);
+  const trigger = botReview !== null && half === 'trigger';
+  const reviewWire = botReview === null || half === null ? undefined : { half, mr: { project: botReview.mr.project, iid: botReview.mr.iid } };
   const previewReview = skillMr !== null ? { skillMr } : reviewWire;
 
   const [action, setAction] = useState<JiraAction>(initialAction);
@@ -182,7 +187,7 @@ export function JiraLaunchSheet({
   const actionKey = jiraActionParam(action);
   // The last session's branch is a preference only in that session's own repository: switching away re-seeds from the new repository's refs without it.
   const preferred = link !== null && link.repo === repo ? link.branch : null;
-  const branch = useBranchState(action, repo, issue.key, issue.summary, data?.repoDefaults?.[repo], review?.mr.sourceBranch ?? null, preferred);
+  const branch = useBranchState(action, repo, issue.key, issue.summary, data?.repoDefaults?.[repo], review?.mr.sourceBranch ?? null, preferred, trigger);
   const branchSent = branch.ready && branch.refusal === null;
   // The hint is drawn only when a field was actually taken from the link: a repository among several (a single mapped path is the same either way), an Open
   // in that is drawn, or a branch the refs still list. `now` ticks a minute at a time only while there is a link to age.
@@ -212,7 +217,7 @@ export function JiraLaunchSheet({
   // Copy prompt are disabled — and the moment it settles the key changes once, so `useFetched` starts exactly one request for it. Start can therefore
   // never send a choice other than the one the preview was composed for: any edit after the answer makes the key differ again and the answer reads stale.
   const previewable = branchSent && settled !== null && settled.choice === choiceKey;
-  const preview = useFetched(previewable ? () => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview) : null, [issue.key, actionKey, repo, choiceKey]);
+  const preview = useFetched(previewable ? () => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview) : null, [issue.key, actionKey, repo, choiceKey, half]);
   const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
 
   const promptText = preview.status === 'ok' ? preview.value : null;
@@ -223,6 +228,8 @@ export function JiraLaunchSheet({
   // to the generated text exactly drops it, so an untouched-looking box is never sent as a custom prompt.
   const [edited, setEdited] = useState<{ text: string; base: string } | null>(null);
   const editPrompt = (text: string): void => {
+    // A trigger-only prompt is read-only (spec §5, "No edited prompt"): the server refuses an edited one, and the box is `readOnly`, so this is the second lock.
+    if (trigger) return;
     const base = edited?.base ?? promptText ?? '';
     setEdited(text === base ? null : { text, base });
   };
@@ -308,7 +315,7 @@ export function JiraLaunchSheet({
           remoteControl: remoteControl && !desktop,
           ...(offersDesktop && pickedSurface !== null ? { surface: pickedSurface } : {}),
           // Only an edit is sent: without one the server composes the prompt AFTER its writes, so the session reads the status the ticket now has.
-          ...(edited !== null ? { prompt: edited.text } : {})
+          ...(edited !== null && !trigger ? { prompt: edited.text } : {})
         }),
       {
         onSuccess: (result) => {
@@ -320,6 +327,13 @@ export function JiraLaunchSheet({
         // nudge a landed Start triggers) and `Move to` goes back to `leave as is`, because the fresh read no longer offers that transition and a second Start
         // sending it would be a 400 `transition not offered` the reader could only clear by hand. A refusal before any write carries no such sentence.
         onError: (err) => {
+          // The 409's `half` names what the sheet should offer now. The edit is dropped with the switch — the server refuses an edited trigger prompt, and the
+          // text was written for the other half — and the changed half re-keys the preview, so a new one is asked for before Start can fire again. The error line
+          // still renders (nothing is returned), saying why the tile changed.
+          if (err instanceof AgentsRefusal && err.half === 'trigger' && botReview !== null) {
+            setHalf('trigger');
+            setEdited(null);
+          }
           if (!jiraWritesStand(errorMessage(err))) return;
           setTransitionId('');
           onWrote();
@@ -366,8 +380,11 @@ export function JiraLaunchSheet({
       : [
           {
             key: 'review',
-            title: skillReview !== null ? (skills.find((k) => k.id === skillReview.skill)?.name ?? `skill ${skillReview.skill}`) : botReview?.half === 'fix' ? 'Fix review' : 'Request review',
-            sub: skillReview !== null ? `on !${skillReview.mr.iid} · ${skillReview.mr.sourceBranch}` : `mr-review-loop on !${review.mr.iid}`,
+            title: skillReview !== null ? (skills.find((k) => k.id === skillReview.skill)?.name ?? `skill ${skillReview.skill}`) : half === 'fix' ? 'Fix review' : 'Request review',
+            sub:
+              skillReview !== null
+                ? `on !${skillReview.mr.iid} · ${skillReview.mr.sourceBranch}`
+                : `${trigger ? 'trigger only · ' : ''}mr-review-loop on !${review.mr.iid}`,
             glyph: 'play',
             on: true,
             pick: () => undefined
@@ -520,7 +537,7 @@ export function JiraLaunchSheet({
             <span className="set-name">Prompt</span>
             {sentText !== null ? (
               <div className="launch-code">
-                <textarea aria-label="Prompt" className="sheet-prompt" rows={8} value={sentText} onChange={(e) => editPrompt(e.target.value)} />
+                <textarea aria-label="Prompt" className="sheet-prompt" rows={8} value={sentText} readOnly={trigger} onChange={(e) => editPrompt(e.target.value)} />
                 {canCopy && (
                   // Same handler as the foot's Copy prompt. A fixed accessible name: the foot's chip carries the `Copied` state for a screen reader, and two
                   // buttons announcing it would be one fact said twice.

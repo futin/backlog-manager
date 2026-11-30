@@ -1604,6 +1604,82 @@ describe('JiraLaunchSheet — review mode', () => {
   });
 });
 
+describe('JiraLaunchSheet — trigger-only review mode', () => {
+  const MR = { project: 'dev/pay', iid: 16111, sourceBranch: 'feat/x' };
+  const TRIGGER: ReviewProp = { half: 'trigger', mr: MR, repos: ['/Users/ada/pay', '/Users/ada/pay-web'] };
+  const REQUEST: ReviewProp = { half: 'request', mr: MR, repos: ['/Users/ada/pay', '/Users/ada/pay-web'] };
+  const bodies = (): Record<string, unknown>[] => calls.filter((c) => c.url === '/api/agents/dispatch-jira').map((c) => JSON.parse(String(c.init?.body)));
+  const open = async (review: ReviewProp): Promise<void> => {
+    mount({ initialAction: 'review', review });
+    await userEvent.click(repoPick('pay'));
+    await waitFor(() => expect(promptBox().value).not.toBe(''));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
+  };
+
+  it('draws one pressed Request review tile with the trigger-only sub-line, and previews with half=trigger', async () => {
+    await open(TRIGGER);
+    const tiles = within(within(dialog()).getByRole('group', { name: 'Action' })).getAllByRole('button');
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0]).toHaveAccessibleName('Request review');
+    expect(tiles[0]).toHaveAttribute('aria-pressed', 'true');
+    expect(tiles[0]).toHaveTextContent('trigger only · mr-review-loop on !16111');
+    expect(promptReads().some((u) => u.searchParams.get('half') === 'trigger')).toBe(true);
+  });
+
+  it('locks the branch to none and Start sends mode none, half trigger and no prompt', async () => {
+    await open(TRIGGER);
+    expect(within(dialog()).getByText('No checkout — posts the review trigger only')).toBeInTheDocument();
+    expect(within(dialog()).queryByRole('group', { name: 'Branch mode' })).not.toBeInTheDocument();
+    expect(promptReads().every((u) => u.searchParams.get('mode') === 'none')).toBe(true);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    await waitFor(() => expect(bodies()).toHaveLength(1));
+    expect(bodies()[0]).toMatchObject({ action: 'review', half: 'trigger', mode: 'none', mr: { project: 'dev/pay', iid: 16111 } });
+    expect(bodies()[0]).not.toHaveProperty('prompt');
+    expect(bodies()[0]).not.toHaveProperty('branch');
+  });
+
+  it('draws the prompt read-only, with Copy still offered', async () => {
+    setClipboard({ writeText: jest.fn().mockResolvedValue(undefined) });
+    await open(TRIGGER);
+    expect(promptBox()).toHaveAttribute('readonly');
+    await userEvent.type(promptBox(), 'x');
+    expect(within(dialog()).queryByText(/^edited ·/)).not.toBeInTheDocument();
+    expect(within(dialog()).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+  });
+
+  it('a 409 naming half trigger switches the tile, drops the edit, re-previews with half=trigger and a second Start sends no prompt', async () => {
+    server.dispatch = { status: 409, body: { error: 'a session is live on feat/x — the sheet now offers trigger-only', half: 'trigger' } };
+    await open(REQUEST);
+    await userEvent.type(promptBox(), ' more');
+    await waitFor(() => expect(within(dialog()).getByText(/^edited ·/)).toBeInTheDocument());
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('the sheet now offers trigger-only');
+    expect(bodies()[0]).toMatchObject({ half: 'request', prompt: expect.stringContaining(' more') });
+    expect(tile('Request review')).toHaveTextContent('trigger only');
+    await waitFor(() => expect(promptReads().some((u) => u.searchParams.get('half') === 'trigger')).toBe(true));
+    expect(within(dialog()).queryByText(/^edited ·/)).not.toBeInTheDocument();
+    expect(within(dialog()).getByText('No checkout — posts the review trigger only')).toBeInTheDocument();
+    server.dispatch = { status: 200, body: { sessionId: 's1' } };
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    await waitFor(() => expect(bodies()).toHaveLength(2));
+    expect(bodies()[1]).toMatchObject({ half: 'trigger', mode: 'none' });
+    expect(bodies()[1]).not.toHaveProperty('prompt');
+  });
+
+  it('a 409 with no half leaves the tile alone and shows the error', async () => {
+    server.dispatch = { status: 409, body: { error: 'a review is already starting on feat/x' } };
+    await open(REQUEST);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('a review is already starting on feat/x');
+    expect(tile('Request review')).not.toHaveTextContent('trigger only');
+    expect(promptReads().some((u) => u.searchParams.get('half') === 'trigger')).toBe(false);
+  });
+});
+
 /*
   The button's whole path (spec §5.4): the CodeRabbit row in Jira Detail's Delivery pane, through `JiraView`, opens the launch sheet over the dialog. The
   ruling this pins: `onReview` is threaded from `JiraView`'s launch state through `JiraDetail` into `DeliveryPane`; without that the row's button did nothing.

@@ -1666,10 +1666,29 @@ export function removeCommand(t: JiraWorktree): string {
   return `git -C ${shellQuote(t.repo)} worktree remove ${shellQuote(t.path)}`;
 }
 
-/** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`). */
+/**
+ * A refusal from an agents route: the server's sentence as `message`, plus the `half` its 409 named when a review's dispatch finds a session live on the MR's
+ * branch (`'trigger'` — the half the sheet should now offer). The sheet reads the field, never the sentence, to switch (spec §5, "409 switch"); every other
+ * refusal leaves `half` undefined.
+ */
+export class AgentsRefusal extends Error {
+  constructor(
+    message: string,
+    readonly half?: ReviewHalf
+  ) {
+    super(message);
+    this.name = 'AgentsRefusal';
+  }
+}
+
+/** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`) as an `AgentsRefusal`. */
 async function postAgents<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(await failureOf(res));
+  if (!res.ok) {
+    const refusal: unknown = await res.json().catch(() => null);
+    const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
+    throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
+  }
   return (await res.json()) as T;
 }
 
