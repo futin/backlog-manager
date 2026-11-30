@@ -110,7 +110,8 @@ is not on the branch, and, when one is, a review that touches no code.
 ### 3. The location of a session (one rule, client and server)
 
 **The narrowing applies only where a fresh row says where the session is. Everywhere else, today's rules stand unchanged.** *(Doc-review 1-1, 1-10, 1-11: the
-rule is per link, never global, and it never blocks anything today does not.)*
+rule is per link, never global.)* It blocks nothing today does not, with one exception: a LOCATED link whose row sits idle on the MR's branch blocks, where
+today a row counts only while `working`/`question` (an idle session there can push when it wakes). Unlinked rows stay active-only. *(Doc-review 2-4.)*
 
 **Usable rows.** The rows are usable when the last reconciler tick reached the dashboard and at least one good read exists: server-side `up && rowsAtMs !==
 null` (`live.service.ts`), client-side the sessions payload's `reachable && rowsAt !== null` (`JiraSessionsPayload`). Nothing else makes them unusable — a list
@@ -153,6 +154,12 @@ The client's gate answer becomes `{ name, where, kind }`: `kind` is `branch` or 
 | `branch` | **trigger-only** (§5) — enabled | blocked, today's copy | blocked, today's copy |
 | `ticket` | blocked, today's copy | blocked, today's copy | blocked, today's copy |
 
+**A live review on the ticket is always `ticket`.** A live `run` link on the key whose `action` is `'review'` (a full or a trigger-only review), located or not,
+counts as `ticket` for `Request review` and the review skills, with today's sentence — so a second trigger is never offered while the first session lives,
+whatever the sweep cadence (sync `off` included). `Fix review`'s own handling of a live review link (`liveReviewLink` → `Open session`) is unchanged, except a
+trigger link never counts as one (§5). Server-side, the review's key reservation refuses on such a link with today's `<KEY> already has a session`.
+*(Doc-review 2-2.)*
+
 Then the changes gate, on top: with `changes.files === 0` the `Request review` split and the review skills are blocked whatever the session gate says, with the
 reason line `!16111 has no changes yet — Request review waits for a push.` (skills: `… — Review waits for a push.`). `Fix review` is not changes-gated (open
 findings imply code). `changes === null` blocks nothing.
@@ -183,6 +190,10 @@ findings imply code). `changes === null` blocks nothing.
   skip Steps 2 and 3, post the trigger comment the trigger step names with the same fallback). Then: stop. Do not wait for the review, do not check out,
   edit, commit or push anything, and say that another session is working on the branch and the findings will be fixed with `Fix review` once it is free. The
   `missing`-skill sentence stays. It must fit `JIRA_PROMPT_MAX` (no workspace block is added for mode `none`).
+- **No edited prompt.** A trigger spawns only the composed trigger text, because an edited prompt is spawned as written (`jira-dispatch.service.ts`, the
+  `req.prompt` branch before `composeJiraPrompt`) and a trigger holds no branch on an occupied one. The sheet's prompt box is read-only for a trigger (Copy
+  stays), the 409 `half: 'trigger'` switch drops any edit before re-previewing, and dispatch 400s a `trigger` that carries `prompt`: `a trigger-only review
+  takes no edited prompt`. *(Doc-review 2-1.)*
 - **Defaults on the sheet.** As `request`'s (surface, model, assign/transition off). Permission mode: the builder may default it lower than `request`'s
   `acceptEdits`, since it edits nothing; the spawn ceiling still clamps.
 - **Copy.** The split keeps the label `Request review` and is ENABLED. The reason line under the row: `<b>jira TIMIFY-28671</b> is live on <branch> — Request
@@ -234,7 +245,10 @@ made it a trigger — and no hold is set; for `request`, `fix` and skills it ref
   - trigger link: a live link whose half is `trigger` is not `liveReviewLink`, and its label reads `Request review · trigger only`;
   - poller: an open MR's `changes` from a 200 detail read; kept on a failed detail read; kept on a stop; `null` for merged/closed;
   - `reviewGate`: the 28671 shape (live `run` link, stored branch = MR branch, row on another branch in the main checkout) → `null`; row on the MR branch
-    (idle) → `branch`; no row, stored branch = MR branch → `branch`; no row, no stored branch, `run` on the key → `ticket`; a `starting` entry → `ticket`;
+    (idle) → `branch`; no row, stored branch = MR branch, link on ANOTHER key (or `how` `branch`/`manual`) → `branch`; the same with the `run` link on the
+    ticket's key → `ticket` (`ticket` wins); no row, no stored branch, `run` on the key → `ticket`; a `starting` entry → `ticket`; a live `review` link on
+    the key, located elsewhere → `ticket` (full and trigger-only alike);
+  - dispatch: a `trigger` carrying `prompt` → 400 `a trigger-only review takes no edited prompt`;
   - dispatch `branchBusy` (server only — the client never sees unlinked rows, doc-review 1-6): an unlinked active row on the branch → occupied by a session
     (`request` 409 with `half: 'trigger'`, `trigger` passes); another dispatch's hold on the branch → `a review is already starting on <branch>`;
   - dispatch: each 409/400 of §5 and §6, the 28671 shape dispatching a full `request`, a `trigger` composing the trigger prompt and taking no branch hold, a
