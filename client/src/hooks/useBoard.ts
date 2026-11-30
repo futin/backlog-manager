@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { hasSyncingTracker } from '../lib/tracker';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
-import type { ItemsIndex, ProjectSummary } from '../../../shared/types';
+import { TRACKER_POLL_MS, type ItemsIndex, type ProjectSummary } from '../../../shared/types';
 
 /**
  * How long after one re-read of the payload settles the next starts, while a
@@ -14,11 +14,11 @@ import type { ItemsIndex, ProjectSummary } from '../../../shared/types';
  * the board claim the items are older than they are, while a faster one would
  * ask the same question twice for the same answer.
  *
- * Not imported from the server's constant: this module is bundled into the
- * browser and `poller.service.ts` imports Nest. The number is small, the two
- * are pinned together by `test/tracker/tracker-board.test.tsx`.
+ * Derived from `TRACKER_POLL_MS` in `shared/types.ts` since #657: the browser bundle could never import `poller.service.ts`, which imports Nest, so this
+ * was a hand copy of the number; the tick now lives in `shared/`, which both sides import. `test/tracker/tracker-board.test.tsx` still pins the two equal,
+ * now as a check that nobody turns the derivation back into a literal.
  */
-export const BOARD_TRACKER_POLL_MS = 15_000;
+export const BOARD_TRACKER_POLL_MS = TRACKER_POLL_MS;
 
 export interface BoardState {
   items: ItemsIndex | null;

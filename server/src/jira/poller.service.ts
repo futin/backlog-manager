@@ -24,7 +24,8 @@ import {
   type JiraProjectRef,
   type JiraStatusPayload,
   type JiraThreadPayload,
-  type JiraTransition
+  type JiraTransition,
+  JIRA_POLL_MS
 } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
 import { adfToMarkdown, replyDoc } from './adf';
@@ -185,8 +186,9 @@ export const SWEEP_FLOOR_MS = 5_000;
 /** What `sweepNow` answers; the route maps `not-armed` to a 409 and `wait` to a 429 carrying `retryAt`. */
 export type SweepNowResult = { kind: 'done' } | { kind: 'not-armed' } | { kind: 'wait'; retryAt: number };
 
-/** The base tick, the GitHub poller's. Every `SyncInterval` is a whole number of these, so the tick is the resolution and no board needs its own timer. */
-export const JIRA_POLL_MS = 15_000;
+/** The base tick, the GitHub poller's. Every `SyncInterval` is a whole number of these, so the tick is the resolution and no board needs its own timer.
+ *  Its one home is `shared/types.ts` since #657, so the client's status floor derives from it; re-exported here so the poller's importers keep their import. */
+export { JIRA_POLL_MS };
 /**
  * The longest a board save waits for its own sweep — and the longest the site-wide `Sync now` and the Mentions page's check now wait for theirs (#586); past
  * it the route answers and the sweep finishes on its own.

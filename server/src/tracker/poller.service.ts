@@ -11,7 +11,7 @@ import { githubToken } from './token.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
-import { GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, type SyncInterval } from '../../../shared/types';
+import { GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
 
 /**
@@ -64,11 +64,9 @@ import { boundedWait } from '../outbound.util';
  * with a budget.
  */
 
-/** One poll every fifteen seconds (spec §5.1). One named constant, one home:
- *  the budget arithmetic in the spec — four repos at two requests per tick,
- *  1,920 an hour before `304`s against a 5,000 limit — is arithmetic over THIS
- *  number, so a second copy of it would make the spec wrong somewhere. */
-export const TRACKER_POLL_MS = 15_000;
+/** One poll every fifteen seconds (spec §5.1). Its one home is `shared/types.ts` since #657, so the client can derive its cycle from it; re-exported here
+ *  so every importer of the poller's tick keeps its import. */
+export { TRACKER_POLL_MS };
 
 /** Two "Sync now" presses closer than this share one sweep's answer: the second spends no call (spec §5; the Jira poller exports its own, same value). */
 export const SWEEP_FLOOR_MS = 5_000;

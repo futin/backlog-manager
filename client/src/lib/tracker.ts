@@ -2,7 +2,7 @@ import { elapsedSince } from './item-age';
 import { runIsLive } from './run-time';
 import { formatZonedClock } from './time-zone';
 import { claimHeartbeatLive } from '../../../shared/agent';
-import { SYNC_INTERVALS } from '../../../shared/types';
+import { SYNC_INTERVALS, TRACKER_POLL_MS } from '../../../shared/types';
 import type { BacklogItem, OrchestratorRun, ProjectSummary, SyncInterval, TrackerPlatform, TrackerProjectRow, TrackersPayload } from '../../../shared/types';
 
 /**
@@ -53,15 +53,19 @@ export function polledPhrase(polledAt: string | null, now: number, last = false)
   return age === null ? 'not polled yet' : `${last ? 'last polled' : 'polled'} ${age} ago`;
 }
 
+/** The measured length of one poller tick: a sweep makes two requests per repo, so its stamp lands a little after the interval fires. */
+const TRACKER_TICK_MS = 2_000;
+
 /**
- * One poll cycle as the client measures it: the server's `TRACKER_POLL_MS` (15 s, `server/src/tracker/poller.service.ts`) plus the measured length of a
- * tick (a sweep makes two requests per repo, so the stamp lands a little after the interval fires). It equals `TRACKER_POLL_WINDOW_MS` in
- * `skills/backlog-orchestrate/tools/orchestrate.mjs`, which asks the same question — "how long until a poll must have happened" — from the driver's side.
+ * One poll cycle as the client measures it: the server's `TRACKER_POLL_MS` (15 s, `shared/types.ts`) plus the measured length of a tick
+ * (`TRACKER_TICK_MS`). Derived from the server's tick since #657 rather than written as the literal 17 000, so a change to the poller's tick moves the chip's
+ * bar and `useTrackers`' schedule with it. It equals `TRACKER_POLL_WINDOW_MS` in `skills/backlog-orchestrate/tools/orchestrate.mjs`, which asks the same
+ * question — "how long until a poll must have happened" — from the driver's side.
  *
  * The ONE client-side home of the cycle (the tracker strip spec, §4): the chip's bar fraction, its overdue threshold and `useTrackers`' fetch schedule all
  * read this, so the bar that reaches its end and the fetch that snaps it back cannot disagree about when the end is.
  */
-export const TRACKER_CYCLE_MS = 17_000;
+export const TRACKER_CYCLE_MS = TRACKER_POLL_MS + TRACKER_TICK_MS;
 
 /**
  * One repo's cycle on its own interval (#17): one client cycle per server tick the interval spans — `TRACKER_CYCLE_MS` × interval ÷ 15 s — so `15s`, and
