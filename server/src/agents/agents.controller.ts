@@ -7,6 +7,7 @@ import { WatchdogService } from './watchdog.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { readAgentsConfig } from './config.util';
+import { WatchdogConfigUnreadableError } from '../orchestrator/watchdog-config.util';
 import { dashboardSessionDetail } from './dashboard-sessions.util';
 import { isSessionId } from '../jira/session-id.util';
 import { isAgentAction } from '../../../shared/agent';
@@ -459,6 +460,11 @@ export class AgentsController {
    * `writeWatchdogConfig`'s job alone (Task 1's own tests already cover
    * every clamp case), and re-clamping here would be a second copy of that
    * logic with its own chance to drift from `WATCHDOG_LIMITS`.
+   *
+   * A save over a `watchdog.json` that exists but cannot be read or parsed is
+   * a 409 `{ error }` (`WatchdogConfigUnreadableError`, #641, the #270 rule),
+   * the file left byte-identical; the throw lands before `configure` arms or
+   * ticks, and any other write failure stays Nest's 500.
    */
   @UseGuards(SameOriginPostGuard)
   @Post('watchdog/config')
@@ -473,7 +479,12 @@ export class AgentsController {
     if (b.tickMs !== undefined) patch.tickMs = b.tickMs as WatchdogConfig['tickMs'];
     if (b.graceMs !== undefined) patch.graceMs = b.graceMs as WatchdogConfig['graceMs'];
     if (b.maxAttempts !== undefined) patch.maxAttempts = b.maxAttempts as WatchdogConfig['maxAttempts'];
-    return this.watchdog.configure(patch);
+    try {
+      return this.watchdog.configure(patch);
+    } catch (e) {
+      if (e instanceof WatchdogConfigUnreadableError) throw new HttpException({ error: e.message }, 409);
+      throw e;
+    }
   }
 
   /**

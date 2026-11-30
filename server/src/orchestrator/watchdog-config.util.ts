@@ -187,6 +187,11 @@ export function clampWatchdogConfig(raw: unknown): WatchdogConfig {
  *   'object'` in JS, and an array counts too even though `Array.isArray`
  *   is not `typeof`'s business — neither is a config, whatever the
  *   language quirks say about their `typeof`.
+ *
+ * This leniency is the READER's alone. `writeWatchdogConfig` reads the file
+ * itself and refuses a file that exists but cannot be read or parsed
+ * (`WatchdogConfigUnreadableError`, #641, the #270 rule), because merging a
+ * patch over these defaults would replace the operator's other fields.
  */
 export function readWatchdogConfig(file: string = watchdogFile()): WatchdogConfig {
   let text: string;
@@ -210,6 +215,22 @@ export function readWatchdogConfig(file: string = watchdogFile()): WatchdogConfi
 }
 
 /**
+ * Thrown by `writeWatchdogConfig` — the writer only, never the reader — when
+ * the file EXISTS but cannot be read as JSON (or cannot be read at all, for
+ * any reason but not existing), and mapped to a 409 by
+ * `POST /api/agents/watchdog/config`. A class so the route can tell this
+ * refusal — a state of the file the operator has to repair by hand — from an
+ * I/O failure in the write itself, which stays a 500. `GitlabSyncUnreadableError`'s
+ * twin (#641, the #270 rule).
+ */
+export class WatchdogConfigUnreadableError extends Error {
+  constructor(readonly file: string, reason: string) {
+    super(`settings/watchdog.json ${reason} — fix or delete it by hand; nothing was written`);
+    this.name = 'WatchdogConfigUnreadableError';
+  }
+}
+
+/**
  * Merge `patch` over the current effective config, clamp the result, and
  * write it atomically — the one write path for this file, called by
  * `POST /api/agents/watchdog/config` (design §5.3), through
@@ -226,9 +247,44 @@ export function readWatchdogConfig(file: string = watchdogFile()): WatchdogConfi
  *
  * Written through `writeJsonAtomic`: a reader can only ever see the old
  * complete file or the new complete one.
+ *
+ * The merge base is read HERE, not through `readWatchdogConfig`, because the
+ * reader's leniency is wrong for a writer (#641, the #270 rule
+ * `writeGitlabInterval` and `writeSyncInterval` already follow). A reader that
+ * degrades an unparsable file to defaults costs one sweep on defaults; a
+ * writer that merged its patch over those defaults replaced a hand-edit with
+ * one stray comma by defaults in every field the patch did not name — the
+ * operator's tickMs, graceMs and maxAttempts gone, nothing on disk to recover
+ * them from. So: a missing file (ENOENT) merges over `DEFAULT_WATCHDOG_CONFIG`
+ * as a fresh install always has; a file that cannot be read for any other
+ * reason, or does not parse as JSON, warns naming it and throws
+ * `WatchdogConfigUnreadableError` with the file byte-identical; a file that
+ * parsed but is not a plain object merges over the defaults and is replaced,
+ * since it holds no field to preserve (the tracker and GitLab writers draw
+ * the same line); an object merges over `clampWatchdogConfig(raw)`, exactly
+ * the value `readWatchdogConfig` returns for it.
  */
 export function writeWatchdogConfig(patch: unknown, file: string = watchdogFile()): WatchdogConfig {
-  const current = readWatchdogConfig(file);
+  let current: WatchdogConfig = DEFAULT_WATCHDOG_CONFIG;
+  let text: string | null = null;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`${file}: cannot be read (${(e as Error).message}) — refusing to overwrite it`);
+      throw new WatchdogConfigUnreadableError(file, 'cannot be read');
+    }
+  }
+  if (text !== null) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      console.warn(`${file}: exists but does not parse as JSON — refusing to overwrite it`);
+      throw new WatchdogConfigUnreadableError(file, 'does not parse as JSON');
+    }
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) current = clampWatchdogConfig(raw);
+  }
   const p = (patch && typeof patch === 'object' ? patch : {}) as Partial<WatchdogConfig>;
   const merged: Partial<WatchdogConfig> = { ...current };
   if ('enabled' in p) merged.enabled = p.enabled;

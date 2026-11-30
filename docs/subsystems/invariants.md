@@ -2717,9 +2717,11 @@ the server writes and the tool reads" above), `settings/review.json` (#507, belo
 The third file is `settings/tracker-sync.json` (#17, `server/src/tracker/sync-config.util.ts`), each connected repo's sync interval on this machine. It joins
 `settings/` for `watchdog.json`'s reason — it is how eagerly THIS server asks GitHub, which no skill has anything to say about and which would differ between
 two machines on one repo, so it cannot live in the committed marker — and it follows that file's posture point for point: read fresh, never cached, every
-failure reading as the default (`15s`), one writer (`writeSyncInterval`, reached only from `POST /api/trackers/sync`), written through `writeJsonAtomic`. One departure
-(#270): the WRITER refuses a file that exists but does not parse — a 409, the file untouched — because it rewrites the whole map, and rewriting from `{}`
-would silently reset every other repo to `15s`; reading it as the default is harmless, replacing it is not. It is a map, not
+failure reading as the default (`15s`), one writer (`writeSyncInterval`, reached only from `POST /api/trackers/sync`), written through `writeJsonAtomic`. Its
+WRITER refuses a file that exists but does not parse (#270) — a 409, the file untouched — because it rewrites the whole map, and rewriting from `{}`
+would silently reset every other repo to `15s`; reading it as the default is harmless, replacing it is not. That was a departure from `watchdog.json` until
+#641 found the same erasure there — a one-field save merged over the reader's defaults and reset the other three knobs — and gave `writeWatchdogConfig` the same
+refusal (`WatchdogConfigUnreadableError`, a 409 from `POST /api/agents/watchdog/config`); its reader still degrades to defaults. It is a map, not
 a fixed object, so validation is per entry: a bad value costs its own repo its setting, never a neighbour's. No skill reads it; `backlog.mjs` learns of it only
 through the 409 the server answers while a repo is `off`.
 
