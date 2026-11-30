@@ -572,8 +572,15 @@ describe('GET /api/jira/prompt', () => {
       expect((await get(q({ ...review, mrProject: '../x' })).expect(400)).body).toEqual({ error: 'mr must be { project, iid }' });
     });
 
-    it('400 half must be request or fix', async () => {
-      expect((await get(q({ ...review, half: 'both' })).expect(400)).body).toEqual({ error: 'half must be request or fix' });
+    it('400 half must be request, fix or trigger', async () => {
+      expect((await get(q({ ...review, half: 'both' })).expect(400)).body).toEqual({ error: 'half must be request, fix or trigger' });
+    });
+
+    it('200 the trigger text for half=trigger, with no gate check', async () => {
+      const res = await get(q({ ...review, half: 'trigger' })).expect(200);
+      expect(res.text).toContain('!15958');
+      expect(res.text).toMatch(/then stop/i);
+      expect(res.text).not.toContain('fix them, verify, push');
     });
   });
 

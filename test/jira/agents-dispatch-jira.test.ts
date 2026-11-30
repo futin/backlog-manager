@@ -891,8 +891,8 @@ describe('review', () => {
       ['a zero iid', { mr: { project: PROJECT, iid: 0 } }, 'mr must be { project, iid }'],
       ['a fractional iid', { mr: { project: PROJECT, iid: 4.2 } }, 'mr must be { project, iid }'],
       ['a string iid', { mr: { project: PROJECT, iid: '42' } }, 'mr must be { project, iid }'],
-      ['no half', { half: undefined }, 'half must be request or fix'],
-      ['a capitalised half', { half: 'Fix' }, 'half must be request or fix'],
+      ['no half', { half: undefined }, 'half must be request, fix or trigger'],
+      ['a capitalised half', { half: 'Fix' }, 'half must be request, fix or trigger'],
       ['openMr on a review', { openMr: true }, 'openMr is only for execute with a branch'],
       ['an unknown action, mr and half present', { action: 'reveiw' }, 'action must be execute, context, review, reply or { skill: <id> }']
     ])('400 for %s', async (_label, over, error) => {

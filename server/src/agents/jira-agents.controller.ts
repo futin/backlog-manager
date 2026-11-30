@@ -70,7 +70,7 @@ export class JiraAgentsController {
       const mr = mrBody !== null && typeof mrBody.iid === 'number' ? parseReviewMr(mrBody.project, mrBody.iid) : null;
       if (mr === null) throw new HttpException({ error: 'mr must be { project, iid }' }, 400);
       const half = parseReviewHalf(body.half);
-      if (half === null) throw new HttpException({ error: 'half must be request or fix' }, 400);
+      if (half === null) throw new HttpException({ error: 'half must be request, fix or trigger' }, 400);
       review = { mr, half };
     }
     // A skill may carry an MR (spec §6): a review skill must, a run skill must not — but that pairing needs the skill's group, so it is the service's, after

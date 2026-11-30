@@ -241,7 +241,7 @@ export class JiraDispatchService {
     const half = req.half;
     // The controller rebuilds a review request with both; a caller that skipped it is the controller's 400, in its words.
     if (mrRef === undefined) throw new HttpException({ error: 'mr must be { project, iid }' }, 400);
-    if (half === undefined) throw new HttpException({ error: 'half must be request or fix' }, 400);
+    if (half === undefined) throw new HttpException({ error: 'half must be request, fix or trigger' }, 400);
     const mr = this.openMrOrThrow(req.key, mrRef);
     const candidates = this.candidatesOrThrow(req, project, repo, mr);
     if (mr.review === null) throw new HttpException({ error: `no review state for !${mr.iid} yet` }, 409);
