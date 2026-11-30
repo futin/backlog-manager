@@ -131,6 +131,10 @@ export function removeLock(dir) {
 //     file once the recovery is recorded, and `restoreClaim` puts it back if the recovery could not be.
 //
 // `judgedRaw` is `null` for a lock that could not be read when judged; it matches a claimed file that cannot be read either, since both mean "unreadable".
+//
+// TWIN: `claimStale` in `skills/pr-resolve/tools/pr-resolve-lib.mjs` copies this rule for pr-resolve's per-PR locks, handed the lock file's path rather
+// than its directory. `test/guards/lock-claim-twin.test.ts` runs both over the same cases (#657); this copy is the original, and a change to one is a change
+// to both.
 export function claimStaleLock(dir, judgedRaw) {
   const file = path.join(dir, LOCK_FILE);
   const claimed = `${file}.recover-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
