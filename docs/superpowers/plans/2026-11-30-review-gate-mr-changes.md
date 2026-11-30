@@ -93,6 +93,8 @@ Spec §3, §4 (live review link → `ticket`), §5 (link remembers trigger).
   the upgrade and push paths as it does `skillAtSpawn`; add a location helper beside `rowFor`/`activeRows` ~382-401)
 - Modify: `server/src/jira/links.store.ts` (read `triggerOnly` beside `readSkillAtSpawn` ~68/109: `true` only for a literal `true`, else omitted)
 - Modify: every exhaustive switch/record over `ReviewHalf` the typecheck names (expect `JIRA_*` label maps, `reviewButtonLabel`)
+- Modify: `shared/review.ts:49` — `reviewHalf`'s return type narrows to `Exclude<ReviewHalf, 'trigger'> | null` (Global Constraints: it never answers `trigger`)
+- Modify: `server/src/agents/jira-agents.controller.ts:66` — the local `half: 'request' | 'fix'` literal becomes `ReviewHalf`
 - Test: `test/jira/jira-live.test.ts`
 
 **Interfaces:**
@@ -100,8 +102,8 @@ Spec §3, §4 (live review link → `ticket`), §5 (link remembers trigger).
 - Produces:
   - `JiraLiveService.locate(link: JiraLink): { branch: string; path: string } | null` — `null` unless `this.up && rowsAtMs !== null`, the link has a session
     id, `rowFor(sessionId)` exists, and the row has both `gitBranch` and `projectPath` (non-empty). Status ignored.
-  - `JiraLiveService.reserve(key, repo, kind, yieldToQuiet, review?: { onBranch: (link: JiraLink) => boolean })` — or an equivalent extra mode of your
-    choice (spec "left to the builder"), with this behaviour for a review: refuse when a `run` reservation on the key is starting; refuse when any live `run`
+  - `JiraLiveService.reserve(key, repo, kind: 'run' | 'reply' | 'review' = 'run', yieldToQuiet = false)` — `'review'` reserves in the same `starting` map
+    as `'run'` (a review IS a run link once confirmed) and is judged by this rule instead of the run gate: refuse when a `run` reservation on the key is starting; refuse when any live `run`
     link on the key has `action === 'review'` (located or not); refuse when a live `run` link on the key is NOT located; a located non-review `run` link on the
     key does not refuse here (the branch gate decides). Non-review callers: unchanged.
   - `JiraConfirmMeta` includes `triggerOnly`; a confirmed link carries `triggerOnly: true` only when given `true`.
@@ -128,9 +130,11 @@ Spec §3, §4 (live review link → `ticket`), §5 (link remembers trigger).
 Spec §5 (Wire and preview, Prompt).
 
 **Files:**
-- Modify: `server/src/jira/prompt.util.ts` (`parseReviewHalf` ~248; `reviewText` ~165-182 third branch; the 400 sentence wherever `half must be request or
-  fix` is spelled — `grep -rn "half must be" server/src`)
-- Test: `test/jira/jira-prompt.test.ts`, `test/jira/jira-routes.test.ts` (preview route)
+- Modify: `server/src/jira/prompt.util.ts` (`parseReviewHalf` ~248; `reviewText` ~165-182 third branch)
+- Modify: the three spellings of the 400 `half must be request or fix` → `half must be request, fix or trigger`: `server/src/agents/jira-dispatch.service.ts:244`,
+  `server/src/agents/jira-agents.controller.ts:73`, `server/src/jira/jira.controller.ts:221`
+- Test: `test/jira/jira-prompt.test.ts`, `test/jira/jira-routes.test.ts` (preview route), `test/jira/agents-dispatch-jira.test.ts` (the two rows at
+  ~893-894, `no half` and `a capitalised half`, now expect `half must be request, fix or trigger`)
 
 **Interfaces:**
 - Consumes: `ReviewHalf` with `'trigger'` (Task 2).
@@ -143,13 +147,13 @@ Spec §5 (Wire and preview, Prompt).
      Steps 2 and 3, the trigger step with the bot fallback) and the missing-skill sentence
   4. trigger text tells the session to stop after posting, not to wait, check out, edit, commit or push, and that another session is on the branch and
      findings are fixed with `Fix review` later
-  5. trigger text does NOT contain `wait for the review` nor `fix, verify, push` (the request/fix sentences)
+  5. trigger text does NOT contain `wait for the review, then triage` nor `fix them, verify, push` (needles only the request text has, `prompt.util.ts:173`)
   6. trigger text length ≤ `JIRA_PROMPT_MAX` with a 200-character project path and a 9-digit iid
   7. `GET /api/jira/prompt?action=review&half=trigger&…` answers the trigger text (no gate check)
   8. `request` and `fix` texts are byte-identical to before (snapshot the two strings before editing)
-- [ ] **Step 2: Run** `pnpm exec jest test/jira/jira-prompt.test.ts test/jira/jira-routes.test.ts` — FAIL.
+- [ ] **Step 2: Run** `pnpm exec jest test/jira/jira-prompt.test.ts test/jira/jira-routes.test.ts test/jira/agents-dispatch-jira.test.ts` — FAIL.
 - [ ] **Step 3: Implement** the third branch and the parser; update the `reviewText` header comment to name three halves.
-- [ ] **Step 4: Run** — PASS. Also `grep -l parseReviewHalf test/` and run the hits.
+- [ ] **Step 4: Run** the three suites and `pnpm run typecheck` — PASS. Also `grep -l parseReviewHalf test/` and run the hits.
 - [ ] **Step 5: Commit** — `feat(jira): compose a trigger-only review prompt`.
 
 ### Task 4: Dispatch — location gate, trigger checks, changes gate
@@ -174,11 +178,12 @@ Spec §3 (server), §5 (409s, workspace, no edited prompt), §6.
   expected body exact:
   1. 28671 shape: live `run` link on the key (`action: 'execute'`, stored branch = MR branch), row idle on `develop` in `/r/micro` → full `request` dispatches
   2. same, rows unreachable → 409 `TIMIFY-28671 already has a session`
-  3. sent `request`, located link (other key) whose row is on the MR branch → 409 body `{ error: 'a session is live on feat/timify-28671-x — the sheet now
-     offers trigger-only', half: 'trigger' }`, reservation released
-  4. sent `request`, unlinked `working` row on the MR branch → same 409 with `half: 'trigger'`
-  5. sent `trigger`, branch occupied (case 3's link) → dispatches; spawn prompt is Task 3's trigger text; no branch hold left in the map; link confirmed with
-     `triggerOnly: true`
+  3. sent `request`, located link (other key) with stored branch `develop` whose row is `idle` on the MR branch in `/r/micro` → 409 body `{ error: 'a session
+     is live on feat/timify-28671-x — the sheet now offers trigger-only', half: 'trigger' }`, reservation released (today's `branchBusy` passes this one)
+  4. sent `request`, unlinked `working` row on the MR branch → same 409 with `half: 'trigger'`; unlinked `idle` row on the MR branch → `request` dispatches
+  5. sent `trigger`, branch occupied (case 3's link) → dispatches; spawn prompt is Task 3's trigger text; link confirmed with `triggerOnly: true`; and while
+     the trigger's spawn is still in flight (hold the fake spawn open), a second `request` on another key answers the `half: 'trigger'` 409, not `a review
+     is already starting` — the trigger took no hold (`dropHold` at confirm would hide one taken)
   6. sent `trigger`, branch free → 409 `the review on !16111 moved on — reopen the sheet`
   7. sent `trigger`, review state `open` (half `fix`) → 409 `the review on !16111 moved on — reopen the sheet`
   8. sent `request` or `trigger` while another dispatch's hold is on the branch → 409 `a review is already starting on feat/timify-28671-x`, body has no `half`
@@ -193,9 +198,13 @@ Spec §3 (server), §5 (409s, workspace, no edited prompt), §6.
   15. live `run` link on the key with `action: 'review'`, located elsewhere → `request` 409 `TIMIFY-28671 already has a session`
   16. a located link on `TIMIFY-1` whose stored branch is the MR branch but whose row is on `develop` → `request` dispatches; same with rows unusable → 409
       with `half: 'trigger'` (stored-branch rule)
+  Existing cases this supersedes, rewrite them in this step: ~994-1002 "the ticket gate is unchanged" (a live `run` link on the key now blocks only when not
+  located or a review — give it no row, or make it case 2's shape); ~1013-1020 (`busy = a session is live on <branch>` with no `half`) — for a `request`
+  the body gains `half: 'trigger'`; keep the no-`half` body for `fix` and skill rows. `grep -n "a session is live on\|already has a session" test/jira/agents-dispatch-jira.test.ts` lists every row to re-check.
 - [ ] **Step 2: Run** `pnpm exec jest test/jira/agents-dispatch-jira.test.ts` — FAIL.
-- [ ] **Step 3: Implement.** Order: state checks (accept `trigger` exactly where `request` is accepted) → changes gate (state half `request` only; skills
-  always) → `candidatesOrThrow` choice split by sent half → edited-prompt 400 for `trigger` → `workspaceFor` → synchronous turn: review `reserve` →
+- [ ] **Step 3: Implement.** Order keeps today's 400s before 409s (`jira-dispatch.service.ts:245-251`): MR open → `candidatesOrThrow` choice split by sent
+  half → edited-prompt 400 for `trigger` → state 409s (accept `trigger` exactly where `request` is accepted) → changes gate (state half `request` only;
+  skills always, after their own cache checks) → `workspaceFor` → synchronous turn: review `reserve` →
   `branchBusy` → `hold` → 409 hold sentence; `session` → `request` 409 with `half`, `fix`/skill 409 today's sentence, `trigger` passes with no hold;
   `null` → `trigger` 409 moved-on, others take the hold as today.
 - [ ] **Step 4: Run** the suite, `test/jira/jira-routes.test.ts`, and `grep -l "branchBusy\|a session is live on" test/` hits — PASS.
@@ -215,19 +224,22 @@ Spec §3 (client), §4, §5 (Copy).
 - Produces:
   - `reviewGate(issue, mr, repos, live, links, rows: { reachable: boolean; rowsAt: string | number | null }): { name: string; where: string | null;
     kind: 'branch' | 'ticket' } | null` — callers pass the sessions payload's `reachable` and `rowsAt`. Rule: §3 table per link; a live `run` link on the key
-    with `action === 'review'` → `ticket`; `status.live` entry with no link → `ticket`; key blockers before branch blockers.
+    with `action === 'review'` → `ticket`; `live[key].starting === true` → `ticket` (`live` carries a `starting: false` entry for EVERY live `run` link,
+    `live.service.ts:226-235`, so a non-starting entry decides nothing — the links do); any `ticket` blocker wins over any `branch` blocker, whatever the
+    links' order.
   - `reviewChangesBlock(mr: GitlabMr): string | null` → `!<iid> has no changes yet` when `changes?.files === 0`, else `null`.
   - `reviewTriggerTail(withSkills: boolean): string` → ` — Request review only posts the trigger; fixes wait until it ends.` /
     ` — Request review only posts the trigger; fixes and review skills wait until it ends.`
   - `reviewNoChangesTail(label: 'Request review' | 'Review'): string` → ` — Request review waits for a push.` / ` — Review waits for a push.`
 
 - [ ] **Step 1: Tests** (`reviewGate` pure; MR source `feat/x`, candidate `/r/micro`; rows usable unless stated):
-  1. 28671: live `run` link on key, stored branch `feat/x`, row idle on `develop` in `/r/micro` → `null`
+  1. 28671: live `run` link on key, stored branch `feat/x`, row idle on `develop` in `/r/micro`, `live[key]` the real `{ starting: false, … }` entry → `null`
   2. row (any status, here `idle`) on `feat/x` in `/r/micro/.worktrees/a` → `{ kind: 'branch', where: 'feat/x' }`
   3. no row, stored branch `feat/x`, link on ANOTHER key → `branch`; same with `how: 'branch'` and `how: 'manual'` → `branch`
   4. no row, stored branch `feat/x`, `run` link on the ticket's key → `ticket`
   5. no row, no stored branch, `run` on the key → `ticket`
-  6. `live[key]` entry, no link → `ticket`
+  6. `live[key]` with `starting: true`, no link → `ticket`; same `starting: true` entry beside case 1's located link → `ticket`
+  6a. two links: a `branch` blocker (other key, row on `feat/x`) listed BEFORE a `ticket` blocker (`run` on the key, not located) → `kind: 'ticket'`
   7. live `review` link on key, located on `develop` → `ticket`; same with `triggerOnly: true` → `ticket`
   8. case 1 with `reachable: false` → `ticket`; with `rowsAt: null` → `ticket`
   9. located link on another key, stored branch `feat/x`, row on `develop` → `null`; same with rows unusable → `branch`
@@ -271,6 +283,7 @@ everywhere, today's copy; `files === 0` → `Request review` split and every ski
   5. `fix` row, `branch` gate → blocked, today's reason line
   6. `request` row, `files: 0`, no session gate → split disabled, reason `!16111 has no changes yet — Request review waits for a push.`; ghost (on another
      row) reason `!16111 has no changes yet — Review waits for a push.`
+  6a. `request` row, `files: 0`, `branch` gate → split disabled with the no-changes reason (not the trigger tail); click does not call `onReview`
   7. `fix` row, `files: 0` → enabled
   8. `runLabel` of a `review` link with `triggerOnly: true` → `Request review · trigger only`; without → `Review the MR`
 - [ ] **Step 2: Run** the three suites — FAIL.
