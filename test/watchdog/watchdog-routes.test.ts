@@ -215,6 +215,26 @@ describe('the two watchdog routes', () => {
     expect(onDisk).toEqual(DEFAULT_WATCHDOG_CONFIG);
   });
 
+  // --- 5b: an unparsable file is refused with 409, never replaced (#641) -----
+  //
+  // A single-field save over a hand-edit with one stray comma used to merge over the reader's defaults and wipe tickMs, graceMs and maxAttempts. The
+  // writer now refuses it (`WatchdogConfigUnreadableError`, the #270 rule) and this route maps that to a 409 whose `error` the Settings toggle renders.
+
+  it('409s a save over an unparsable watchdog.json, says nothing was written, and leaves the file byte-identical', async () => {
+    stubDashboard();
+    await createApp();
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mkdirSync(dirname(configFile), { recursive: true });
+    const broken = '{"enabled":true,"tickMs":120000,';
+    writeFileSync(configFile, broken);
+
+    const res = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(409);
+
+    expect(res.body.error).toContain('does not parse as JSON');
+    expect(res.body.error).toContain('nothing was written');
+    expect(readFileSync(configFile, 'utf8')).toBe(broken);
+  });
+
   // --- 6: a malformed body -----------------------------------------------
   //
   // The brief's own case 6 wants a bare string / array / null BODY to 400

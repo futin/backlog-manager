@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-import { clampWatchdogConfig, readWatchdogConfig, writeWatchdogConfig, watchdogFile, watchdogEnvOff } from '../../server/src/orchestrator/watchdog-config.util';
+import { clampWatchdogConfig, readWatchdogConfig, writeWatchdogConfig, watchdogFile, watchdogEnvOff, WatchdogConfigUnreadableError } from '../../server/src/orchestrator/watchdog-config.util';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 
 // --- clampWatchdogConfig — pure, no filesystem involved --------------------
@@ -167,6 +167,48 @@ describe('readWatchdogConfig / writeWatchdogConfig', () => {
 
     const leftover = readdirSync(dirname(file)).filter((name) => name.endsWith('.tmp'));
     expect(leftover).toEqual([]);
+  });
+
+  // --- #641: the writer refuses a file it cannot read, the #270 rule ----------
+  //
+  // The READER above degrades an unparsable file to defaults, and that is right for a reader: one sweep on defaults costs nothing permanent. The WRITER
+  // used to share that leniency — it merged its patch over `readWatchdogConfig`'s answer — so a single-field save over a hand-edit with one stray comma
+  // replaced every other field with its default, and nothing on disk could recover them. These cases pin the refusal `writeGitlabInterval` already has.
+
+  it('refuses an unparsable file with WatchdogConfigUnreadableError, warns naming the path, and leaves its bytes identical', () => {
+    mkdirSync(dirname(file), { recursive: true });
+    const broken = '{"enabled":true,"tickMs":120000,';
+    writeFileSync(file, broken);
+
+    expect(() => writeWatchdogConfig({ enabled: false })).toThrow(WatchdogConfigUnreadableError);
+    expect(() => writeWatchdogConfig({ enabled: false })).toThrow(/does not parse as JSON.*nothing was written/);
+    expect(readFileSync(file, 'utf8')).toBe(broken);
+    expect(String(warn.mock.calls[0][0])).toContain(file);
+  });
+
+  it('refuses a file that exists but cannot be read (a directory, EISDIR) with "cannot be read", writing nothing', () => {
+    mkdirSync(file, { recursive: true });
+
+    let thrown: unknown;
+    try {
+      writeWatchdogConfig({ enabled: false });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(WatchdogConfigUnreadableError);
+    expect((thrown as Error).message).toContain('cannot be read');
+    expect(readdirSync(file)).toEqual([]);
+    expect(readdirSync(dirname(file))).toEqual(['watchdog.json']);
+  });
+
+  it('replaces a parsed non-object file (an array) — nothing in it to preserve — with defaults plus the patch', () => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '[]');
+
+    const result = writeWatchdogConfig({ enabled: false });
+
+    expect(result).toEqual({ ...DEFAULT_WATCHDOG_CONFIG, enabled: false });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...DEFAULT_WATCHDOG_CONFIG, enabled: false });
   });
 });
 
