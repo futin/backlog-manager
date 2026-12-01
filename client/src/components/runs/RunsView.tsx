@@ -5,6 +5,7 @@ import { useDashboards } from '../../hooks/useDashboards';
 import { elapsedSince } from '../../lib/item-age';
 import { useOrchestratorArchive } from '../../hooks/useOrchestratorArchive';
 import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext';
+import { useNow } from '../../hooks/useNow';
 import { useProjectSources } from '../../hooks/useProjectSources';
 import { machineLabelByHost } from '../../lib/dashboards';
 import { projectLabel } from '../../lib/project-label';
@@ -21,6 +22,7 @@ import { useRunsMode } from '../../hooks/useRunsMode';
 import { aggregateRuns, formatUsd, runStageTotals, runUsageTotals, runWallMs, sumStageTotals } from '../../lib/run-stats';
 import { formatSpanCompact, lastReportedEntry } from '../../lib/run-time';
 import { isCrashed, watchdogClause } from '../../lib/run-watchdog';
+import { usageHoldChipText, usageHoldChipTitle } from '../../lib/usage-hold';
 import { Band } from '../ui/Band';
 import { Chip } from '../ui/Chip';
 import { DayKicker } from '../ui/Ledger';
@@ -512,7 +514,12 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // second expression agreeing with the first — the shape `watchdogStoodDown`
   // and `isStale` are each one function to avoid, and the one this repo has
   // already been bitten by twice.
-  const { runs: liveRuns, starting, remote: remoteRuns, remoteStarting, refresh: refreshRuns, noteResume, resuming } = useOrchestratorRunsContext();
+  const { runs: liveRuns, starting, remote: remoteRuns, remoteStarting, usageHold, refresh: refreshRuns, noteResume, resuming } = useOrchestratorRunsContext();
+  // A clock tick while a usage-limit hold is on (#628), for one job: re-render this view so the hold pill drops once `until` passes. The runs poll is armed
+  // only while a run is `running`, and a hold can outlive every running run (the tick and the meter hold too), so without this a pill could keep saying
+  // "held until" a time already behind the reader until something else re-rendered the page. The value is unused — the render reads `Date.now()` below, the
+  // one clock every derivation here shares — and with no hold `useNow(false)` installs no interval at all.
+  useNow(usageHold !== null, 15_000);
   // Multi-dashboard task 10: the remotes' names, for a remote row's machine and a remote launch's `Starting on <machine>`. `null` until the first answer, which
   // both read as "no remote owns it" — a raw host or machine id is printed rather than nothing.
   const { view: dashboards } = useDashboards();
@@ -752,6 +759,9 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   }
 
   const empty = merged.length === 0 && startingRows.length === 0 && remoteStartingRows.length === 0;
+  // The machine-wide usage-limit hold (#628), off the payload this view already reads. `null` once `until` is behind `now` — the render's own clock, so the
+  // pill and every row's wall time agree about what has passed.
+  const holdText = usageHold === null ? null : usageHoldChipText(usageHold, now, zone);
 
   return (
     // `runs-frame` (2026-09-17, DESIGN.md §8.4.1 "Wide") is a measuring element and nothing else: no padding, no background, no border. It carries
@@ -771,6 +781,17 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
           BoardView and ArchiveView keep rendering a bare `.board`. */}
       <div className="board runs-board">
         <Band title="Runs" sub={countLine} className="runs-band">
+          {/* The usage-limit hold (#628, DESIGN.md §8.4): a `warn` Pill, not a Chip, because nothing here is clickable — §1's pill states a fact, and the
+              fact is that this machine starts no agent work until the reset. It leads the right slot and is drawn whether or not the list has rows: a
+              hold matters most when the run it stopped is the only thing on the page. Its `title` says where the hold came from — a transcript that hit
+              the limit or the usage meter — because a person deciding whether to trust it needs to know which. */}
+          {holdText !== null && usageHold !== null && (
+            <span data-testid="runs-usage-hold">
+              <Pill tone="warn" title={usageHoldChipTitle(usageHold)}>
+                {holdText}
+              </Pill>
+            </span>
+          )}
           {/* The controls appear exactly when there is a corpus for them to
               scope. With none, the band is a title over the empty state below —
               a range control over nothing is an instrument with no subject. */}

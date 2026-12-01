@@ -473,6 +473,8 @@ A read-only view of the orchestrator's run-state directory:
   runs other machines drove on a tracker project, derived from the poller's cached claim comments by `remote-runs.service.ts` — never members of `runs`, so
   this machine's lock and watchdog never see them, and dropped whenever a local run file carries the same `runId`. A third array, `remoteStarting`, holds the
   launches this server sent to a remote dashboard that no claim shows yet (below); like `starting`, it is in memory only and is never a member of `runs`.
+  Beside the arrays, `usageHold` (#628) is the machine's Claude usage-limit hold or `null`: `usage-hold.util.ts`'s `combineHolds` over the hold file
+  `orchestrate.mjs` writes and the meter half the watchdog sweep stored, so the Runs page can say why nothing is being resumed.
 - `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike.
 - `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
 

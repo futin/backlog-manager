@@ -275,6 +275,8 @@ export const WATCHDOG_KIND_GLYPH: Record<WatchdogEventKind, string> = {
   // two stand-downs are reached by different counters and a reader scanning
   // the feed has to be able to tell which one this run hit.
   stalled: '⊘',
+  // #628 — an hourglass: the sweeper is waiting on a clock, not refusing or failing.
+  held: '⧗',
   armed: '◉',
   idle: '○'
 };
@@ -304,6 +306,8 @@ export const WATCHDOG_KIND_TONE: Record<WatchdogEventKind, WatchdogKindTone> = {
   // who already HAS. The sweeper standing down on a stop is the requested
   // outcome, not news the reader has to do something about.
   stopped: 'muted',
+  // #628 — `muted`: nobody has to act, the resume comes by itself once the limit resets.
+  held: 'muted',
   armed: 'muted',
   idle: 'muted'
 };

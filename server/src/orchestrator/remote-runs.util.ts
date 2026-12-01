@@ -80,7 +80,9 @@ export function isRunVerification(v: unknown): v is RunVerification {
   return isObject(v) && isString(v.cmd) && typeof v.ok === 'boolean' && isString(v.tail);
 }
 
-const USAGE_KINDS: ReadonlySet<unknown> = new Set<RunSessionUsage['kind']>(['execute', 'retry', 'fix']);
+// A runtime copy of `RunSessionUsage['kind']`, which the type annotation checks member by member but not for completeness — a kind missing here
+// drops every entry of that kind from a remote run, and the compiler stays green (#628 added `limit`).
+const USAGE_KINDS: ReadonlySet<unknown> = new Set<RunSessionUsage['kind']>(['execute', 'retry', 'fix', 'limit']);
 const USAGE_NUMBERS = ['costUsd', 'turns', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs'] as const;
 
 /**

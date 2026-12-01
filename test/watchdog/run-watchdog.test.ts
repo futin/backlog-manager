@@ -319,7 +319,8 @@ describe('the kind records', () => {
     recovered: true,
     disabled: true,
     stopped: true,
-    stalled: true
+    stalled: true,
+    held: true
   };
   const kinds = Object.keys(every) as WatchdogEventKind[];
 

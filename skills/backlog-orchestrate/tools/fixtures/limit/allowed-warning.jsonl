@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","cwd":"/tmp/x","session_id":"sess-limit","model":"claude-opus-5-5"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1800000000,"rateLimitType":"five_hour","utilization":0.92,"isUsingOverage":false},"session_id":"sess-limit"}
+{"type":"assistant","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Working on it."}],"usage":{"input_tokens":3,"output_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}},"session_id":"sess-limit"}
+{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"sess-limit","num_turns":6,"total_cost_usd":0.7}

@@ -161,7 +161,7 @@ describe('BoardView and plan review', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? AGENTS_STATUS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs: [], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/projects')
             ? PROJECTS
             : url.includes('/api/ticks')
@@ -267,7 +267,7 @@ describe('BoardView plan-review filter', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? ({ enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto', projectPaths: projects.map((p) => p.path) } satisfies AgentsStatus)
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs: [], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/projects')
             ? projects
             : url.includes('/api/ticks')

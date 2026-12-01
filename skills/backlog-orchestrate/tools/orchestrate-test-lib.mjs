@@ -572,3 +572,20 @@ export async function trackerInspect(t, outcomeText) {
   });
   return { out, dir, home, project };
 }
+
+// #628: a usage-limit transcript under the file name the logs directory would give it, with its `rejected` reset and its mtime set relative to the
+// real clock — a CLI child reads `Date.now()`, so a fixed 2027 instant would be a past hold today and a future one never (tests.md's fixture-clock
+// rule). The checked-in fixtures carry `resetsAt: 1800000000` (and the earlier `1799990000` of two-rejected.jsonl); this rewrites the first to
+// `resetsAtMs`, in seconds, and returns the ISO the tool must derive from it.
+export const LIMIT_FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'limit');
+
+export function limitTranscriptAs(t, fixtureName, name, { resetsAtMs = Date.now() + 60 * 60 * 1000, mtimeMs = Date.now() - 5 * 60 * 1000, dir } = {}) {
+  const target = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-limit-'));
+  if (dir === undefined) t.after(() => fs.rmSync(target, { recursive: true, force: true }));
+  const seconds = Math.floor(resetsAtMs / 1000);
+  const file = path.join(target, name);
+  fs.writeFileSync(file, fs.readFileSync(path.join(LIMIT_FIXTURES, fixtureName), 'utf8').replaceAll('1800000000', String(seconds)));
+  const when = new Date(mtimeMs);
+  fs.utimesSync(file, when, when);
+  return { file, until: new Date(seconds * 1000).toISOString() };
+}

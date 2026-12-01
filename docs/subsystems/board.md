@@ -326,7 +326,8 @@ second copy of the run list; Ticks reads its own `/api/ticks` through `useTicks`
 **History** — the section's default, and named for what a reader arrives looking for rather than for its contents, which are three parts present and one part
 past. Its band counts all three states at once (`3 live · 1 starting · 28 past`) and carries the project select and the four-step range control (`RUN_RANGES`,
 `lib/run-range.ts`, calendar-aligned windows on a run's `startedAt`, read in the shared time zone since #241), which scopes the figures, both lists and the wide
-cell together.
+cell together. While the payload carries a future `usageHold` (#628) the band's right slot leads with a warn `Pill` — `Usage limit · held until
+14:55`, `~` before the clock when the reset was guessed, its title naming the source — and a 15 s `useNow` tick drops it once `until` passes, poll or no poll.
 
 Directly under the band, the **figure strip**: five cells — runs, completed / queued, avg item work, rework / completed, verify pass — each a label, a value and
 a line saying what the figure above it means (the runs cell also carries a 6 px status bar, one `runTone`-toned segment per status with runs), all read from what `aggregateRuns` (`lib/run-stats.ts`) returns and nothing else. The sixth cell is full width and

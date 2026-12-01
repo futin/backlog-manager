@@ -53,7 +53,7 @@ const AGENTS_STATUS: AgentsStatus = {
   projectPaths: ['/abs/alpha']
 };
 
-const NO_RUNS: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [] };
+const NO_RUNS: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null };
 
 function fakeItem(over: Partial<BacklogItem>): BacklogItem {
   const base: BacklogItem = {

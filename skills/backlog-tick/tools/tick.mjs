@@ -388,6 +388,27 @@ function haltedReason(streak, haltAfter) {
   return `halted: ${streak} failures in a row (halt after ${haltAfter}) — reset on the board, Runs › Ticks`;
 }
 
+// Twin: `readUsageHold` in skills/backlog-orchestrate/tools/orchestrate.mjs, narrowed to the one field a tick reads. The hold file is the orchestrator's —
+// `<orchHome>/usage-hold.json`, written by its `watch` and `inspect` when a session ends on the Claude usage limit (#628) — and read-only from here, as
+// `run.json` is. It is machine-wide on purpose: the limit belongs to the account, not to the project whose session hit it, so a tick in any project that
+// started a unit before the reset would spend its whole session on one error and record a failure against the breaker for a cause no item has. The shape
+// check is the original's — an object with a parseable `until` and an object `source` — so a file either tool would ignore, both ignore; anything that cannot
+// be read is no hold, never a throw, because a tick that refused to run over a broken file nobody is watching would stop the machine's ticks for good. Only a
+// FUTURE `until` holds: a past one is history the next limit overwrites, and nothing ever deletes it.
+function readUsageHoldTwin(nowMs) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(orchHome(), 'usage-hold.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(parsed) || typeof parsed.until !== 'string' || !isObject(parsed.source)) return null;
+  const untilMs = Date.parse(parsed.until);
+  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
+  return { until: parsed.until };
+}
+
 async function cmdDecide(argv) {
   const opts = parseDecide(argv);
   const caps = { openPrs: null, maxPrs: opts.maxPrs, planReview: null, maxPlans: opts.maxPlans };
@@ -442,6 +463,12 @@ async function cmdDecide(argv) {
   const state = readState(dir);
   const { streak } = streakOf(state.recent, settings.resetAt[root]);
   if (streak >= settings.haltAfter) return say('idle', haltedReason(streak, settings.haltAfter));
+
+  // 3c. The usage hold. After the breaker, so a halted project keeps saying the thing only a person can clear; before any read of the world, so a held tick
+  // costs one call and no API traffic, like a halted one. `idle`, never `busy`: nothing in this project is running, and `idle` writes no lock and records
+  // nothing, so the hold never counts against the breaker.
+  const hold = readUsageHoldTwin(now);
+  if (hold) return say('idle', `held: Claude usage limit until ${hold.until}`);
 
   // The tracker's three reads, taken once: the runs (busy), the items (busy, execute, groom) and the poller's row for this project (#332). Any of them
   // failing after a healthy `/api/health` is the stack going away mid-tick, and reads the same as it being down. A files project asks for the runs only to

@@ -121,7 +121,9 @@ describe('WatchdogStateService', () => {
       // every other log flag on a fresh entry.
       stoppedLogged: false,
       // bug-35's own guard, beside it and for the same reason.
-      stalledLogged: false
+      stalledLogged: false,
+      heldLogged: false,
+      heldResumePending: false
     });
   });
 
@@ -286,7 +288,7 @@ describe('WatchdogStateService', () => {
 
   it('observe does not throw when no armer has been registered', () => {
     const service = new WatchdogStateService();
-    const payload: OrchestratorRunsPayload = { runs: [fakeRun({ status: 'running', fresh: false })], starting: [], remote: [], remoteStarting: [] };
+    const payload: OrchestratorRunsPayload = { runs: [fakeRun({ status: 'running', fresh: false })], starting: [], remote: [], remoteStarting: [], usageHold: null };
     expect(() => service.observe(payload)).not.toThrow();
   });
 
@@ -295,7 +297,7 @@ describe('WatchdogStateService', () => {
     const spy = jest.fn();
     service.setArmer(spy);
 
-    service.observe({ runs: [fakeRun({ status: 'done', fresh: false })], starting: [], remote: [], remoteStarting: [] });
+    service.observe({ runs: [fakeRun({ status: 'done', fresh: false })], starting: [], remote: [], remoteStarting: [], usageHold: null });
 
     expect(spy).not.toHaveBeenCalled();
   });
@@ -305,7 +307,7 @@ describe('WatchdogStateService', () => {
     const spy = jest.fn();
     service.setArmer(spy);
 
-    service.observe({ runs: [fakeRun({ status: 'running', fresh: true })], starting: [], remote: [], remoteStarting: [] });
+    service.observe({ runs: [fakeRun({ status: 'running', fresh: true })], starting: [], remote: [], remoteStarting: [], usageHold: null });
 
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -315,7 +317,7 @@ describe('WatchdogStateService', () => {
     const spy = jest.fn();
     service.setArmer(spy);
 
-    service.observe({ runs: [fakeRun({ status: 'running', fresh: false })], starting: [], remote: [], remoteStarting: [] });
+    service.observe({ runs: [fakeRun({ status: 'running', fresh: false })], starting: [], remote: [], remoteStarting: [], usageHold: null });
 
     expect(spy).toHaveBeenCalledTimes(1);
   });

@@ -150,7 +150,7 @@ function stubItems(
     const payload: unknown = url.includes('/api/agents/status')
       ? AGENTS_STATUS
       : url.includes('/api/orchestrator/runs')
-        ? ({ runs, starting, remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+        ? ({ runs, starting, remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
         : url.includes('/api/projects')
           ? PROJECTS
           : index;
@@ -546,7 +546,7 @@ describe('ArchiveView', () => {
     (global.fetch as jest.Mock).mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       const payload: unknown = url.includes('/api/orchestrator/runs')
-        ? ({ runs: [], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+        ? ({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
         : url.includes('/api/projects')
           ? []
           : url.includes('/api/agents/status')
@@ -686,7 +686,7 @@ describe('ArchiveView source filter', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? AGENTS_STATUS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs: [], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/projects')
             ? SRC_PROJECTS
             : ({ items: SRC_ITEMS, errors: ['/abs/fileproj/backlog/ideas/open/idea-9-broken.md: bad'] } satisfies ItemsIndex);

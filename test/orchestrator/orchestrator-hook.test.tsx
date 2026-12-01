@@ -24,7 +24,7 @@ const fixture = rawFixture as OrchestratorRun;
  * parameter nobody would vary.
  */
 function payload(fresh: boolean): OrchestratorRunsPayload {
-  return { runs: [{ ...fixture, fresh, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [] };
+  return { runs: [{ ...fixture, fresh, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [], usageHold: null };
 }
 
 /**
@@ -36,7 +36,7 @@ function payload(fresh: boolean): OrchestratorRunsPayload {
  * lib/run-watchdog.ts) — the poll must still be running for it.
  */
 function payloadWith(status: OrchestratorRun['status'], fresh: boolean): OrchestratorRunsPayload {
-  return { runs: [{ ...fixture, status, fresh, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [] };
+  return { runs: [{ ...fixture, status, fresh, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [], usageHold: null };
 }
 
 /** Same shape as test/agents/agents-client.test.ts's own `stub`: every call answers
@@ -503,7 +503,8 @@ describe('useOrchestratorRuns', () => {
       runs: [],
       starting: [{ project: '/abs/alpha', requestedAt: new Date().toISOString() }],
       remote: [],
-      remoteStarting: []
+      remoteStarting: [],
+      usageHold: null
     });
     renderHook(() => useOrchestratorRuns());
     await flush();
@@ -519,7 +520,7 @@ describe('useOrchestratorRuns', () => {
   // `running` remote entry keeps the poll going on its own — and a finished
   // one does not, or every Runs page with a tracker history would poll forever.
   it('U-4: polls while only a remote run is running', async () => {
-    const fetchMock = stubFetch({ runs: [], starting: [], remote: [remoteEntry('running')], remoteStarting: [] });
+    const fetchMock = stubFetch({ runs: [], starting: [], remote: [remoteEntry('running')], remoteStarting: [], usageHold: null });
     const { result } = renderHook(() => useOrchestratorRuns());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -532,7 +533,7 @@ describe('useOrchestratorRuns', () => {
   });
 
   it('U-4: does not poll for a remote run that has finished', async () => {
-    const fetchMock = stubFetch({ runs: [], starting: [], remote: [remoteEntry('done')], remoteStarting: [] });
+    const fetchMock = stubFetch({ runs: [], starting: [], remote: [remoteEntry('done')], remoteStarting: [], usageHold: null });
     renderHook(() => useOrchestratorRuns());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -540,7 +541,7 @@ describe('useOrchestratorRuns', () => {
   });
 
   it('does not poll when runs, starting and remote are all empty', async () => {
-    const fetchMock = stubFetch({ runs: [], starting: [], remote: [], remoteStarting: [] });
+    const fetchMock = stubFetch({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null });
     renderHook(() => useOrchestratorRuns());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -560,7 +561,7 @@ describe('useOrchestratorRuns', () => {
   const remoteStartingEntry = { kind: 'orchestrate', project: '/abs/alpha', machine: 'Pro', itemId: null, requestedAt: '2026-09-19T11:00:00.000Z' } as const;
 
   it('polls while only a remote launch is starting, and surfaces the array', async () => {
-    const fetchMock = stubFetch({ runs: [], starting: [], remote: [], remoteStarting: [remoteStartingEntry] });
+    const fetchMock = stubFetch({ runs: [], starting: [], remote: [], remoteStarting: [remoteStartingEntry], usageHold: null });
     const { result } = renderHook(() => useOrchestratorRuns());
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -575,8 +576,8 @@ describe('useOrchestratorRuns', () => {
 
   it('stops polling once the remote starting entry is swept', async () => {
     const fetchMock = stubFetchSequence([
-      { runs: [], starting: [], remote: [], remoteStarting: [remoteStartingEntry] },
-      { runs: [], starting: [], remote: [], remoteStarting: [] }
+      { runs: [], starting: [], remote: [], remoteStarting: [remoteStartingEntry], usageHold: null },
+      { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null }
     ]);
     const { result } = renderHook(() => useOrchestratorRuns());
     await flush();
@@ -604,7 +605,7 @@ describe('useOrchestratorRuns', () => {
     // notices the real run landing, and the timer chain has to stand back down
     // once that run is over rather than outliving both shapes.
     const fetchMock = stubFetchSequence([
-      { runs: [], starting: [{ project: '/abs/alpha', requestedAt: new Date().toISOString() }], remote: [], remoteStarting: [] },
+      { runs: [], starting: [{ project: '/abs/alpha', requestedAt: new Date().toISOString() }], remote: [], remoteStarting: [], usageHold: null },
       payloadWith('done', false)
     ]);
     renderHook(() => useOrchestratorRuns());
@@ -621,7 +622,7 @@ describe('useOrchestratorRuns', () => {
   it('surfaces the starting array to its caller', async () => {
     const entry = { project: '/abs/alpha', requestedAt: new Date().toISOString() };
     const { result } = renderHook(() => useOrchestratorRuns());
-    stubFetch({ runs: [], starting: [entry], remote: [], remoteStarting: [] });
+    stubFetch({ runs: [], starting: [entry], remote: [], remoteStarting: [], usageHold: null });
     result.current.refresh();
     await flush();
 
@@ -787,7 +788,7 @@ describe('useOrchestratorRuns', () => {
 
   // spec §4.9a: `runs` is `[]` both before and after an empty first answer, so `answered` is the only way to tell "nobody knows" from "nothing running".
   it('answered is false before the first fetch resolves, true after an empty answer, and stays true after a later failure', async () => {
-    const empty: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [] };
+    const empty: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null };
     const fetchMock = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(empty) } as Response));
     global.fetch = fetchMock as unknown as typeof fetch;
     const { result } = renderHook(() => useOrchestratorRuns());

@@ -4,6 +4,7 @@ import { OrchestratorService } from './orchestrator.service';
 import { RemoteRunsService } from './remote-runs.service';
 import { RemoteStartingService } from './remote-starting.service';
 import { StartingRunsService } from './starting-runs.service';
+import { combineHolds, readHoldFile, usageHoldFile } from './usage-hold.util';
 import { WatchdogStateService } from './watchdog-state.service';
 import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload } from '../../../shared/types';
 
@@ -80,6 +81,10 @@ export class OrchestratorController {
       claimsOn: (project, itemId) => this.remoteRuns.claimsOn(project, itemId),
       remoteRuns: payload.remote
     });
+    // #628 — the machine's usage hold, set here for the reason `remote` is: `OrchestratorService.runs()` fills `null`, so the orchestrate lock and
+    // `resume()` never read one. The file is read per request, like the run files; the meter half is the one the watchdog's sweep last stored, used only
+    // while fresh — this route never asks a dashboard anything, because every open board polls it every 5 s.
+    payload.usageHold = combineHolds(readHoldFile(usageHoldFile(), now), this.watchdogState.meterHold(now));
     return payload;
   }
 

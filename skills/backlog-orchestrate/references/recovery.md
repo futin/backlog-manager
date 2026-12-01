@@ -98,7 +98,7 @@ live child exists. The flat paths below are the same paths the crashed session w
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" reconcile
 ```
 
-Read-only — it never writes the run file; deciding what to do is this skill's job. For every item still in the pipeline it prints what it found and one of five
+Read-only — it never writes the run file; deciding what to do is this skill's job. For every item still in the pipeline it prints what it found and one of six
 suggestions (`skip` only ever appears in a tracker project):
 
 ```
@@ -117,6 +117,11 @@ it does not stop a resume. A files project's rows have no `claim` key at all.
   ```
 
   Leave its worktree and branch where they are, the same rule the resumed driver's own re-claim follows: this run lost the item, not the work.
+
+- **`resume-after-limit`** — worktree present, and the item's newest transcript ended on the Claude usage limit. It outranks the marker: a session the limit
+  cut off still carries its `phase:` marker, and `resume-session` would bill a retry the limit never earned. The row carries `limitTranscript`,
+  `limitSessionId` and `limitSlot`. Read `usage-limit.md` in this directory: if the hold in `usage-hold.json` is still in the future, end the turn; otherwise
+  launch its continuation with `limitSessionId` and slot `limitSlot`.
 
 - **`resume-session`** — worktree present, the item file still carries an in-progress `phase:` marker, and a session id is known. Resume that session in place
   with **step 5's retry line unchanged** — every flag it carries, `--verbose` among them, since a `claude -p --output-format stream-json` without it exits in
