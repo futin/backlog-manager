@@ -560,6 +560,20 @@ test('inspect 10: a usage-limit transcript — prints limit, stage not inspectin
   assert.equal(JSON.parse(fs.readFileSync(path.join(fx.home, 'usage-hold.json'), 'utf8')).source.itemId, INSPECT_ID);
 });
 
+test('inspect 10b: a usage-limit transcript under a stop request — exit 10, no hold file, run.json untouched', (t) => {
+  const fx = inspectFixture(t, { state: 'open', outcome: false, transcript: null });
+  limitTranscriptAs(t, 'limit-five-hour.jsonl', `${INSPECT_ID}.jsonl`, { dir: fx.logs });
+  effectiveStop(fx.home, fx.project);
+  const before = fs.readFileSync(runFile(fx.home, fx.project));
+
+  const out = inspectCmd(fx, INSPECT_ID);
+
+  assert.equal(out.status, 10, `${out.stdout}${out.stderr}`);
+  assert.match(out.stderr, /stop was requested/);
+  assert.equal(fs.existsSync(path.join(fx.home, 'usage-hold.json')), false);
+  assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'run.json was modified after the refusing step');
+});
+
 test('inspect 11: a healthy transcript prints limit null and stages inspecting, writing no hold file', (t) => {
   const fx = inspectFixture(t, { state: 'done', outcome: true });
 

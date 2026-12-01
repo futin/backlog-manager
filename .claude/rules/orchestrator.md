@@ -47,7 +47,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `watch` (exit `12`, its alone) and `inspect` (a non-null `limit`) call when a transcript ends on the limit; temp file plus `rename`; `detectedAt` is the
   transcript's mtime, never the clock; a write never shortens a later hold still in the future; a clamped or absent reset is `resetKnown: false`. The item
   carries a `limit` stamp (`at`, `until`, `transcript`) that only `stage --session` drops, and `reconcile` suggests `resume-after-limit` (with `limitSlot` and
-  `limitSessionId`) for an item whose stamp is past. Readers are twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — and a missing, corrupt or
+  `limitSessionId`) whenever the worktree exists and the item's newest transcript by mtime ended on the limit with a session id, stamp or no stamp — the
+  driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — and a missing, corrupt or
   past file is no hold. A limit moves no retry slot, no `fixLoops`, no watchdog `attempts` or `consecutiveFailures`, no tick breaker, and records no attention
   entry. A wrong hold is cleared by a person deleting the file. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)

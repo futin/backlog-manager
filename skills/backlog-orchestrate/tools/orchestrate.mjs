@@ -4925,7 +4925,7 @@ function cmdCleanup(argv) {
    that is judgement — whether an Outcome is real verification output — and what to do about a denial or a failure shape.
 
    It composes the existing internals rather than copying them: `cmdStage` (so a stop request still exits `10`, and a pause is not
-   a gate here), `applyUsageEntry`, `readPermissionDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
+   a gate here; a usage-limit transcript skips the stage and checks the stop itself), `applyUsageEntry`, `readPermissionDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
    Everything that can refuse for a reason of THIS call — argv, the lease, the item, the transcript's name and readability — does so
    before the first write, so an unreadable transcript is exit `1` with the stage untouched, as `denials` is today; after `stage`
    lands the only refusal left is a tracker API one from the snapshot, which leaves `inspecting` and the usage entry written and is
@@ -4983,6 +4983,16 @@ function cmdInspect(argv) {
   const detected = noTranscript ? { limited: false } : detectUsageLimit(jsonlFile);
   let limit = null;
   if (detected.limited) {
+    // The limit branch skips `cmdStage`, which was inspect's only stop gate, so it carries its own: a stop on file refuses here with the same exit `10` and
+    // the same "nothing was written" promise `stage` makes, and before the hold or the stamp lands. Without it a stopped run whose child hit the limit
+    // would read `limit` back with a past `until` and launch a `--resume` continuation under the stop — the one thing a stop exists to prevent. `watch`
+    // already checks the stop before its limit; this is the same order.
+    if (stopRequestEffective(readPauseRequest(first.project), first)) {
+      throw new OrchestrateError(
+        `a stop was requested for this run — ${itemId}'s usage-limit transcript is not being recorded. Nothing was written. End the run with \`--abort\` (\`references/stopping.md\`, "Stopping").`,
+        EXIT_STOP_REQUESTED
+      );
+    }
     const hold = recordUsageLimit(dir, itemId, jsonlFile, detected);
     limit = { until: hold.until, resetKnown: hold.resetKnown };
   } else {
@@ -6073,7 +6083,7 @@ function cmdUsage(argv) {
   }
 
   // Before the run file is opened: a bad file name is a problem with this
-  // call, and the caller has to be told which of the three shapes it should
+  // call, and the caller has to be told which of the four shapes it should
   // have used rather than being told the item is fine and the entry landed.
   const slot = transcriptSlotOrThrow(itemId, jsonlFile);
 
@@ -7789,7 +7799,7 @@ commands:
   leftover     say what an earlier run left for an item (read-only)
   worktree     create an item's worktree, refusing any leftover but a bare branch
   cleanup      after a merge or a branch-mode stop: remove the worktree, delete the merged branch, report a runner fix
-  inspect      §5 in one call: stage inspecting, record the session's cost, count its denials, say where the item stands
+  inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count its denials, say where the item stands
   heartbeat    re-stamp the run's updatedAt
   attention    record something a human should look at
   assume       record a question this run answered itself (decide mode only)
