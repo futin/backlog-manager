@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-import { SettingsLoadRow } from '../../client/src/components/ui/SettingsRow';
+import { SettingsErrorRow, SettingsLoadRow, SettingsNotSaved } from '../../client/src/components/ui/SettingsRow';
 
 /**
  * #644: the one row a Settings card draws while it has no value to bind a control to. Loading and failed are two states with two names — the hint (where
@@ -23,5 +23,37 @@ describe('SettingsLoadRow', () => {
     expect(screen.getByText('Unavailable')).toHaveClass('set-name');
     expect(screen.getByText('Could not reach the thing.')).toHaveClass('set-hint');
     expect(screen.queryByText('Loading')).toBeNull();
+  });
+});
+
+/**
+ * #658: the error row a Settings card draws under its rows — once typed by hand in eleven places, six of them the same "Not saved" sentence. The row is an
+ * alert by default (a refused save or read is news the reader did not ask for); a static notice opts out.
+ */
+describe('SettingsErrorRow', () => {
+  it('draws the message in the error span inside an alert row', () => {
+    const { container } = render(<SettingsErrorRow>Path refused.</SettingsErrorRow>);
+    const row = screen.getByRole('alert');
+    expect(row).toHaveClass('set-row', 'set-error-row');
+    expect(screen.getByText('Path refused.')).toHaveClass('set-error');
+    expect(container.querySelectorAll('.set-error-row')).toHaveLength(1);
+  });
+
+  it('drops the alert role when alert is false', () => {
+    const { container } = render(<SettingsErrorRow alert={false}>No projects.</SettingsErrorRow>);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(container.querySelector('.set-row.set-error-row .set-error')).toHaveTextContent('No projects.');
+  });
+});
+
+describe('SettingsNotSaved', () => {
+  it('reads the singular sentence by default', () => {
+    render(<SettingsNotSaved error="boom" />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved — boom. The value shown is the one still on the server.');
+  });
+
+  it('reads the plural sentence when plural', () => {
+    render(<SettingsNotSaved error="boom" plural />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved — boom. The values shown are the ones still on the server.');
   });
 });

@@ -2,7 +2,7 @@ import { useWatchdog } from '../../hooks/useWatchdog';
 import { formatSpanCompact } from '../../lib/run-time';
 import { stateWord } from '../../lib/run-watchdog';
 import { Dot } from '../ui/Dot';
-import { SettingsGroup, SettingsLoadRow, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsNotSaved, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
 import type { WatchdogConfig } from '../../../../shared/types';
@@ -207,9 +207,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
   const slot = saveError === null ? null : saveErrorSlot(saveError.field);
   const errorRow = (at: SaveErrorSlot) =>
     saveError !== null && slot === at ? (
-      <div className="set-row set-error-row" role="alert">
-        <span className="set-error">Not saved — {saveError.message}. The value shown is the one still on the server.</span>
-      </div>
+      <SettingsNotSaved error={saveError.message} />
     ) : null;
 
   // Each row's hint is the mock's one line; the paragraph that used to be the hint is its `ⓘ more` (spec §4.10 — text longer than a line moves behind the

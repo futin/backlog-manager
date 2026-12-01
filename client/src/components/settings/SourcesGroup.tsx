@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { StatusPill } from '../ui/StatusPill';
 import { useGitlabContext } from '../../hooks/GitlabContext';
 import { useJiraContext } from '../../hooks/JiraContext';
@@ -185,9 +185,7 @@ export function SourcesGroup({
       {error && data !== null && <SettingsRow name="Last read" hint="the last read failed — showing the previous answer" />}
 
       {readNotice !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">{readNotice}</span>
-        </div>
+        <SettingsErrorRow>{readNotice}</SettingsErrorRow>
       )}
 
       {/* The card's foot: when all four sources last answered (client time, stamped by each provider as its answer landed — none of the payloads carries a

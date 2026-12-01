@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { timeZoneOptions, zoneOffsetLabel } from '../../lib/time-zone';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsNotSaved, SettingsRow } from '../ui/SettingsRow';
 import { Select } from '../ui/Select';
 
 /**
@@ -49,9 +49,7 @@ export function TimeZoneGroup() {
         <Select label="Time zone" value={stored ?? ''} options={options} onChange={(v) => void save(v === '' ? null : v)} />
       </SettingsRow>
       {saveError !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">Not saved — {saveError}. The value shown is the one still on the server.</span>
-        </div>
+        <SettingsNotSaved error={saveError} />
       )}
     </SettingsGroup>
   );

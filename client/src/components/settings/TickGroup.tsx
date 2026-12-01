@@ -1,5 +1,5 @@
 import { useTicks } from '../../hooks/useTicks';
-import { SettingsGroup, SettingsLoadRow, SettingsRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsNotSaved, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
 import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../../../shared/types';
@@ -132,9 +132,7 @@ export function TickGroup() {
         />
       </SettingsRow>
       {saveError !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">Not saved — {saveError}. The values shown are the ones still on the server.</span>
-        </div>
+        <SettingsNotSaved error={saveError} plural />
       )}
     </SettingsGroup>
   );

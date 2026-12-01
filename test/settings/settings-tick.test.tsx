@@ -161,7 +161,7 @@ describe('TickGroup', () => {
     await waitFor(() => expect(halt.textContent).toBe('3'));
     await userEvent.click(screen.getByRole('button', { name: 'Increase Plans awaiting review' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved — tick.json unreadable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved — tick.json unreadable. The values shown are the ones still on the server.');
     expect(['Halt after', 'Plans awaiting review', 'Open execute PRs'].map((l) => screen.getByLabelText(l).textContent)).toEqual(['3', '3', '2']);
   });
 

@@ -11,7 +11,7 @@ import type { DashboardsView } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
 import { Sheet } from '../ui/Sheet';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { DashboardDetail } from './DashboardDetail';
 import { DashboardSheet } from './DashboardSheet';
 import { DashboardsList, type ListMachine } from './DashboardsList';
@@ -195,9 +195,7 @@ export function DashboardsPage() {
         {notice.message}
       </span>
     ) : (
-      <div className="set-row set-error-row" role="alert">
-        <span className="set-error">{notice.message}</span>
-      </div>
+      <SettingsErrorRow>{notice.message}</SettingsErrorRow>
     ));
 
   const controlsFor = (id: string, label: string): ReactNode => {

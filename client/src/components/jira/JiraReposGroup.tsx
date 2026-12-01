@@ -9,7 +9,7 @@ import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPa
 import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 import { Select } from '../ui/Select';
-import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { errorOf, postJson } from '../../lib/http';
 import type { JiraProjectList } from './JiraBoardSheet';
 import { WorktreeRow } from './JiraWorktreeRow';
@@ -192,14 +192,10 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
         </Chip>
       </div>
       {error !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">{error}</span>
-        </div>
+        <SettingsErrorRow>{error}</SettingsErrorRow>
       )}
       {projects.error !== null && (
-        <div className="set-row set-error-row">
-          <span className="set-error">{projects.error}</span>
-        </div>
+        <SettingsErrorRow alert={false}>{projects.error}</SettingsErrorRow>
       )}
       <div className="set-row">
         <span className="set-hint">a path the dashboard cannot see is refused at dispatch, not here</span>
