@@ -1,4 +1,5 @@
 import { unwrap } from './agents';
+import { sendJson } from './http';
 import { formatClock } from './run-time';
 import type { TickConfig, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
@@ -57,7 +58,7 @@ export async function fetchTicks(): Promise<TicksPayload> {
  *  see what stuck. */
 export async function updateTickConfig(patch: TickConfigPatch): Promise<TicksPayload> {
   return ticksFrom(
-    await fetch('/api/ticks/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
+    await sendJson('/api/ticks/config', patch),
     '/api/ticks/config'
   );
 }
@@ -65,7 +66,7 @@ export async function updateTickConfig(patch: TickConfigPatch): Promise<TicksPay
 /** `POST /api/ticks/reset` — a halted project's Reset. `project` is the row's absolute `root`, which is the server's key for it. */
 export async function resetTicks(project: string): Promise<TicksPayload> {
   return ticksFrom(
-    await fetch('/api/ticks/reset', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project }) }),
+    await sendJson('/api/ticks/reset', { project }),
     '/api/ticks/reset'
   );
 }

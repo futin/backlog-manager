@@ -37,7 +37,7 @@ import {
   reviewFlags,
   reviewWord
 } from '../../../shared/agent';
-import { errorOf } from './http';
+import { errorOf, sendJson } from './http';
 import { EXECUTE_FINISHES } from '../../../shared/types';
 
 /**
@@ -152,22 +152,14 @@ export async function fetchAgentsStatus(): Promise<AgentsStatus> {
  *  query string puts it in history and in logs. */
 export async function fetchAgentPlan(itemPath: string): Promise<AgentPlan> {
   return unwrap<AgentPlan>(
-    await fetch('/api/agents/plan', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ itemPath })
-    })
+    await sendJson('/api/agents/plan', { itemPath })
   );
 }
 
 /** A headless launch's `{ sessionId }`, or `{ surface: 'desktop' }` — which carries no id, so a caller narrows on `surface` before reading one. */
 export async function dispatchAgent(req: AgentDispatchRequest): Promise<ItemDispatchResult> {
   return unwrap<ItemDispatchResult>(
-    await fetch('/api/agents/dispatch', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(req)
-    })
+    await sendJson('/api/agents/dispatch', req)
   );
 }
 
@@ -321,11 +313,7 @@ export async function fetchArchivedRun(project: string, runId: string): Promise<
  */
 export async function startOrchestrate(req: StartOrchestrateRequest): Promise<AgentDispatchResult> {
   return unwrap<AgentDispatchResult>(
-    await fetch('/api/agents/orchestrate', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(req)
-    })
+    await sendJson('/api/agents/orchestrate', req)
   );
 }
 
@@ -345,11 +333,7 @@ export async function startOrchestrate(req: StartOrchestrateRequest): Promise<Ag
  */
 export async function pauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await fetch('/api/agents/pause', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project })
-    })
+    await sendJson('/api/agents/pause', { project })
   );
 }
 
@@ -358,11 +342,7 @@ export async function pauseOrchestrate(project: string): Promise<PauseResult> {
  *  it is a literal here rather than anything derived from a caller. */
 export async function cancelPauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await fetch('/api/agents/pause', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, cancel: true })
-    })
+    await sendJson('/api/agents/pause', { project, cancel: true })
   );
 }
 
@@ -384,11 +364,7 @@ export async function cancelPauseOrchestrate(project: string): Promise<PauseResu
  */
 export async function stopOrchestrate(project: string): Promise<StopResult> {
   return unwrap<StopResult>(
-    await fetch('/api/agents/stop', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project })
-    })
+    await sendJson('/api/agents/stop', { project })
   );
 }
 
@@ -399,11 +375,7 @@ export async function stopOrchestrate(project: string): Promise<StopResult> {
  */
 export async function abortClaim(project: string, id: string): Promise<ItemAbortResult> {
   return unwrap<ItemAbortResult>(
-    await fetch('/api/items/abort', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, id })
-    })
+    await sendJson('/api/items/abort', { project, id })
   );
 }
 
@@ -415,11 +387,7 @@ export async function abortClaim(project: string, id: string): Promise<ItemAbort
  */
 export async function approvePlan(project: string, id: string): Promise<ItemPlanReviewResult> {
   return unwrap<ItemPlanReviewResult>(
-    await fetch('/api/items/plan-review', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, id, planReview: false })
-    })
+    await sendJson('/api/items/plan-review', { project, id, planReview: false })
   );
 }
 
@@ -440,11 +408,7 @@ export async function readHeld(project: string, id: string): Promise<ItemHeld> {
  */
 export async function liftReview(project: string, id: string): Promise<{ id: string; inReview: boolean }> {
   return unwrap<{ id: string; inReview: boolean }>(
-    await fetch('/api/items/review', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project, id, inReview: false })
-    })
+    await sendJson('/api/items/review', { project, id, inReview: false })
   );
 }
 
@@ -458,11 +422,7 @@ export async function liftReview(project: string, id: string): Promise<{ id: str
  */
 export async function resumeOrchestrate(project: string): Promise<AgentDispatchResult> {
   return unwrap<AgentDispatchResult>(
-    await fetch('/api/agents/resume', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project })
-    })
+    await sendJson('/api/agents/resume', { project })
   );
 }
 
@@ -734,11 +694,7 @@ export async function fetchWatchdog(): Promise<WatchdogStatus> {
  */
 export async function updateWatchdogConfig(patch: Partial<WatchdogConfig>): Promise<WatchdogStatus> {
   const data = await unwrap<WatchdogStatus>(
-    await fetch('/api/agents/watchdog/config', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(patch)
-    })
+    await sendJson('/api/agents/watchdog/config', patch)
   );
   if (!isWatchdogStatus(data)) {
     throw new Error('malformed /api/agents/watchdog/config response');

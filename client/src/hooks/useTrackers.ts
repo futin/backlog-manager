@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { errorOf } from '../lib/http';
+import { errorOf, sendJson } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
 import type { SyncInterval, TrackersPayload } from '../../../shared/types';
 import { useWindowFocus } from './useWindowFocus';
@@ -175,11 +175,7 @@ export function useTrackers(): TrackersState {
       };
       let res: Response;
       try {
-        res = await fetch('/api/trackers/sync', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ repo, interval })
-        });
+        res = await sendJson('/api/trackers/sync', { repo, interval });
       } catch {
         refuse('the server did not answer — nothing was changed');
         return;

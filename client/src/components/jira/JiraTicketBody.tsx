@@ -9,6 +9,7 @@ import { setJiraDetailTab, useJiraDetailTab, type DetailTab } from '../../hooks/
 import { useNow } from '../../hooks/useNow';
 import { useParentRead } from '../../hooks/useParentRead';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
+import { sendJson } from '../../lib/http';
 import { elapsedSince } from '../../lib/item-age';
 import {
   failureOf,
@@ -71,7 +72,7 @@ import { WorktreesFold } from './WorktreesList';
  * The 200's body is not read — `reread: false` is the SERVER's re-read failing after the write stood, and must not turn a landed write into an error.
  */
 async function postWrite(path: 'assign' | 'transition', body: Record<string, string>): Promise<void> {
-  const res = await fetch(`/api/jira/issue/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await sendJson(`/api/jira/issue/${path}`, body);
   if (!res.ok) throw new Error(await failureOf(res));
 }
 
