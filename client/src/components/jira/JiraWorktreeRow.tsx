@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-
+import { useCopy } from '../../hooks/useCopy';
 import { displayPath, removeCommand } from '../../lib/jira';
 import type { JiraWorktree } from '../../../../shared/types';
 import { keysInBranch } from '../../../../shared/jira-branch';
@@ -14,7 +13,7 @@ const REMOVE_TITLE =
  * composers draw the same row, so it lives once. The branch (`detached` for a tree on no branch), the path through `displayPath`, the repository when
  * `showRepo` (the modal's rows span repositories; Setup's sit under the repository's own row, where saying it again is noise), and a `Remove` that COPIES
  * `removeCommand` and runs nothing — the board never writes git. The button reads `Copied` for 2 s; with no clipboard API, or a refused write, the command
- * itself is drawn under the row so it can be selected by hand. Setup passes `projectKey` (restyle spec §4.4): the row then also says its state — a `session live`
+ * itself is drawn under the row so it can be selected by hand (the state machine is `useCopy`'s). Setup passes `projectKey` (restyle spec §4.4): the row then also says its state — a `session live`
  * pill while `liveKey` names a session on it, else `idle` — and, when the branch carries a ticket of that project, the ticket's key as a pill. The modal's
  * rows pass none and keep their plain look. It is disabled while `liveKey` names a session the shell knows of on this tree, and its title
  * then names that key; otherwise the title says the board cannot see sessions it did not start.
@@ -33,31 +32,8 @@ export function WorktreeRow({
   projectKey?: string;
 }) {
   const command = removeCommand(tree);
-  const canCopy = typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
-  const [copied, setCopied] = useState(false);
-  const [refused, setRefused] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    []
-  );
-  const copy = (): void => {
-    if (!canCopy) {
-      setRefused(true);
-      return;
-    }
-    navigator.clipboard.writeText(command).then(
-      () => {
-        setRefused(false);
-        setCopied(true);
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 2000);
-      },
-      () => setRefused(true)
-    );
-  };
+  const { canCopy, copied, refused, copy: copyText } = useCopy();
+  const copy = (): void => copyText(command);
   const branch = tree.branch ?? 'detached';
   const ticket = projectKey === undefined || tree.branch === null ? undefined : keysInBranch(tree.branch, [projectKey])[0];
   return (

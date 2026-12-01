@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { errorMessage, useAction } from '../../hooks/useAction';
 import { useAgents } from '../../hooks/useAgents';
+import { useCopy } from '../../hooks/useCopy';
 import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
@@ -278,28 +279,10 @@ export function JiraLaunchSheet({
   // What the Switch DISPLAYS is what Start sends: a ticket that turns out to be the reader's already (the detail lands after a toggle) reads Off.
   const assignNow = assign && assignBlock === null;
 
-  // Copy prompt: the button is absent without a clipboard API (the preview stays selectable text), reads `Copied` for 2 s, and a refused write says so.
-  const canCopy = typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (copyTimer.current !== null) clearTimeout(copyTimer.current);
-    },
-    []
-  );
+  // Copy prompt: the button is absent without a clipboard API (the preview stays selectable text), reads `Copied` for 2 s, and a refused write says so — `useCopy`'s machine, this sheet's posture.
+  const { canCopy, copied, refused: copyFailed, copy: copyText } = useCopy();
   const copy = (): void => {
-    if (sentText === null) return;
-    navigator.clipboard.writeText(sentText).then(
-      () => {
-        setCopyFailed(false);
-        setCopied(true);
-        if (copyTimer.current !== null) clearTimeout(copyTimer.current);
-        copyTimer.current = setTimeout(() => setCopied(false), 2000);
-      },
-      () => setCopyFailed(true)
-    );
+    if (sentText !== null) copyText(sentText);
   };
 
   const start = (): void => {
