@@ -1427,8 +1427,9 @@ button.rail-count { cursor: pointer }
 /* A Children row's live session (`childSessions`): a neutral `Pill` led by the state's stripe dot, before the status pill, so the row a run is on reads from
    the tree without opening it. The status pill beside it is the ticket's, this one the session's — the dot is what tells them apart. */
 .jira-tree-session { flex: none }
-/* The Worktrees list (§8.9.2) borrows the Children head above (`.jira-tree-head`); each row is the branch, the path and the repo — path first to ellipsise, the
-   branch never — then `Remove`. The copied command, when the clipboard refused, takes a row of its own under them. */
+/* A worktree row (`WorktreeRow`, `JiraWorktreeRow.tsx`), drawn by the ticket's Worktrees fold (§8.9.6) and by Setup's per-path list (§8.9.3): the branch, the
+   path and the repo — path first to ellipsise, the branch never — then `Remove`. The copied command, when the clipboard refused, takes a row of its own under
+   them. */
 .jira-wt-list { list-style: none; padding-left: 0; margin: 8px 0 0 }
 .jira-wt-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 5px 6px; font-size: 13px }
 .jira-wt-branch { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--ink2); white-space: nowrap }

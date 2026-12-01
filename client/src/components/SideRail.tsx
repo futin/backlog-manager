@@ -41,14 +41,6 @@ const RAIL_LABEL: Record<Section, string> = {
   settings: 'Settings'
 };
 
-/**
- * Re-exported so nothing that already asks the rail for the section vocabulary
- * has to be rewritten to ask `lib/sections.ts` instead — and, more to the
- * point, so a component reading `Section` keeps reading it from the component
- * layer. `lib/sections.ts` is the one definition either way.
- */
-export { SECTIONS, type Section };
-
 interface Props {
   section: Section;
   onChange: (s: Section) => void;

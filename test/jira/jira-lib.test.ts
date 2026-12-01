@@ -76,7 +76,6 @@ import {
   replyRepos,
   jiraSettingOf,
   jiraWritesStand,
-  isReviewSkill,
   resolveJiraAction,
   runChipState,
   runBlockTitle,
@@ -1330,14 +1329,10 @@ describe('resolveJiraAction and jiraSettingOf', () => {
     expect(resolveJiraAction('s_0123abcd', skills)).toEqual({ skill: 's_0123abcd' });
   });
 
-  it('a stored id that names a review skill resolves to execute, and isReviewSkill reads the group off the list', () => {
+  it('a stored id that names a review skill resolves to execute', () => {
     const list: JiraSkill[] = [...skills, { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' }];
     expect(resolveJiraAction('s_feedbeef', list)).toBe('execute');
     expect(resolveJiraAction('s_0123abcd', list)).toEqual({ skill: 's_0123abcd' });
-    expect(isReviewSkill({ skill: 's_feedbeef' }, list)).toBe(true);
-    expect(isReviewSkill({ skill: 's_0123abcd' }, list)).toBe(false);
-    expect(isReviewSkill({ skill: 's_gone' }, list)).toBe(false);
-    expect(isReviewSkill('execute', list)).toBe(false);
   });
 
   it('falls back to execute for an id no skill holds, an empty list and anything that is not an id', () => {

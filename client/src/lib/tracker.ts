@@ -138,40 +138,6 @@ export function sweepProgress(projects: readonly Pick<TrackerProjectRow, 'source
   return fastest === Infinity ? null : pollProgress(newest, now, fastest);
 }
 
-/** The hourly API budget as the chip and popover read it. */
-export interface ApiUsage {
-  /** Used share of the limit, 0–1. */
-  fraction: number;
-  /** `1.4%`, or `<1%` for any use under one percent. */
-  label: string;
-  /** Requests left, as the platform last reported them. */
-  left: number;
-  /** `reset` as an `HH:MM` in the board's shared zone, or `null` when the platform has not said. */
-  resetsAt: string | null;
-}
-
-/**
- * The `API` meter's reading (spec §2.2, §5). `null` until the platform has reported a positive limit — the numbers come off response headers, so before
- * the first request there is nothing to read, and a zero limit would divide into `NaN%`. A `remaining` above the limit (a reset landing between two reads)
- * clamps to nothing used rather than drawing a negative bar.
- *
- * `<1%` rather than `0.3%` or `0%` below one percent: the meter must never claim zero use once a request has been made, and a tenth of a percent is more
- * precision than a 56 px bar can show. Tone is the caller's, like `sweepProgress`' — the thresholds are a look, not a derivation.
- */
-export function apiUsage(platform: Pick<TrackerPlatform, 'limit' | 'remaining' | 'reset'>, zone: string): ApiUsage | null {
-  const { limit, remaining, reset } = platform;
-  if (limit === null || limit <= 0 || remaining === null) return null;
-  const used = Math.max(0, limit - remaining);
-  const fraction = used / limit;
-  const pct = fraction * 100;
-  return {
-    fraction,
-    label: pct < 1 ? '<1%' : `${pct.toFixed(1)}%`,
-    left: remaining,
-    resetsAt: reset === null ? null : resetClock(reset, zone)
-  };
-}
-
 /**
  * `as futin · 4,812 of 5,000 left · resets 14:32`, or the sentence that says what to do about an absent token — the Sources card's GitHub line. The fix
  * rather than the symptom, for the reason `accessReason` gives: this is the one state an operator can clear from the machine they are sitting at. `token

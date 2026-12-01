@@ -47,15 +47,10 @@ function writeAtomic(file, text) {
 // Free, held or stale, as of `now` (ms since epoch). A lock is `held` for `ttlMs` after its `at` and `stale` from then on. A file that cannot be read, is not JSON,
 // is not an object, or has no parseable `at` is `stale` — NEVER free: a lock somebody (or a crash) left is evidence a tick was mid-flight, and reading it as free
 // would start a second tick on top of it. `lock` carries whatever fields did parse (`{}` when none did), so the caller can still name the host and verdict.
-export function lockState(dir, now, ttlMs) {
-  const answer = lockSnapshot(dir, now, ttlMs);
-  delete answer.raw;
-  return answer;
-}
-
-// `lockState`'s answer plus `raw`: the exact bytes it judged, or `null` when there was no file or it could not be read. The one reader `claimStaleLock` needs —
-// a recovery must compare what it claims against what was JUDGED stale, and a second read would open the very gap the claim exists to close. `lockState` is
-// this minus `raw`, so the two can never judge one file two ways.
+//
+// `raw` is the exact bytes it judged, or `null` when there was no file or it could not be read — what `claimStaleLock` needs: a recovery must compare what it
+// claims against what was JUDGED stale, and a second read would open the very gap the claim exists to close. One reader for both answers, so the state and the
+// bytes can never come from two reads of one file.
 export function lockSnapshot(dir, now, ttlMs) {
   let raw;
   try {
@@ -112,15 +107,10 @@ export function releaseLock(dir, id) {
   return true;
 }
 
-// Unconditional — for a lock `lockState` has already called stale. Absent is fine.
-export function removeLock(dir) {
-  fs.rmSync(path.join(dir, LOCK_FILE), { force: true });
-}
-
 // --- claiming a stale lock -----------------------------------------------
 
 // Recovery takes a stale lock by CLAIMING it, never by a blind remove-then-act. Two ticks can both judge one lock stale; a third can write a fresh lock in the
-// gap between a judge and a remove. `removeLock` there would delete the fresh one and let two ticks run. So the stale file is moved aside with ONE atomic
+// gap between a judge and a remove. a blind remove there would delete the fresh one and let two ticks run. So the stale file is moved aside with ONE atomic
 // `rename` to a name only this process uses — exactly one claimant can win a rename of one name — and then its bytes are compared with the bytes that were
 // judged (`lockSnapshot`'s `raw`):
 //

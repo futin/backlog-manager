@@ -1113,11 +1113,6 @@ export function resolveJiraAction(setting: string, skills: readonly JiraSkill[])
   return skills.some((k) => k.id === setting && k.group === 'run') ? { skill: setting } : 'execute';
 }
 
-/** Whether an action is a review skill, by the group the skills list holds — the group is looked up here, never stored on a link. A deleted id is not one. */
-export function isReviewSkill(action: JiraAction, skills: readonly JiraSkill[]): boolean {
-  return typeof action === 'object' && skills.some((k) => k.id === action.skill && k.group === 'review');
-}
-
 /**
  * Whether a Start's refusal says a Jira write landed before it failed. The server does assign, then transition, THEN the spawn, and a failure after a landed
  * write ends its own sentence `— the assign stands` (a transition that failed after the assign) or `— the Jira writes stand` (the re-read, the re-composition

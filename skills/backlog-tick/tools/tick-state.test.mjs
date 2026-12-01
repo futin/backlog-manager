@@ -12,11 +12,9 @@ import {
   forgetItem,
   isSkipped,
   lockSnapshot,
-  lockState,
   readState,
   recordOutcome,
   releaseLock,
-  removeLock,
   restoreClaim,
   writeLastDecide,
   writeLock,
@@ -41,21 +39,22 @@ test('writeLock is exclusive', (t) => {
   assert.deepEqual(fs.readdirSync(dir), ['lock']);
 });
 
-test('lockState: free, held inside the ttl, stale past it, stale when unreadable', (t) => {
+test('lockSnapshot: free, held inside the ttl, stale past it, stale when unreadable', (t) => {
   const dir = fixture(t);
   const ttl = 60_000;
   const at = Date.parse(AT);
-  assert.deepEqual(lockState(dir, at, ttl), { state: 'free' });
+  const bytes = () => fs.readFileSync(path.join(dir, 'lock'), 'utf8');
+  assert.deepEqual(lockSnapshot(dir, at, ttl), { state: 'free', raw: null });
   writeLock(dir, lock('bug-1'));
-  assert.deepEqual(lockState(dir, at + ttl - 1, ttl), { state: 'held', lock: lock('bug-1') });
-  assert.deepEqual(lockState(dir, at + ttl + 1, ttl), { state: 'stale', lock: lock('bug-1') });
+  assert.deepEqual(lockSnapshot(dir, at + ttl - 1, ttl), { state: 'held', lock: lock('bug-1'), raw: bytes() });
+  assert.deepEqual(lockSnapshot(dir, at + ttl + 1, ttl), { state: 'stale', lock: lock('bug-1'), raw: bytes() });
   fs.writeFileSync(path.join(dir, 'lock'), 'not json');
-  assert.equal(lockState(dir, at, ttl).state, 'stale');
+  assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
   // valid JSON that is not a lock is stale too, never free
   fs.writeFileSync(path.join(dir, 'lock'), '{"host":"h1"}');
-  assert.equal(lockState(dir, at, ttl).state, 'stale');
+  assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
   fs.writeFileSync(path.join(dir, 'lock'), JSON.stringify(lock('bug-1', { at: 'yesterday' })));
-  assert.equal(lockState(dir, at, ttl).state, 'stale');
+  assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
 });
 
 test('releaseLock only releases its own id', (t) => {
@@ -66,14 +65,6 @@ test('releaseLock only releases its own id', (t) => {
   assert.ok(fs.existsSync(path.join(dir, 'lock')));
   assert.equal(releaseLock(dir, 'bug-3'), true);
   assert.equal(fs.existsSync(path.join(dir, 'lock')), false);
-});
-
-test('removeLock is unconditional and tolerates an absent lock', (t) => {
-  const dir = fixture(t);
-  removeLock(dir);
-  writeLock(dir, lock('bug-3'));
-  removeLock(dir);
-  assert.deepEqual(lockState(dir, Date.parse(AT), 1000), { state: 'free' });
 });
 
 const ITEM = ['---', 'title: A thing', 'created: 2026-10-01', 'updated: 2026-10-02', 'started: 2026-10-03T00:00:00Z', 'phase: groom', 'groomed-at: abc', 'groom-elapsed: 10', 'execute-tokens: 5', '---', '## Plan', 'Do it.', ''].join('\n');
@@ -183,7 +174,7 @@ test('claimStaleLock: a lock another tick already took is null and creates nothi
   const dir = fixture(t);
   writeLock(dir, lock('bug-3'));
   const snap = lockSnapshot(dir, Date.parse(AT) + 10_000, 1000);
-  removeLock(dir);
+  fs.rmSync(path.join(dir, 'lock'), { force: true });
   assert.equal(claimStaleLock(dir, snap.raw), null);
   assert.deepEqual(fs.readdirSync(dir), []);
 });
@@ -193,7 +184,7 @@ test('claimStaleLock: a fresh lock written after the judge is put back, not clai
   writeLock(dir, lock('bug-3'));
   const snap = lockSnapshot(dir, Date.parse(AT) + 10_000, 1000);
   // another tick recovered it and took a fresh lock of its own in the gap
-  removeLock(dir);
+  fs.rmSync(path.join(dir, 'lock'), { force: true });
   writeLock(dir, lock('bug-4', { at: '2026-10-22T12:00:00.000Z' }));
   const fresh = fs.readFileSync(path.join(dir, 'lock'), 'utf8');
   assert.equal(claimStaleLock(dir, snap.raw), null);

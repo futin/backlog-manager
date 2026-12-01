@@ -559,7 +559,7 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   only while `hasTracker` finds a github row in the `/api/trackers` payload, and is a `StatusPill` — a dot, `GitHub`, and the age of the newest sweep — whose tone
   is `serviceTone`: grey while no repo with sync on has been polled, amber while a repo is `rate-limited` or one is polled more than twice its own interval ago, red when there is no token or every repo's access is neither `ok`, `rate-limited` nor unread (`githubDown`), green on time (`sweepProgress` is not used by the pill). Its accessible name is `GitHub: on time|late|down`, with no
   age. Below 700 px the pill drops only the age. Clicking it opens `TrackerPopover` (`ui/Popover`, 330 px): a `ServiceHead` (initials disc, name, `connected`,
-  and a `Sync now` chip that takes focus and posts `POST /api/github/sweep`), two figures (`Last sweep`, `Rate limit` — `apiUsage`, `resetClock`), one row per
+  and a `Sync now` chip that takes focus and posts `POST /api/github/sweep`), two figures (`Last sweep`, and `Rate limit`, built inline in `TrackerChip` with `resetClock`), one row per
   connected repo with its own `pollProgress` countdown and a sync icon (`POST /api/github/sweep { repo }`), a `GitHub page ↗` link, or the `BM_GITHUB_TOKEN`
   note when no token is set. It replaces "no buttons and no links" (spec §3). Its dismissals are `Popover`'s — Escape through `useDialogEscape`, and a
   pointerdown outside it and off the pill — beside the section change, the one close the pill keeps for itself.

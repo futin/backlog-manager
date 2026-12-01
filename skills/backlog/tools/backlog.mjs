@@ -1446,10 +1446,6 @@ function writeItemFile(absPath, data, body, stamp = nowISO()) {
   fs.writeFileSync(absPath, `${renderFrontmatter({ ...data, updated: stamp })}\n${body}`)
 }
 
-function todayISO() {
-  return new Date().toISOString().slice(0, 10)
-}
-
 // The stamp `start` writes: second-precision UTC ISO-8601. Milliseconds are
 // sliced off rather than kept — nothing needs sub-second resolution, and three
 // extra digits in a line a human reads are noise. UTC rather than local time
@@ -1457,7 +1453,7 @@ function todayISO() {
 // `Date.now()` on whatever machine renders the board, and a local-time stamp
 // would read hours off for anyone in another zone.
 //
-// A timestamp rather than todayISO()'s bare date because the useful resolution
+// A timestamp rather than a bare `YYYY-MM-DD` date because the useful resolution
 // for "is anyone on this right now" is minutes and hours. A session started
 // this morning and one started ninety seconds ago were both `0d` under a date,
 // which is the one answer that made the marker worth ignoring.
