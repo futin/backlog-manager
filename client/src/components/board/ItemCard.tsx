@@ -15,9 +15,6 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * passes the frontmatter value through verbatim, and this list is the only
  * place that decides whether it means anything. A third kind is one entry
  * here — never a new directory, and never a change to the scanner.
- *
- * Exported so a test can assert against the same list the badge renders from
- * rather than restating the strings.
  */
 export const REFACTOR_KINDS: readonly string[] = ['chore', 'debt'];
 

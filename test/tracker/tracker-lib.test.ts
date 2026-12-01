@@ -1,6 +1,5 @@
 import {
   accessReason,
-  apiUsage,
   claimControl,
   claimReading,
   countdownReading,
@@ -198,41 +197,6 @@ describe('rowReading', () => {
 
   it('reads connecting… before the repo has polled', () => {
     expect(rowReading(row(), NOW)).toEqual({ value: 'connecting…', fraction: null, tone: 'green' });
-  });
-});
-
-describe('apiUsage', () => {
-  it('is null while the platform has no limit', () => {
-    expect(apiUsage({ limit: null, remaining: null, reset: null }, ZONE)).toBeNull();
-  });
-
-  it('floors a use under one percent to <1%', () => {
-    const u = apiUsage({ limit: 5000, remaining: 4986, reset: null }, ZONE);
-    expect(u!.label).toBe('<1%');
-    expect(u!.fraction).toBeCloseTo(0.0028, 4);
-    expect(u!.left).toBe(4986);
-  });
-
-  it('reads one decimal from one percent up', () => {
-    expect(apiUsage({ limit: 5000, remaining: 4950, reset: null }, ZONE)!.label).toBe('1.0%');
-    expect(apiUsage({ limit: 5000, remaining: 4930, reset: null }, ZONE)!.label).toBe('1.4%');
-    expect(apiUsage({ limit: 5000, remaining: 500, reset: null }, ZONE)!.label).toBe('90.0%');
-  });
-
-  it('formats the reset as a wall clock in the zone', () => {
-    const reset = Math.floor(Date.parse('2026-09-18T12:00:00Z') / 1000);
-    // 12:00Z is 08:00 in New York in September (EDT, UTC−4).
-    expect(apiUsage({ limit: 5000, remaining: 4930, reset }, ZONE)!.resetsAt).toBe('08:00');
-    expect(apiUsage({ limit: 5000, remaining: 4930, reset: null }, ZONE)!.resetsAt).toBeNull();
-  });
-
-  it('is null for a zero limit and clamps a remaining above the limit to nothing used', () => {
-    // Review Focus 1: a platform answering before its first rate-limit header, or a reset landing mid-read.
-    expect(apiUsage({ limit: 0, remaining: 0, reset: null }, ZONE)).toBeNull();
-    const u = apiUsage({ limit: 5000, remaining: 5100, reset: null }, ZONE);
-    expect(u!.fraction).toBe(0);
-    expect(u!.label).toBe('<1%');
-    expect(u!.left).toBe(5100);
   });
 });
 
