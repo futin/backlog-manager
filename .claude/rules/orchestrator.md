@@ -42,6 +42,16 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `buildGatedQueue` turns a matching item `ungroomed` before the hoist and the cap; a different hash is ignored. `plan` reads the file and never creates the
   directory; absent or malformed is no marks. No clear verb. Why:
   [invariants.md](docs/subsystems/invariants.md#a-stale-plan-mark-is-keyed-by-the-plans-hash-so-a-re-groom-clears-it-and-nothing-else-does)
+- **The Claude usage-limit hold has one writer, `orchestrate.mjs`, and a hold counts against nothing.** `<orchHome>/usage-hold.json` —
+  `{ until, resetKnown, detectedAt, rateLimitType, message, source: { project, runId, itemId, transcript } }` — is written only by `writeUsageHold`, which
+  `watch` (exit `12`, its alone) and `inspect` (a non-null `limit`) call when a transcript ends on the limit; temp file plus `rename`; `detectedAt` is the
+  transcript's mtime, never the clock; a write never shortens a later hold still in the future; a clamped or absent reset is `resetKnown: false`. The item
+  carries a `limit` stamp (`at`, `until`, `transcript`) that only `stage --session` drops, and `reconcile` suggests `resume-after-limit` (with `limitSlot` and
+  `limitSessionId`) whenever the worktree exists and the item's newest transcript by mtime ended on the limit with a session id, stamp or no stamp — the
+  driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — and a missing, corrupt or
+  past file is no hold. A limit moves no retry slot, no `fixLoops`, no watchdog `attempts` or `consecutiveFailures`, no tick breaker, and records no attention
+  entry. A wrong hold is cleared by a person deleting the file. Why:
+  [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)
 - **`backlog-orchestrate` is the only skill that merges into a base; `backlog-execute` and `backlog-groom` commit and push their own branch only in `pr` mode, and may arm GitHub auto-merge on the PR they opened.** Inside a per-item worktree,
   on `backlog/<id>` alone; merged into the run's **base branch** (`main` unless `--base` said otherwise), `--no-ff` only, only once the tree holding that base
   is verified to have it actually checked out. Execute, groom and `pr-resolve` are the three other skills that write git — `pr-resolve` merging a PR's base

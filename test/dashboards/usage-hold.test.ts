@@ -1,0 +1,228 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
+import type { DashboardStatusService } from '../../server/src/agents/dashboard-status.service';
+import type { DashboardsService, Machine } from '../../server/src/agents/dashboards/dashboards.service';
+import type { UsageService } from '../../server/src/agents/dashboards/usage.service';
+import { combineHolds, meterHold, readHoldFile, usageHoldFile } from '../../server/src/orchestrator/usage-hold.util';
+import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
+import type { MachineHealth, MachineUsage, UsageHold } from '../../shared/types';
+
+/**
+ * #628 — the usage hold's server half: the pure derivation (`usage-hold.util.ts`), the service the watchdog reads it through, and the meter cache the runs
+ * route reads. Fixed 2027-01-15 instants throughout: every function here takes `nowMs`, so nothing reads the real clock.
+ */
+
+const at = (iso: string): number => Date.parse(iso);
+const NOW = at('2027-01-15T07:00:00Z');
+
+function usage(over: { five?: Partial<MachineUsage['fiveHour']>; week?: Partial<MachineUsage['week']> } = {}): MachineUsage {
+  return {
+    fiveHour: { pct: 30, resetsAt: '2027-01-15T08:00:00Z', ...over.five },
+    week: { pct: 40, resetsAt: '2027-01-18T00:00:00Z', ...over.week },
+    projection: 'safe',
+    exhaustAt: null,
+    fetchedAt: new Date(NOW).toISOString()
+  };
+}
+
+const FILE_HOLD = {
+  until: '2027-01-15T08:00:00.000Z',
+  resetKnown: true,
+  detectedAt: '2027-01-15T06:58:00.000Z',
+  rateLimitType: 'five_hour',
+  message: "You've hit your session limit",
+  source: { project: '/p/one', runId: 'run-20270115-060000', itemId: 'task-9', transcript: '/l/task-9.jsonl' }
+};
+
+let dir: string;
+const env = { ...process.env };
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'bm-hold-'));
+  process.env.BM_ORCH_HOME = join(dir, 'orch');
+});
+afterEach(() => {
+  process.env = { ...env };
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function writeHold(body: unknown): void {
+  mkdirSync(process.env.BM_ORCH_HOME as string, { recursive: true });
+  writeFileSync(usageHoldFile(), typeof body === 'string' ? body : JSON.stringify(body));
+}
+
+describe('meterHold', () => {
+  it('holds a full five-hour window until its reset, naming no run', () => {
+    expect(meterHold(usage({ five: { pct: 100 } }), NOW, NOW)).toEqual({
+      until: '2027-01-15T08:00:00.000Z',
+      resetKnown: true,
+      source: 'meter',
+      window: 'five_hour',
+      message: null,
+      project: null,
+      runId: null,
+      itemId: null
+    });
+  });
+
+  it('with both windows full, holds until the later reset — the week', () => {
+    const hold = meterHold(usage({ five: { pct: 100 }, week: { pct: 100 } }), NOW, NOW);
+    expect(hold?.until).toBe('2027-01-18T00:00:00.000Z');
+    expect(hold?.window).toBe('seven_day');
+  });
+
+  it('is no hold below 100 % and with no reading', () => {
+    expect(meterHold(usage({ five: { pct: 99.9 } }), NOW, NOW)).toBeNull();
+    expect(meterHold(null, NOW, NOW)).toBeNull();
+  });
+
+  it('holds a full window with no reset for USAGE_FRESH_MS from the reading, as a guess', () => {
+    const hold = meterHold(usage({ five: { pct: 100, resetsAt: null } }), NOW, NOW + 60_000);
+    expect(hold?.until).toBe('2027-01-15T07:10:00.000Z');
+    expect(hold?.resetKnown).toBe(false);
+  });
+
+  it('is no hold once the reset has passed', () => {
+    expect(meterHold(usage({ five: { pct: 100 } }), NOW, at('2027-01-15T08:00:01Z'))).toBeNull();
+  });
+});
+
+describe('readHoldFile', () => {
+  it('reads a future hold as a transcript hold, its window and ids from the file', () => {
+    writeHold(FILE_HOLD);
+    expect(readHoldFile(usageHoldFile(), NOW)).toEqual({
+      until: '2027-01-15T08:00:00.000Z',
+      resetKnown: true,
+      source: 'transcript',
+      window: 'five_hour',
+      message: "You've hit your session limit",
+      project: '/p/one',
+      runId: 'run-20270115-060000',
+      itemId: 'task-9'
+    });
+  });
+
+  it('reads an unknown rateLimitType as no window', () => {
+    writeHold({ ...FILE_HOLD, rateLimitType: 'other' });
+    expect(readHoldFile(usageHoldFile(), NOW)?.window).toBeNull();
+  });
+
+  it('is no hold when past, missing, corrupt or wrongly shaped', () => {
+    expect(readHoldFile(usageHoldFile(), NOW)).toBeNull();
+    writeHold({ ...FILE_HOLD, until: '2027-01-15T06:00:00.000Z' });
+    expect(readHoldFile(usageHoldFile(), NOW)).toBeNull();
+    for (const text of ['{', '[]', '{"until":"nope","source":{}}', JSON.stringify({ until: FILE_HOLD.until })]) {
+      writeHold(text);
+      expect(readHoldFile(usageHoldFile(), NOW)).toBeNull();
+    }
+  });
+});
+
+describe('combineHolds', () => {
+  const hold = (until: string, source: UsageHold['source']): UsageHold => ({
+    until,
+    resetKnown: true,
+    source,
+    window: null,
+    message: null,
+    project: null,
+    runId: null,
+    itemId: null
+  });
+
+  it('keeps the later until', () => {
+    const file = hold('2027-01-15T08:00:00.000Z', 'transcript');
+    const meter = hold('2027-01-15T09:00:00.000Z', 'meter');
+    expect(combineHolds(file, meter)).toBe(meter);
+    expect(combineHolds(meter, file)).toBe(meter);
+  });
+
+  it('takes the one that exists, and null from nothing', () => {
+    const file = hold('2027-01-15T08:00:00.000Z', 'transcript');
+    expect(combineHolds(file, null)).toBe(file);
+    expect(combineHolds(null, file)).toBe(file);
+    expect(combineHolds(null, null)).toBeNull();
+  });
+});
+
+describe('UsageHoldService.current', () => {
+  const HOME = (enabled: boolean): Machine => ({
+    id: 'home',
+    label: 'Home',
+    home: true,
+    host: null,
+    account: null,
+    models: [],
+    efforts: [],
+    cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
+    bmUrl: null
+  });
+  const HEALTHY: MachineHealth = { enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' };
+
+  function service(opts: { enabled?: boolean; health?: MachineHealth; read?: jest.Mock }) {
+    const read = opts.read ?? jest.fn().mockResolvedValue({ usage: usage({ five: { pct: 100 } }), ageMs: 30_000 });
+    const healthOf = jest.fn().mockResolvedValue(opts.health ?? HEALTHY);
+    const dashboards = { machine: () => HOME(opts.enabled ?? true) } as unknown as DashboardsService;
+    const status = { healthOf } as unknown as DashboardStatusService;
+    const usageService = { read } as unknown as UsageService;
+    return { svc: new UsageHoldService(dashboards, status, usageService), read, healthOf };
+  }
+
+  it('combines the file and a full meter, and returns the meter half with its fetch time', async () => {
+    writeHold(FILE_HOLD);
+    const { svc } = service({});
+    const got = await svc.current(NOW);
+    expect(got.meter.fetchedAtMs).toBe(NOW - 30_000);
+    expect(got.meter.hold?.source).toBe('meter');
+    // Both say 08:00; a tie keeps the file's, which carries the run and item.
+    expect(got.hold?.source).toBe('transcript');
+  });
+
+  it('with BM_AGENTS off reads no meter and asks no dashboard', async () => {
+    writeHold(FILE_HOLD);
+    const { svc, read, healthOf } = service({ enabled: false });
+    const got = await svc.current(NOW);
+    expect(read).not.toHaveBeenCalled();
+    expect(healthOf).not.toHaveBeenCalled();
+    expect(got.meter).toEqual({ hold: null, fetchedAtMs: null });
+    expect(got.hold?.source).toBe('transcript');
+  });
+
+  it('with home unreachable reads no usage', async () => {
+    const { svc, read } = service({ health: { ...HEALTHY, reachable: false } });
+    expect((await svc.current(NOW)).hold).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('a rejecting or empty usage read leaves the file hold alone, and never throws', async () => {
+    writeHold(FILE_HOLD);
+    for (const read of [jest.fn().mockRejectedValue(new Error('boom')), jest.fn().mockResolvedValue({ usage: null, ageMs: null })]) {
+      const got = await service({ read }).svc.current(NOW);
+      expect(got.hold?.source).toBe('transcript');
+      expect(got.meter.hold).toBeNull();
+    }
+  });
+});
+
+describe('WatchdogStateService meter hold', () => {
+  const H: UsageHold = {
+    until: '2027-01-15T08:00:00.000Z',
+    resetKnown: true,
+    source: 'meter',
+    window: 'five_hour',
+    message: null,
+    project: null,
+    runId: null,
+    itemId: null
+  };
+
+  it('serves a stored reading up to USAGE_FRESH_MS old, then nothing', () => {
+    const state = new WatchdogStateService();
+    expect(state.meterHold(1000)).toBeNull();
+    state.setMeterHold({ hold: H, fetchedAtMs: 1000 });
+    expect(state.meterHold(1000 + 600_000)).toBe(H);
+    expect(state.meterHold(1000 + 600_001)).toBeNull();
+  });
+});

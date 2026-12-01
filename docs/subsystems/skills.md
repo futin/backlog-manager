@@ -286,7 +286,8 @@ every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 `GET /api/trackers` and finds the project's row by `path`: no row, or a `null` `polledAt`, is `idle: tracker not polled yet: <repo>`; an `access` other than
 `ok` is `idle: tracker <access>: <detail ?? repo>` (checked first, since a failed first sync leaves both); and a polled repo with not one row of any status for
 this project is `idle: tracker cache holds no items for <repo> (polled <polledAt>)`. All three come before the busy check, lock nothing and record nothing; the
-next tick is the retry. `trackerPolledAt` in `orchestrate.mjs` is the precedent, not a twin — the orchestrator re-reads on the stamp, the tick never waits.
+next tick is the retry. A future `until` in `<orchHome>/usage-hold.json` is `idle: held: Claude usage limit until <until>` (step 3c, #628),
+read by `readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this project's failure, so it records nothing either. `trackerPolledAt` in `orchestrate.mjs` is the precedent, not a twin — the orchestrator re-reads on the stamp, the tick never waits.
 The server's half is one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first
 successful sync, so an empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock, and `--peek` is the same
 read as a scheduler's gate: no lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, and exit `10` for `idle`/`busy` so the

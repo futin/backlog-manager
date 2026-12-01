@@ -1062,6 +1062,12 @@ const EXIT_STOP_REQUESTED = 10;
 // staged `needs-answers`, never fixed and never retried.
 const EXIT_UNAPPROVED_COMMAND = 11;
 
+// #628. Exit code for "the child is gone because the Claude usage limit stopped it" — `watch`'s alone. Its own number because every existing reaction
+// is wrong for it: a `0` sends the driver to Inspect, which would read the empty Outcome as a dead session and spend a retry; a `1` reads as "this call
+// was wrong". The work is fine and only has to wait, so the driver stages nothing, records no attention entry, and ends its turn while the hold is in
+// the future (SKILL.md, `watch`'s exits; references/usage-limit.md).
+const EXIT_USAGE_LIMIT = 12;
+
 // This session's identity, or `null` when there is none.
 //
 // `CLAUDE_CODE_SESSION_ID` is the same variable `backlog.mjs` reads for token
@@ -4149,6 +4155,10 @@ function cmdStage(argv, out = console.log) {
   }
 
   applyQueueItemFields(item, { stage, session, pid, worktree, branch, note, permissionMode, fixLoop });
+  // #628: a new session id is the continuation the usage limit was waiting for (references/usage-limit.md re-stages with `--session` once the
+  // transcript names it), so the item's `limit` stamp ends here. Here and not in applyQueueItemFields: `watch` writes a session id through that
+  // function on every tick that first reads one, and the stamp must survive the watch that RECORDED it.
+  if (session !== undefined) delete item.limit;
 
   run.updatedAt = nowISO();
   writeRunAtomic(dir, run);
@@ -4915,7 +4925,7 @@ function cmdCleanup(argv) {
    that is judgement — whether an Outcome is real verification output — and what to do about a denial or a failure shape.
 
    It composes the existing internals rather than copying them: `cmdStage` (so a stop request still exits `10`, and a pause is not
-   a gate here), `applyUsageEntry`, `readPermissionDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
+   a gate here; a usage-limit transcript skips the stage and checks the stop itself), `applyUsageEntry`, `readPermissionDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
    Everything that can refuse for a reason of THIS call — argv, the lease, the item, the transcript's name and readability — does so
    before the first write, so an unreadable transcript is exit `1` with the stage untouched, as `denials` is today; after `stage`
    lands the only refusal left is a tracker API one from the snapshot, which leaves `inspecting` and the usage entry written and is
@@ -4966,9 +4976,30 @@ function cmdInspect(argv) {
     }
   }
 
-  // The same effect as `stage <id> inspecting`, by construction: it is the same function. A stop request refuses here, exit `10`,
-  // and nothing below it runs.
-  cmdStage([itemId, 'inspecting'], () => {});
+  // #628: before the stage, because a session the usage limit cut off is not one to inspect — its empty Outcome would read as a death and spend a
+  // retry. A limited transcript is recorded (hold and stamp) and the item keeps the stage it had; the driver reads `limit` and reacts as it does to
+  // `watch`'s exit 12. The verdict is printed even when the hold is already past: the driver decides by `until`, and a resumed driver re-reading an old
+  // limit transcript must continue the item, which only it knows how to do.
+  const detected = noTranscript ? { limited: false } : detectUsageLimit(jsonlFile);
+  let limit = null;
+  if (detected.limited) {
+    // The limit branch skips `cmdStage`, which was inspect's only stop gate, so it carries its own: a stop on file refuses here with the same exit `10` and
+    // the same "nothing was written" promise `stage` makes, and before the hold or the stamp lands. Without it a stopped run whose child hit the limit
+    // would read `limit` back with a past `until` and launch a `--resume` continuation under the stop — the one thing a stop exists to prevent. `watch`
+    // already checks the stop before its limit; this is the same order.
+    if (stopRequestEffective(readPauseRequest(first.project), first)) {
+      throw new OrchestrateError(
+        `a stop was requested for this run — ${itemId}'s usage-limit transcript is not being recorded. Nothing was written. End the run with \`--abort\` (\`references/stopping.md\`, "Stopping").`,
+        EXIT_STOP_REQUESTED
+      );
+    }
+    const hold = recordUsageLimit(dir, itemId, jsonlFile, detected);
+    limit = { until: hold.until, resetKnown: hold.resetKnown };
+  } else {
+    // The same effect as `stage <id> inspecting`, by construction: it is the same function. A stop request refuses here, exit `10`,
+    // and nothing below it runs.
+    cmdStage([itemId, 'inspecting'], () => {});
+  }
 
   // `stage` wrote the run file, so the usage entry is applied to a fresh read of it, never to `first`.
   const run = readRun(dir);
@@ -4980,6 +5011,7 @@ function cmdInspect(argv) {
     usage: noTranscript ? 'no-transcript' : parsed === null ? 'no-result' : 'recorded',
     denials: denials === null ? null : denials.length,
     refused: denials,
+    limit
   };
 
   if (projectSource(run.project) === 'github') {
@@ -5763,14 +5795,196 @@ export function readSessionUsage(file) {
   };
 }
 
+// --- #628: the Claude usage limit, and the one machine-wide hold it records ---
+//
+// A child session that hits the usage limit ends looking like a crash: the process is gone, the item file is untouched, and every reader before this
+// one spent a retry, a fix loop or a watchdog attempt on it — each of which hit the same wall, because the limit is per ACCOUNT, not per session. The
+// work was fine; it only had to wait for the reset. So the limit is detected here, from the transcript the child already writes, and recorded once in a
+// file every other spender (the watchdog, the tick) reads before it spends.
+//
+// What Claude Code writes when the limit is hit (CLI 2.1.x, `-p --output-format stream-json`, captured from this machine's own runs, 2026-10-19): a
+// `rate_limit_event` whose `rate_limit_info.status` is `rejected`, carrying `resetsAt` in epoch SECONDS and `rateLimitType` (`five_hour`, `seven_day`, …);
+// a synthetic assistant message with a top-level `error: 'rate_limit'` whose text is the human sentence; and a final `result` with `is_error: true` and
+// `api_error_status: 429`. `allowed` and `allowed_warning` events ride along in every healthy session and are never a limit.
+//
+// The LAST result decides whether the session is limited, for readSessionUsage's reason — a `--resume` appends a second segment to the same transcript,
+// and a segment that recovered is not limited by the one before it. The reset comes from the LAST `rejected` event for the same reason. The 429 or the
+// `rate_limit` assistant error is required beside `is_error`, so an ordinary error result is never read as a limit. The same two line disciplines as the
+// readers above: a possibly-partial last line is dropped, an unparseable line skipped. Unlike them, an unreadable file is NOT thrown: "could not tell"
+// must read as "not limited", because every caller already has a failure path for a dead session and a limit is only ever a narrower answer than that.
+export function detectUsageLimit(file) {
+  const none = { limited: false, resetsAt: null, rateLimitType: null, message: null, sessionId: null };
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return none;
+  }
+  let sessionId = null;
+  let result = null;
+  let lastAssistantError = null;
+  let lastAssistantText = null;
+  let rejected = null;
+  for (const line of text.split('\n').slice(0, -1)) {
+    const trimmed = line.trim();
+    if (trimmed === '') continue;
+    let event;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!event || typeof event !== 'object') continue;
+    if (event.type === 'system' && event.subtype === 'init' && typeof event.session_id === 'string' && sessionId === null) {
+      sessionId = event.session_id;
+    } else if (event.type === 'rate_limit_event') {
+      const info = event.rate_limit_info;
+      if (info && typeof info === 'object' && info.status === 'rejected') rejected = info;
+    } else if (event.type === 'assistant') {
+      lastAssistantError = typeof event.error === 'string' ? event.error : null;
+      const content = event.message && Array.isArray(event.message.content) ? event.message.content : [];
+      const textPart = content.find((part) => part && part.type === 'text' && typeof part.text === 'string');
+      lastAssistantText = textPart ? textPart.text : null;
+    } else if (event.type === 'result') {
+      result = event;
+    }
+  }
+  if (result === null || result.is_error !== true) return { ...none, sessionId };
+  if (result.api_error_status !== 429 && lastAssistantError !== 'rate_limit') return { ...none, sessionId };
+  const resetSeconds = rejected ? finiteOrNull(rejected.resetsAt) : null;
+  return {
+    limited: true,
+    resetsAt: resetSeconds === null ? null : new Date(resetSeconds * 1000).toISOString(),
+    rateLimitType: rejected && typeof rejected.rateLimitType === 'string' ? rejected.rateLimitType : null,
+    message: typeof result.result === 'string' && result.result !== '' ? result.result : lastAssistantText,
+    sessionId
+  };
+}
+
+// Beside the project directories, not inside one: the limit is the ACCOUNT's, so a hold one project's run detected holds every project's work on this
+// machine. orchestrate.mjs is the file's one writer (writeUsageHold); the server and tick.mjs read it through twins of readUsageHold.
+export function usageHoldPath() {
+  return path.join(orchHome(), 'usage-hold.json');
+}
+
+// The hold when no reset time was published: 30 minutes, the back-off the design borrowed from a tool that has lived with the same limit. Short on
+// purpose — the watchdog re-checks after it, and a second limit simply writes another.
+const USAGE_HOLD_FALLBACK_MS = 30 * 60 * 1000;
+// The longest a hold may be: the weekly window plus a day. A reset further out than that is a bad clock or a misread field, and a hold that long would
+// stall the machine until someone found the file.
+const USAGE_HOLD_MAX_MS = 8 * 24 * 60 * 60 * 1000;
+const USAGE_HOLD_MESSAGE_MAX = 300;
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stringOrNull(value) {
+  return typeof value === 'string' ? value : null;
+}
+
+// The file as a hold, or `null` for anything that is not one — missing, unparseable, not an object, an `until` that is not a date, no `source`. Every
+// reader treats a broken file as NO hold, never as a hold of unknown length: a corrupt file that held the machine would stall every run with nothing on
+// the board saying why. A past hold is returned as it is — `nowMs` is in the signature for the twins' sake, and the callers decide what a past `until`
+// means (the driver resumes; the writer replaces it).
+export function readUsageHold(nowMs) {
+  void nowMs;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(usageHoldPath(), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed) || typeof parsed.until !== 'string' || !Number.isFinite(Date.parse(parsed.until))) return null;
+  if (!isPlainObject(parsed.source)) return null;
+  return {
+    until: parsed.until,
+    resetKnown: parsed.resetKnown === true,
+    detectedAt: stringOrNull(parsed.detectedAt),
+    rateLimitType: stringOrNull(parsed.rateLimitType),
+    message: stringOrNull(parsed.message),
+    source: {
+      project: stringOrNull(parsed.source.project),
+      runId: stringOrNull(parsed.source.runId),
+      itemId: stringOrNull(parsed.source.itemId),
+      transcript: stringOrNull(parsed.source.transcript)
+    }
+  };
+}
+
+// The one writer. `detectedAt` is the transcript's mtime, never `nowMs`: a driver that resumes hours later and re-reads the old limit transcript must
+// derive the SAME hold — already past — not a fresh 30 minutes from now. A write never shortens a hold that is later and still in the future (another
+// session hit a longer window, say the weekly one, and this one only knows its five-hour reset): that file is left byte for byte and returned. Temp file
+// + rename in the same directory, writeRunAtomic's shape, so a reader never sees half a hold.
+export function writeUsageHold(input, nowMs) {
+  let detectedMs;
+  try {
+    detectedMs = fs.statSync(input.transcript).mtimeMs;
+  } catch {
+    detectedMs = nowMs;
+  }
+  const resetMs = input.resetsAt === null ? NaN : Date.parse(input.resetsAt);
+  const resetKnown = Number.isFinite(resetMs);
+  // A clamped reset is no longer the published one, so it is shown as an estimate (`~`) like the fallback is.
+  const clamped = resetKnown && resetMs > detectedMs + USAGE_HOLD_MAX_MS;
+  const untilMs = !resetKnown ? detectedMs + USAGE_HOLD_FALLBACK_MS : clamped ? detectedMs + USAGE_HOLD_MAX_MS : resetMs;
+
+  const existing = readUsageHold(nowMs);
+  if (existing !== null) {
+    const existingMs = Date.parse(existing.until);
+    if (existingMs > nowMs && existingMs > untilMs) return existing;
+  }
+
+  const hold = {
+    until: new Date(untilMs).toISOString(),
+    resetKnown: resetKnown && !clamped,
+    detectedAt: new Date(detectedMs).toISOString(),
+    rateLimitType: input.rateLimitType,
+    message: input.message === null ? null : input.message.slice(0, USAGE_HOLD_MESSAGE_MAX),
+    source: { project: input.project, runId: input.runId, itemId: input.itemId, transcript: input.transcript }
+  };
+  const dir = orchHome();
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.usage-hold.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(hold, null, 2) + '\n');
+  fs.renameSync(tmp, usageHoldPath());
+  return hold;
+}
+
+// What `watch` and `inspect` both do on a limited transcript: write (or keep) the machine-wide hold, then stamp the queue item with `limit`, the record
+// `reconcile` reads to suggest `resume-after-limit` after a crash or a resume. The stamp is the run file's own copy of the outage, beside the hold file
+// rather than instead of it: the hold is the machine's (another project's run may have written it, and a person may delete it), the stamp is this
+// item's. `until` is the hold now on disk, which is never earlier than this transcript's own reset. `stage --session` drops the stamp (cmdStage).
+function recordUsageLimit(dir, itemId, jsonlFile, detected) {
+  const run = readRun(dir);
+  const hold = writeUsageHold(
+    {
+      resetsAt: detected.resetsAt,
+      rateLimitType: detected.rateLimitType,
+      message: detected.message,
+      transcript: path.resolve(jsonlFile),
+      project: run.project,
+      runId: run.runId,
+      itemId
+    },
+    Date.now()
+  );
+  mutateRun(dir, (current) => {
+    findQueueItem(current, itemId).limit = { at: nowISO(), until: hold.until, transcript: path.resolve(jsonlFile) };
+    current.updatedAt = nowISO();
+  });
+  return hold;
+}
+
 // Which dispatch a transcript belongs to, from its FILE NAME and never from
-// its content — SKILL.md names all three shapes (`<id>.jsonl`,
-// `<id>-retry-<n>.jsonl`, `<id>-fix-<n>.jsonl`) and the content genuinely
+// its content — SKILL.md names three shapes (`<id>.jsonl`,
+// `<id>-retry-<n>.jsonl`, `<id>-fix-<n>.jsonl`), `references/usage-limit.md`
+// the fourth (`<id>-limit-<n>.jsonl`), and the content genuinely
 // cannot tell them apart: `claude -p --resume` keeps the session id it was
 // handed, so an item's first transcript and its fix loop's report the same
 // session (verified against this machine's own task-22 pair, 2026-09-07).
 //
-// `null` for a name matching none of the three, which cmdUsage turns into an
+// `null` for a name matching none of the four, which cmdUsage turns into an
 // exit 1. Deliberately strict rather than defaulting to `execute`: the
 // realistic way to get here is passing ANOTHER item's transcript, and a
 // silent default would file that item's cost against this one forever.
@@ -5781,6 +5995,11 @@ function transcriptSlot(itemId, file) {
   if (retry) return { kind: 'retry', loop: Number(retry[1]) };
   const fix = new RegExp(`^${escapeForRegExp(itemId)}-fix-(\\d+)$`).exec(base);
   if (fix) return { kind: 'fix', loop: Number(fix[1]) };
+  // #628: the continuation of a session the usage limit cut off — `references/usage-limit.md` launches it under the next free `<n>`. A slot of its own,
+  // never a reuse of `retry`/`fix`: a continuation is neither a failure nor a review round, and filing its cost under one of those would bump a counter
+  // that the limit, by the rule this feature exists for, never touches.
+  const limit = new RegExp(`^${escapeForRegExp(itemId)}-limit-(\\d+)$`).exec(base);
+  if (limit) return { kind: 'limit', loop: Number(limit[1]) };
   return null;
 }
 
@@ -5805,7 +6024,7 @@ function transcriptSlotOrThrow(itemId, jsonlFile) {
   if (slot === null) {
     throw new OrchestrateError(
       `--jsonl ${jsonlFile}: a transcript for ${itemId} must be named ` +
-        `${itemId}.jsonl, ${itemId}-retry-<n>.jsonl or ${itemId}-fix-<n>.jsonl — ` +
+        `${itemId}.jsonl, ${itemId}-retry-<n>.jsonl, ${itemId}-fix-<n>.jsonl or ${itemId}-limit-<n>.jsonl — ` +
         `the file name is what says which dispatch this is, and the transcript itself cannot`,
       1
     );
@@ -5864,7 +6083,7 @@ function cmdUsage(argv) {
   }
 
   // Before the run file is opened: a bad file name is a problem with this
-  // call, and the caller has to be told which of the three shapes it should
+  // call, and the caller has to be told which of the four shapes it should
   // have used rather than being told the item is fine and the entry landed.
   const slot = transcriptSlotOrThrow(itemId, jsonlFile);
 
@@ -6052,7 +6271,18 @@ function cmdWatch(argv) {
        what it is actually for. */
     if (projectSource(run.project) === 'github') trackerHeartbeat(run, findQueueItem(run, itemId));
 
-    if (!pidAlive(pid)) return 0;
+    if (!pidAlive(pid)) {
+      // #628: only once the child is gone, and only after this tick's stop check above — a stop still wins over a limit, because a person ending the
+      // run is not a reason to wait for a reset. A limited transcript is recorded and answered with exit 12 and ONE stdout line, the JSON the driver
+      // forks on (a future `until` ends its turn; a past one continues the item). Anything else is today's exit 0, the transcript left to Inspect.
+      const detected = detectUsageLimit(jsonlFile);
+      if (detected.limited) {
+        const hold = recordUsageLimit(dir, itemId, jsonlFile, detected);
+        console.log(JSON.stringify({ limit: { until: hold.until, resetKnown: hold.resetKnown } }));
+        return EXIT_USAGE_LIMIT;
+      }
+      return 0;
+    }
 
     const left = budgetMs - (Date.now() - startedAt);
     if (left <= 0) return 3;
@@ -6513,7 +6743,17 @@ const RECONCILE_TERMINAL_STAGES = new Set(['merged', 'branched', 'failed', 'skip
 //      real work, or it finished and stopped cleanly but the orchestrator
 //      itself died before committing/reviewing/merging. Reconcile cannot
 //      tell those two apart from the outside, so a human looks (`inspect`).
-function suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId, claim }) {
+//
+// #628 puts one rung between 2 and 3: the worktree is here and the item's
+// newest transcript ended in the usage limit (`limit`, from
+// `reconcileLimitOf`) → `resume-after-limit`. Above the marker on purpose: a
+// session the limit cut off still carries its `phase:` marker, and rung 3
+// would hand it to `resume-session` — which resumes the EXECUTE session id,
+// the wrong one when the fix loop was what hit the limit — or to
+// `redispatch-after-stop`, which throws the session's context away and bills
+// a retry the limit never earned. Below the worktree rungs, because a
+// continuation runs INSIDE the worktree and there is none to run in.
+export function suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId, claim, limit = null }) {
   // task-48: another run's LIVE claim outranks everything the worktree says —
   // whatever is on disk here, the item is somebody else's now, and the one
   // thing this run must not do is resume or re-dispatch it. `references/
@@ -6521,6 +6761,7 @@ function suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sess
   if (claim === 'other') return 'skip';
   if (!worktreeExists && !itemBranchExists) return 'park';
   if (!worktreeExists) return 'inspect';
+  if (limit !== null) return 'resume-after-limit';
   if (marker) return sessionId ? 'resume-session' : 'redispatch-after-stop';
   return 'inspect';
 }
@@ -6567,6 +6808,61 @@ function reconcileClaimOf(run, item) {
   return live ? 'other' : 'released';
 }
 
+/**
+ * #628: whether an item's LATEST session ended in the usage limit, read from its transcripts and never from the run file alone — reconcile is how a
+ * resume finds the session a crashed driver never watched to the end, so the queue item's `limit` stamp may not exist, and when it does it may name a
+ * transcript a later continuation has already superseded.
+ *
+ * The candidates are every file in `<dir>/logs/` that `transcriptSlot` names for this item, plus the stamp's own transcript (a `watch` may have been
+ * pointed elsewhere); the newest by mtime is the session that ran last. Only that one is read: an older limit followed by a clean continuation is a
+ * limit already resumed, and suggesting a second resume over it would replay finished work.
+ *
+ * `null` unless that transcript is a limit AND carries an `init` session id — a continuation is `claude -p --resume <id>`, and with no id there is
+ * nothing to resume, so the item falls through to the suggestion it would have had anyway. `slot` is the `<n>` of the next `<id>-limit-<n>.jsonl`,
+ * one past the highest already in `logs/`, so a chain of outages never overwrites the transcript of the one before.
+ */
+function reconcileLimitOf(dir, item) {
+  const logs = path.join(dir, 'logs');
+  let names = [];
+  try {
+    names = fs.readdirSync(logs);
+  } catch {
+    /* no logs directory — no transcripts, so no limit */
+  }
+  const candidates = names.filter((name) => name.endsWith('.jsonl') && transcriptSlot(item.id, name) !== null).map((name) => path.join(logs, name));
+  if (item.limit && typeof item.limit.transcript === 'string') {
+    const stamped = path.resolve(item.limit.transcript);
+    if (!candidates.includes(stamped)) candidates.push(stamped);
+  }
+
+  let newest = null;
+  let newestMtime = -Infinity;
+  for (const file of candidates) {
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile()) continue;
+    if (stat.mtimeMs > newestMtime) {
+      newest = file;
+      newestMtime = stat.mtimeMs;
+    }
+  }
+  if (newest === null) return null;
+
+  const detected = detectUsageLimit(newest);
+  if (!detected.limited || detected.sessionId === null) return null;
+
+  let highest = 0;
+  for (const name of names) {
+    const slot = name.endsWith('.jsonl') ? transcriptSlot(item.id, name) : null;
+    if (slot !== null && slot.kind === 'limit' && slot.loop > highest) highest = slot.loop;
+  }
+  return { transcript: newest, sessionId: detected.sessionId, slot: highest + 1 };
+}
+
 function cmdReconcile(argv) {
   const json = argv.includes('--json');
 
@@ -6605,7 +6901,16 @@ function cmdReconcile(argv) {
       // byte-identical to what it was.
       const claim = tracker ? reconcileClaimOf(run, item) : undefined;
       if (claim !== undefined) row.claim = claim;
-      row.suggestion = suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId: item.sessionId, claim });
+      // Read only where it can change the answer — the limit rung sits below both worktree rungs — so a row with no worktree costs no transcript scan.
+      const limit = worktreeExists ? reconcileLimitOf(dir, item) : null;
+      row.suggestion = suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId: item.sessionId, claim, limit });
+      // The three fields the continuation launch needs, on that row only, so every other row — and a files run with no limit anywhere — is
+      // byte-identical to what it was.
+      if (row.suggestion === 'resume-after-limit') {
+        row.limitTranscript = limit.transcript;
+        row.limitSessionId = limit.sessionId;
+        row.limitSlot = limit.slot;
+      }
       return row;
     });
 
@@ -7494,7 +7799,7 @@ commands:
   leftover     say what an earlier run left for an item (read-only)
   worktree     create an item's worktree, refusing any leftover but a bare branch
   cleanup      after a merge or a branch-mode stop: remove the worktree, delete the merged branch, report a runner fix
-  inspect      §5 in one call: stage inspecting, record the session's cost, count its denials, say where the item stands
+  inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count its denials, say where the item stands
   heartbeat    re-stamp the run's updatedAt
   attention    record something a human should look at
   assume       record a question this run answered itself (decide mode only)

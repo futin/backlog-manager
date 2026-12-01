@@ -128,7 +128,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   has three rungs — `off`, then `exhausted`, then `stalled`, a ninth `WatchdogEventKind` logged once per condition behind `stalledLogged` and never a reuse of
   `exhausted` (whose line would read "exhausted after 0 attempts"). `consecutiveFailures` is zeroed by anything proving the refusals are over: a spawn that
   started a session, the run heartbeating again (on the `fresh` branch itself, NOT inside the `recovered` guard, which needs `attempts > 0`), and
-  `noteBoardResume`. Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. Why:
+  `noteBoardResume`. Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. A usage-limit hold (#628) is the rung after the
+  stand-down ladder and before grace: `sweep()` reads `UsageHoldService.current()` once, only when a run is running and `spawningEnabled`, and stores its meter
+  half in `WatchdogStateService.setMeterHold` for the runs route (fresh for `USAGE_FRESH_MS`; the route reads no meter); the meter itself is home's, read only
+  behind `BM_AGENTS` and an enabled, reachable health answer. While held, `visit()` spawns nothing, sets `heldResumePending`, and logs `held` — a tenth
+  `WatchdogEventKind` — once per outage behind `heldLogged`; the first successful spawn after it moves no `attempts` and logs `resumed after the usage limit —
+  not counted → session <id>`. Why:
   [invariants.md](docs/subsystems/invariants.md#grace-any-attempt-starts-the-clock-only-a-success-counts)
 - **`~/.backlog-manager/settings/dashboards.json` has exactly one writer, the server, and a file that cannot be read is never replaced.** The file is
   `$BM_DASHBOARDS_FILE` (read per call), else `~/.backlog-manager/settings/dashboards.json`, shaped `{ home?, dashboards: [{ name, url, bmUrl, host, account?,

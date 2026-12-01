@@ -91,6 +91,7 @@ The tool's exit codes, which the rest of this file quotes constantly:
 | `9`  | **tracker projects only** — an API refusal this command could not absorb. **Nothing is written** — unless the sentence says `a write may have landed`, then re-read before acting. Not a call to retry: park the item, `--detail "the API refused this step — <what the API refused, your words>"`; the server's sentence is read, never pasted (`references/tracker.md`) |
 | `10` | a **stop** was requested for this run: `stage` refuses **every** transition with it, and `watch` returns it after signalling the child. **Nothing is written** by the `stage` refusal, and `unpause` refuses a paused run with it; read `references/stopping.md` |
 | `11` | `verify` only, **tracker projects only**: the snapshot's `## Done when` names a command neither the allowlist approves nor the issue carried at pre-flight. **Nothing is run and nothing is written**; read `references/check-failures.md` |
+| `12` | `watch` only: the child ended on the **Claude usage limit**. The hold and the item's stamp are written and one stdout line `{"limit":{"until":…,"resetKnown":…}}` names the reset; read `references/usage-limit.md` |
 
 `6`, `7` and `10` are the codes whose reaction is neither a fix nor a retry, which is exactly why none of them is a `1`. A `1` means "this call was wrong". A `6` means
 "this call was right and the run is being asked to stop": never retry it, never work around it, read `references/stopping.md`. A `7` means "this call was right and this session is
@@ -709,6 +710,8 @@ that file itself, and why `status --json` is where the session id is read back f
 - **exit `10`** — a stop was requested for this run. `watch` has already signalled the child by the pid you gave it, so the session is ending. Do
   **not** call `watch` again and do not stage anything: every `stage` transition now refuses with the same `10`. Read `references/stopping.md` (_Stopping_)
   straight away (`references/rationale.md`, §4, covers the session id this exit leaves on the run file).
+- **exit `12`** — the session hit the Claude usage limit. With a future `until`, stage nothing, record no attention entry, and end the turn; with a past
+  `until`, continue the item per `references/usage-limit.md`.
 
 ## 5. Inspect what the session left behind
 
@@ -737,6 +740,8 @@ It prints one JSON line:
   `stage <id> ungroomed --plan-stale` — no `--note`, the tool reads that line itself — then skip review, verify, retry and park, keep the worktree and branch
   exactly as a parked item does, and continue with the next item.** The session did its job, and the mark that stage files keeps the gate refusing that plan
   until a re-groom changes it (`references/rationale.md`, §5).
+- **`limit`** — `null`, or `{ until, resetKnown }` when the transcript ended on the Claude usage limit, in which case `inspect` staged nothing. **React to a
+  non-null `limit` exactly as to `watch`'s exit `12`, never as one of the failure shapes below.**
 
 Exit `1` is an unreadable transcript, not a clean run — look at it before deciding anything. Exit `10` is a stop request, nothing written after it.
 
@@ -1241,7 +1246,7 @@ after the summary.
 
 ### `--resume` and `--abort`
 
-**Both begin by reading `references/recovery.md` in full, before any other command.** That file carries the whole of both paths: `reconcile`'s four verdicts and
+**Both begin by reading `references/recovery.md` in full, before any other command.** That file carries the whole of both paths: `reconcile`'s six verdicts and
 what each one means, the ruling that a resumed session's dead marker is billed with a plain `stop` rather than `--abandon` (deliberately the opposite of what
 `backlog-groom` prescribes for a marker that looks identical), and abort's order-of-operations, which is its entire safety property.
 
@@ -1255,7 +1260,7 @@ immediately, write nothing more, and exit. `references/recovery.md` has the mech
 
 Two rules stay here, because a reader who stops at this line still has to know them:
 
-- **`--resume` starts from what is on disk, not from what the run file hoped.** `orchestrate.mjs reconcile` is read-only and prints one of five suggestions per
+- **`--resume` starts from what is on disk, not from what the run file hoped.** `orchestrate.mjs reconcile` is read-only and prints one of six suggestions per
   item (`skip` only in a tracker project, for an item another run's live claim now holds); deciding what to do with each is this skill's job, not the tool's.
 - **A resumed run takes its base from the run file, and re-resolves the base tree before its next merge.** The base itself is fixed — `status --json` carries
   it, and it is never re-derived from a flag the person resuming happened to type — but *which tree holds it* is a fact about right now, and the interruption is

@@ -111,6 +111,7 @@ export function useOrchestratorRuns(): {
   starting: OrchestratorRunsPayload['starting'];
   remote: OrchestratorRunsPayload['remote'];
   remoteStarting: OrchestratorRunsPayload['remoteStarting'];
+  usageHold: OrchestratorRunsPayload['usageHold'];
   refresh: () => void;
   noteResume: (project: string) => void;
   resuming: ReadonlySet<string>;
@@ -129,6 +130,10 @@ export function useOrchestratorRuns(): {
   // Launches sent to a REMOTE dashboard that have not shown up in its claims yet (multi-dashboard task 10). Their own state for bug-57's reason: `starting`
   // feeds `runClaimBlock` and the local expiry, and a launch on another machine blocks neither.
   const [remoteStarting, setRemoteStarting] = useState<OrchestratorRunsPayload['remoteStarting']>([]);
+  // The machine-wide Claude usage-limit hold (#628), for the Runs head's pill. Read off the same answer, so it adds no request: while a hold is on, the run it
+  // holds is still `running`, and that alone keeps this poll armed — the pill appears on the poll that first carries the hold and drops on the first after
+  // the server's own clock passes `until`.
+  const [usageHold, setUsageHold] = useState<OrchestratorRunsPayload['usageHold']>(null);
   /**
    * project → the moment its resume mark expires (task-17).
    *
@@ -174,6 +179,8 @@ export function useOrchestratorRuns(): {
           setRemote(payload.remote ?? []);
           // And again for `remoteStarting`: an older server omits it, and `.length` below would throw on undefined.
           setRemoteStarting(payload.remoteStarting ?? []);
+          // `?? null` for the same older server: it sends no `usageHold`, which means no hold it knows of.
+          setUsageHold(payload.usageHold ?? null);
           // task-17: drop marks this payload has answered or that have simply
           // run out. Purely housekeeping — `resuming` below re-applies both
           // rules on every render, so an unpruned map never lies, it only
@@ -314,5 +321,5 @@ export function useOrchestratorRuns(): {
     [refresh]
   );
 
-  return { runs, starting, remote, remoteStarting, refresh, noteResume, resuming, answered };
+  return { runs, starting, remote, remoteStarting, usageHold, refresh, noteResume, resuming, answered };
 }

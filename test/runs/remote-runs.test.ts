@@ -319,6 +319,11 @@ describe('readClaimState', () => {
     expect(readClaimState({ usage: [nulls] }).usage).toEqual([nulls]);
   });
 
+  it('#628: a usage member of kind limit — a usage-limit continuation — is kept, its loop with it', () => {
+    const limit = { ...USAGE, kind: 'limit', loop: 1 };
+    expect(readClaimState({ usage: [USAGE, limit] }).usage).toEqual([USAGE, limit]);
+  });
+
   it('#342: an unknown key on a member passes through, the forward-compatibility rule wellFormed follows', () => {
     const verify = { cmd: 'pnpm test', ok: true, tail: '', exitCode: 0 };
     const usage = { ...USAGE, futureField: 'x' };

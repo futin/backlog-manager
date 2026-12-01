@@ -537,6 +537,34 @@ test('stage only stamps stageAt on first arrival — revisiting a stage does not
 
 // --- Test case 5: stage with an unknown stage string is refused whole -----
 
+// #628: `limit` is the stamp of ONE session's usage limit, so a new session id is what clears it — the stamp would otherwise outlive the session it
+// describes and `reconcile` would read the resumed item as limited again. Any other stage write leaves it, because the session it names is still the
+// item's latest.
+function limitStampedRun(t) {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-5', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--session', 's1', '--worktree', '/w', '--branch', 'b').status, 0);
+  const file = runFile(home, project);
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.queue.find((q) => q.id === 'task-5').limit = { at: '2027-01-15T07:00:00.000Z', until: '2027-01-15T08:00:00.000Z', transcript: '/l/task-5.jsonl' };
+  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const item = () => JSON.parse(fs.readFileSync(file, 'utf8')).queue.find((q) => q.id === 'task-5');
+  return { home, project, item };
+}
+
+test('stage --session with a new session drops the item\'s usage-limit stamp', (t) => {
+  const { home, project, item } = limitStampedRun(t);
+  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--session', 's2').status, 0);
+  assert.equal(item().limit, undefined);
+});
+
+test('a stage with no --session keeps the usage-limit stamp', (t) => {
+  const { home, project, item } = limitStampedRun(t);
+  assert.equal(run(project, home, 'stage', 'task-5', 'reviewing').status, 0);
+  assert.equal(item().limit.until, '2027-01-15T08:00:00.000Z');
+});
+
 test('stage task-5 nonsense exits 1 and leaves run.json byte-unchanged', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');

@@ -165,7 +165,7 @@ describe('toolbar Orchestrate button', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? AGENTS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs, starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/agents/merge-check')
             ? { covered: true, source: null }
             : // task-32: the sheet fires this on mount, unconditionally (unlike

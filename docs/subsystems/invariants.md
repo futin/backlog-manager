@@ -146,6 +146,31 @@ ever creating the run-state directory, and an absent, empty or malformed file re
 `drift` re-check is the backstop. `archiveSidecars` names the file in its denylist (above), and nothing in this task removes the worktree or branch an item
 staged this way keeps — `cleanup` still refuses every stage but `merged`/`branched`.
 
+## The Claude usage-limit hold has one writer, and a hold counts against nothing
+
+#628. A session cut off by the account's Claude usage limit exits like a crash: no `## Outcome`, an empty final message, a transcript ending in an error
+result. Read as a failure it cost a retry, a park or a `fixLoops` round, and every item behind it in the queue hit the same limit within seconds and parked the
+same way — a whole run burnt in a minute and a morning of work for a person to unwind, while the board's watchdog spent its attempts resuming a driver that
+would only be cut off again. The limit is the one failure that fixes itself on a known clock, so the answer is to wait for the reset and continue the same
+session where it stopped, and to start no other agent work on this machine until then.
+
+`<orchHome>/usage-hold.json` is the machine-wide record of that wait, and `orchestrate.mjs` (`writeUsageHold`) is its one writer — called by `watch` and
+`inspect` when a transcript ends on the limit, the same relationship the tool has with `run.json`. `until` is the reset the transcript announced, clamped to a
+plausible window and marked `resetKnown: false` when clamped or absent, because a precise-looking clock on a guess is a promise nothing can keep. A write never
+shortens a later hold still in the future: another session may have hit the weekly window while this one only knows its five-hour reset. `detectedAt` is the
+transcript's mtime, never the clock, so a driver that resumes hours later and re-reads the old transcript derives the same hold — already past — and continues
+the item instead of waiting again. Every reader is a twin (`readHoldFile` in the server, `readUsageHoldTwin` in `tick.mjs`), because a skill's tools import
+nothing from `server/` and the server imports nothing from a skill, and every reader treats a missing, corrupt or past file as no hold: failing open costs at
+most one cut-off session, which writes the hold again. Nothing clears the file but a person deleting it, and nothing needs to — a past `until` is no hold.
+
+A hold counts against nothing. `watch`'s exit `12` is its own, and a limited item is staged nowhere, records no attention entry and moves no retry slot or
+`fixLoops`; its continuation is `--resume`d under a `limit-<n>` transcript name so its cost is recorded under its own slot. The watchdog logs one `held` event
+per outage and spawns nothing while the hold is on, and the first resume after it is not counted against `attempts`, so a run that hits the limit twice still
+reads zero attempts spent on it — counting would exhaust the watchdog on a run that was never failing. A tick answers `idle` while the hold is on, which moves
+no breaker streak. The server's second source, the home dashboard's usage meter, is read only by the watchdog's sweep (one read per sweep, only while spawning
+is enabled and a run is running, behind `BM_AGENTS` and the health answer) and stored for `USAGE_FRESH_MS` for the runs route, which reads no meter itself: the
+route is polled every five seconds by every open board, and a meter read per poll would be an outbound call per poll.
+
 ## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
 
 **task-30.** This is the third directory under `~/.backlog-manager/` that a tool owns outright, and it keeps the same relationship the other two do:

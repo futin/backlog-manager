@@ -314,7 +314,7 @@ describe('BoardView: the run chip', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? AGENTS_STATUS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs, starting: startingRuns, remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs, starting: startingRuns, remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/projects')
             ? PROJECTS
             : { items: [ITEM], errors: [] };

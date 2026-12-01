@@ -48,7 +48,7 @@ const run = rawFixture as OrchestratorRun;
 function runsPayload(kind: Kind): OrchestratorRunsPayload {
   const live = kind === 'live';
   const entry = { ...run, status: live ? ('running' as const) : ('done' as const), fresh: live, pastRuns: 0, pauseRequested: false, stopRequested: false };
-  return { runs: [entry], starting: [], remote: [], remoteStarting: [] };
+  return { runs: [entry], starting: [], remote: [], remoteStarting: [], usageHold: null };
 }
 
 function projects(kind: Kind): ProjectSummary[] {

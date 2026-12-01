@@ -2,12 +2,13 @@ import { Injectable } from '@nestjs/common';
 
 import { readAgentsConfig } from '../agents/config.util';
 import { readWatchdogConfig, watchdogEnvOff } from './watchdog-config.util';
-import { watchdogExhausted, watchdogFailing } from '../../../shared/agent';
+import { USAGE_FRESH_MS, watchdogExhausted, watchdogFailing } from '../../../shared/agent';
 import { WATCHDOG_EVENT_CAP } from '../../../shared/types';
 import type {
   OrchestratorRun,
   OrchestratorRunsPayload,
   RunWatchdog,
+  UsageHold,
   WatchdogConfig,
   WatchdogEvent,
   WatchdogPhase,
@@ -156,6 +157,16 @@ export interface WatchdogEntry {
    * genuinely new stop of the same run for a cleared flag to re-announce.
    */
   stoppedLogged: boolean;
+  /**
+   * #628 — the once-per-condition guard for the `held` line, cleared on the first visit that finds no hold, so a second outage on the same run says so
+   * again. A guard, not a record: whether the machine is held is `UsageHoldService.current`'s answer, read once per sweep.
+   */
+  heldLogged: boolean;
+  /**
+   * #628 — set while the run is held and cleared by the next spawn that starts a session: that spawn is the resume the limit made necessary, and it moves
+   * neither `attempts` nor the cap. A refused spawn leaves it set, so the first one that succeeds is still the uncounted one.
+   */
+  heldResumePending: boolean;
 }
 
 @Injectable()
@@ -197,6 +208,9 @@ export class WatchdogStateService {
    *  is its own pinned test case rather than an oversight. */
   private armer: (() => void) | undefined;
 
+  /** The meter half of the usage hold as the sweep last read it (#628) — memory only, like everything here. See `setMeterHold`. */
+  private meter: { hold: UsageHold | null; fetchedAtMs: number | null } | undefined;
+
   setPhase(phase: WatchdogPhase, reason?: string, nextTickAt: string | null = null): void {
     this.phase = phase;
     this.reason = reason;
@@ -228,7 +242,9 @@ export class WatchdogStateService {
         exhaustedLogged: false,
         disabledLogged: false,
         stoppedLogged: false,
-        stalledLogged: false
+        stalledLogged: false,
+        heldLogged: false,
+        heldResumePending: false
       };
       this.entries.set(runId, entry);
     }
@@ -415,6 +431,23 @@ export class WatchdogStateService {
   observe(payload: OrchestratorRunsPayload): void {
     if (!this.armer) return;
     if (payload.runs.some((run) => run.status === 'running')) this.armer();
+  }
+
+  /**
+   * Stores the meter half of the usage hold the sweep just read through `UsageHoldService` (#628), so the runs route can show it without asking a dashboard:
+   * that route is polled every 5 s by every open board, and `AgentsModule` imports this module, so it could not inject the service that reads the meter anyway.
+   * The cost, accepted: with no run `running` the sweep does not run, nothing refreshes this, and the board shows the hold file's answer alone — which is
+   * exactly when nothing automatic is waiting on the meter.
+   */
+  setMeterHold(meter: { hold: UsageHold | null; fetchedAtMs: number | null }): void {
+    this.meter = meter;
+  }
+
+  /** The stored meter hold while its reading is within `USAGE_FRESH_MS`, else `null` — a stale reading is no evidence of a full window. */
+  meterHold(nowMs: number): UsageHold | null {
+    if (this.meter === undefined || this.meter.fetchedAtMs === null) return null;
+    if (nowMs - this.meter.fetchedAtMs > USAGE_FRESH_MS) return null;
+    return this.meter.hold;
   }
 
   /**

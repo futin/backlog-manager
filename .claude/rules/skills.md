@@ -58,7 +58,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   flag only when `--lock-ttl` is at least 180. `decide --peek` runs the same ladder with dry-run's lock semantics (no
   lock, no stale-lock claim, no `state.json`), writes `last-decide.json` only on the final `idle`, and exits `10` for `idle`/`busy`; a tracker lock carries
   the health answer's `bootedAt`, and `record … failed` on a tracker project under its own lock stores `released` (no hash) when health is down or its
-  `bootedAt` differs from the lock's, at most once in a row (`environment twice: ` → `failed`). Why:
+  `bootedAt` differs from the lock's, at most once in a row (`environment twice: ` → `failed`). `decide` answers `idle`, reason
+  `held: Claude usage limit until <until>`, while `<orchHome>/usage-hold.json` holds a future `until` (step 3c, after the breaker, before any API read), through
+  `readUsageHoldTwin`, a twin of `orchestrate.mjs`'s `readUsageHold`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
 - **The only `started:` marker a tick clears is the one a killed tick left, identified by the verdict in its own stale lock.** A lock older than `--lock-ttl`
   (default 180 minutes) is a tick the dashboard killed; `decide` claims it (`claimStaleLock` renames it aside and owns it only if the bytes are the ones judged

@@ -1195,6 +1195,81 @@ test('breaker: status --json carries the five keys, and settings unreadable for 
   assert.deepEqual(Object.keys(s.v.breaker).sort(), ['haltAfter', 'halted', 'resetAt', 'settings', 'streak']);
 });
 
+// --- the usage hold (#628) ------------------------------------------------
+
+// The hold is machine-wide: one account's limit stops every project on the machine, so every case's hold names ANOTHER project as its source, and the tick
+// must hold this one all the same. The clock is relative because `decide` reads the real one.
+function writeHold(fx, until) {
+  fs.mkdirSync(fx.orchHome, { recursive: true });
+  const hold = {
+    until,
+    resetKnown: true,
+    detectedAt: ago(10 * MIN),
+    rateLimitType: 'five_hour',
+    message: "You've hit your session limit",
+    source: { project: '/some/other/project', runId: 'run-20270115-060000', itemId: 'bug-3', transcript: '/x/bug-3.jsonl' }
+  };
+  fs.writeFileSync(path.join(fx.orchHome, 'usage-hold.json'), typeof until === 'string' ? JSON.stringify(hold) : until.text);
+}
+const inAnHour = () => new Date(Date.now() + 60 * MIN).toISOString();
+
+test('usage hold: a future hold turns an execute verdict into idle, naming the reset', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  const until = inAnHour();
+  writeHold(fx, until);
+  const v = await decide(fx);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, `held: Claude usage limit until ${until}`);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+});
+
+test('usage hold: a past hold gives the verdict the tick would have given', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  writeHold(fx, ago(60 * MIN));
+  const v = await decide(fx, ['--dry-run']);
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, 'bug-9');
+});
+
+test('usage hold: a corrupt or wrongly shaped hold file is no hold, and does not throw', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  for (const text of ['{', '[]', '{"until":"nope","source":{}}', JSON.stringify({ until: inAnHour() })]) {
+    writeHold(fx, { text });
+    assert.equal((await decide(fx, ['--dry-run'])).verdict, 'execute', text);
+  }
+});
+
+test('usage hold: a halted project says halted, not held — the breaker is checked first', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  failures(fx, 3);
+  writeHold(fx, inAnHour());
+  assert.equal((await decide(fx)).reason, HALTED(3, 3));
+});
+
+test('usage hold: a held tick reads nothing from the API', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  const until = inAnHour();
+  writeHold(fx, until);
+  let calls = 0;
+  const count = () => {
+    calls++;
+    return { body: NO_RUNS };
+  };
+  const v = await withApi({ '/api/orchestrator/runs': count, '/api/items': count, '/api/trackers': count }, (port) => decide(fx, [], { port }));
+  assert.equal(v.reason, `held: Claude usage limit until ${until}`);
+  assert.equal(calls, 0);
+});
+
 // --- last-decide.json ----------------------------------------------------
 
 // The board's record of the caps the last counting decide saw (#367). Written by `execute`, `groom` and the final `idle` — never by a dry run, a `busy`, a

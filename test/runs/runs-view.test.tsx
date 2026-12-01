@@ -39,11 +39,13 @@ import type {
   RunStage,
   RunVerification,
   StartingRun,
+  UsageHold,
   VerificationSummary,
   WatchdogStatus
 } from '../../shared/types';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
+import { usageHoldChipText } from '../../client/src/lib/usage-hold';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -477,7 +479,7 @@ async function renderRunsView(
   remoteStarting: OrchestratorRunsPayload['remoteStarting'] = []
 ): Promise<RenderResult> {
   mockArchive.mockResolvedValue({ runs: archiveRuns } satisfies OrchestratorArchivePayload);
-  mockRuns.mockResolvedValue({ runs: liveRuns, starting, remote, remoteStarting } satisfies OrchestratorRunsPayload);
+  mockRuns.mockResolvedValue({ runs: liveRuns, starting, remote, remoteStarting, usageHold: null } satisfies OrchestratorRunsPayload);
   const result = render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
   if (archiveRuns.length === 0 && liveRuns.length === 0 && starting.length === 0 && remote.length === 0 && remoteStarting.length === 0) {
     await screen.findByText('no runs yet');
@@ -1079,7 +1081,7 @@ describe('RunsView', () => {
       };
 
       mockArchive.mockResolvedValue({ runs: [archiveAlpha] } satisfies OrchestratorArchivePayload);
-      mockRuns.mockResolvedValue({ runs: [liveAlpha], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload);
+      mockRuns.mockResolvedValue({ runs: [liveAlpha], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
 
       render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
       // Flushes the mount-time fetches (both hooks') and whatever effects
@@ -1116,7 +1118,7 @@ describe('RunsView', () => {
         pauseRequested: false,
         stopRequested: false
       };
-      mockRuns.mockResolvedValue({ runs: [liveAlpha, liveBeta], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload);
+      mockRuns.mockResolvedValue({ runs: [liveAlpha, liveBeta], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
 
       await act(async () => {
         await jest.advanceTimersByTimeAsync(5_000);
@@ -1790,7 +1792,8 @@ describe('RunsView history paging (task-16)', () => {
       runs: TWO_LIVE.map((r) => ({ ...r, updatedAt: '2026-08-31T12:06:00.000Z' })),
       starting: [],
       remote: [],
-      remoteStarting: []
+      remoteStarting: [],
+      usageHold: null
     } satisfies OrchestratorRunsPayload);
     act(() => {
       window.dispatchEvent(new Event('focus'));
@@ -1886,7 +1889,7 @@ describe('RunsView history paging (task-16)', () => {
     // Not `renderRunsView`: that helper waits on `runs-list`, which is
     // exactly what this page does not render.
     mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
-    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
     render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
 
     // `watchdog-phase`, not `watchdog-state`: the page renders a
@@ -1904,7 +1907,7 @@ describe('RunsView history paging (task-16)', () => {
   it('threads onOpenWatchdogSettings to the Watchdog page’s policy chip', async () => {
     localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('watchdog'));
     mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
-    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
     const onOpenWatchdogSettings = jest.fn();
     render(<OrchestratorRunsProvider><RunsView onOpenWatchdogSettings={onOpenWatchdogSettings} /></OrchestratorRunsProvider>);
 
@@ -2090,7 +2093,8 @@ describe('RunsView · a running run whose heartbeat has gone stale', () => {
         ],
         starting: [],
         remote: [],
-        remoteStarting: []
+        remoteStarting: [],
+        usageHold: null
       });
 
       mockArchive.mockResolvedValue({ runs: [archiveEntry] } satisfies OrchestratorArchivePayload);
@@ -2950,7 +2954,7 @@ describe('RunsView · the shared time zone (#241)', () => {
     mockArchive.mockResolvedValue({
       runs: [run({ runId: 'tz-run', project: RUN_DONE_BETA.project, status: 'done', startedAt, updatedAt: startedAt, queue: [item('tz-1', 'merged')] })]
     } satisfies OrchestratorArchivePayload);
-    mockRuns.mockResolvedValue({ runs: [], starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload);
+    mockRuns.mockResolvedValue({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
     const result = render(
       <TimeZoneProvider>
         <OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>
@@ -3017,5 +3021,82 @@ describe('RunsView — live run cards', () => {
 
     const card = screen.getByTestId(`runs-row-${RUN_LIVE.runId}`);
     expect(card.querySelector('.ui-stripe')).toBeNull();
+  });
+});
+
+/*
+  #628: the machine-wide usage-limit hold, read off the runs payload this view already polls, drawn as one `warn` pill at the head of the band. Every clock is
+  relative to the real one (the fixture-clock rule), and the expected text is `usageHoldChipText`'s own answer for that `until`, so this suite pins WHERE the
+  pill draws and when it does not, and `usage-hold-chip.test.ts` pins the words.
+*/
+describe('RunsView · the usage-limit hold (#628)', () => {
+  const ZONE = 'Europe/Berlin';
+
+  function hold(untilMs: number): UsageHold {
+    // On a whole minute, so the clock the render prints cannot differ from the one this case computes by a minute boundary crossed in between.
+    const until = new Date(Math.floor(untilMs / 60_000) * 60_000).toISOString();
+    return { until, resetKnown: true, source: 'transcript', window: null, message: "You've hit your session limit", project: RUN_LIVE.project, runId: RUN_LIVE.runId, itemId: 'a-2' };
+  }
+
+  async function renderWithHold(usageHold: UsageHold | null, liveRuns: OrchestratorRunsPayload['runs'] = LIVE_RUNS): Promise<RenderResult> {
+    (fetchTimeZone as jest.Mock).mockResolvedValue({ timeZone: ZONE });
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: liveRuns, starting: [], remote: [], remoteStarting: [], usageHold } satisfies OrchestratorRunsPayload);
+    const result = render(
+      <TimeZoneProvider>
+        <OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>
+      </TimeZoneProvider>
+    );
+    await screen.findByTestId('runs-list');
+    return result;
+  }
+
+  it('draws one pill with the hold text and its source as the title while the hold is ahead', async () => {
+    const h = hold(Date.now() + 60 * 60 * 1000);
+    const text = usageHoldChipText(h, Date.now(), ZONE);
+    await renderWithHold(h);
+
+    const pills = await screen.findAllByTestId('runs-usage-hold');
+    expect(pills).toHaveLength(1);
+    await waitFor(() => expect(pills[0]).toHaveTextContent(text ?? 'unreachable'));
+    expect(pills[0].querySelector('.ui-pill-warn')).toHaveAttribute('title', `transcript of a-2 in ${RUN_LIVE.runId} — You've hit your session limit`);
+  });
+
+  it('draws nothing once the hold is behind the clock', async () => {
+    await renderWithHold(hold(Date.now() - 60 * 60 * 1000));
+    expect(screen.queryByTestId('runs-usage-hold')).toBeNull();
+  });
+
+  it('draws nothing with no hold', async () => {
+    await renderWithHold(null);
+    expect(screen.queryByTestId('runs-usage-hold')).toBeNull();
+  });
+
+  it('leaves the resume coupling alone: a crashed run under a hold offers no Resume while the watchdog is on', async () => {
+    const crashedLive: OrchestratorRunsPayload['runs'] = [
+      {
+        ...LIVE_RUNS[0],
+        fresh: false,
+        queue: [liveQueueItem('a-1', 'merged'), liveQueueItem('a-2', 'reviewing')],
+        watchdog: {
+          enabled: true,
+          attempts: 0,
+          maxAttempts: 2,
+          lastSpawnAt: null,
+          lastSessionId: null,
+          lastError: null,
+          exhausted: false,
+          failures: 0,
+          failing: false
+        }
+      }
+    ];
+    await renderWithHold(hold(Date.now() + 60 * 60 * 1000), crashedLive);
+
+    expect(await screen.findByTestId('runs-usage-hold')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId(`runs-row-${RUN_LIVE.runId}`));
+    // The detail head draws `RunControls` for the selected run; give it the agents answer it waits on before asserting an absence.
+    await waitFor(() => expect(fetchAgentsStatus).toHaveBeenCalled());
+    expect(screen.queryByTestId('run-controls-resume')).toBeNull();
   });
 });

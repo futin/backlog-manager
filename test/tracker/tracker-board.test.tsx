@@ -127,7 +127,7 @@ const AGENTS_STATUS: AgentsStatus = {
   projectPaths: [FILES_PATH, TRACKER_PATH]
 };
 
-const NO_RUNS: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [] };
+const NO_RUNS: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null };
 
 let bodyCalls: string[];
 
@@ -295,7 +295,8 @@ describe('the orchestrator:queued strip', () => {
       ],
       starting: [],
       remote: [],
-      remoteStarting: []
+      remoteStarting: [],
+      usageHold: null
     };
   }
 
@@ -334,7 +335,7 @@ describe('the orchestrator:queued strip', () => {
     // reads stale here.
     const local = trackerRun({});
     const remote = { ...local.runs[0], repo: 'futin/x', remote: true as const, host: null };
-    await renderBoard([issueItem({ queued: true })], projects(), { runs: [], starting: [], remote: [remote], remoteStarting: [] });
+    await renderBoard([issueItem({ queued: true })], projects(), { runs: [], starting: [], remote: [remote], remoteStarting: [], usageHold: null });
     await waitFor(() => expect(strip('an issue')).toHaveAttribute('data-state', 'live'));
   });
 

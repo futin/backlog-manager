@@ -129,6 +129,27 @@ test('a retry transcript records its own kind and loop number', (t) => {
   assert.equal(entry.loop, 2);
 });
 
+// #628: a usage-limit continuation is its own slot — neither a retry nor a fix round, so recording it moves neither counter.
+test('a limit continuation transcript records kind limit with its loop number, and leaves fixLoops alone', (t) => {
+  const { home, project } = usageRun(t);
+  const fixLoopsBefore = queueItem(home, project, 'task-5').fixLoops;
+
+  const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE_FIX, 'task-5-limit-3.jsonl'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const item = queueItem(home, project, 'task-5');
+  assert.equal(item.usage[0].kind, 'limit');
+  assert.equal(item.usage[0].loop, 3);
+  assert.equal(item.fixLoops, fixLoopsBefore);
+});
+
+test('a transcript named for no slot is refused, naming all four legal shapes', (t) => {
+  const { home, project } = usageRun(t);
+  const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-5-other.jsonl'));
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /task-5-limit-<n>\.jsonl/);
+});
+
 // recovery.md tells a resumed driver to re-run this for any transcript whose
 // entry is absent, and "absent" is a judgement it makes from a run file it
 // did not write. Running it over one already recorded has to be harmless.

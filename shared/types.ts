@@ -2300,13 +2300,14 @@ export interface RunSessionUsage {
   sessionId: string | null;
   /**
    * Which dispatch produced this transcript: the item's first session, a
-   * step-5 retry, or a step-7 fix loop. Derived from the file name the
-   * caller passed (`<id>.jsonl`, `<id>-retry-<n>.jsonl`,
-   * `<id>-fix-<n>.jsonl`) and never guessed from the content, for the reason
-   * above — the content cannot tell them apart.
+   * step-5 retry, a step-7 fix loop, or (#628) the continuation of a session
+   * the Claude usage limit cut off. Derived from the file name the caller
+   * passed (`<id>.jsonl`, `<id>-retry-<n>.jsonl`, `<id>-fix-<n>.jsonl`,
+   * `<id>-limit-<n>.jsonl`) and never guessed from the content, for the
+   * reason above — the content cannot tell them apart.
    */
-  kind: 'execute' | 'retry' | 'fix';
-  /** The `<n>` of a `retry`/`fix` transcript; absent on an `execute` one, which has no loop to count. */
+  kind: 'execute' | 'retry' | 'fix' | 'limit';
+  /** The `<n>` of a `retry`/`fix`/`limit` transcript; absent on an `execute` one, which has no loop to count. */
   loop?: number;
   /** `total_cost_usd`, in whatever the CLI billed — dollars, list price, as the transcript reports it. */
   costUsd: number | null;
@@ -2848,6 +2849,31 @@ export interface OrchestratorRunsPayload {
    * on <machine>"). Required like `remote` so the compiler finds every fixture; `OrchestratorService.runs()` fills `[]`, so its direct callers see none.
    */
   remoteStarting: RemoteStarting[];
+  /**
+   * The machine's Claude usage hold (#628): the reset this machine is waiting for before any agent work starts again, or `null` when nothing holds. Set by the
+   * controller, never by `OrchestratorService.runs()` (which fills `null`, so its direct callers — the orchestrate lock and `resume()` — never see one), from
+   * two sources combined by `combineHolds` (`server/src/orchestrator/usage-hold.util.ts`): the hold file a limited transcript wrote, read per request, and
+   * the home dashboard's usage meter as the watchdog's sweep last saw it, used only while that reading is fresh. The later `until` wins. Required like
+   * `remoteStarting` so the compiler finds every fixture.
+   */
+  usageHold: UsageHold | null;
+}
+
+/**
+ * One usage hold, whichever source said it (#628). `source: 'transcript'` is the hold file `orchestrate.mjs` writes when a session's transcript ends on the
+ * usage limit, and carries the run and item it came from; `'meter'` is the home dashboard reporting a window at 100 %, and carries none. `resetKnown: false`
+ * means the reset was not announced and `until` is a guess — the board says so with a `~`. `window` is the limit's window when it is one of the two the
+ * account has, else `null`.
+ */
+export interface UsageHold {
+  until: string;
+  resetKnown: boolean;
+  source: 'transcript' | 'meter';
+  window: 'five_hour' | 'seven_day' | null;
+  message: string | null;
+  project: string | null;
+  runId: string | null;
+  itemId: string | null;
 }
 
 /**
@@ -3183,7 +3209,18 @@ export type WatchdogPhase = 'off' | 'idle' | 'armed';
  * would be false exactly when it mattered. Logged once per condition behind
  * its own flag, like the three above it.
  */
-export type WatchdogEventKind = 'armed' | 'idle' | 'spawned' | 'failed' | 'exhausted' | 'recovered' | 'disabled' | 'stopped' | 'stalled';
+export type WatchdogEventKind =
+  | 'armed'
+  | 'idle'
+  | 'spawned'
+  | 'failed'
+  | 'exhausted'
+  | 'recovered'
+  | 'disabled'
+  | 'stopped'
+  | 'stalled'
+  /** #628 — a crashed run left alone because the machine's Claude usage limit is hit; logged once per outage, never counted against anything. */
+  | 'held';
 
 /**
  * One line of the watchdog's own history — entirely separate from a run

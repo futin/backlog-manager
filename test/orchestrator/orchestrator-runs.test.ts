@@ -10,12 +10,14 @@ import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.
 import { RemoteRunsService } from '../../server/src/orchestrator/remote-runs.service';
 import { RemoteStartingService } from '../../server/src/orchestrator/remote-starting.service';
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
+import { UsageService } from '../../server/src/agents/dashboards/usage.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry, runStateDir, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { runClaimBlock } from '../../shared/agent';
-import type { BacklogItem, OrchestratorRun, RemoteRun, ReviewConfig } from '../../shared/types';
+import type { BacklogItem, OrchestratorRun, RemoteRun, ReviewConfig, UsageHold } from '../../shared/types';
 
 // Same translation orchestrator-shapes.test.ts already does: the fixture is
 // plain JSON (no `as const`), so TS would otherwise widen its string fields
@@ -128,7 +130,7 @@ describe('GET /api/orchestrator/runs', () => {
 
   it('returns an empty list when the state dir does not exist yet', async () => {
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
-    expect(res.body).toEqual({ runs: [], starting: [], remote: [], remoteStarting: [] });
+    expect(res.body).toEqual({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null });
   });
 
   it('reports a fresh running fixture with its queue passed through intact', async () => {
@@ -464,9 +466,10 @@ describe('GET /api/orchestrator/runs', () => {
       starting: [{ project: '/abs/first-ever', requestedAt: expect.any(String) }],
       // The service's own `remote` is always empty — the controller fills it
       // (task-48), so the agents lock that calls this directly never sees one.
-      // `remoteStarting` likewise (multi-dashboard task 6).
+      // `remoteStarting` likewise (multi-dashboard task 6), and `usageHold` (#628).
       remote: [],
-      remoteStarting: []
+      remoteStarting: [],
+      usageHold: null
     });
   });
 
@@ -627,6 +630,81 @@ describe('GET /api/orchestrator/runs', () => {
       expect(starting.list([])).toEqual([]);
     }
   );
+
+  /**
+   * #628 — `usageHold` is the later of the machine-wide hold file and the meter reading the watchdog sweep last stored, and the route makes no dashboard call
+   * of its own: the meter half is only ever what the sweep put in `WatchdogStateService`, served while it is at most `USAGE_FRESH_MS` old. A relative clock,
+   * because the controller reads the real one.
+   */
+  describe('usageHold (#628)', () => {
+    const HOUR = 3_600_000;
+
+    function writeHoldFile(untilMs: number): void {
+      mkdirSync(orchHome, { recursive: true });
+      writeFileSync(
+        join(orchHome, 'usage-hold.json'),
+        JSON.stringify({
+          until: new Date(untilMs).toISOString(),
+          resetKnown: true,
+          detectedAt: new Date().toISOString(),
+          rateLimitType: 'five_hour',
+          message: "You've hit your session limit",
+          source: { project: fixture.project, runId: fixture.runId, itemId: 'task-9', transcript: '/l/task-9.jsonl' }
+        })
+      );
+    }
+
+    function meter(untilMs: number): UsageHold {
+      return {
+        until: new Date(untilMs).toISOString(),
+        resetKnown: true,
+        source: 'meter',
+        window: 'seven_day',
+        message: null,
+        project: null,
+        runId: null,
+        itemId: null
+      };
+    }
+
+    let read: jest.SpyInstance;
+    beforeEach(() => {
+      read = jest.spyOn(app.get(UsageService), 'read');
+    });
+    afterEach(() => {
+      // The route never reads the meter itself — every case here pins that.
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('carries a future hold file as a transcript hold naming its run and item', async () => {
+      const until = Date.now() + HOUR;
+      writeHoldFile(until);
+      const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+      expect(res.body.usageHold).toMatchObject({ until: new Date(until).toISOString(), source: 'transcript', runId: fixture.runId, itemId: 'task-9' });
+    });
+
+    it('a fresh stored meter hold that ends later wins over the file', async () => {
+      writeHoldFile(Date.now() + HOUR);
+      const later = Date.now() + 2 * HOUR;
+      app.get(WatchdogStateService).setMeterHold({ hold: meter(later), fetchedAtMs: Date.now() });
+      const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+      expect(res.body.usageHold).toMatchObject({ until: new Date(later).toISOString(), source: 'meter' });
+    });
+
+    it('a meter reading stored 11 minutes ago is ignored, leaving the file', async () => {
+      const until = Date.now() + HOUR;
+      writeHoldFile(until);
+      app.get(WatchdogStateService).setMeterHold({ hold: meter(Date.now() + 2 * HOUR), fetchedAtMs: Date.now() - 11 * 60_000 });
+      const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+      expect(res.body.usageHold).toMatchObject({ until: new Date(until).toISOString(), source: 'transcript' });
+    });
+
+    it('is null with neither, and with only a hold file already past', async () => {
+      expect((await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold).toBeNull();
+      writeHoldFile(Date.now() - 60_000);
+      expect((await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold).toBeNull();
+    });
+  });
 
   /**
    * Multi-dashboard task 6 — a remote orchestrate's "starting on <machine>" rides in its own `remoteStarting` field, never in `starting`: `starting` is what

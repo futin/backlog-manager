@@ -489,12 +489,13 @@ test("the body's recovery stub points at references/recovery.md", () => {
   assert.ok(fs.existsSync(path.join(REFERENCES, 'recovery.md')), 'references/recovery.md is gone');
 });
 
-test('references/recovery.md keeps all five reconcile verdicts', () => {
-  // `reconcile` prints exactly one of five suggestions per item (`skip` since
-  // task-48, tracker projects only). A recovery doc missing one strands a run
-  // on the case it dropped, with no other file saying what that word means.
+test('references/recovery.md keeps all six reconcile verdicts', () => {
+  // `reconcile` prints exactly one of six suggestions per item (`skip` since
+  // task-48, tracker projects only; `resume-after-limit` since #628). A
+  // recovery doc missing one strands a run on the case it dropped, with no
+  // other file saying what that word means.
   const text = fs.readFileSync(path.join(REFERENCES, 'recovery.md'), 'utf8');
-  for (const verdict of ['resume-session', 'redispatch-after-stop', 'inspect', 'park', 'skip']) {
+  for (const verdict of ['resume-after-limit', 'resume-session', 'redispatch-after-stop', 'inspect', 'park', 'skip']) {
     assert.ok(text.includes(verdict), `recovery.md no longer explains the "${verdict}" verdict`);
   }
 });
@@ -575,10 +576,39 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ["`merge`'s finding lines, verbatim", "the fix prompt file holds merge's resolved finding lines and the merged report path"],
     ['skills/backlog-review/references/procedure.md', '§7 delegates the dispatch to the backlog-review procedure'],
     // questionMode decide: the one statement §3 gained; the rule itself (research, decide, the five stop reasons) lives in references/questions.md.
-    ['park only for the five stop reasons', 'under decide the run decides what a follow-up commit can undo and parks only for the five stop reasons']
+    ['park only for the five stop reasons', 'under decide the run decides what a follow-up commit can undo and parks only for the five stop reasons'],
+    // The usage limit: two statements, the continuation and its story in references/usage-limit.md.
+    [
+      '**exit `12`** — the session hit the Claude usage limit',
+      "watch's exit 12 is the usage limit: a future until stages nothing, records no attention entry and ends the turn; a past one continues per usage-limit.md"
+    ],
+    ['non-null `limit` exactly as to', "a non-null limit from inspect gets exit 12's reaction, never a failure shape"]
   ];
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `SKILL.md lost the rule: ${rule} (${needle})`);
+  }
+});
+
+// #628: the usage-limit continuation lives in references/ only, so its load-bearing lines are pinned there — the same shape as the body's RULES, read
+// with line breaks folded so a reflow is not a failure.
+test('references/usage-limit.md keeps the continuation rules', () => {
+  const read = (name) => fs.readFileSync(path.join(REFERENCES, name), 'utf8').replace(/\s*\n\s*/g, ' ');
+  const RULES = [
+    ['usage-limit.md', '`resume-after-limit`', 'the reconcile verdict that leads here'],
+    ['usage-limit.md', '<id>-limit-<n>.jsonl', 'a continuation transcript has its own -limit- slot'],
+    ['usage-limit.md', '--resume <session>', 'a continuation resumes the cut-off session in place'],
+    [
+      'usage-limit.md',
+      'Never run a command in the background, and never end a turn with one still running; run tests, typecheck and build in the foreground. One exception: a dev server for Playwright browser verification, its pid recorded in the call that starts it and killed by that pid, never by pattern, before the turn ends.',
+      "the continuation prompt ends with the fresh dispatch's background rule, word for word"
+    ],
+    ['usage-limit.md', '--session <session>', 'the continuation re-stages with --session, which drops the stamp'],
+    ['usage-limit.md', 'never `--fix-loop`', 'a limit never counts against fixLoops'],
+    ['usage-limit.md', 'usage-hold.json', 'deleting the hold file is how a person clears a wrong hold'],
+    ['recovery.md', '`resume-after-limit`', 'recovery.md routes the verdict to usage-limit.md']
+  ];
+  for (const [file, needle, rule] of RULES) {
+    assert.ok(read(file).includes(needle), `references/${file} lost the rule: ${rule} (${needle})`);
   }
 });
 

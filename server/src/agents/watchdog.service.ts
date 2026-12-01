@@ -6,10 +6,11 @@ import { message, readAgentsConfig } from './config.util';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
 import { readWatchdogConfig, watchdogEnvOff, writeWatchdogConfig } from '../orchestrator/watchdog-config.util';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
+import { UsageHoldService } from './dashboards/usage-hold.service';
 import type { WatchdogEntry } from '../orchestrator/watchdog-state.service';
 import { watchdogExhausted, watchdogFailing, watchdogStoodDown } from '../../../shared/agent';
 import { RESUME_LOCKED_CODE } from '../../../shared/types';
-import type { OrchestratorRunsPayload, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
+import type { OrchestratorRunsPayload, UsageHold, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
 /**
  * watchdog.service.ts — the sweeper.
@@ -122,7 +123,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   constructor(
     private readonly agents: AgentsService,
     private readonly orchestrator: OrchestratorService,
-    private readonly state: WatchdogStateService
+    private readonly state: WatchdogStateService,
+    private readonly usageHold: UsageHoldService
   ) {}
 
   /** A tick is scheduled. False while off, while idle, and — briefly —
@@ -357,6 +359,18 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       return;
     }
 
+    // #628 — the machine's Claude usage hold, read ONCE per sweep rather than once per run: it is one account's limit, so every crashed run on this
+    // machine is held or none is, and a per-run read would multiply the dashboard calls by the number of runs for one answer. Read only while spawning is
+    // enabled — with the Settings toggle off this sweep spawns nothing whatever the hold says, so the read would be a dashboard call bought for no
+    // decision, and the `disabled` line is the one a person needs. The meter half is handed to the state service, which is how the runs route serves it
+    // without making a dashboard call of its own (`orchestrator/` cannot inject this `agents/` service).
+    let hold: UsageHold | null = null;
+    if (this.state.spawningEnabled(config)) {
+      const current = await this.usageHold.current(Date.now());
+      this.state.setMeterHold(current.meter);
+      hold = current.hold;
+    }
+
     for (const run of running) {
       // Sequential, not `Promise.all`: each iteration can spawn a session,
       // and the dashboard's launch slots are a shared resource this app does
@@ -364,7 +378,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // (a machine woke from sleep), and firing both spawns at once is how
       // one of them comes back "too many launches in flight" and burns a
       // grace window for no reason.
-      await this.visit(run, config);
+      await this.visit(run, config, hold);
     }
 
     if (this.stopped) return;
@@ -387,7 +401,11 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * person wait ten minutes to be told nobody is coming is the opposite of
    * what this feature is for.
    */
-  private async visit(run: OrchestratorRunsPayload['runs'][number], config: ReturnType<typeof readWatchdogConfig>): Promise<void> {
+  private async visit(
+    run: OrchestratorRunsPayload['runs'][number],
+    config: ReturnType<typeof readWatchdogConfig>,
+    hold: UsageHold | null
+  ): Promise<void> {
     // 1. Fresh — the run is alive. The only thing worth saying is that a run
     //    this sweeper had already spawned against has come back, which is
     //    also the moment it stops trying: `attempts > 0` is what makes this
@@ -544,6 +562,22 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // has to be able to say so a second time.
     entry.stalledLogged = false;
 
+    // 3b. #628 — the machine's Claude usage limit is hit. A resume now would start a session that is cut off on its first turn: it would cost an attempt
+    //     against the cap, and after `maxAttempts` of them the run would stand down as exhausted over a limit that resets on its own clock. So nothing
+    //     spawns, nothing is counted, and one `held` line says why; the resume comes on the first sweep after `until`, and that one is not counted either.
+    //
+    //     Placed AFTER the stand-down branch, so a run that is off, exhausted or stalled still reports that — each of those asks a person to act, and the
+    //     hold does not change the answer. Placed BEFORE grace, because while held no spawn happens, so grace has nothing to protect.
+    if (hold !== null) {
+      entry.heldResumePending = true;
+      if (!entry.heldLogged) {
+        entry.heldLogged = true;
+        this.push(run, 'held', 'held for the Claude usage limit — resuming after the reset');
+      }
+      return;
+    }
+    entry.heldLogged = false;
+
     // 4. Grace. Measured from the last spawn ATTEMPT, success or failure
     //    alike — see the class comment for why the two share one clock.
     if (entry.lastSpawnAt !== null && Date.now() - Date.parse(entry.lastSpawnAt) < config.graceMs) {
@@ -654,7 +688,10 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     entry.lastSpawnAt = new Date().toISOString();
     try {
       const { sessionId } = await this.agents.resume(run.project, 'watchdog');
-      entry.attempts += 1;
+      // #628 — the resume a usage limit made necessary is not an attempt: the run did not crash for a reason the cap is there to give up on.
+      const uncounted = entry.heldResumePending;
+      entry.heldResumePending = false;
+      if (!uncounted) entry.attempts += 1;
       // bug-35 — the refusals are over: whatever was answering 409 is
       // answering with a session id now, so the ceiling resets and the next
       // refusal to arrive is the first of a new run of them rather than the
@@ -663,7 +700,13 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       entry.consecutiveFailures = 0;
       entry.lastSessionId = sessionId;
       entry.lastError = null;
-      this.push(run, 'spawned', `spawned resume ${entry.attempts}/${maxAttempts} → session ${sessionId}`);
+      this.push(
+        run,
+        'spawned',
+        uncounted
+          ? `resumed after the usage limit — not counted → session ${sessionId}`
+          : `spawned resume ${entry.attempts}/${maxAttempts} → session ${sessionId}`
+      );
     } catch (e) {
       // #268 — the resume lock's refusal is "not yet", not a failure. The lock
       // is RUN_STALE_MS (15 min) and grace is 5–10 min, so the retry after a
@@ -700,7 +743,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
 
   private push(
     run: OrchestratorRunsPayload['runs'][number],
-    kind: 'spawned' | 'failed' | 'exhausted' | 'recovered' | 'disabled' | 'stopped' | 'stalled',
+    kind: 'spawned' | 'failed' | 'exhausted' | 'recovered' | 'disabled' | 'stopped' | 'stalled' | 'held',
     detail: string
   ): void {
     this.state.push({ project: run.project, runId: run.runId, kind, detail });

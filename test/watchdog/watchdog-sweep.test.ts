@@ -7,6 +7,7 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
+import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import { clearPauseRequest, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { WatchdogStateService, type WatchdogEntry } from '../../server/src/orchestrator/watchdog-state.service';
@@ -16,7 +17,7 @@ import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import { COUPLING_ROWS, rowWatchdog } from '../helpers/watchdog-coupling';
 import { DEFAULT_MODEL, watchdogStoodDown } from '../../shared/agent';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import type { OrchestratorRun, RunWatchdog, WatchdogEventKind } from '../../shared/types';
+import type { OrchestratorRun, RunWatchdog, UsageHold, WatchdogEventKind } from '../../shared/types';
 
 /**
  * The sweeper, end to end through a real `AppModule` — the one suite in this
@@ -1337,5 +1338,243 @@ describe('watchdog sweeper', () => {
     const due = Date.parse(status.nextTickAt!) - Date.now();
     expect(due).toBeGreaterThan(0);
     expect(due).toBeLessThanOrEqual(30_000);
+  });
+  // --- #628: the usage hold ---------------------------------------------------
+  //
+  // `UsageHoldService.current` is stubbed per case: what it answers is its own suite's question (test/dashboards/usage-hold.test.ts), and this one is
+  // what the sweeper does with the answer. Spied AFTER createApp, whose bootstrap tick sees an empty directory and so never reads the hold.
+
+  describe('the usage hold (#628)', () => {
+    const HOLD: UsageHold = {
+      until: '2099-01-01T08:00:00.000Z',
+      resetKnown: true,
+      source: 'transcript',
+      window: 'five_hour',
+      message: null,
+      project: null,
+      runId: null,
+      itemId: null
+    };
+    const HELD_LINE = 'held for the Claude usage limit — resuming after the reset';
+
+    /** Stubs the hold; `set(null)` ends it. Returns the spy so a case can count the sweep's reads. */
+    function holdStub(initial: UsageHold | null = HOLD) {
+      let current = initial;
+      const spy = jest
+        .spyOn(app!.get(UsageHoldService), 'current')
+        .mockImplementation(async () => ({ hold: current, meter: { hold: null, fetchedAtMs: null } }));
+      return {
+        spy,
+        set: (next: UsageHold | null) => {
+          current = next;
+        }
+      };
+    }
+
+    it('spawns nothing for a held crashed run, counts nothing, and logs one held line', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      holdStub();
+      writeRun(crashedRun(projectPath));
+
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(0);
+      const entry = state().entry(fixture.runId)!;
+      expect(entry.attempts).toBe(0);
+      expect(entry.consecutiveFailures).toBe(0);
+      expect(kinds('held').map((e) => e.detail)).toEqual([HELD_LINE]);
+    });
+
+    it('logs held once across several sweeps, even when the until moves', async () => {
+      stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+
+      await svc().tick();
+      await svc().tick();
+      hold.set({ ...HOLD, until: '2099-01-02T08:00:00.000Z' });
+      await svc().tick();
+
+      expect(kinds('held')).toHaveLength(1);
+    });
+
+    it('resumes once the hold ends, without spending an attempt', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+
+      hold.set(null);
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(1);
+      expect(state().entry(fixture.runId)?.attempts).toBe(0);
+      expect(kinds('spawned')).toHaveLength(1);
+      expect(kinds('spawned')[0].detail).toContain('resumed after the usage limit — not counted');
+    });
+
+    it('a second outage on the same run is held and resumed uncounted again, and never exhausts', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      hold.set(null);
+      await svc().tick();
+
+      const entry = state().entry(fixture.runId)!;
+      rewind(entry, 16 * 60 * 1000);
+      hold.set(HOLD);
+      await svc().tick();
+      hold.set(null);
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(2);
+      expect(entry.attempts).toBe(0);
+      expect(kinds('held')).toHaveLength(2);
+      expect(kinds('exhausted')).toHaveLength(0);
+    });
+
+    it('a refused resume after the hold counts a failure as today, and the next one that starts a session is still uncounted', async () => {
+      stubDashboard({ spawn: { ok: false, status: 429, body: { error: 'too many launches in flight' } } });
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      hold.set(null);
+      await svc().tick();
+
+      const entry = state().entry(fixture.runId)!;
+      expect(entry.consecutiveFailures).toBe(1);
+      expect(entry.heldResumePending).toBe(true);
+
+      const dash = stubDashboard();
+      rewind(entry, 16 * 60 * 1000);
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(1);
+      expect(entry.attempts).toBe(0);
+      expect(entry.heldResumePending).toBe(false);
+    });
+
+    it('counts the next spawn once the uncounted resume is spent and the run crashes again with no hold', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      hold.set(null);
+      await svc().tick();
+
+      const entry = state().entry(fixture.runId)!;
+      rewind(entry, 16 * 60 * 1000);
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(2);
+      expect(entry.attempts).toBe(1);
+    });
+
+    it('reads the hold once per sweep for two crashed runs, holds each, and resumes both uncounted', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      writeRun(crashedRun(projectPathB, { runId: BETA_RUN_ID }));
+
+      await svc().tick();
+      expect(hold.spy).toHaveBeenCalledTimes(1);
+      expect(kinds('held').map((e) => e.runId).sort()).toEqual([fixture.runId, BETA_RUN_ID].sort());
+
+      hold.set(null);
+      await svc().tick();
+      expect(dash.spawns()).toHaveLength(2);
+      expect(state().entry(fixture.runId)?.attempts).toBe(0);
+      expect(state().entry(BETA_RUN_ID)?.attempts).toBe(0);
+    });
+
+    it('counts an ordinary crash with no hold, as it always has', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      holdStub(null);
+      writeRun(crashedRun(projectPath));
+
+      await svc().tick();
+
+      expect(dash.spawns()).toHaveLength(1);
+      expect(state().entry(fixture.runId)?.attempts).toBe(1);
+    });
+
+    it('stores the meter half of the read for the runs route', async () => {
+      stubDashboard();
+      await createApp();
+      const now = Date.now();
+      const meter = { ...HOLD, source: 'meter' as const };
+      jest.spyOn(app!.get(UsageHoldService), 'current').mockResolvedValue({ hold: meter, meter: { hold: meter, fetchedAtMs: now } });
+      writeRun(crashedRun(projectPath));
+
+      await svc().tick();
+
+      expect(state().meterHold(now)).toEqual(meter);
+    });
+
+    it('reads no hold while the toggle is off, and logs disabled alone', async () => {
+      const dash = stubDashboard();
+      writeConfig({ enabled: false });
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+
+      await svc().tick();
+
+      expect(hold.spy).not.toHaveBeenCalled();
+      expect(dash.sent).toHaveLength(0);
+      expect(kinds('disabled')).toHaveLength(1);
+      expect(kinds('held')).toHaveLength(0);
+    });
+
+    it('reads no hold when no run is running', async () => {
+      stubDashboard();
+      await createApp();
+      const hold = holdStub();
+
+      await svc().tick();
+
+      expect(hold.spy).not.toHaveBeenCalled();
+    });
+
+    it('logs exhausted alone for an exhausted run under a hold', async () => {
+      stubDashboard();
+      writeConfig({ maxAttempts: 1 });
+      await createApp();
+      const hold = holdStub(null);
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+
+      hold.set(HOLD);
+      rewind(state().entry(fixture.runId)!, 16 * 60 * 1000);
+      await svc().tick();
+
+      expect(kinds('exhausted')).toHaveLength(1);
+      expect(kinds('held')).toHaveLength(0);
+    });
+
+    it('logs stalled alone for a stalled run under a hold', async () => {
+      stubDashboard({ spawn: { ok: false, status: 429, body: { error: 'too many launches in flight' } } });
+      writeConfig({ maxAttempts: 1 });
+      await createApp();
+      const hold = holdStub(null);
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+
+      hold.set(HOLD);
+      rewind(state().entry(fixture.runId)!, 16 * 60 * 1000);
+      await svc().tick();
+
+      expect(kinds('stalled')).toHaveLength(1);
+      expect(kinds('held')).toHaveLength(0);
+    });
   });
 });

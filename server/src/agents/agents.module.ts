@@ -10,6 +10,7 @@ import { OffersService } from './dashboards/offers.service';
 import { PrResolveController } from './pr-resolve.controller';
 import { PrResolveService } from './pr-resolve.service';
 import { OrchestrateArgsService } from './orchestrate-args.service';
+import { UsageHoldService } from './dashboards/usage-hold.service';
 import { UsageService } from './dashboards/usage.service';
 import { ItemsAbortController } from './items-abort.controller';
 import { ItemsAbortService } from './items-abort.service';
@@ -87,6 +88,10 @@ import { GitlabModule } from '../gitlab/gitlab.module';
  * `MachinesService` (Settings › Dashboards page, task 3) is `GET /api/dashboards/machines`: each machine's health (`DashboardStatusService.healthOf`, health only)
  * and, for a reachable one, its usage (`UsageService`). Nothing injects it back, so it adds no edge to the graph above.
  *
+ * `UsageHoldService` (#628) is the watchdog's read of the machine's Claude usage hold: the hold file through the pure `orchestrator/usage-hold.util.ts`, and the
+ * home dashboard's meter through `DashboardStatusService` and `UsageService`. Here because the meter is a dashboard call; the runs route never injects it —
+ * `AgentsModule` imports `OrchestratorModule`, so that edge would be a cycle — and reads instead the meter half the sweep stored in `WatchdogStateService`.
+ *
  * `GitlabModule` arrived with the CodeRabbit review action (spec §6): `JiraDispatchService` reads `GitlabPollerService`'s cache (`findMr`, `reposFor`) to
  * check the MR a review names and derive its half, and makes no GitLab call of its own. The edge runs agents → gitlab and never back, like agents → jira;
  * `GitlabModule` imports `JiraModule` (for `JiraLiveService.onReposChanged`), which imports neither, so there is no cycle and no `forwardRef`.
@@ -112,6 +117,7 @@ import { GitlabModule } from '../gitlab/gitlab.module';
     OffersService,
     OrchestrateArgsService,
     PrResolveService,
+    UsageHoldService,
     UsageService,
     WatchdogService
   ]

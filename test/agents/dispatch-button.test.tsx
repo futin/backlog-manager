@@ -759,7 +759,7 @@ describe('the board wiring', () => {
       const payload = url.includes('/api/agents/status')
         ? AGENTS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs: RUNS, starting: [], remote: [], remoteStarting: [] } satisfies OrchestratorRunsPayload)
+          ? ({ runs: RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/agents/plan')
             ? {
                 action: 'execute',

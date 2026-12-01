@@ -21,6 +21,8 @@ import {
   TEST_SESSION_ID,
   branchList,
   commitEverything,
+  effectiveStop,
+  limitTranscriptAs,
   orchFixture,
   run,
   runFile,
@@ -234,6 +236,90 @@ test('watch skips a malformed leading line and still finds the session id on the
 // Supplementary: a `--jsonl` file that never gets created is tolerated for
 // exactly one interval (the child may not have opened it yet) but is a
 // hard exit-1 the moment a SECOND check still finds it missing.
+// --- #628: the usage limit ---------------------------------------------
+//
+// A dead child whose transcript ends in the usage limit is exit 12, not today's 0: the driver must stage nothing and wait, never Inspect a session
+// whose empty Outcome would read as a death. The child is reaped before `watch` starts, so its pid is gone on the first check.
+async function deadPid(t) {
+  const child = spawnChild(t, 0);
+  await once(child, 'exit');
+  return child.pid;
+}
+
+function watchFixture(t) {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-9', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  return { home, project };
+}
+
+const holdFile = (home) => path.join(home, 'usage-hold.json');
+
+test('watch on a dead child whose transcript hit the usage limit exits 12 with one limit line, a stamp and the hold file', async (t) => {
+  const { home, project } = watchFixture(t);
+  const { file, until } = limitTranscriptAs(t, 'limit-five-hour.jsonl', 'task-9.jsonl');
+
+  const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', file, '--interval-ms', '30', '--budget-ms', '5000');
+
+  assert.equal(out.status, 12, out.stderr);
+  assert.equal(out.stdout, `${JSON.stringify({ limit: { until, resetKnown: true } })}\n`);
+  const item = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-9');
+  assert.equal(item.limit.until, until);
+  assert.equal(item.limit.transcript, file);
+  assert.equal(JSON.parse(fs.readFileSync(holdFile(home), 'utf8')).source.itemId, 'task-9');
+});
+
+test('watch on a dead child with a healthy transcript is today\'s exit 0, with no stamp and no hold file', async (t) => {
+  const { home, project } = watchFixture(t);
+  const { file } = limitTranscriptAs(t, 'healthy.jsonl', 'task-9.jsonl');
+
+  const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', file, '--interval-ms', '30', '--budget-ms', '5000');
+
+  assert.equal(out.status, 0, out.stderr);
+  const item = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-9');
+  assert.equal(item.limit, undefined);
+  assert.equal(fs.existsSync(holdFile(home)), false);
+});
+
+test('watch\'s own session-id write keeps an existing usage-limit stamp — only stage --session clears it', async (t) => {
+  const { home, project } = watchFixture(t);
+  const file = runFile(home, project);
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.queue.find((q) => q.id === 'task-9').limit = { at: '2027-01-15T07:00:00.000Z', until: '2027-01-15T08:00:00.000Z', transcript: '/l/task-9.jsonl' };
+  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const { file: jsonl } = limitTranscriptAs(t, 'healthy.jsonl', 'task-9.jsonl');
+
+  const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', jsonl, '--interval-ms', '30', '--budget-ms', '5000');
+
+  assert.equal(out.status, 0, out.stderr);
+  const item = JSON.parse(fs.readFileSync(file, 'utf8')).queue.find((q) => q.id === 'task-9');
+  assert.equal(item.sessionId, 'sess-limit');
+  assert.equal(item.limit.until, '2027-01-15T08:00:00.000Z');
+});
+
+test('watch on a dead child with an unreadable transcript is still exit 1, never 12', async (t) => {
+  const { home, project } = watchFixture(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-wedge-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', dir, '--interval-ms', '30', '--budget-ms', '5000');
+
+  assert.equal(out.status, 1, out.stderr);
+  assert.equal(fs.existsSync(holdFile(home)), false);
+});
+
+test('watch: a stop request still wins over a usage-limit transcript (exit 10, not 12)', async (t) => {
+  const { home, project } = watchFixture(t);
+  const { file } = limitTranscriptAs(t, 'limit-five-hour.jsonl', 'task-9.jsonl');
+  effectiveStop(home, project);
+
+  // runAsync sets no control home, and the stop request lives there.
+  const out = await runAsyncEnv(project, home, { BM_ORCH_CONTROL_HOME: `${home}-control` }, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', file, '--interval-ms', '30', '--budget-ms', '5000');
+
+  assert.equal(out.status, 10, out.stderr);
+  assert.equal(fs.existsSync(holdFile(home)), false);
+});
+
 test('watch exits 1 when the jsonl file is still missing after the first interval', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-13', 'Some task');
@@ -735,6 +821,119 @@ test('reconcile suggests park when neither the worktree directory nor the branch
   assert.equal(out.status, 0, out.stderr);
   const [row] = JSON.parse(out.stdout).filter((r) => r.id === 'task-23');
   assert.equal(row.suggestion, 'park');
+});
+
+// #628: reconcile finds a session the usage limit cut off from the item's transcripts — the newest by mtime decides — and hands the driver the three
+// fields a continuation needs. A crashed driver never watched the session to its end, so there may be no stamp at all; a stamp may also be stale.
+function limitReconcileFixture(t, id, { sessionId, marker = false } = {}) {
+  const { home, project } = orchFixture(t);
+  const itemFile = seedReadyTask(project, id, 'Some task');
+  commitEverything(project, 'seed');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktreePath = path.join(project, '.worktrees', id);
+  assert.equal(spawnSync('git', ['-C', project, 'worktree', 'add', worktreePath, '-b', `backlog/${id}`, 'HEAD'], { encoding: 'utf8' }).status, 0);
+  const stage = ['stage', id, 'dispatched', '--worktree', worktreePath, '--branch', `backlog/${id}`];
+  if (sessionId) stage.push('--session', sessionId);
+  assert.equal(run(project, home, ...stage).status, 0);
+  if (marker) {
+    const worktreeItemFile = path.join(worktreePath, 'backlog', 'tasks', 'open', path.basename(itemFile));
+    const original = fs.readFileSync(worktreeItemFile, 'utf8');
+    fs.writeFileSync(worktreeItemFile, original.replace('created: 2026-08-01\n---', 'created: 2026-08-01\nstarted: 2026-08-30T10:00:00Z\nphase: execute\n---'));
+  }
+  const logs = path.join(home, encodeURIComponent(project), 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  // A transcript under `name`, `minutesAgo` old, its init session renamed — every fixture's own init id is `sess-limit`.
+  const transcript = (fixture, name, minutesAgo, initId = 'sess-limit') => {
+    const { file } = limitTranscriptAs(t, fixture, name, { dir: logs });
+    if (fixture !== 'limit-no-init.jsonl') fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('sess-limit', initId));
+    const when = new Date(Date.now() - minutesAgo * 60 * 1000);
+    fs.utimesSync(file, when, when);
+    return file;
+  };
+  const stamp = (transcriptFile) => {
+    const data = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+    data.queue.find((q) => q.id === id).limit = { at: new Date().toISOString(), until: new Date(Date.now() + 3600_000).toISOString(), transcript: transcriptFile };
+    fs.writeFileSync(runFile(home, project), JSON.stringify(data, null, 2));
+  };
+  const reconcileRow = () => {
+    const out = run(project, home, 'reconcile', '--json');
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout).find((r) => r.id === id);
+  };
+  return { home, project, transcript, stamp, reconcileRow };
+}
+
+test('reconcile: a stamped limit on the newest transcript, with a marker and a session id, is resume-after-limit, and nothing is written', (t) => {
+  const fx = limitReconcileFixture(t, 'task-40', { sessionId: 'EXEC', marker: true });
+  const file = fx.transcript('limit-five-hour.jsonl', 'task-40.jsonl', 5, 'EXEC');
+  fx.stamp(file);
+  const before = fs.readFileSync(runFile(fx.home, fx.project));
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitTranscript, file);
+  assert.equal(row.limitSessionId, 'EXEC');
+  assert.equal(row.limitSlot, 1);
+  assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'reconcile must never write to run.json');
+  assert.equal(fs.existsSync(path.join(fx.home, 'usage-hold.json')), false, 'reconcile must never write the hold file');
+});
+
+test('reconcile: an unwatched death — no stamp, and the newest of three transcripts is a limit — is resume-after-limit on that file', (t) => {
+  const fx = limitReconcileFixture(t, 'task-41');
+  fx.transcript('healthy.jsonl', 'task-41.jsonl', 30);
+  fx.transcript('healthy.jsonl', 'task-41-fix-1.jsonl', 20);
+  const newest = fx.transcript('limit-five-hour.jsonl', 'task-41-retry-1.jsonl', 5);
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitTranscript, newest);
+});
+
+test('reconcile: a fix loop that hit the limit resumes the FIXER session, not the execute session the item records', (t) => {
+  const fx = limitReconcileFixture(t, 'task-42', { sessionId: 'EXEC', marker: true });
+  fx.transcript('healthy.jsonl', 'task-42.jsonl', 30, 'EXEC');
+  fx.transcript('limit-five-hour.jsonl', 'task-42-fix-1.jsonl', 5, 'FIXER');
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitSessionId, 'FIXER');
+});
+
+test('reconcile: a continuation that hit the limit again chains — its own session id, and the next slot', (t) => {
+  const fx = limitReconcileFixture(t, 'task-43');
+  fx.transcript('limit-five-hour.jsonl', 'task-43.jsonl', 30, 'EXEC');
+  fx.transcript('limit-five-hour.jsonl', 'task-43-limit-1.jsonl', 5, 'L1');
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitSessionId, 'L1');
+  assert.equal(row.limitSlot, 2);
+});
+
+test('reconcile: a stale stamp — a newer continuation ended cleanly — falls through to the ladder it always had', (t) => {
+  const fx = limitReconcileFixture(t, 'task-44', { marker: true });
+  const old = fx.transcript('limit-five-hour.jsonl', 'task-44.jsonl', 30);
+  fx.stamp(old);
+  fx.transcript('healthy.jsonl', 'task-44-limit-1.jsonl', 5);
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'redispatch-after-stop');
+  assert.equal(row.limitTranscript, undefined);
+});
+
+test('reconcile: a limit transcript with no init event has no session to resume — the suggestion is unchanged', (t) => {
+  const marked = limitReconcileFixture(t, 'task-45', { marker: true });
+  marked.transcript('limit-no-init.jsonl', 'task-45.jsonl', 5);
+  assert.equal(marked.reconcileRow().suggestion, 'redispatch-after-stop');
+
+  const unmarked = limitReconcileFixture(t, 'task-46');
+  unmarked.transcript('limit-no-init.jsonl', 'task-46.jsonl', 5);
+  assert.equal(unmarked.reconcileRow().suggestion, 'inspect');
 });
 
 test('reconcile only reports non-terminal queue items, skipping merged/etc', (t) => {

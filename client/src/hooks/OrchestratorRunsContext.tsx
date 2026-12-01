@@ -37,7 +37,7 @@ export function OrchestratorRunsProvider({ children }: { children: ReactNode }) 
   const value = useMemo<RunsContextValue>(
     () => ({ ...runs, working, liveCount }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `runs` is spread from exactly these parts
-    [runs.runs, runs.starting, runs.remote, runs.remoteStarting, runs.refresh, runs.noteResume, runs.resuming, runs.answered, working, liveCount]
+    [runs.runs, runs.starting, runs.remote, runs.remoteStarting, runs.usageHold, runs.refresh, runs.noteResume, runs.resuming, runs.answered, working, liveCount]
   );
   return <OrchestratorRunsContext.Provider value={value}>{children}</OrchestratorRunsContext.Provider>;
 }

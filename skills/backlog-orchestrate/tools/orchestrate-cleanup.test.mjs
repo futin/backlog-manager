@@ -26,6 +26,7 @@ import {
   inspectFixture,
   inspectLogs,
   inspectOut,
+  limitTranscriptAs,
   mergeCheck,
   mergeCheckFixture,
   orchFixture,
@@ -537,6 +538,64 @@ test('inspect 8: a stop request — exit 10 from the stage step it composes, and
   assert.equal(out.status, 10, `${out.stdout}${out.stderr}`);
   assert.match(out.stderr, /stop was requested/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'run.json was modified after the refusing step');
+});
+
+// #628: a transcript that ended in the usage limit is not a finished session. `inspect` records the hold and the item's stamp and prints `limit`, and does
+// NOT stage `inspecting` — the item stays where it was, so the driver's resume can redispatch it — while the usage entry is still applied, because the
+// tokens the session spent before the limit were spent. A past reset still prints a `limit`: the driver forks on `until`, not on whether one is present.
+test('inspect 10: a usage-limit transcript — prints limit, stage not inspecting, usage applied, hold and stamp written', (t) => {
+  const fx = inspectFixture(t, { state: 'open', outcome: false, transcript: null });
+  const { file, until } = limitTranscriptAs(t, 'limit-five-hour.jsonl', `${INSPECT_ID}.jsonl`, { dir: fx.logs });
+  const stageBefore = queueItem(fx.home, fx.project, INSPECT_ID).stage;
+
+  const result = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.deepEqual(result.limit, { until, resetKnown: true });
+  const queued = queueItem(fx.home, fx.project, INSPECT_ID);
+  assert.equal(queued.stage, stageBefore);
+  assert.notEqual(queued.stage, 'inspecting');
+  assert.equal(queued.usage.length, 1);
+  assert.equal(queued.limit.until, until);
+  assert.equal(queued.limit.transcript, file);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(fx.home, 'usage-hold.json'), 'utf8')).source.itemId, INSPECT_ID);
+});
+
+test('inspect 10b: a usage-limit transcript under a stop request — exit 10, no hold file, run.json untouched', (t) => {
+  const fx = inspectFixture(t, { state: 'open', outcome: false, transcript: null });
+  limitTranscriptAs(t, 'limit-five-hour.jsonl', `${INSPECT_ID}.jsonl`, { dir: fx.logs });
+  effectiveStop(fx.home, fx.project);
+  const before = fs.readFileSync(runFile(fx.home, fx.project));
+
+  const out = inspectCmd(fx, INSPECT_ID);
+
+  assert.equal(out.status, 10, `${out.stdout}${out.stderr}`);
+  assert.match(out.stderr, /stop was requested/);
+  assert.equal(fs.existsSync(path.join(fx.home, 'usage-hold.json')), false);
+  assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'run.json was modified after the refusing step');
+});
+
+test('inspect 11: a healthy transcript prints limit null and stages inspecting, writing no hold file', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true });
+
+  const result = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.equal(result.limit, null);
+  assert.equal(queueItem(fx.home, fx.project, INSPECT_ID).stage, 'inspecting');
+  assert.equal(fs.existsSync(path.join(fx.home, 'usage-hold.json')), false);
+});
+
+test('inspect 12: a usage limit whose reset is already past still prints a limit, with that past until', (t) => {
+  const fx = inspectFixture(t, { state: 'open', outcome: false, transcript: null });
+  const { until } = limitTranscriptAs(t, 'limit-five-hour.jsonl', `${INSPECT_ID}.jsonl`, {
+    dir: fx.logs,
+    resetsAtMs: Date.now() - 60 * 60 * 1000,
+    mtimeMs: Date.now() - 2 * 60 * 60 * 1000
+  });
+
+  const result = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.equal(result.limit.until, until);
+  assert.ok(Date.parse(result.limit.until) < Date.now(), result.limit.until);
 });
 
 test("inspect 9: refusals — another session's lease is 7, an unknown item and bad argv are 1, each with nothing written", (t) => {
