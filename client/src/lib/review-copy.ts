@@ -121,7 +121,10 @@ export function reviewBlockedTail(label: 'Fix review' | 'Request review' | 'Revi
  * while another session holds the branch (review-gate-mr-changes spec §5) — so it keeps the request wording.
  */
 export function reviewHalfLabel(half: ReviewHalf): 'Fix review' | 'Request review' {
-  return half === 'fix' ? 'Fix review' : 'Request review';
+  // Spelled as a branch, not as the fix-or-request ternary: that ternary was the copy three components typed, and
+  // test/guards/one-home.test.ts bans it in every file, this one included, so a pasted copy fails wherever it lands.
+  if (half === 'fix') return 'Fix review';
+  return 'Request review';
 }
 
 /** The row's button label by state: `Fix review` fixes the open findings, `Request review` asks for one; no button otherwise (`reviewHalf`'s two halves). */

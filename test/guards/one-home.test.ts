@@ -1,0 +1,87 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+/**
+ * #658: client behaviour that had been copied by hand into several files — and then fixed in some copies and missed in others (the 2026-11-29 audit, #656) —
+ * now has one home each. This guard keeps it that way by reading source, because a behavioural test only sees the components it renders, and a sixth copy
+ * on a rarely drawn surface would pass every one of them. Each rule names its home and the needle that marks a copy; an offender fails by FILE NAME, with the
+ * home to use instead.
+ *
+ * Comments are stripped first: a header comment that says "this used to be typed by hand as `method: 'POST'`" is history, not a copy.
+ */
+
+const ROOT = join(__dirname, '..', '..');
+const CLIENT = join(ROOT, 'client', 'src');
+const STYLES = join(CLIENT, 'styles.css');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    return e.isDirectory() ? sourceFiles(p) : /\.tsx?$/.test(e.name) ? [p] : [];
+  });
+}
+
+/** Drops block comments and `//` line comments; the line pass skips `://` so a URL inside a string survives. */
+function stripComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+const rel = (file: string): string => relative(ROOT, file).split(sep).join('/');
+
+type Rule = {
+  /** What the home owns, for the test's title. */
+  what: string;
+  /** The one file allowed to carry the needle, repo-relative — or `null` where the needle is the copy's own shape and no file may carry it (the home spells
+   *  the behaviour another way). */
+  home: string | null;
+  /** Repo-relative directory the rule scans. */
+  scope: string;
+  needles: readonly string[];
+};
+
+const RULES: readonly Rule[] = [
+  { what: 'the JSON POST init', home: 'client/src/lib/http.ts', scope: 'client/src', needles: ["method: 'POST'"] },
+  { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
+  // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
+  { what: 'the review button label', home: null, scope: 'client/src', needles: ["'Fix review' : 'Request review'"] },
+  { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] }
+];
+
+/** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
+function offenders(rule: Rule): string[] {
+  const files = sourceFiles(join(ROOT, rule.scope));
+  expect(files.length).toBeGreaterThan(0);
+  return files.flatMap((file) => {
+    if (rel(file) === rule.home) return [];
+    const code = stripComments(readFileSync(file, 'utf8'));
+    const hit = rule.needles.find((n) => code.includes(n));
+    return hit === undefined ? [] : [`${rel(file)} carries ${hit}; use ${rule.home ?? 'reviewHalfLabel in client/src/lib/review-copy.ts'}`];
+  });
+}
+
+describe('one home per copied behaviour (#658)', () => {
+  it.each(RULES.map((r) => [r.what, r] as const))('%s lives only in its home', (_what, rule) => {
+    expect(offenders(rule)).toEqual([]);
+  });
+
+  it('each home still carries its needle, so a rename cannot leave a rule guarding nothing', () => {
+    const missing = RULES.flatMap((rule) => {
+      if (rule.home === null) return [];
+      const code = stripComments(readFileSync(join(ROOT, rule.home), 'utf8'));
+      return rule.needles.every((n) => code.includes(n)) ? [] : [`${rule.home} no longer carries ${rule.needles.join(' / ')}`];
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it('no file draws the page-local Jira type tile or initials disc; IssueTypeTile and InitialsDisc are their homes', () => {
+    const OLD = ['jira-card-type', 'jira-card-av'];
+    const inSource = sourceFiles(CLIENT).flatMap((file) => {
+      const code = stripComments(readFileSync(file, 'utf8'));
+      const hit = OLD.find((c) => code.includes(c));
+      return hit === undefined ? [] : [`${rel(file)} draws ${hit}; use ui/IssueTypeTile or ui/PersonMark's InitialsDisc`];
+    });
+    const css = stripComments(readFileSync(STYLES, 'utf8'));
+    const inCss = OLD.filter((c) => css.includes(`.${c}`)).map((c) => `client/src/styles.css styles .${c}; style .ui-issue-type / .ui-person-av`);
+    expect([...inSource, ...inCss]).toEqual([]);
+  });
+});
