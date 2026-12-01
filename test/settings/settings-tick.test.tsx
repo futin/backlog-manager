@@ -12,6 +12,7 @@ import { TrackersProvider } from '../../client/src/hooks/TrackersContext';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import type { AgentsStatus, TicksPayload } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
+import { settle } from '../helpers/settle';
 
 /**
  * Task 7 of the tick breaker: the `Backlog tick` card on Settings' Shared page — `haltAfter` 1–10, and since #378 the two tick caps `maxPlans` and `maxPrs`,
@@ -210,7 +211,7 @@ describe('the Backlog tick card, by page', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => cleanup());
 
-  function renderView(scope: 'local' | 'shared') {
+  async function renderView(scope: 'local' | 'shared') {
     if (scope === 'shared') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'shared' }));
     render(
       <SettingsProvider>
@@ -219,13 +220,14 @@ describe('the Backlog tick card, by page', () => {
         </TrackersProvider>
       </SettingsProvider>
     );
+    await settle();
   }
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
   it('is on Shared, under the watchdog', async () => {
     stubFetch({ get: payload(3) });
-    renderView('shared');
+    await renderView('shared');
     await screen.findByLabelText('Halt after');
 
     expect(titles()).toContain('Backlog tick');
@@ -234,7 +236,7 @@ describe('the Backlog tick card, by page', () => {
 
   it('is not on Local, and Local never asks for ticks', async () => {
     const fn = stubFetch({ get: payload(3) });
-    renderView('local');
+    await renderView('local');
 
     expect(titles()).not.toContain('Backlog tick');
     expect(screen.queryByRole('combobox', { name: 'Halt after' })).toBeNull();

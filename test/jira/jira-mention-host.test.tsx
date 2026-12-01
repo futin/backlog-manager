@@ -13,6 +13,7 @@ import type { JiraMentionsState } from '../../client/src/hooks/useJiraMentions';
 import { TimeZoneContext } from '../../client/src/hooks/TimeZoneContext';
 import type { JiraMention, JiraMentionIssue, JiraMentionsConfigured } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
+import { settle } from '../helpers/settle';
 
 /*
   The mention modal host and the board's mark connector (Jira mentions <-> board link, Task 4). The host over a stub `JiraMentionsContext` value: the same
@@ -95,7 +96,7 @@ beforeEach(() => {
     })) as never;
 });
 
-function host(data: JiraMentionsConfigured, i: JiraMentionIssue, men: JiraMention, position: { at: number; of: number } | null) {
+async function host(data: JiraMentionsConfigured, i: JiraMentionIssue, men: JiraMention, position: { at: number; of: number } | null) {
   const el = (d: JiraMentionsConfigured) => (
     <TimeZoneContext.Provider value={{ zone: 'UTC', setZone: () => {} } as never}>
       <JiraMentionsContext.Provider value={ctx(d)}>
@@ -104,32 +105,34 @@ function host(data: JiraMentionsConfigured, i: JiraMentionIssue, men: JiraMentio
     </TimeZoneContext.Provider>
   );
   const r = render(el(data));
+  // The modal reads the ticket's comments on mount; most cases here assert the footer, not the thread, so that read lands inside act() here (#668).
+  await settle();
   return { rerender: (d: JiraMentionsConfigured) => r.rerender(el(d)) };
 }
 
 describe('MentionModalHost', () => {
   it('draws the open footer for a ticket in issues, with its position and mention', async () => {
-    host(payload(), PAY1, M2, { at: 1, of: 2 });
+    await host(payload(), PAY1, M2, { at: 1, of: 2 });
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByText('Mention 1 of 2')).toBeInTheDocument();
     expect(await screen.findByText(/newer question for you/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Dismiss$/ })).toBeInTheDocument();
   });
 
-  it('draws the Dismissed footer for a ticket in dismissed', () => {
-    host(payload(), PAY3, PAY3.mentions[0], null);
+  it('draws the Dismissed footer for a ticket in dismissed', async () => {
+    await host(payload(), PAY3, PAY3.mentions[0], null);
     expect(screen.getByRole('button', { name: /Restore/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Dismiss$/ })).toBeNull();
   });
 
-  it('draws the gone state for a ticket in neither list', () => {
-    host(payload(), issue('PAY-9', [m('m7', 'Zed', 'gone one', 'PAY-9', 0.5)]), PAY1.mentions[0], null);
+  it('draws the gone state for a ticket in neither list', async () => {
+    await host(payload(), issue('PAY-9', [m('m7', 'Zed', 'gone one', 'PAY-9', 0.5)]), PAY1.mentions[0], null);
     expect(screen.queryByRole('button', { name: /^Dismiss$/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Restore/ })).toBeNull();
   });
 
-  it('re-reads the live payload on every render: a ticket that moved to dismissed shows the Dismissed footer', () => {
-    const h = host(payload(), PAY1, M2, { at: 1, of: 2 });
+  it('re-reads the live payload on every render: a ticket that moved to dismissed shows the Dismissed footer', async () => {
+    const h = await host(payload(), PAY1, M2, { at: 1, of: 2 });
     expect(screen.getByRole('button', { name: /^Dismiss$/ })).toBeInTheDocument();
     h.rerender(payload({ issues: [PAY4], dismissed: [PAY3, PAY1] }));
     expect(screen.getByRole('button', { name: /Restore/ })).toBeInTheDocument();

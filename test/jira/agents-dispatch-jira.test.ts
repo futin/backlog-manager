@@ -280,8 +280,17 @@ describe('refusals before the reservation — no Jira write, no spawn, nothing r
 
   it('409 when jira.json cannot be read, ahead of an unknown skill', async () => {
     writeFileSync(process.env.BM_JIRA_FILE!, '{ not json');
-    const res = await post({ ...BODY, ...NONE, action: { skill: 's_ffffffff' } }).expect(409);
-    expect(res.body.error).toMatch(/jira\.json does not parse as JSON — fix or delete it by hand/);
+    // The config reader warns about the unparseable file, which is the behaviour under test here — asserted, not merely silenced, so this one intended warning
+    // stops cluttering the run's log without hiding a stray one anywhere else (#668).
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await post({ ...BODY, ...NONE, action: { skill: 's_ffffffff' } }).expect(409);
+      expect(res.body.error).toMatch(/jira\.json does not parse as JSON — fix or delete it by hand/);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(/does not parse as JSON/);
+    } finally {
+      warn.mockRestore();
+    }
     untouched();
   });
 

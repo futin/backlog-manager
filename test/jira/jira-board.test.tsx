@@ -34,6 +34,7 @@ import {
   type JiraLiveSession,
   type JiraStatusPayload
 } from '../../shared/types';
+import { settle } from '../helpers/settle';
 
 /*
   Jira › Board (Jira phase 2; spec §6.2; DESIGN.md §8.9.1) — the real page over a mocked `fetch`, in the style of `tracker-board.test.tsx`: the band
@@ -2758,11 +2759,14 @@ describe('modifier clicks open the ticket page', () => {
   beforeEach(() => {
     act(() => setJiraTicketKey(''));
   });
-  afterEach(() => {
+  // Dropping the key while the view is still mounted draws the Board again, which reads its issues and worktrees afresh: settled here, inside act(), or
+  // both answers land after the case and fail it under the act guard (#668). Testing Library's own cleanup unmounts only after this hook.
+  afterEach(async () => {
     act(() => {
       setJiraView('board');
       setJiraTicketKey('');
     });
+    await settle();
   });
 
   async function renderView(over: Partial<JiraStatusPayload> = {}, firstText = 'Refund partial captures'): Promise<void> {
