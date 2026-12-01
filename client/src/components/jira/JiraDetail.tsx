@@ -1,10 +1,10 @@
 import { useId } from 'react';
 
 import { useTicketDetail } from '../../hooks/useTicketDetail';
-import { typeTone, type JiraChildrenIndex } from '../../lib/jira';
+import type { JiraChildrenIndex } from '../../lib/jira';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { Modal } from '../ui/Modal';
 import { JiraRunMenu } from './JiraRunMenu';
 import { JiraTicketBody } from './JiraTicketBody';
@@ -91,9 +91,7 @@ export function JiraDetail({
   const head = (
     <div className="jira-detail-head">
       <div className="jira-detail-crumbs">
-        <span className="jira-card-type" data-tone={typeTone(src.type)} title={src.type.name}>
-          <JiraTypeIcon type={src.type} />
-        </span>
+        <IssueTypeTile type={src.type} />
         <span className="jira-detail-key">{src.key}</span>
         {src.type.name !== '' && <span>{`· ${src.type.name}`}</span>}
         {/* A stub's parent summary is `''`, so the crumb never ends on a stray space. Text, not a link: see the header. */}

@@ -680,13 +680,6 @@ button.rail-count { cursor: pointer }
 /* The card's head: the type glyph and the key left, the crumb pushed right and ellipsised — the crumb is the one value on the row that can be long
    (`↳ PAY-120 Refund flows`), and the key is the card's handle, so the crumb is what gives. */
 .jira-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink3) }
-/* The type tile (Card mock, spec §4.2): an 18 px radius-5 tile round the glyph. Bug and story are tinted marks; every other type is the neutral tile. The glyph
-   takes the tile's ink through a structural selector (`> svg`), because the glyph's own class is a ui-* family and a page rule may not name one. */
-.jira-card-type { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px }
-.jira-card-type > svg { stroke: currentColor }
-.jira-card-type[data-tone="neutral"] { background: var(--strip-hi); color: var(--ink2) }
-.jira-card-type[data-tone="bug"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }
-.jira-card-type[data-tone="story"] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
 /* The priority pill, pushed right on the head: 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. */
 .jira-card-prio {
   display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; height: 18px; padding: 0 8px; border-radius: 999px;
@@ -704,13 +697,6 @@ button.rail-count { cursor: pointer }
 .jira-card-crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* The deck face is a 14 px title column, not `.jira-card-head` (12 px, `--ink3`), so the crumb that moved down into it inherited 16 px `--ink` and out-sized the title. */
 .jira-deck-face .jira-card-crumb { font-size: 12px; color: var(--ink3) }
-/* The initials disc of Detail, the List and Mentions: 22 px, tinted magenta (never an avatar image — the browser does not talk to Jira). The lane card and
-   header draw `PersonMark` (`.ui-person`), the same look in the ui primitives block. An unassigned issue draws the disc empty and dashed. */
-.jira-card-av {
-  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 999px;
-  background: color-mix(in srgb, var(--magenta) 14%, var(--strip)); color: var(--magenta); font-size: 11px; font-weight: 600;
-}
-.jira-card-av.none { background: none; border: 1px dashed var(--hairline2) }
 /* The status dot: 6 px, the column's own tone, so the raw status name beside it and the column it sits in agree. */
 .jira-status-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--ink3) }
 .jira-status-dot[data-tone="doing"] { background: var(--amber-solid) }
@@ -2163,7 +2149,6 @@ button.rail-count { cursor: pointer }
   scroll-margin: 12px
 }
 .jira-mention-cm:last-child { border-bottom: 0 }
-.jira-mention-cm > .jira-card-av { width: 28px; height: 28px }
 /* An open comment that asks the user: the mock's amber block. Its strip is the amber FILL with words on it — `--fill-live` under `--on-fill`, the one pair
    whose job is ink on a fill (`--on-accent` on `--amber-solid` reads 3.5:1 in daylight, which the daylight-contrast guard refuses); the block itself is a
    light tint of the amber mark, so the comment's own ink stays the board's. */
@@ -4005,7 +3990,7 @@ button.rail-count { cursor: pointer }
 .prs-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 13px; color: var(--ink2) }
 .prs-branches { overflow-wrap: anywhere }
 /* The meta line's two lead-ins, from the mock's row (`PRs.dc.html`: `<span class="av">F</span>futin · <branch glyph> head → base`). Each pair is one flex item of
-   `.prs-line`, so the disc never wraps away from its login nor the glyph from its branches. The disc is the Jira card's initials disc (`.jira-card-av`: the
+   `.prs-line`, so the disc never wraps away from its login nor the glyph from its branches. The disc is the Jira card's initials disc (`.ui-person-av`: the
    magenta tint on `--strip`, 999px, 600 weight) sized for a 13 px line — 16 px, as the mock's inline `.av` — and the 11 px floor is the guard's, so the mock's 8 px
    letter does not survive; the letter is uppercased in JS, never by `text-transform` (guard 4). */
 .prs-author, .prs-branch-pair { display: inline-flex; align-items: center; gap: 4px; min-width: 0 }
@@ -4349,7 +4334,7 @@ button.rail-count { cursor: pointer }
 .ui-pill-raised { background: var(--strip); border: 1px solid var(--hairline) }
 /* A state on top of any tone (Pill's `off`), declared AFTER the tones so it wins at equal specificity: a fact that does not hold — a model a machine may not
    run. Three cues from existing tokens, so the state never rests on a hue alone: the fill is dropped, so the pill is an empty outline; the edge is
-   dashed, the stroke `.jira-card-av.none` already uses for an absent assignee; and the word is struck through. `--ink3` is the muted ink
+   dashed, the stroke `.ui-person-av.none` already uses for an absent assignee; and the word is struck through. `--ink3` is the muted ink
    the general case in test/guards/daylight-contrast.test.ts already measures on every surface, and `background: none` means the pill paints no fill of its own,
    so a live pill's orange cannot sit under that muted ink. The 1 px border costs no height: the box is border-box and the 20 px is fixed. */
 .ui-pill-off { color: var(--ink3); background: none; border: 1px dashed var(--ink3); text-decoration: line-through }
@@ -4410,7 +4395,7 @@ button.rail-count { cursor: pointer }
 .ui-marker-machine { color: var(--ink3) }
 
 /* JiraTypeIcon — a Jira issue's type glyph (DESIGN.md §8.9.1), 14 px outline strokes in --ink3. One home because the card and the modal's Children tree
-   both draw it; the card's `.jira-card-type` keeps only its layout. */
+   both draw it; `IssueTypeTile` (`.ui-issue-type`) wraps it in a tile and takes over its stroke. */
 .ui-type-icon { width: 14px; height: 14px; flex: none; stroke: var(--ink3); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
 
 /* task-45's tracker reading outside the card: the poll-age line under the
@@ -4918,9 +4903,10 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
   padding: 1px 7px; border-radius: 8px; border: 1px solid var(--hairline2); font-size: 11px; font-weight: 500; color: var(--ink2); background: var(--strip)
 }
 
-/* The Jira issue's marks (§8.9.1, parent-lanes spec §3.2, §3.4) — one look each for the lane card and the on-board lane header, which draw the same issue
-   as a card and as a row. Detail, the List and Mentions still draw the older page-local `.jira-card-type` / `.jira-card-prio` / `.jira-card-av` /
-   `.jira-status-dot` with the same values until they adopt these; the tints below repeat theirs exactly, so the daylight suite measures the same pairs. */
+/* The Jira issue's marks (§8.9.1, parent-lanes spec §3.2, §3.4) — one look each wherever the Jira section draws an issue: the lane card and header, Detail,
+   the List, Mentions and the children tree all draw `IssueTypeTile` and `PersonMark` / `InitialsDisc` since #658, which deleted the page-local
+   `.jira-card-type` and `.jira-card-av` copies. `.jira-card-prio` and `.jira-status-dot` remain page-local with the same values as `.ui-prio` / `IssueStatus`
+   until those adopt the primitives too; the tints below repeat theirs exactly, so the daylight suite measures the same pairs. */
 /* IssueTypeTile — an 18 px radius-5 tile round the type glyph. Bug and story are tinted marks; every other type is the neutral tile. */
 .ui-issue-type { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--strip-hi); color: var(--ink2) }
 .ui-issue-type > svg { stroke: currentColor }
@@ -4941,6 +4927,9 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
   background: color-mix(in srgb, var(--magenta) 14%, var(--strip)); color: var(--magenta); font-size: 11px; font-weight: 600;
 }
 .ui-person-av.none { background: none; border: 1px dashed var(--hairline2) }
+/* InitialsDisc's `size={28}`: the mention thread's comment disc, the lead mark of that grid's 28 px column. Here, not on the page, because a page rule may
+   not name a ui family (design guard 7). */
+.ui-person-av-28 { width: 28px; height: 28px }
 .ui-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--ink2) }
 /* IssueStatus — the raw status name after a 6 px dot in its category's tone, so the name and the column it sits in agree. */
 .ui-issue-status { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 500; color: var(--ink2); white-space: nowrap }

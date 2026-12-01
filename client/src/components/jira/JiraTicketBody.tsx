@@ -17,7 +17,6 @@ import {
   modalTree,
   stopJira,
   ticketWorktrees,
-  typeTone,
   unlinkJira,
   type JiraChildrenIndex
 } from '../../lib/jira';
@@ -27,7 +26,7 @@ import { stripAgent, stripDelivery } from '../../lib/jira-strip';
 import { projectLabel } from '../../lib/project-label';
 import type { GitlabMr, JiraAction, JiraIssue, JiraIssueDetail, JiraWorktreesPayload, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { JiraAgentTab } from './JiraAgentTab';
 import { JiraChildrenTab } from './JiraChildrenTab';
 import { JiraDeliveryTab, useOpenRows } from './JiraDeliveryTab';
@@ -341,9 +340,7 @@ export function JiraTicketBody({
               <span aria-hidden="true">←</span> {back.key}
             </Chip>
           )}
-          <span className="jira-card-type" data-tone={typeTone(src.type)} aria-hidden="true">
-            <JiraTypeIcon type={src.type} />
-          </span>
+          <IssueTypeTile type={src.type} hidden />
           <span className="jira-body-key">{src.key}</span>
           {src.type.name !== '' && <span className="jira-body-tag">{src.type.name}</span>}
           {src.labels.map((l) => (

@@ -24,6 +24,14 @@ describe('IssueTypeTile', () => {
     expect(container.firstElementChild).toHaveAttribute('title', 'Epic');
   });
 
+  it('is hidden from assistive tech with `hidden`, keeping the hover title, and announced by default (#658)', () => {
+    const { container, rerender } = render(<IssueTypeTile type={{ name: 'Task', level: 0, subtask: false }} />);
+    expect(container.firstElementChild).not.toHaveAttribute('aria-hidden');
+    rerender(<IssueTypeTile type={{ name: 'Task', level: 0, subtask: false }} hidden />);
+    expect(container.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+    expect(container.firstElementChild).toHaveAttribute('title', 'Task');
+  });
+
   it('draws nothing for a type Jira did not send', () => {
     const { container } = render(<IssueTypeTile type={null} />);
     expect(container).toBeEmptyDOMElement();

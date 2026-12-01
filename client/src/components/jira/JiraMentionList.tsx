@@ -1,11 +1,12 @@
 import type { JiraMentionIssue } from '../../../../shared/types';
 import { elapsedSince } from '../../lib/item-age';
-import { initialsOf, statusTone, typeTone } from '../../lib/jira';
+import { statusTone } from '../../lib/jira';
 import { excerptParts, type JiraMentionRow } from '../../lib/jira-mentions';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
+import { InitialsDisc } from '../ui/PersonMark';
 import { Pill } from '../ui/Pill';
 
 /**
@@ -13,14 +14,14 @@ import { Pill } from '../ui/Pill';
  * mock `Main.dc.html`).
  *
  * **The Board's table, not a second one.** The frame, the scroll box, the 44 px single-line rows, the hover fill and the cell marks are `JiraIssueList`'s
- * `.jira-issues-*` classes, worn as they are: the type tile (`.jira-card-type`), the status dot (`.jira-status-dot`) and the initials disc (`.jira-card-av`)
+ * `.jira-issues-*` classes, worn as they are: the type tile (`IssueTypeTile`), the status dot (`.jira-status-dot`) and the initials disc (`InitialsDisc`)
  * mean here what they mean on a board card. `JiraIssueList` is not lifted into a shared shell: its frame is four elements and its rows share no cell with these
  * past the marks, so a shell would be a component with a prop per difference. What differs is the column set — Key, Summary, Asked by, Comment, Status, Boards,
  * When, actions — so the table also wears `.jira-mentions-table`, which re-sizes every column (the issue table's widths are keyed by position, and its
  * Session-first order is not this one's).
  *
  * **Asked by is an initials disc, never the avatar.** The payload carries Jira's avatar URL, but DESIGN.md §8.9's standing rule is that the browser never talks
- * to Jira — no avatar image — so the disc is `initialsOf` on the magenta tint, the board card's own.
+ * to Jira — no avatar image — so the disc is `InitialsDisc` (`initialsOf` on the magenta tint), the board card's own.
  *
  * **The Comment cell** is the excerpt on one ellipsised line, the whole excerpt in the cell's `title`, with every `@<me>` drawn as a tinted chip where the
  * comment put it (`excerptParts`). **Boards** names the boards holding the ticket, or a muted `none`.
@@ -125,9 +126,7 @@ function MentionRow({
       </td>
       <td title={issue.summary}>
         <span className="jira-issues-flex">
-          <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name} aria-hidden="true">
-            <JiraTypeIcon type={issue.type} />
-          </span>
+          <IssueTypeTile type={issue.type} hidden />
           <span className="jira-issues-cut">{issue.summary}</span>
           {/* Phase 2: a drafted reply waits on the reader — the warn tone, "waiting on a person". Every row of the ticket carries it: the draft is the
               ticket's. The `.jira-mentions-marker` wrapper holds it at its own width: as a bare flex child of the row it shrank to 25 px ("Draft read")
@@ -141,9 +140,7 @@ function MentionRow({
       </td>
       <td>
         <span className="jira-issues-flex">
-          <span className="jira-card-av" aria-hidden="true">
-            {initialsOf(mention.author.name)}
-          </span>
+          <InitialsDisc name={mention.author.name} />
           <span className="jira-issues-cut">{mention.author.name}</span>
         </span>
       </td>
