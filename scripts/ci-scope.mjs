@@ -26,12 +26,15 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // workflow), so no subset of the suites can vouch for them. `.github/pull_request_template.md` is a .md file and still lands here.
 const FULL_PREFIXES = ['scripts/', 'test/', '.github/'];
 const SKILLS_PREFIXES = ['skills/', 'agents/'];
+// Docs by location whatever the extension: `audits/` holds the audit skill's records (`*.md` reports, `*.json` run records, `coverage.json`), which the
+// audit-manager board reads and nothing in this repo imports or tests — so an audit-only PR is not a reason for the full gate.
+const DOCS_PREFIXES = ['docs/', 'audits/'];
 
 // 'docs' | 'skills' | 'full' for one repo-relative path.
 export function classify(file) {
   if (FULL_PREFIXES.some((p) => file.startsWith(p))) return 'full';
   if (SKILLS_PREFIXES.some((p) => file.startsWith(p))) return 'skills';
-  if (file.startsWith('docs/') || file.endsWith('.md')) return 'docs';
+  if (DOCS_PREFIXES.some((p) => file.startsWith(p)) || file.endsWith('.md')) return 'docs';
   return 'full';
 }
 

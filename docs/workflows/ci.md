@@ -23,10 +23,12 @@ merge is. `ci / skills` still reports: the ruleset in release-kit requires all t
 
 | The PR changes only…                                                                  | Runs                                                                                                   |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| docs — `docs/**` and any other `*.md`                                                 | the jest and node suites whose code names a changed file or its parent directory; no typecheck, no build |
+| docs — `docs/**`, `audits/**` and any other `*.md`                                   | the jest and node suites whose code names a changed file or its parent directory; no typecheck, no build |
 | skills — `skills/**`, `agents/**` (docs may ride along)                               | `pnpm run test:skills`, plus the jest suites whose code names `skills/`/`agents/` or a path under them; no typecheck, no build |
 | anything else — `server/`, `client/`, `shared/`, configs, the lockfile, and always `scripts/**`, `test/**`, `.github/**` | everything: `pnpm typecheck`, `pnpm build`, `pnpm test`                                               |
 
+- **`audits/` is docs whatever the extension.** The audit skill writes its reports there with `*.json` run records and `coverage.json` beside them; the
+  audit-manager board reads them and no code or suite here does, so an audit-only PR takes the docs scope instead of the full gate.
 - **Docs are not test-free here.** `claude-rules.test.ts` and `dialog-count-docs.test.ts` hold `CLAUDE.md`, `.claude/rules/` and `invariants.md` to each
   other, and `backlog.test.mjs` / `orchestrate-prompts.test.mjs` read the repo's own `CLAUDE.md` and `invariants.md`. A docs-only PR still runs those, so a
   doc that breaks a guard is red on the PR, not on `main`.
