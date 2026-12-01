@@ -2277,7 +2277,7 @@ describe('the issue List', () => {
     expect(headers()).toEqual(['Type', 'Status', 'Key', 'Summary', 'Updated', 'Session', 'Assignee', 'Sprint', 'Priority', 'Run']);
     const r = row('PAY-43');
     expect(within(cellOf(r, 'Assignee')).getByText('Ada Lovelace')).toBeInTheDocument();
-    expect(cellOf(r, 'Assignee').querySelector('.jira-card-av')).toHaveTextContent('AL');
+    expect(cellOf(r, 'Assignee').querySelector('.ui-person-av')).toHaveTextContent('AL');
     expect(cellOf(r, 'Sprint')).toHaveTextContent('Sprint 44');
     expect(within(cellOf(row('PAY-44'), 'Assignee')).getByText('unassigned')).toBeInTheDocument();
     expect(cellOf(row('PAY-44'), 'Sprint')).toHaveTextContent('—');

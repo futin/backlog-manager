@@ -1,4 +1,5 @@
 import { unwrap } from './agents';
+import { sendJson } from './http';
 import { formatSpanCompact } from './run-time';
 import { formatZonedClock, zonedParts } from './time-zone';
 import { USAGE_FRESH_MS } from '../../../shared/agent';
@@ -123,7 +124,7 @@ export async function fetchOffers(project: string): Promise<ProjectOffers> {
  */
 async function post(path: string, body: unknown): Promise<DashboardsView> {
   const data = await unwrap<DashboardsView>(
-    await fetch(`/api/dashboards/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    await sendJson(`/api/dashboards/${path}`, body)
   );
   if (!isDashboardsView(data)) throw new Error(`unexpected /api/dashboards/${path} response`);
   return data;

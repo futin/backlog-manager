@@ -1,4 +1,5 @@
 import { unwrap } from './agents';
+import { sendJson } from './http';
 import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
 import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, TimeZoneSetting } from '../../../shared/types';
 
@@ -29,7 +30,7 @@ export async function fetchTimeZone(): Promise<TimeZoneSetting> {
  */
 export async function updateTimeZone(timeZone: string | null): Promise<TimeZoneSetting> {
   const data = await unwrap<TimeZoneSetting>(
-    await fetch('/api/settings/timezone', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ timeZone }) })
+    await sendJson('/api/settings/timezone', { timeZone })
   );
   if (!isTimeZoneSetting(data)) throw new Error('malformed /api/settings/timezone response');
   return data;
@@ -57,7 +58,7 @@ export async function fetchReviewSetting(): Promise<ReviewSetting> {
  */
 export async function updateReviewSetting(config: ReviewConfig): Promise<ReviewConfig> {
   const data = await unwrap<unknown>(
-    await fetch('/api/settings/review', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(config) })
+    await sendJson('/api/settings/review', config)
   );
   const parsed = parseReviewConfig(data);
   if (!parsed.ok) throw new Error('malformed /api/settings/review response');
@@ -84,7 +85,7 @@ export async function fetchHeadlessSetting(): Promise<HeadlessSetting> {
  */
 export async function updateHeadlessSetting(config: HeadlessConfig): Promise<HeadlessConfig> {
   const data = await unwrap<unknown>(
-    await fetch('/api/settings/headless', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(config) })
+    await sendJson('/api/settings/headless', config)
   );
   const parsed = parseHeadlessConfig(data);
   if (!parsed.ok) throw new Error('malformed /api/settings/headless response');

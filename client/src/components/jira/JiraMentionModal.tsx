@@ -16,7 +16,7 @@ import type { JiraMentionsWrite, JiraReplyWrite } from '../../hooks/useJiraMenti
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNarrow } from '../../hooks/useNarrow';
 import { elapsedSince } from '../../lib/item-age';
-import { fetchJiraDetail, initialsOf, statusTone, typeTone } from '../../lib/jira';
+import { fetchJiraDetail, statusTone } from '../../lib/jira';
 import { askedAge, chipMentions, draftState, fetchJiraThread, replyMarkdown, replyTo, threadFold } from '../../lib/jira-mentions';
 import { openButtons } from '../../lib/jira-sessions';
 import { renderMarkdown } from '../../lib/markdown';
@@ -24,8 +24,9 @@ import { projectLabel } from '../../lib/project-label';
 import { Chip } from '../ui/Chip';
 import { Fact } from '../ui/Fact';
 import { Glyph } from '../ui/Glyphs';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { Modal } from '../ui/Modal';
+import { InitialsDisc } from '../ui/PersonMark';
 import { Select } from '../ui/Select';
 import { JiraReplyEditor } from './JiraReplyEditor';
 import { OpenChip } from './SessionOpen';
@@ -203,9 +204,7 @@ export function JiraMentionModal({
   const head = (
     <div className="jira-detail-head">
       <div className="jira-detail-crumbs">
-        <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name}>
-          <JiraTypeIcon type={issue.type} />
-        </span>
+        <IssueTypeTile type={issue.type} />
         <span className="jira-detail-key">{issue.key}</span>
         {issue.type.name !== '' && <span>{`· ${issue.type.name}`}</span>}
         {project !== null && project !== '' && <span>{`· ${project}`}</span>}
@@ -549,9 +548,7 @@ function Comment({
   return (
     <div ref={focused ?? undefined} className={className} data-comment-id={comment.id} data-focused={focused !== null ? '' : undefined}>
       {asking && <div className="jira-mention-ask-strip">{age === null ? 'Asks you' : `Asks you · ${age}`}</div>}
-      <span className="jira-card-av" aria-hidden="true">
-        {initialsOf(comment.author.name)}
-      </span>
+      <InitialsDisc name={comment.author.name} size={28} />
       <div className="jira-mention-who">
         <span>{comment.mine ? 'You' : comment.author.name}</span>
         {age !== null && <span className="jira-mention-when">{age}</span>}

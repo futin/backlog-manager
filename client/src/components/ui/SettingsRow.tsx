@@ -100,6 +100,33 @@ export function SettingsLoadRow({ failed, children }: { failed: boolean; childre
 }
 
 /**
+ * The error row a Settings card draws under its rows (DESIGN.md §8.6): the message in `.set-error`, in a boxless row that takes the row's padding and
+ * hairline. An alert by default — a refused save or a failed read is news the reader did not ask for — and `alert={false}` for a static notice that is not.
+ *
+ * #658: eleven cards (Settings and Jira › Setup) typed this row by hand. Each caller keeps its own condition for WHETHER the row draws, and where; this is only
+ * what it looks like.
+ */
+export function SettingsErrorRow({ children, alert = true }: { children: ReactNode; alert?: boolean }) {
+  return (
+    <div className="set-row set-error-row" role={alert ? 'alert' : undefined}>
+      <span className="set-error">{children}</span>
+    </div>
+  );
+}
+
+/**
+ * A refused host save's row (DESIGN.md §8.6): `Not saved — <error>.` and the reminder that the control still shows the server's value, since the card rolls
+ * its control back rather than showing a value nothing holds. `plural` for a card whose save writes several values at once (`TickGroup`'s three caps).
+ */
+export function SettingsNotSaved({ error, plural = false }: { error: string; plural?: boolean }) {
+  return (
+    <SettingsErrorRow>
+      Not saved — {error}. {plural ? 'The values shown are the ones still on the server.' : 'The value shown is the one still on the server.'}
+    </SettingsErrorRow>
+  );
+}
+
+/**
  * A group of rows as one card (DESIGN.md §8.6): the `Sheet` primitive —
  * borderless `--strip`, 16 px radius, 24 px padding — under a `SheetHead`
  * carrying the title and its one-line subtitle.

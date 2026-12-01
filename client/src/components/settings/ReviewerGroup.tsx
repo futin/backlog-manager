@@ -1,5 +1,5 @@
 import { useReviewSetting } from '../../hooks/useReviewSetting';
-import { SettingsGroup, SettingsLoadRow } from '../ui/SettingsRow';
+import { SettingsGroup, SettingsLoadRow, SettingsNotSaved } from '../ui/SettingsRow';
 import { ReviewerFields } from './ReviewerFields';
 
 /**
@@ -35,9 +35,7 @@ export function ReviewerGroup() {
         </SettingsLoadRow>
       )}
       {saveError !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">Not saved — {saveError}. The value shown is the one still on the server.</span>
-        </div>
+        <SettingsNotSaved error={saveError} />
       )}
     </SettingsGroup>
   );

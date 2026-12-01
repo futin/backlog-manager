@@ -1,4 +1,4 @@
-import { reviewBlockedTail, reviewButtonLabel, reviewRowText, reviewStepTitleSuffix, reviewStepWord } from '../../client/src/lib/review-copy';
+import { reviewBlockedTail, reviewButtonLabel, reviewHalfLabel, reviewRowText, reviewStepTitleSuffix, reviewStepWord } from '../../client/src/lib/review-copy';
 import type { GitlabReview } from '../../shared/types';
 
 /**
@@ -104,5 +104,16 @@ describe('reviewBlockedTail', () => {
   it('names the button it waits for, review skills included', () => {
     expect(reviewBlockedTail('Fix review')).toBe(' — Fix review waits until it ends or you stop it.');
     expect(reviewBlockedTail('Review')).toBe(' — Review waits until it ends or you stop it.');
+  });
+});
+
+describe('reviewHalfLabel', () => {
+  // The three bot-review buttons hold a half, not a state, so they read this; `trigger` is a request that only posts (#660) and keeps the request wording.
+  it.each<[Parameters<typeof reviewHalfLabel>[0], string]>([
+    ['fix', 'Fix review'],
+    ['request', 'Request review'],
+    ['trigger', 'Request review'],
+  ])('%s → %s', (half, label) => {
+    expect(reviewHalfLabel(half)).toBe(label);
   });
 });

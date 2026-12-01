@@ -117,7 +117,7 @@ describe('TimeZoneGroup', () => {
     await waitFor(() => expect(select.value).toBe('UTC'));
     await userEvent.selectOptions(select, 'Europe/Belgrade');
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved — boom');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved — boom. The value shown is the one still on the server.');
     expect(select.value).toBe('UTC');
   });
 

@@ -1,9 +1,10 @@
 import type { JiraMentionIssue } from '../../../../shared/types';
-import { initialsOf, statusTone, typeTone } from '../../lib/jira';
+import { statusTone } from '../../lib/jira';
 import { askedAge, earlierText, excerptParts, mentionCards, type JiraMentionCard, type JiraMentionRow } from '../../lib/jira-mentions';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
+import { InitialsDisc } from '../ui/PersonMark';
 import { Pill } from '../ui/Pill';
 
 /**
@@ -66,9 +67,7 @@ export function JiraMentionCards({
             }}
           >
             <div className="jira-mentions-card-head">
-              <span className="jira-card-type" data-tone={typeTone(issue.type)} title={issue.type.name} aria-hidden="true">
-                <JiraTypeIcon type={issue.type} />
-              </span>
+              <IssueTypeTile type={issue.type} hidden />
               <span className="jira-card-key">{issue.key}</span>
               <button type="button" className="jira-mentions-open jira-mentions-card-sum" title={issue.summary}>
                 {issue.summary}
@@ -80,9 +79,7 @@ export function JiraMentionCards({
             </div>
             <div className="jira-mentions-quote">
               <span className="jira-mentions-quote-meta">
-                <span className="jira-card-av" aria-hidden="true">
-                  {initialsOf(mention.author.name)}
-                </span>
+                <InitialsDisc name={mention.author.name} />
                 {`${mention.author.name} asked you`}
                 {askedAge(mention.created, now) !== null && ` · ${askedAge(mention.created, now)}`}
               </span>

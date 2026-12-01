@@ -1,12 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react';
 
-import { initialsOf, statusTone } from '../../lib/jira';
+import { statusTone } from '../../lib/jira';
 import type { StripAgent, StripPill } from '../../lib/jira-strip';
 import type { DeliveryTone } from '../../lib/delivery';
 import { sessionTone } from '../../lib/tones';
 import type { JiraIssue, JiraTransition } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
+import { InitialsDisc } from '../ui/PersonMark';
 import { Popover } from '../ui/Popover';
 import { useMentionIndex } from '../../hooks/JiraMentionsContext';
 import { JiraMentionMarkFor } from './JiraMentionMarkFor';
@@ -117,9 +118,7 @@ export function JiraTicketStrip({
       <Cell label="Assignee">
         <span className="jira-detail-assignee">
           {src.assignee !== null && (
-            <span className="jira-card-av" aria-hidden="true">
-              {initialsOf(src.assignee.name)}
-            </span>
+            <InitialsDisc name={src.assignee.name} />
           )}
           {src.assignee === null ? 'unassigned' : src.assignee.name}
         </span>

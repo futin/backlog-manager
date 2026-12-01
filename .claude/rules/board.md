@@ -240,5 +240,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.**
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Six behaviours once copied by hand
+  — the JSON POST init, the clipboard write, the review-button label, the settings error row, the issue-type tile and the initials disc — are pinned to
+  theirs by `test/guards/one-home.test.ts` (#658).
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**

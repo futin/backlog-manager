@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 
 import { skillCommand } from '../../lib/jira';
+import { reviewHalfLabel } from '../../lib/review-copy';
 import type { GitlabMr, JiraSkill, ReviewHalf } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
@@ -148,7 +149,7 @@ export function ReviewMenu({
     <span className="jira-review">
       {split ? (
         <ReviewSplit
-          label={half === 'fix' ? 'Fix review' : 'Request review'}
+          label={reviewHalfLabel(half)}
           blocked={botBlocked}
           whyId={whyId}
           onClick={onBot}

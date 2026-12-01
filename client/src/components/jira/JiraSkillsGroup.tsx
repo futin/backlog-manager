@@ -14,7 +14,7 @@ import { Confirm } from '../ui/Confirm';
 import { GlyphTile } from '../ui/GlyphTile';
 import type { GlyphName } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
-import { SettingsGroup } from '../ui/SettingsRow';
+import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
 import { errorOf, postJson } from '../../lib/http';
 
 /**
@@ -412,9 +412,7 @@ export function JiraSkillsGroup() {
         </Chip>
       </div>
       {error !== null && (
-        <div className="set-row set-error-row" role="alert">
-          <span className="set-error">{error}</span>
-        </div>
+        <SettingsErrorRow>{error}</SettingsErrorRow>
       )}
       {shown === 'run' ? (
         <>

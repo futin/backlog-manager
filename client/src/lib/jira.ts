@@ -1,6 +1,6 @@
 import { DELIVERY_FILTER_LABELS, type DeliveryFilter } from './delivery';
 import type { Settings } from './settings';
-import { errorOf } from './http';
+import { errorOf, sendJson } from './http';
 import { elapsedSince, formatCreated } from './item-age';
 import { countdownReading, pollAge, pollProgress, polledPhrase, type PollReading } from './tracker';
 import { serviceTone } from './service-status';
@@ -1363,11 +1363,7 @@ export async function saveRepoDefaults(
   base: string | null,
   namePattern: string | null
 ): Promise<JiraRepoDefaultsWriteResult> {
-  const res = await fetch('/api/jira/repo-defaults', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ path, base, namePattern })
-  });
+  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern });
   if (!res.ok) throw new Error(await failureOf(res));
   return (await res.json()) as JiraRepoDefaultsWriteResult;
 }
@@ -1683,7 +1679,7 @@ export class AgentsRefusal extends Error {
 
 /** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`) as an `AgentsRefusal`. */
 async function postAgents<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await sendJson(path, body);
   if (!res.ok) {
     const refusal: unknown = await res.json().catch(() => null);
     const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;

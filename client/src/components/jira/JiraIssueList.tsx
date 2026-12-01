@@ -10,11 +10,9 @@ import { elapsedSince } from '../../lib/item-age';
 import {
   LANE_INDENT_CAP,
   browseUrl,
-  initialsOf,
   laneCountText,
   priorityTone,
   statusTone,
-  typeTone,
   type JiraLaneView,
   type JiraLanes
 } from '../../lib/jira';
@@ -26,7 +24,8 @@ import { pollAge } from '../../lib/tracker';
 import { DeliveryTrack } from '../ui/DeliveryTrack';
 import { FoldMark } from '../ui/FoldMark';
 import { Glyph } from '../ui/Glyphs';
-import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { IssueTypeTile } from '../ui/IssueTypeTile';
+import { InitialsDisc } from '../ui/PersonMark';
 import { LaneChevron } from './JiraLaneHeader';
 import { JiraMentionMarkFor } from './JiraMentionMarkFor';
 import { JiraRunMenu } from './JiraRunMenu';
@@ -265,9 +264,7 @@ function StubRow({
       <td>
         {stub?.type != null && (
           <span className="jira-issues-flex">
-            <span className="jira-card-type" data-tone={typeTone(stub.type)} aria-hidden="true">
-              <JiraTypeIcon type={stub.type} />
-            </span>
+            <IssueTypeTile type={stub.type} hidden />
             <span className="jira-issues-cut">{stub.type.name}</span>
           </span>
         )}
@@ -401,9 +398,7 @@ function IssueRow({
     >
       <td>
         <span className="jira-issues-flex">
-          <span className="jira-card-type" data-tone={typeTone(issue.type)} aria-hidden="true">
-            <JiraTypeIcon type={issue.type} />
-          </span>
+          <IssueTypeTile type={issue.type} hidden />
           <span className="jira-issues-cut">{issue.type.name}</span>
         </span>
       </td>
@@ -447,9 +442,7 @@ function IssueRow({
       </td>
       <td className={issue.assignee === null ? 'jira-issues-muted' : undefined}>
         <span className="jira-issues-flex">
-          <span className={issue.assignee === null ? 'jira-card-av none' : 'jira-card-av'} aria-hidden="true">
-            {issue.assignee === null ? '' : initialsOf(issue.assignee.name)}
-          </span>
+          <InitialsDisc name={issue.assignee?.name ?? null} />
           <span className="jira-issues-cut">{issue.assignee?.name ?? 'unassigned'}</span>
         </span>
       </td>

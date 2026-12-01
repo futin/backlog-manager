@@ -1,10 +1,11 @@
-import { initialsOf, progressLine, type JiraChildrenIndex, type modalTree } from '../../lib/jira';
+import { progressLine, type JiraChildrenIndex, type modalTree } from '../../lib/jira';
 import type { DeckEntry } from '../../lib/jira-deck';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { STATE_LABEL, type JiraSessionState } from '../../../../shared/jira-sessions';
 import type { JiraIssue } from '../../../../shared/types';
 import { JiraTypeIcon } from '../ui/JiraTypeIcon';
+import { InitialsDisc } from '../ui/PersonMark';
 import { Pill } from '../ui/Pill';
 import { SpreadBar } from '../ui/SpreadBar';
 
@@ -72,9 +73,7 @@ export function ChildrenTree({
               {/* The spaces between the spans are what the button's accessible name reads as word breaks: `PAY-162 Ledger rounding fix`. */}
               <span className="jira-tree-key">{row.key}</span> <span className="jira-tree-summary">{row.summary}</span>{' '}
               {/* The card's own disc: initials or the empty one, never an image, so every row's status pill lines up. */}
-              <span className={row.assignee === null ? 'jira-card-av none' : 'jira-card-av'} aria-hidden="true">
-                {row.assignee === null ? '' : initialsOf(row.assignee.name)}
-              </span>
+              <InitialsDisc name={row.assignee?.name ?? null} />
               {live.has(row.key) && <RowSession state={live.get(row.key) as JiraSessionState} />}
               <Pill tone="neutral">{row.status.name}</Pill>
             </button>
