@@ -195,8 +195,11 @@ function apiErrorText(res, fallback) {
 // of them as ungroomed.
 //
 // Read per call and cached nowhere, the same posture the server takes toward
-// the same file.
-function projectSource(projectRoot) {
+// the same file. Exported only for `test/guards/source-marker-twin.test.ts`
+// (#657), which runs this, `tick-lib.mjs`'s `projectSource`, `backlog.mjs`'s
+// `sourceMode` and the server's `resolveSource` over the same markers: four
+// hand copies of one rule, and a change to one is a change to all four.
+export function projectSource(projectRoot) {
   const marker = path.join(projectRoot, 'backlog', 'source.json');
   if (!fs.existsSync(marker)) return 'files';
 
@@ -2283,14 +2286,27 @@ function planReviewGate(flag, verdict) {
 // cannot import it. It says what is known, a branch or a tree, and never that a PR is open: nothing here asked GitHub.
 const EXECUTE_HELD_REASON = 'an execute branch or worktree already holds this item';
 
-// Whether a `--finish pr` execute in a new tree, by hand or a tick's, holds this files item: `execute/<id>` or `.worktrees/execute-<id>`, each an exact name.
-// One that reused a linked worktree on its own branch makes neither and is not caught: nothing on disk ties that branch to the item. TWIN of
-// `executeTaken` in `skills/backlog-tick/tools/tick.mjs` and of `executeHeldBlock` in `server/src/agents/execute-held.util.ts`; a skill's `tools/` imports
-// neither. Its item stays in `open/` on the base until the PR merges, and a tracker item's `in-review` label has nothing to ride on here, so these two names
-// are the only record on this machine that the work has been done. Files only: `trackerCandidates` never calls this, because a tracker item's guard is its
-// label, which a person clears after a closed PR without being asked to delete a branch.
+// The two names a `--finish pr` execute in a new tree leaves for item `id`: its branch and its tree, relative to the project root. TWIN of
+// `executeBranchName`/`executeTreeName` in `server/src/items/held.util.ts` (read there by `localHold` and `executeHeldBlock`) and in
+// `skills/backlog-tick/tools/tick-lib.mjs` (read by `tick.mjs`'s `executeTaken`); a skill's `tools/` imports neither, so
+// `test/guards/execute-held-twin.test.ts` runs all three over the same ids and a change to one is a change to every one. The id is kept as given: this file
+// asks only of a files id, which never starts with `#` — only the tick's copy strips one, because only the tick asks of a tracker item.
+export function executeBranchName(id) {
+  return `execute/${id}`;
+}
+
+export function executeTreeName(id) {
+  return path.join('.worktrees', `execute-${id}`);
+}
+
+// Whether a `--finish pr` execute in a new tree, by hand or a tick's, holds this files item: `execute/<id>` or `.worktrees/execute-<id>`, each an exact name
+// (`executeBranchName`/`executeTreeName`, above). One that reused a linked worktree on its own branch makes neither and is not caught: nothing on disk ties
+// that branch to the item. TWIN of `executeTaken` in `skills/backlog-tick/tools/tick.mjs` and of `executeHeldBlock` in
+// `server/src/agents/execute-held.util.ts`. Its item stays in `open/` on the base until the PR merges, and a tracker item's `in-review` label has nothing to
+// ride on here, so these two names are the only record on this machine that the work has been done. Files only: `trackerCandidates` never calls this, because
+// a tracker item's guard is its label, which a person clears after a closed PR without being asked to delete a branch.
 function executeHeld(projectRoot, id) {
-  return branchExists(projectRoot, `execute/${id}`) || fs.existsSync(path.join(projectRoot, '.worktrees', `execute-${id}`));
+  return branchExists(projectRoot, executeBranchName(id)) || fs.existsSync(path.join(projectRoot, executeTreeName(id)));
 }
 
 // Shaped like `planReviewGate` — `ungroomed`, the reason first, `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids`
@@ -5675,6 +5691,18 @@ function finiteOrNull(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+// #226 / #657: how much context ONE transcript event carried — input + cache read + cache creation, a missing or non-finite term counting 0 — or `null`
+// for an event that is not an assistant message carrying a `usage` object. TWIN of `contextTokensOf` in skills/backlog-retro/tools/lib/sessions.mjs (the
+// retro's `context.peak` and `floor` are built from it), held by `test/guards/peak-context-twin.test.ts`: a skill's `tools/` imports no other skill's, so
+// the runner's fix-mode gate and the retro's report each keep a copy, and the guard runs both over the same events so they can never disagree about which
+// sessions were long. A change to one is a change to both.
+export function contextTokensOf(event) {
+  if (!event || typeof event !== 'object' || event.type !== 'assistant') return null;
+  const u = event.message && event.message.usage;
+  if (!u || typeof u !== 'object') return null;
+  return (finiteOrNull(u.input_tokens) ?? 0) + (finiteOrNull(u.cache_read_input_tokens) ?? 0) + (finiteOrNull(u.cache_creation_input_tokens) ?? 0);
+}
+
 export function readSessionUsage(file) {
   const text = fs.readFileSync(file, 'utf8');
   const completeLines = text.split('\n').slice(0, -1);
@@ -5685,12 +5713,16 @@ export function readSessionUsage(file) {
   // (these transcripts run to tens of megabytes).
   let initSessionId = null;
   // #226: the largest context any one turn carried, which `fix-mode` gates a
-  // fix loop on. Defined exactly as the retro's `context.peak`
-  // (skills/backlog-retro/tools/lib/sessions.mjs) — input + cache read +
-  // cache creation per assistant event, a missing term counting 0 — so the
-  // runner and the retro can never disagree about which sessions were long.
-  // `null`, not 0, when no assistant event carries usage: "unmeasured" must
-  // stay distinguishable from "small", because fix-mode resumes on the first.
+  // fix loop on — the max of `contextTokensOf` (above) over the events, the
+  // same per-event definition the retro's `context.peak` uses. `null`, not 0,
+  // when no assistant event carries usage: "unmeasured" must stay
+  // distinguishable from "small", because fix-mode resumes on the first.
+  //
+  // The LINE FRAMING differs from the retro's on purpose: this reads only
+  // `completeLines`, dropping a final line with no trailing newline, because
+  // it runs against a LIVE stream where that line can be half-written; the
+  // retro reads finished transcripts and takes every line. Over a transcript
+  // that ends in a newline the two peaks are the same number.
   let peakContextTokens = null;
   for (const line of completeLines) {
     const trimmed = line.trim();
@@ -5705,11 +5737,8 @@ export function readSessionUsage(file) {
     if (event.type === 'system' && event.subtype === 'init' && typeof event.session_id === 'string' && initSessionId === null) {
       initSessionId = event.session_id;
     }
-    if (event.type === 'assistant' && event.message && event.message.usage && typeof event.message.usage === 'object') {
-      const u = event.message.usage;
-      const context = (finiteOrNull(u.input_tokens) ?? 0) + (finiteOrNull(u.cache_read_input_tokens) ?? 0) + (finiteOrNull(u.cache_creation_input_tokens) ?? 0);
-      if (peakContextTokens === null || context > peakContextTokens) peakContextTokens = context;
-    }
+    const context = contextTokensOf(event);
+    if (context !== null && (peakContextTokens === null || context > peakContextTokens)) peakContextTokens = context;
     if (event.type === 'result') result = event;
   }
   if (result === null) return null;

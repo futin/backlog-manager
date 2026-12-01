@@ -98,6 +98,7 @@ export function takeLock(lockFile, { sessionId, now, reclaim }) {
 // `judgedRaw`. `ENOENT` means another claimer got there first: `null`. Different bytes mean a fresh lock was written after the judge and this claim took it by
 // mistake: it is linked back (`EEXIST` — yet another lock is there now — is left alone), the claimed name removed, and `null`. A match returns the claimed
 // path, which the caller deletes once it has recorded the recovery.
+// `test/guards/lock-claim-twin.test.ts` runs both over the same cases (#657); a change to one is a change to both, to the tick's behaviour.
 export function claimStale(lockFile, judgedRaw) {
   const claimed = `${lockFile}.recover-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   try {

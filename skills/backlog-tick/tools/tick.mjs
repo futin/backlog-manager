@@ -33,7 +33,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, readTickSettings, streakOf } from './tick-breaker.mjs';
-import { apiBase, deriveGroomed, isMarked, orchHome, orderExecute, orderGroom, projectDir, projectSource, readFrontmatter, tickHome } from './tick-lib.mjs';
+import {
+  CLAIM_STALE_MS,
+  apiBase,
+  deriveGroomed,
+  executeBranchName,
+  executeId,
+  executeTreeName,
+  isMarked,
+  orchHome,
+  orderExecute,
+  orderGroom,
+  projectDir,
+  projectSource,
+  readFrontmatter,
+  tickHome,
+} from './tick-lib.mjs';
 import {
   claimStaleLock,
   contentHash,
@@ -66,10 +81,6 @@ const DEFAULT_BASE = 'main';
 // scheduled step. Every other request gets a longer one only so a wedged server cannot hold a tick forever.
 const HEALTH_TIMEOUT_MS = 2_000;
 const API_TIMEOUT_MS = 15_000;
-
-// Twin: `CLAIM_LIVE_MS` in shared/types.ts (`isLive`). A claim whose heartbeat is younger than this is a session at work; older, and the claim protocol retires
-// it at the next claimant's `start`, so a tick may go ahead.
-const CLAIM_LIVE_MS = 15 * 60 * 1000;
 
 // `gh pr list`'s ceiling, asked for explicitly because gh's default is 30. A result that REACHES it may have been cut, so it cannot be a count.
 const GH_PR_LIMIT = 500;
@@ -244,9 +255,6 @@ function readText(file) {
   }
 }
 
-// Execute's own id for a branch and a tree name: a files id as is (`bug-1`), a tracker id as the bare issue number (`#12` → `12`), because `#` opens a comment
-// in every shell execute's commands are pasted into (skills/backlog-execute/references/pr-mode.md).
-const executeId = (id) => id.replace(/^#/, '');
 
 // --- the API -------------------------------------------------------------
 
@@ -571,7 +579,7 @@ function busyReason({ root, tracker, repo }, runs, mine, now) {
   if (!tracker) return startedMarker(root);
   for (const it of mine) {
     const beat = it.holder && typeof it.holder.heartbeat === 'string' ? Date.parse(it.holder.heartbeat) : Number.NaN;
-    if (!Number.isNaN(beat) && now - beat < CLAIM_LIVE_MS) return `live claim on ${it.id}`;
+    if (!Number.isNaN(beat) && now - beat < CLAIM_STALE_MS) return `live claim on ${it.id}`;
   }
   return null;
 }
@@ -614,8 +622,10 @@ function isSkippedTree(root, tree) {
 }
 
 // Two twins ask the same question of a files item before running it a second time: `executeHeld` in `orchestrate.mjs` and `executeHeldBlock` in
-// `server/src/agents/execute-held.util.ts` (#427). This one covers a tracker id too, hence the `#`-stripping, and they do not. A change to the names is a change to all three.
-const executeTaken = (root, id) => branchExists(root, `execute/${executeId(id)}`) || fs.existsSync(path.join(root, '.worktrees', `execute-${executeId(id)}`));
+// `server/src/agents/execute-held.util.ts` (#427), with `localHold` in `server/src/items/held.util.ts` reading the same names for the Lift review
+// confirmation. This one covers a tracker id too, hence the `#`-stripping inside `executeBranchName`/`executeTreeName`
+// (`tick-lib.mjs`), and they do not. The names are pinned against both by `test/guards/execute-held-twin.test.ts`; a change to them is a change to all three.
+const executeTaken = (root, id) => branchExists(root, executeBranchName(id)) || fs.existsSync(path.join(root, executeTreeName(id)));
 
 // A pr-mode groom's own branch and tree (`groom/<id>`, `.worktrees/groom-<id>`): the plan lives on that branch, not on disk in the main checkout, so without
 // this the item would look ungroomed on the next tick and be groomed again while its PR is still open. Same shape and same `#`-stripping as `executeTaken`.

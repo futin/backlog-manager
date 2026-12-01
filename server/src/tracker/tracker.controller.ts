@@ -6,7 +6,7 @@ import { originRepo } from './origin.util';
 import { TrackerPollerService } from './poller.service';
 import { PullRequestsService } from './pulls.service';
 import { isRepo } from './github.client';
-import { resolveSource } from '../items/sources/resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import type { TrackerProjectRow, TrackersPayload } from '../../../shared/types';
 
@@ -78,7 +78,7 @@ export class TrackerController {
     // git spawn per FILES project, async since #277 — can run concurrently
     // rather than one after another: N projects on a slow bind mount would
     // otherwise cost N times the slow read. Still per request, memoised nowhere.
-    const entries = registryProjectsOr503(this.registry).map((project) => ({ project, resolved: resolveSource(project.path, KNOWN) }));
+    const entries = registryProjectsOr503(this.registry).map((project) => ({ project, resolved: resolveSource(project.path, TRACKER_SOURCE_KINDS) }));
     const origins = await Promise.all(entries.map(({ project, resolved }) => (resolved.kind === 'files' ? originRepo(project.path) : null)));
 
     for (const [index, { project, resolved }] of entries.entries()) {
@@ -134,7 +134,3 @@ export class TrackerController {
     };
   }
 }
-
-/** The kinds this card can describe — the same single-adapter set the poller
- *  resolves with. */
-const KNOWN: ReadonlySet<string> = new Set(['github']);

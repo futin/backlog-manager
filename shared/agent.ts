@@ -1,4 +1,4 @@
-import { ATTENTION_RUN_STAGES, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from './types';
+import { ATTENTION_RUN_STAGES, CLAIM_STALE_MS, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from './types';
 import type {
   AgentsStatus,
   BacklogItem,
@@ -1271,4 +1271,17 @@ export function waitingOnSubagent(detail: SubagentDetail): 'waiting' | 'waiting-
   const fg = detail.agents.filter((a) => a.status === 'running' && !endedBadly(a) && a.background === false);
   if (fg.length === 0) return null;
   return fg.some((a) => a.blockedReason != null) ? 'waiting-blocked' : 'waiting';
+}
+
+/**
+ * Is a tracker claim whose last heartbeat is `heartbeat` live at `nowMs`: the stamp parses to a finite time and is younger than `CLAIM_STALE_MS` (#657).
+ * The ONE implementation of the window's arithmetic, read by the server's `isLive` (`server/src/tracker/claim.ts`, which keeps its own `released` check in
+ * front), its dispatch re-check `itemClaimBlock` (`server/src/agents/dashboard-sessions.util.ts`) and the board's `claimReading`
+ * (`client/src/lib/tracker.ts`) — three hand copies before, one of them `Number.isNaN` and one `Number.isFinite`. This rejects both NaN and ±Infinity;
+ * `Date.parse` never yields an infinity, so neither caller's answer moved. The skill side (`backlog.mjs`, `tick-lib.mjs`) cannot import this and keeps a copy
+ * of the WINDOW, pinned equal to `CLAIM_STALE_MS` by `test/guards/claim-window-twin.test.ts`.
+ */
+export function claimHeartbeatLive(heartbeat: string, nowMs: number): boolean {
+  const beat = Date.parse(heartbeat);
+  return Number.isFinite(beat) && nowMs - beat < CLAIM_STALE_MS;
 }

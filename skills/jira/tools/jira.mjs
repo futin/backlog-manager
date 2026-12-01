@@ -185,8 +185,10 @@ function unreadable(res) {
 
 const ok = (res) => res.status >= 200 && res.status <= 299
 
-// A copy of `JIRA_KEY_RE` in shared/types.ts — anchored both ends, no `m` flag, so a trailing newline cannot slip past `$`.
-const JIRA_KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/
+// A copy of `JIRA_KEY_RE` in shared/types.ts — anchored both ends, no `m` flag, so a trailing newline cannot slip past `$`. Exported only so
+// `test/guards/jira-key-twin.test.ts` can run both copies over the same rows (#657): this tool cannot import `shared/`, and a key this side accepts and the
+// server refuses is a 400 the person sees only after typing it. A change to one is a change to both.
+export const JIRA_KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/
 
 /**
  * R3: trim, upper-case, then check. `null` for anything that is not a key — checked BEFORE any request, so no raw argument ever reaches a URL path

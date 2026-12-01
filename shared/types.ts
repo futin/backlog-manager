@@ -572,6 +572,23 @@ export interface TrackerProjectRow {
 }
 
 /**
+ * The GitHub tracker poller's base tick: one sweep every fifteen seconds (spec §5.1). It lived in `server/src/tracker/poller.service.ts` until #657, and
+ * the client restated it by hand as the number inside `TRACKER_CYCLE_MS` (`client/src/lib/tracker.ts`) — a module bundled into the browser cannot import a
+ * file that imports Nest. Here, both sides read the one number: the poller (which re-exports it, so its importers are unchanged) and the client, which
+ * DERIVES its cycle from it. The budget arithmetic in the spec — four repos at two requests per tick, 1,920 an hour before `304`s against a 5,000 limit
+ * — is arithmetic over THIS number, so a second copy of it would make the spec wrong somewhere. `orchestrate.mjs` keeps a hand copy (`TRACKER_POLL_MS`,
+ * with `TRACKER_POLL_WINDOW_MS` beside it) because a skill's tools import nothing from `shared/`.
+ */
+export const TRACKER_POLL_MS = 15_000;
+
+/**
+ * The Jira poller's base tick (`server/src/jira/poller.service.ts`, which re-exports it), the GitHub poller's length: every `SyncInterval` is a whole number of
+ * these, so the tick is the resolution and no board needs its own timer. `JIRA_STATUS_FLOOR_MS` (`client/src/hooks/useJira.ts`) is derived from it (#657) —
+ * nothing faster than the poller's own tick could show a new stamp.
+ */
+export const JIRA_POLL_MS = TRACKER_POLL_MS;
+
+/**
  * How often the tracker poller syncs one repo, on THIS machine (#17). The one home of the enumeration: the server's validator, the poller's due-check and
  * GitHub › Settings' sync picker all read this record, and the picker's labels are its KEYS — there is no second list to drift. Declaration order is the picker's
  * order. Every value is a whole multiple of the poller's 15 s base tick (`TRACKER_POLL_MS`), so the tick is the resolution and no repo needs a timer of its
@@ -1020,10 +1037,24 @@ export interface ReviewSkillMr {
  * What Run ▾ starts: one of the three built-ins (`review` is never a menu row), or one of this machine's skills by id. Spec §4. A SHAPE, not a lookup — whether the skill exists is the
  * server's question (`GET /api/jira/prompt` and `dispatch-jira` each answer 400 `unknown skill <id>` for an id `jira.json` lacks).
  */
-export type JiraAction = 'execute' | 'context' | 'review' | 'reply' | { skill: string };
+export type JiraAction = JiraBuiltin | { skill: string };
+
+/**
+ * The built-in Jira actions, the ONE list of them (#657). Until then the four words were spelt out at four sites — both parsers here, the List's run filter
+ * label (`runOptionLabel`, `client/src/lib/jira-list.ts`) and the Sessions label (`client/src/lib/jira-sessions.ts`) — and `reply` arriving later had to find
+ * every one. `JiraBuiltin`, `JiraAction` and `JIRA_BUILTIN_LABELS`'s key set all derive from this tuple, so a fifth built-in is one edit here plus the label
+ * the Record then demands; `test/jira/jira-builtins.test.ts` pins that no hand-written chain of the words comes back.
+ */
+export const JIRA_BUILTINS = ['execute', 'context', 'review', 'reply'] as const;
+export type JiraBuiltin = (typeof JIRA_BUILTINS)[number];
+
+/** Whether `raw` is one of `JIRA_BUILTINS` — the guard every reader of a built-in name uses, never a chain of `===`. */
+export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
+  return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
+}
 
 /** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
-export const JIRA_BUILTIN_LABELS: Record<'execute' | 'context' | 'review' | 'reply', string> = {
+export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
   // The label a review link shows on Sessions and the List. Never a menu row: Run ▾ does not offer review, the MR's own button does.
@@ -1062,7 +1093,7 @@ const JIRA_SKILL_ID_RE = /^s_[0-9a-f]{8}$/;
  * checks only; see `JiraAction`. The inverse is `jiraActionParam`.
  */
 export function parseJiraActionParam(raw: unknown): JiraAction | null {
-  if (raw === 'execute' || raw === 'context' || raw === 'review' || raw === 'reply') return raw;
+  if (isJiraBuiltin(raw)) return raw;
   if (typeof raw !== 'string' || !raw.startsWith('skill:')) return null;
   const id = raw.slice('skill:'.length);
   return JIRA_SKILL_ID_RE.test(id) ? { skill: id } : null;
@@ -1078,7 +1109,7 @@ export function jiraActionParam(action: JiraAction): string {
  * has structure, a query string does not — and neither accepts the other's spelling.
  */
 export function parseJiraAction(raw: unknown): JiraAction | null {
-  if (raw === 'execute' || raw === 'context' || raw === 'review' || raw === 'reply') return raw;
+  if (isJiraBuiltin(raw)) return raw;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const keys = Object.keys(raw);
   const skill = (raw as { skill?: unknown }).skill;

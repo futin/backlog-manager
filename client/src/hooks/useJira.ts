@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isJiraStatusPayload, soonestBoard } from '../lib/jira';
-import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
+import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, JIRA_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
 import { useWindowFocus } from './useWindowFocus';
 
@@ -17,8 +17,8 @@ import { useWindowFocus } from './useWindowFocus';
  *
  * - **A fifteen-second floor** (`JIRA_STATUS_FLOOR_MS`). A stamp already older than its interval (a background tab, a server restarting, a board whose
  *   sweep is failing so its stamp never moves) puts the deadline in the past; firing at once and getting the same stale stamp back would loop. Fifteen
- *   seconds is the poller's own base tick (`TRACKER_POLL_MS`), so nothing faster could show a new stamp. A board that has never polled is due now and
- *   reads the floor too — that is how the status catches the first sweep's stamp within one tick.
+ *   seconds is the poller's own base tick (`JIRA_POLL_MS`, which the floor is derived from since #657), so nothing faster could show a new stamp. A
+ *   board that has never polled is due now and reads the floor too — that is how the status catches the first sweep's stamp within one tick.
  * - **No timer at all** while unconfigured, with no boards, or with only `off` boards — `soonestBoard` returns `null` for the last two. One fetch, so the
  *   shell can say `configured: false` or `sync off`, and then nothing: there is no clock to follow. What can change that (a Setup save) calls `reload`.
  * - **Focus refetches at once** and re-arms from that answer; the pending timer is cleared first, so there is never more than one.
@@ -31,7 +31,7 @@ import { useWindowFocus } from './useWindowFocus';
  * failure supports. This hook is NOT built on `useCoalescedFetch`, for `useTrackers`'s reason (see its header and CLAUDE.md's #231 exception): the timer is
  * aimed at the server's clock, and the sequence counter, not a single flight, is what keeps an older answer from landing over a newer one.
  */
-export const JIRA_STATUS_FLOOR_MS = 15_000;
+export const JIRA_STATUS_FLOOR_MS = JIRA_POLL_MS;
 
 export interface JiraState {
   data: JiraStatusPayload | null;

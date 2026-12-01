@@ -1,5 +1,5 @@
 import { needsYou } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, type JiraIssue, type JiraLiveSession, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type JiraIssue, type JiraLiveSession, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
 import { projectLabel } from './project-label';
 import { deckGroup, deckOrder, type DeckGroup } from './jira-deck';
 import { MONTHS, elapsedSince } from './item-age';
@@ -226,7 +226,7 @@ export function runKey(row: Pick<ListRow, 'link'>): string | null {
 function runOptionLabel(key: string, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
   if (key === 'branch') return 'Found by branch';
   if (key === 'manual') return 'Linked by hand';
-  if (key === 'execute' || key === 'context' || key === 'review' || key === 'reply') return JIRA_BUILTIN_LABELS[key];
+  if (isJiraBuiltin(key)) return JIRA_BUILTIN_LABELS[key];
   const id = key.slice('skill:'.length);
   const skill = skills.find((k) => k.id === id);
   if (skill === undefined) return id;

@@ -1,5 +1,5 @@
-import { isMergeMode, isQuestionMode } from '../../../shared/agent';
-import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER, CLAIM_STALE_MS } from '../../../shared/types';
+import { claimHeartbeatLive, isMergeMode, isQuestionMode } from '../../../shared/agent';
+import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER } from '../../../shared/types';
 import type { ClaimFinishedStatus, ClaimRecord } from '../../../shared/types';
 import type { GithubComment } from './github.client';
 
@@ -358,9 +358,7 @@ export function claimsByIssue(comments: Iterable<GithubComment>, writers: Writer
  */
 export function isLive(record: ClaimRecord, nowMs: number): boolean {
   if (record.released !== undefined) return false;
-  const beat = Date.parse(record.heartbeat);
-  if (Number.isNaN(beat)) return false;
-  return nowMs - beat < CLAIM_STALE_MS;
+  return claimHeartbeatLive(record.heartbeat, nowMs);
 }
 
 /**

@@ -19,7 +19,7 @@ import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-
 import { TrackerPollerService, bodyHash } from '../../tracker/poller.service';
 import { githubToken } from '../../tracker/token.util';
 import { DispatchRecordsService } from '../dispatch-records.service';
-import { resolveSource } from './resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
 import type { SourceMarker } from './resolve.util';
 import type { CreatedItem, ItemSource, ItemWriter, SourceSummary, WriteOutcome, WriteRefusal } from './source';
 import type {
@@ -1372,7 +1372,7 @@ export class GithubSource implements ItemSource, ItemWriter {
   /** One registered project's repo, or `null` — the registry side of the gate,
    *  read per call for the reason `connectedRepos` gives. */
   private repoOf(project: RegistryProject): string | null {
-    const resolved = resolveSource(project.path, KNOWN);
+    const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
     if (resolved.kind !== 'tracker') return null;
     return isRepo(resolved.marker.repo) ? resolved.marker.repo : null;
   }
@@ -1449,11 +1449,9 @@ function sleep(ms: number): Promise<void> {
 function connectedRepos(registry: Registry): Set<string> {
   const out = new Set<string>();
   for (const project of registry.projects) {
-    const resolved = resolveSource(project.path, KNOWN);
+    const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
     if (resolved.kind !== 'tracker') continue;
     if (isRepo(resolved.marker.repo)) out.add(resolved.marker.repo);
   }
   return out;
 }
-
-const KNOWN: ReadonlySet<string> = new Set(['github']);

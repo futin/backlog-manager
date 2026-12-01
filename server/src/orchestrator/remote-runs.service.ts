@@ -4,18 +4,12 @@ import { OrchestratorService } from './orchestrator.service';
 import { deriveRemoteRuns } from './remote-runs.util';
 import type { ItemClaim } from './remote-starting.service';
 import { RegistryService } from '../registry/registry.service';
-import { resolveSource } from '../items/sources/resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { claimsFor } from '../tracker/claim';
 import { isRepo } from '../tracker/github.client';
 import { intervalFor } from '../tracker/sync-config.util';
 import { TrackerPollerService } from '../tracker/poller.service';
 import type { RemoteRun } from '../../../shared/types';
-
-/** The adapters `resolveSource` may answer `tracker` for here — the same set
- *  the poller's `connectedRepos` passes, restated because it is a one-member
- *  literal and an export for it would be an import across two modules for a
- *  word. */
-const KNOWN: ReadonlySet<string> = new Set(['github']);
 
 /**
  * remote-runs.service.ts — `OrchestratorRunsPayload.remote` (task-48).
@@ -47,7 +41,7 @@ export class RemoteRunsService {
     // claim carries no path; the other machine's would mean nothing here.
     const projects = new Map<string, string>();
     for (const project of this.registry.load().projects) {
-      const resolved = resolveSource(project.path, KNOWN);
+      const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
       if (resolved.kind !== 'tracker') continue;
       const repo = resolved.marker.repo;
       if (isRepo(repo) && !projects.has(repo)) projects.set(repo, project.path);
@@ -96,7 +90,7 @@ export class RemoteRunsService {
   claimsOn(project: string, itemId: string): ItemClaim[] {
     const number = /^#(\d+)$/.exec(itemId);
     if (number === null) return [];
-    const resolved = resolveSource(project, KNOWN);
+    const resolved = resolveSource(project, TRACKER_SOURCE_KINDS);
     if (resolved.kind !== 'tracker' || !isRepo(resolved.marker.repo)) return [];
     const repo = resolved.marker.repo;
     return claimsFor(Number(number[1]), this.poller.comments(repo), this.poller.writerLookup(repo)).map((c) => ({

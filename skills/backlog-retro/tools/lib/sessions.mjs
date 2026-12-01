@@ -46,6 +46,25 @@ function finiteOrNull(value) {
 // whole run would just report turn one, before the skill was even read.
 const FLOOR_SAMPLES = 3;
 
+// How much context ONE transcript event carried — input + cache read +
+// cache creation, a missing or non-finite term counting 0 — or `null` for an
+// event that is not an assistant message carrying a `usage` object. `floor`
+// and `peak` below are built from it. TWIN of `contextTokensOf` in
+// skills/backlog-orchestrate/tools/orchestrate.mjs (its `peakContextTokens`,
+// which fix-mode gates a loop on), held by
+// test/guards/peak-context-twin.test.ts: a change to one is a change to both.
+//
+// The line framing differs on purpose: `readSession` reads every line of a
+// finished transcript, while orchestrate reads a live stream and drops a
+// final line with no trailing newline, which may be half-written. Over a
+// newline-terminated transcript the two peaks are the same number.
+export function contextTokensOf(event) {
+  if (!event || typeof event !== 'object' || event.type !== 'assistant') return null;
+  const u = event.message && event.message.usage;
+  if (!u || typeof u !== 'object') return null;
+  return (finiteOrNull(u.input_tokens) ?? 0) + (finiteOrNull(u.cache_read_input_tokens) ?? 0) + (finiteOrNull(u.cache_creation_input_tokens) ?? 0);
+}
+
 // One transcript -> one `session` row. Read line by line and forgiving of
 // junk: these files are appended by a live child process, so a truncated
 // final line and an interleaved hook event are both normal.
@@ -67,10 +86,8 @@ export function readSession(file, meta) {
     if (event.type === 'system' && event.subtype === 'init' && initSessionId === null && typeof event.session_id === 'string') {
       initSessionId = event.session_id;
     }
-    if (event.type === 'assistant' && event.message && event.message.usage) {
-      const u = event.message.usage;
-      contexts.push((finiteOrNull(u.cache_read_input_tokens) ?? 0) + (finiteOrNull(u.cache_creation_input_tokens) ?? 0) + (finiteOrNull(u.input_tokens) ?? 0));
-    }
+    const context = contextTokensOf(event);
+    if (context !== null) contexts.push(context);
     // LAST result event wins: a resumed session appends a second one, and
     // the last is the one that describes how the transcript actually ended.
     if (event.type === 'result') result = event;

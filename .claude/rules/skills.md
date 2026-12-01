@@ -23,7 +23,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   every write a temp file in the same directory plus a `rename`/`link`, never in place. `decide` opens the run-state home read-only, to see a `running` or
   `paused` run, and nothing else: no `run.json`, no control file, no sidecar. The tool is self-contained by the same rule every skill's is: it imports nothing
   from another skill's `tools/`, from `server/` or from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, so every rule it shares with
-  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. It writes no git either — every git call is a read.
+  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Four of those twins are also RUN against their
+  originals, every answer stated by hand (#657): the claim window by `test/guards/claim-window-twin.test.ts`, the execute branch and tree names by
+  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts` and the stale-lock claim by `lock-claim-twin.test.ts` — a change to one
+  copy is a change to every copy. It writes no git either — every git call is a read.
   The server reads this directory too (`GET /api/ticks`, the board's Runs › Ticks page) and writes none of it: a Reset is a stamp in `settings/tick.json`, never a
   file here. Why: [invariants.md](docs/subsystems/invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state)
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The home holds one outcome file per PR,
@@ -31,7 +34,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `rename` — and one lock per PR under `locks/`, `<owner>__<repo>__<N>.lock` — `{ sessionId, at }`, taken by `lock take` with an exclusive create (`'wx'`) and
   removed by `lock release` only when it records the caller's own session. `$BM_PR_RESOLVE_HOME` overrides the home, read per call, for the reason
   `$BM_TICK_HOME` exists. A stale lock (older than 3 hours, or one whose session `--reclaim` names exactly) is claimed by `claimStale`, a TWIN of
-  `tick-state.mjs`'s `claimStaleLock` whose comment names it. The tool imports nothing from another skill's `tools/`, from `server/` or from `shared/`; the
+  `tick-state.mjs`'s `claimStaleLock` whose comment names it, pinned to it by `test/guards/lock-claim-twin.test.ts`, which runs both over the same lock
+  states. The tool imports nothing from another skill's `tools/`, from `server/` or from `shared/`; the
   `pr-resolve` skill writes the home only through it. The server reads the outcome files and the locks to answer the board and to derive a dispatch, and writes
   none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, the target grammar, the outcome list and the lock TTL, all in
   `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:

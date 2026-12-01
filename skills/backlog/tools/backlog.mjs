@@ -751,8 +751,9 @@ const API_DOWN_CODE = 5
 // so this is the second copy, and it is NAMED for the reason the server's is: the invariant says the window exists as an alias precisely so phase 4 can give
 // a skill claim a longer one, and an unnamed literal buried in `stop` is the copy that would silently disagree when it moves. Only `stop` reads it, to decide
 // whether another session's claim is still somebody's property or merely litter; the authority on that question is the server, which re-decides it on every
-// `claim`.
-const CLAIM_STALE_MS = 15 * 60 * 1000
+// `claim`. Exported only for `test/guards/claim-window-twin.test.ts`, which pins it equal to the server's and to `tick-lib.mjs`'s copy (#657): a change to
+// one is a change to all three.
+export const CLAIM_STALE_MS = 15 * 60 * 1000
 
 // Exit 6 (#586): the API took the request and did not answer within `API_TIMEOUT_MS`. Its own code, not 5, because the fix is not "start the stack" —
 // something IS listening — and not 1, because nothing refused: for a write the honest answer is "unknown", since the server may have reached GitHub before
@@ -867,7 +868,10 @@ async function apiGetText(path) {
 // marker with a usable repo. `bad` for everything else, INCLUDING a `github` marker whose repo is malformed: the load-bearing negative is the same one
 // `resolveSource` carries, that an unreadable marker must never fall back to files. Falling back would make this tool write item files into a project whose
 // items live on GitHub, on one machine, where nothing would ever report them.
-function sourceMode(backlog) {
+//
+// Exported only for `test/guards/source-marker-twin.test.ts` (#657), which runs this beside `orchestrate.mjs`'s and `tick-lib.mjs`'s `projectSource` and the
+// server's `resolveSource` over the same markers. A change to one is a change to all four.
+export function sourceMode(backlog) {
   const marker = path.join(backlog, SOURCE_MARKER)
   if (!fs.existsSync(marker)) return { kind: 'files' }
 

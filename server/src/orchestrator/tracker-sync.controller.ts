@@ -2,7 +2,7 @@ import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nes
 
 import { OrchestratorService } from './orchestrator.service';
 import { SameOriginPostGuard } from '../origin.guard';
-import { resolveSource } from '../items/sources/resolve.util';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import type { SourceSummary } from '../items/sources/source';
 import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
@@ -75,7 +75,7 @@ export class TrackerSyncController {
   /** The refusal naming the first run that holds `repo` open, or `null`. Registry order, so the answer is stable; one `runs()` read for both halves. */
   private liveRunOn(repo: string): string | null {
     const onRepo = this.registry.load().projects.filter((p) => {
-      const resolved = resolveSource(p.path, KNOWN);
+      const resolved = resolveSource(p.path, TRACKER_SOURCE_KINDS);
       return resolved.kind === 'tracker' && resolved.marker.repo === repo;
     });
     const { runs, starting } = this.orchestrator.runs();
@@ -87,6 +87,3 @@ export class TrackerSyncController {
     return null;
   }
 }
-
-/** The kinds this route can describe — the same single-adapter set the poller resolves with. */
-const KNOWN: ReadonlySet<string> = new Set(['github']);

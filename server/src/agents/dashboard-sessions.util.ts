@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
-import { CLAIM_STALE_MS } from '../../../shared/types';
+import { claimHeartbeatLive } from '../../../shared/agent';
 import type { DashboardRow, SubagentDetail, SubagentJob } from '../../../shared/types';
 
 /*
@@ -153,8 +153,7 @@ export async function staleClaimProbe(holder: { session: string; host?: string }
 export async function itemClaimBlock(id: string, holder: { session: string; host?: string; heartbeat: string; run?: string }, dispatched: boolean): Promise<string | null> {
   if (holder.run !== undefined) return `${id} is held by orchestrator run ${holder.run} — stop the run, not the item`;
   if (dispatched) return `the board's own session ${holder.session} holds this item — Stop & release it first`;
-  const beat = Date.parse(holder.heartbeat);
-  if (!Number.isNaN(beat) && Date.now() - beat < CLAIM_STALE_MS) return `${id} is in progress — session ${holder.session} holds its claim`;
+  if (claimHeartbeatLive(holder.heartbeat, Date.now())) return `${id} is in progress — session ${holder.session} holds its claim`;
   return staleClaimProbe(holder);
 }
 
