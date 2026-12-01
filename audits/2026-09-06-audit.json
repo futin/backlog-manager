@@ -1,0 +1,975 @@
+{
+  "schema": 1,
+  "imported": {
+    "from": "2026-09-06-audit.md",
+    "at": "2026-12-01T12:09:30.899Z"
+  },
+  "runId": "20260906T000000-nogit",
+  "repo": "/Users/andrejajevtic/Documents/custom-projects/backlog-manager",
+  "scope": ".",
+  "commit": null,
+  "date": "2026-09-06",
+  "tier": "deep",
+  "serial": false,
+  "mode": {},
+  "dims": {
+    "run": [
+      "architecture",
+      "fe-be",
+      "tests",
+      "docs",
+      "bugs",
+      "security"
+    ],
+    "skipped": [
+      {
+        "dim": "db",
+        "reason": "Not audited. No datastore in scope — see _Not covered_"
+      }
+    ]
+  },
+  "priorReport": null,
+  "reportPath": "audits/2026-09-06-audit.md",
+  "overall": {
+    "grade": "F",
+    "bump": false
+  },
+  "census": {
+    "files": 293,
+    "loc": {
+      "total": 94600,
+      "source": null,
+      "docs": null
+    },
+    "topLanguages": [
+      [
+        "Markdown",
+        34984
+      ],
+      [
+        "TypeScript",
+        24121
+      ],
+      [
+        "TSX",
+        20549
+      ],
+      [
+        "MJS",
+        11745
+      ],
+      [
+        "CSS",
+        2464
+      ]
+    ],
+    "deadCode": null,
+    "stamps": []
+  },
+  "notCovered": [
+    "**`db` was skipped entirely, and its `—` is not a passing grade.** `db.deps` is empty, `db.schemaPaths` and `db.sqlFiles` are both empty. The census's only `db` signal was one `queryHits` entry — `../../server/src/agents/agents.service.ts` ×1 — and that grep matched prose in comments about the board's item-_selection_ UI (\"The select is right there\", \"a _selection_, not an ordering\"), not SQL. The repo has no datastore by design (README: \"No auth, no database\"). Nobody audited a database because there is none to audit.",
+    "**Deep tier means the auditors enumerated their own file lists with Glob**, skipping the census's skip set (`.git`, `node_modules`, `dist`, `build`, `coverage`, lockfiles, binary assets). What each agent actually opened inside its scope was its own prioritisation call, guided by `biggestFiles` and `churnTop`; no dimension read all 293 files line by line.",
+    "**Two dimensions were sharded, and each shard treated its half as complete.** `tests` split client/shared from server/skills; `bugs` split client/shared from server/skills/scripts. A defect whose evidence spans both halves — a client/server coupling bug, a test gap only visible when both sides are held together — could be seen by neither shard.",
+    "**`../../backlog` (52 item files) and `docs/superpowers/` (31 dated design records) were in scope but not diffed against current code.** The docs auditor was told, correctly, that `specs/` and `plans/` are historical artifacts stamped with the date they were written, so the census's five `staleAgainst` flags on them were expected and not pursued. Only the four living reference docs were held to current-code accuracy.",
+    "**The census's own `docs` scan did not list `../../CLAUDE.md`** — this repo's largest and highest-churn living document (854 lines, 54 commits). It was added to the docs file list by hand, so it _was_ audited; but a future run should not assume the census surfaces it.",
+    "**No auditor hit its 15-line reply cap.** Replies ranged from 2 to 11 lines, so no dimension truncated findings it had already formed. That is not a claim that nothing more exists — only that nothing was dropped at the reporting step.",
+    "**`inventory.skippedForSize` is 0** — no file was excluded from content statistics for size.",
+    "**No census section failed**, so nothing in this report rests on a broken measurement.",
+    "**Churn data was available** (this is a git work tree), so churn-based prioritisation ran as designed rather than falling back to file size alone.",
+    "**A conventions brief was spliced into all 8 dispatches**, stating this repo's documented decisions (no DB, loopback as access control, flat `../../test` plus a second node-runner suite, deliberate comment density, derive-never-store, single-writer files, two mandatory duplications). Auditors were told a convention explains a choice but does not immunise it. Some filed against documented decisions anyway; the skeptic pass caught those, which is most of the 14 refutations."
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "architecture": {
+      "grade": "D",
+      "C": 0,
+      "I": 1,
+      "M": 4,
+      "summary": "6 of 7 Important findings refuted — the god-file and boundary claims all died against documented, in-source rationale",
+      "buckets": null
+    },
+    "fe-be": {
+      "grade": "C",
+      "C": 0,
+      "I": 0,
+      "M": 4,
+      "summary": "Its one Important finding was refuted; four Minor drift/robustness items remain",
+      "buckets": null
+    },
+    "tests": {
+      "grade": "F",
+      "C": 0,
+      "I": 3,
+      "M": 9,
+      "summary": "Driven by Minor volume: 9 unexercised branches plus three real gaps, one of which is an ungated test suite",
+      "buckets": null
+    },
+    "docs": {
+      "grade": "F",
+      "C": 0,
+      "I": 5,
+      "M": 5,
+      "summary": "The weakest dimension by a clear margin. README describes a four-skill, three-route app that no longer exists",
+      "buckets": null
+    },
+    "bugs": {
+      "grade": "F",
+      "C": 0,
+      "I": 2,
+      "M": 8,
+      "summary": "Two upheld Importants; three of the five filed were refuted as documented tradeoffs",
+      "buckets": null
+    },
+    "security": {
+      "grade": "D",
+      "C": 1,
+      "I": 0,
+      "M": 0,
+      "summary": "One Critical, nothing else. The one Important was refuted as intended design",
+      "buckets": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20260906T000000-nogit-1",
+      "severity": "Critical",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/src/agents/origin.guard.ts",
+      "line": 97,
+      "claim": "The POST guard has no Host allowlist, so a DNS-rebinding page defeats both of its checks and reaches the session-spawning routes",
+      "evidence": "sameOriginisnew",
+      "failureScenario": "An attacker gets a victim on this machine to load a page from a domain they control, served on port 4322. After the page loads, DNS for that domain re-resolves to 127.0.0.1. The page then fetches /api/agents/dispatch — the request is same-origin from the browser's point of view, so no preflight is required and content-type: application/json is sent freely; Origin and Host both read evil.test:4322, so the guard's equality check passes. The request lands on the local API, which forwards the attacker's prompt verbatim to the dashboard's POST /api/spawn at the dashboard's permission ceiling — a Claude Code session with file-write permission in another repo on this machine.",
+      "verification": "UPHELD — Verified at source: origin.guard.ts:97 compares new URL(origin).host against req.headers.host — two headers the attacking page controls together, so a DNS-rebound page on http://evil.test:4322 satisfies the Origin check while its fetch is genuinely same-origin and so sends application/json with no preflight, clearing both of the guard's checks. main.ts:24 is await app.listen(PORT, BIND) with no Host validation, no helmet, no host middleware in app.module.ts/security.ts (CSP connect-src 'self' binds the board's own pages, not the attacker's), and agents.controller.ts:82 does forward body.prompt verbatim into AgentsService.dispatch -> POST /api/spawn with permissionMode clamped only to the dashboard ceiling. The documented threat model in docs/subsystems/invariants.md:1185-1206 and the guard's own header comment scope the design to hidden cross-origin form POSTs and Origin: null only, never mentioning Host validation or rebinding. An unclosed hole in a defense the repo deliberately built, not a restatement of an accepted decision.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/origin.guard.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-2",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/board/LaunchSheet.tsx",
+      "line": 65,
+      "claim": "Four dialogs each register their own window-level Escape->onClose listener; two of them are mounted simultaneously by design, so one Escape press closes both the sheet and the drawer behind it",
+      "evidence": "LaunchSheet.tsx:65, ItemDrawer.tsx:250, RunDrawer.tsx:243andOrchestrateSheet.tsx:266are four independent copies of the same effect;BoardView.tsx:869rendersItemDrawerandBoardView.tsx:914rendersLaunchSheetfrom separate state precisely so \"the drawer stays open behind it\" (BoardView.tsx:194-196), and BoardView.tsx:576 confirms that coexistence is reachable — no test intest/ covers Escape with both mounted",
+      "failureScenario": "The board deliberately keeps the item drawer open behind the launch sheet. Both register their own unguarded window keydown listener, so one Escape press runs both onClose callbacks and closes the drawer the user expected to return to. Four dialogs share the copy-pasted effect; two are mounted together by design.",
+      "verification": "UPHELD — Verified: LaunchSheet.tsx:62-68, ItemDrawer.tsx:247-253, RunDrawer.tsx:240-246 and OrchestrateSheet.tsx:262-269 are four identical unguarded window keydown->onClose effects (no stopImmediatePropagation, no topmost-dialog check, no defaultPrevented guard); BoardView.tsx:868-878 and :913-916 render ItemDrawer and LaunchSheet from independent state, and openLaunchSheet (BoardView.tsx:594-597) deliberately clears only orchestrating, never open — so both listeners are live together on the path test/agents/dispatch-button.test.tsx:676-692 proves reachable, and one Escape runs both onClose callbacks. The BoardView comments justify the coexistence and the duplicated idiom but never address Escape double-close; every Escape case in test/ mounts a single dialog, none asserting the drawer survives.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/board/LaunchSheet.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-3",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useWatchdog.ts",
+      "line": 118,
+      "claim": "save()'s failure branch is untested, and the untested half is silently wrong — the errorit sets is only rendered whenstatus",
+      "evidence": "",
+      "failureScenario": "A user changes a watchdog setting in Settings. The POST fails. save() sets error, but WatchdogGroup renders error only when status === null — and status is still populated, because the failure was on the write, not the read. The selects keep showing the old value, no message appears anywhere, and the user believes the setting stuck. This is a live defect, not only a coverage gap; the test gap is why it survives.",
+      "verification": "UPHELD — Verified: WatchdogGroup.tsx:129 gates the only render of error (message at :136) behind status === null, while useWatchdog.ts:113-121's save catch only calls setError and leaves status (and thus the four config.-controlled selects at :175-222) untouched, so a rejected POST /api/agents/watchdog/config (reachable — updateWatchdogConfig, lib/agents.ts:525, throws on non-2xx or malformed body) shows nothing; no toast/alert/error-banner exists anywhere in client/src. Test citations exact. Nothing documents silent save failure as intended — the file header (:44-50) argues the opposite (\"a setting that cannot be seen to fail to stick is worse than one that refuses outright\").",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/hooks/useWatchdog.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-4",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "package.json",
+      "line": 17,
+      "claim": "The node-runner suite is in no automated gate, so the two single-writer tools it covers can regress and still merge",
+      "evidence": "\"test\":",
+      "failureScenario": "pnpm test runs jest, whose testMatch cannot reach skills//tools/.test.mjs. Those suites cover orchestrate.mjs (2,858 LOC) and backlog.mjs (1,853 LOC) — the registry's only writer and the run file's only writer. There is no CI config and no git hook. An orchestrated run's own unattended verification resolves to ['test','typecheck','build'], none of which is test:skills. So a regression in either single-writer tool passes every automated gate this repo has and merges to main.",
+      "verification": "UPHELD — Every cited fact checks out verbatim: package.json:17 is a standalone test:skills node-runner script, jest.config.ts:11 testMatch is ['<rootDir>/test//\\.test.ts','<rootDir>/test//_.test.tsx'] so skills/_/tools/.test.mjs can never match, there is no .github/workflows / .gitlab-ci.yml / .circleci and .git/hooks holds only .sample files, orchestrate.mjs:2292 is literally ['test','typecheck','build'].filter(...), and no backlog/verify.json exists. Rescuing mechanisms checked and none holds — the ## Done when union extracts only FENCED commands, exactly one of ~45 backlog items ever fenced pnpm run test:skills, and test:skills appears in no SKILL.md, no agent and no tool. No jest suite ever spawns either tool. An undocumented gap, not a stated design decision.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "package.json"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-5",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/main.ts",
+      "line": 20,
+      "claim": "The API server's BM_BINDloopback default — the project's single documented access-control knob — has zero test coverage, and the file cannot be imported to test it",
+      "evidence": "No file under test/ importsserver/src/main; bootstrap()is invoked at top level (main.ts:32) so importing the module starts a server; the identical invariant for the dev server IS pinned at test/guards/vite-proxy.test.ts:48-51, so a regression to a bareapp.listen(PORT) would go unnoticed",
+      "failureScenario": "BM_BIND ?? '127.0.0.1' is the project's single documented access-control knob, and nothing automated asserts it. A refactor to a bare app.listen(PORT) would bind 0.0.0.0 on the host, exposing an unauthenticated API that can spawn sessions — and every test would stay green. The sibling invariant for the dev server _is_ pinned (test/guards/vite-proxy.test.ts:48-51), which is what makes the asymmetry a gap rather than a philosophy.",
+      "verification": "UPHELD — Verified: main.ts:20 is const BIND = process.env.BM_BIND ?? '127.0.0.1' and main.ts:32 calls bootstrap() unconditionally at top level (no require.main guard); no file under test/ imports server/src/main, there is no CI/lint/script gate, and the only other guard (origin.guard.ts) covers just the agent routes — docs/subsystems/invariants.md:819ff and CLAUDE.md:567 state the bind and that guard cover different attackers — while the sibling vite invariant IS pinned at test/guards/vite-proxy.test.ts:48-51, so a regression to bare app.listen(PORT) would be caught by nothing automated. Only overstatement is \"cannot be imported\" (jest.mock('@nestjs/core') or a source-text assertion would work), which does not defeat the coverage gap.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/main.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-6",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 3,
+      "claim": "README describes the plugin as homing \"four backlog skills\" and never mentions backlog-orchestrateanywhere, so the repo's largest subsystem is invisible to anyone reading only the README |grep",
+      "evidence": "",
+      "failureScenario": "Anyone reading only the README — a new contributor, a future maintainer, the author six months from now — comes away believing this repo publishes four skills. The fifth, backlog-orchestrate, is the largest subsystem here: a 1,629-line SKILL.md, its own CLI, its own server module, its own run archive, and the only code in the repo that commits or merges. It is invisible in the front door.",
+      "verification": "UPHELD — README.md:3 says \"four backlog skills\" and lines 123-126 list the same four; grep -ci orchestr README.md is 0 across all 262 lines (Architecture even says \"skills/ — the four published skills\"), while CLAUDE.md:3 documents five including backlog-orchestrate, skills/backlog-orchestrate/SKILL.md is 1629 lines, and the shipped code carries server/src/orchestrator/ plus ~18 client run/orchestrator files — no scope note or provenance stamp surfaces it, so this is real drift rather than a deliberate omission.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-7",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 184,
+      "claim": "The Architecture section documents server/src/agents/as exactly three routes (status, plan, dispatch) and omitsserver/src/orchestrator/entirely, so a reader cannot discover half the HTTP surface |server/src/agents/agents.controller.tsdeclares 9 routes (addsorchestrate:137, resume:240, pause:292, watchdog:313, watchdog/config:413, merge-check:453) and server/src/orchestrator/orchestrator.controller.ts:22,56,77addsruns, archive, archive/run — none appear in README.md:176-189",
+      "evidence": "",
+      "failureScenario": "The Architecture section enumerates routes exhaustively for every other module, so a reader reasonably treats it as complete. It lists three agent routes; there are nine, plus three more under an orchestrator module the section never mentions. Someone reasoning about this app's HTTP surface from the README — for a security review, a proxy config, a port decision — reasons about half of it.",
+      "verification": "UPHELD — Verified exactly as cited: README.md:185-189 lists only status/plan/dispatch under server/src/agents/ and README.md:176-189 never mentions server/src/orchestrator/, while agents.controller.ts declares 9 routes (33, 48, 66, 137 orchestrate, 240 resume, 292 pause, 313 watchdog, 413 watchdog/config, 453 merge-check) and orchestrator.controller.ts:22,56,77 adds runs, archive, archive/run; the section enumerates routes exhaustively for every other module and carries no scope disclaimer or pointer to CLAUDE.md.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-8",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 190,
+      "claim": "README says the side rail is \"Board / Archive / Settings, a plain section switch\"; the rail has had a fourth Runs tab since the runs view shipped",
+      "evidence": "client/src/components/SideRail.tsx:19-22listsboard, runs, archive, settings; client/src/components/runs/ exists and CLAUDE.md:51 documents the four-tab rail",
+      "failureScenario": "The README describes a three-tab side rail. There are four; the Runs tab and everything behind it (run history, stage timings, the watchdog monitor) is undocumented in the only file most readers will open.",
+      "verification": "UPHELD — README.md:190 still reads \"a side rail (Board / Archive / Settings, a plain section switch)\" while client/src/components/SideRail.tsx lines 19-22 define exactly four tabs — board, runs, archive, settings — with client/src/components/runs/ (RunsView, RunDetail, StageBars, StageTrack, WatchdogMonitor) shipped and CLAUDE.md:51 documenting the four-tab rail; README contains no case-insensitive mention of Runs or orchestration anywhere, so this is real doc drift, not a deliberate omission.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-9",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docker-compose.yml",
+      "line": 65,
+      "claim": "The documented Quick start silently enables outbound agent dispatch: compose hardcodes BM_AGENTS:",
+      "evidence": "",
+      "failureScenario": "A user follows the documented Quick start — cp .env.example .env then pnpm run docker:up — having read in three places that agent dispatch is off by default. The stack comes up with BM_AGENTS=on. Because compose sets it as a literal rather than ${BM_AGENTS:-off}, and because ConfigModule.forRoot({isGlobal:true}) never lets dotenv override process.env, editing ../../.env cannot turn it back off. Dispatch buttons render, and the watchdog sweeper arms — so a crashed run can be auto-resumed with an outbound spawn and no click from anyone.",
+      "verification": "UPHELD — Verified verbatim: docker-compose.yml:61's comment \"Dispatch is off unless you turn it on\" sits directly above the hardcoded BM_AGENTS: 'on' at :65, while README.md:86/:107, .env.example:30-32 and CLAUDE.md:628 all promise off-by-default, and the design spec says the compose value is \"Documented in docker-compose.yml as a comment, not defaulted\". git blame shows commit f7b343b5 (\"fix(compose): point the container at host.docker.internal\") uncommented BOTH lines when only BM_AGENTS_URL needed it. Since compose environment: is a literal (not ${BM_AGENTS:-off}) and ConfigModule.forRoot({isGlobal:true}) lets dotenv never override process.env, the Quick start user cannot turn it off via .env at all. No other gate intervenes — config.util.ts:35 sets enabled:true, the sole environment gate for the dispatch buttons AND for arming the watchdog sweeper, so a crashed run can be auto-resumed with an outbound spawn and no click. Loopback publish and origin.guard.ts bound the blast radius but do not restore the documented default.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "docker-compose.yml"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-10",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 27,
+      "claim": "README's \"The store format\" table omits the refactors/refsection, contradicting README.md:12 on the same page which names refactoring as one of the board's four columns",
+      "evidence": "README.md:29-32 lists bugs, ideas, tasks, out-of-scope; README.md:12 says \"four fixed columns — refactoring, ideas, bugs, tasks\";SECTIONSatskills/backlog/tools/backlog.mjs:30mapsrefactors:",
+      "failureScenario": "The store-format table is the reference for what an item can be. It omits refactors, which the CLI creates, prefixes ref, and renders as a board column — and the same README names refactoring as a column fifteen lines earlier, so the page contradicts itself.",
+      "verification": "UPHELD — Verified verbatim: README.md:27-32 table lists only bugs/ideas/tasks/out-of-scope, while README.md:12 names \"refactoring\" a board column and README.md:200,210 describe refactors; SECTIONS at skills/backlog/tools/backlog.mjs:30 defines refactors: 'ref' and backlog/refactors/ exists on disk, with no other README text or linked doc documenting the missing section.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-11",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 840,
+      "claim": "spawn()'s fetchis awaited with no try/catch, so a connection reset or the 10s abort escapes as an unmapped Nest 500 with noerrorfield — on the three routes that otherwise map every dashboard failure to a 502/4xx carrying the dashboard's own message",
+      "evidence": "line 844signal:",
+      "failureScenario": "The dashboard passes its health check, then the spawn request resets or hits its 10s timeout. Nothing catches it — not spawn(), not any of its three callers, not the controller, and there is no global exception filter — so Nest answers a bare {statusCode:500,message:\"Internal server error\"} with no error field, and the board degrades it to request failed (500). Every other dashboard failure on these routes carries the dashboard's own message on a 502.",
+      "verification": "UPHELD — Verified: spawn() (agents.service.ts:839-866) awaits fetch at 840 with signal: AbortSignal.timeout(SPAWN_TIMEOUT_MS) (844, 10s) and handles only !res.ok and the missing-sessionId case; no try/catch exists there, in its three callers (dispatch 368, orchestrate 522, resume 719 — all uncaught), or in agents.controller.ts (zero try/catch), and there is no global filter (no APP_FILTER/useGlobalFilters/@Catch in server/src). A connect reset or the 10s TimeoutError reaches Nest's default handler as {statusCode:500,message:\"Internal server error\"} with no error key, which lib/agents.ts:62 degrades to \"request failed (500)\" instead of the dashboard's own wording. Cited tests say exactly what was claimed; stubDashboard only ever resolves the spawn fetch with ok:false or a malformed body, so the health-ok/spawn-rejects path is untested. Only imprecision: projectMap->get() likewise throws a bare Error on a TTL-expiry re-fetch in the same three routes, which widens the gap rather than refuting it.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-12",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/board/RunStrip.tsx",
+      "line": 80,
+      "claim": "The strip's Resume click has no in-flight guard and the crashed strip gives no post-click feedback, so a second click during the ~90s before a resumed session's first heartbeat fires a second POST /api/agents/resume — two concurrent --resumesessions writing one run.json |makeAttemptResume's only guard is if",
+      "evidence": "",
+      "failureScenario": "A crashed run's strip offers Resume. The click fires POST /api/agents/resume and the strip does not change — no busy state, no feedback — for the ~90s before the resumed session's first heartbeat. A second click in that window spawns a second --resume session against the same run.json. Both stage-write and both end in a merge to main. The server refuses only a _fresh_ run, and RunControls already carries the busy guard this path lacks.",
+      "verification": "UPHELD — Verified: makeAttemptResume (RunStrip.tsx:79-81) guards only on if (blocked !== null) return; where blocked is the static board-side resumeBlockedReason; RunStrip.tsx:427 calls renderCrashedStrip without resuming, and that prop would be inert for a crashed run anyway (useOrchestratorRuns.ts:214 drops any project whose run is status === 'running', which a crashed run is), so the crashed strip's Resume button stays live and visually unchanged after a click. RunControls.tsx:77-83 does add busy for the identical resumeOrchestrate call with the comment \"nothing else prevents it\"; server-side AgentsService.resume (agents.service.ts:684-705) refuses only a fresh run and spawn has no per-project lock, so a second POST inside the stale window spawns a second --resume. Not a deliberate design decision but a known, still-open defect (backlog/bugs/open/bug-19, observed three spawns in 10s on run-20260905-113818), whose groomed fix is exactly the missing in-flight guard.",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/board/RunStrip.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-13",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/orchestrator/pause-control.util.ts",
+      "line": 1,
+      "claim": "Module boundary contradicts its own stated contract: orchestrator/ is documented as the read-only view of the run-state directory, yet it physically contains 100% of the server's write code, while the routes that call it live in ../../agents",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/pause-control.util.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-14",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/agents/agents.controller.ts",
+      "line": 425,
+      "claim": "The routing layer performs the app's only direct disk write and then sequences two side effects itself, instead of delegating to a service like every other route",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.controller.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-15",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "test/agents/agents-dispatch.test.ts",
+      "line": 116,
+      "claim": "The run-state fixture seeder is hand-copied into seven-plus suites although ../../test/helpers/store.ts exists as the shared fixture module, so any change to the on-disk run layout means editing eight files",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "test/agents/agents-dispatch.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-16",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/hooks/useBoard.ts",
+      "line": 61,
+      "claim": "The mount-plus-focus refetch idiom is copy-pasted across five hooks, and the unmount guard that was added to three of the copies is missing from the other two — a fix applied to one copy silently left the others wrong",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/hooks/useBoard.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-17",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/board/RunDrawer.tsx",
+      "line": 15,
+      "claim": "The GET /api/orchestrator/runs entry shape is hand-rolled in three client files rather than imported from shared, and one copy has already drifted",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/board/RunDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-18",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 20,
+      "claim": "The theme-preview swatches declare themselves a mirror of ../../shared/theme.css's \"board / strip / accent\", but two of five paint a third colour that is not that theme's accent, so previewing Amber CRT or Nightshift shows a hue the app never renders as --accent",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-19",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 204,
+      "claim": "GET /api/orchestrator/archive dereferences a queue item's verification array that its own plausibility guard never validates, so a single run.json whose queue item lacks that key 500s the entire cross-project archive payload instead of skip-and-warning on that one file",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-20",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "shared/types.ts",
+      "line": 748,
+      "claim": "OrchestratorRun.questionMode names RunDetail as the surface that tolerates the field's absence, but no client file ever reads a run's question mode, so a run started in decide mode is indistinguishable from a park run on every board, drawer, strip and archive surface",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-21",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/runs/RunsView.tsx",
+      "line": 286,
+      "claim": "groupByDay's documented 'unknown' bucket for an unparseable startedAt — and parseStartedAt's -Infinity guard at line 217 that keeps such a row from scrambling the sort comparator — are never exercised, so a regression that drops the row or returns NaN passes",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/runs/RunsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-22",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/run-authority.ts",
+      "line": 73,
+      "claim": "pickAuthority is imported by no test — the one module whose stated job is to hold the freshness precedence in a single place is pinned only indirectly through RunsView/RunDetail renders, and its undefined-alongside-null guard (added in response to a review, per lines 61-71) has no case at all",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/lib/run-authority.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-23",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/view-keys.ts",
+      "line": 24,
+      "claim": "that Board and Archive share the SAME PROJECT_KEY — the documented reason this module exists rather than the constant living in BoardView — has no test; giving ArchiveView its own key would leave every suite green while silently widening Archive back to all projects",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/lib/view-keys.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-24",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/usePersistedState.ts",
+      "line": 19,
+      "claim": "both fail-open catches — malformed stored JSON at line 19, and a throwing localStorage (private mode/quota) at line 27 — are unexercised, though this repo documents the same class as unmounting the whole board to a blank page for want of an ErrorBoundary",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePersistedState.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-25",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/RunControls.tsx",
+      "line": 94,
+      "claim": "the kind === 'resume' half of the \"409 run-in-progress is success\" guard is unpinned — deleting that conjunct, so a failed pause or cancel-pause reported onChanged and hid its error, would leave the suite green",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/RunControls.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-26",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useOrchestratorRuns.ts",
+      "line": 159,
+      "claim": "the failed-poll fallback (\"keeps whatever is already in state ... not blank out a run that is still actually running\") has no case among the hook's 21, unlike the sibling it cites",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/hooks/useOrchestratorRuns.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-27",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 852,
+      "claim": "The deliberate \"collapse a non-4xx spawn status to 502\" branch is never exercised; only its 4xx complement is",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-28",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 1156,
+      "claim": "authHeaders's empty-token branch is untested — only the token-present half is asserted anywhere",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-29",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 1175,
+      "claim": "orchestrateSessionName's 60-character cap is untested, unlike both of its documented siblings",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-30",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "CLAUDE.md",
+      "line": 822,
+      "claim": "The origin-guard invariant enumerates five guarded routes and omits pause, the exact staleness the same sentence warns about, and contradicts CLAUDE.md:690 which calls pause \"origin-guarded\"",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "CLAUDE.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-31",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 197,
+      "claim": "README states every Settings value is \"all per-device, in localStorage, never sent to the server\"; the Orchestrator watchdog group writes four knobs to the server",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-32",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 77,
+      "claim": "\"Everything lives in ../../.env; .env.example documents each key\" is false for two live server-read overrides",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-33",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docker-compose.yml",
+      "line": 77,
+      "claim": "The read-write settings mount is annotated \"The one directory the server itself writes to — watchdog.json alone\", which would mislead anyone narrowing the mount to that single file and break pause",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "docker-compose.yml"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-34",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": ".claude-plugin/plugin.json",
+      "line": 3,
+      "claim": "The published marketplace description advertises \"(capture, groom, execute, board)\", so the orchestrate skill is missing from the one string users see before installing",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": ".claude-plugin/plugin.json"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-35",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 359,
+      "claim": "the post-gate projectMap() re-read is awaited outside any try in dispatch/orchestrate/resume, so a TTL expiry followed by a failing 15s /api/management call answers 500 instead of the 409 the code right below it was written for",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-36",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 2473,
+      "claim": "verify and watch perform read-modify-write on the same run.json concurrently by design, with no lock, so a realistic interleave silently reverts one side's write",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-37",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/items/git-dates.util.ts",
+      "line": 148,
+      "claim": "a git invocation that times out or overflows its buffer caches the resulting EMPTY date map under the current fingerprint, so every item in that project silently loses lastCommit until the repo's next commit moves the fingerprint",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/items/git-dates.util.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-38",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/items/parse.util.ts",
+      "line": 64,
+      "claim": "sectionText locates a heading with a trimmed compare but terminates the section with an untrimmed one, so an indented ## heading can start a section that nothing can end — and the tool's copy of the same reader disagrees",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "server/src/items/parse.util.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-39",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/board/RunDrawer.tsx",
+      "line": 513,
+      "claim": "The verify disclosure's command and its ok/failed word render with no separator between them (pnpm testok), on both the run drawer and the Runs detail pane",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/board/RunDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-40",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/board/OrchestrateSheet.tsx",
+      "line": 152,
+      "claim": "permissionMode is seeded once at mount while allowedModes re-derives every render, so a status refetch that lowers or nulls the ceiling with the sheet open leaves the Permission mode select matching no option (blank) and Start still posts the stale mode",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/board/OrchestrateSheet.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-41",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 334,
+      "claim": "The Dashboard link box keeps displaying rejected text whenever clampOrigin's result equals the value already stored — including the trailing-slash case the key was added to fix",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260906T000000-nogit-42",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 151,
+      "claim": "Text size and Archive after show no pressed button for a stored value that is inside LIMITS but off the four offered stops, and the next click silently moves the setting rather than restoring it",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-09-06",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    }
+  ],
+  "cost": null
+}
