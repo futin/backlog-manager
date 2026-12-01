@@ -20,6 +20,7 @@ import type { JiraState } from '../../client/src/hooks/useJira';
 import { SETTINGS_STORAGE_KEY, type SettingsScope } from '../../client/src/lib/settings';
 import type { AgentsStatus, JiraSkill, JiraStatusPayload } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
+import { settle } from '../helpers/settle';
 
 // A healthy default: `SettingsView` now renders `AgentsGroup`, which calls
 // `useAgents()` on every mount, so every pre-existing test below triggers a
@@ -102,7 +103,7 @@ describe('SettingsView', () => {
    * parameter. The band's switch (spec §3) writes the same field, and the cases
    * that exercise it click it directly.
    */
-  function renderView(scope: SettingsScope = 'local') {
+  async function renderView(scope: SettingsScope = 'local') {
     if (scope !== 'local') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: scope }));
     render(
       <SettingsProvider>
@@ -111,6 +112,7 @@ describe('SettingsView', () => {
         </TrackersProvider>
       </SettingsProvider>
     );
+    await settle();
   }
 
   /** A fetch that answers the machines read with a minimal valid view, so the page draws its list and detail rather than its fallback. */
@@ -136,7 +138,7 @@ describe('SettingsView', () => {
   };
 
   it('offers the five themes and persists a pick under the backlog-manager key', async () => {
-    renderView();
+    await renderView();
     expect(screen.getAllByRole('button', { pressed: false }).length).toBeGreaterThan(0);
     // Midnight, not Daylight: Daylight is the default, so clicking it would write what the provider already wrote on mount and prove nothing.
     await userEvent.click(screen.getByRole('button', { name: /^Midnight/ }));
@@ -152,7 +154,7 @@ describe('SettingsView', () => {
   // commits the value the board later reads — board.test.tsx owns what the
   // board does with it.
   it('persists the staleness window from the Board group', async () => {
-    renderView();
+    await renderView();
     const row = screen.getByText('Archive after').closest('.set-row') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: '7d' }));
     const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
@@ -163,19 +165,18 @@ describe('SettingsView', () => {
     expect(within(row).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  // No `findByText(/connected/)` settle here since task-42, and its absence is
-  // the point: the Local page mounts no `useAgents`, so there is no in-flight
-  // fetch to land inside act(). The Shared page's own cases still wait on it.
-  it('has no bionic reading rows', () => {
-    renderView();
+  // No `findByText(/connected/)` wait here since task-42: the Local page mounts no `useAgents`. `TrackersProvider` still fetches on mount, and that is
+  // what `renderView`'s `settle()` lands inside act() (#668) — this test is not about it, so there is nothing of its to await.
+  it('has no bionic reading rows', async () => {
+    await renderView();
     expect(screen.queryByText(/Bionic/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Fixation/)).not.toBeInTheDocument();
   });
 
   /* #350 — a stored value between the stops (LIMITS honours one on purpose) matched no option, so the row selected nothing and showed no current value. */
-  it('lists and selects an off-step text size and staleness window', () => {
+  it('lists and selects an off-step text size and staleness window', async () => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ fontScale: 105, staleDays: 45 }));
-    renderView();
+    await renderView();
     const size = screen.getByText('Text size').closest('.set-row') as HTMLElement;
     expect(within(size).getByRole('button', { name: '105%' })).toHaveAttribute('aria-pressed', 'true');
     const stale = screen.getByText('Archive after').closest('.set-row') as HTMLElement;
@@ -184,8 +185,8 @@ describe('SettingsView', () => {
 
   /* #350 (reworked in plan 4 Task 8) — the swatches used to mirror shared/theme.css by hand and drifted. Each preview now carries its theme's own `data-theme`
      and the stylesheet paints it from `--board`, `--strip` and `--cyan`, so there is no hex to drift: this pins both halves of that. */
-  it('draws each theme preview from that theme’s own tokens, with no colour in the markup', () => {
-    renderView();
+  it('draws each theme preview from that theme’s own tokens, with no colour in the markup', async () => {
+    await renderView();
     const boards = [...document.querySelectorAll('.set-theme-board')] as HTMLElement[];
     expect(boards.map((b) => b.dataset.theme)).toEqual(['daylight', 'midnight', 'graphite', 'amber', 'nightshift']);
     for (const b of boards) expect(b.outerHTML).not.toMatch(/#[0-9a-fA-F]{3,8}|style=/);
@@ -196,14 +197,14 @@ describe('SettingsView', () => {
   });
 
   it('sets the theme from a picture card', async () => {
-    renderView();
+    await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Graphite' }));
     expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').theme).toBe('graphite');
     expect(screen.getByRole('button', { name: 'Graphite' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('changes density and text size', async () => {
-    renderView();
+    await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Compact' }));
     expect(document.documentElement.dataset.density).toBe('compact');
     await userEvent.click(screen.getByRole('button', { name: '120%' }));
@@ -224,15 +225,15 @@ describe('SettingsView', () => {
     the pre-paint half are not observable at all and live in
     test/guards/content-width-style.test.ts.
   */
-  it('offers a content width, starting on the drawn measure', () => {
-    renderView();
+  it('offers a content width, starting on the drawn measure', async () => {
+    await renderView();
     const row = screen.getByText('Content width').closest('.set-row') as HTMLElement;
     expect(within(row).getByRole('button', { name: 'Fixed' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(row).getByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('persists a full-width pick and stamps it on the document', async () => {
-    renderView();
+    await renderView();
     const row = screen.getByText('Content width').closest('.set-row') as HTMLElement;
     await userEvent.click(within(row).getByRole('button', { name: 'Full' }));
 
@@ -244,7 +245,7 @@ describe('SettingsView', () => {
     The source options follow the rail (source-sections spec): `Files` and `GitHub` are offered while their row is drawn — the shell's projects answer,
     supplied here straight through `ProjectsContext` — withheld while it is unknown, and a stored pin keeps its own option, Jira's rule.
   */
-  function renderWithSources(drawn: DrawnSources | null) {
+  async function renderWithSources(drawn: DrawnSources | null) {
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -254,6 +255,7 @@ describe('SettingsView', () => {
         </TrackersProvider>
       </SettingsProvider>
     );
+    await settle();
   }
   const landingOptions = (): (string | null)[] =>
     within(screen.getByRole('group', { name: 'Opens on' }))
@@ -261,7 +263,7 @@ describe('SettingsView', () => {
       .map((o) => o.textContent);
 
   it('offers every rail section as a landing choice, plus Last used', async () => {
-    renderWithSources({ files: true, github: true });
+    await renderWithSources({ files: true, github: true });
     expect(landingOptions()).toEqual(['Last used', 'Files', 'GitHub', 'Runs', 'Settings']);
 
     // Files rather than GitHub, because GitHub is what an unrecognised section
@@ -272,19 +274,19 @@ describe('SettingsView', () => {
     expect(stored.landing).toBe('files');
   });
 
-  it('offers only the sources whose row is drawn, and none while the answer is unknown', () => {
-    renderWithSources({ files: true, github: false });
+  it('offers only the sources whose row is drawn, and none while the answer is unknown', async () => {
+    await renderWithSources({ files: true, github: false });
     expect(landingOptions()).toContain('Files');
     expect(landingOptions()).not.toContain('GitHub');
     cleanup();
 
-    renderWithSources(null);
+    await renderWithSources(null);
     expect(landingOptions()).toEqual(['Last used', 'Runs', 'Settings']);
   });
 
-  it('keeps a stored github pin its GitHub option on a machine with no github project', () => {
+  it('keeps a stored github pin its GitHub option on a machine with no github project', async () => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ landing: 'github' }));
-    renderWithSources({ files: true, github: false });
+    await renderWithSources({ files: true, github: false });
     expect(landingOptions()).toEqual(['Last used', 'Files', 'GitHub', 'Runs', 'Settings']);
     expect(within(screen.getByRole('group', { name: 'Opens on' })).getByRole('button', { name: 'GitHub' })).toHaveAttribute('aria-pressed', 'true');
   });
@@ -299,16 +301,16 @@ describe('SettingsView', () => {
    * takes, and precisely the shape that would make the pill a lie.
    */
   describe('the three pages (task-42)', () => {
-    it('renders only the per-device cards on Local', () => {
-      renderView();
+    it('renders only the per-device cards on Local', async () => {
+      await renderView();
 
       for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch']) expect(groupTitles()).toContain(title);
       expect(groupTitles()).not.toContain('Orchestrator watchdog');
       expect(groupTitles()).not.toContain('Dashboards');
     });
 
-    it('renders only the host-backed cards on Shared — and not the Dashboards card, which is a page of its own', () => {
-      renderView('shared');
+    it('renders only the host-backed cards on Shared — and not the Dashboards card, which is a page of its own', async () => {
+      await renderView('shared');
 
       for (const title of ['Sources', 'Orchestrator watchdog', 'Backlog tick']) expect(groupTitles()).toContain(title);
       // The Trackers card was split by subject (source-sections spec): its sync pickers live on GitHub › Settings, the rest on the Sources card.
@@ -323,7 +325,7 @@ describe('SettingsView', () => {
     */
     it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of Local’s or Shared’s cards', async () => {
       answerDashboards();
-      renderView('dashboards');
+      await renderView('dashboards');
       await waitFor(() => expect(document.querySelectorAll('.dash-page-row').length).toBeGreaterThan(0));
 
       expect(groupTitles()).toContain('Suggest');
@@ -345,22 +347,22 @@ describe('SettingsView', () => {
     */
     const subLine = (): string => document.querySelector('.ui-band-sub')?.textContent ?? '';
 
-    it('says where Local saves in the band sub-line', () => {
-      renderView();
+    it('says where Local saves in the band sub-line', async () => {
+      await renderView();
       expect(subLine()).toBe('saves in this browser only');
     });
 
     it('says Shared and Dashboards save on this machine', async () => {
-      renderView('shared');
+      await renderView('shared');
       expect(subLine()).toBe('saved on this machine');
       cleanup();
       answerDashboards();
-      renderView('dashboards');
+      await renderView('dashboards');
       expect(subLine()).toBe('saved on this machine');
     });
 
     it('switches page from the band and the sub-line follows', async () => {
-      renderView();
+      await renderView();
       const sw = screen.getByRole('group', { name: 'Settings page' });
       expect(within(sw).getByRole('button', { name: 'Local' })).toHaveAttribute('aria-pressed', 'true');
       await userEvent.click(within(sw).getByRole('button', { name: 'Shared' }));
@@ -373,11 +375,11 @@ describe('SettingsView', () => {
     });
 
     // The title is the page's own name and does not change with the scope; the subtitle is the sentence that says what is on the page, so it must differ.
-    it('titles every page Settings and gives each its own subtitle', () => {
+    it('titles every page Settings and gives each its own subtitle', async () => {
       const sub = (): string | null => document.querySelector('.ui-band-sub')?.textContent ?? null;
       const subs: Array<string | null> = [];
       for (const scope of ['local', 'shared', 'dashboards'] as const) {
-        renderView(scope);
+        await renderView(scope);
         expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('ui-band-title');
         subs.push(sub());
         cleanup();
@@ -392,12 +394,12 @@ describe('SettingsView', () => {
       one, on every page, and it is the same control on all three.
     */
     it('offers the page switch on every page', async () => {
-      renderView();
+      await renderView();
       for (const scope of ['local', 'shared', 'dashboards'] as const) {
         if (scope !== 'local') {
           cleanup();
           if (scope === 'dashboards') answerDashboards();
-          renderView(scope);
+          await renderView(scope);
         }
         const sw = screen.getByRole('group', { name: 'Settings page' });
         expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['Local', 'Shared', 'Dashboards']);
@@ -406,7 +408,7 @@ describe('SettingsView', () => {
     });
 
     it('opens a row’s long text behind ⓘ more', async () => {
-      renderView();
+      await renderView();
       const row = screen.getByText('Text size').closest('.set-row') as HTMLElement;
       const more = within(row).getByRole('button', { name: 'ⓘ more' });
       expect(more).toHaveAttribute('aria-expanded', 'false');
@@ -422,8 +424,8 @@ describe('SettingsView', () => {
       everything on it is the host's, and beside the field that sets it the
       link also becomes self-explaining.
     */
-    it('keeps the dashboard link and its open control together on Local', () => {
-      renderView();
+    it('keeps the dashboard link and its open control together on Local', async () => {
+      await renderView();
 
       const dispatch = [...document.querySelectorAll('.set-group')].find((el) => el.querySelector('.ui-sheet-title')?.textContent === 'Dispatch');
       expect(dispatch).toBeTruthy();
@@ -431,11 +433,11 @@ describe('SettingsView', () => {
     });
 
     it('leaves the Shared and Dashboards pages with no dashboard-link control', async () => {
-      renderView('shared');
+      await renderView('shared');
       expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
 
       cleanup();
-      renderView('dashboards');
+      await renderView('dashboards');
       await screen.findByText(/connected/);
       expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
     });
@@ -450,7 +452,7 @@ describe('SettingsView', () => {
   // The status that was the `Claude Agents` card is now Home's dispatch report on the Dashboards page. These cases answer every fetch with an agents status,
   // so the dashboards read fails its shape check and the page draws its fallback, which keeps the dispatch row — the cases still hold as they were written.
   describe('the dispatch report · Dashboards (Home’s detail)', () => {
-    it('does not show the setup steps before the first answer lands', () => {
+    it('does not show the setup steps before the first answer lands', async () => {
       // A promise that never resolves keeps `status` at `null` for the
       // whole test — the "not answered yet" frame every real load briefly
       // passes through on the way to healthy or unhealthy. This is the
@@ -460,7 +462,7 @@ describe('SettingsView', () => {
       // still (correctly) says "checking…".
       global.fetch = jest.fn(() => new Promise(() => {})) as jest.Mock;
 
-      renderView('dashboards');
+      await renderView('dashboards');
       // `getAllBy`, not `getBy`: the page's other unanswered reads (the list,
       // each machine's health) say `checking…` in the same frame and for the same reason — its own
       // fetch has not answered either. What this case is about is the SETUP
@@ -487,7 +489,7 @@ describe('SettingsView', () => {
         } as Response)
       ) as jest.Mock;
 
-      renderView('dashboards');
+      await renderView('dashboards');
       expect(await screen.findByText(/connected/)).toBeInTheDocument();
       expect(screen.getByText(/ceiling: auto/)).toBeInTheDocument();
       expect(screen.getByText(/2 projects/)).toBeInTheDocument();
@@ -512,7 +514,7 @@ describe('SettingsView', () => {
         } as Response)
       ) as jest.Mock;
 
-      renderView('dashboards');
+      await renderView('dashboards');
       expect(await screen.findByText(/BM_AGENTS=on/)).toBeInTheDocument();
       expect(screen.getByText(/hooks:install/)).toBeInTheDocument();
     });
@@ -526,7 +528,7 @@ describe('SettingsView', () => {
     it('draws an unreachable dashboard as a crashed dot', async () => {
       answerWith({ enabled: true, reachable: false, remoteAnswer: false, spawnAvailable: false, spawnMaxPermission: null, projectPaths: [], error: 'ECONNREFUSED' });
 
-      renderView('dashboards');
+      await renderView('dashboards');
       await screen.findByText(/unreachable/);
       expect(dispatchLine().querySelector('.ui-dot-crashed')).not.toBeNull();
     });
@@ -535,7 +537,7 @@ describe('SettingsView', () => {
       // The case the old three-colour dot drew green: every launch to this dashboard is a 404, and nothing on the row said so.
       answerWith({ enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: false, spawnMaxPermission: 'auto', projectPaths: ['/a'] });
 
-      renderView('dashboards');
+      await renderView('dashboards');
       await screen.findByText(/no CLAUDE_BIN/);
       expect(dispatchLine().querySelector('.ui-dot-paused')).not.toBeNull();
       expect(screen.getByText(/BM_AGENTS=on/)).toBeInTheDocument();
@@ -544,7 +546,7 @@ describe('SettingsView', () => {
     it('draws a healthy dashboard as a live dot', async () => {
       answerWith({ enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto', projectPaths: ['/a'] });
 
-      renderView('dashboards');
+      await renderView('dashboards');
       await screen.findByText(/connected/);
       expect(dispatchLine().querySelector('.ui-dot-live')).not.toBeNull();
     });
@@ -579,7 +581,7 @@ describe('SettingsView', () => {
         } as Response)
       ) as jest.Mock;
 
-      renderView();
+      await renderView();
       const field = await screen.findByLabelText('Dashboard link');
       await userEvent.clear(field);
       await userEvent.type(field, 'https://box.ts.net:5174/');
@@ -611,7 +613,7 @@ describe('SettingsView', () => {
     /* #350 — the input re-seeded on `key={settings.linkBase}`, which only changes when the STORED value does. A commit that clamps back to the value
        already stored kept the key, so React kept the node and the box went on showing the typed text. Both cases below start from the stored default. */
     it('re-seeds the dashboard link when a commit clamps back to the value already stored', async () => {
-      renderView();
+      await renderView();
       const field = await screen.findByLabelText('Dashboard link');
       await userEvent.clear(field);
       await userEvent.type(field, 'http://127.0.0.1:5174/');
@@ -626,7 +628,7 @@ describe('SettingsView', () => {
     });
 
     it('offers a default model and effort, both starting on the CLI default', async () => {
-      renderView();
+      await renderView();
       const model = (await screen.findByLabelText('Default model')) as HTMLSelectElement;
       const effort = screen.getByLabelText('Default effort') as HTMLSelectElement;
       expect(model.value).toBe('');
@@ -636,7 +638,7 @@ describe('SettingsView', () => {
     });
 
     it('persists a picked default under the backlog-manager key', async () => {
-      renderView();
+      await renderView();
       await userEvent.selectOptions(await screen.findByLabelText('Default model'), 'haiku');
       await userEvent.selectOptions(screen.getByLabelText('Default effort'), 'low');
       const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
@@ -647,7 +649,7 @@ describe('SettingsView', () => {
     // The board's execute launch sheet's Finish default: both real options, no blank third state (an absent value reads in-place), and a pick lands under
     // the one settings key like the model/effort defaults beside it.
     it('offers an execute finish default, starting on In place, and persists a pick', async () => {
-      renderView();
+      await renderView();
       const select = (await screen.findByLabelText('Execute finish')) as HTMLSelectElement;
       expect(select.value).toBe('in-place');
       expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
@@ -663,7 +665,7 @@ describe('SettingsView', () => {
     // The groom sheet's Finish default and the two PR defaults every PR launch shares. Fix is a refinement of auto-merge, so its switch is dead (with a title
     // saying why) while auto-merge is off; turning auto-merge off never rewrites the stored fix value — it is inert, and the sheet seeds Fix off.
     it('offers a groom finish default, starting on In place, and persists a pick', async () => {
-      renderView();
+      await renderView();
       const select = (await screen.findByLabelText('Groom finish')) as HTMLSelectElement;
       expect(select.value).toBe('in-place');
       expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
@@ -679,7 +681,7 @@ describe('SettingsView', () => {
     });
 
     it('offers the auto-merge and fix defaults, with Fix disabled until Auto-merge is on', async () => {
-      renderView();
+      await renderView();
       const autoMerge = await screen.findByRole('switch', { name: 'auto-merge PRs' });
       const fix = screen.getByRole('switch', { name: 'fix if it fails' });
       await openMore('Auto-merge PRs');
@@ -705,7 +707,7 @@ describe('SettingsView', () => {
 
     // The alternative to Auto-merge, so its row is never disabled — whatever `prAutoMergeDefault` holds.
     it('offers the low-risk auto-merge default, never disabled', async () => {
-      renderView();
+      await renderView();
       const low = await screen.findByRole('switch', { name: 'auto-merge low-risk PRs' });
       await openMore('Auto-merge low-risk PRs');
       expect(screen.getByText('preselects Auto-merge if low-risk on an execute PR launch')).toBeInTheDocument();
@@ -732,7 +734,7 @@ describe('SettingsView', () => {
     // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row picks a
     // default BEFORE any run exists — and the stale "every run does today" claim stays gone. The picks themselves are the Orchestrator group's card cases.
     it('words its merge-mode text without a base and without the stale claim', async () => {
-      renderView();
+      await renderView();
       await openMore('Default merge mode');
       const text = (screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement).textContent ?? '';
       expect(text).toContain('Merge into the base branch');
@@ -778,7 +780,7 @@ describe('SettingsView', () => {
       };
     }
 
-    function renderWithJira(data: JiraStatusPayload | null) {
+    async function renderWithJira(data: JiraStatusPayload | null) {
       const jira: JiraState = { data, loading: false, error: false, reload: () => {} };
       render(
         <JiraContext.Provider value={jira}>
@@ -789,19 +791,20 @@ describe('SettingsView', () => {
           </SettingsProvider>
         </JiraContext.Provider>
       );
+      await settle();
     }
 
-    it('is absent while Jira is unconfigured and before the status has answered', () => {
-      renderWithJira(jiraData({ configured: false }));
+    it('is absent while Jira is unconfigured and before the status has answered', async () => {
+      await renderWithJira(jiraData({ configured: false }));
       expect(screen.queryByLabelText('Jira default action')).toBeNull();
       expect(rowNamesIn('Dispatch')).not.toContain('Jira default action');
       cleanup();
-      renderWithJira(null);
+      await renderWithJira(null);
       expect(screen.queryByLabelText('Jira default action')).toBeNull();
     });
 
-    it('offers the two built-ins by label and then each skill, starting on Work it end to end', () => {
-      renderWithJira(jiraData());
+    it('offers the two built-ins by label and then each skill, starting on Work it end to end', async () => {
+      await renderWithJira(jiraData());
       const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
       expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
         ['execute', 'Work it end to end'],
@@ -823,15 +826,15 @@ describe('SettingsView', () => {
       ]);
     });
 
-    it('lists run skills only: a review skill is a button on an MR, never a default', () => {
+    it('lists run skills only: a review skill is a button on an MR, never a default', async () => {
       const review: JiraSkill = { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' };
-      renderWithJira(jiraData({ skills: [SKILL, review] }));
+      await renderWithJira(jiraData({ skills: [SKILL, review] }));
       const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
       expect([...select.options].map((o) => o.value)).toEqual(['execute', 'context', 's_0123abcd']);
     });
 
     it('offers Per action and the four modes, starts on Per action, and persists a pick', async () => {
-      renderWithJira(jiraData());
+      await renderWithJira(jiraData());
       const select = screen.getByLabelText('Jira default permission') as HTMLSelectElement;
       expect([...select.options].map((o) => o.value)).toEqual(['', 'plan', 'acceptEdits', 'auto', 'bypassPermissions']);
       expect(select.value).toBe('');
@@ -840,7 +843,7 @@ describe('SettingsView', () => {
     });
 
     it('ends its long text with `Saved in this browser.`, because the choice is per browser', async () => {
-      renderWithJira(jiraData());
+      await renderWithJira(jiraData());
       // The sentence moved behind `ⓘ more` with the one-line hint in front of it; the claim that matters is that the long text still ends on the scope.
       await openMore('Jira default action');
       const text = screen.getByText(/^Marked default\./).textContent ?? '';
@@ -848,16 +851,16 @@ describe('SettingsView', () => {
     });
 
     it('persists a pick as the setting string', async () => {
-      renderWithJira(jiraData());
+      await renderWithJira(jiraData());
       await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 's_0123abcd');
       expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('s_0123abcd');
       await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 'context');
       expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('context');
     });
 
-    it('reads a stored skill that has since been deleted as Work it end to end, without rewriting the stored value', () => {
+    it('reads a stored skill that has since been deleted as Work it end to end, without rewriting the stored value', async () => {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ jiraDefaultAction: 's_gone0000' }));
-      renderWithJira(jiraData({ skills: [] }));
+      await renderWithJira(jiraData({ skills: [] }));
       const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
       expect(select.value).toBe('execute');
       expect(select.options[select.selectedIndex].textContent).toBe('Work it end to end');
@@ -878,8 +881,8 @@ describe('SettingsView', () => {
       the card exists on Local and holds its own two rows rather than having
       shed them into the Dispatch card beside it.
     */
-    it('holds its own two rows on the Local page', () => {
-      renderView();
+    it('holds its own two rows on the Local page', async () => {
+      await renderView();
 
       expect(groupTitles()).toContain('Orchestrator');
       expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode']);
@@ -891,8 +894,8 @@ describe('SettingsView', () => {
       two cards it compared are on different pages now. Same claim, asked of
       the card that is actually beside this one.
     */
-    it('does not hold the dispatch defaults, which are the Dispatch card', () => {
-      renderView();
+    it('does not hold the dispatch defaults, which are the Dispatch card', async () => {
+      await renderView();
 
       const dispatch = rowNamesIn('Dispatch');
       expect(dispatch).not.toContain('Default merge mode');
@@ -904,7 +907,7 @@ describe('SettingsView', () => {
     // the same reason the merge-mode row above has none: the union is closed
     // and absent already means one of the two server-side.
     it('offers a default question mode, starting on park, and persists a pick', async () => {
-      renderView();
+      await renderView();
       const select = (await screen.findByLabelText('Default question mode')) as HTMLSelectElement;
       expect(select.value).toBe('park');
       expect([...select.options].map((o) => o.value)).toEqual(['decide', 'park']);
@@ -920,8 +923,8 @@ describe('SettingsView', () => {
         .filter((b) => b.getAttribute('aria-pressed') === 'true')
         .map((b) => b.getAttribute('aria-label') ?? '');
 
-    it('offers the three modes as icon cards, each with its one line, starting on Merge into base', () => {
-      renderView();
+    it('offers the three modes as icon cards, each with its one line, starting on Merge into base', async () => {
+      await renderView();
       const group = screen.getByRole('group', { name: 'Default merge mode' });
       expect(within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Merge into base', 'Leave branches', 'Open a PR']);
       expect(group).toHaveTextContent("each item lands on the run's base");
@@ -930,19 +933,19 @@ describe('SettingsView', () => {
       expect(pressedMode()).toEqual(['Merge into base']);
     });
 
-    it('keeps a stored pr default and falls back to merge for a value outside the vocabulary', () => {
+    it('keeps a stored pr default and falls back to merge for a value outside the vocabulary', async () => {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
-      renderView();
+      await renderView();
       expect(pressedMode()).toEqual(['Open a PR']);
       cleanup();
 
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pull' }));
-      renderView();
+      await renderView();
       expect(pressedMode()).toEqual(['Merge into base']);
     });
 
     it('persists a merge-mode pick from its card', async () => {
-      renderView();
+      await renderView();
       await userEvent.click(screen.getByRole('button', { name: 'Open a PR' }));
       expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultMergeMode).toBe('pr');
       expect(pressedMode()).toEqual(['Open a PR']);
@@ -957,8 +960,8 @@ describe('SettingsView', () => {
    * a bare element this file styled itself.
    */
   describe('the redrawn page (task-39)', () => {
-    it('opens on a band, not a card', () => {
-      renderView();
+    it('opens on a band, not a card', async () => {
+      await renderView();
       // The same `Band` primitive every other page opens with (§8.2). Queried by
       // ROLE as well as text, because `Settings` is also one of the five
       // `Opens on` options and a bare text query matches both — and asserted
@@ -979,8 +982,8 @@ describe('SettingsView', () => {
      * and the scope is the half that says whether changing a setting affects
      * anybody else.
      */
-    it("renders the Local page's four cards, each with its own scope", () => {
-      renderView();
+    it("renders the Local page's four cards, each with its own scope", async () => {
+      await renderView();
       expect(groupTitles()).toEqual(['Display', 'Board', 'Orchestrator', 'Dispatch']);
       // The scope moved from the sub-line to a pill beside the title (spec §4.10), so Local cards draw no sub-line and every one carries `this browser`.
       expect(groupScopes()).toEqual([]);
@@ -1000,8 +1003,8 @@ describe('SettingsView', () => {
       `this device`, and the day a card on this page says anything else it is a
       card on the wrong page.
     */
-    it("renders the Shared page's four cards, each with its own scope", () => {
-      renderView('shared');
+    it("renders the Shared page's four cards, each with its own scope", async () => {
+      await renderView('shared');
       // `Trackers` joined the pair in task-45: a third host-backed report, in
       // the same column as `Claude Agents` because both report and neither
       // sets. An exact list rather than a `toContain` for the reason the
@@ -1030,8 +1033,8 @@ describe('SettingsView', () => {
       three per-device ones moved to the new `Dispatch` card on Local and the
       status row stayed behind, which is exactly what these two cases now say.
     */
-    it('groups the same rows it grouped before, on the Local page', () => {
-      renderView();
+    it('groups the same rows it grouped before, on the Local page', async () => {
+      await renderView();
       expect(rowNamesIn('Display')).toEqual(['Theme', 'Density', 'Text size', 'Content width', 'Opens on']);
       expect(rowNamesIn('Board')).toEqual(['Archive after']);
       expect(rowNamesIn('Dispatch')).toEqual([
@@ -1048,13 +1051,13 @@ describe('SettingsView', () => {
 
     it('puts the dispatch status line in Home’s detail on the Dashboards page, and none on Shared', async () => {
       answerDashboards();
-      renderView('dashboards');
+      await renderView('dashboards');
       await waitFor(() => expect(document.querySelector('.dash-page-detail')).not.toBeNull());
       const detail = document.querySelector('.dash-page-detail') as HTMLElement;
       expect(within(detail).getByText(/^dispatch/, { selector: '.dash-page-status' })).toBeInTheDocument();
 
       cleanup();
-      renderView('shared');
+      await renderView('shared');
       expect(screen.queryByText('Dispatch', { selector: '.set-name' })).toBeNull();
     });
 
@@ -1086,8 +1089,8 @@ describe('SettingsView', () => {
 
     /** `Segmented`'s pill variant, on every segmented row this page draws
      *  (§8.6's "the theme and density pickers take `Switch`'s pill shape"). */
-    it('draws its segmented rows in the pill skin', () => {
-      renderView();
+    it('draws its segmented rows in the pill skin', async () => {
+      await renderView();
       for (const label of ['Density', 'Text size', 'Content width', 'Archive after']) {
         expect(screen.getByRole('group', { name: label })).toHaveClass('ui-seg-pill');
       }

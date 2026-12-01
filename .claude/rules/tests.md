@@ -46,3 +46,6 @@ paths: ["test/**", ".claude/rules/**"]
   `tools/lib/`) — and BOTH sit at the `tools/` level on purpose: `test:skills`'s globs are `skills/*/tools/*.test.mjs` and `scripts/*.test.mjs`, so a file
   under `tools/lib/` matches neither and would never be run, which is the same as not existing. Why:
   [invariants.md](docs/subsystems/invariants.md#where-a-test-file-sits-decides-which-runner-executes-it)
+- **A jsdom test whose component fetches on mount settles that fetch inside `act()`** — await what it renders, else `settle()` (`test/helpers/settle.ts`) once
+  in the suite's render helper. `test/helpers/act-guard.ts` (`setupFilesAfterEnv`) fails any test that logs a React `not wrapped in act(...)` warning, naming
+  the component; never filter the warning or mock `console.error` to pass it. Reasoning in `docs/workflows/development.md` (#668).

@@ -122,7 +122,11 @@ wired through `setupFiles`). That default is not tidiness: any suite that builds
 real orchestrator state directory unless the suite overrode `BM_ORCH_HOME` — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
 have `pnpm test` start a real agent session against the developer's own repo. A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
 `BM_JIRA_LINKS_FILE` at a fresh temp path before every test, because the Jira link store is persisted and a second case would otherwise load the first case's
-links; a suite that sets the variable in its own `beforeEach` still wins.
+links; a suite that sets the variable in its own `beforeEach` still wins. A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
+`not wrapped in act(...)` warning and names the component (#668): a component that fetches on mount gets its mocked answer a microtask later, and a test that
+awaits only what it asserts let that `setState` land after it ended — 114 such warnings from 9 suites on every run, which buried any real race among them. The
+guard fails rather than filters, so a real one cannot be hidden, and touches no other `console.error`. The remedy is to await what the fetch renders, or, when
+the test has nothing of the fetch's to await, `settle()` (`test/helpers/settle.ts`) once inside the suite's render helper.
 
 Every fixture either runner creates lands in one per-run temp root, not in `/tmp` itself: jest's `globalSetup` points `TMPDIR` at a `bm-jest-<pid>-…`
 directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `test:skills` goes through `scripts/test-tmpdir.mjs`, which does the same around

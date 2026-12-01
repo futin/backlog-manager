@@ -18,6 +18,7 @@ import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
 import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
 import type { AgentsStatus, BacklogItem, OrchestratorRun, OrchestratorRunsPayload, ProjectOffers, ProjectSummary } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
+import { settle } from '../helpers/settle';
 
 // Same translation every other orchestrator suite (Task 8/10/11/12) already
 // applies: the fixture is plain JSON, so without this cast its string fields
@@ -543,7 +544,7 @@ describe('OrchestrateSheet', () => {
 
   type SheetProps = Partial<Parameters<typeof OrchestrateSheet>[0]>;
 
-  function renderSheet(props: SheetProps = {}) {
+  async function renderSheet(props: SheetProps = {}) {
     const onClose = jest.fn();
     const refresh = jest.fn();
     // A factory rather than one frozen element, so `rerender` below can hand
@@ -570,6 +571,9 @@ describe('OrchestrateSheet', () => {
       </SettingsProvider>
     );
     const { rerender } = render(ui({}));
+    // The sheet reads offers, merge-check, branches, the uncommitted flag and the review config on mount; most cases here are about none of them, so they
+    // land inside act() here rather than after the case has ended (#668). A case that needs one of those answers still awaits what it renders.
+    await settle();
     return { onClose, refresh, rerender: (over: SheetProps) => rerender(ui(over)) };
   }
 
@@ -682,7 +686,7 @@ describe('OrchestrateSheet', () => {
         dispatchDefaultEffort: 'low'
       })
     );
-    renderSheet({ spawnMaxPermission: 'acceptEdits' });
+    await renderSheet({ spawnMaxPermission: 'acceptEdits' });
     await toModes();
 
     expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('sonnet');
@@ -708,7 +712,7 @@ describe('OrchestrateSheet', () => {
   // too, and the ungroomed BUG that was already here now carries the load of
   // proving the fix was not over-applied into "groomed bugs and tasks only".
   // Against the old code the two `queryByText` lines fail.
-  it('previews only the open bugs and tasks a run can actually queue, and labels itself a preview', () => {
+  it('previews only the open bugs and tasks a run can actually queue, and labels itself a preview', async () => {
     // Every call overrides `path` along with `id`: `fakeItem`'s default path
     // names task-1 specifically, so leaving it unoverridden across the six
     // items here would collide `queue`'s own `key={item.path}` six ways.
@@ -757,7 +761,7 @@ describe('OrchestrateSheet', () => {
         path: '/abs/alpha/backlog/out-of-scope/oos-1.md'
       })
     ];
-    renderSheet({ items });
+    await renderSheet({ items });
 
     expect(screen.getByText('Groomed task')).toBeInTheDocument();
     // An ungroomed BUG stays: the run queues it, gates it, and reports it as
@@ -774,16 +778,16 @@ describe('OrchestrateSheet', () => {
     expect(screen.getByText(/preview/i)).toBeInTheDocument();
   });
 
-  it('says so, rather than rendering an empty box, when nothing in the project is queueable', () => {
-    renderSheet({ items: [fakeItem({ status: 'done' })] });
+  it('says so, rather than rendering an empty box, when nothing in the project is queueable', async () => {
+    await renderSheet({ items: [fakeItem({ status: 'done' })] });
     expect(screen.getByText(/nothing groomed and open/i)).toBeInTheDocument();
   });
 
   // The empty-state's other route, and the one the section filter opened: a
   // project whose only open work is ideas has a non-empty `items` array and
   // still nothing an orchestrate run could queue.
-  it('says so when the only open items are in sections a run never touches', () => {
-    renderSheet({ items: [fakeItem({ id: 'idea-9', section: 'ideas', groomed: null, title: 'Just an idea' })] });
+  it('says so when the only open items are in sections a run never touches', async () => {
+    await renderSheet({ items: [fakeItem({ id: 'idea-9', section: 'ideas', groomed: null, title: 'Just an idea' })] });
     expect(screen.getByText(/nothing groomed and open/i)).toBeInTheDocument();
     expect(screen.queryByText('Just an idea')).not.toBeInTheDocument();
   });
@@ -791,7 +795,7 @@ describe('OrchestrateSheet', () => {
   // --- Test case 6 ---------------------------------------------------
   it('starts with exactly the picked project/model/effort/permissionMode and refreshes on success', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await userEvent.selectOptions(screen.getByLabelText('Model'), 'opus');
@@ -821,7 +825,7 @@ describe('OrchestrateSheet', () => {
   // unmounts the field and discards its draft; coming back remounts it from the committed value, so start is live again.
   it('disables start while the small-group limit is invalid, and a valid number or a remount from step 2 re-enables it', async () => {
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
     const section = await screen.findByRole('group', { name: 'Reviewer' });
     const limit = within(section).getByRole('spinbutton', { name: 'Small group limit' });
@@ -852,7 +856,7 @@ describe('OrchestrateSheet', () => {
       starts += 1;
       return new Promise(() => {});
     }) as jest.Mock;
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     doubleClick(screen.getByRole('button', { name: 'start' }));
@@ -862,7 +866,7 @@ describe('OrchestrateSheet', () => {
 
   it('omits model and effort when both are left on default', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -884,7 +888,7 @@ describe('OrchestrateSheet', () => {
       status: 409,
       body: { error: 'a run is already in progress for this project (run-9)', code: RUN_IN_PROGRESS_CODE }
     });
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -909,7 +913,7 @@ describe('OrchestrateSheet', () => {
       status: 409,
       body: { error: 'nope, not right now', code: RUN_IN_PROGRESS_CODE }
     });
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -936,7 +940,7 @@ describe('OrchestrateSheet', () => {
       status: 409,
       body: { error: 'the dashboard does not list /abs/alpha — most likely no Claude session there inside its LOOKBACK_HOURS' }
     });
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -954,7 +958,7 @@ describe('OrchestrateSheet', () => {
   // genuinely resolve.
   it('leaves the sheet open and retryable for any other error', async () => {
     stubOrchestrate({ ok: false, status: 502, body: { error: 'dashboard unreachable' } });
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -993,8 +997,8 @@ describe('OrchestrateSheet', () => {
      from changing what the sheet MEANS. Someone who opens Orchestrate and
      presses start without noticing the checkboxes has always got a
      whole-queue drain, and must keep getting one. */
-  it('checks every previewed row when it opens', () => {
-    renderSheet({ items: THREE });
+  it('checks every previewed row when it opens', async () => {
+    await renderSheet({ items: THREE });
     const boxes = screen.getAllByRole('checkbox');
     expect(boxes).toHaveLength(3);
     expect(boxes.every((b) => (b as HTMLInputElement).checked)).toBe(true);
@@ -1013,7 +1017,7 @@ describe('OrchestrateSheet', () => {
      draining everything. */
   it('sends no ids at all when nothing was unchecked (brief case 8)', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await toModes();
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -1024,7 +1028,7 @@ describe('OrchestrateSheet', () => {
 
   it('sends exactly the still-checked ids, in board order, once one is unchecked', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(boxFor('task-1'));
     await toModes();
@@ -1055,7 +1059,7 @@ describe('OrchestrateSheet', () => {
      all" is a strictly stronger claim than the old "start is disabled". */
   it('disables next, with a reason, when every row is unchecked', async () => {
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(screen.getByRole('button', { name: /select none/i }));
 
@@ -1066,7 +1070,7 @@ describe('OrchestrateSheet', () => {
 
   it('re-enables next as soon as one row is checked again', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(screen.getByRole('button', { name: /select none/i }));
     await userEvent.click(boxFor('task-2'));
@@ -1094,7 +1098,7 @@ describe('OrchestrateSheet', () => {
      case above describes. */
   it('goes back to sending no ids after select-none then select-all', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(screen.getByRole('button', { name: /select none/i }));
     await userEvent.click(screen.getByRole('button', { name: /select all/i }));
@@ -1112,7 +1116,7 @@ describe('OrchestrateSheet', () => {
      claiming an authority over the gate that it explicitly does not have. */
   it('lets an ungroomed row be selected like any other', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({
+    await renderSheet({
       items: [
         ...THREE,
         fakeItem({
@@ -1147,7 +1151,7 @@ describe('OrchestrateSheet', () => {
      list, so a narrowed selection needs its own sentence — this is the last
      screen before a multi-hour unattended operation. */
   it('says the run is narrowed once a subset is selected, and not before', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
     expect(screen.queryByText(/only the 2 selected/i)).not.toBeInTheDocument();
 
     await userEvent.click(boxFor('task-1'));
@@ -1160,7 +1164,7 @@ describe('OrchestrateSheet', () => {
      directly above the message explaining that it cannot. Caught by looking
      at the real sheet, not by the case above, which never reaches zero. */
   it('drops the narrowed sentence entirely when nothing is selected', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(screen.getByRole('button', { name: /select none/i }));
 
@@ -1176,7 +1180,7 @@ describe('OrchestrateSheet', () => {
      the strength of a derivation it already admits is not authoritative. */
   it('leaves start live for an empty queue, with no ids and no checkboxes', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: [fakeItem({ status: 'done' })] });
+    await renderSheet({ items: [fakeItem({ status: 'done' })] });
 
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     // An empty queue is emphatically NOT the "nothing ticked" state task-20's
@@ -1202,7 +1206,7 @@ describe('OrchestrateSheet', () => {
   // --- Test case 1 -----------------------------------------------------
   it('seeds the merge-mode picker from the Settings default "branch"', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
-    renderSheet();
+    await renderSheet();
     await toModes();
     const picker = screen.getByLabelText('Merge mode') as HTMLSelectElement;
     expect(picker.value).toBe('branch');
@@ -1226,7 +1230,7 @@ describe('OrchestrateSheet', () => {
     // branch read answered — that is what puts a second branch in the Base
     // picker for it to select, the same setup the base-picker cases below use.
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     await userEvent.selectOptions(screen.getByLabelText('Base branch'), 'feature/x');
@@ -1239,7 +1243,7 @@ describe('OrchestrateSheet', () => {
   // --- pr mode (spec §5): the option is offered by the project's source ------
   it('offers the pr option for a tracker project and posts mergeMode pr when it is picked', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ source: 'github' });
+    await renderSheet({ source: 'github' });
     await toModes();
 
     const picker = screen.getByLabelText('Merge mode') as HTMLSelectElement;
@@ -1261,7 +1265,7 @@ describe('OrchestrateSheet', () => {
   ])('offers no pr option for %s and falls a stored pr default back to merge', async (_name, source) => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ source });
+    await renderSheet({ source });
     await toModes();
 
     const picker = screen.getByLabelText('Merge mode') as HTMLSelectElement;
@@ -1277,7 +1281,7 @@ describe('OrchestrateSheet', () => {
   it('keeps a stored branch default on a files project', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ source: 'files' });
+    await renderSheet({ source: 'files' });
     await toModes();
 
     expect((screen.getByLabelText('Merge mode') as HTMLSelectElement).value).toBe('branch');
@@ -1290,7 +1294,7 @@ describe('OrchestrateSheet', () => {
   it('sends the picked mergeMode once the user switches away from the seeded default', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     await userEvent.selectOptions(screen.getByLabelText('Merge mode'), 'merge');
@@ -1308,7 +1312,7 @@ describe('OrchestrateSheet', () => {
   // hint — that is cases 4/5/6/7's job below.)
   it('sends the Settings default mergeMode on an untouched launch, never omitted', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
@@ -1320,7 +1324,7 @@ describe('OrchestrateSheet', () => {
   // --- Test case 4 -----------------------------------------------------
   it('shows the setup hint, naming the file and the JSON to paste, when merge-check reports no coverage', async () => {
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     // `findBy`, not a synchronous `getBy`: the hint depends on the
@@ -1339,7 +1343,7 @@ describe('OrchestrateSheet', () => {
   it('shows the setup hint for pr mode as it does for merge mode', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
-    renderSheet({ source: 'github' });
+    await renderSheet({ source: 'github' });
     await toModes();
 
     expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
@@ -1348,7 +1352,7 @@ describe('OrchestrateSheet', () => {
   it('shows no setup hint for branch mode even when merge-check reports no coverage', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
-    renderSheet({ source: 'github' });
+    await renderSheet({ source: 'github' });
     await toModes();
 
     // Switch through pr and back so the effect has been asked to fetch once and must hide what it fetched on leaving: a hint that lingered after the
@@ -1395,7 +1399,7 @@ describe('OrchestrateSheet', () => {
           settle = resolve;
         })
     ) as jest.Mock;
-    renderSheet();
+    await renderSheet();
     // Step 3 is where the hint lives since task-20, so the absence claim
     // below has to be made from there — asserted on step 1 it would pass for
     // the wrong reason, on a screen that never renders a hint at all.
@@ -1433,7 +1437,7 @@ describe('OrchestrateSheet', () => {
           settle = resolve;
         })
     ) as jest.Mock;
-    renderSheet();
+    await renderSheet();
     // Step 3 is where the hint lives since task-20, so the absence claim
     // below has to be made from there — asserted on step 1 it would pass for
     // the wrong reason, on a screen that never renders a hint at all.
@@ -1459,7 +1463,7 @@ describe('OrchestrateSheet', () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
     const fetchSpy = jest.fn();
     global.fetch = fetchSpy as unknown as jest.Mock;
-    renderSheet();
+    await renderSheet();
     // Walking to step 3 must not provoke the request either — the effect's
     // `mergeMode !== 'merge'` branch is what refuses it, and no amount of
     // navigation changes `mergeMode`.
@@ -1552,7 +1556,7 @@ describe('OrchestrateSheet', () => {
         json: () => Promise.resolve({ sessionId: 'sess-9' })
       } as Response);
     }) as jest.Mock;
-    const { onClose, refresh } = renderSheet();
+    const { onClose, refresh } = await renderSheet();
     await toModes();
 
     await act(async () => {
@@ -1587,8 +1591,8 @@ describe('OrchestrateSheet', () => {
   // file down with it, which is the point.
   // =====================================================================
 
-  it('opens on step 1 — the queue and a next control, with no start and no pickers', () => {
-    renderSheet({ items: THREE });
+  it('opens on step 1 — the queue and a next control, with no start and no pickers', async () => {
+    await renderSheet({ items: THREE });
 
     expect(screen.getByTestId('orchestrate-step-items')).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox')).toHaveLength(3);
@@ -1601,7 +1605,7 @@ describe('OrchestrateSheet', () => {
 
   it('puts all five pickers on step 3 and none of them before it', async () => {
     const labels = ['Permission mode', 'Model', 'Effort', 'Merge mode', 'Question mode'];
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     for (const label of labels) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
 
@@ -1615,7 +1619,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('lists exactly the selected ids in queue order on step 2, then reaches the modes', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(boxFor('task-1'));
     await userEvent.click(screen.getByRole('button', { name: 'next' }));
@@ -1631,7 +1635,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('goes back through step 2 to step 1 with the selection intact', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await userEvent.click(boxFor('task-1'));
     await toModes();
@@ -1650,7 +1654,7 @@ describe('OrchestrateSheet', () => {
 
   it('seeds the question-mode picker from Settings and names the outcomes, never the flag', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultQuestionMode: 'decide' }));
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     const picker = screen.getByLabelText('Question mode') as HTMLSelectElement;
@@ -1666,7 +1670,7 @@ describe('OrchestrateSheet', () => {
      whenever `AskUserQuestion` is reachable, so a board-started run is
      choosing between skipping the item and letting the runner answer. */
   it('carries the question-mode doctrine beside the picker', async () => {
-    renderSheet();
+    await renderSheet();
     await toModes();
     expect(screen.getByText(/AskUserQuestion/)).toBeInTheDocument();
   });
@@ -1678,7 +1682,7 @@ describe('OrchestrateSheet', () => {
      every launch, both values" actually means. */
   it('sends the picked questionMode once the user switches away from the seeded default', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     await userEvent.selectOptions(screen.getByLabelText('Question mode'), 'decide');
@@ -1711,7 +1715,7 @@ describe('OrchestrateSheet', () => {
   const toOrder = (): Promise<void> => userEvent.click(screen.getByRole('button', { name: 'next' }));
 
   it('disables up on the first row and down on the last, and nothing else', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
     await toOrder();
 
     expect(screen.getByRole('button', { name: 'move bug-1 up' })).toBeDisabled();
@@ -1721,7 +1725,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('moves a row down and a row up', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
     await toOrder();
     expect(orderRows()).toEqual(['bug-1', 'task-1', 'task-2']);
 
@@ -1737,7 +1741,7 @@ describe('OrchestrateSheet', () => {
      carry an explicit list, because an order IS a membership decision. */
   it('sends every id in the chosen order once anything is reordered, with nothing deselected', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await toOrder();
     await userEvent.click(screen.getByRole('button', { name: 'move bug-1 down' }));
@@ -1761,7 +1765,7 @@ describe('OrchestrateSheet', () => {
      all" already has against "select none". */
   it('resets to queue order, and back to sending no ids at all', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
 
     await toOrder();
     expect(screen.getByRole('button', { name: 'reset order' })).toBeDisabled();
@@ -1790,7 +1794,7 @@ describe('OrchestrateSheet', () => {
      a queue that moved underneath an open sheet. */
   it('drops an id that leaves the queue and appends one that joins', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    const { rerender } = renderSheet({ items: THREE });
+    const { rerender } = await renderSheet({ items: THREE });
 
     await toOrder();
     await userEvent.click(screen.getByRole('button', { name: 'move bug-1 down' }));
@@ -1825,7 +1829,7 @@ describe('OrchestrateSheet', () => {
      name which one, because `BacklogItem` carries no `runnerFix` and the
      marker's authority is the blob at `<base>`. */
   it('renders the pinning note and the runner-fix note on step 2', async () => {
-    renderSheet({ items: THREE });
+    await renderSheet({ items: THREE });
     await toOrder();
 
     expect(screen.getByText(/pins this run to these items/i)).toBeInTheDocument();
@@ -1833,7 +1837,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('closes on Escape', async () => {
-    const { onClose } = renderSheet();
+    const { onClose } = await renderSheet();
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalled();
   });
@@ -1847,7 +1851,7 @@ describe('OrchestrateSheet', () => {
 
   it('offers the branches the read returned and sends the picked one', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     await userEvent.selectOptions(screen.getByLabelText('Base branch'), 'feature/x');
@@ -1868,7 +1872,7 @@ describe('OrchestrateSheet', () => {
       JSON.stringify({ orchestrateDefaultBase: 'feature/x', orchestrateDefaultMergeMode: 'merge' })
     );
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     expect((screen.getByLabelText('Base branch') as HTMLSelectElement).value).toBe('main');
@@ -1884,7 +1888,7 @@ describe('OrchestrateSheet', () => {
     // alternatives — a sheet that refused to start here would fail every
     // ordinary run over a feature that run never used.
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
-    renderSheet();
+    await renderSheet();
     await toModes();
 
     expect((screen.getByLabelText('Base branch') as HTMLSelectElement).value).toBe('main');
@@ -1896,7 +1900,7 @@ describe('OrchestrateSheet', () => {
   // #285: the branch list is a `useFetched` read — anything but `ok` reads as `['main']`, and an `ok` lacking `main` gets it unioned in front.
   it('offers exactly one base, main, when the branch read fails', async () => {
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
-    renderSheet();
+    await renderSheet();
     await toModes();
     const options = [...(screen.getByLabelText('Base branch') as HTMLSelectElement).options].map((o) => o.value);
     expect(options).toEqual(['main']);
@@ -1904,7 +1908,7 @@ describe('OrchestrateSheet', () => {
 
   it('puts main first when the branch read lacks it', async () => {
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'nomain');
-    renderSheet();
+    await renderSheet();
     await toModes();
     await waitFor(() => expect((screen.getByLabelText('Base branch') as HTMLSelectElement).options).toHaveLength(3));
     const options = [...(screen.getByLabelText('Base branch') as HTMLSelectElement).options].map((o) => o.value);
@@ -1916,7 +1920,7 @@ describe('OrchestrateSheet', () => {
     // it: that note is about a CHOICE and so is true of both its values, while
     // this one is about a consequence only one value has.
     stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    renderSheet();
+    await renderSheet();
     await toModes();
     expect(screen.queryByText(/is never written/i)).not.toBeInTheDocument();
 
@@ -1935,7 +1939,7 @@ describe('OrchestrateSheet', () => {
 
     it('draws no group for home-only offers and sends the body it always sent, with no machine key', async () => {
       const calls = stubOrchestrate(OK, covered, 'ok', homeOnly());
-      renderSheet();
+      await renderSheet();
       await toModes();
       expect(screen.queryByRole('group', { name: 'Run on' })).not.toBeInTheDocument();
       await waitFor(() => expect(screen.getByRole('button', { name: 'start' })).toBeEnabled());
@@ -1947,7 +1951,7 @@ describe('OrchestrateSheet', () => {
 
     it('starts on the suggested machine, locked: Merge mode at PR with its hint, Model and Effort narrowed with no hint of their own, the button naming the machine', async () => {
       const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
-      renderSheet();
+      await renderSheet();
       await toModes();
       const start = await screen.findByRole('button', { name: 'Start on Pro' });
       await waitFor(() => expect(start).toBeEnabled());
@@ -1979,7 +1983,7 @@ describe('OrchestrateSheet', () => {
 
     it('puts the group above every other field of the step', async () => {
       stubOrchestrate(OK, covered, 'ok', proSuggested());
-      renderSheet();
+      await renderSheet();
       await toModes();
       const group = await screen.findByRole('group', { name: 'Run on' });
       const permission = screen.getByLabelText('Permission mode');
@@ -1990,7 +1994,7 @@ describe('OrchestrateSheet', () => {
     it('gives Merge mode back and keeps the narrowed model on the Settings default when the person switches back to home', async () => {
       localStorage.setItem('backlog-manager.settings', JSON.stringify({ dispatchDefaultModel: 'opus', orchestrateDefaultMergeMode: 'branch' }));
       const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
-      renderSheet();
+      await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
 
@@ -2019,7 +2023,7 @@ describe('OrchestrateSheet', () => {
 
     it('sends no model or effort on home after the suggested Pro, with default Settings (final-review I4)', async () => {
       const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
-      renderSheet();
+      await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
       await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
@@ -2034,7 +2038,7 @@ describe('OrchestrateSheet', () => {
 
     it('does not ask for the local merge-check while a remote machine is picked', async () => {
       const calls = stubOrchestrate(OK, { covered: false, source: null }, 'ok', proSuggested());
-      renderSheet();
+      await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
       expect(screen.queryByText(/settings\.local\.json/)).not.toBeInTheDocument();
@@ -2044,7 +2048,7 @@ describe('OrchestrateSheet', () => {
     it("shows the server's 409 in the error slot and stays open", async () => {
       const refusal = 'Pro is not offered for alpha: dashboard unreachable — connect ECONNREFUSED';
       stubOrchestrate({ ok: false, status: 409, body: { error: refusal } }, covered, 'ok', proSuggested());
-      const { onClose } = renderSheet();
+      const { onClose } = await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
       await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
@@ -2055,7 +2059,7 @@ describe('OrchestrateSheet', () => {
 
     it('keeps start disabled while the offers load', async () => {
       stubOrchestrate(OK, covered, 'ok', 'pending');
-      renderSheet();
+      await renderSheet();
       await toModes();
       expect(screen.getByRole('button', { name: 'start' })).toBeDisabled();
     });
@@ -2066,7 +2070,7 @@ describe('OrchestrateSheet', () => {
         machines: [homeOffer({ offered: false, reason: 'dashboard unreachable — down', usage: null }), proOffer({ offered: false, reason: 'sync is off for o/r on Pro', usage: null })],
         suggestion: null
       });
-      renderSheet();
+      await renderSheet();
       await toModes();
       await screen.findByText(NO_MACHINE_TEXT);
       expect(screen.getByRole('button', { name: 'start' })).toBeDisabled();
@@ -2074,7 +2078,7 @@ describe('OrchestrateSheet', () => {
 
     it('runs here, and says so, when the machine list cannot be read', async () => {
       const calls = stubOrchestrate(OK, covered, 'ok', 'reject');
-      renderSheet();
+      await renderSheet();
       await toModes();
       expect(await screen.findByText(/could not load the machine list/i)).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'start' }));

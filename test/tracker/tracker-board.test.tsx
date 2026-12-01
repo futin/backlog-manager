@@ -14,6 +14,7 @@ import { BOARD_TRACKER_POLL_MS } from '../../client/src/hooks/useBoard';
 import { TRACKER_POLL_MS } from '../../server/src/tracker/poller.service';
 import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
+import { settle } from '../helpers/settle';
 
 /**
  * What a tracker project looks like ON THE BOARD (task-45, spec §5.5): the
@@ -517,6 +518,8 @@ describe('a tracker project whose sync is off (#17)', () => {
       const after = (global.fetch as jest.Mock).mock.calls.filter(([u]) => String(u).includes('/api/projects')).length;
       if (polls) expect(after).toBeGreaterThan(before);
       else expect(after).toBe(before);
+      // The timer's re-read answers what the board already draws, so there is nothing new to await — settled here, inside act(), on the fake clock (#668).
+      await settle();
     } finally {
       jest.useRealTimers();
     }

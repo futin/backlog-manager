@@ -30,6 +30,7 @@ import type {
   JiraStatusPayload,
   ReviewHalf
 } from '../../shared/types';
+import { settle } from '../helpers/settle';
 
 /*
   Jira › the launch sheet (Jira phase 5, Task 9; spec §7, §8; DESIGN.md §8.7 Sheet and §8.9) — the real sheet over a mocked `fetch`, rendered directly:
@@ -218,8 +219,16 @@ type ReviewProp =
 
 type SessionLink = JiraSessionsPayload['links'][number];
 
-function mount(
-  opts: { initialAction?: JiraAction; status?: Partial<JiraStatusPayload>; issue?: JiraIssue; review?: ReviewProp; links?: SessionLink[] } = {}
+async function mount(
+  opts: {
+    initialAction?: JiraAction;
+    status?: Partial<JiraStatusPayload>;
+    issue?: JiraIssue;
+    review?: ReviewProp;
+    links?: SessionLink[];
+    /** `false` for a case that asserts what the sheet draws BEFORE its reads land; it must then await what they render itself. */
+    settled?: boolean;
+  } = {}
 ) {
   onClose = jest.fn();
   onStarted = jest.fn();
@@ -241,6 +250,9 @@ function mount(
   };
   let current = opts.status;
   const view = render(tree(current));
+  // The agents-status and held reads land here, inside act(), rather than after a case that never awaits them has ended (#668). A read the case holds
+  // open (`'pending'` refs, `detailGate`) never resolves, so it is untouched by this and still lets a case act before it lands.
+  if (opts.settled !== false) await settle();
   /** The shell's status landing after the sheet is open — the same sheet, a new context value. */
   return {
     ...view,
@@ -264,7 +276,7 @@ const dispatchBody = (): Record<string, unknown> => JSON.parse(String(calls.filt
 
 /** Mounted, the status answered and the preview landed — what nearly every case starts from. */
 async function ready(opts: Parameters<typeof mount>[0] = {}): Promise<void> {
-  mount(opts);
+  await mount(opts);
   await waitFor(() => expect(promptBox().value).not.toBe(''));
   await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
 }
@@ -279,7 +291,7 @@ describe('JiraLaunchSheet — the gate', () => {
   });
 
   it('draws no Start before the dashboard has answered, rather than a dead one', async () => {
-    mount();
+    await mount({ settled: false });
     expect(screen.queryByRole('button', { name: 'Start session' })).not.toBeInTheDocument();
     await waitFor(() => expect(startButton()).toBeInTheDocument());
   });
@@ -287,7 +299,7 @@ describe('JiraLaunchSheet — the gate', () => {
   it('draws no Start with agents off while several paths are mapped and none is picked, and keeps Copy prompt', async () => {
     server.agents = agents({ enabled: false });
     setClipboard({ writeText: jest.fn().mockResolvedValue(undefined) });
-    mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
+    await mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
     await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
     await within(dialog()).findByRole('group', { name: 'Repository' });
     expect(screen.queryByRole('button', { name: 'Start session' })).not.toBeInTheDocument();
@@ -295,7 +307,7 @@ describe('JiraLaunchSheet — the gate', () => {
   });
 
   it('disables Start with the choose-a-repository reason while agents are on, several paths are mapped and none is picked', async () => {
-    mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
+    await mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
     await waitFor(() => expect(startButton()).toBeDisabled());
     expect(startButton()).toHaveAttribute('title', expect.stringContaining('choose a repository'));
   });
@@ -318,7 +330,7 @@ describe('JiraLaunchSheet — the repository', () => {
   });
 
   it('preselects a single mapped path whose mapping arrives after the sheet is open', async () => {
-    const view = mount({ status: { repos: {} } });
+    const view = await mount({ status: { repos: {} } });
     expect(within(dialog()).queryByText('~/pay')).not.toBeInTheDocument();
     expect(promptReads()).toHaveLength(0);
     view.withStatus({ repos: { PAY: ['/Users/ada/pay'] } });
@@ -328,7 +340,7 @@ describe('JiraLaunchSheet — the repository', () => {
   });
 
   it('offers a segmented control of basenames for two paths, none pressed, and previews nothing until one is picked', async () => {
-    mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
+    await mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
     const group = await within(dialog()).findByRole('group', { name: 'Repository' });
     expect(within(group).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('title')])).toEqual([
       ['pay', 'false', '/Users/ada/pay'],
@@ -345,13 +357,13 @@ describe('JiraLaunchSheet — the repository', () => {
 
 describe('JiraLaunchSheet — repository control shape', () => {
   it('falls back to a select when there are five paths', async () => {
-    mount({ status: { repos: { PAY: ['/a/one', '/a/two', '/a/three', '/a/four', '/a/five'] } } });
+    await mount({ status: { repos: { PAY: ['/a/one', '/a/two', '/a/three', '/a/four', '/a/five'] } } });
     expect(await within(dialog()).findByRole('combobox', { name: 'Repository' })).toBeInTheDocument();
     expect(within(dialog()).queryByRole('group', { name: 'Repository' })).not.toBeInTheDocument();
   });
 
   it('falls back to a select when two paths share a basename, so the labels stay distinguishable', async () => {
-    mount({ status: { repos: { PAY: ['/a/api', '/b/api'] } } });
+    await mount({ status: { repos: { PAY: ['/a/api', '/b/api'] } } });
     expect(await within(dialog()).findByRole('combobox', { name: 'Repository' })).toBeInTheDocument();
     expect(within(dialog()).queryByRole('group', { name: 'Repository' })).not.toBeInTheDocument();
   });
@@ -377,7 +389,7 @@ describe('JiraLaunchSheet — the action tiles', () => {
   });
 
   it('keeps the stale skill of a deleted action as the Skill select\'s value', async () => {
-    mount({ initialAction: { skill: 's_deadbeef' } });
+    await mount({ initialAction: { skill: 's_deadbeef' } });
     expect(within(dialog()).getByRole('combobox', { name: 'Skill' })).toHaveValue('skill:s_deadbeef');
     expect(tile('A skill')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -509,7 +521,7 @@ describe('JiraLaunchSheet — the action and the preview', () => {
 
   it('shows a refusal in the preview\'s place and keeps Start disabled for a skill that is gone', async () => {
     server.prompt = () => ({ status: 400, body: 'unknown skill s_deadbeef' });
-    mount({ initialAction: { skill: 's_deadbeef' } });
+    await mount({ initialAction: { skill: 's_deadbeef' } });
     expect(await within(dialog()).findByText('unknown skill s_deadbeef')).toBeInTheDocument();
     expect(within(dialog()).queryByLabelText('Prompt')).not.toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
@@ -806,7 +818,7 @@ describe('JiraLaunchSheet — the branch', () => {
       repo === '/Users/ada/pay'
         ? { status: 200, body: refsOf(repo, [refBranch('pay-131-a', { ticket: true })]) }
         : { status: 200, body: refsOf(repo, [], { defaultBase: 'main' }) };
-    mount({ status: TWO });
+    await mount({ status: TWO });
     await within(dialog()).findByRole('group', { name: 'Repository' });
     expect(modeButton('New')).toBeDisabled();
 
@@ -829,7 +841,7 @@ describe('JiraLaunchSheet — the branch', () => {
   // I1 (Task 8 review): going back to A before B's refs answer is still a repo change — A's refs landing again re-seed, whatever the person typed in A.
   it('puts A\'s defaults back after an edit in A and a quick A → B → A, B\'s refs never answering', async () => {
     server.refs = (repo) => (repo === '/Users/ada/pay' ? { status: 200, body: refsOf(repo) } : 'pending');
-    mount({ status: TWO });
+    await mount({ status: TWO });
     await within(dialog()).findByRole('group', { name: 'Repository' });
     await userEvent.click(repoPick('pay'));
     await waitFor(() => expect(pressed()).toBe('New'));
@@ -843,7 +855,7 @@ describe('JiraLaunchSheet — the branch', () => {
 
   it('an action change while B is pending does not leave B\'s stored defaults on A', async () => {
     server.refs = (repo) => (repo === '/Users/ada/pay' ? { status: 200, body: refsOf(repo, [refBranch('pay-131-a', { ticket: true })]) } : 'pending');
-    mount({ status: { ...TWO, repoDefaults: { '/Users/ada/pay-web': { base: 'main', namePattern: 'feature/{key}-{slug}' } } } });
+    await mount({ status: { ...TWO, repoDefaults: { '/Users/ada/pay-web': { base: 'main', namePattern: 'feature/{key}-{slug}' } } } });
     await within(dialog()).findByRole('group', { name: 'Repository' });
     await userEvent.click(repoPick('pay'));
     await waitFor(() => expect(pressed()).toBe('Continue'));
@@ -1009,7 +1021,7 @@ describe('JiraLaunchSheet — the branch', () => {
 
   it('an empty base in the unavailable form is refused before Start', async () => {
     server.refs = (repo) => ({ status: 200, body: { repo, available: false, reason: 'does not exist' } });
-    mount();
+    await mount();
     expect(await within(dialog()).findByText('base is required for a new branch')).toBeInTheDocument();
     await waitFor(() => expect(startButton()).toBeDisabled());
     // A refused choice asks for no preview: the server would refuse it with the same sentence.
@@ -1242,7 +1254,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
   const field = (name: string): HTMLInputElement | HTMLSelectElement => within(dialog()).getByLabelText(name) as HTMLInputElement | HTMLSelectElement;
 
   it('selects the last session\'s repository among several, previews against it, and says it was prefilled', async () => {
-    mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web' })] });
+    await mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web' })] });
     await waitFor(() => expect(promptBox().value).toBe('prompt for execute in /Users/ada/pay-web'));
     expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
     expect(promptReads()[0].searchParams.get('repo')).toBe('/Users/ada/pay-web');
@@ -1250,7 +1262,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
   });
 
   it('seeds nothing from a repository the project no longer maps, and draws no hint when nothing else was taken', async () => {
-    mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/elsewhere' })] });
+    await mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/elsewhere' })] });
     await within(dialog()).findByRole('group', { name: 'Repository' });
     await waitFor(() => expect(startButton()).toBeDisabled());
     expect(pressedIn('Repository')).toBeNull();
@@ -1297,7 +1309,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
       status: 200,
       body: refsOf(repo, [refBranch('pay-131-a', { ticket: true }), refBranch('pay-131-b', { ticket: true })])
     });
-    mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web', branch: 'pay-131-b' })] });
+    await mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web', branch: 'pay-131-b' })] });
     await waitFor(() => expect(pressedIn('Branch mode')).toBe('Continue'));
     expect(field('Branch').value).toBe('pay-131-b');
     expect(hint()).toBeInTheDocument();
@@ -1316,7 +1328,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
 
   it('no session on this ticket: no hint, and every control as before', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
-    mount({ status: TWO, links: [linkOf({ key: 'PAY-999', repo: '/Users/ada/pay-web', surface: 'desktop' })] });
+    await mount({ status: TWO, links: [linkOf({ key: 'PAY-999', repo: '/Users/ada/pay-web', surface: 'desktop' })] });
     await waitFor(() => expect(within(dialog()).queryByRole('group', { name: 'Open in' })).toBeInTheDocument());
     expect(pressedIn('Open in')).toBe('Dashboard');
     expect(pressedIn('Repository')).toBeNull();
@@ -1325,7 +1337,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
 
   it('a later sessions payload never moves a field the reader set, nor one the first payload seeded', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
-    const view = mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web', surface: 'desktop' })] });
+    const view = await mount({ status: TWO, links: [linkOf({ repo: '/Users/ada/pay-web', surface: 'desktop' })] });
     await waitFor(() => expect(pressedIn('Open in')).toBe('Desktop'));
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Dashboard' }));
     view.withSessions([linkOf({ repo: '/Users/ada/pay', surface: 'desktop', startedAt: hoursAgo(0), sessionId: 'sess-2' })]);
@@ -1335,7 +1347,7 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
 
   it('a review sheet takes nothing from the session', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
-    mount({
+    await mount({
       initialAction: 'review',
       review: { half: 'request', mr: { project: 'pay/pay', iid: 7, sourceBranch: 'pay-131-mr' }, repos: ['/Users/ada/pay', '/Users/ada/pay-web'] },
       links: [linkOf({ repo: '/Users/ada/pay-web', surface: 'dashboard', branch: 'pay-131-b' })]
@@ -1458,7 +1470,7 @@ describe('JiraLaunchSheet — Copy prompt', () => {
   it('is disabled while there is no prompt to copy', async () => {
     server.prompt = () => ({ status: 400, body: 'prompt too long' });
     setClipboard({ writeText: jest.fn().mockResolvedValue(undefined) });
-    mount();
+    await mount();
     await within(dialog()).findByText('prompt too long');
     expect(copyButton()).toBeDisabled();
   });
@@ -1472,14 +1484,14 @@ describe('JiraLaunchSheet — Copy prompt', () => {
 describe('JiraLaunchSheet — review mode', () => {
   const REVIEW: ReviewProp = { half: 'fix', mr: { project: 'dev/pay', iid: 15958, sourceBranch: 'PAY-131-x' }, repos: ['/Users/ada/pay', '/Users/ada/pay-web'] };
   const reviewReady = async (over: Partial<Parameters<typeof mount>[0]> = {}, repoName = 'pay'): Promise<void> => {
-    mount({ initialAction: 'review', review: REVIEW, ...over });
+    await mount({ initialAction: 'review', review: REVIEW, ...over });
     await userEvent.click(repoPick(repoName));
     await waitFor(() => expect(promptBox().value).not.toBe(''));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
   };
 
-  it('draws exactly one pressed tile, titled for the half, with the skill named in its sub-line, and none of the usual three', () => {
-    mount({ initialAction: 'review', review: REVIEW });
+  it('draws exactly one pressed tile, titled for the half, with the skill named in its sub-line, and none of the usual three', async () => {
+    await mount({ initialAction: 'review', review: REVIEW });
     const tiles = within(within(dialog()).getByRole('group', { name: 'Action' })).getAllByRole('button');
     expect(tiles).toHaveLength(1);
     expect(tiles[0]).toHaveAccessibleName('Fix review');
@@ -1490,19 +1502,19 @@ describe('JiraLaunchSheet — review mode', () => {
     expect(within(dialog()).queryByRole('button', { name: 'A skill' })).not.toBeInTheDocument();
   });
 
-  it('titles the tile Request review for the request half', () => {
-    mount({ initialAction: 'review', review: { ...REVIEW, half: 'request' } });
+  it('titles the tile Request review for the request half', async () => {
+    await mount({ initialAction: 'review', review: { ...REVIEW, half: 'request' } });
     expect(tile('Request review')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('without a review there are the three usual tiles and no review tile', () => {
-    mount();
+  it('without a review there are the three usual tiles and no review tile', async () => {
+    await mount();
     const tiles = within(within(dialog()).getByRole('group', { name: 'Action' })).getAllByRole('button');
     expect(tiles.map((t) => t.getAttribute('aria-label'))).toEqual(['End to end', 'Ticket loaded', 'A skill']);
   });
 
-  it('lists exactly the review candidates as the repositories, not the project\'s other mapped paths', () => {
-    mount({ initialAction: 'review', review: { ...REVIEW, repos: ['/Users/ada/pay-web', '/Users/ada/pay'] }, status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web', '/Users/ada/other'] } } });
+  it('lists exactly the review candidates as the repositories, not the project\'s other mapped paths', async () => {
+    await mount({ initialAction: 'review', review: { ...REVIEW, repos: ['/Users/ada/pay-web', '/Users/ada/pay'] }, status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web', '/Users/ada/other'] } } });
     const group = within(dialog()).getByRole('group', { name: 'Repository' });
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['pay-web', 'pay']);
   });
@@ -1527,14 +1539,14 @@ describe('JiraLaunchSheet — review mode', () => {
   it('opens on Desktop when the dashboard can and defaults to it, and on Dashboard with no Open in control when it cannot', async () => {
     // The Settings default is Dashboard: a review sheet still seeds Desktop (spec §6), and a non-review sheet still follows the default.
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
-    mount({ initialAction: 'review', review: REVIEW });
+    await mount({ initialAction: 'review', review: REVIEW });
     await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Desktop' })).toHaveAttribute('aria-pressed', 'true'));
     cleanup();
-    mount({ initialAction: 'execute' });
+    await mount({ initialAction: 'execute' });
     await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Dashboard' })).toHaveAttribute('aria-pressed', 'true'));
     cleanup();
     server.agents = agents({ launchSurfaceDefault: 'desktop' });
-    mount({ initialAction: 'review', review: REVIEW });
+    await mount({ initialAction: 'review', review: REVIEW });
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/agents/status').length).toBeGreaterThan(1));
     expect(within(dialog()).queryByRole('group', { name: 'Open in' })).not.toBeInTheDocument();
   });
@@ -1610,7 +1622,7 @@ describe('JiraLaunchSheet — trigger-only review mode', () => {
   const REQUEST: ReviewProp = { half: 'request', mr: MR, repos: ['/Users/ada/pay', '/Users/ada/pay-web'] };
   const bodies = (): Record<string, unknown>[] => calls.filter((c) => c.url === '/api/agents/dispatch-jira').map((c) => JSON.parse(String(c.init?.body)));
   const open = async (review: ReviewProp): Promise<void> => {
-    mount({ initialAction: 'review', review });
+    await mount({ initialAction: 'review', review });
     await userEvent.click(repoPick('pay'));
     await waitFor(() => expect(promptBox().value).not.toBe(''));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/status')).toBe(true));
@@ -1826,12 +1838,12 @@ describe('JiraLaunchSheet — review skill mode', () => {
   };
   const REVIEW: ReviewProp = { skill: RSKILL.id, mr: MR, repos: ['/Users/ada/pay'] };
   const skillReady = async (): Promise<void> => {
-    mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [SKILL, RSKILL] } });
+    await mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [SKILL, RSKILL] } });
     await waitFor(() => expect(promptBox().value).not.toBe(''));
   };
 
-  it('draws one pressed inert tile titled with the skill and on !iid · source', () => {
-    mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [SKILL, RSKILL] } });
+  it('draws one pressed inert tile titled with the skill and on !iid · source', async () => {
+    await mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [SKILL, RSKILL] } });
     const tiles = within(within(dialog()).getByRole('group', { name: 'Action' })).getAllByRole('button');
     expect(tiles).toHaveLength(1);
     expect(tiles[0]).toHaveAccessibleName('Deep review');
@@ -1874,7 +1886,7 @@ describe('JiraLaunchSheet — review skill mode', () => {
 
   it('seeds Desktop when available', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
-    mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [RSKILL] } });
+    await mount({ initialAction: { skill: RSKILL.id }, review: REVIEW, status: { skills: [RSKILL] } });
     await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Desktop' })).toHaveAttribute('aria-pressed', 'true'));
   });
 });

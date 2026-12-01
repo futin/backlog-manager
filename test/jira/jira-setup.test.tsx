@@ -1227,7 +1227,7 @@ describe('the Connection banner', () => {
     expect(within(banner).getByText('Healthy')).toHaveClass('ui-pill-live');
   });
 
-  it('draws no health pill before the first status read: Connecting… and no Healthy', () => {
+  it('draws no health pill before the first status read: Connecting… and no Healthy', async () => {
     render(
       <main>
         <JiraProvider>
@@ -1239,6 +1239,8 @@ describe('the Connection banner', () => {
     expect(within(banner).getByText('Connecting…')).toBeInTheDocument();
     expect(within(banner).queryByText('Healthy')).toBeNull();
     expect(banner.querySelector('.ui-pill')).toBeNull();
+    // ...and the pill is the read's to draw: it lands once the status answers, which also keeps that answer inside act() (#668).
+    expect(await within(connectionCard()).findByText('Healthy')).toBeInTheDocument();
   });
 
   it('draws the three figures: last sweep, every, calls', async () => {

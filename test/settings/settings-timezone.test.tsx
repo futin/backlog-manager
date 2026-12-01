@@ -14,6 +14,7 @@ import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { browserTimeZone, formatZonedClock } from '../../client/src/lib/time-zone';
 import type { AgentsStatus, TimeZoneSetting } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
+import { settle } from '../helpers/settle';
 
 /**
  * #241's Settings card: `Time zone` on the Shared page — one Select over the platform's zones, its first option "unset", writing
@@ -163,7 +164,7 @@ describe('the Time zone card, by page', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => cleanup());
 
-  function renderView(scope: 'local' | 'shared') {
+  async function renderView(scope: 'local' | 'shared') {
     if (scope === 'shared') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'shared' }));
     render(
       <SettingsProvider>
@@ -174,13 +175,14 @@ describe('the Time zone card, by page', () => {
         </TrackersProvider>
       </SettingsProvider>
     );
+    await settle();
   }
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
   it('is on Shared, under the tick breaker', async () => {
     stubFetch({ get: { timeZone: null } });
-    renderView('shared');
+    await renderView('shared');
     await screen.findByRole('combobox', { name: 'Time zone' });
 
     expect(titles().indexOf('Time zone')).toBe(titles().indexOf('Backlog tick') + 1);
@@ -188,7 +190,7 @@ describe('the Time zone card, by page', () => {
 
   it('is not on Local', async () => {
     stubFetch({ get: { timeZone: null } });
-    renderView('local');
+    await renderView('local');
 
     expect(titles()).not.toContain('Time zone');
     expect(screen.queryByRole('combobox', { name: 'Time zone' })).toBeNull();
