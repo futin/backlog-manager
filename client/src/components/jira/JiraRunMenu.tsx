@@ -9,6 +9,7 @@ import { jiraSettingOf, resolveJiraAction, runBlockTitle, runChipState, skillCom
 import { pollAge } from '../../lib/tracker';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
+import { stopCardPress } from '../ui/CardPress';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
 import { Popover } from '../ui/Popover';
 import { SplitChip } from '../ui/SplitChip';
@@ -129,12 +130,9 @@ export function JiraRunMenu({
       ref={wrapper}
       className={open ? 'jira-run jira-run-open' : 'jira-run'}
       data-state={state}
-      onClick={(e) => e.stopPropagation()}
-      // A middle-click on the chip is nobody's, and must not reach the card's or row's own middle-click, which opens the ticket page (spec §2.3).
-      onAuxClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-      }}
+      // The card-press guard (`ui/CardPress.tsx`): a middle-click on the chip is nobody's, and must not reach the card's or row's own middle-click, which
+      // opens the ticket page (spec §2.3); click and Enter/Space must not also open Detail.
+      {...stopCardPress}
     >
       <SplitChip
         label={`Run ${issue.key}`}

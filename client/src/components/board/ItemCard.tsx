@@ -1,6 +1,7 @@
 import { elapsedSince, formatCreated } from '../../lib/item-age';
 import { liveBarFor, queuedStripFor, type RunCardState } from '../../lib/live-bar';
 import type { ProjectHues } from '../../lib/project-hue';
+import { stopCardPress } from '../ui/CardPress';
 import { Dot } from '../ui/Dot';
 import { LiveStrip } from '../ui/LiveStrip';
 import { Marker, type MarkerTone } from '../ui/Marker';
@@ -280,27 +281,9 @@ export function ItemCard({
               with `target="_blank"` for the usual reason, and an aria-label
               because the glyph is the only content.
 
-              BOTH halves of `DispatchButton`'s guard, not just the click one,
-              and that component's own comment carries the full reasoning —
-              this is the second control to sit inside the card and it meets
-              the same two hazards:
-
-              `stopPropagation` on click, because the whole card is a
-              role="button" that opens the modal and without it one click opens
-              the issue AND the modal.
-
-              On keydown, bounded to the two keys the card's own handler acts
-              on and no further. The card's `onKeyDown` bubbles from ANY
-              descendant and unconditionally calls `preventDefault()` +
-              `onOpen()`. Left unstopped, Enter on this link would have that
-              handler run first — and `preventDefault()` there cancels the
-              ANCHOR'S OWN activation, which the browser runs as the default
-              action of that keydown — so the modal would open and GitHub would
-              never be reached, with no other keyboard path to the issue.
-              Stopping every key instead was a real bug when `DispatchButton`
-              tried it: React delegates keydown at the root, so a synthetic
-              stopPropagation also stops the native event and Escape stopped
-              reaching the dialog stack. */}
+              The card-press guard (`ui/CardPress.tsx`, which holds the reasoning): click, auxclick and Enter/Space stopped, so the press opens the issue
+              and not the modal too. Enter matters most here: unstopped, the card's own keydown handler would preventDefault the ANCHOR'S activation and
+              GitHub would never be reached from the keyboard. */}
           {item.url !== null && (
             <a
               className="board-card-link"
@@ -308,10 +291,7 @@ export function ItemCard({
               target="_blank"
               rel="noreferrer"
               aria-label={`open ${item.id} in the tracker`}
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-              }}
+              {...stopCardPress}
             >
               ↗
             </a>

@@ -2,6 +2,7 @@ import { actionLabel, deriveAction, dispatchGate, itemLadderBlock, PLAN_REVIEW_R
 import type { AgentsStatus, BacklogItem } from '../../../../shared/types';
 import { disabledReason } from '../../lib/gate-view';
 import { progressBlock } from '../../lib/item-progress';
+import { Contained } from '../ui/CardPress';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
 import { GatedChip } from '../ui/GatedChip';
@@ -211,34 +212,11 @@ export function DispatchButton({
         still happens before the card's own handlers, because these fire on the
         way up and the card is further up.
 
-        `stopPropagation` on click: the whole card is a role="button" that
-        opens the drawer, and without this one click opens both.
-
-        On keydown, bounded to the two keys the card's own handler acts on and
-        no further. Same reasoning, keyboard path: the card's onKeyDown bubbles
-        from ANY descendant and unconditionally calls preventDefault()+onOpen().
-        Left unstopped, Enter on this button would have that handler fire first
-        (preventDefault there cancels the button's own Enter-activates-click
-        behaviour, so the drawer opens and the sheet does not), and Space would
-        open the drawer on keydown while the button's own keyup click still
-        fires — both open, the exact double-open the click half prevents, back
-        again through the keyboard.
-
-        Stopping EVERY key instead was a real bug, not a harmless over-reach:
-        React 18 delegates keydown at the root, and a synthetic stopPropagation
-        also stops the native event, so nothing at `window` ever saw it. With
-        focus still on this button after the sheet opened — which is where
-        focus is, since nothing in the sheet takes it — Escape never reached
-        the sheet's own window listener and the sheet would not close. Same for
-        the drawer's Escape while its head button held focus.
+        What it stops, and why ONLY Enter and Space on keydown (stopping every
+        key once broke Escape on the sheet this button opens), is
+        `ui/CardPress.tsx`'s comment — `Contained` is that guard's wrapper.
       */}
-      <span
-        className="dispatch-chip"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-        }}
-      >
+      <Contained className="dispatch-chip">
         {reviewing ? (
           /* #367: the one rung with somewhere to send the reader. The same wrapper stops the click and Enter/Space, so opening the modal from here
              does not ALSO fire the card's own open — one modal, opened once. */
@@ -274,7 +252,7 @@ export function DispatchButton({
             )}
           </GatedChip>
         )}
-      </span>
+      </Contained>
     </>
   );
 }

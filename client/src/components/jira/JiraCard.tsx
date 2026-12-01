@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react';
-
 import { useAction } from '../../hooks/useAction';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useJiraContext } from '../../hooks/JiraContext';
@@ -12,6 +10,7 @@ import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
 import type { JiraAction, JiraBoard, JiraIssue, JiraParentRef, JiraWorktree } from '../../../../shared/types';
+import { Contained, stopCardPress } from '../ui/CardPress';
 import { IssueStatus } from '../ui/IssueStatus';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { PersonMark } from '../ui/PersonMark';
@@ -149,22 +148,6 @@ export function JiraCard({
   );
 }
 
-/** Stops a press from reaching the card (or header) round it, so an inner control never also opens Detail. */
-function Contained({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <span
-      className={className}
-      onClick={(e) => e.stopPropagation()}
-      onAuxClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-      }}
-    >
-      {children}
-    </span>
-  );
-}
-
 /** The `↗` link out — the server's `url` for an on-board issue, or the one an off-board header composes from the site. */
 export function IssueLinkOut({ issueKey, url }: { issueKey: string; url: string }) {
   return (
@@ -174,11 +157,7 @@ export function IssueLinkOut({ issueKey, url }: { issueKey: string; url: string 
       target="_blank"
       rel="noreferrer"
       aria-label={`open ${issueKey} in Jira`}
-      onClick={(e) => e.stopPropagation()}
-      onAuxClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-      }}
+      {...stopCardPress}
     >
       ↗
     </a>

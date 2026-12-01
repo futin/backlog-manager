@@ -1,4 +1,5 @@
 import { mentionMarkText } from '../../lib/jira-mentions';
+import { Contained } from './CardPress';
 import { Chip } from './Chip';
 
 /**
@@ -9,24 +10,17 @@ import { Chip } from './Chip';
  * renders nothing: a ticket with no open mention carries no mark, and the callers need not guard it. The words come from `mentionMarkText`, and the title is
  * also the `aria-label`, because the visible `@ 2` alone says nothing to a screen reader.
  *
- * The wrapper stops `click`, `auxclick` and Enter/Space `keydown` the way `JiraCard`'s `Contained` does: the mark sits inside a card, a lane header and a
+ * The wrapper is `Contained` (`CardPress.tsx`), stopping `click`, `auxclick` and Enter/Space `keydown`: the mark sits inside a card, a lane header and a
  * list row, each of which opens Detail on a press, and a press on the mark must open the mention modal and nothing else.
  */
 export function MentionMark({ count, onOpen }: { count: number; onOpen: () => void }) {
   if (count <= 0) return null;
   const { label, title } = mentionMarkText(count);
   return (
-    <span
-      className="mention-mark"
-      onClick={(e) => e.stopPropagation()}
-      onAuxClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-      }}
-    >
+    <Contained className="mention-mark">
       <Chip variant="warn" size={28} title={title} aria-label={title} onClick={onOpen}>
         {label}
       </Chip>
-    </span>
+    </Contained>
   );
 }

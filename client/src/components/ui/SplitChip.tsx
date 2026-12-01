@@ -1,4 +1,5 @@
-import type { ReactNode, RefObject, KeyboardEvent, MouseEvent } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { stopCardPress } from './CardPress';
 import { Chevron } from './Chevron';
 
 export type SplitChipProps = {
@@ -34,13 +35,9 @@ export type SplitChipProps = {
 };
 
 /*
-  A card is the usual parent of one of these, and a card is itself clickable and keyboard-activatable. Click alone is not enough to keep a press off it:
-  Enter and Space on a focused button fire a click on the button AND a keydown that bubbles to the card's own handler, so both are stopped on each half.
+  A card is the usual parent of one of these, and a card is itself clickable and keyboard-activatable, so each half carries the card-press guard
+  (`CardPress.tsx`, which holds the reasoning): click, auxclick and Enter/Space keydown stopped, nothing else.
 */
-const stopClick = (e: MouseEvent) => e.stopPropagation();
-const stopKey = (e: KeyboardEvent) => {
-  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-};
 
 /**
  * SplitChip — one ink pill that is two buttons: the main half does the thing (opens the repo), the chevron half opens a picker for it. Two real buttons in a
@@ -61,7 +58,7 @@ export function SplitChip({ label, labelMore, children, icon, onMain, onMore, op
   return (
     <span role="group" className={className} title={title}>
       {href !== undefined && !disabled && mainBlockedBy === undefined ? (
-        <a className="ui-split-main" aria-label={label} href={href} target="_blank" rel="noreferrer" title={title} onClick={stopClick} onKeyDown={stopKey}>
+        <a className="ui-split-main" aria-label={label} href={href} target="_blank" rel="noreferrer" title={title} {...stopCardPress}>
           {face}
         </a>
       ) : (
@@ -73,11 +70,11 @@ export function SplitChip({ label, labelMore, children, icon, onMain, onMore, op
           aria-disabled={mainBlockedBy !== undefined ? true : undefined}
           aria-describedby={mainBlockedBy}
           title={title}
+          {...stopCardPress}
           onClick={(e) => {
-            stopClick(e);
+            stopCardPress.onClick(e);
             if (mainBlockedBy === undefined) onMain?.();
           }}
-          onKeyDown={stopKey}
         >
           {face}
         </button>
@@ -91,11 +88,11 @@ export function SplitChip({ label, labelMore, children, icon, onMain, onMore, op
         aria-expanded={open}
         disabled={disabled}
         title={title}
+        {...stopCardPress}
         onClick={(e) => {
-          stopClick(e);
+          stopCardPress.onClick(e);
           onMore();
         }}
-        onKeyDown={stopKey}
       >
         <Chevron dir={open ? 'up' : 'down'} />
       </button>
