@@ -24,6 +24,7 @@ import {
   prefilledLine,
   transitionOptions
 } from '../../lib/jira';
+import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
 import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
 import type { GitlabMr, JiraAction, JiraDispatchResult, JiraIssue, JiraLink, LaunchSurface, PermissionMode, ReviewHalf, ReviewSkillMr } from '../../../../shared/types';
@@ -390,9 +391,7 @@ export function JiraLaunchSheet({
             title:
               skillReview !== null
                 ? (skills.find((k) => k.id === skillReview.skill)?.name ?? `skill ${skillReview.skill}`)
-                : half === 'fix'
-                  ? 'Fix review'
-                  : 'Request review',
+                : reviewHalfLabel(half ?? 'request'),
             sub:
               skillReview !== null
                 ? `on !${skillReview.mr.iid} · ${skillReview.mr.sourceBranch}`

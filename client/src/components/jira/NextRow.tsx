@@ -7,7 +7,7 @@ import { useNarrow } from '../../hooks/useNarrow';
 import type { DeliveryNext } from '../../lib/delivery';
 import { openDesktopJira } from '../../lib/jira';
 import { openButtons, type SessionLink } from '../../lib/jira-sessions';
-import { reviewChangesBlock, reviewGateText, reviewRowText } from '../../lib/review-copy';
+import { reviewChangesBlock, reviewGateText, reviewHalfLabel, reviewRowText } from '../../lib/review-copy';
 import { reviewState } from '../../../../shared/review';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
@@ -124,7 +124,7 @@ export function NextRow({
     );
   } else if (next.button === 'request' || next.button === 'fix') {
     const half: ReviewHalf = next.button;
-    const label = half === 'fix' ? 'Fix review' : 'Request review';
+    const label = reviewHalfLabel(half);
     ghost = false;
     if (canReview) {
       // A `branch` gate on a `Request review` row leaves the button enabled as a trigger-only review (spec §5): another session holds the branch, so the bot

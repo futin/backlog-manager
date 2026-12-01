@@ -1,6 +1,6 @@
 import { reviewHalf, reviewStaleKind, reviewState } from '../../../shared/review';
 import type { ReviewState } from '../../../shared/review';
-import type { GitlabMr, GitlabReview, ReviewSeverity } from '../../../shared/types';
+import type { GitlabMr, GitlabReview, ReviewHalf, ReviewSeverity } from '../../../shared/types';
 import { elapsedSince } from './item-age';
 
 /**
@@ -115,10 +115,19 @@ export function reviewBlockedTail(label: 'Fix review' | 'Request review' | 'Revi
   return ` — ${label} waits until it ends or you stop it.`;
 }
 
+/**
+ * The bot-review button's label by half — the one home of that wording (#658): `NextRow`, `ReviewMenu` and `JiraLaunchSheet` hold a half, not a state, so they
+ * read this rather than `reviewButtonLabel`. `fix` fixes the open findings; `request` asks for a review, and so does `trigger` — a request that only posts
+ * while another session holds the branch (review-gate-mr-changes spec §5) — so it keeps the request wording.
+ */
+export function reviewHalfLabel(half: ReviewHalf): 'Fix review' | 'Request review' {
+  return half === 'fix' ? 'Fix review' : 'Request review';
+}
+
 /** The row's button label by state: `Fix review` fixes the open findings, `Request review` asks for one; no button otherwise (`reviewHalf`'s two halves). */
 export function reviewButtonLabel(state: ReviewState): 'Fix review' | 'Request review' | null {
   const half = reviewHalf(state);
-  return half === 'fix' ? 'Fix review' : half === 'request' ? 'Request review' : null;
+  return half === null ? null : reviewHalfLabel(half);
 }
 
 /**
