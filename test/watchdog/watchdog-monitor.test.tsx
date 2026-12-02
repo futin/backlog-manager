@@ -185,7 +185,7 @@ describe('WatchdogMonitor', () => {
     expect(screen.queryByTestId('watchdog-events')).not.toBeInTheDocument();
   });
 
-  // #588: the chip was a focusable `<button>` with no `onClick` — the `›` promises navigation on RunChip and PlanReviewChip, and here it went nowhere. It now
+  // #588: the chip was a focusable `<button>` with no `onClick` — the `›` promises navigation on PlanReviewChip, and here it went nowhere. It now
   // opens Settings › Shared through the callback Runs threads down, and is not drawn at all when no callback reached it, so an inert one cannot ship again.
   it('the policy chip opens the watchdog settings once when clicked', async () => {
     const onOpenWatchdogSettings = jest.fn();

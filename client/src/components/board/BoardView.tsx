@@ -6,8 +6,8 @@ import { useTicks } from '../../hooks/useTicks';
 import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useNow } from '../../hooks/useNow';
-import { machineLabelByHost, machineLabelById } from '../../lib/dashboards';
-import { orchestrateStarting, startingOnForItem } from '../../lib/remote-starting';
+import { machineLabelByHost } from '../../lib/dashboards';
+import { startingOnForItem } from '../../lib/remote-starting';
 import { hasTracker, itemSyncOff, queuedReading, remoteBadge, syncOffReason, trackerLine } from '../../lib/tracker';
 import { remoteAsLive } from '../../lib/remote-run';
 import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext';
@@ -36,7 +36,6 @@ import type { RunCardState } from '../../lib/live-bar';
 import { ItemModal } from './ItemModal';
 import { LaunchSheet } from './LaunchSheet';
 import { OrchestrateSheet } from './OrchestrateSheet';
-import { RunChip } from './RunChip';
 import { PlanReviewChip } from './PlanReviewChip';
 import type { BacklogItem, RunStage, Section } from '../../../../shared/types';
 
@@ -104,19 +103,12 @@ const COLUMNS: { section: Section; label: string; slug: BoardColumnSlug }[] = [
  * corpus is a few hundred rows of title-and-date, and a server-side filter
  * would cost a round trip per keystroke (guide-manager's rationale, kept).
  *
- * `onOpenRuns` is the rail's own section setter, threaded down for the run
- * chip (DESIGN.md §8.3) — the one control on this page that navigates. A prop
- * rather than a second copy of `App`'s state: the chip and the rail's Runs
- * entry have to mean the same thing by construction, and the section lives in
- * `AppShell`. Optional, because every suite that renders this view bare
- * predates the chip and none of them needs a destination for it.
- *
  * `source` (source-sections) is REQUIRED: this page draws ONE source's projects, Files or GitHub, and a page that could silently draw every one would be the
  * single board the rail reshape took apart. It narrows the fetched index before any other derivation — items, the project picks, the unreachable warnings,
- * the Orchestrate sheet's project list, the plan-review tally — through `narrowToSource`, so every one of them reads the same set. The run chip is the exception
- * and stays machine-wide (`runs` is never filtered): a run on the other source is still a run on this machine.
+ * the Orchestrate sheet's project list, the plan-review tally — through `narrowToSource`, so every one of them reads the same set. `runs` is the exception and stays
+ * machine-wide (never filtered): a run on the other source is still a run on this machine.
  */
-export default function BoardView({ source, onOpenRuns }: { source: SourceSection; onOpenRuns?: () => void }) {
+export default function BoardView({ source }: { source: SourceSection }) {
   const { items: fullIndex, projects: fullProjects, loading, error, refetch } = useBoard();
   /* The source split, once per fetch. `projects` stays `null` until the first answer, exactly as the hook hands it, because `hasTracker` and the hue memo
      below read the absence; `index` is `narrowToSource`'s cut (`lib/sources.ts`, which also owns the rule that routes each index error to the source it
@@ -144,7 +136,7 @@ export default function BoardView({ source, onOpenRuns }: { source: SourceSectio
   // while any run is fresh (useOrchestratorRuns.ts) and not at all otherwise.
   // `refresh` (Task 13): OrchestrateSheet's own Start button calls this
   // directly after both a successful start and a 409 "already running"
-  // conflict, so the run chip has the fresh run ahead of the next scheduled
+  // conflict, so the board has the fresh run ahead of the next scheduled
   // poll rather than up to `POLL_MS` late — see hooks/useOrchestrateDraft.ts's own
   // comment on `start` for why the conflict path needs it just as much as
   // the success path does.
@@ -271,24 +263,10 @@ export default function BoardView({ source, onOpenRuns }: { source: SourceSectio
      orchestrator-watchdog (design §6.2): stays exactly this — freshness-based,
      feeding cards, badges and `runClaimBlock` alone — because a crashed run
      must not keep a card pinned to the top of its column or dead to dispatch
-     forever. The surface that needed a wider view was `RunStrip`, through a
-     second list beside this one; `RunChip` is its replacement and takes the
-     whole `runs` array instead (see the note where that list used to be), so
-     this one is still narrow and still means exactly what it says. */
+     forever. Nothing on this board reads the wider `runs` list for a
+     reading of its own any more — the Runs page owns that — so this one is
+     narrow and means exactly what it says. */
   const freshRuns = runs.filter((run) => run.fresh);
-
-  /* `stripRuns` — the wider `running || paused` list the run strip rendered
-     from — went with the strip (task-37). `RunChip` takes the WHOLE `runs`
-     array instead, and that is a deliberate widening rather than an oversight:
-     the chip's rule (DESIGN.md §8.3) is that it is absent only when the
-     payload carries no run and no starting entry, so a finished run still
-     counts one, where the strip rendered null for it. What the chip does NOT
-     do is treat a stale run as live — `runChipReading` reads `isCrashed`, the
-     same single implementation everything else on this board reads.
-
-     `freshRuns` above stays exactly as it was and keeps its narrow job: cards,
-     badges and dispatch claims are freshness-only, and nothing here widens
-     them. */
 
   /* task-14's placeholders are read straight off `starting` now. This used
      to be a filtered copy subtracting any project that already had a
@@ -458,8 +436,8 @@ export default function BoardView({ source, onOpenRuns }: { source: SourceSectio
    *     function's own doc comment for the full story) — the environment
    *     ladder hides the control outright, project-invisibility disables it
    *     with a reason.
-   *  4. A fresh run already owns this project's whole story on the board
-   *     (the run chip): a second Start would only race the 409 the server
+   *  4. A fresh run already owns this project's whole story (the Runs
+   *     page): a second Start would only race the 409 the server
    *     already enforces (agents.service.ts's own activeRun check) — same
    *     "nothing to add" reasoning as DispatchButton returning null for an
    *     item with no next step. A STALE run does not count here: a run that
@@ -547,8 +525,6 @@ export default function BoardView({ source, onOpenRuns }: { source: SourceSectio
   const remoteHosts: ReadonlySet<string> = new Set((dashboards?.dashboards ?? []).map((d) => d.host));
   const machineFor = (item: BacklogItem): string | null =>
     remoteBadge(item, (host) => machineLabelByHost(dashboards, host), now) ?? startingOnForItem(item, remoteStarting, dashboards);
-  /* The chip's entries: orchestrate launches only, already labelled. A card dispatch is the card's marker; the chip is about runs. */
-  const remoteStartingChip = orchestrateStarting(remoteStarting).map((e) => ({ machine: e.machine, label: machineLabelById(dashboards, e.machine) }));
 
   /*
    * Task 12 fix round 1 paired the item drawer with `RunDrawer` here: two
@@ -619,16 +595,12 @@ export default function BoardView({ source, onOpenRuns }: { source: SourceSectio
     <div className="board">
       {/* The page header is a band, not a card (DESIGN.md §8.2/§8.3): the
           19/500 title alone — no count line under it, which the title naming
-          the scope made redundant — then right-aligned the run
-          chip, the 36 px search field, the filter track — `FilterBar`: the
+          the scope made redundant — then right-aligned the
+          plan-review chip, the 36 px search field, the filter track — `FilterBar`: the
           funnel that opens the Filters panel, `Sort: <key> (<dir>)` and the
           button that opens Sort by — and, last, the page's ONE ink chip,
           Orchestrate. */}
       <Band title={bandTitle}>
-        {/* Left of the controls (spec §3.2). Everything the Board still says
-            about runs, in one control that opens Runs; absent entirely when
-            the payload carries no run and no starting entry. */}
-        <RunChip runs={runs} starting={starting} remoteStarting={remoteStartingChip} onOpen={() => onOpenRuns?.()} />
         <PlanReviewChip
           tallies={planReviewTally(all, ticks?.projects ?? [])}
           projectValue={projectValue === ALL ? null : projectValue}

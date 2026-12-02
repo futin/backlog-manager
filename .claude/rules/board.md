@@ -176,8 +176,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   time against `now`, so the step, the row, the chip and the `Review open` filter cannot word one MR two ways. A step's `Ignore` is this browser's alone, in
   `hooks/useIgnoredSteps.ts` (`backlog-manager.jira-ignored-steps`, keyed by MR and pruned against the ticket's MRs). Why:
   [invariants.md](docs/subsystems/invariants.md#the-review-button-belongs-to-the-mr-never-to-run)
-- **A crashed run renders as crashed, never as nothing.** The Board counts it in `RunChip`'s own line (`1 run · crashed ›`) and says nothing the payload does
-  not carry; badges, card live strips and `runClaimBlock` stay freshness-based. The Runs page reads the same payload (bug-29): `MergedRun.live` is the data
+- **A crashed run renders as crashed, never as nothing.** Badges, card live strips and `runClaimBlock` stay freshness-based and say nothing the payload does
+  not carry; the Runs page reads the same payload without that gate (bug-29): `MergedRun.live` is the data
   authority, `MergedRun.isLive` the presentation gate; both status badges read `crashed` through `runStatusChip` (`lib/run-stage.ts`), never from `authority`,
   and the dot beside each reads `runDotTone` (same file). A crashed run is a **Live sheet row** and never a History one — which sheet a row is in is
   `splitLive`'s call on `running`/`paused` presence, freshness deliberately excluded — and its three readings (`no heartbeat for <age>`,

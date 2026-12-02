@@ -158,7 +158,7 @@ export class AgentsController {
    *
    * Multi-dashboard task 6 — a REMOTE orchestrate (`machine` names a remote) takes neither home side effect and one of its own. No `arm()`: the run's
    * file lives on that machine, which this sweeper never reads, so arming it here would only start a chain with nothing to watch. No `mark()`: a local
-   * starting entry is home's lock and home's run chip, and a remote run never retires one (bug-57), so it would block home's own drain for its full
+   * starting entry is home's lock and a row on home's Runs page, and a remote run never retires one (bug-57), so it would block home's own drain for its full
    * age-out window. Instead `remoteStarting.markProject` — "starting on <machine>" until the remote's first claim lands — for the same layering reason
    * `mark()` lives here. Both branches act on the machine the service judged and returned, never on a second resolution of `body.machine`.
    */

@@ -276,7 +276,7 @@ describe('BoardView', () => {
   });
 
   /**
-   * The band, composed (DESIGN.md §8.3): `Band` carries the title and the count line, its right slot carries the run chip, the 36 px search field, the
+   * The band, composed (DESIGN.md §8.3): `Band` carries the title and the count line, its right slot carries the plan-review chip, the 36 px search field, the
    * filter track (`FilterBar` — the funnel, `Sort: <key> (<dir>)` and the sort button) and — last, and the page's ONE ink chip — Orchestrate.
    *
    * What is being pinned is the COMPOSITION, because that is what the design spec's §12.1 rule is about: the track's own look and mechanics are

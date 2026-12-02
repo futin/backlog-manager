@@ -17,7 +17,7 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
 /**
  * Multi-dashboard task 10 — which machine a card or a run is on, driven through the real `BoardView` (the board's own wiring is what is under test: the
  * dashboards view, the runs payload's `remoteStarting` and the item list meeting on one card). The pure derivations are pinned beside their modules
- * (`tracker-lib`, `runs-list`, `board-run-chip`); the Runs page's rows are `runs-view.test.tsx`'s.
+ * (`tracker-lib`, `runs-list`); the Runs page's rows are `runs-view.test.tsx`'s.
  *
  * Fixture dates are relative to the clock the assertion runs under: a heartbeat is `Date.now()` minus an offset, never a literal, because `claimReading`
  * compares it against the reader's clock.
@@ -157,28 +157,14 @@ describe('a launch still starting on another machine', () => {
     expect(screen.getAllByText('Starting on Pro')).toHaveLength(1);
   });
 
-  it('puts Starting on <machine> on the run chip for an orchestrate launch, with no run behind it', async () => {
-    stub([bug('#31', 'a bug')], [orchestrate]);
-    await renderBoard();
-    await waitFor(() => expect(screen.getByTestId('run-chip')).toHaveTextContent('Starting on Pro'));
-    expect(screen.getByTestId('run-chip')).not.toHaveTextContent('1 starting');
-  });
-
-  it('leaves the chip off for a card dispatch — the chip is about runs', async () => {
-    stub([bug('#31', 'a bug')], [dispatch]);
-    await renderBoard();
-    await waitFor(() => expect(within(markersOf('a bug')!).getByText('Starting on Pro')).toBeInTheDocument());
-    expect(screen.queryByTestId('run-chip')).toBeNull();
-  });
-
-  // The bug-57 guard, client side (final-review I3). A remote orchestrate's entry is the board's to SHOW — the chip, the Runs rows — and never this
+  // The bug-57 guard, client side (final-review I3). A remote orchestrate's entry is the Runs page's to SHOW and never this
   // machine's to OBEY: it rides in `remoteStarting`, never in `starting`, so neither the local Orchestrate gate nor `runClaimBlock` behind every card's
   // dispatch control may see it. The code holds today; this pins it, so a refactor that folds `remoteStarting` into `starting` turns this red.
   it('a remote orchestrate starting on Pro leaves local Orchestrate and card dispatch enabled, and draws no local starting segment', async () => {
     stub([{ ...bug('#31', 'ready bug'), groomed: true }], [{ ...orchestrate, requestedAt: new Date().toISOString() }]);
     await renderBoard();
-    await waitFor(() => expect(screen.getByTestId('run-chip')).toHaveTextContent('Starting on Pro'));
-    expect(screen.getByTestId('run-chip')).not.toHaveTextContent(/\d+ starting/);
+    // The runs payload has landed once the poller has asked for it; the board draws nothing for it, so the fetch is the only thing to wait on.
+    await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).includes('/api/orchestrator/runs'))).toBe(true));
 
     const dispatch = within(screen.getByText('ready bug').closest('.board-card') as HTMLElement).getByRole('button', { name: 'execute' });
     expect(dispatch).toHaveAttribute('aria-disabled', 'false');
@@ -188,12 +174,6 @@ describe('a launch still starting on another machine', () => {
     const orchestrateBtn = await screen.findByRole('button', { name: 'Orchestrate' });
     expect(orchestrateBtn).not.toHaveAttribute('aria-disabled', 'true');
     expect(orchestrateBtn.getAttribute('title') ?? '').not.toMatch(/starting|run/i);
-  });
-
-  it('falls back to the machine id when it is not a configured remote', async () => {
-    stub([bug('#31', 'a bug')], [{ ...orchestrate, machine: 'Mini' }]);
-    await renderBoard();
-    await waitFor(() => expect(screen.getByTestId('run-chip')).toHaveTextContent('Starting on Mini'));
   });
 });
 

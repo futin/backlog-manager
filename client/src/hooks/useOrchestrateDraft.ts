@@ -392,8 +392,8 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
       {
         onSuccess: () => {
           // No session link to show (see `OrchestrateSheet`'s own header comment) —
-          // the band's run chip is what takes over from here, and `refresh()`
-          // fetches it ahead of the next scheduled poll so it is already
+          // the Runs page is what takes over from here, and `refresh()`
+          // fetches the new run ahead of the next scheduled poll so it is already
           // there the instant this sheet closes rather than up to 5s later.
           refresh();
           onClose();

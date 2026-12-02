@@ -31,9 +31,9 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
  * This file was `orchestrator-strip.test.tsx` until task-37, and it carried
  * two more suites: `RunStrip`'s own (the live, crashed and paused strips) and
  * the board's rendering of them. Both went with the component (DESIGN.md
- * §8.3's "What leaves"). What replaced them on the Board is one chip, whose
- * own cases live in `test/board/board-run-chip.test.tsx` — a component suite plus
- * the board-level wiring, the same split this file always had with the strip.
+ * §8.3's "What leaves"). A one-chip replacement followed and was itself removed
+ * later: the Runs page now owns every reading of a live run, and the Board band
+ * carries none.
  *
  * Everything below is the half that did NOT move: the cards. task-9 pinned 13
  * cases here and every one of them still holds, because this task restyled
@@ -564,33 +564,6 @@ describe('BoardView: card live strips', () => {
     await renderBoard();
     expect(document.querySelectorAll('.board-card-live-bar')).toHaveLength(0);
     expect(titlesIn(3)).toEqual(['idle newest', 'idle older', 'orchestrator has it', 'needs an answer']);
-  });
-
-  /*
-   * The other side of that same split, from the card's angle: going stale must
-   * unpin the CARDS without dropping the run from `runs`, because the board's
-   * run chip reads the full list and a run that stopped reporting is exactly
-   * what it still has to count (`1 run · crashed ›`). A "fix" that filtered
-   * stale runs out of `runs` rather than at `freshRuns` would pass every
-   * card-side assertion above and silently empty the one control that says so.
-   *
-   * This drove the run drawer until task-37 (`orchestrator-drawer.test.tsx`
-   * pinned the note itself); the chip is the surface that survives on the
-   * Board, and `test/board/board-run-chip.test.tsx` pins what it reads.
-   */
-  it('keeps a stale run visible to the chip while its cards go unmarked', async () => {
-    stub([alphaRun([entry('task-14')])], [fakeItem({})]);
-    await renderBoard();
-    await waitFor(() => expect(barOf('wire the heartbeat')).not.toBeNull());
-
-    stub([alphaRun([entry('task-14')], { fresh: false })], [fakeItem({})]);
-    window.dispatchEvent(new Event('focus'));
-
-    await waitFor(() => expect(barOf('wire the heartbeat')).toBeNull());
-    // Still counted, and now counted as crashed: `status: 'running'` with a
-    // stale heartbeat is `isCrashed`'s own definition, and a crashed run
-    // renders as crashed rather than as nothing.
-    expect(screen.getByTestId('run-chip')).toHaveTextContent('1 run · crashed');
   });
 
   /*

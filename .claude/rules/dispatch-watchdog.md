@@ -9,7 +9,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `runs`. An entry dies on three rules: a LOCAL run for the project whose `startedAt` is at or after `requestedAt` (never "a `run.json` exists") — never a
   remote one, since bug-57: a board spawn lands only on this machine — age past `RUN_STALE_MS`, or a LOCAL run for that project already
   `running`, fresh or crashed. Marked from `AgentsController` after the awaited spawn; `resume` is
-  deliberately not marked; the Board's chip and the Runs Live sheet both render `starting` with no client-side filter, and a starting row carries no controls
+  deliberately not marked; the Runs Live sheet renders `starting` with no client-side filter, and a starting row carries no controls
   and cannot be selected — there is no run file for the detail sheet to show. Why:
   [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
 - **Dispatch derives the action; it never accepts one.** `deriveAction` (`shared/agent.ts`) is the single implementation for the board's label and the server's

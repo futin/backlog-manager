@@ -2629,8 +2629,8 @@ describe('RunsView · shape D (task-38)', () => {
 
   /**
    * Selection is ONE run across both sheets — the first live run on arrival,
-   * so the Board's own run chip lands a reader on the current item's stage
-   * track with no second click, and the newest History row when nothing is
+   * so a reader lands on the current item's stage track with no second
+   * click, and the newest History row when nothing is
    * live.
    */
   it('shares one selection across the Live and History sheets', async () => {

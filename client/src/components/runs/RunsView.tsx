@@ -44,12 +44,10 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
  * Runs — the board's third surface: history of every backlog-orchestrate run
- * across every registered project, not the single currently-running one the
- * board's own run chip counts in its band. The chip answers "is anything
- * running right now" and opens this section; this section answers "what has
- * this project's orchestrator ever done" — and, since task-37 took the
- * board's strip and drawer away, everything they used to say about a live
- * run too (the redesign's §8.4.1 lists each reading and where it lands).
+ * across every registered project. It answers "what has this project's
+ * orchestrator ever done" — and, since task-37 took the board's strip and
+ * drawer away (and a later change its run chip), every reading of a live run
+ * too (the redesign's §8.4.1 lists each reading and where it lands).
  *
  * Task 5 landed only the shell (a heading and the fixed "no runs yet" empty
  * state, wired into the rail). This task fills it in: a project filter, five
@@ -431,7 +429,7 @@ function HistoryRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: n
  * A launch sent to another machine that has not claimed anything yet (multi-dashboard task 10) — `StartingRow`'s remote sibling, on the same terms: a plain
  * `div`, not a button, because there is no run to select, no sheet to open and nothing here that could be stopped (the machine owns it; Stop is its own).
  * Its own testid, keyed by machine AND project, because two machines can each be starting a run on one project. The words are `startingOnText`'s — the same
- * `Starting on Pro` the card and the run chip print — and the age beside it is the same `elapsedSince` reading `StartingRow` gives, `—` when it will not
+ * `Starting on Pro` the card prints — and the age beside it is the same `elapsedSince` reading `StartingRow` gives, `—` when it will not
  * parse.
  * Only an orchestrate launch is drawn: a card dispatch has no run behind it and belongs to its card (`orchestrateStarting`, `lib/remote-starting.ts`).
  */

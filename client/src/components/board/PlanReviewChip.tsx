@@ -3,7 +3,7 @@ import type { PlanReviewTally } from '../../lib/plan-review';
 import { Dot } from '../ui/Dot';
 
 /**
- * PlanReviewChip — the band's `N plans awaiting review` reading (#367) and the Board's way into that pile (#387), placed right after `RunChip` (.claude/DESIGN.md §8.3).
+ * PlanReviewChip — the band's `N plans awaiting review` reading (#367) and the Board's way into that pile (#387), (.claude/DESIGN.md §8.3).
  *
  * A tick grooms only while fewer plans carry the `plan-review` mark than its `--max-plans` cap, so a backlog of unread plans stops grooming silently: the
  * tick answers `idle` and nothing on the board said why. This is that reading, on the surface where the plans are read. Scoped to the picked project it
@@ -12,12 +12,12 @@ import { Dot } from '../ui/Dot';
  * title is one `<name>: N/cap` line per project in scope. The arithmetic is `lib/plan-review.ts`'s; this file only draws it.
  *
  * A control since #387: a click flips the Board's `Awaiting review` filter — on when off, off when on — which narrows the board to exactly the items this
- * chip counts (`awaitsPlanReview`), and leaves the project scope as it is. So it is RunChip's button, with RunChip's affordance and `›` mark, and is
+ * chip counts (`awaitsPlanReview`), and leaves the project scope as it is. So it is a button with a `--tile-hover` fill and a `›` mark, and is
  * `aria-pressed` while that filter is on; the Filters panel's `Plan review` › `Awaiting review` chip is the same state, so the two entry points can never
  * disagree. The mark is `aria-hidden`, so the button's accessible name is the reading alone. The dot is the paused tone while any project is at its cap —
  * work is waiting on a person, the same reading a paused run gives — and toneless otherwise.
  *
- * Absent when there is nothing to say, for the reason RunChip gives: a chip reading `0 plans` is a permanent invitation to look at nothing. That holds with
+ * Absent when there is nothing to say, because a chip reading `0 plans` is a permanent invitation to look at nothing. That holds with
  * the filter on, too: approve the last plan in the pile and the chip vanishes while the filter stays on, over an empty board. The way back is the one every
  * other filter has — the panel's chip, the Filters badge, `Clear all` — not a chip kept alive to read `0`.
  */
@@ -47,8 +47,8 @@ export function PlanReviewChip({
       onClick={onToggle}
     >
       {blocked ? <Dot tone="paused" /> : <Dot />}
-      <span className="board-run-chip-line">{reading}</span>
-      <span className="board-run-chip-mark" aria-hidden="true">
+      <span className="board-plan-chip-line">{reading}</span>
+      <span className="board-plan-chip-mark" aria-hidden="true">
         ›
       </span>
     </button>

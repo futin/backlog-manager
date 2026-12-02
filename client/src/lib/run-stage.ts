@@ -154,7 +154,7 @@ export function stagePillTone(stage: RunStage): StagePillTone {
  * OWN status, vs. the status of one item inside it). The tone VOCABULARY it
  * reuses — cyan-for-live, green-for-success, amber-for-needs-a-look,
  * red-for-broken — is deliberately the same one `STAGE_TONE` uses, so a
- * colour never means one thing on an item chip and another on a run chip;
+ * colour never means one thing on an item chip and another on a run row;
  * only the KEY the colour is looked up by differs.
  *
  * Lives here, beside `STAGE_TONE`, rather than in either component that
@@ -314,8 +314,8 @@ export function runStatusChip(
  * which ending it was; the dot carries only whether the run is still a going
  * concern.
  *
- * Crashed outranks everything for the same reason `RunChip`'s `STATES` order
- * does — it is the one state a person has to act on — and it is decided by
+ * Crashed outranks everything — it is the one state a person has to act on —
+ * and it is decided by
  * `isCrashed` through the same `live` entry `runStatusChip` reads, never by a
  * second `status === 'running' && !fresh` written here.
  *

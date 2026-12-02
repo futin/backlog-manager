@@ -131,7 +131,7 @@ table is the documentation half. The two are meant to agree; a primitive added t
 | `Chip`                 | `.ui-chip`        | `variant?: outline\|ink\|flat\|danger\|warn` (`warn`: `.ui-pill-warn`'s tint and ink on the chip base), `size?: 32\|28`, `pressed?`, `as?: button\|label\|a`, `href?`, `icon?`, `onClick?`, `disabled?`, `title?`, `type?`; forwards a `ref` to the button, so a chip can be a `Popover`'s `anchor` | every band and control row, `RunControls`, `GatedChip`, both sheets, load-more, `MentionMark` (`warn`, 28 px) |
 | `GatedChip`            | none (draws `.ui-chip`) | `gateBlock`, `otherBlock`, `idleTitle`, `reverify?`, `recheck`, `onActivate`, `variant?`, `size?`, `children` (a node, or a function of `blocked`) — the disabled half is `gateView` (`lib/gate-view.ts`) | `DispatchButton` (card and modal), the Board band's Orchestrate chip |
 | `Pill`                 | `.ui-pill`        | `tone?: neutral\|live\|warn\|bad\|done`, `title?`, `raised?` (on the page ground: `--strip` + `--hairline`), `off?` (a state any tone can be in — `ui-pill-off` beside the tone class) | column counts, run mode, stage words, `crashed`, `paused`, `uncommitted`, `DashboardDetail`'s model and effort pills (`off` for one the machine may not run) |
-| `Dot`                  | `.ui-dot`         | `size?: 8\|10`, `breathe?`, and either `tone?` or `hue` (1–8, through `project-hue.ts`)          | card foot, column header, run chip, Runs rows, modal facts                     |
+| `Dot`                  | `.ui-dot`         | `size?: 8\|10`, `breathe?`, and either `tone?` or `hue` (1–8, through `project-hue.ts`)          | card foot, column header, Runs rows, modal facts                               |
 | `PollAge`              | `.ui-poll`        | `tone: StateTone`, `age: string \| null`, `polled` — a 7 px toned dot and the bare age, `polled …` on its title and in sr-only text (§8.9.1, mock A) | the Jira band, twice: `JiraBandSub` and `GitlabBandLine` |
 | `RunOn`                | `.ui-run-on`      | `offers: ProjectOffers`, `value`, `onChange` (draws nothing below two machines)                  | `LaunchSheet`, `ModesStep` (Orchestrate step 3)                                 |
 | `Marker`               | `.ui-marker`      | `tone: groomed\|kind\|done\|stale\|untyped\|machine`, `children`, `title?`    | `ItemCard`'s marker row (Board and Archive draw the same card); the Jira card draws no marker since the Board became parent lanes |
@@ -180,7 +180,7 @@ page's `JiraSessionCard` still draws it), and the component owns the markup whil
 `DeliveryTrack` (the GitLab connection) sits in `ui/` without a row, for the same reason and with the same split: two surfaces draw it — the Detail's
 Delivery pane (full) and the List's Delivery cell (`compact`) — and its `.jira-dlv-*` classes are the Jira stylesheet's, outside the ui primitives block.
 Everything else page-shaped stays in its section's directory: `ItemCard`, `BoardColumn`,
-`RunChip`, `ItemModal` (board); `RunsView`, `RunDetail`, `StageTrack`, `StageBars`, `WatchdogMonitor` (runs); `JiraView`, `JiraBoardView`, `JiraSessionsView`, `JiraIssueList`, `JiraCard`,
+`ItemModal` (board); `RunsView`, `RunDetail`, `StageTrack`, `StageBars`, `WatchdogMonitor` (runs); `JiraView`, `JiraBoardView`, `JiraSessionsView`, `JiraIssueList`, `JiraCard`,
 `JiraDetail`, `JiraSetupView`, `JiraBoardSheet`, `JiraReposGroup`, `GitlabSyncGroup`, `JiraConnectionGroup`, `JiraSkillsGroup`, `JiraWorktreeRow`, `JiraRunMenu`,
 `JiraLaunchSheet`, `JiraBranchSection`, `MrChip`, `GitlabBandLine`, `DeliveryPane` (jira). `JiraChip` sits at the top level of `components/` beside
 `TrackerChip`, because the shell draws it. `FilterBar` sits at the top level of `components/`, like `lib/view-keys.ts`, because more than one lazy chunk
@@ -208,14 +208,6 @@ an `issue` fact linking its `gh:<owner>/<repo>#<n>` path to the issue's page —
 body, folding above it under 700 px. The body goes through `renderMarkdown` (`client/src/lib/markdown.ts`), the sanitising `marked` configuration hoisted
 out of `ItemModal` in Jira phase 2 so the Jira issue modal renders a ticket's description through the same function: raw HTML never renders as markup — a comment span renders as nothing, text around it in the same token renders as Markdown (a span holds no second opener, so a `-->` closes only the nearest `<!--` before it and any other `<!--` stays as literal text, #419), and any other tag as escaped literal text, so `Promise<void>` survives in prose, and text marked lexes inside an inline `<script>`/`<pre>` is escaped too (#350) — a link may name only
 `http`, `https` or `mailto` (or no scheme), and an image may name no scheme at all, so the board makes no outbound fetch on a viewer's behalf.
-
-Beside the band's title sits the **run chip** (`RunChip`), the Board's whole account of orchestrator runs since the run strip, the starting strip and the run
-drawer left it: a `Dot` taking the worst state present and a count line naming every state in that same order — `2 runs · 1 live ›`, `1 run · crashed ›`,
-`1 starting ›`. Precedence is exact: crashed over paused or starting over live. It renders the payload's `starting` array with no client-side filter, it is
-absent entirely when there is no run and no starting entry, and clicking it switches the section to Runs, where the rest of the reading lives. A remote
-orchestrate launch adds a segment per machine after the local ones, `Starting on Pro` or `2 starting on Pro`, read off the payload's `remoteStarting` array
-(`orchestrateStarting` — a card dispatch is its card's alone). It is never folded into `starting`, which blocks local Orchestrate, and never reads `1 starting`,
-which would claim the run is starting here; it holds the `starting` tone for the dot and never makes it breathe, and counts toward the chip's presence rule.
 
 A dispatch control — on the card and again in the modal — opens a launch sheet onto `../claude-agents-dashboard`. An execute's sheet adds a **Finish**
 picker (`In place` / `PR`, seeded on every open from the `executeDefaultFinish` setting, default `In place`, never from the last launch) and, under PR, a
@@ -373,7 +365,7 @@ rail appears only with content width set to full. Watchdog renders no wrapper.
   on an ended item as its post-mortem. Machine time by stage
   for this run alone comes after the items, and the attention entries last of all — an empty attention list is the common case and the chip row already carries
   its count, so the section earns the screen only when it has something in it. Selection is one run across both sheets: the first live run is selected on
-  arrival, and with nothing live the newest History row is, so the Board's run chip lands a reader on the current item's stage track with no second click.
+  arrival, and with nothing live the newest History row is, so a reader lands on the current item's stage track with no second click.
   Every reading in the head, the facts strip, the notes and the chip row is `runDetailModel` (`lib/run-detail.ts`, #271) — a pure function of the three
   tiers and one `now`, unit-tested without a render; the component keeps the fetch, the clock, the rows' own JSX and the machine-time rollup.
   For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches
@@ -652,7 +644,7 @@ verbatim, and on success shows `claim released` and calls `onReleased` so the Bo
 **Where a card's work is (multi-dashboard).** A card whose live claim names a remote host's `host`, or whose launch was sent to a remote and has not claimed
 yet, carries a `Marker` of tone `machine` — `running on <machine>` or `Starting on <machine>` (`--ink3`: it names a place, not a problem). The label is the
 configured dashboard's name through `machineLabelByHost` (`lib/dashboards.ts`), and `lib/remote-starting.ts` is the one home of the `Starting on` wording and of
-`startingOnForItem` (keyed by project path and id together), so the card, the run chip and the Runs page cannot word one launch three ways. `claimControl`
+`startingOnForItem` (keyed by project path and id together), so the card and the Runs page cannot word one launch three ways. `claimControl`
 treats a remote host's claim as a board-dispatched one: `ClaimRelease` offers Stop & release for it, and the server routes the stop to that dashboard
 ([api.md](api.md#launching-on-another-machine)).
 
@@ -726,7 +718,7 @@ block above it), and a click opens the item instead of re-stating the reason; th
 `lib/agents.ts`) and then asks the board to re-read (`onApproved`, which BoardView passes as `refetch`, beside `onReleased`); on a files item no request, only
 a `Copy prompt` for a Claude session, because the board never writes item files (`planApprovePrompt`, `lib/plan-review.ts`). So the modal reflects the
 approval, BoardView hands it the FRESH item — found in the payload by project and id during render, the click's snapshot only when the payload no longer has
-it — never an effect that calls `setOpen`; ArchiveView, the other host of `ItemModal`, derives its open item the same way (#350). The band adds `PlanReviewChip` after the run chip: `N plans awaiting review`, with the tick's `--max-plans` cap and
+it — never an effect that calls `setOpen`; ArchiveView, the other host of `ItemModal`, derives its open item the same way (#350). The band adds `PlanReviewChip`: `N plans awaiting review`, with the tick's `--max-plans` cap and
 ` · tick blocked` once a tick has recorded its caps (`TickProject.lastDecide`, read through `useTicks({ live: false })`); `planReviewTally` and
 `planReviewReading` are the arithmetic, and `awaitsPlanReview` — open and carrying the mark — is the one rule they, `PlanApprove` and the Board's filter all
 call. Since #387 the chip is also the way into that pile: a click flips the Board's `Awaiting review` filter, the third section of the Filters panel

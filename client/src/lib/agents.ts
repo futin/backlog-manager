@@ -192,7 +192,7 @@ export async function dispatchAgent(req: AgentDispatchRequest): Promise<ItemDisp
  * field that only ever ADDS a card; `useOrchestratorRuns` defaults it to `[]`
  * for precisely that case. Present-but-wrong is the "lies quietly" shape this
  * guard exists for: `BoardView` calls `.filter` on this array during render
- * and the board's run chip reads `project`/`requestedAt` straight out of each
+ * and the Runs page reads `project`/`requestedAt` straight out of each
  * entry, and an unguarded throw during render swaps the whole board for
  * `SectionBoundary`'s "failed to load" line (#270; it was a blank page before).
  */

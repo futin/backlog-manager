@@ -130,7 +130,7 @@ export function WatchdogMonitor({
    *  grown twice. */
   onChanged: (project: string, kind: RunControlsChange) => void;
   /** Opens Settings › Shared, where the watchdog policy card (`WatchdogGroup`) lives — App's pair, threaded through `RunsView` (#588). Absent, the
-   *  `Policy in Settings ›` chip is not drawn: the `›` promises navigation (RunChip, PlanReviewChip), and a chip that cannot go anywhere was a focusable
+   *  `Policy in Settings ›` chip is not drawn: the `›` promises navigation (PlanReviewChip), and a chip that cannot go anywhere was a focusable
    *  button that did nothing. The Sources card's gated links are the precedent. */
   onOpenWatchdogSettings?: () => void;
 }) {

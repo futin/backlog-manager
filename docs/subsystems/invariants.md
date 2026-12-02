@@ -2114,15 +2114,14 @@ bug-57: every rule reads local runs alone, so a direct caller and the controller
 
 The board reads `starting` straight, with **no client-side filter**: rule 3 is what rules out the collision that filter existed for — a placeholder drawn beside
 a `running` run file's own row — and keeping a second expression beside it that merely agreed is the shape `watchdogStoodDown` and `isStale` are each one
-function to avoid. The reader was `StartingStrip` until task-37 and is `RunChip` (`client/src/components/board/RunChip.tsx`) now, which counts the array into
-its own line (`1 starting ›`) under the same rule. It is deliberately not a guarantee of one row per project in every case: the old strip's list was
+function to avoid. The reader was `StartingStrip` until task-37 and is the Runs page's Live sheet now, which draws each entry as a row under the same rule. It is deliberately not a guarantee of one row per project in every case: the old strip's list was
 `running || paused` while rule 3 is keyed on `running` alone, so a stale `paused` run plus a live starting entry counted two, which is reachable and correct —
 they are two different runs, and widening rule 3 to `paused` to suppress the second would strip the placeholder from a project that can legitimately start a
 run.
 
 `POST /api/agents/resume` is deliberately not marked: the run it resumes already reads `running`, so the board is already counting it — as a crashed run, since
-its heartbeat is what stopped — and the screen was never blank. That counting was the crashed strip until task-37 and is `RunChip`'s own line
-(`1 run · crashed ›`) now; what makes the rule hold is that a `running` run file is visible either way, not which control draws it.
+its heartbeat is what stopped — and the screen was never blank. That counting was the crashed strip until task-37 and is the Runs page's Live row
+now; what makes the rule hold is that a `running` run file is visible either way, not which control draws it.
 
 ### A starting entry blocks what a run file blocks (bug-21)
 
@@ -2144,7 +2143,7 @@ unchanged when `starting` was added: a starting run is a run, and the question i
 The toolbar Orchestrate control **hides** on a starting entry rather than disabling — that is what preserves bug-16's `showOrchestrate` reasoning, in which a
 _rendered_ toolbar button is blocked on project visibility alone. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
 `RUN_IN_PROGRESS_CODE`, beside the `activeRun` throw and therefore still before `resolveIds`: it is the same lock one window earlier, and `OrchestrateSheet`
-already branches on that code to close and hand the screen to the board's run chip, which is already counting the starting entry the second press would have
+already branches on that code to close and hand the screen to the Runs page, whose Live sheet is already drawing the starting entry the second press would have
 duplicated — which is exactly right here. (It was `StartingStrip` until task-37; the source-side half of this sentence lives in `hooks/useOrchestrateDraft.ts`'s own 409
 comment, and the two are meant to read the same.)
 
@@ -2169,9 +2168,9 @@ uses: this block, `runHoldsItem` behind `isStale`/`leavesBoard`, and the card's 
 and cards dead until someone runs one of those is a worse failure than the double-dispatch this exists to prevent.
 
 That is a split, not a universal, and task-37 is where it stopped being both at once. It used to read "freshness is already the rule every other run-derived
-surface uses — the run strip renders nothing for a stale run", and the strip's silence was the evidence. The strip is gone and its replacement is deliberately
-NOT freshness-gated: `runChipReading` (`RunChip.tsx`) counts a stale `running` run through `isCrashed` and draws a chip for it, because "a crashed run renders
-as crashed, never as nothing" is that control's whole job. So the rule to carry forward is per-question rather than per-surface — **a claim about one ITEM is
+surface uses — the run strip renders nothing for a stale run", and the strip's silence was the evidence. The strip is gone and the Runs page that replaced it is deliberately
+NOT freshness-gated: `splitLive` keeps a stale `running` run in the Live sheet and `runStatusChip` reads it `crashed`, because "a crashed run renders
+as crashed, never as nothing" is that page's whole job. So the rule to carry forward is per-question rather than per-surface — **a claim about one ITEM is
 freshness-gated; a count of what the RUNS are doing is not** — and a future session widening one must not read this section as licence to widen the other.
 
 ## A launch sent to another machine rides in `remoteStarting`, never in `starting`
@@ -2818,7 +2817,7 @@ second amber line carrying all three readings at once (`no heartbeat for <age>`,
 `watchdogClause`'s sentence). They travel together in ONE element (`runs-live-crashed-<runId>`) on purpose, and the suite asserts the line rather than three
 nodes, because three independent assertions would let a later edit drop one of them silently and the row would then say less than the strip it replaces did. A
 crashed run is a Live row and never a History one — a run reaches History when it has FINISHED, not when it has stopped reporting — and its detail sheet carries
-the rest. The Board keeps its own reading: `RunChip` counts it (`1 run · crashed ›`).
+the rest.
 
 **The Runs view says the same thing off the same payload** (bug-29): `mergeRuns` no longer filters the live map on `fresh`, so `MergedRun.live` is the DATA
 authority ("does the payload have an entry at all") while `MergedRun.isLive` stays the PRESENTATION gate ("`fresh`") — since task-38 the only thing reading it

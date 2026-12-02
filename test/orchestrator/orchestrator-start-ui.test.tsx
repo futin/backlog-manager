@@ -253,14 +253,12 @@ describe('toolbar Orchestrate button', () => {
   });
 
   // --- Test case 4 -----------------------------------------------------
-  it('renders no button once a fresh run exists for the project — the run chip owns that space', async () => {
+  it('renders no button once a fresh run exists for the project', async () => {
     stub({ runs: [{ ...fixture, project: '/abs/alpha', fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false }] });
     await renderNarrowed();
-    // The chip itself is proof the run landed, so the button's absence
-    // here is "replaced by", not merely "coincides with". It was the run
-    // strip until task-37; the chip is what carries the fact now (DESIGN.md
-    // §8.3), and the hide rule it proves is unchanged.
-    await waitFor(() => expect(screen.getByTestId('run-chip')).toBeInTheDocument());
+    // Nothing on the band shows the run any more (the Runs page owns that), so the proof the run landed is the runs fetch itself: wait for it, then
+    // the button's absence is the hide rule at work rather than a render that simply has not reached the button yet.
+    await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).includes('/api/orchestrator/runs'))).toBe(true));
     expect(screen.queryByRole('button', { name: 'Orchestrate' })).not.toBeInTheDocument();
   });
 

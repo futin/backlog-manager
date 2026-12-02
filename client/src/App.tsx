@@ -471,12 +471,6 @@ function AppShell() {
                   before the source rows and so never shared a boundary with it. */}
                 <SectionBoundary key={view}>
                   <Suspense fallback={<SectionLoading />}>
-                    {/* The board's run chip (DESIGN.md §8.3) navigates, and this is
-                    the setter it navigates with — the same `change` the rail's own
-                    Runs entry calls, handed down rather than reimplemented, so the
-                    two cannot come to disagree about what opening Runs does (and
-                    so the chip's click is recorded in `backlog-manager.section`
-                    exactly as the rail's is). */}
                     {/* A provisional landing paints nothing the projects answer could take back: the section's loading shape until it settles. Gated on
                       `pending` alone, not on `drawn` too: in the render where the first answer lands, `drawn` is set and `pending` still is, and the settle
                       effect that clears it runs after that commit — gating on both rendered the guessed page for that one commit (and fetched its chunk). The
@@ -485,9 +479,9 @@ function AppShell() {
                       <SectionLoading />
                     ) : (
                       <>
-                        {section === 'files' && filesPage === 'board' && <BoardView source="files" onOpenRuns={() => change('runs')} />}
+                        {section === 'files' && filesPage === 'board' && <BoardView source="files" />}
                         {section === 'files' && filesPage === 'archive' && <ArchiveView source="files" />}
-                        {section === 'github' && githubPage === 'board' && <BoardView source="github" onOpenRuns={() => change('runs')} />}
+                        {section === 'github' && githubPage === 'board' && <BoardView source="github" />}
                         {section === 'github' && githubPage === 'prs' && <PullRequestsView onOpenSettings={() => onOpenGithubPage('settings')} />}
                         {section === 'github' && githubPage === 'archive' && <ArchiveView source="github" />}
                         {section === 'github' && githubPage === 'settings' && <GithubSettingsView />}
