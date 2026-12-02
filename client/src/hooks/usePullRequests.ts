@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
-import { fetchPrResolves, fetchPullRequests } from '../lib/prs-api';
+import { fetchPrResolves, fetchPullRequests, refreshPullRequests } from '../lib/prs-api';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
 import type { PrResolveState, PullRequestsPayload } from '../../../shared/types';
@@ -40,18 +40,35 @@ export interface PullRequestsRead {
   refresh: () => Promise<PullRequestsPayload | null>;
   /** Every PR with a live resolve session or an outcome file, from the last resolves read that answered; `[]` until one does. */
   resolves: PrResolveState[];
+  /**
+   * Force a read through the same coalesced request (spec §4.7): `repo` names the repo to force, `null` forces every one. Resolves the payload it stored, or
+   * `null` as `refresh` does. A press landing while a read is out starts nothing: it parks in one slot and the follow-up the flight queues turns into the
+   * `POST /api/prs/refresh`, so there is never a second request in flight and a `refresh()` that arrived meanwhile resolves that POST's payload.
+   */
+  press: (repo: string | null) => Promise<PullRequestsPayload | null>;
+  /** The press that is parked or in flight (`repo: null` = every repo, also what two different named presses merge into); `null` when none. */
+  pressing: { repo: string | null } | null;
 }
+
+type Press = { repo: string | null };
 
 export function usePullRequests(): PullRequestsRead {
   const [data, setData] = useState<PullRequestsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resolves, setResolves] = useState<PrResolveState[]>([]);
+  const [pressing, setPressing] = useState<Press | null>(null);
   const mountedRef = useMountedRef();
+  // The press waiting for the next request to start. The task takes it (and clears it) when it begins, so a press that lands during that request's flight
+  // is a new slot for the follow-up, never lost and never merged into a POST already on the wire.
+  const pendingPress = useRef<Press | null>(null);
 
   const load = useCallback(async (): Promise<PullRequestsPayload | null> => {
+    const press = pendingPress.current;
+    pendingPress.current = null;
+    if (press !== null && mountedRef.current) setPressing(press);
     // Both reads leave in the same tick, the PR read first. The resolves read's own rejection handler turns a failure into "keep the last", so it can
     // never reject the `Promise.all` below and land in `error`; the PR read's rejection still does.
-    const prsRead = fetchPullRequests();
+    const prsRead = press === null ? fetchPullRequests() : refreshPullRequests(press.repo ?? undefined);
     const resolvesRead = fetchPrResolves().then(
       (payload) => {
         if (mountedRef.current) setResolves(payload.resolves);
@@ -69,10 +86,24 @@ export function usePullRequests(): PullRequestsRead {
       // `error` is set BEFORE the `null` resolves, so a caller that sees `null` finds the reason already stored.
       if (mountedRef.current) setError(e instanceof Error ? e.message : String(e));
       return null;
+    } finally {
+      // A press parked during this request is still pending, and the control it drives stays busy until that one answers.
+      if (press !== null && mountedRef.current) setPressing(pendingPress.current);
     }
   }, [mountedRef]);
 
   const refresh = useRefreshing(load, { armed: true, intervalMs: PRS_POLL_MS });
 
-  return { data, error, refresh, resolves };
+  const press = useCallback(
+    (repo: string | null): Promise<PullRequestsPayload | null> => {
+      const held = pendingPress.current;
+      // Two presses for different repos, or any unnamed one, ask for every repo: one POST that covers both beats two.
+      pendingPress.current = held === null || held.repo === repo ? { repo } : { repo: null };
+      setPressing(pendingPress.current);
+      return refresh();
+    },
+    [refresh]
+  );
+
+  return { data, error, refresh, resolves, press, pressing };
 }

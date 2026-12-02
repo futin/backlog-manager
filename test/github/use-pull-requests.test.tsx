@@ -35,7 +35,6 @@ function payload(repo: string): PullRequestsPayload {
         truncated: false,
         checksDetail: null
       }
-
     ]
   };
 }
@@ -144,6 +143,117 @@ describe('usePullRequests', () => {
     });
     expect(fn).toHaveBeenCalledTimes(3); // exactly one follow-up for the two that arrived mid-flight
     expect(result.current.data).toEqual(payload('futin/y'));
+  });
+
+  describe('press', () => {
+    const posts = (fn: jest.Mock) => fn.mock.calls.filter((c) => c[0] === '/api/prs/refresh');
+
+    it('press calls POST /api/prs/refresh and stores its payload', async () => {
+      const fn = jest.fn((url: string) => Promise.resolve(res(200, payload(url === '/api/prs/refresh' ? 'futin/pressed' : 'futin/x'))));
+      global.fetch = routed(fn as unknown as jest.Mock);
+      const { result } = renderHook(() => usePullRequests());
+      await flush();
+      expect(result.current.pressing).toBeNull();
+      const resolvesBefore = resolveCalls;
+
+      await act(async () => {
+        await result.current.press('futin/a');
+      });
+      expect(posts(fn)).toHaveLength(1);
+      expect(posts(fn)[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ repo: 'futin/a' }) });
+      expect(result.current.data).toEqual(payload('futin/pressed'));
+      expect(result.current.pressing).toBeNull();
+      expect(resolveCalls).toBe(resolvesBefore + 1);
+
+      await act(async () => {
+        await result.current.press(null);
+      });
+      expect(posts(fn)[1][1]).toMatchObject({ body: '{}' });
+      // the 60 s chain re-armed from the press's answer, not from the clock: nothing fired early
+      await advance(59_000);
+      expect(fn.mock.calls.filter((c) => c[0] === '/api/prs')).toHaveLength(1);
+    });
+
+    it('press during a poll becomes the follow-up', async () => {
+      let release: (r: Response) => void = () => {};
+      let gets = 0;
+      const fn = jest.fn((url: string) => {
+        if (url === '/api/prs/refresh') return Promise.resolve(res(200, payload('futin/pressed')));
+        gets += 1;
+        return gets === 1 ? Promise.resolve(res(200, payload('futin/x'))) : new Promise<Response>((resolve) => (release = resolve));
+      });
+      global.fetch = routed(fn as unknown as jest.Mock);
+      const { result } = renderHook(() => usePullRequests());
+      await flush();
+      await advance(60_000); // the poll, held open
+      expect(gets).toBe(2);
+
+      let pressed: Promise<unknown> = Promise.resolve();
+      let refreshed: Promise<unknown> = Promise.resolve();
+      await act(async () => {
+        pressed = result.current.press('futin/a');
+        refreshed = result.current.refresh();
+      });
+      expect(posts(fn)).toHaveLength(0);
+      expect(result.current.pressing).toEqual({ repo: 'futin/a' });
+
+      await act(async () => {
+        release(res(200, payload('futin/x')));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(posts(fn)).toHaveLength(1);
+      expect(gets).toBe(2);
+      expect(result.current.data).toEqual(payload('futin/pressed'));
+      await expect(pressed).resolves.toEqual(payload('futin/pressed'));
+      await expect(refreshed).resolves.toEqual(payload('futin/pressed'));
+    });
+
+    it('pending presses merge', async () => {
+      let release: (r: Response) => void = () => {};
+      let gets = 0;
+      const fn = jest.fn((url: string) => {
+        if (url === '/api/prs/refresh') return Promise.resolve(res(200, payload('futin/pressed')));
+        gets += 1;
+        return gets === 1 ? Promise.resolve(res(200, payload('futin/x'))) : new Promise<Response>((resolve) => (release = resolve));
+      });
+      global.fetch = routed(fn as unknown as jest.Mock);
+      const { result } = renderHook(() => usePullRequests());
+      await flush();
+      await advance(60_000);
+
+      await act(async () => {
+        void result.current.press('futin/a');
+      });
+      expect(result.current.pressing).toEqual({ repo: 'futin/a' });
+      await act(async () => {
+        void result.current.press('futin/b');
+      });
+      expect(result.current.pressing).toEqual({ repo: null });
+
+      await act(async () => {
+        release(res(200, payload('futin/x')));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(posts(fn)).toHaveLength(1);
+      expect(posts(fn)[0][1]).toMatchObject({ body: '{}' });
+      expect(result.current.pressing).toBeNull();
+    });
+
+    it('press failure sets error and clears pressing', async () => {
+      const fn = jest.fn((url: string) => Promise.resolve(url === '/api/prs/refresh' ? res(502, { error: 'github is down' }) : res(200, payload('futin/x'))));
+      global.fetch = routed(fn as unknown as jest.Mock);
+      const { result } = renderHook(() => usePullRequests());
+      await flush();
+
+      let answer: unknown = 'unset';
+      await act(async () => {
+        answer = await result.current.press('futin/a');
+      });
+      expect(answer).toBeNull();
+      expect(result.current.error).toBe('github is down');
+      expect(result.current.pressing).toBeNull();
+      expect(result.current.data).toEqual(payload('futin/x'));
+    });
   });
 
   it('keeps the last data when a later read fails, and says why', async () => {

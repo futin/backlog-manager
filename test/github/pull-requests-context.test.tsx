@@ -18,10 +18,12 @@ let readerData: typeof FIRST | null = null;
 const LIVE = { repo: 'futin/x', number: 5, live: { sessionId: 's1' }, outcome: null };
 let readerResolves: (typeof LIVE)[] = [];
 const refresh = () => Promise.resolve(null);
+const readerPress = jest.fn(() => Promise.resolve(null));
+let readerPressing: { repo: string | null } | null = null;
 jest.mock('../../client/src/hooks/usePullRequests', () => ({
   usePullRequests: () => {
     // Set by the test: the first reader answers at once; the remounted one reports nothing yet, so only the provider's own state can show an old read.
-    return { data: readerData, error: null, refresh, resolves: readerResolves };
+    return { data: readerData, error: null, refresh, resolves: readerResolves, press: readerPress, pressing: readerPressing };
   }
 }));
 
@@ -75,4 +77,31 @@ it("hands the reader's resolves through while enabled, and [] while disabled", (
   act(() => rerender(grab()));
   expect(value!.enabled).toBe(false);
   expect(value!.resolves).toEqual([]);
+});
+
+it('passes press and pressing through while enabled; disabled, press resolves null without asking anything', async () => {
+  readerData = FIRST;
+  readerPressing = { repo: 'futin/a' };
+  readerPress.mockClear();
+  trackers = { projects: [{ source: 'github' }] };
+  let value: ReturnType<typeof usePullRequestsContext> | null = null;
+  function Grab() {
+    value = usePullRequestsContext();
+    return null;
+  }
+  const grab = () => (
+    <PullRequestsProvider>
+      <Grab />
+    </PullRequestsProvider>
+  );
+  const { rerender } = render(grab());
+  expect(value!.pressing).toEqual({ repo: 'futin/a' });
+  await value!.press('futin/a');
+  expect(readerPress).toHaveBeenCalledWith('futin/a');
+  trackers = { projects: [] };
+  act(() => rerender(grab()));
+  readerPress.mockClear();
+  expect(value!.pressing).toBeNull();
+  await expect(value!.press(null)).resolves.toBeNull();
+  expect(readerPress).not.toHaveBeenCalled();
 });

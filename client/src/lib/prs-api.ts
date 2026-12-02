@@ -1,4 +1,4 @@
-import { errorOf, postJson } from './http';
+import { errorOf, postJson, sendJson } from './http';
 import type {
   AgentDispatchResult,
   PrAutoMergeRequest,
@@ -37,6 +37,18 @@ export async function fetchPullRequests(): Promise<PullRequestsPayload> {
   if (!res.ok) throw await readError(res, `could not read pull requests (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/prs response');
+  return data;
+}
+
+/**
+ * `POST /api/prs/refresh` (spec §4.7): the forcing read. `repo` named forces that one repo, omitted forces every repo; the answer is the same payload
+ * `GET /api/prs` returns, so the caller stores it exactly as a poll's. An unknown repo is a 404 whose sentence rides in the `Error`, as every refusal here.
+ */
+export async function refreshPullRequests(repo?: string): Promise<PullRequestsPayload> {
+  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : { repo });
+  if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
+  const data: unknown = await res.json().catch(() => null);
+  if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
   return data;
 }
 
