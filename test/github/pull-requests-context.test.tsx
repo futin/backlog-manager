@@ -96,6 +96,15 @@ it('passes press and pressing through while enabled; disabled, press resolves nu
   );
   const { rerender } = render(grab());
   expect(value!.pressing).toEqual({ repo: 'futin/a' });
+  // The reader reports upward through an effect keyed on its parts: a new `pressing` beside the SAME `data` must still reach the context.
+  readerPressing = { repo: 'futin/b' };
+  act(() => rerender(grab()));
+  expect(value!.pressing).toEqual({ repo: 'futin/b' });
+  readerPressing = null;
+  act(() => rerender(grab()));
+  expect(value!.pressing).toBeNull();
+  readerPressing = { repo: 'futin/a' };
+  act(() => rerender(grab()));
   await value!.press('futin/a');
   expect(readerPress).toHaveBeenCalledWith('futin/a');
   trackers = { projects: [] };
