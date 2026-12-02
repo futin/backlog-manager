@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrBandSub } from './PrBandSub';
 import { PrCards } from './PrCards';
 import { PrInbox } from './PrInbox';
-import { PrMatrix } from './PrMatrix';
 import type { PrLayoutProps } from './pr-layout-props';
 import { Band } from '../ui/Band';
 import { Segmented } from '../ui/Segmented';
@@ -255,7 +254,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   const { shown, hidden } = useMemo(() => splitReach(data === null ? [] : groupRepos(data.repos)), [data]);
   const open = openPrCount(data);
 
-  const [stored, setStored] = usePersistedState<PrLayout>(PR_LAYOUT_KEY, 'inbox');
+  const [stored, setStored] = usePersistedState<PrLayout>(PR_LAYOUT_KEY, 'list');
   const layout = parseLayout(stored);
   // A Confirm belongs to the layout it was opened in; switching closes it rather than carrying it to a row drawn somewhere else.
   const pickLayout = (next: PrLayout): void => {
@@ -336,10 +335,9 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
               )}
               {shown.length === 0 ? (
                 <p className="prs-status">no repo this token can read</p>
-              ) : layout === 'inbox' ? (
+              ) : layout === 'list' ? (
+                // Interim: the old Inbox view until the List replaces it (Task 10).
                 <PrInbox {...props} />
-              ) : layout === 'matrix' ? (
-                <PrMatrix {...props} />
               ) : (
                 <PrCards {...props} />
               )}

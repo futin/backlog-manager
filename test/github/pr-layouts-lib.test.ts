@@ -1,4 +1,6 @@
 import {
+  byCreated,
+  byRepoName,
   cardRepos,
   checksGlyph,
   checksTone,
@@ -17,7 +19,12 @@ import {
   openPrCount,
   openRepoCount,
   parseLayout,
+  PR_GROUP_HINT,
+  PR_GROUPS,
+  PR_GROUP_LABEL,
   PR_LAYOUT_OPTIONS,
+  prGroup,
+  trackCounts,
   prLevel,
   prPills,
   primaryKey,
@@ -147,21 +154,126 @@ describe('rankPrs', () => {
 });
 
 describe('layout key', () => {
-  it('parseLayout reads a known value and falls back to inbox for anything else', () => {
+  it('parseLayout reads cards, and maps the retired inbox and matrix and anything unknown to list', () => {
     expect(parseLayout('cards')).toBe('cards');
-    expect(parseLayout('matrix')).toBe('matrix');
-    expect(parseLayout('inbox')).toBe('inbox');
-    for (const v of ['bogus', null, 3, undefined, {}]) expect(parseLayout(v)).toBe('inbox');
+    expect(parseLayout('list')).toBe('list');
+    expect(parseLayout('inbox')).toBe('list');
+    expect(parseLayout('matrix')).toBe('list');
+    for (const v of ['bogus', null, 3, undefined, {}]) expect(parseLayout(v)).toBe('list');
   });
 
-  it('PR_LAYOUT_OPTIONS offers the three layouts in the switcher\'s order, every one of them at every width', () => {
+  it("PR_LAYOUT_OPTIONS offers List and Cards in the switcher's order", () => {
     expect(PR_LAYOUT_OPTIONS).toEqual([
-      { value: 'inbox', label: 'Inbox' },
-      { value: 'matrix', label: 'Matrix' },
+      { value: 'list', label: 'List' },
       { value: 'cards', label: 'Cards' }
     ]);
     // The options are the whole of `PrLayout`: a value `parseLayout` can return is a value the switcher can show as selected.
-    expect(PR_LAYOUT_OPTIONS.map((o) => o.value)).toEqual(['inbox', 'matrix', 'cards'].map(parseLayout));
+    expect(PR_LAYOUT_OPTIONS.map((o) => o.value)).toEqual(['list', 'cards'].map(parseLayout));
+  });
+});
+
+describe('prGroup', () => {
+  const r = repo();
+  const g = (over: Partial<PullRequestRow>, rp = r, updating = false) => prGroup(row(over), rp, { updating });
+
+  it.each([
+    ['failing draft', { draft: true, checks: 'failure' }, 'parked'],
+    ['behind + failing', { mergeState: 'behind', checks: 'failure' }, 'needs-you'],
+    ['behind + running', { mergeState: 'behind', checks: 'pending' }, 'update'],
+    ['armed + behind', { mergeState: 'behind', autoMerge: { method: 'squash' } }, 'in-motion'],
+    ['armed, checks success', { checks: 'success', autoMerge: { method: 'squash' } }, 'in-motion'],
+    ['pending', { checks: 'pending' }, 'in-motion'],
+    ['mergeable unknown', { mergeable: 'unknown' }, 'in-motion'],
+    ['clean', {}, 'ready'],
+    ['checks unknown, clean', { checks: 'unknown' }, 'ready'],
+    ['review required', { review: 'review-required' }, 'parked'],
+    ['unstable', { mergeState: 'unstable' }, 'parked'],
+    ['changes requested', { review: 'changes-requested' }, 'needs-you'],
+    ['conflicting', { mergeable: 'conflicting' }, 'needs-you']
+  ] as const)('%s → %s', (_n, over, want) => {
+    expect(g(over as unknown as Partial<PullRequestRow>)).toBe(want);
+  });
+
+  it('sync off parks a clean row, and an armed one too (rule 2 before 5)', () => {
+    const off = repo({ syncOff: 'off' as never });
+    expect(g({}, off)).toBe('parked');
+    expect(g({ autoMerge: { method: 'squash' } as never }, off)).toBe('parked');
+  });
+
+  it('no allowed merge method parks', () => {
+    expect(g({}, repo({ methods: [] }))).toBe('parked');
+  });
+
+  it('the update mark moves a behind row to update and a settled row to in-motion; without it the same row is ready', () => {
+    expect(g({ mergeState: 'behind' }, r, true)).toBe('update');
+    expect(g({ checks: 'success' }, r, true)).toBe('in-motion');
+    expect(g({ checks: 'success' }, r, false)).toBe('ready');
+  });
+});
+
+describe('PR_GROUPS and hints', () => {
+  it('draws ready, needs-you, update, in-motion, parked', () => {
+    expect(PR_GROUPS).toEqual(['ready', 'needs-you', 'update', 'in-motion', 'parked']);
+    expect(PR_GROUPS.map((k) => PR_GROUP_LABEL[k])).toEqual(['Ready to merge', 'Needs you', 'Update', 'In motion', 'Parked']);
+  });
+
+  it('PR_GROUP_HINT is the spec words', () => {
+    expect(PR_GROUP_HINT).toEqual({
+      ready: 'checks passed, nothing in the way',
+      'needs-you': 'failing, conflicting or changes asked for',
+      update: 'behind the base — update first',
+      'in-motion': 'running, armed or still computing — no click needed',
+      parked: 'drafts, sync off, waiting on a review, blocks GitHub does not name'
+    });
+  });
+});
+
+describe('byCreated', () => {
+  const ago = (ms: number) => new Date(Date.UTC(2026, 11, 3) - ms).toISOString();
+  const H = 3600_000;
+  it('sorts oldest first by createdAt, never by updatedAt', () => {
+    const rows = [
+      row({ number: 12, createdAt: ago(H), updatedAt: ago(0) }),
+      row({ number: 10, createdAt: ago(72 * H), updatedAt: ago(0) }),
+      row({ number: 11, createdAt: ago(48 * H), updatedAt: ago(100 * H) })
+    ];
+    expect(rows.sort(byCreated).map((p) => p.number)).toEqual([10, 11, 12]);
+  });
+
+  it('ties by number; missing or unparseable createdAt sorts after every dated row', () => {
+    const rows = [
+      row({ number: 5, createdAt: '' }),
+      row({ number: 9, createdAt: ago(H) }),
+      row({ number: 4, createdAt: 'garbage' }),
+      row({ number: 8, createdAt: ago(H) })
+    ];
+    expect(rows.sort(byCreated).map((p) => p.number)).toEqual([8, 9, 4, 5]);
+  });
+});
+
+describe('byRepoName', () => {
+  it('orders by full name', () => {
+    const repos = [repo({ repo: 'futin/b' }), repo({ repo: 'zeta/c' }), repo({ repo: 'futin/a' })];
+    expect(repos.sort(byRepoName).map((x) => x.repo)).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+  });
+});
+
+describe('trackCounts', () => {
+  const r = repo();
+  it('counts bad, warn and go per cell, leaving run out', () => {
+    const c = trackCounts([
+      { pr: row({ number: 1, checks: 'failure' }), repo: r },
+      { pr: row({ number: 2, review: 'review-required' }), repo: r },
+      { pr: row({ number: 3, checks: 'pending' }), repo: r },
+      { pr: row({ number: 4 }), repo: r }
+    ]);
+    expect(c.checks).toEqual({ bad: 1, warn: 0, go: 0 });
+    expect(c.review).toEqual({ bad: 0, warn: 1, go: 0 });
+    expect(c.merge.go).toBe(1);
+  });
+
+  it('a behind PR counts Base warn 1 (cells are read without the update mark)', () => {
+    expect(trackCounts([{ pr: row({ mergeState: 'behind' }), repo: r }]).base.warn).toBe(1);
   });
 });
 

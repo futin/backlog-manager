@@ -1,5 +1,5 @@
 import { elapsedSince } from './item-age';
-import { githubBlocked } from './pr-track';
+import { githubBlocked, TRACK_CELLS, trackCells, type TrackCell } from './pr-track';
 import { groupRepos, parsePrKey, checkTally, prChips, type PrChip, prKey, mergeBlock, updateBlock, type PrOutcome } from './prs';
 import type { DotTone } from '../components/ui/Dot';
 import type { GlyphName } from '../components/ui/Glyphs';
@@ -184,14 +184,15 @@ export function openPrCount(data: PullRequestsPayload | null): number {
   return splitReach(groupRepos(data.repos)).shown.reduce((n, r) => n + r.total, 0);
 }
 
-export type PrLayout = 'inbox' | 'matrix' | 'cards';
+export type PrLayout = 'list' | 'cards';
 
 /** The persisted choice, under the board's `backlog-manager.` prefix like every other per-device setting (`usePersistedState`). */
 export const PR_LAYOUT_KEY = 'backlog-manager.prs-layout';
 
 /** A stored value read back as a layout: anything that is not one of the three — a hand edit, an older build's word, a non-string — is the default, Inbox. */
 export function parseLayout(v: unknown): PrLayout {
-  return v === 'matrix' || v === 'cards' ? v : 'inbox';
+  // A stored `inbox` or `matrix` (the retired layouts) and anything unknown read as the default.
+  return v === 'cards' ? v : 'list';
 }
 
 /**
@@ -201,8 +202,7 @@ export function parseLayout(v: unknown): PrLayout {
  * `Segmented` takes as is, in the order the toolbar reads, and a stored `matrix` draws Matrix wherever the window is.
  */
 export const PR_LAYOUT_OPTIONS: ReadonlyArray<{ value: PrLayout; label: string }> = [
-  { value: 'inbox', label: 'Inbox' },
-  { value: 'matrix', label: 'Matrix' },
+  { value: 'list', label: 'List' },
   { value: 'cards', label: 'Cards' }
 ];
 
@@ -394,6 +394,76 @@ export function matrixCells(pr: PullRequestRow, updating: boolean): Record<Matri
       : { text: 'up to date', tone: 'ok' };
   const autoMerge: MatrixCell = pr.autoMerge === null ? NA : { text: pr.autoMerge.method, tone: 'live' };
   return { checks, review, mergeable, base, autoMerge };
+}
+
+/** The List's five groups (spec §4.6), by next move rather than by severity. */
+export type PrGroup = 'ready' | 'needs-you' | 'update' | 'in-motion' | 'parked';
+
+/** Drawn order — not the classifier's evaluation order, which `prGroup` documents. */
+export const PR_GROUPS: readonly PrGroup[] = ['ready', 'needs-you', 'update', 'in-motion', 'parked'];
+
+export const PR_GROUP_LABEL: Record<PrGroup, string> = {
+  ready: 'Ready to merge',
+  'needs-you': 'Needs you',
+  update: 'Update',
+  'in-motion': 'In motion',
+  parked: 'Parked'
+};
+
+export const PR_GROUP_HINT: Record<PrGroup, string> = {
+  ready: 'checks passed, nothing in the way',
+  'needs-you': 'failing, conflicting or changes asked for',
+  update: 'behind the base — update first',
+  'in-motion': 'running, armed or still computing — no click needed',
+  parked: 'drafts, sync off, waiting on a review, blocks GitHub does not name'
+};
+
+/**
+ * The one ordered classifier (spec §4.6, first match wins; the evaluation order is not the drawn order). Rule 1 — a merging or merged-in-place row keeps the
+ * group it had — is the caller's, because only the page knows what the group was; this function answers for a row that is free to move. `updating` is the
+ * update mark: it puts a not-behind row in motion (rule 5) but never overrides a behind row, which rule 4 already sent to Update.
+ */
+export function prGroup(pr: PullRequestRow, repo: PrRepoView, state: { updating: boolean }): PrGroup {
+  if (pr.draft || repo.syncOff !== null) return 'parked';
+  if (pr.checks === 'failure' || pr.mergeable === 'conflicting' || pr.review === 'changes-requested') return 'needs-you';
+  // An armed behind PR falls through to In motion, matching its `Auto-merge on` button; `updateBlock` is deliberately not consulted — a fork that refuses edits
+  // still belongs under Update, and the why-line says so.
+  if (pr.mergeState === 'behind' && pr.autoMerge === null) return 'update';
+  if (pr.checks === 'pending' || pr.autoMerge !== null || pr.mergeable === 'unknown' || state.updating) return 'in-motion';
+  return trackCells(pr, repo, { merging: false, updating: false }).merge.tone === 'go' ? 'ready' : 'parked';
+}
+
+/** Oldest first, ties by number; a missing or unparseable `createdAt` sorts after every dated row. `updatedAt` is never read, so a PR that updates stays put. */
+export function byCreated(a: PullRequestRow, b: PullRequestRow): number {
+  const ta = Date.parse(a.createdAt);
+  const tb = Date.parse(b.createdAt);
+  const undatedA = Number.isNaN(ta);
+  const undatedB = Number.isNaN(tb);
+  if (undatedA !== undatedB) return undatedA ? 1 : -1;
+  return (undatedA ? 0 : ta - tb) || a.number - b.number;
+}
+
+/** Repos by full name, so a card or chip keeps its slot while its PRs change. */
+export function byRepoName(a: PrRepoView, b: PrRepoView): number {
+  return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0;
+}
+
+type TrackCount = { bad: number; warn: number; go: number };
+
+/**
+ * The header count pills: per cell, rows with tone `bad` (red), `warn` (amber) and `go` (green). `run` is motion, not a fact, so it is not counted. Cells are read
+ * with no update mark and no merge in flight, so a Base count holds steady from an Update click to the re-read.
+ */
+export function trackCounts(rows: ReadonlyArray<{ pr: PullRequestRow; repo: PrRepoView }>): Record<TrackCell, TrackCount> {
+  const counts = Object.fromEntries(TRACK_CELLS.map((c) => [c, { bad: 0, warn: 0, go: 0 }])) as Record<TrackCell, TrackCount>;
+  for (const { pr, repo } of rows) {
+    const cells = trackCells(pr, repo, { merging: false, updating: false });
+    for (const c of TRACK_CELLS) {
+      const tone = cells[c].tone;
+      if (tone === 'bad' || tone === 'warn' || tone === 'go') counts[c][tone] += 1;
+    }
+  }
+  return counts;
 }
 
 /**

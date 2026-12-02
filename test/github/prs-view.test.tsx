@@ -163,7 +163,7 @@ function agentsRead(url: string): Promise<Response> | null {
 }
 
 /** The layout is a stored per-device choice (`PR_LAYOUT_KEY`); a case that asserts one layout's anatomy pins it before it renders. */
-const storeLayout = (layout: 'inbox' | 'matrix' | 'cards'): void => localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(layout));
+const storeLayout = (layout: 'list' | 'cards'): void => localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(layout));
 
 beforeEach(() => {
   localStorage.clear();
@@ -926,65 +926,40 @@ const FORBIDDEN_Z = repo({
   total: 4
 });
 
-/** Answers `window.matchMedia` as a phone, for the one case that pins Matrix at every width. */
-function stubNarrow(): void {
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    writable: true,
-    value: () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })
-  });
-}
-
 afterEach(() => {
   Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'matchMedia');
 });
 
 describe('PullRequestsView — the layout switcher', () => {
-  it('draws Inbox by default, with the three layouts on offer', async () => {
+  it('draws the List by default, with List and Cards on offer', async () => {
     await mount();
     expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
-    expect(screen.queryByTestId('pr-matrix')).toBeNull();
     expect(document.querySelectorAll('[data-testid^="pr-repo-"]')).toHaveLength(0);
     expect(
       within(switcher())
         .getAllByRole('button')
         .map((b) => b.textContent)
-    ).toEqual(['Inbox', 'Matrix', 'Cards']);
-    expect(within(switcher()).getByRole('button', { name: 'Inbox' })).toHaveAttribute('aria-pressed', 'true');
+    ).toEqual(['List', 'Cards']);
+    expect(within(switcher()).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('stores the choice, and a fresh render draws it', async () => {
     const { user, unmount } = await mount();
-    await user.click(within(switcher()).getByRole('button', { name: 'Matrix' }));
-    expect(stored()).toBe('matrix');
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
+    await user.click(within(switcher()).getByRole('button', { name: 'Cards' }));
+    expect(stored()).toBe('cards');
     expect(screen.queryByTestId('pr-inbox')).toBeNull();
     unmount();
 
     await mount();
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
-    expect(within(switcher()).getByRole('button', { name: 'Matrix' })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('draws a stored Matrix on a narrow window too, with the three layouts on offer', async () => {
-    storeLayout('matrix');
-    stubNarrow();
-    await mount();
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
     expect(screen.queryByTestId('pr-inbox')).toBeNull();
-    expect(
-      within(switcher())
-        .getAllByRole('button')
-        .map((b) => b.textContent)
-    ).toEqual(['Inbox', 'Matrix', 'Cards']);
-    expect(within(switcher()).getByRole('button', { name: 'Matrix' })).toHaveAttribute('aria-pressed', 'true');
-    expect(stored()).toBe('matrix');
+    expect(within(switcher()).getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('reads an unknown stored word as Inbox', async () => {
-    localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify('wall'));
+  it.each(['inbox', 'matrix', 'wall'])('reads a stored %s as the List', async (word) => {
+    localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(word));
     await mount();
     expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
+    expect(within(switcher()).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it("states the band's polled age from the newest shown repo, and draws it nowhere else", async () => {
@@ -997,7 +972,7 @@ describe('PullRequestsView — the layout switcher', () => {
 /* The shared head (restyle fixes I5; mocks `PRs.dc.html` and `PRsLayouts.dc.html`): one band for all three layouts — a live dot and `N open in M repos ·
    polled <age>` under the title, the layout switch in the band's trailing slot, and no `N open` pill. */
 describe('PullRequestsView — the band', () => {
-  it.each(['inbox', 'matrix', 'cards'] as const)('reads `3 open in 2 repos` led by a live dot, in %s', async (layout) => {
+  it.each(['list', 'cards'] as const)('reads `3 open in 2 repos` led by a live dot, in %s', async (layout) => {
     storeLayout(layout);
     await mount();
     expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
@@ -1022,7 +997,7 @@ describe('PullRequestsView — the band', () => {
     expect(bandSub()).toHaveTextContent(/^1 open in 1 repo$/);
   });
 
-  it.each(['inbox', 'matrix', 'cards'] as const)('holds the layout switch inside the band, not the toolbar, in %s', async (layout) => {
+  it.each(['list', 'cards'] as const)('holds the layout switch inside the band, not the toolbar, in %s', async (layout) => {
     storeLayout(layout);
     await mount();
     expect(screen.getByRole('banner')).toContainElement(switcher());
@@ -1044,7 +1019,7 @@ describe('PullRequestsView — the band', () => {
 });
 
 describe('PullRequestsView — repos the token cannot read', () => {
-  it.each(['inbox', 'matrix', 'cards'] as const)('keeps a no-access repo out of %s, out of the band count, and says so in the toolbar', async (layout) => {
+  it.each(['list', 'cards'] as const)('keeps a no-access repo out of %s, out of the band count, and says so in the toolbar', async (layout) => {
     storeLayout(layout);
     payload.repos.push(FORBIDDEN_Z);
     const onOpenSettings = jest.fn();
@@ -1142,7 +1117,7 @@ describe('PullRequestsView — the Cards toolbar count', () => {
     expect(screen.getByTestId('pr-toolbar')).toHaveTextContent('2 repos with no open PRs');
   });
 
-  it.each(['inbox', 'matrix'] as const)('draws no count in %s', async (layout) => {
+  it.each(['list'] as const)('draws no count in %s', async (layout) => {
     storeLayout(layout);
     payload.repos.push(EMPTY_W);
     await mount();
@@ -1177,10 +1152,8 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     await clickAndSettle(action('futin/y#12', 'Update'));
     expect(row('futin/y#12')).toHaveTextContent('updating…');
 
-    await switchTo(user, 'Inbox');
+    await switchTo(user, 'List');
     expect(row('futin/y#12')).toHaveTextContent('updating…');
-    await switchTo(user, 'Matrix');
-    expect(screen.getByTestId('pr-mrow-futin/y#12')).toHaveTextContent('updating…');
   });
 
   it('closes an open Confirm when the layout changes', async () => {
@@ -1188,7 +1161,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     const { user } = await mount();
     await user.click(action('futin/y#12', 'Merge'));
     expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    await switchTo(user, 'Inbox');
+    await switchTo(user, 'List');
     expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
     await switchTo(user, 'Cards');
     expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
@@ -1224,16 +1197,12 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     expect(within(row('futin/x#9')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
   });
 
-  type Layout = 'cards' | 'inbox' | 'matrix';
+  type Layout = 'cards' | 'list';
   type Kind = 'merge' | 'auto-merge' | 'update';
 
   /** Opens whatever holds the strip for futin/y#12 in this layout and runs one write through it, by clicks alone. */
   async function runWrite(user: ReturnType<typeof userEvent.setup>, layout: Layout, kind: Kind): Promise<void> {
-    let strip: HTMLElement;
-    if (layout === 'matrix') {
-      await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-      strip = screen.getByTestId('pr-expand-futin/y#12');
-    } else strip = row('futin/y#12');
+    const strip = row('futin/y#12');
     if (kind === 'update') await clickAndSettle(menuRow(strip, 'Update branch'));
     else if (kind === 'auto-merge') await clickAndSettle(menuRow(strip, 'Enable auto-merge'));
     else {
@@ -1263,7 +1232,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     }
   };
 
-  const CASES = (['cards', 'inbox', 'matrix'] as const).flatMap((layout) =>
+  const CASES = (['cards', 'list'] as const).flatMap((layout) =>
     (['merge', 'auto-merge', 'update'] as const).map((kind) => [layout, kind] as const)
   );
 
@@ -1275,19 +1244,13 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     const { user } = await mount();
     await runWrite(user, layout, kind);
     expect(posts).toEqual([{ url: w.url, body: w.body }]);
-    if (layout === 'matrix' && kind === 'update') {
-      // Matrix says `updating…` in the Base cell alone (spec `2026-10-30-prs-page-fixes-design.md`), never as an outcome line too.
-      expect(screen.queryAllByTestId('pr-outcome')).toHaveLength(0);
-      expect(screen.getByTestId('pr-mrow-futin/y#12')).toHaveTextContent('updating…');
-      return;
-    }
     const lines = screen.getAllByTestId('pr-outcome');
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveTextContent(w.says);
   });
 
   it("keeps a PR's keys disabled in whatever layout is drawn while its write is still running", async () => {
-    storeLayout('matrix');
+    storeLayout('list');
     let release: (v: Response) => void = () => {};
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/prs' && init?.method !== 'POST') return respond(200, payload);
@@ -1299,8 +1262,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     }) as unknown as typeof fetch;
     const { user } = await mount();
 
-    await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-    await user.click(menuRow(screen.getByTestId('pr-expand-futin/y#12'), 'Update branch'));
+    await user.click(menuRow(row('futin/y#12'), 'Update branch'));
 
     // Cards: a full strip drawn after the write started — every key of that PR is still off, the neighbour's are not.
     await switchTo(user, 'Cards');
@@ -1309,7 +1271,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     expect(mainHalf('futin/x#9')).toBeEnabled();
 
     // Inbox: a strip mounted fresh by the switch must not forget the write either.
-    await switchTo(user, 'Inbox');
+    await switchTo(user, 'List');
     expect(mainHalf('futin/y#12')).toBeDisabled();
     expect(chevron('futin/y#12')).toBeDisabled();
 
@@ -1343,7 +1305,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       says: 'merged'
     }
   ])('when $name', ({ arrange, says }) => {
-    it.each(['inbox', 'matrix', 'cards'] as const)('enables the keys again in %s once the write has settled', async (layout) => {
+    it.each(['list', 'cards'] as const)('enables the keys again in %s once the write has settled', async (layout) => {
       storeLayout('cards');
       const { user } = await mount();
       arrange();
@@ -1353,10 +1315,9 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(says);
 
       // Cards is the layout the write started in, so it is reached by leaving and returning — the strip is a fresh mount either way.
-      await switchTo(user, layout === 'matrix' ? 'Matrix' : 'Inbox');
+      await switchTo(user, 'List');
       if (layout === 'cards') await switchTo(user, 'Cards');
-      if (layout === 'matrix') await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-      const strip = layout === 'matrix' ? screen.getByTestId('pr-expand-futin/y#12') : row('futin/y#12');
+      const strip = row('futin/y#12');
       expect(mainOf(strip)).toBeEnabled();
       expect(moreOf(strip)).toBeEnabled();
     });
@@ -1403,7 +1364,7 @@ describe('PullRequestsView — Resolve conflicts', () => {
   });
 
   it("Inbox: a run holding the PR's item is the Resolve row's reason", async () => {
-    storeLayout('inbox');
+    storeLayout('list');
     holdRun();
     await mount();
     const resolve = menuRow(strip(KEY), 'Resolve conflicts');
@@ -1411,16 +1372,6 @@ describe('PullRequestsView — Resolve conflicts', () => {
     expect(resolve).toHaveAccessibleDescription('run in progress on this machine');
     fireEvent.click(resolve);
     expect(dispatches()).toEqual([]);
-  });
-
-  it("Matrix (expanded row): a run holding the PR's item is the Resolve row's reason", async () => {
-    storeLayout('matrix');
-    holdRun();
-    const { user } = await mount();
-    await user.click(screen.getByTestId(`pr-mrow-${KEY}`));
-    const resolve = menuRow(screen.getByTestId(`pr-expand-${KEY}`), 'Resolve conflicts');
-    expect(resolve).toHaveAttribute('aria-disabled', 'true');
-    expect(resolve).toHaveAccessibleDescription('run in progress on this machine');
   });
 
   it('draws no Resolve row while dispatch is off (a hidden gate)', async () => {
@@ -1485,7 +1436,7 @@ describe('PullRequestsView — Resolve conflicts', () => {
     expect(chevron(KEY)).toBeEnabled();
   });
 
-  it.each(['cards', 'inbox', 'matrix'] as const)(
+  it.each(['cards', 'list'] as const)(
     'a resolve state for a PR no repo lists renders nothing and throws nothing in %s (Review Focus 4)',
     async (layout) => {
       storeLayout(layout);
