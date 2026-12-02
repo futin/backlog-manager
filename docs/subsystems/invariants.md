@@ -3767,10 +3767,11 @@ honest the same way; everything below is about the tracker's.
 **The pull-request cache is the third, and the only one with no clock of its own** (`PullRequestsService`, Plan B of the source-sections change). It is per
 repo and on demand: a `GET /api/prs` re-reads a repo whose entry is older than 60 s and serves it otherwise, and there is no sweep of its own (the other reads are a single PR's, spliced like a write's re-read: `readOne`, which the resolve route calls; and
 `refreshNow`, behind a person's `POST /api/github/sweep` — past the TTL for an unnamed `Sync now`, and inside it for a press that names the repo, which the
-PRs page also sends after its own merge, #505), because the only list reader is the shell's one `PullRequestsProvider` — the rail counts open PRs on every page, so the read is no longer a page's —
-and GitHub › PRs and GitHub › Settings' Access card read its answer. Its 60 s fetch is the cadence and the only thing that arms the cache, and it is mounted
-only while a GitHub project is registered, so a machine with none spends no GraphQL budget on a list nobody is drawing, which is what "the poller is armed only
-while something is connected" asks of it. It is kept honest the same way as the other two: `polledAt` rides on
+PRs page also sends after its own merge, #505), because the list readers are the shell's one `PullRequestsProvider` — the rail counts open PRs on every page, so the read is no longer a page's —
+and GitHub › PRs and GitHub › Settings' Access card read its answer, plus a Lookout hub's poll of the `prs` tile (`hub/hub-widgets.ts`, the same `list()`,
+so the TTL makes the two one query). Those two 60 s fetches are the cadence and the only things that arm the cache; the shell's is mounted only while a GitHub
+project is registered and the hub's finds no repo to read without one, so a machine with none spends no GraphQL budget on a list nobody is drawing, which is
+what "the poller is armed only while something is connected" asks of it. It is kept honest the same way as the other two: `polledAt` rides on
 every repo's view and the PRs page renders it, and it moves only on a successful read. A failure keeps the last answer — the previous rows, their `polledAt` —
 beside the failure's `access` and `detail`, because a stale list labelled with its age is more use than an empty one, and an emptied list would read as "no open
 PRs", which is a claim about the repo the cache cannot make.

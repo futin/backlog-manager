@@ -1,11 +1,11 @@
 import { checkWidgets } from 'lookout-widgets/testkit';
 
-import { createBacklogHub, openTotal, projectRows, projectSubtitle, runStatus } from '../../server/src/hub/hub-widgets';
+import { createBacklogHub, openPrs, openTotal, projectRows, projectSubtitle, runStatus } from '../../server/src/hub/hub-widgets';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import type { OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, RunStage, SectionCounts } from '../../shared/types';
+import type { OrchestratorRun, OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, RunStage, SectionCounts } from '../../shared/types';
 
 /**
- * The three Lookout hub tiles (#249), fed by fixture getters — no Nest, no disk. The reductions are hit directly; `checkWidgets` from the package's own
+ * The four Lookout hub tiles (#249), fed by fixture getters — no Nest, no disk. The reductions are hit directly; `checkWidgets` from the package's own
  * testkit proves the served shapes satisfy contract v1, and its import is also the proof that `server/src/hub/lookout-widgets.d.ts` resolves under ts-jest.
  */
 
@@ -41,7 +41,30 @@ function run(projectPath: string, status: OrchestratorRun['status'], fresh: bool
 
 const payload = (...runs: LocalRun[]): OrchestratorRunsPayload => ({ runs, starting: [] }) as unknown as OrchestratorRunsPayload;
 
-const hub = (projects: ProjectSummary[], runs: OrchestratorRunsPayload) => createBacklogHub({ projects: async () => projects, runs: () => runs });
+const NO_TOKEN: PullRequestsPayload = { token: false, repos: [] };
+
+const hub = (projects: ProjectSummary[], runs: OrchestratorRunsPayload, prs: PullRequestsPayload = NO_TOKEN) =>
+  createBacklogHub({ projects: async () => projects, runs: () => runs, prs: async () => prs });
+
+/** One repo's PR view: read once successfully, `total` open PRs, nothing else of note. */
+function repo(name: string, total: number, over: Partial<PrRepoView> = {}): PrRepoView {
+  return {
+    repo: name,
+    polledAt: '2026-12-02T10:00:00.000Z',
+    access: 'ok',
+    detail: null,
+    syncOff: null,
+    methods: ['squash'],
+    autoMergeAllowed: false,
+    prs: [],
+    total,
+    truncated: false,
+    checksDetail: null,
+    ...over
+  };
+}
+
+const prs = (...repos: PrRepoView[]): PullRequestsPayload => ({ token: true, repos });
 
 describe('hub widgets', () => {
   describe('checkWidgets (contract v1, from the package testkit)', () => {
@@ -57,25 +80,31 @@ describe('hub widgets', () => {
       ];
       expect(await checkWidgets(hub(projects, payload(run('/home/dev/app', 'running', false))))).toEqual([]);
     });
+
+    it('finds nothing wrong with a mixed PR payload', async () => {
+      const mixed = prs(repo('a/x', 4), repo('a/y', 1), repo('a/z', 3, { access: 'forbidden' }));
+      expect(await checkWidgets(hub([], payload(), mixed))).toEqual([]);
+    });
   });
 
-  it('serves a contract-1 catalog naming backlog-manager, the three widgets in order, and no icon', async () => {
+  it('serves a contract-1 catalog naming backlog-manager, the four widgets in order, and no icon', async () => {
     const reply = await hub([], payload()).handle({ method: 'GET', path: '/api/hub/widgets', query: new URLSearchParams() });
     expect(reply?.status).toBe(200);
     const catalog = reply?.json as { contract: number; app: Record<string, unknown>; widgets: { id: string }[] };
     expect(catalog.contract).toBe(1);
     expect(catalog.app.name).toBe('backlog-manager');
     expect(catalog.app).not.toHaveProperty('icon');
-    expect(catalog.widgets.map((w) => w.id)).toEqual(['open-total', 'projects', 'run']);
+    expect(catalog.widgets.map((w) => w.id)).toEqual(['open-total', 'projects', 'run', 'prs']);
   });
 
-  it('opens the board from the two work widgets and Runs › History from the Orchestrator', async () => {
+  it('opens the board from the two work widgets and Open PRs, and Runs › History from the Orchestrator', async () => {
     const reply = await hub([], payload()).handle({ method: 'GET', path: '/api/hub/widgets', query: new URLSearchParams() });
     const catalog = reply?.json as { widgets: { id: string; open?: string }[] };
     expect(Object.fromEntries(catalog.widgets.map((w) => [w.id, w.open]))).toEqual({
       'open-total': '/',
       projects: '/',
-      run: '/?section=runs&runs=history'
+      run: '/?section=runs&runs=history',
+      prs: '/?section=github&github=prs'
     });
   });
 
@@ -241,6 +270,148 @@ describe('hub widgets', () => {
     it('ignores remote runs: only this machine\'s run files count', () => {
       const p = { ...payload(), remote: [{ project: '/p/far', status: 'running' }] } as unknown as OrchestratorRunsPayload;
       expect(runStatus(p)).toEqual({ state: 'idle', label: 'no run' });
+    });
+  });
+
+  describe('prs', () => {
+    const line = (label: string, value: number, state: 'ok' | 'warn' | 'error') => ({ label, value: String(value), state });
+
+    it('is idle / GitHub not connected with no token', () => {
+      expect(openPrs(NO_TOKEN)).toEqual({ state: 'idle', label: 'GitHub not connected' });
+    });
+
+    it('is idle / no GitHub repos with a token and no repos', () => {
+      expect(openPrs(prs())).toEqual({ state: 'idle', label: 'no GitHub repos' });
+    });
+
+    it('is idle / no open PRs when every read repo has none', () => {
+      expect(openPrs(prs(repo('a/x', 0), repo('a/y', 0)))).toEqual({ state: 'idle', label: 'no open PRs' });
+    });
+
+    it('is ok with one PR in one repo', () => {
+      expect(openPrs(prs(repo('a/x', 1)))).toEqual({ state: 'ok', label: '1 open', lines: [line('x', 1, 'ok')] });
+    });
+
+    it('colours each repo by its own count and the headline by the worst', () => {
+      expect(openPrs(prs(repo('a/x', 2), repo('a/y', 1)))).toEqual({
+        state: 'warn',
+        label: '3 open',
+        lines: [line('x', 2, 'warn'), line('y', 1, 'ok')]
+      });
+    });
+
+    it('orders lines by count, highest first, and lets a 4 make the headline error', () => {
+      expect(openPrs(prs(repo('a/x', 1), repo('a/y', 4), repo('a/z', 3)))).toEqual({
+        state: 'error',
+        label: '8 open',
+        lines: [line('y', 4, 'error'), line('z', 3, 'warn'), line('x', 1, 'ok')]
+      });
+    });
+
+    it('stays ok when many repos have one PR each, however large the total', () => {
+      const names = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'];
+      expect(openPrs(prs(...names.map((n) => repo(`a/${n}`, 1))))).toEqual({
+        state: 'ok',
+        label: '7 open',
+        lines: names.map((n) => line(n, 1, 'ok'))
+      });
+    });
+
+    it('keeps payload order on a tie', () => {
+      expect(openPrs(prs(repo('a/y', 2), repo('a/x', 2)))).toEqual({
+        state: 'warn',
+        label: '4 open',
+        lines: [line('y', 2, 'warn'), line('x', 2, 'warn')]
+      });
+    });
+
+    it('leaves out a forbidden repo', () => {
+      expect(openPrs(prs(repo('a/x', 3, { access: 'forbidden' }), repo('a/y', 1)))).toEqual({
+        state: 'ok',
+        label: '1 open',
+        lines: [line('y', 1, 'ok')]
+      });
+    });
+
+    it('still counts a rate-limited repo by its last known total', () => {
+      expect(openPrs(prs(repo('a/x', 2, { access: 'rate-limited', detail: 'asleep until 11:00' }), repo('a/y', 0)))).toEqual({
+        state: 'warn',
+        label: '2 open',
+        lines: [line('x', 2, 'warn')]
+      });
+    });
+
+    it('labels two line-getting repos that share a short name by owner/repo', () => {
+      expect(openPrs(prs(repo('a/x', 1), repo('b/x', 2)))).toEqual({
+        state: 'warn',
+        label: '3 open',
+        lines: [line('b/x', 2, 'warn'), line('a/x', 1, 'ok')]
+      });
+    });
+
+    it('keeps the short name when the namesake has no PRs', () => {
+      expect(openPrs(prs(repo('a/x', 1), repo('b/x', 0)))).toEqual({ state: 'ok', label: '1 open', lines: [line('x', 1, 'ok')] });
+    });
+
+    it('counts total, not the 100 rows the read holds', () => {
+      expect(openPrs(prs(repo('a/x', 150, { truncated: true })))).toEqual({ state: 'error', label: '150 open', lines: [line('x', 150, 'error')] });
+    });
+
+    it('cannot read PRs when no counted repo has ever been read, with the first detail', () => {
+      const never = prs(
+        repo('a/x', 0, { polledAt: null, access: 'error', detail: 'boom' }),
+        repo('a/y', 0, { polledAt: null, access: 'rate-limited', detail: 'sleeps' })
+      );
+      expect(openPrs(never)).toEqual({ state: 'warn', label: 'cannot read PRs', detail: 'boom' });
+    });
+
+    it('cannot read PRs when every repo is forbidden or not found, and sends no detail when none is set', () => {
+      expect(openPrs(prs(repo('a/x', 2, { access: 'forbidden' }), repo('a/y', 1, { access: 'not-found' })))).toEqual({
+        state: 'warn',
+        label: 'cannot read PRs'
+      });
+    });
+
+    it('counts the readable repos when only some have been read', () => {
+      expect(openPrs(prs(repo('a/x', 0, { polledAt: null, access: 'error', detail: 'boom' }), repo('a/y', 2)))).toEqual({
+        state: 'warn',
+        label: '2 open',
+        lines: [line('y', 2, 'warn')]
+      });
+    });
+
+    it('takes the first non-null detail, not the first repo\'s', () => {
+      const never = prs(repo('a/x', 0, { polledAt: null, access: 'error' }), repo('a/y', 0, { polledAt: null, access: 'rate-limited', detail: 'sleeps' }));
+      expect(openPrs(never)).toEqual({ state: 'warn', label: 'cannot read PRs', detail: 'sleeps' });
+    });
+
+    it('takes the detail from an excluded repo too', () => {
+      expect(openPrs(prs(repo('a/x', 0, { access: 'forbidden', detail: 'no access' }), repo('a/y', 0, { access: 'not-found' })))).toEqual({
+        state: 'warn',
+        label: 'cannot read PRs',
+        detail: 'no access'
+      });
+    });
+
+    it('widens only the colliding labels to owner/repo', () => {
+      expect(openPrs(prs(repo('a/x', 1), repo('b/x', 2), repo('a/y', 3)))).toEqual({
+        state: 'warn',
+        label: '6 open',
+        lines: [line('y', 3, 'warn'), line('b/x', 2, 'warn'), line('a/x', 1, 'ok')]
+      });
+    });
+
+    it('still counts a repo whose last read failed after an earlier success', () => {
+      expect(openPrs(prs(repo('a/x', 2, { access: 'error', detail: 'boom' })))).toEqual({ state: 'warn', label: '2 open', lines: [line('x', 2, 'warn')] });
+    });
+
+    it('bands 1 ok, 2 and 3 warn, 4 error', () => {
+      expect(openPrs(prs(repo('a/one', 1), repo('a/two', 2), repo('a/three', 3), repo('a/four', 4)))?.lines).toEqual([
+        line('four', 4, 'error'),
+        line('three', 3, 'warn'),
+        line('two', 2, 'warn'),
+        line('one', 1, 'ok')
+      ]);
     });
   });
 });

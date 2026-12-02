@@ -3,7 +3,7 @@
 Nest, one process, every route under `/api`. It owns ten things: reading the registry, listing each registered project's items through whichever source owns
 them (the files on disk, or a polled GitHub repo), reading the orchestrator's run state, polling the trackers projects are connected to, polling the Jira
 boards `~/.backlog-manager/settings/jira.json` defines (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
-(`gitlab/`), serving the Hub's three read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
+(`gitlab/`), serving the Hub's four read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
 by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
 file and no run file; the only bytes it owns are files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
 `tracker-sync.json`, since Jira phase 2 `jira.json`, since the Jira sessions work its link store `jira-links.json`, for the tick breaker `tick.json`, for
@@ -203,7 +203,7 @@ longer — the Jira and GitLab sweep routes' bound — and past it the route ans
 **The PRs page** ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2). `pulls.query.ts` holds the GraphQL — one list query per repo
 (open PRs and the repo's merge settings), the single-PR query, the two auto-merge mutations — sent through `GithubClient.graphql`, whose answers are recorded
 into GraphQL's own rate pool (`graphqlRate`), never REST's. `pulls.service.ts` (`PullRequestsService`) is the per-repo, on-demand cache: no timer, a read only
-inside `GET /api/prs`, a write's re-read, a GitHub sweep (`refreshNow`) or the resolve route's one-PR read (`readOne`, spliced like a re-read, below under
+inside `GET /api/prs` (or the hub's `prs` tile, which calls the same `list()`), a write's re-read, a GitHub sweep (`refreshNow`) or the resolve route's one-PR read (`readOne`, spliced like a re-read, below under
 `agents/`); an entry is re-read once the later of its last success (`polledAt`) and its last attempt is `PR_TTL_MS` (60 s) old, so a
 failing repo is retried once a minute too; a failure keeps the last rows and their `polledAt`; a limit sleeps one pool of the entry — `rest` or `graphql`, the one the
 failed request spent, since GitHub counts them apart (#395) — and a secondary one the poller's repo as well (marking it `rate-limited` there too). The list
@@ -495,8 +495,9 @@ tool. The third, `settings/tracker-sync.json` (#17), is written through `tracker
 ### `hub/` — Hub widgets
 
 `/api/hub/widgets` serves Lookout's widget catalog contract v1 through the `lookout-widgets` package (#249): `hub.controller.ts` hands every method and path
-under that prefix to the package's handler, which owns the contract's routing and answers 404 for anything not declared. `hub-widgets.ts` declares three tiles,
-the first two opening `/`, and since #328 the `run` tile `/?section=runs&runs=history` — a deep link `client/src/lib/deep-link.ts` reads,
+under that prefix to the package's handler, which owns the contract's routing and answers 404 for anything not declared. `hub-widgets.ts` declares four tiles,
+`open-total` and `projects` opening `/`, since #328 the `run` tile `/?section=runs&runs=history` and the `prs` tile `/?section=github&github=prs` —
+deep links `client/src/lib/deep-link.ts` reads,
 because the client has no URL routing and otherwise opens on whatever section localStorage holds:
 
 - **`open-total`** (stat, 60 s) — open bugs plus open tasks across every registered project; `warn` while any bug is open. Ideas and refactors are not work
@@ -506,10 +507,17 @@ because the client has no URL routing and otherwise opens on whatever section lo
 - **`run`** (status, 15 s) — this machine's run files reduced to one state, worst wins: crashed, then paused or needing a person, then running. A finished run
   is `idle`. `remote` is ignored, the posture the watchdog takes. `lines` gives each non-idle run one line, worst first (ties in run order): its project,
   `<finished>/<total>` (queue items past every claimed stage, over the queue) and that run's own state. No `detail`.
+- **`prs`** (status, 60 s) — open PRs per GitHub repo, from `PullRequestsService.list()`: one line per repo with at least one, highest count first (ties in
+  registry order), labelled by short name unless two lines share it; each line coloured by its own count (1 `ok`, 2-3 `warn`, 4+ `error`) and the headline
+  `<n> open` by the worst line, `no open PRs` (`idle`) when none. `forbidden` and `not-found` repos are left out; no counted repo ever read is `warn`
+  `cannot read PRs` with the first `detail`; no token or no GitHub repo is `idle`. Counts `total`, not the 100 rows a read holds.
 
 Read-only by construction: no widget declares an action, so every POST is the package's 404. The package does no authentication and Lookout's POST carries no
 `Origin`, so an action could not pass the guard every other POST here carries — that is why there are none, not an omission. `hub.module.ts` reads
-`OrchestratorService.runs()`, the pure read, never `OrchestratorController.runs()`, so a hub poll neither arms the watchdog nor sweeps starting entries.
+`OrchestratorService.runs()`, the pure read, never `OrchestratorController.runs()`, so a hub poll neither arms the watchdog nor sweeps starting entries. It reads PRs through `PullRequestsService.list()`, which is NOT pure: it re-reads
+from GitHub any repo older than `PR_TTL_MS`, so while a Lookout client is connected the `prs` tile costs one GraphQL query per registered repo per minute —
+the same one a board tab's poll would spend, shared through the TTL and the in-flight read. A peek at the cache would leave the tile empty whenever no board
+tab is open; a read slower than Lookout's 5 s fetch bound is a failed fetch there, and lands in the cache for the next poll.
 
 The package declares its types only through `package.json#exports`, which this repo's `moduleResolution: "node"` ignores. `hub/lookout-widgets.d.ts` is an
 ambient shim that re-exports the dist types; `compilerOptions.paths` was the other option, and is wrong here because `nest build` rewrites any import matching a
