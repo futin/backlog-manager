@@ -3,7 +3,6 @@ import {
   DragOverlay,
   PointerSensor,
   TouchSensor,
-  pointerWithin,
   useDraggable,
   useSensor,
   useSensors,
@@ -21,6 +20,7 @@ import {
   fetchJiraDetail,
   laneCell,
   transitionZones,
+  zoneOrder,
   type JiraLaneView,
   type JiraLanes
 } from '../../lib/jira';
@@ -29,8 +29,10 @@ import type { SessionLink } from '../../lib/jira-sessions';
 import type { JiraAction, JiraBoard, JiraIssue, JiraTransition, JiraWorktree } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { JiraCard } from './JiraCard';
-import { JiraDropZones, type ZoneData, type ZoneRead } from './JiraDropZones';
+import { JiraDragEscape, useDragEscape } from './JiraDragEscape';
+import { JiraDropZones, zoneId, type ZoneData, type ZoneRead } from './JiraDropZones';
 import { JiraLaneHeader } from './JiraLaneHeader';
+import { CARD_KEYBOARD_CODES, CardKeyboardSensor, DRAG_ANNOUNCEMENTS, DRAG_INSTRUCTIONS, zoneKeys } from './jira-drag-keys';
 
 const NO_ENDED: readonly SessionLink[] = [];
 
@@ -104,6 +106,10 @@ function cardInLane(views: readonly JiraLaneView[], lane: string, key: string): 
   return null;
 }
 
+/** The overlay's copy is a whole `JiraCard`, `Run ▾` and the link out included: `inert` takes all of it out of the tab order and the accessibility tree.
+ *  A ref, because React 18 does not know the attribute (`@types/react` 18 has no `inert` prop). */
+const markInert = (el: HTMLElement | null): void => el?.setAttribute('inert', '');
+
 /**
  * JiraLaneBoard — the Board as one lane per parent (parent-lanes spec §3; .claude/DESIGN.md §8.9.1; mocks `Board.dc.html`, `BoardDeep.dc.html`).
  *
@@ -141,6 +147,11 @@ function cardInLane(views: readonly JiraLaneView[], lane: string, key: string): 
  * itself is the page's (`onDrop` → `useJiraMoves.move`), handed the issue as `views` now holds it. Collision is `pointerWithin`: the zone under the
  * POINTER, not under the floating card's rectangle, is the one the user is aiming at. The overlay's copy has no drop animation — the card has already been
  * placed optimistically where it landed, and an animation back to the origin would contradict that.
+ *
+ * **The keyboard** (§4.4) is `jira-drag-keys.ts`': Space lifts the focused card and drops it, the arrows walk the lane's zones in reading order, Escape
+ * cancels, and the live region speaks in keys and statuses. Its collision answers the zone in focus for a keyboard drag and keeps `pointerWithin` for the
+ * rest. **Escape** (§4.6) is `JiraDragEscape`: from activation until one macrotask after the end, the drag holds the top of the `useDialogEscape` stack with
+ * an entry that does nothing, so dnd-kit's own listener cancels the drag and the same press reaches nothing beneath it.
  */
 export function JiraLaneBoard({
   views,
@@ -197,9 +208,18 @@ export function JiraLaneBoard({
   // The drop re-checks the card against the views of the render the release happens in, not the ones the drag began under (§4.5).
   const viewsRef = useRef(views);
   viewsRef.current = views;
+  // The keyboard's zones are the lifted card's lane's, in reading order, as the read has drawn them at the moment of the press — none until it is ready.
+  const [keys] = useState(() =>
+    zoneKeys(() => {
+      const now = liftedRef.current;
+      return now === null || now.read.state !== 'ready' ? [] : zoneOrder(now.read.zones).map((t) => zoneId(now.lane, t.id));
+    })
+  );
+  const escape = useDragEscape();
   const sensors = useSensors(
     useSensor(CardPointerSensor, { activationConstraint: { distance: POINTER_LIFT_PX } }),
-    useSensor(CardTouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_TOLERANCE_PX } })
+    useSensor(CardTouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_TOLERANCE_PX } }),
+    useSensor(CardKeyboardSensor, { keyboardCodes: CARD_KEYBOARD_CODES, coordinateGetter: keys.coordinateGetter })
   );
   // A transitions read that answers after unmount must not set state: moving the sequence on makes every pending answer a stale one.
   useEffect(
@@ -216,6 +236,8 @@ export function JiraLaneBoard({
   const onDragStart = ({ active }: DragStartEvent): void => {
     const data = active.data.current as CardData | undefined;
     if (data === undefined) return;
+    keys.reset();
+    escape.hold();
     onLift(data.issue.key);
     const mine = ++seq.current;
     commitLifted({ ...data, seq: mine, read: { state: 'loading' } });
@@ -232,6 +254,8 @@ export function JiraLaneBoard({
   const endDrag = (): Lifted | null => {
     const was = liftedRef.current;
     seq.current += 1;
+    keys.reset();
+    escape.release();
     commitLifted(null);
     return was;
   };
@@ -343,13 +367,21 @@ export function JiraLaneBoard({
   };
 
   return (
-    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={endDrag}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={keys.collisionDetection}
+      accessibility={{ announcements: DRAG_ANNOUNCEMENTS, screenReaderInstructions: DRAG_INSTRUCTIONS }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragCancel={endDrag}
+    >
+      {escape.held && <JiraDragEscape />}
       <div className="jira-lanes">
         {views.length === 0 ? <div className="board-empty">{total === 0 ? 'No issues' : 'No issues match'}</div> : views.flatMap(drawLane)}
       </div>
       <DragOverlay dropAnimation={null} className="jira-drag-float">
         {lifted !== null && (
-          <div aria-hidden="true">
+          <div aria-hidden="true" ref={markInert}>
             <JiraCard
               issue={lifted.issue}
               board={board}
@@ -372,8 +404,9 @@ export function JiraLaneBoard({
 
 /**
  * One lane card as a draggable (spec §4.6): the issue key is its id, `{ issue, lane }` its data, and a key still `moving` is disabled — no listeners, so a
- * press on it is a plain click. dnd-kit's `attributes` (role, tabindex, aria-describedby) are deliberately NOT spread: the card already is a
- * `role="button"` with its own tab stop, and the keyboard sensor that those attributes describe is the next task's (§4.4).
+ * press on it is a plain click. dnd-kit's `attributes` are NOT spread: the card already is a `role="button"` with its own tab stop, and dnd-kit's
+ * `aria-roledescription` and `aria-pressed` would rename it for a screen reader. Only `aria-describedby` is taken, so the card reads dnd-kit's hidden
+ * instructions (`DRAG_INSTRUCTIONS`). `busy` is dnd-kit's `active` — any card on the board lifted — which is what keeps Enter from opening mid-drag.
  */
 function DraggableCard({
   lane,
@@ -382,6 +415,7 @@ function DraggableCard({
   ...card
 }: Omit<ComponentProps<typeof JiraCard>, 'drag' | 'moving' | 'failure' | 'float'> & { lane: string; moving: boolean; failure: string | null }) {
   const data: CardData = { issue: card.issue, lane };
-  const { setNodeRef, listeners, isDragging } = useDraggable({ id: card.issue.key, data, disabled: moving });
-  return <JiraCard {...card} drag={{ ref: setNodeRef, listeners, lifted: isDragging }} moving={moving} failure={failure} />;
+  const { setNodeRef, listeners, isDragging, active, attributes } = useDraggable({ id: card.issue.key, data, disabled: moving });
+  const drag = { ref: setNodeRef, listeners, lifted: isDragging, busy: active !== null, describedBy: attributes['aria-describedby'] };
+  return <JiraCard {...card} drag={drag} moving={moving} failure={failure} />;
 }

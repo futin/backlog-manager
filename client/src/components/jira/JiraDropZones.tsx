@@ -13,6 +13,9 @@ export interface ZoneData {
   transition: JiraTransition;
 }
 
+/** A zone's droppable id — one home, because the keyboard's walk (`jira-drag-keys.ts`) names the same zones the tiles register. */
+export const zoneId = (lane: string, transitionId: string): string => `${lane}/${transitionId}`;
+
 /**
  * JiraDropZones — one tile's drop zones while a card of its lane is lifted (Jira board drag-and-drop spec §4.2, §4.6; .claude/DESIGN.md §8.9.1; mock
  * `drag-over-zones.jpg`, drawn over the live board with TIMIFY-29698's transitions).
@@ -64,7 +67,7 @@ export function JiraDropZones({ lane, read, transitions }: { lane: string; read:
 }
 
 function DropZone({ lane, transition }: ZoneData) {
-  const id = `${lane}/${transition.id}`;
+  const id = zoneId(lane, transition.id);
   const data: ZoneData = { lane, transition };
   const { setNodeRef, isOver } = useDroppable({ id, data });
   return (

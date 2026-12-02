@@ -4,11 +4,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import type { ReactNode } from 'react';
 
 import { JiraBoardView } from '../../client/src/components/jira/JiraBoardView';
 import JiraView from '../../client/src/components/jira/JiraView';
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext';
+import { useDialogEscape } from '../../client/src/hooks/useDialogEscape';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
 import { JIRA_BOARD_KEY } from '../../client/src/lib/jira';
@@ -191,14 +193,20 @@ const boardReads = () => requested.filter((r) => r.url.startsWith('/api/jira/boa
 let onOpenIssue: jest.Mock;
 let onOpenPage: jest.Mock;
 
-/** The page as `jira-board.test.tsx`'s `renderPage` mounts it, plus `onOpenPage`; `nudge` can be moved by the returned function to re-read the list. */
-async function renderBoard(): Promise<(nudge: number) => void> {
+/**
+ * The page as `jira-board.test.tsx`'s `renderPage` mounts it, plus `onOpenPage`; `nudge` can be moved by the returned function to re-read the list. `under`
+ * is mounted first, so anything it puts on the Escape stack ranks below everything the page does.
+ */
+async function renderBoard(under: ReactNode = null): Promise<(nudge: number) => void> {
   onOpenIssue = jest.fn();
   onOpenPage = jest.fn();
   const page = (nudge: number) => (
-    <JiraProvider>
-      <JiraBoardView onOpenJiraPage={jest.fn()} onOpenIssue={onOpenIssue} onOpenPage={onOpenPage} onRun={jest.fn()} nudge={nudge} />
-    </JiraProvider>
+    <>
+      {under}
+      <JiraProvider>
+        <JiraBoardView onOpenJiraPage={jest.fn()} onOpenIssue={onOpenIssue} onOpenPage={onOpenPage} onRun={jest.fn()} nudge={nudge} />
+      </JiraProvider>
+    </>
   );
   const { rerender } = render(page(0), { wrapper: NoGitlab });
   await screen.findByText('Verify PROD data and possibly fix');
@@ -523,5 +531,195 @@ describe('the page around the drop', () => {
     await waitFor(() => expect(within(cardOf('A-1') as HTMLElement).queryByText('moving…')).toBeNull());
     expect(columnOf('A-1')).toBe('doing');
     expect(posts()).toHaveLength(1);
+  });
+});
+
+/*
+  The keyboard half (Task 4; spec §4.4 Keyboard, §4.6 Escape). dnd-kit's keyboard sensor reads `KeyboardEvent.code`, and the useDialogEscape stack reads
+  `key`, so every press carries both. The sensor binds its own `keydown` listener one macrotask AFTER the lift (so the Space that lifted cannot also drop):
+  `keyLift` waits that macrotask out inside `act`, and every case lets the drag's Escape entry go the same way before it ends.
+*/
+const KEY_OF = { Space: ' ', Enter: 'Enter', Escape: 'Escape', ArrowDown: 'ArrowDown', ArrowUp: 'ArrowUp' } as const;
+function press(el: Element, code: keyof typeof KEY_OF): void {
+  fireEvent.keyDown(el, { code, key: KEY_OF[code] });
+}
+async function macrotask(): Promise<void> {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+/** Focuses `key`'s lane card and presses Space on it, then lets the sensor arm its key listener. Returns the card, which stays mounted for the drag. */
+async function keyLift(key: string): Promise<HTMLElement> {
+  const card = cardOf(key) as HTMLElement;
+  card.focus();
+  press(card, 'Space');
+  await macrotask();
+  return card;
+}
+/** dnd-kit's live region — portaled to the body, outside the board. */
+const announced = (): string => document.querySelector('[id^="DndLiveRegion"]')?.textContent ?? '';
+const overZone = (): string | null => document.querySelector('[data-zone][data-over] .jira-zone-name')?.textContent ?? null;
+
+/** An Escape-stack entry mounted before the board — `jira-delivery-tab.test.tsx`'s `Under` — what a drag's Escape must NOT reach. */
+function Under({ onEscape }: { onEscape: () => void }) {
+  useDialogEscape(onEscape);
+  return null;
+}
+
+describe('the keyboard', () => {
+  it('Space on a focused card lifts it and opens nothing; Enter on a focused card with no drag opens the issue', async () => {
+    await renderBoard();
+    // The card points a screen reader at the instructions, which name both keys.
+    const help = document.getElementById(cardOf('A-1')?.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toMatch(/Space/);
+    expect(help?.textContent).toMatch(/Escape/);
+    const card = await keyLift('A-1');
+    expect(announced()).toBe('Lifted A-1');
+    expect(card).toHaveAttribute('data-drag', 'lifted');
+    expect(document.querySelector('.jira-lane-dimmed')).not.toBeNull();
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    // The floating copy is a whole card, Run ▾ included: inert, so none of it is a tab stop for the length of the drag.
+    expect(document.querySelector('[data-drag="float"]')?.closest('[inert]')).not.toBeNull();
+    press(card, 'Escape');
+    await macrotask();
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+
+    press(cardOf('A-1') as HTMLElement, 'Enter');
+    expect(onOpenIssue).toHaveBeenCalledTimes(1);
+    expect(onOpenIssue.mock.calls[0][0].key).toBe('A-1');
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('Space, then Space with no zone focused, cancels and posts nothing', async () => {
+    await renderBoard();
+    const card = await keyLift('A-1');
+    await waitFor(() => expect(document.querySelectorAll('[data-zone]').length).toBeGreaterThan(0));
+    press(card, 'Space');
+    await macrotask();
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    expect(announced()).toBe('Cancelled');
+    expect(posts()).toHaveLength(0);
+    expect(onOpenIssue).not.toHaveBeenCalled();
+  });
+
+  it('ArrowDown steps the zones in reading order; Space on the third (In progress) posts it and announces the landing status', async () => {
+    transitionAnswer = () => new Promise<Response>(() => {});
+    await renderBoard();
+    const card = await keyLift('A-1');
+    await waitFor(() => expect(document.querySelectorAll('[data-zone]').length).toBeGreaterThan(0));
+    // The lift focuses no zone.
+    expect(overZone()).toBeNull();
+    press(card, 'ArrowDown');
+    await waitFor(() => expect(overZone()).toBe('In Testing'));
+    expect(announced()).toBe('Over In Testing via In Testing');
+    press(card, 'ArrowDown');
+    await waitFor(() => expect(overZone()).toBe('In Review (2)'));
+    press(card, 'ArrowDown');
+    await waitFor(() => expect(overZone()).toBe('In progress'));
+    expect(announced()).toBe('Over In Progress via In progress');
+    press(card, 'Space');
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0].init?.body as string)).toEqual({ key: 'A-1', transitionId: '31' });
+    expect(announced()).toBe('Moved to In Progress');
+    expect(columnOf('A-1')).toBe('doing');
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    await macrotask();
+  });
+
+  it('the arrows stop at the ends: ArrowUp on the first zone stays on it, ArrowDown past the last stays on the last', async () => {
+    await renderBoard();
+    const card = await keyLift('A-1');
+    await waitFor(() => expect(document.querySelectorAll('[data-zone]').length).toBeGreaterThan(0));
+    press(card, 'ArrowUp');
+    await waitFor(() => expect(overZone()).toBe('In Testing'));
+    press(card, 'ArrowUp');
+    await macrotask();
+    expect(overZone()).toBe('In Testing');
+    for (let i = 0; i < 6; i++) press(card, 'ArrowDown');
+    await waitFor(() => expect(overZone()).toBe('Done'));
+    press(card, 'ArrowDown');
+    await macrotask();
+    expect(overZone()).toBe('Done');
+    press(card, 'Escape');
+    await macrotask();
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('while the lane reads loading… the arrows do nothing and Space cancels', async () => {
+    detailAnswer = () => new Promise<Response>(() => {});
+    await renderBoard();
+    const card = await keyLift('A-1');
+    expect(within(laneOf('A-1')).getAllByText('loading…')).toHaveLength(3);
+    press(card, 'ArrowDown');
+    press(card, 'Space');
+    await macrotask();
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    expect(announced()).toBe('Cancelled');
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('Space on Run ▾ inside a card lifts nothing', async () => {
+    await renderBoard();
+    const more = within(cardOf('A-1') as HTMLElement).getByRole('button', { name: 'Run options for A-1' });
+    more.focus();
+    press(more, 'Space');
+    await macrotask();
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    expect(detailReads('A-1')).toHaveLength(0);
+    expect(announced()).toBe('');
+  });
+
+  it('Enter in the middle of a drag opens nothing', async () => {
+    await renderBoard();
+    const card = await keyLift('A-1');
+    press(card, 'Enter');
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    expect(card).toHaveAttribute('data-drag', 'lifted');
+    press(card, 'Escape');
+    await macrotask();
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    expect(posts()).toHaveLength(0);
+  });
+});
+
+describe('Escape during a drag', () => {
+  it('a keyboard drag over the open Filters popover: one Escape cancels the drag and leaves the popover open', async () => {
+    await renderBoard();
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    expect(screen.getByRole('dialog', { name: 'Filters' })).toBeInTheDocument();
+    const card = await keyLift('A-1');
+    expect(document.querySelector('.jira-lane-dimmed')).not.toBeNull();
+    press(card, 'Escape');
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    expect(announced()).toBe('Cancelled');
+    expect(screen.getByRole('dialog', { name: 'Filters' })).toBeInTheDocument();
+    await macrotask();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('a pointer drag over an entry beneath: Escape cancels the drag only, and the entry is the stack top again one macrotask after', async () => {
+    const under = jest.fn();
+    await renderBoard(<Under onEscape={under} />);
+    await liftReady('A-1');
+    jest.useFakeTimers();
+    try {
+      press(document.body, 'Escape');
+      expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+      expect(under).not.toHaveBeenCalled();
+      // Still the drag's until the macrotask: removing the entry in the same dispatch would let the stack's own listener reach the one beneath.
+      press(document.body, 'Escape');
+      expect(under).not.toHaveBeenCalled();
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      press(document.body, 'Escape');
+      expect(under).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+    release();
+    await macrotask();
+    expect(posts()).toHaveLength(0);
   });
 });
