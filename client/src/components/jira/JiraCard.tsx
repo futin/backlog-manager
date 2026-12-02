@@ -1,3 +1,5 @@
+import type { DraggableSyntheticListeners } from '@dnd-kit/core';
+
 import { useAction } from '../../hooks/useAction';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useJiraContext } from '../../hooks/JiraContext';
@@ -63,6 +65,15 @@ import { OpenChip, SessionOpen } from './SessionOpen';
  * **Modal or page** (Jira detail tabs spec §2.3). Given `onOpenPage`, a Cmd-, Ctrl- or middle-click on the card opens the full ticket page instead of the
  * modal (`wantsPage`), and the card's title names the modifier. The inner controls stop `auxclick` as they stop `click`: a middle-click on the `↗` link is
  * the browser's own new tab, and a middle-click on `Run ▾` is nobody's, so neither may also move the section to the page.
+ *
+ * **Drag** (Jira board drag-and-drop spec §4.2–§4.4; DESIGN.md §8.9.1; mock `drag-over-zones.jpg`).
+ * The card does not know dnd-kit's rules — `JiraLaneBoard` owns the context, the sensors and which cards may lift — it only wears what it is handed: `drag`
+ * puts the draggable's ref and the sensors' press listeners on the root (the whole card is the handle, as the whole card is the button), and `lifted` marks
+ * the origin slot, which stays in its tile faded with a dashed outline so the tile does not reflow under the pointer. `float` is the copy the drag overlay
+ * draws under the pointer, tilted, with no handle and no listeners. A press that starts on an inner control never lifts: the sensors refuse it, so `Run ▾`,
+ * the link out and the session controls keep their clicks. `moving` is the `moving…` mark beside the status word, which `withMoves` has already patched to
+ * the landing status; `failure` is the sentence a refused drop carried, set verbatim under the title as a `role="status"` line — readable without hovering
+ * (§4.3.4), and gone on its own after `MOVE_FAILURE_MS` or on the card's next lift (`useJiraMoves`).
  */
 export function JiraCard({
   issue,
@@ -75,7 +86,11 @@ export function JiraCard({
   trees,
   onOpen,
   onOpenPage,
-  onRun
+  onRun,
+  drag,
+  float = false,
+  moving = false,
+  failure = null
 }: {
   issue: JiraIssue;
   board: JiraBoard;
@@ -89,6 +104,14 @@ export function JiraCard({
   /** A Cmd-, Ctrl- or middle-click: the ticket page on this issue. Absent, every click opens the modal. */
   onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
+  /** The draggable's handle on the root, from `JiraLaneBoard`; absent, the card cannot be dragged (a lane header's row, the overlay's copy). */
+  drag?: { ref: (el: HTMLElement | null) => void; listeners: DraggableSyntheticListeners; lifted: boolean };
+  /** The drag overlay's copy under the pointer. */
+  float?: boolean;
+  /** Dropped and not yet confirmed: the `moving…` mark. */
+  moving?: boolean;
+  /** The sentence a refused drop carried, under the title. */
+  failure?: string | null;
 }) {
   const kind = crumbOf(issue, board, me, parent);
   const crumb = kind?.kind === 'parent' ? null : crumbText(kind);
@@ -102,8 +125,12 @@ export function JiraCard({
       data-tone={tone}
       data-state={lead?.state}
       data-key={issue.key}
+      data-drag={float ? 'float' : drag?.lifted === true ? 'lifted' : undefined}
+      ref={drag?.ref}
+      {...drag?.listeners}
       role="button"
-      tabIndex={0}
+      // The overlay's copy sits under `aria-hidden` for the length of a drag: it must not also be a tab stop.
+      tabIndex={float ? -1 : 0}
       title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
       onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : open())}
       onAuxClick={(e) => {
@@ -132,9 +159,15 @@ export function JiraCard({
           )}
         </div>
         <div className="board-card-title">{issue.summary}</div>
+        {failure !== null && (
+          <p className="jira-card-fail" role="status">
+            {failure}
+          </p>
+        )}
         <div className="board-card-foot">
           <PersonMark name={issue.assignee?.name ?? null} />
           <IssueStatus status={issue.status} />
+          {moving && <span className="jira-card-moving">moving…</span>}
           <span className="board-card-meta">{cardAgeStamp(issue, now)}</span>
           <IssueLinkOut issueKey={issue.key} url={issue.url} />
         </div>

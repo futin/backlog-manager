@@ -1,4 +1,16 @@
-import { useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  pointerWithin,
+  useDraggable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent
+} from '@dnd-kit/core';
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
 
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
@@ -6,7 +18,9 @@ import {
   JIRA_COLUMNS,
   LANE_INDENT_CAP,
   columnOf,
+  fetchJiraDetail,
   laneCell,
+  transitionZones,
   type JiraLaneView,
   type JiraLanes
 } from '../../lib/jira';
@@ -15,9 +29,80 @@ import type { SessionLink } from '../../lib/jira-sessions';
 import type { JiraAction, JiraBoard, JiraIssue, JiraTransition, JiraWorktree } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { JiraCard } from './JiraCard';
+import { JiraDropZones, type ZoneData, type ZoneRead } from './JiraDropZones';
 import { JiraLaneHeader } from './JiraLaneHeader';
 
 const NO_ENDED: readonly SessionLink[] = [];
+
+/*
+  The drag's input thresholds (spec §4.4, §8 leaves the numbers to the builder). A mouse drag starts once the pointer has moved POINTER_LIFT_PX with the
+  button down, so a click — and a Cmd-, Ctrl- or middle-click — that wobbles a pixel or two is still a click. A touch drag starts after TOUCH_HOLD_MS of
+  press with at most TOUCH_TOLERANCE_PX of travel; more travel inside the hold is a swipe, which scrolls the page as it always has.
+*/
+const POINTER_LIFT_PX = 6;
+const TOUCH_HOLD_MS = 250;
+const TOUCH_TOLERANCE_PX = 5;
+
+/*
+  What a press inside a card may start on and still never lift it (spec §4.4: `Run ▾` or any other button or link). The brief names `button`, `a` and
+  `[role=menu]`; `[role="dialog"]` joins them because `Run ▾`'s panel is a `Popover` drawn INLINE inside the card (not portaled) with that role, and a press
+  on its rows must stay a press; the form fields are there for the same reason should a panel ever carry one. The card's own root is a `role="button"` div,
+  which none of these selectors matches, so a press on the card's face still lifts.
+*/
+const CARD_CONTROLS = 'button, a, [role="menu"], [role="dialog"], input, textarea, select';
+
+/**
+ * True when a press must not start a drag: it began on a control inside the card, or outside the card's DOM altogether — a React portal's event bubbles
+ * through the React tree to the card's listener although the element it hit is elsewhere on the page, and nothing portaled into a card is a handle.
+ */
+function pressStartsOnControl(event: SyntheticEvent): boolean {
+  const { target, currentTarget } = event;
+  if (!(target instanceof Element) || !(currentTarget instanceof Element) || !currentTarget.contains(target)) return true;
+  // Only a control INSIDE the card counts: a match above it (a board ever drawn inside a dialog) must not freeze every card.
+  const hit = target.closest(CARD_CONTROLS);
+  return hit !== null && hit !== currentTarget && currentTarget.contains(hit);
+}
+
+/*
+  dnd-kit's own sensors, with the control filter in front of their activators. The pointer one also refuses a TOUCH pointer: a phone fires `pointerdown`
+  with `pointerType: 'touch'` before `touchstart`, and letting the distance sensor take it would turn every swipe into a drag (spec §4.4's anti-goal) — a
+  finger lifts only through the touch sensor's press-and-hold. The base activator still runs after the filter (primary button, `onActivation`).
+*/
+class CardPointerSensor extends PointerSensor {
+  static activators = PointerSensor.activators.map(({ eventName, handler }) => ({
+    eventName,
+    handler: (event: ReactPointerEvent, options: Parameters<typeof handler>[1]): boolean =>
+      event.nativeEvent.pointerType !== 'touch' && !pressStartsOnControl(event) && handler(event, options)
+  }));
+}
+class CardTouchSensor extends TouchSensor {
+  static activators = TouchSensor.activators.map(({ eventName, handler }) => ({
+    eventName,
+    handler: (event: Parameters<typeof handler>[0], options: Parameters<typeof handler>[1]): boolean => !pressStartsOnControl(event) && handler(event, options)
+  }));
+}
+
+/** What a card's draggable registers: the issue as it was drawn at the press, and the lane it was drawn in. */
+interface CardData {
+  issue: JiraIssue;
+  lane: string;
+}
+
+/** The drag in progress: which card, from which lane, and what its transitions read has said. `seq` ties a late answer to its own drag. */
+interface Lifted extends CardData {
+  seq: number;
+  read: ZoneRead;
+}
+
+/** The issue `key` as `views` holds it in lane `lane` — searched through nested lanes — or null when it has left that lane or the board. */
+function cardInLane(views: readonly JiraLaneView[], lane: string, key: string): JiraIssue | null {
+  for (const view of views) {
+    if (view.lane.key === lane) return view.cards.find((c) => c.key === key) ?? null;
+    const deeper = cardInLane(view.lanes, lane, key);
+    if (deeper !== null) return deeper;
+  }
+  return null;
+}
 
 /**
  * JiraLaneBoard — the Board as one lane per parent (parent-lanes spec §3; .claude/DESIGN.md §8.9.1; mocks `Board.dc.html`, `BoardDeep.dc.html`).
@@ -41,6 +126,21 @@ const NO_ENDED: readonly SessionLink[] = [];
  * either view, is the only one that may open Detail.
  *
  * Empty: one line — the List's words, `No issues` for an empty loaded list and `No issues match` when the filters hide everything.
+ *
+ * **Drag a card onto a transition** (Jira board drag-and-drop spec §4.2–§4.6; DESIGN.md §8.9.1; mock `drag-over-zones.jpg`). The board is one `DndContext`;
+ * every drawn card is a draggable keyed by its issue key (cards past a cell's cut are not drawn, so they cannot be lifted until the cell is opened — §4.6),
+ * disabled while the key is in `moving` (one write per card, §4.3.5). Lifting a card clears its old failure line (`onLift`) and reads its transitions
+ * (`fetchJiraDetail`, on activation and not on press — a click must cost no request). Until the read answers, every tile of the card's OWN lane shows one
+ * `loading…` zone; then each tile shows the zones `transitionZones` files under its column, computed against the status the DETAIL reports — Jira's current
+ * word on the issue, which is what its transition list is relative to — or `No move here`, or, on a failed read, `transitions unavailable`. Every other lane
+ * dims and registers nothing, so a cross-lane drop has nowhere to land. Each drag carries a sequence number and a read applies only while its drag is still the
+ * live one, so an answer that lands after a cancel, or after the next card has lifted, is dropped (§4.4).
+ *
+ * The drop writes only when it lands on a zone of the card's own lane AND the card is still in that lane in the CURRENT `views` (§4.5: a poll mid-drag can
+ * move or remove it); anything else — the lane head, a tile head, another lane, a loading or failed tile — is a cancel, and nothing is written. The write
+ * itself is the page's (`onDrop` → `useJiraMoves.move`), handed the issue as `views` now holds it. Collision is `pointerWithin`: the zone under the
+ * POINTER, not under the floating card's rectangle, is the one the user is aiming at. The overlay's copy has no drop animation — the card has already been
+ * placed optimistically where it landed, and an animation back to the origin would contradict that.
  */
 export function JiraLaneBoard({
   views,
@@ -91,6 +191,58 @@ export function JiraLaneBoard({
   onLift: (key: string) => void;
 }) {
   const [openCells, setOpenCells] = useState<ReadonlySet<string>>(() => new Set());
+  const [lifted, setLifted] = useState<Lifted | null>(null);
+  const liftedRef = useRef<Lifted | null>(null);
+  const seq = useRef(0);
+  // The drop re-checks the card against the views of the render the release happens in, not the ones the drag began under (§4.5).
+  const viewsRef = useRef(views);
+  viewsRef.current = views;
+  const sensors = useSensors(
+    useSensor(CardPointerSensor, { activationConstraint: { distance: POINTER_LIFT_PX } }),
+    useSensor(CardTouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_TOLERANCE_PX } })
+  );
+  // A transitions read that answers after unmount must not set state: moving the sequence on makes every pending answer a stale one.
+  useEffect(
+    () => () => {
+      seq.current += 1;
+    },
+    []
+  );
+
+  const commitLifted = (next: Lifted | null): void => {
+    liftedRef.current = next;
+    setLifted(next);
+  };
+  const onDragStart = ({ active }: DragStartEvent): void => {
+    const data = active.data.current as CardData | undefined;
+    if (data === undefined) return;
+    onLift(data.issue.key);
+    const mine = ++seq.current;
+    commitLifted({ ...data, seq: mine, read: { state: 'loading' } });
+    const answer = (read: ZoneRead): void => {
+      const now = liftedRef.current;
+      if (seq.current !== mine || now === null || now.seq !== mine) return;
+      commitLifted({ ...now, read });
+    };
+    fetchJiraDetail(data.issue.key).then(
+      (detail) => answer({ state: 'ready', zones: transitionZones(detail.status, detail.transitions) }),
+      (err: unknown) => answer({ state: 'failed', reason: err instanceof Error ? err.message : String(err) })
+    );
+  };
+  const endDrag = (): Lifted | null => {
+    const was = liftedRef.current;
+    seq.current += 1;
+    commitLifted(null);
+    return was;
+  };
+  const onDragEnd = ({ over }: DragEndEvent): void => {
+    const was = endDrag();
+    const zone = over?.data.current as ZoneData | undefined;
+    if (was === null || zone === undefined || zone.lane !== was.lane) return;
+    const issue = cardInLane(viewsRef.current, was.lane, was.issue.key);
+    if (issue === null) return;
+    onDrop(issue, zone.transition);
+  };
   const isLive = (key: string): boolean => (cells.get(key)?.lead ?? null) !== null;
   const toggleCell = (id: string): void =>
     setOpenCells((prev) => {
@@ -105,7 +257,10 @@ export function JiraLaneBoard({
     const open = folds.isOpen(lane);
     const header = lane.header;
     const out: JSX.Element[] = [
-      <section key={lane.key} className="jira-lane" data-depth={Math.min(lane.depth, LANE_INDENT_CAP)} data-lane={lane.key} data-open={open}>
+      <section
+        key={lane.key}
+        className={lifted !== null && lifted.lane !== lane.key ? 'jira-lane jira-lane-dimmed' : 'jira-lane'}
+        data-depth={Math.min(lane.depth, LANE_INDENT_CAP)} data-lane={lane.key} data-open={open}>
         <JiraLaneHeader
           view={view}
           open={open}
@@ -130,16 +285,32 @@ export function JiraLaneBoard({
               const cellOpen = openCells.has(id);
               const all = view.cards.filter((c) => columnOf(c) === col.slug);
               const { shown, hidden } = laneCell(all, isLive, cellOpen);
+              const drop = lifted !== null && lifted.lane === lane.key ? lifted.read : null;
+              const zones = drop?.state === 'ready' ? drop.zones[col.slug] : [];
+              // The tile grows so each zone is a comfortable target (§4.2): one slot per zone, or one for the single loading/failed/empty line. A
+              // custom property through React's style prop — CSSOM, which the CSP allows — and the arithmetic stays in the stylesheet.
+              const grow = drop === null ? undefined : ({ '--zone-slots': Math.max(zones.length, 1) } as CSSProperties);
               return (
-                <div key={col.slug} className="jira-lane-cell" data-col={col.slug} data-testid={`cell-${lane.key}-${col.slug}`}>
+                <div
+                  key={col.slug}
+                  className="jira-lane-cell"
+                  data-col={col.slug}
+                  data-testid={`cell-${lane.key}-${col.slug}`}
+                  data-drop={drop === null ? undefined : ''}
+                  style={grow}
+                >
                   <div className="jira-cell-head" data-tone={col.slug}>
                     <span className="jira-cell-dot" aria-hidden="true" />
                     <span className="jira-cell-name">{col.label}</span>
                     <span className="jira-cell-count">{all.length}</span>
                   </div>
+                  {drop !== null && <JiraDropZones lane={lane.key} read={drop} transitions={zones} />}
                   {shown.map((issue) => (
-                    <JiraCard
+                    <DraggableCard
                       key={issue.key}
+                      lane={lane.key}
+                      moving={moving.has(issue.key)}
+                      failure={failures.get(issue.key) ?? null}
                       issue={issue}
                       board={board}
                       me={me}
@@ -172,8 +343,45 @@ export function JiraLaneBoard({
   };
 
   return (
-    <div className="jira-lanes">
-      {views.length === 0 ? <div className="board-empty">{total === 0 ? 'No issues' : 'No issues match'}</div> : views.flatMap(drawLane)}
-    </div>
+    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={endDrag}>
+      <div className="jira-lanes">
+        {views.length === 0 ? <div className="board-empty">{total === 0 ? 'No issues' : 'No issues match'}</div> : views.flatMap(drawLane)}
+      </div>
+      <DragOverlay dropAnimation={null} className="jira-drag-float">
+        {lifted !== null && (
+          <div aria-hidden="true">
+            <JiraCard
+              issue={lifted.issue}
+              board={board}
+              me={me}
+              now={now}
+              parent={lanes.parentOf.get(lifted.issue.key) ?? null}
+              session={cells.get(lifted.issue.key) ?? null}
+              ended={ended.get(lifted.issue.key) ?? NO_ENDED}
+              trees={treesOf(lifted.issue.key)}
+              onOpen={onOpenIssue}
+              onRun={onRun}
+              float
+            />
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
   );
+}
+
+/**
+ * One lane card as a draggable (spec §4.6): the issue key is its id, `{ issue, lane }` its data, and a key still `moving` is disabled — no listeners, so a
+ * press on it is a plain click. dnd-kit's `attributes` (role, tabindex, aria-describedby) are deliberately NOT spread: the card already is a
+ * `role="button"` with its own tab stop, and the keyboard sensor that those attributes describe is the next task's (§4.4).
+ */
+function DraggableCard({
+  lane,
+  moving,
+  failure,
+  ...card
+}: Omit<ComponentProps<typeof JiraCard>, 'drag' | 'moving' | 'failure' | 'float'> & { lane: string; moving: boolean; failure: string | null }) {
+  const data: CardData = { issue: card.issue, lane };
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: card.issue.key, data, disabled: moving });
+  return <JiraCard {...card} drag={{ ref: setNodeRef, listeners, lifted: isDragging }} moving={moving} failure={failure} />;
 }
