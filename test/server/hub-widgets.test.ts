@@ -5,7 +5,7 @@ import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun, OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, RunStage, SectionCounts } from '../../shared/types';
 
 /**
- * The three Lookout hub tiles (#249), fed by fixture getters — no Nest, no disk. The reductions are hit directly; `checkWidgets` from the package's own
+ * The four Lookout hub tiles (#249), fed by fixture getters — no Nest, no disk. The reductions are hit directly; `checkWidgets` from the package's own
  * testkit proves the served shapes satisfy contract v1, and its import is also the proof that `server/src/hub/lookout-widgets.d.ts` resolves under ts-jest.
  */
 
@@ -378,6 +378,31 @@ describe('hub widgets', () => {
         label: '2 open',
         lines: [line('y', 2, 'warn')]
       });
+    });
+
+    it('takes the first non-null detail, not the first repo\'s', () => {
+      const never = prs(repo('a/x', 0, { polledAt: null, access: 'error' }), repo('a/y', 0, { polledAt: null, access: 'rate-limited', detail: 'sleeps' }));
+      expect(openPrs(never)).toEqual({ state: 'warn', label: 'cannot read PRs', detail: 'sleeps' });
+    });
+
+    it('takes the detail from an excluded repo too', () => {
+      expect(openPrs(prs(repo('a/x', 0, { access: 'forbidden', detail: 'no access' }), repo('a/y', 0, { access: 'not-found' })))).toEqual({
+        state: 'warn',
+        label: 'cannot read PRs',
+        detail: 'no access'
+      });
+    });
+
+    it('widens only the colliding labels to owner/repo', () => {
+      expect(openPrs(prs(repo('a/x', 1), repo('b/x', 2), repo('a/y', 3)))).toEqual({
+        state: 'warn',
+        label: '6 open',
+        lines: [line('y', 3, 'warn'), line('b/x', 2, 'warn'), line('a/x', 1, 'ok')]
+      });
+    });
+
+    it('still counts a repo whose last read failed after an earlier success', () => {
+      expect(openPrs(prs(repo('a/x', 2, { access: 'error', detail: 'boom' })))).toEqual({ state: 'warn', label: '2 open', lines: [line('x', 2, 'warn')] });
     });
 
     it('bands 1 ok, 2 and 3 warn, 4 error', () => {

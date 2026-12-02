@@ -26,4 +26,4 @@ paths: ["server/src/*.ts", "vite.config.ts", "docker-compose.yml", "server/src/j
 - **Container mounts land on host paths, read-only**, because the registry stores absolute host paths — and so does `jira.json`, whose mapped repos get a
   second root, `BM_JIRA_REPO_ROOT`. Compose passes both roots as `BM_REPO_ROOTS`, so the server can tell a path outside every mount from a missing one.
 - **Editing `vite.config.ts` needs `docker compose restart client`.**
-- **`hub/` serves three read-only Lookout widgets at `/api/hub/widgets` via `lookout-widgets`, and no actions.**
+- **`hub/` serves four read-only Lookout widgets at `/api/hub/widgets` via `lookout-widgets`, and no actions.**

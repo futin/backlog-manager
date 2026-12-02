@@ -44,6 +44,8 @@ describe('/api/hub/widgets', () => {
     process.env.BM_ORCH_HOME = orchHome;
     process.env.BM_WATCHDOG_FILE = join(tmpRoot, 'settings', 'watchdog.json');
     process.env.BM_ORCH_CONTROL_HOME = join(tmpRoot, 'settings', 'orchestrator-control');
+    // No GitHub token in any case here: the `prs` tile reads through PullRequestsService.list(), which must never reach api.github.com from a test.
+    delete process.env.BM_GITHUB_TOKEN;
 
     // One fresh running run, so the `run` tile has something to reduce. Its heartbeat is stamped from the clock this case runs under.
     writeRunFile(orchHome, fixture.project, { ...fixture, status: 'running', updatedAt: new Date().toISOString() });
@@ -63,12 +65,19 @@ describe('/api/hub/widgets', () => {
     process.env = { ...env };
   });
 
-  it('serves the contract-1 catalog with the three widgets', async () => {
+  it('serves the contract-1 catalog with the four widgets', async () => {
     const res = await request(app.getHttpServer()).get('/api/hub/widgets');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.body.contract).toBe(1);
-    expect(res.body.widgets.map((w: { id: string }) => w.id)).toEqual(['open-total', 'projects', 'run']);
+    expect(res.body.widgets.map((w: { id: string }) => w.id)).toEqual(['open-total', 'projects', 'run', 'prs']);
+  });
+
+  it('serves the prs widget as GitHub not connected when no token is set', async () => {
+    const res = await request(app.getHttpServer()).get('/api/hub/widgets/prs');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ state: 'idle', label: 'GitHub not connected' });
+    expect(res.body).not.toHaveProperty('lines');
   });
 
   it('serves the run widget with a state and an updatedAt', async () => {
