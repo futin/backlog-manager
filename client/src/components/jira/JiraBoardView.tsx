@@ -30,6 +30,7 @@ import {
 } from '../../lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
 import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
+import { offBoardLaneIssues } from '../../lib/jira-list';
 import type { JiraPage } from '../../lib/jira-page';
 import type { JiraAction, JiraIssue, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { FilterBar, FilterSection } from '../FilterBar';
@@ -141,6 +142,8 @@ export function JiraBoardView({
   onWrote?: () => void;
 }) {
   const { data } = useJiraContext();
+  // The Jira host, for the URL an off-board parent's stub issue carries (`offBoardIssue`); empty until the status lands, as every other `site` reader reads it.
+  const site = data?.site ?? '';
   // The drag's optimistic layer sits BEFORE the lanes: `usePickedJiraBoard` lays the held moves over the polled list, and the effect below tells the hook
   // each poll so it can drop the moves the poll confirms.
   const { moves, failures, move, reconcile, clearFailure } = useJiraMoves(onWrote ?? NO_WROTE);
@@ -182,28 +185,37 @@ export function JiraBoardView({
   // lookup each. ONE predicate answers for every surface (parent-lanes spec §6.2): the panel's filters and the search AND, while a delivery filter is picked
   // and GitLab's index is loaded, the issue's OWN delivery. Filters match per issue — no fold, so no F1 ring: a lane is drawn when its subtree holds a match
   // or its own header matches (`laneViews`), and the deck keeps a live session whose own ticket matches.
-  const { views, deck, matching, cells, ended } = useMemo(() => {
+  //
+  // An off-board lane's head counts for the deck too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so that session's key
+  // is one the board draws only as a lane head. Its issue is a stub built from the lane (`offBoardLaneIssues`), which `matches` cannot judge the way it
+  // judges a loaded issue — so the deck keeps such a card exactly while its lane is drawn, and `drawnOff` (the same set the header's read checks) is that
+  // answer, computed once here so the deck and the read can never disagree on which off-board lanes the filter left.
+  const { views, deck, matching, cells, ended, drawnOff } = useMemo(() => {
     const byDelivery = applied.delivery === 'all' || deliveryIndex === null ? null : (i: JiraIssue) => matchesDelivery(applied.delivery, ticketDelivery(i, deliveryIndex), now);
     const matches = (i: JiraIssue): boolean => matchesBoardFilters(i, applied, me) && (byDelivery === null || byDelivery(i));
-    const agents = boardAgents(list.issues, lanes.parentOf, sessions.data, live);
+    const offBoard = offBoardLaneIssues(lanes, site);
+    const offKeys = new Set(offBoard.map((i) => i.key));
+    const agents = boardAgents(list.issues, lanes.parentOf, sessions.data, live, offBoard);
+    const drawn = laneViews(lanes, matches);
+    // An off-board lane is always a root (`laneBoard`: nothing on the board says what is above it), so the root views are every one there is.
+    const off = new Set(drawn.filter((v) => v.lane.kind === 'off').map((v) => v.lane.key));
     return {
-      views: laneViews(lanes, matches),
-      deck: agents.filter((e) => matches(e.issue)),
+      views: drawn,
+      drawnOff: off,
+      deck: agents.filter((e) => (offKeys.has(e.issue.key) ? off.has(e.issue.key) : matches(e.issue))),
       matching: list.issues.filter(matches),
       // A card's session reading is keyed by its OWN key, read off the UNFILTERED agents, so a card a filter keeps says its session even when the deck's
       // copy of that session is filtered out — the deck filters by the session's ticket, the card IS that ticket, so the two never disagree in practice.
       cells: sessionCells(agents, sessions.data?.links ?? []),
       ended: endedByKey(sessions.data)
     };
-  }, [lanes, list.issues, applied, me, sessions.data, live, deliveryIndex, now]);
+  }, [lanes, list.issues, applied, me, sessions.data, live, deliveryIndex, now, site]);
   // A typed search opens every lane and locks the chevrons (spec §3.6) — exactly when `matchesBoardFilters` reads `search` as a filter at all.
   const searching = filters.search.trim() !== '';
   // The folds and the off-board read are the page's, not a view's (see "The List is the same page's other view" above), and are called before the early
   // return below so the hook order never changes. The folds are handed the UNFILTERED lanes, so a toggle under a filter never prunes an override for a lane
   // that is only hidden; `drawnOff` is the off-board lanes the filter leaves, which the read checks when an answer lands.
   const folds = useLaneFolds(board?.id ?? null, lanes, searching);
-  // An off-board lane is always a root (`laneBoard`: nothing on the board says what is above it), so the root views are every one there is.
-  const drawnOff = useMemo(() => new Set(views.filter((v) => v.lane.kind === 'off').map((v) => v.lane.key)), [views]);
   const openWithTree = (issue: JiraIssue): void => onOpenIssue(issue, lanes.childrenOf);
   const read = useOffBoardParent(openWithTree, drawnOff);
 

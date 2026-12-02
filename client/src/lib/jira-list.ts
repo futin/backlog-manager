@@ -1,5 +1,6 @@
 import { needsYou } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type JiraIssue, type JiraLiveSession, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type JiraIssue, type JiraLiveSession, type JiraParentRef, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import type { JiraLanes } from './jira';
 import { projectLabel } from './project-label';
 import { deckGroup, deckOrder, type DeckGroup } from './jira-deck';
 import { MONTHS, elapsedSince } from './item-age';
@@ -122,6 +123,33 @@ export function stubIssue(key: string, snapshot: { summary: string; type: string
     updated: '',
     resolved: null
   };
+}
+
+/**
+ * An off-board lane's parent as an issue, for its Agents-deck card (`.claude/DESIGN.md` §8.9.1): Timify
+ * names a sub-task's branch — and so its session link — after the PARENT, which no loaded list holds; the board draws it only as the lane head a card
+ * names. It is `stubIssue`'s shape, built from the lane's stub rather than a link snapshot, so the stub's own type and status objects stand in for the
+ * snapshot's bare name — no glyph is re-read from a name when the board already holds the real one. Nothing is invented: a null type reads as `stubType('')`
+ * (the plain square, as a Sessions-page stub of unknown type draws), a null status as `stubIssue`'s unknown one, and an empty summary shows the key, as the
+ * lane header does. `parent` is null because nothing on this board says what is above an off-board lane — it is a root. Detail, which a title click opens,
+ * needs only the key and fetches the ticket fresh, so the deck never reads the off-board parent itself.
+ */
+export function offBoardIssue(ref: JiraParentRef, site: string): JiraIssue {
+  const base = stubIssue(ref.key, { summary: ref.summary === '' ? ref.key : ref.summary, type: '', parentKey: null }, site);
+  return { ...base, type: ref.type ?? base.type, status: ref.status ?? base.status };
+}
+
+/**
+ * Every off-board lane head as an issue, in lane order — the extra keys `boardAgents` counts for the deck. Off lanes are always roots (`laneBoard`), so the
+ * top level is the whole walk. A lane whose stub is null contributes no key: an off lane exists because a card names it, so this never fires today, but a key
+ * with nothing to draw would be a card with nothing on it.
+ */
+export function offBoardLaneIssues(lanes: JiraLanes, site: string): JiraIssue[] {
+  const out: JiraIssue[] = [];
+  for (const lane of lanes.lanes) {
+    if (lane.kind === 'off' && lane.stub !== null) out.push(offBoardIssue(lane.stub, site));
+  }
+  return out;
 }
 
 /**
