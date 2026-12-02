@@ -832,6 +832,143 @@ test('tracker: groom counts planReview off the API and hashes the body', async (
   assert.equal(v.verdict, 'idle');
   assert.equal(v.reason, 'nothing to do: no ready bug or task; 1 plans awaiting review (cap 1)');
 });
+// --- own-item grooms (planReview) ----------------------------------------
+//
+// A groom of an item a repo writer filed (`filedByUs: true` on the API row, one writer: the server's `mapIssue`) skips the `plan-review` mark: `decide` prints
+// `planReview: false` and puts `--own-item` before the marker. Everything else — an outsider's item, an older server that sends no key, a non-`true` value, any
+// files project — prints `planReview: true` and no token. And while execute is capped (or cannot be counted), own items are not groomed at all: an unmarked
+// plan never counts toward `maxPlans`, so nothing else would bound a pile of own plans nobody executes.
+
+const OWN_BUG = (fx, n = 4, over = {}) => apiItem(fx, n, { groomed: false, filedByUs: true, ...over });
+const TWO_EXECUTE_PRS = [{ headRefName: 'execute/7' }, { headRefName: 'execute/8' }];
+const decideTracker = (fx, items, args = ['--dry-run'], routesOpts) => withApi(trackerRoutes(fx, items, routesOpts), (port) => decide(fx, args, { port }));
+
+test('own item: our ungroomed bug grooms with planReview false and the --own-item token', async (t) => {
+  const fx = project(t, { tracker: true });
+  const v = await decideTracker(fx, [OWN_BUG(fx)]);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.id, '#4');
+  assert.equal(v.planReview, false);
+  assert.equal(v.args, '#4, plan the fix --own-item [backlog-tick]');
+});
+
+test('own item: an outsider\'s bug, and a non-true filedByUs, keep planReview true and no token', async (t) => {
+  const fx = project(t, { tracker: true });
+  for (const over of [{ unvetted: true }, { filedByUs: 'true' }]) {
+    const v = await decideTracker(fx, [apiItem(fx, 4, { groomed: false, ...over })]);
+    assert.equal(v.verdict, 'groom', JSON.stringify(over));
+    assert.equal(v.planReview, true, JSON.stringify(over));
+    assert.equal(v.args, '#4, plan the fix [backlog-tick]', JSON.stringify(over));
+  }
+});
+
+test('own item: a refactor reads its own filedByUs', async (t) => {
+  const fx = project(t, { tracker: true });
+  const ours = await decideTracker(fx, [apiItem(fx, 2, { section: 'refactors', groomed: null, filedByUs: true })]);
+  assert.equal(ours.planReview, false);
+  assert.equal(ours.args, '#2, promote it to a task --own-item [backlog-tick]');
+  const theirs = await decideTracker(fx, [apiItem(fx, 2, { section: 'refactors', groomed: null })]);
+  assert.equal(theirs.planReview, true);
+  assert.equal(theirs.args, '#2, promote it to a task [backlog-tick]');
+});
+
+// Review Focus 2: an older server sends neither key — the item must read as not ours and keep the mark.
+test('own item: an older server that sends neither filedByUs nor unvetted keeps the mark', async (t) => {
+  const fx = project(t, { tracker: true });
+  const v = await decideTracker(fx, [apiItem(fx, 4, { groomed: false })]);
+  assert.equal(v.planReview, true);
+  assert.equal(v.args, '#4, plan the fix [backlog-tick]');
+});
+
+test('own item: a files groom always keeps the mark, even with a hand-added filedByUs line', async (t) => {
+  const fx = project(t);
+  const file = item(fx, 'bug-4', BUG_RAW);
+  let v = await decide(fx, ['--dry-run']);
+  assert.equal(v.planReview, true);
+  assert.equal(v.args, 'bug-4, plan the fix [backlog-tick]');
+  fs.rmSync(file);
+  item(fx, 'bug-4', BUG_RAW, { filedByUs: 'true' });
+  v = await decide(fx, ['--dry-run']);
+  assert.equal(v.planReview, true);
+  assert.equal(v.args, 'bug-4, plan the fix [backlog-tick]');
+});
+
+test('own item: while execute is capped our bug waits, failed groom record or not', async (t) => {
+  const fx = project(t, { tracker: true });
+  setGh(fx, TWO_EXECUTE_PRS);
+  const reason = 'nothing to do: 2 open execute PRs (cap 2); own-item grooms wait while execute is capped';
+  let v = await decideTracker(fx, [OWN_BUG(fx)]);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, reason);
+  // The author filter runs before the failure record, so an own item that record would also drop still reads as throttled.
+  fs.mkdirSync(fx.lockDir, { recursive: true });
+  const rec = { outcome: 'failed', kind: 'groom', reason: 'no mark', at: ago(MIN), hash: contentHash('## Body\n\nof gh:futin/x#4\n') };
+  fs.writeFileSync(fx.stateFile, JSON.stringify({ items: { '#4': rec }, recent: [] }));
+  v = await decideTracker(fx, [OWN_BUG(fx)]);
+  assert.equal(v.reason, reason);
+});
+
+test('own item: while execute is capped an outsider\'s bug or refactor is groomed past ours', async (t) => {
+  const fx = project(t, { tracker: true });
+  setGh(fx, TWO_EXECUTE_PRS);
+  // orderGroom takes bugs by number, so a missing filter would pick #4.
+  let v = await decideTracker(fx, [OWN_BUG(fx, 4), apiItem(fx, 5, { groomed: false, unvetted: true })]);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.id, '#5');
+  assert.equal(v.planReview, true);
+  assert.equal(v.args, '#5, plan the fix [backlog-tick]');
+  v = await decideTracker(fx, [
+    apiItem(fx, 2, { section: 'refactors', groomed: null, filedByUs: true }),
+    apiItem(fx, 3, { section: 'refactors', groomed: null }),
+  ]);
+  assert.equal(v.id, '#3');
+  assert.equal(v.args, '#3, promote it to a task [backlog-tick]');
+});
+
+test('own item: with execute uncapped and nothing ready, our bug grooms', async (t) => {
+  const fx = project(t, { tracker: true });
+  const v = await decideTracker(fx, [OWN_BUG(fx)]);
+  assert.equal(v.caps.openPrs, 0);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.planReview, false);
+});
+
+test('own item: an open-PR count that fails throttles our grooms too', async (t) => {
+  const fx = project(t, { tracker: true });
+  setGh(fx, 'fail');
+  const v = await decideTracker(fx, [OWN_BUG(fx)]);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, 'nothing to do: cannot count open PRs; own-item grooms wait while execute is capped');
+});
+
+test('own item: a full plan-review pile blocks our grooms with the pile sentence', async (t) => {
+  const fx = project(t, { tracker: true });
+  const marked = apiItem(fx, 9, { section: 'tasks', planReview: true });
+  let v = await decideTracker(fx, [marked, OWN_BUG(fx)], ['--dry-run', '--max-plans', '1']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, 'nothing to do: no ready bug or task; 1 plans awaiting review (cap 1)');
+  v = await decideTracker(fx, [OWN_BUG(fx)], ['--dry-run', '--max-plans', '0']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, 'nothing to do: no ready bug or task; 0 plans awaiting review (cap 0)');
+});
+
+// Review Focus 3: both caps at once — the pile sentence wins, because the maxPlans check runs before any candidate search.
+test('own item: capped AND pile full reads the pile sentence, not the throttle one', async (t) => {
+  const fx = project(t, { tracker: true });
+  setGh(fx, TWO_EXECUTE_PRS);
+  const marked = apiItem(fx, 9, { section: 'tasks', planReview: true, unvetted: true });
+  const v = await decideTracker(fx, [marked, OWN_BUG(fx)], ['--dry-run', '--max-plans', '1']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, 'nothing to do: 2 open execute PRs (cap 2); 1 plans awaiting review (cap 1)');
+});
+
+test('own item: the lock and last-decide.json store nothing new', async (t) => {
+  const fx = project(t, { tracker: true });
+  const v = await decideTracker(fx, [OWN_BUG(fx)], []);
+  assert.equal(v.planReview, false);
+  assert.deepEqual(readJson(fx.lockFile).verdict, { kind: 'groom', id: '#4' });
+  assert.deepEqual(Object.keys(readJson(path.join(fx.lockDir, 'last-decide.json')).caps).sort(), ['maxPlans', 'maxPrs', 'openPrs', 'planReview']);
+});
 
 // --- recover -------------------------------------------------------------
 
