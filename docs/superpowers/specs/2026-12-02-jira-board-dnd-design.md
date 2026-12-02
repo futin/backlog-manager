@@ -126,9 +126,13 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 - **Touch:** a drag starts after a short press-and-hold, with a small movement tolerance. A swipe scrolls the page as today.
 - **Keyboard:** Enter keeps opening the issue modal, as today (pinned by `test/jira/jira-board.test.tsx`). **Space lifts** the focused card; it no longer
   opens the card, so `JiraCard`'s `onKeyDown` keeps Enter only. dnd-kit's `KeyboardSensor` is configured with `keyboardCodes` set to start = Space, end =
-  Space, cancel = none (§4.6 Escape). Arrow keys move between the lane's zones, and the zone in focus takes the hover look. Space drops, and Escape
-  cancels. The library's screen-reader announcements are worded in our terms, for example `Lifted TIMIFY-29698`, `Over In Progress via In progress`,
-  `Moved to In Progress`, `Cancelled`.
+  Space, cancel = Escape (§4.6 Escape). The lift focuses **no** zone. Arrow keys step through the lane's droppable zones in reading order: tile by tile
+  (To Do, In Progress, Done), top to bottom within a tile, the same order at every width. Down and Right go to the next zone, Up and Left to the previous,
+  and the first press of either goes to the first zone; there is no wrap. The zone in focus takes the hover look. Space drops on the focused zone; Space
+  with no zone focused cancels and writes nothing. While the lane shows `loading…`, `transitions unavailable` or only `No move here`, there are no zones,
+  so arrows do nothing and Space cancels. Enter is ignored for the length of a drag (it does not open the modal). Escape cancels. The library's
+  screen-reader announcements are worded in our terms, for example `Lifted TIMIFY-29698`, `Over In Progress via In progress`, `Moved to In Progress`,
+  `Cancelled`.
 - **Prefetch (builder's call):** the transitions read may start on pointer-down or keyboard focus, before activation, to hide the round-trip. A read that
   came back for a key that is no longer being dragged is dropped. Nothing is cached across drags: transitions depend on the current status, and a stale
   list would offer a transition the server refuses.
@@ -154,16 +158,19 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 - **Statuses are matched by name.** `JiraIssue.status` carries `{ name, category }` and `JiraTransition.to` carries `{ name, category }`; neither has an
   id. Name is already the key Detail's Move-to uses (`JiraMoveRows`: `t.to.name === current`), so the zone filter, the optimistic status word and the
   `moving…` clear all compare `status.name`, never the category alone. A category-only compare would clear `moving…` at once on a To Do → In Review move.
-- **Escape**: while a drag is active, the Board registers one `useDialogEscape` entry whose close cancels the drag. That entry is the only path by which
-  Escape cancels a drag (§3). The `KeyboardSensor`'s cancel key list is empty. The pointer and touch sensors cancel on Escape internally, which is
-  library knowledge not yet checked in this repo. Whatever path ends the drag, the entry is removed one macrotask after the drag ends, never in the same
-  event dispatch. So whichever of dnd-kit's listener and the stack's `window` listener runs first, the drag's entry is still topmost when the stack's
-  listener reads it, and one Escape cannot also close a popover or dialog beneath. If the installed dnd-kit lets the pointer sensors' Escape be switched
-  off by option, do that instead and drop the deferral. This covers mouse, touch and keyboard drags alike.
+- **Escape**: dnd-kit's own sensors end the drag on Escape: the `KeyboardSensor` through its cancel code (Escape, its default), the pointer and touch
+  sensors through their own key listener. dnd-kit 6 has no imperative cancel, so the stack cannot end a drag itself. Its job is to **absorb** the key:
+  from activation, the Board registers one `useDialogEscape` entry whose close does nothing. It is removed one macrotask after the drag ends (drop or
+  cancel), never in the same event dispatch. So whichever of dnd-kit's listener and the stack's `window` listener runs first, the drag's entry is still
+  topmost when the stack reads it, and one Escape cannot also close a popover or dialog beneath. This covers mouse, touch and keyboard drags alike.
 - **Cards past a cell's cut** (`+ N more`, not rendered) cannot be dragged until the cell is opened. That is intended.
-- **Ownership**: the drag context, the optimistic map and the drop write live in `JiraLaneBoard`, or in a hook it calls. The write is lifted from
-  `JiraTicketBody`'s `postWrite` into `lib/`. `JiraLaneBoard` gains an `onWrote` prop, threaded from `JiraBoardView` to `JiraView`'s existing nudge bump,
-  the same callback the modal's frame calls.
+- **Ownership**: the optimistic map and the drop write live in `JiraBoardView`, or in a hook it calls, because the status patch must apply to the loaded
+  list before the lane model (`usePickedJiraBoard`), the filters and `laneViews` read it (`JiraBoardView.tsx`'s `views` memo); every reader of the list on
+  the page — lanes, filters, deck, List, band counts — sees the patched status. The drag context and the zones live in `JiraLaneBoard`, which gets the drop
+  handler and the set of `moving…` keys as props. The write is lifted from `JiraTicketBody`'s `postWrite` into `lib/`. `JiraBoardView` gets an `onWrote`
+  prop from `JiraView`, wired to the existing nudge bump, the same callback the modal's frame calls. The map is keyed by issue key and survives a
+  Board | List switch. A write that settles after the page unmounts (a board pick, leaving Jira) still calls `onWrote`, since `JiraView` owns the nudge,
+  and writes no state of the unmounted page (mounted ref, as `useJiraBoard` does).
 
 ## 5. Tests the change needs
 
@@ -179,11 +186,13 @@ Cases only; the implementer writes them.
   cannot be lifted.
 - **Click preserved:** a click without movement opens the issue modal; a modified click opens the page; a click on `Run ▾` opens its popover; Enter on a
   focused card opens the issue modal. None of them posts anything.
-- **Keyboard drag:** Space on a focused card lifts it (and opens nothing); arrows reach a zone; Space posts that zone's transition; Escape mid-drag posts
-  nothing.
-- **Escape:** while dragging, one Escape cancels the drag and nothing else, with a popover open beneath (for example the board's Filters), for a pointer
-  drag and for a keyboard drag. The `useDialogEscape` stack holds the drag's entry from activation until one macrotask after the drag ends, and not after.
-  The same case is repeated by hand on the served build (§5 CSP).
+- **Keyboard drag:** Space on a focused card lifts it (and opens nothing); Space again with no arrow pressed cancels and posts nothing; arrows reach the
+  zones in reading order, stopping at the ends; Space posts the focused zone's transition; Escape mid-drag posts nothing; Enter mid-drag opens no modal;
+  during `loading…` arrows do nothing and Space cancels.
+- **Escape:** while dragging, one Escape cancels the drag and nothing else. Keyboard drag: with the board's Filters popover open beneath. Pointer drag: a
+  `Popover` cannot stay open through the press that starts the drag (`Popover.tsx` closes on an outside `pointerdown`), so a bare `useDialogEscape` probe
+  is mounted beneath instead, as `test/jira/jira-delivery-tab.test.tsx` does, and must not be called. The stack holds the drag's entry from activation
+  until one macrotask after the drag ends, and not after. The same case is repeated by hand on the served build (§5 CSP).
 - **Lane scoping:** zones are drawn only in the dragged card's lane; other lanes are marked dimmed and contain no drop targets.
 - **CSP:** the served build (`pnpm run docker:run`, or the build served by the API) runs a drag with no CSP violations in the console.
 
