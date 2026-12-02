@@ -98,12 +98,17 @@ export function useJiraMoves(onWrote: () => void): JiraMoves {
       const key = issue.key;
       if (movesRef.current.has(key)) return;
       clearFailure(key);
-      commitMoves(new Map(movesRef.current).set(key, { to: t.to, landedAt: null }));
+      // The handlers below answer for THIS entry object, never for whatever the key holds when the write settles. A poll can confirm the move before its
+      // write answers (the entry goes), and the user can then drag the same card again (a new entry under the same key): matching by key alone let the
+      // first write's late answer stamp `landedAt` on, or delete, the second move — and a late refusal would print a failure under a card whose current
+      // move is fine. Identity is the token because the map is only ever replaced through `commitMoves`, never mutated in place.
+      const mine: JiraMove = { to: t.to, landedAt: null };
+      commitMoves(new Map(movesRef.current).set(key, mine));
       postJiraWrite('transition', { key, transitionId: t.id }).then(
         () => {
           onWroteRef.current();
-          // Gone already: reconciled away mid-flight, or the page is.
-          if (!mounted.current || !movesRef.current.has(key)) return;
+          // Not ours any more: reconciled away mid-flight (and perhaps moved again since), or the page is gone.
+          if (!mounted.current || movesRef.current.get(key) !== mine) return;
           commitMoves(new Map(movesRef.current).set(key, { to: t.to, landedAt: Date.now() }));
           settleTimers.current.set(
             key,
@@ -111,7 +116,7 @@ export function useJiraMoves(onWrote: () => void): JiraMoves {
           );
         },
         (err: unknown) => {
-          if (!mounted.current) return;
+          if (!mounted.current || movesRef.current.get(key) !== mine) return;
           drop([key]);
           commitFailures(new Map(failuresRef.current).set(key, err instanceof Error ? err.message : String(err)));
           failureTimers.current.set(

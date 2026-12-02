@@ -138,6 +138,23 @@ describe('useJiraMoves', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('a late answer of a write reconciled away mid-flight leaves a newer move of the same key alone', async () => {
+    // The poll confirmed A-1 before its first write answered, the user dragged A-1 again, and only then did the first write fail: its handler must act on
+    // its OWN move, never on whatever entry the key holds by then.
+    const finishes: ((r: Response) => void)[] = [];
+    const { result, fetchFn } = setup(() => new Promise<Response>((r) => finishes.push(r)));
+    act(() => result.current.move(issue('A-1'), toInProgress));
+    act(() => result.current.reconcile([issue('A-1', 'In Progress')]));
+    expect(result.current.moves.has('A-1')).toBe(false);
+    act(() => result.current.move(issue('A-1', 'In Progress'), toDone));
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    await act(async () => finishes[0](reply(400, { error: 'transition not offered' })));
+    expect(result.current.moves.get('A-1')).toEqual({ to: toDone.to, landedAt: null });
+    expect(result.current.failures.has('A-1')).toBe(false);
+    await act(async () => finishes[1](reply(200, { ok: true, reread: true })));
+    expect(result.current.moves.get('A-1')?.landedAt).not.toBeNull();
+  });
+
   describe('two cards', () => {
     it('writes each its own body and reconciles each on its own status', async () => {
       const { result, fetchFn } = setup();
