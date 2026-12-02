@@ -25,13 +25,14 @@ import {
  *
  * ## Why on demand, and why no timer
  *
- * The issue poller sweeps on a clock because the board, the claim protocol and every run read its cache whether or not anybody is looking. Nothing reads
- * pull requests except the client shell's one reader (`PullRequestsProvider`, armed only while a GitHub project is registered; spec §4.9a — the rail counts
- * open PRs on every page) and a Lookout hub polling the `prs` tile (`hub/hub-widgets.ts`, only while a Lookout client is open), so a sweep would spend GraphQL budget on a list nobody is drawing and break "the poller is armed only while something
- * is connected" in spirit — a tab closed an hour ago would still be polling. So this service has NO `setTimeout`, no interval and no sweep: a read happens
- * only inside `list()` (a `GET /api/prs` or a hub `prs` poll), inside a write's re-read (task 4), inside `readOne` (the resolve route's one-PR read, spliced like a re-read), or inside `refreshNow` (a `POST /api/github/sweep` — a person's press, or
- * the PRs page's sync after its own merge). The shell reader's 60 s poll and the hub tile's are the only cadences, the TTL makes them one read per repo,
- * and each stops when its client closes (the shell's also when no GitHub project is registered).
+ * The issue poller sweeps on a clock because the board, the claim protocol and every run read its cache whether or not anybody is looking. Nothing reads pull
+ * requests except the client shell's one reader (`PullRequestsProvider`, armed only while a GitHub project is registered; spec §4.9a — the rail counts open PRs
+ * on every page) and a Lookout hub polling the `prs` tile (`hub/hub-widgets.ts`, only while a Lookout client is open), so a sweep would spend GraphQL budget on
+ * a list nobody is drawing and break "the poller is armed only while something is connected" in spirit — a tab closed an hour ago would still be polling. So
+ * this service has NO `setTimeout`, no interval and no sweep: a read happens only inside `list()` (a `GET /api/prs` or a hub `prs` poll), inside a write's
+ * re-read (task 4), inside `readOne` (the resolve route's one-PR read, spliced like a re-read), or inside `refreshNow` (a `POST /api/github/sweep` — a person's
+ * press, or the PRs page's sync after its own merge). The shell reader's 60 s poll and the hub tile's are the only cadences, the TTL makes them one read per
+ * repo, and each stops when its client closes (the shell's also when no GitHub project is registered).
  *
  * ## Why a cache at all
  *
