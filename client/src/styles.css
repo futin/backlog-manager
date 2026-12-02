@@ -1829,7 +1829,7 @@ button.rail-count { cursor: pointer }
 .jira-zones { position: absolute; top: 36px; left: 8px; right: 8px; bottom: 8px; z-index: 1; display: flex; flex-direction: column; gap: 8px }
 .jira-zone {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 0; padding: 6px 10px;
-  border: 1.5px dashed var(--hairline2); border-radius: 12px; background: color-mix(in srgb, var(--strip) 92%, transparent);
+  border: 1.5px dashed var(--hairline2); border-radius: 12px; background: var(--strip);
   font-size: 13px; font-weight: 600; color: var(--ink); text-align: center
 }
 .jira-zone[data-state] { font-weight: 500; color: var(--ink3) }
