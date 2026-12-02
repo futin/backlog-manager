@@ -52,8 +52,8 @@ transition makes the drop itself say which status.
 - **Board refresh is `nudge`.** A landed write bumps `JiraView`'s `nudge`, which makes `useJiraBoard` re-read the list at once (`usePickedJiraBoard`). The
   board-side drop must go through the same `onWrote` path the modal uses, not a new refresh.
 - **Escape has one owner** (`.claude/rules/board.md`, `useDialogEscape`). A drag in progress must join that stack while it is active, like `Confirm` and
-  `Popover` do: not counted among the ten dialogs, Escape cancels the drag and nothing under it. Whatever library is used, its own Escape handling must not be a
-  second listener that also fires.
+  `Popover` do: not counted among the ten dialogs, Escape cancels the drag and nothing under it. Whatever library is used, its own Escape handling must never
+  let one Escape reach an entry beneath the drag's; §4.6 says how.
 - **CSP**: inline styles only through CSSOM. React's `style` prop is CSSOM and is fine; anything that injects a `<style>` element or writes a `style=`
   attribute string is not.
 - **One home per derivation / per look** (`one-home.test.ts`, board.md). The zone derivation lives in `client/src/lib/jira.ts` (beside `transitionOptions`
@@ -96,18 +96,22 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 4. **Hover.** The zone under the pointer gets the accent border, a light accent wash, and its status pill turns accent.
 5. **Focus on the lane.** Every other lane dims (about 40% opacity) for the length of the drag. Tiles of other lanes are not targets.
 6. **Loading.** The transitions arrive after the card lifts. Until they do, each tile of the lane shows a single `loading…` zone that is not a drop target. If
-   the read fails, each tile shows the failure sentence (the same wording the modal uses for the read, via the shared failure helper), and dropping does
-   nothing.
-7. **Cancel.** Escape, a drop outside every zone, or a drop on the card's own slot cancels: the card returns, nothing is written.
+   the read fails, each tile shows one non-droppable zone reading `transitions unavailable` (the Status chip's word for the same failure,
+   `JiraTicketBody`'s `moveBlock`), with the `failureOf` sentence as its `title`, and dropping does nothing. If the read succeeds with no transition other
+   than to the current status, every tile reads `No move here`.
+7. **Cancel.** Escape, or a drop outside every zone (the lane head, a tile head, another lane, the band), cancels: the card returns, nothing is written. The
+   origin slot is under its tile's zones and is not a cancel target; a release there lands on whichever zone covers it.
 
 ### 4.3 Drop → write
 
 1. A drop on a zone sends `{ key, transitionId }` to `POST /api/jira/issue/transition` through the same `sendJson` + `failureOf` pair `JiraTicketBody`'s
    `postWrite` uses (one home: the builder should lift `postWrite` into `lib/` rather than copy it).
 2. **Optimistic placement.** The card is drawn in the target tile at once, with its status word replaced by the landing status's name and a `moving…` mark.
-   This is client state held by the Board, keyed by issue key, carrying the landing status. It is cleared when the board list shows the issue in that status,
-   or when the write fails. It is also cleared after a safety timeout, so a card can never be stuck in `moving…`; the builder picks the timeout, around one
-   board poll.
+   This is client state held by the Board, keyed by issue key, carrying the landing status. It is applied to the issue's status BEFORE the board's filters
+   and `laneViews` run, so a filter that hides the landing status hides the moved card at once, as a Jira-side move would. It is cleared when the
+   board list (`useJiraBoard`'s data; the nudge re-reads it at once, `off` boards included) shows the issue in that status by name, or when the write
+   fails. It is also cleared 30 s after the write landed, so a card can never stay in `moving…`. After that the card is drawn wherever the list
+   says, with no mark. This covers a `reread: false` landing, where the list may lag Jira until the next sweep.
 3. **Landed** (2xx, whatever `reread` says): call the same `onWrote` path the modal uses, so `JiraView` bumps `nudge` and the board re-reads at once. The
    `moving…` mark clears when the fresh list agrees.
 4. **Refused or failed** (non-2xx, or the request dropped): the card goes back to its tile. The failure sentence shows on the card, in the place the card
@@ -120,9 +124,11 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 - **Pointer (mouse):** a drag starts after the pointer moves a few pixels with the button down (activation distance), so a plain click still opens the
   modal and Cmd/Ctrl/middle-click still opens the ticket page. A press that starts on `Run ▾` or any other button or link inside the card never starts a drag.
 - **Touch:** a drag starts after a short press-and-hold, with a small movement tolerance. A swipe scrolls the page as today.
-- **Keyboard:** with the card focused, Space or Enter lifts it. Arrow keys move between the lane's zones, and the zone in focus takes the hover look. Space
-  or Enter drops, and Escape cancels. The library's screen-reader announcements are worded in our terms, for example `Lifted TIMIFY-29698`,
-  `Over In Progress via In progress`, `Moved to In Progress`, `Cancelled`.
+- **Keyboard:** Enter keeps opening the issue modal, as today (pinned by `test/jira/jira-board.test.tsx`). **Space lifts** the focused card; it no longer
+  opens the card, so `JiraCard`'s `onKeyDown` keeps Enter only. dnd-kit's `KeyboardSensor` is configured with `keyboardCodes` set to start = Space, end =
+  Space, cancel = none (§4.6 Escape). Arrow keys move between the lane's zones, and the zone in focus takes the hover look. Space drops, and Escape
+  cancels. The library's screen-reader announcements are worded in our terms, for example `Lifted TIMIFY-29698`, `Over In Progress via In progress`,
+  `Moved to In Progress`, `Cancelled`.
 - **Prefetch (builder's call):** the transitions read may start on pointer-down or keyboard focus, before activation, to hide the round-trip. A read that
   came back for a key that is no longer being dragged is dropped. Nothing is cached across drags: transitions depend on the current status, and a stale
   list would offer a transition the server refuses.
@@ -148,9 +154,12 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 - **Statuses are matched by name.** `JiraIssue.status` carries `{ name, category }` and `JiraTransition.to` carries `{ name, category }`; neither has an
   id. Name is already the key Detail's Move-to uses (`JiraMoveRows`: `t.to.name === current`), so the zone filter, the optimistic status word and the
   `moving…` clear all compare `status.name`, never the category alone. A category-only compare would clear `moving…` at once on a To Do → In Review move.
-- **Escape**: while a drag is active, the Board registers one `useDialogEscape` entry whose close cancels the drag. Because it is the topmost entry, nothing
-  beneath it closes. dnd-kit's own Escape cancel, in its pointer and keyboard sensors, may stay: both cancel the same drag, and a second cancel does
-  nothing. This covers mouse, touch and keyboard drags alike. The entry is mounted only while the drag is active.
+- **Escape**: while a drag is active, the Board registers one `useDialogEscape` entry whose close cancels the drag. That entry is the only path by which
+  Escape cancels a drag (§3). The `KeyboardSensor`'s cancel key list is empty. The pointer and touch sensors cancel on Escape internally, which is
+  library knowledge not yet checked in this repo. Whatever path ends the drag, the entry is removed one macrotask after the drag ends, never in the same
+  event dispatch. So whichever of dnd-kit's listener and the stack's `window` listener runs first, the drag's entry is still topmost when the stack's
+  listener reads it, and one Escape cannot also close a popover or dialog beneath. If the installed dnd-kit lets the pointer sensors' Escape be switched
+  off by option, do that instead and drop the deferral. This covers mouse, touch and keyboard drags alike.
 - **Cards past a cell's cut** (`+ N more`, not rendered) cannot be dragged until the cell is opened. That is intended.
 - **Ownership**: the drag context, the optimistic map and the drop write live in `JiraLaneBoard`, or in a hook it calls. The write is lifted from
   `JiraTicketBody`'s `postWrite` into `lib/`. `JiraLaneBoard` gains an `onWrote` prop, threaded from `JiraBoardView` to `JiraView`'s existing nudge bump,
@@ -168,10 +177,13 @@ Cases only; the implementer writes them.
   the card and shows the `failureOf` sentence.
 - **Optimistic state:** the card is drawn in the target tile with `moving…` until the list agrees; it clears on failure and on the timeout; a `moving…` card
   cannot be lifted.
-- **Click preserved:** a click without movement opens the issue modal; a modified click opens the page; a click on `Run ▾` opens its popover. None of them
-  posts anything.
-- **Escape:** while dragging, Escape cancels the drag and nothing else, even with a popover or a dialog in the stack beneath. The `useDialogEscape` stack
-  holds the drag's entry only while the drag is active.
+- **Click preserved:** a click without movement opens the issue modal; a modified click opens the page; a click on `Run ▾` opens its popover; Enter on a
+  focused card opens the issue modal. None of them posts anything.
+- **Keyboard drag:** Space on a focused card lifts it (and opens nothing); arrows reach a zone; Space posts that zone's transition; Escape mid-drag posts
+  nothing.
+- **Escape:** while dragging, one Escape cancels the drag and nothing else, with a popover open beneath (for example the board's Filters), for a pointer
+  drag and for a keyboard drag. The `useDialogEscape` stack holds the drag's entry from activation until one macrotask after the drag ends, and not after.
+  The same case is repeated by hand on the served build (§5 CSP).
 - **Lane scoping:** zones are drawn only in the dragged card's lane; other lanes are marked dimmed and contain no drop targets.
 - **CSP:** the served build (`pnpm run docker:run`, or the build served by the API) runs a drag with no CSP violations in the console.
 
@@ -191,8 +203,6 @@ Cases only; the implementer writes them.
 
 ## 8. Left to the builder
 
-- The exact activation distance, the touch delay and tolerance, and the optimistic timeout.
+- The exact activation distance, and the touch delay and tolerance.
 - Where the failure sentence sits on the card, and how long it stays.
 - Whether the transitions read starts on pointer-down, on focus, or only on activation.
-- How the zones are drawn: an overlay inside each tile, or zones replacing the tile body during the drag. Either must keep the tile head visible and the
-  origin slot in place.
