@@ -87,7 +87,7 @@ Mapping from `PullRequestRow` (folds today's `MATRIX_COLUMNS` five into four —
 | **Checks** | `success` → ok `N passed` · `failure` → bad `F of N failing` · `pending` → run `R of N running` · `unknown` → na `unknown` · `none` → na `no checks`. Without `checkCounts`, drop the counts (`passed`, `failing`, `running`) — `checkTally` today |
 | **Review** | `approved` → ok `approved` · `changes-requested` → bad `changes` · `review-required` → warn `required` · `null` → na `not required` · draft → na `draft` |
 | **Base** | update mark present → run `updating…` · `mergeable === 'conflicting'` → bad `conflicts` · `mergeable === 'unknown'` → run `computing` · `mergeState === 'behind'` → warn `behind <base>` · else ok `up to date` |
-| **Merge** | merging in flight → run `merging…` · `autoMerge` armed → run `auto · <method>` · sync off → na `sync off` · draft → na `draft` · failing checks or conflicts → na `blocked` · behind → na `update first` · checks pending → na `after checks` · mergeability unknown → na `waiting` · unnamed GitHub block (`levelFacts` `blocked` kind: `blocked`/`unstable` with no other fact) → warn `<mergeState>` · else go `ready` |
+| **Merge** | merging in flight → run `merging…` · `autoMerge` armed → run `auto · <method>` · sync off → na `sync off` · draft → na `draft` · failing checks or conflicts → na `blocked` · changes requested → na `after changes` · behind → na `update first` · checks pending → na `after checks` · mergeability unknown → na `waiting` · review required → na `needs review` · unnamed GitHub block (`levelFacts` `blocked` kind: `blocked`/`unstable` with no other fact) → warn `<mergeState>` · else go `ready` |
 
 First match wins in each cell, in the order written. The builder owns exact words where the mocks disagree slightly, but one function produces them for both
 layouts (replaces `matrixCells`; `MATRIX_COLUMNS` / `MATRIX_LABEL` / `columnCounts` follow).
@@ -107,31 +107,35 @@ The pills wrap (`prPills`) is **removed from rows**: every fact it carried is in
 | resolve session live | `Resolving…`, disabled (my call — F row 2) | outline, dimmed |
 | update mark present | `Updating…`, disabled (my call — F row 4) | outline, dimmed |
 | auto-merge armed | `Auto-merge on` — click disarms (today's behaviour) | outline |
-| `mergeBlock` non-null and not conflicts (sync off / draft / failing checks / no merge method) | `Blocked`, dashed, `aria-disabled`, reason in `title` + sr-only `aria-describedby` (today's pattern) | dashed |
+| behind and `updateBlock` null | `Update` — before any block, as `primaryKey` does today (updating is often the fix for a failing PR) | outline |
 | conflicting and resolve gate not hidden and `resolveBlock` null | `Resolve` (robot glyph) — starts the headless resolve | outline |
-| conflicting otherwise | `Blocked` | dashed |
-| behind and `updateBlock` null | `Update` | outline |
+| `mergeBlock` non-null (sync off / draft / conflicts / failing checks / no merge method) | `Blocked`, dashed, `aria-disabled`, reason in `title` + sr-only `aria-describedby` (today's pattern) | dashed |
 | checks pending and `autoMergeBlock` null | `Auto-merge` — arms with `defaultMethod` | outline |
-| mergeable, not blocked | `Merge` — merges at once with the default method | **ink** |
+| otherwise | `Merge` — merges at once with the default method | **ink** only when the Merge cell is `go`; outline otherwise (checks pending with auto-merge not allowed, computing, review required, changes requested) |
 
 `Blocked` text: `Blocked` in both layouts (Matrix's `blockedText` reason-as-label goes; the why-line and `title` carry the reason). The block rules
 themselves (`mergeBlock`, `updateBlock`, `autoMergeBlock`, `resolveBlock`) do not change: `changes requested` still does not block Merge (GitHub decides, and
 a refusal lands in the red outcome line); the row sits in Needs you and its Review cell is red.
 
 **The chevron menu** (mock F, right): with several allowed methods, one row per method in `MERGE_METHODS` order (`Squash and merge`, `Create a merge commit`,
-`Rebase and merge`), the default ticked and labelled `repo default`; with one method, one `Merge` row (`merges into <base> now`). Then `Enable / Disable
+`Rebase and merge`), the default ticked and labelled `default` (the first allowed in that order — `defaultMethod`; GitHub exposes no repo default, so the
+word never claims one); with one method, one `Merge` row (`merges into <base> now`). Then `Enable / Disable
 auto-merge`, `Update branch`, and `Resolve conflicts` under today's hidden-versus-disabled gate. Every row keeps today's block reasons in place of its line.
 A Merge row merges at once like the main half.
 
 ### 4.3 Merge flow (G4)
 
 1. Click Merge (main half or a menu method). No Confirm. Row enters **merging**: tile spinner, Merge cell `run merging…`, main half `Merging…` disabled,
-   chevron closed and disabled. Today's `inFlight` set drives it.
+   chevron closed and disabled. A **new client `merging` set** drives it, cleared the moment the merge answer lands — NOT today's `inFlight`, which stays
+   set through the follow-up `postSweep` and `refresh()` (`PullRequestsView.tsx` `write`; the sweep alone can take up to 20 s), so it would show `Merging…`
+   long after GitHub merged and hold the fold back. `inFlight` keeps its job of disabling the row's other writes.
 2. Answer `merged` / `already-merged` → row enters **merged in place**: magenta tint (`--t-mag`), cells and actions hidden, text `Merged into <base> ·
    <method> · just now` across the cells' span. The row stays in its slot even after the re-read drops the PR from the payload.
 3. **Fold**: while any merge on the page is in flight, every merged-in-place row holds. When none is, all merged-in-place rows fold together into
    **receipts**: Cards → at the foot of their repo's card; List → one block at the bottom of the table (`✓ #677 title · Merged into main · squash · 2 m ago ·
-   repo`). Receipts keep today's limit (`DEPARTED_KEEP = 3` per repo) and age text.
+   repo`). Receipts keep today's limit (`DEPARTED_KEEP = 3` per repo). Today's departed lines carry only `#n merged` — no title, base, method or time —
+   so the page stores, at merge time and client-side only, the row's title and base, the method it merged with and the moment the answer landed (the
+   merged-in-place row and the receipt both read it; nothing persists across a reload, as today).
 4. Error → row stays a normal row, red outcome line under it (`PrOutcomeLine`, server sentence verbatim), button returns. The line stays until that row's next
    write (today's rule).
 
@@ -149,7 +153,10 @@ Meta line: `repo (List only) · author disc + login · head → base · opened <
 
 ### 4.5 Cards
 
-- Repo cards as today (`groupRepos` order, two-up grid, head with ink branch tile, short name, `N open` pill, `sync off` pill, polled age, `showing n of total`,
+- **Repo order becomes stable**: repos with open PRs (or held merged rows) by full name, then repos kept only for receipts, by name. Today's `groupRepos`
+  order (newest-touched repo on top) makes whole cards jump when any PR updates or a held row's PR leaves the payload — the anti-goal. Change the Cards
+  ordering only; `groupRepos`' other readers (counts) do not care about order.
+- Repo cards as today (two-up grid, head with ink branch tile, short name, `N open` pill, `sync off` pill, polled age, `showing n of total`,
   sync-off sentence). Head gains a refresh icon chip (§4.7).
 - **Inside a repo, PRs sort by `createdAt` ascending (oldest first)**, ties by number. A PR that updates does not move.
 - A per-card header row names the four cells (B).
@@ -159,14 +166,19 @@ Meta line: `repo (List only) · author disc + login · head → base · opened <
 
 - One table across all shown repos (E). Header: `Pull request`, then each cell's name with count pills of the red / amber / ready rows in that column (from
   Matrix's `columnCounts`).
-- **Groups, in this order**, each a header row with its name, count and a hint:
-  1. **Ready to merge** — Merge cell `go` (plus rows merging / merged in place that started here).
-  2. **Needs you** — failing checks, conflicts, changes requested.
-  3. **Update** — behind base, nothing broken.
-  4. **In motion** — checks running, auto-merge armed, mergeability computing, update mark present.
-  5. **Parked** — drafts, unnamed GitHub blocks, sync-off repos' rows (my call: sync off is not something the user fixes per PR), checks `unknown` with
-     nothing else.
-  Inside a group: `createdAt` ascending. Empty groups are not drawn (their filter segment stays, count 0).
+- **Groups, drawn in this order**, each a header row with its name, count and a hint: **Ready to merge**, **Needs you**, **Update**, **In motion**,
+  **Parked**. Each row is in exactly one group, picked by ONE ordered classifier — **first match wins, in this evaluation order** (which is not the drawn
+  order):
+  1. merging or merged in place → the group it had when the merge started (held until the fold).
+  2. draft, or its repo's sync is off → **Parked** (a failing draft is Parked, as mock E draws #511; sync off is not fixed per PR — my call).
+  3. checks failing, conflicts, or changes requested → **Needs you**.
+  4. behind its base → **Update** (whether or not `updateBlock` allows it; a fork that refuses edits says why in the why-line).
+  5. checks running, auto-merge armed, mergeability computing, or an update mark → **In motion**.
+  6. Merge cell `go` → **Ready to merge**.
+  7. anything else — review required, an unnamed GitHub block, checks `unknown` → **Parked** (hint: `drafts, waiting on a review, blocks GitHub does not
+     name`).
+  Inside a group: `createdAt` ascending. Empty groups are not drawn (their filter segment stays, count 0). The rail badge (`needsYouCount`) is NOT derived
+  from this classifier: it keeps today's three facts, drafts included, so its number does not change.
 - **Show filter** (`Segmented`, track skin): one segment per group with its count; a second click on the selected one clears it (Inbox's rule kept). A
   filter that hides a merging/held row does not cancel it.
 - A merging or merged-in-place row keeps its group slot until the fold (§4.3), even if its facts would now put it elsewhere.
@@ -183,14 +195,21 @@ Today (answered for the user): no control on the page. `GET /api/prs` runs on mo
 repo 60 s (`PR_TTL_MS`). A write re-reads; a merge also posts a GitHub sweep for that repo; update-branch makes the repo due after `PR_UPDATING_MS`. The only
 manual route is the tracker chip's `Sync now` (`POST /api/github/sweep`), and the page only shows its result at its next poll or focus.
 
+Why not reuse `POST /api/github/sweep`: an UNNAMED press deliberately keeps the 60 s TTL (it re-reads only repos older than `PR_TTL_MS`,
+`pulls.service.ts` `refreshNow`), and the page already polls every 60 s, so a band chip on it would almost never fetch anything; and `sweepTargets` drops
+sync-off repos, so a sync-off repo's icon would get a 200 and do nothing. It also sweeps tracker issues, which a PR refresh does not need.
+
 New:
-- **Band chip** `Refresh` → `postSweep('github')` (all repos; the route already runs `poller.sweepNow` + `prs.refreshNow`), then `refresh()` the page's read.
-- **Per repo** (Cards head icon, List repo chip) → `postSweep('github', repo)` then `refresh()`.
-- While out: icon spins, text `refreshing…` in place of the polled age. No hairline.
-- The route's answers: `not-armed` (409) → show `can't refresh — <reason>` as the page's error line; `wait` (429 with `retryAt`) → keep the chip disabled
-  until `retryAt` with `refresh in <n> s`; `unknown` (404) → the repo note. Builder confirms exact handling from `sweep.ts`'s `SweepOutcome`.
-- No new route needed. If the builder finds `sweepNow`'s tracker side-effects (issue sweep) unwanted for a PR-only refresh, a `prs.refreshNow`-only route
-  under `/api/prs/refresh` is the fallback — builder's call, noted in the plan.
+- **Route** `POST /api/prs/refresh`, body `{ repo?: string }` (400 for a malformed `owner/name`; 404 for a repo the PR list does not read). It forces the
+  PR read — the named repo, or every repo the PR list reads (sync-off ones included, since the page lists them) when unnamed — regardless of TTL, then
+  answers the fresh `PullRequestsPayload`. One GraphQL query per repo per press; a press already in flight for a repo joins it rather than starting a
+  second (the builder reuses `refreshNow`'s join/pressedAt machinery or adds a `force` option to it). Lives in the controller that serves `GET /api/prs`.
+  Outbound stays inside `tracker/` (invariant: the server's outbound modules).
+- **Band chip** `Refresh` → the route unnamed; **per repo** (Cards head icon, List repo chip) → the route named. The client stores the answer as it stores
+  a poll (no wait for the 60 s timer).
+- While out: icon spins, text `refreshing…` in place of the polled age; the chip is disabled. No hairline. A failed press shows the page's existing
+  `refresh failed — <error>` line.
+- A merge keeps posting its GitHub sweep (`postSweep('github', repo)`) as today — that also refreshes the tracker side.
 
 ### 4.8 Server change: `createdAt`
 
@@ -223,7 +242,14 @@ set is honest.
 12. Resolve live → `Resolving…`, resolve line with live dot + session link; stopped → reason + link.
 13. Stored layout `inbox` / `matrix` → List.
 14. Cards order: PRs `#10 created 3d`, `#12 created 1h`, `#11 created 2d` → `#10, #11, #12`; an update to `#10` does not move it.
-15. Refresh 429 → chip disabled until `retryAt`; 409 → error line; while out → spinner + `refreshing…`; result drawn without waiting for the 60 s poll.
+15. Refresh: unnamed press re-reads every PR-list repo even inside the TTL; named press re-reads that repo only, sync-off included; two presses on one
+    repo while one is out cause one GitHub read; while out → spinner + `refreshing…`, chip disabled; result drawn without waiting for the 60 s poll; a
+    failure → `refresh failed — …`; malformed repo → 400; unknown repo → 404.
+17. Classifier precedence: failing draft → Parked; behind + failing → Needs you (rule 3 before 4) but its button is `Update`; behind + running → Update;
+    review required alone → Parked, outline `Merge`, Merge cell `needs review`; changes requested → Needs you, outline `Merge`, Merge cell `after changes`.
+18. `Merging…` clears when the merge answer lands, while `inFlight` is still set for the sweep + re-read; the fold may run before the re-read finishes.
+19. Cards repo order does not change when a PR in another repo updates; a repo whose only PR merged stays in place (held row, then receipts).
+20. Receipt shows title, base, method and age from the stored merge record; a reload drops receipts (as today).
 16. Narrow (< 700 px): List rows stack (cells wrap under the title, actions under the cells) — builder's call, verified in `/ui-verify`.
 
 ## 6. Audit: picked mocks vs today's code
@@ -263,13 +289,15 @@ Every element the page renders today, where it goes. "Keep" means same words and
 | Departed lines `#n merged` (`DEPARTED_KEEP = 3`; Cards card foot, Inbox/Matrix above list) | B, E | → receipts after the fold; List: bottom of table |
 | `Can't read · repo — detail` lines, `<repo>: showing n of total` below list (`PrRepoNotes`) | F | keep |
 | Busy state (`inFlight`) closes the menu, disables the split | D, E | keep; + `Merging…` label |
-| Rail badge `needsYouCount` | — | keep; recount from the Needs you group (builder: same three facts as today) |
+| Rail badge `needsYouCount` | — | keep exactly as today (three facts, drafts included); not derived from List groups |
+| Cards repo order (`groupRepos`: newest-touched first) | B | → stable, by name |
+| Band/tracker `Sync now` (`POST /api/github/sweep`) | — | keep; the page's own Refresh uses the new `POST /api/prs/refresh` |
 
 ## 7. Left to the builder
 
 - Exact cell words where B/E/F differ by a word; one function feeds both layouts.
 - Fold minimum hold and the held-row snapshot (§4.3).
 - Cards cell placement on narrow cards; List stacking under 700 px.
-- Refresh error wording and the 429 countdown; whether a PR-only refresh route is needed (§4.7).
+- How `POST /api/prs/refresh` forces and joins (a `force` option on `refreshNow`, or its own path) — the behaviour in §4.7 and test 15 is fixed.
 - Test layout follows the repo's rules (`test/<feature>/` jest suites; the source guards that count symbols — grep `test/` for every hook/helper touched).
 - The plan's last task is `/ui-verify` against these mock files, in the light theme, with live data and with fixtures for the states live data lacks.
