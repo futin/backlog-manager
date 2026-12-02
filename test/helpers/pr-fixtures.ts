@@ -18,6 +18,7 @@ export function row(over: Partial<PullRequestRow> = {}): PullRequestRow {
     base: 'main',
     crossRepository: false,
     maintainerCanModify: true,
+    createdAt: '2026-10-15T08:30:00Z',
     updatedAt: '2026-10-29T10:00:00Z',
     mergeable: 'mergeable',
     mergeState: 'clean',

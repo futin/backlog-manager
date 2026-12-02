@@ -174,6 +174,7 @@ const NODE_7: GqlPullRequest = {
   baseRefName: 'main',
   isCrossRepository: false,
   maintainerCanModify: false,
+  createdAt: '2026-10-01T08:00:00Z',
   updatedAt: '2026-10-20T10:00:00Z',
   mergeable: 'CONFLICTING',
   mergeStateStatus: 'BEHIND',
@@ -194,6 +195,7 @@ const NODE_12: GqlPullRequest = {
   baseRefName: 'develop',
   isCrossRepository: true,
   maintainerCanModify: false,
+  createdAt: '2026-10-02T09:10:00Z',
   updatedAt: '2026-10-22T11:30:00Z',
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'CLEAN',
@@ -214,6 +216,7 @@ const NODE_19: GqlPullRequest = {
   baseRefName: 'release',
   isCrossRepository: false,
   maintainerCanModify: true,
+  createdAt: '2026-10-03T10:20:00Z',
   updatedAt: '2026-10-25T07:15:00Z',
   mergeable: 'UNKNOWN',
   mergeStateStatus: 'BLOCKED',
@@ -225,6 +228,14 @@ const NODE_19: GqlPullRequest = {
 };
 
 describe('toRow', () => {
+  it('maps createdAt from the GraphQL node', () => {
+    const row = toRow({ ...NODE_12, createdAt: '2026-11-01T08:00:00Z', updatedAt: '2026-12-01T09:30:00Z' });
+    expect(row.createdAt).toBe('2026-11-01T08:00:00Z');
+    expect(row.updatedAt).toBe('2026-12-01T09:30:00Z');
+    // The selection reads it inside the pull-request node fragment, beside updatedAt.
+    expect(PR_LIST_QUERY).toMatch(/createdAt\s+updatedAt/);
+  });
+
   it('maps every field of each node onto its own row', () => {
     expect(toRow(NODE_7)).toEqual({
       number: 7,
@@ -237,7 +248,8 @@ describe('toRow', () => {
       base: 'main',
       crossRepository: false,
       maintainerCanModify: false,
-      updatedAt: '2026-10-20T10:00:00Z',
+      createdAt: '2026-10-01T08:00:00Z',
+  updatedAt: '2026-10-20T10:00:00Z',
       mergeable: 'conflicting',
       mergeState: 'behind',
       review: 'changes-requested',
@@ -257,7 +269,8 @@ describe('toRow', () => {
       base: 'develop',
       crossRepository: true,
       maintainerCanModify: false,
-      updatedAt: '2026-10-22T11:30:00Z',
+      createdAt: '2026-10-02T09:10:00Z',
+  updatedAt: '2026-10-22T11:30:00Z',
       mergeable: 'mergeable',
       mergeState: 'clean',
       review: 'approved',
@@ -277,7 +290,8 @@ describe('toRow', () => {
       base: 'release',
       crossRepository: false,
       maintainerCanModify: true,
-      updatedAt: '2026-10-25T07:15:00Z',
+      createdAt: '2026-10-03T10:20:00Z',
+  updatedAt: '2026-10-25T07:15:00Z',
       mergeable: 'unknown',
       mergeState: 'blocked',
       review: 'review-required',

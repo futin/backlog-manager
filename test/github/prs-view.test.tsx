@@ -62,6 +62,7 @@ function pr(over: Partial<PullRequestRow> & Pick<PullRequestRow, 'number'>): Pul
     base: 'main',
     crossRepository: false,
     maintainerCanModify: true,
+    createdAt: '2026-10-25T07:50:00Z',
     updatedAt: ago(60_000),
     mergeable: 'mergeable',
     mergeState: 'clean',

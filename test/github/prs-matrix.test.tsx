@@ -39,6 +39,7 @@ function pr(over: Partial<PullRequestRow> = {}): PullRequestRow {
     base: 'main',
     crossRepository: false,
     maintainerCanModify: true,
+    createdAt: '2026-10-24T07:40:00Z',
     updatedAt: '2026-10-29T11:00:00Z',
     mergeable: 'mergeable',
     mergeState: 'clean',

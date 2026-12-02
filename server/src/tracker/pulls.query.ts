@@ -34,6 +34,7 @@ const PR_FIELDS = `
   baseRefName
   isCrossRepository
   maintainerCanModify
+  createdAt
   updatedAt
   mergeable
   mergeStateStatus
@@ -106,6 +107,7 @@ export interface GqlPullRequest {
   baseRefName: string;
   isCrossRepository: boolean;
   maintainerCanModify: boolean;
+  createdAt: string;
   updatedAt: string;
   mergeable: string;
   mergeStateStatus: string;
@@ -330,6 +332,7 @@ export function toRow(node: GqlPullRequest, checksRefused = false): PullRequestR
     base: node.baseRefName,
     crossRepository: node.isCrossRepository,
     maintainerCanModify: node.maintainerCanModify,
+    createdAt: node.createdAt,
     updatedAt: node.updatedAt,
     mergeable: MERGEABLE[node.mergeable] ?? 'unknown',
     mergeState: node.mergeStateStatus.toLowerCase(),

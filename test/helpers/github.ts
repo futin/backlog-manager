@@ -63,6 +63,7 @@ export interface FakePr {
   baseRefName: string;
   isCrossRepository: boolean;
   maintainerCanModify: boolean;
+  createdAt: string;
   updatedAt: string;
   mergeable: string;
   mergeStateStatus: string;
@@ -286,6 +287,8 @@ export class FakeGithub {
       baseRefName: 'main',
       isCrossRepository: false,
       maintainerCanModify: true,
+      // Opened a day before its first update, so a fixture's two stamps always differ.
+      createdAt: new Date(Date.UTC(2026, 8, 30, 10, this.prSeq)).toISOString(),
       updatedAt: new Date(Date.UTC(2026, 9, 1, 10, this.prSeq++)).toISOString(),
       mergeable: 'MERGEABLE',
       mergeStateStatus: 'CLEAN',
