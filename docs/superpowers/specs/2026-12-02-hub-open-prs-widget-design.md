@@ -60,6 +60,9 @@ Reduction is a small exported pure function (`openPrs(payload)`), tested directl
 - **Line label**: the repo's short name (`futin/lookout` → `lookout`); when two repos that get a line share a short name, both use `owner/repo`.
 - A repo with sync off is still read and drawn by the PRs page, so it counts like any other.
 - No cap on lines (the contract has none): with many busy repos the tile grows. Accepted; zero-PR repos never get a line.
+- **Slow GitHub read**: `load` awaits `list()`, which awaits any stale repo's read (GitHub bound 10 s, `GITHUB_TIMEOUT_MS`), while Lookout gives a tile
+  fetch 5 s. A read slower than 5 s is a failed fetch in Lookout, which keeps drawing the tile's last good value with its age; the read itself is not
+  cancelled, so it lands in the cache and the next poll is served from it. Accepted (autopilot decision 7): no deadline or cache peek in the hub.
 - `list()` throws 503 for an unreadable registry; `load` lets it throw and the package answers 500, which Lookout shows as its own failed-fetch state.
 - **Line value**: the count as a string (`"4"`).
 - **No token** (`payload.token === false`): `idle`, label `GitHub not connected`, no lines.
@@ -102,6 +105,8 @@ Bands at their edges: 1 → ok, 2 → warn, 3 → warn, 4 → error.
 `prs` is appended last in catalog order: `open-total`, `projects`, `run`, `prs`. Every place that counts the widgets or pins their list changes with it:
 
 - `docs/subsystems/api.md` "Hub widgets" (the `prs` bullet, "three tiles" → four) and its line 6 summary; the PR cache's "who reads" sentence near line 206.
+- `docs/subsystems/invariants.md` "pull-request cache is the third" paragraph (~3769-3772: "the only list reader is the shell's one
+  `PullRequestsProvider`", "the only thing that arms the cache") — add the hub.
 - `docs/overview.md` lines ~122 and ~209; `.claude/rules/security.md` line ~29; `.claude/rules/tracker.md` "a read happens only inside …" (add the hub).
 - Headers: `server/src/hub/hub-widgets.ts` ("three hub tiles"), `server/src/hub/hub.module.ts` (imports and the read it takes), `server/src/tracker/pulls.service.ts`
   "Why on demand" (the hub as a second reader).
