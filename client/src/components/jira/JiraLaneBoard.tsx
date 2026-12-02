@@ -211,8 +211,8 @@ export function JiraLaneBoard({
   // The keyboard's zones are the lifted card's lane's, in reading order, as the read has drawn them at the moment of the press — none until it is ready.
   const [keys] = useState(() =>
     zoneKeys(() => {
-      const now = liftedRef.current;
-      return now === null || now.read.state !== 'ready' ? [] : zoneOrder(now.read.zones).map((t) => zoneId(now.lane, t.id));
+      const live = liftedRef.current;
+      return live === null || live.read.state !== 'ready' ? [] : zoneOrder(live.read.zones).map((t) => zoneId(live.lane, t.id));
     })
   );
   const escape = useDragEscape();
@@ -242,9 +242,9 @@ export function JiraLaneBoard({
     const mine = ++seq.current;
     commitLifted({ ...data, seq: mine, read: { state: 'loading' } });
     const answer = (read: ZoneRead): void => {
-      const now = liftedRef.current;
-      if (seq.current !== mine || now === null || now.seq !== mine) return;
-      commitLifted({ ...now, read });
+      const live = liftedRef.current;
+      if (seq.current !== mine || live === null || live.seq !== mine) return;
+      commitLifted({ ...live, read });
     };
     fetchJiraDetail(data.issue.key).then(
       (detail) => answer({ state: 'ready', zones: transitionZones(detail.status, detail.transitions) }),

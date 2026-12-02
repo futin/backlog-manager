@@ -291,6 +291,22 @@ describe('a click is still a click', () => {
   });
 });
 
+describe('touch', () => {
+  it('a touch pointer that moves past the activation distance never starts a drag (a swipe scrolls the board)', async () => {
+    await renderBoard();
+    const touch = (x: number, y: number) => ({ ...pointer(x, y), pointerType: 'touch' });
+    fireEvent.pointerDown(cardOf('A-1') as HTMLElement, touch(10, 10));
+    fireEvent.pointerMove(document, touch(40, 10));
+    fireEvent.pointerMove(document, touch(80, 10));
+    await macrotask();
+    expect(detailReads('A-1')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-zone]')).toHaveLength(0);
+    expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
+    fireEvent.pointerUp(document, touch(80, 10));
+    expect(posts()).toHaveLength(0);
+  });
+});
+
 describe('zones', () => {
   it('lifting reads transitions: loading… in each lane tile, then the mock zones by landing column; other lanes dim with none', async () => {
     let answer: (r: Response) => void = () => {};
@@ -668,6 +684,24 @@ describe('the keyboard', () => {
     expect(document.querySelector('.jira-lane-dimmed')).toBeNull();
     expect(detailReads('A-1')).toHaveLength(0);
     expect(announced()).toBe('');
+  });
+
+  it('Space on a moving… card cannot lift, so it is default-prevented (no page scroll) and opens nothing', async () => {
+    transitionAnswer = () => new Promise<Response>(() => {});
+    await renderBoard();
+    await liftReady('A-1');
+    moveOver('In progress');
+    release();
+    await waitFor(() => expect(within(cardOf('A-1') as HTMLElement).getByText('moving…')).toBeInTheDocument());
+    const reads = detailReads('A-1').length;
+    const card = cardOf('A-1') as HTMLElement;
+    card.focus();
+    // A disabled draggable has no listeners, so without the card's own guard the browser would scroll the page on this Space.
+    expect(fireEvent.keyDown(card, { code: 'Space', key: ' ' })).toBe(false);
+    await macrotask();
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    expect(detailReads('A-1')).toHaveLength(reads);
+    expect(card).not.toHaveAttribute('data-drag', 'lifted');
   });
 
   it('Enter in the middle of a drag opens nothing', async () => {
