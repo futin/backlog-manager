@@ -1510,6 +1510,8 @@ button.rail-count { cursor: pointer }
 .jira-dlv-target { min-width: 0; overflow-wrap: anywhere }
 .jira-dlv-polled { margin-left: auto; white-space: nowrap }
 .jira-dlv-none { margin: 0; font-size: 13px; color: var(--ink3) }
+/* The no-MR / unknown Delivery pane sits flush on the Worktrees pane that follows it; the target-rows case already spaces itself (`.jira-dlv-tgt`). */
+.jira-dlv + .jira-detail-pane { margin-top: 10px }
 /* The track (`DeliveryTrack`), §8.4.3's language at the mock's size: equal columns, a 22 px dot per step on a 2 px rail, the step's label at 12/500 and its
    word at 12 `--ink3` under it. The rail INTO a step is drawn by that step, from the previous column's centre to its own (`right: 50%`, one column wide),
    behind the dot. A mark is a fill and a ring together, never a shade alone: reached is `--fill-progress`, the pipeline's verdicts the palette's
