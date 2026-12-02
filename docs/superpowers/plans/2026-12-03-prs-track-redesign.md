@@ -130,7 +130,9 @@ Spec §4.1 (tones, mapping table, first match wins), edges 7–10.
 **Interfaces:**
 - Produces: `type TrackTone = 'ok' | 'warn' | 'bad' | 'run' | 'go' | 'na'`; `const TRACK_CELLS = ['checks', 'review', 'base', 'merge'] as const`;
   `type TrackCell`; `const TRACK_LABEL: Record<TrackCell, string>` (`Checks`, `Review`, `Base`, `Merge`); `interface TrackValue { tone: TrackTone; word:
-  string }`; `trackCells(pr: PullRequestRow, repo: PrRepoView, state: { merging: boolean; updating: boolean }): Record<TrackCell, TrackValue>`.
+  string }`; `trackCells(pr: PullRequestRow, repo: PrRepoView, state: { merging: boolean; updating: boolean }): Record<TrackCell, TrackValue>`;
+  `githubBlocked(pr: PullRequestRow): boolean` — `mergeState` is `blocked` or `unstable` and checks are not `pending` (the part of `levelFacts`' blocked
+  test that does not depend on its other facts).
 
 - [ ] **Step 1: Failing tests**, one per row of the spec's mapping table, each cell's first-match order pinned by a fixture that matches two branches:
   - Checks: `success` + counts 9 → ok `9 passed`; `failure` 2 of 9 → bad `2 of 9 failing`; `pending` 3 of 9 → run `3 of 9 running`; `unknown` → na `unknown`;
@@ -145,8 +147,9 @@ Spec §4.1 (tones, mapping table, first match wins), edges 7–10.
     'unstable'` → na `needs review`; `mergeState: 'unstable'` alone → warn `unstable`; clean → go `ready`; checks `unknown` + clean → go `ready`.
 - [ ] **Step 2: Run** `pnpm exec jest test/github/pr-track-lib.test.ts` — FAIL (module missing).
 - [ ] **Step 3: Implement** `trackCells` in `pr-track.ts`, reusing `checkTally` (`lib/prs.ts`) for counts. The unnamed-block rule today lives in
-  `levelFacts`' `blocked` kind (`lib/pr-layouts.ts:76`, not exported); `pr-track.ts` must not import `pr-layouts.ts`, so move that predicate into
-  `pr-track.ts` as an exported function and have `levelFacts` call it (behaviour unchanged; `pr-layouts-lib.test.ts` stays green). Do not delete `matrixCells` yet (Task 10 removes it with Matrix).
+  `levelFacts`' `blocked` kind (`lib/pr-layouts.ts:87-90`, not exported); `pr-track.ts` must not import `pr-layouts.ts`, so only its `mergeState` +
+  `checks !== 'pending'` test moves into `githubBlocked`; `levelFacts` keeps its own `facts.length === 0` guard and calls `githubBlocked` for the rest
+  (behaviour unchanged; `pr-layouts-lib.test.ts` stays green). `trackCells` applies the "no other fact" part itself through its first-match order. Do not delete `matrixCells` yet (Task 10 removes it with Matrix).
 - [ ] **Step 4: Run** the suite — PASS.
 - [ ] **Step 5: Commit** `feat(prs): derive the four track cells`.
 
@@ -203,8 +206,8 @@ Spec §4.5 (repo order, created-ascending), §4.6 (classifier, hints, pills, emp
   boolean }): PrGroup`; `byCreated(a: PullRequestRow, b: PullRequestRow): number`; `byRepoName(a: PrRepoView, b: PrRepoView): number`;
   `trackCounts(rows: ReadonlyArray<{ pr: PullRequestRow; repo: PrRepoView }>): Record<TrackCell, { bad: number; warn: number; go: number }>`;
   `PrLayout = 'list' | 'cards'`; `parseLayout` maps `inbox` / `matrix` / unknown → `list`; `PR_LAYOUT_OPTIONS` = List, Cards.
-- `needsYouCount`, `prLevel`, `levelFacts`, and the `rankPrs` / `levelCounts` it is built on (`pr-layouts.ts:171-174`), stay exactly as they are (rail
-  badge unchanged); only its doc comment loses the Inbox wording in Task 10.
+- `needsYouCount`, `prLevel`, `levelFacts`, and the `rankPrs` / `levelCounts` it is built on (`pr-layouts.ts:171-174`), keep their behaviour unchanged (rail
+  badge unchanged; `levelFacts` only delegates to `githubBlocked`, Task 3); only its doc comment loses the Inbox wording in Task 10.
 
 - [ ] **Step 1: Failing tests**:
   - Classifier precedence (spec §4.6 evaluation order): failing draft → parked; sync-off clean → parked; armed + sync off → parked (rule 2 before 5; Review
@@ -219,8 +222,12 @@ Spec §4.5 (repo order, created-ascending), §4.6 (classifier, hints, pills, emp
     `{ bad: 1, warn: 0 }`, Review `{ warn: 1 }`, Merge `go: 1`; a behind PR with an update mark counts Base warn 1 (read with `updating: false`).
   - `parseLayout('inbox') === 'list'`, `'matrix'` → `list`, `'cards'` → `cards`, `undefined` → `list`.
 - [ ] **Step 2: Run** `pnpm exec jest test/github/pr-layouts-lib.test.ts` — FAIL.
-- [ ] **Step 3: Implement**; keep the Inbox and Matrix helpers until Task 10 deletes them with their views.
-- [ ] **Step 4: Run** the suite, `test/guards/lib-import-cycles.test.ts`, plus `grep -l "parseLayout\|PR_LAYOUT_OPTIONS\|PrLayout" test/` hits — PASS.
+- [ ] **Step 3: Implement**; keep the Inbox and Matrix helpers until Task 10 deletes them with their views. Also modify
+  `client/src/components/github/PullRequestsView.tsx` (its layout switch and per-layout branches read the old `PrLayout`) and
+  `test/github/prs-view.test.tsx`: Inbox-reaching cases are re-pointed at the `List` label / `list` key (e.g. `:165`, `:1355`), and `matrix` is dropped
+  from the `it.each(['inbox', 'matrix', 'cards'])` tables (`:999`–`:1487`), `inbox` becoming `list`.
+- [ ] **Step 4: Run** the suite, `test/guards/lib-import-cycles.test.ts`, `prs-view.test.tsx`, `pnpm run typecheck`, plus
+  `grep -l "parseLayout\|PR_LAYOUT_OPTIONS\|PrLayout" test/` hits — PASS.
   Between this task and Task 10, `list` draws the existing Inbox view inside `PullRequestsView` and Matrix has no layout key: delete the `prs-view.test.tsx`
   and `prs-matrix.test.tsx` cases that reach Matrix through the page's layout switch (Task 10 deletes Matrix); `prs-matrix.test.tsx`'s component-level
   cases, which render `PrMatrix` directly, stay green until Task 10 deletes the suite.
@@ -238,13 +245,14 @@ Spec §4.3 (whole), §4.6 (held rows keep their group). Pure functions only; the
 - Produces (lib): `interface MergeRecord { key: string; repo: string; number: number; title: string; base: string; method: MergeMethod | null; group:
   PrGroup; landedAt: number; snapshot: { repo: PrRepoView; pr: PullRequestRow } }` (`method` null for `already-merged`); `FOLD_MIN_HOLD_MS = 1500`;
   `MERGE_ANSWER_CAP_MS = 30_000`; `shouldFold(merging: ReadonlySet<string>, held: readonly MergeRecord[], now: number): boolean`;
-  `mergedLine(record: MergeRecord, now: number): string` (`Merged into main · squash · just now`, or without method; the age is `ageText(landedAt, now)`
-  from `pr-layouts.ts`, so `2m ago`, never `2 m ago`); `receiptsByRepo(records, keep = DEPARTED_KEEP): Map<string, MergeRecord[]>` (Cards: newest-last,
+  `mergedLine(record: MergeRecord, now: number): string` (`Merged into main · squash · just now`, or without method; the age is
+  `ageText(new Date(landedAt).toISOString(), now)` from `pr-layouts.ts` — it takes an ISO string — so `2m ago`, never `2 m ago`; if it returns `null` the
+  ` · <age>` part is left out); `receiptsByRepo(records, keep = DEPARTED_KEEP): Map<string, MergeRecord[]>` (Cards: newest-last,
   cut per repo); `receiptsBlock(records, keep = DEPARTED_KEEP): MergeRecord[]` (List's one block: each repo cut on its own, then flattened and ordered by
   `landedAt` across repos, newest last).
 
 - [ ] **Step 1: Failing lib tests**: `shouldFold` false while any key is merging; false within 1500 ms of the last `landedAt`; true after; `mergedLine` for
-  squash/merge/rebase and for `method: null`, at `landedAt` (`just now`) and at `landedAt + 120_000` (`Merged into main · squash · 2m ago`);
+  squash/merge/rebase and for `method: null`, at `landedAt` (`just now`) and at `landedAt + 120_000` (`Merged into main · squash · 2m ago`); `base: 'develop'`, `rebase` → `Merged into develop · rebase · just now`;
   `receiptsByRepo` keeps 3 per repo over 2 repos (4 + 2 records → 3 + 2), ordered by `landedAt`; `receiptsBlock` over `futin/a` landed at t1, t3, t5, t6
   and `futin/b` at t2, t4 → `futin/a`'s t1 dropped, order t2(b), t3(a), t4(b), t5(a), t6(a).
 - [ ] **Step 2: Run** `pnpm exec jest test/github/pr-merge-flow-lib.test.ts test/guards/lib-import-cycles.test.ts` — FAIL.
@@ -299,8 +307,9 @@ Spec §4.1 (tile, pills removed), §4.2, §4.4 (meta line with `opened <age>` fr
 **Interfaces:**
 - Consumes: `trackCells` (T3), `nextMove` / `mergeMenuRows` (T4), `MergeRecord` / `mergedLine` (T6).
 - Produces: `PrTrack({ cells }: { cells: Record<TrackCell, TrackValue> })`, `PrTrackHeader()`; `PrRow` props gain `merging: boolean`, `held: MergeRecord |
-  undefined`, `showRepo: boolean` (List only) and `onMerge(repo, pr, method: MergeMethod)`; the Confirm props stay until Task 8b removes them (here the
-  page passes `merging` empty and `held` undefined, and `onMerge` opens today's Confirm with the chosen method).
+  undefined`, `showRepo: boolean` (List only) and `onMerge(repo, pr, method: MergeMethod)` as `PrRow`'s own props (not on `PrLayoutProps`, which gains
+  `onMerge` in Task 8b). The Confirm props stay until Task 8b removes them. Interim: `PrCards.tsx` and `PrInbox.tsx` (add both to this task's files) pass
+  `merging` false, `held` undefined, and an `onMerge` that ignores the method and opens today's unchanged Confirm (`setConfirming(prKey(...))`).
 
 - [ ] **Step 1: Failing tests** (`pr-row.test.tsx`, `prs-actions.test.tsx`):
   - Each cell renders its word as text with a tone class (`.prs-cell.ok` … names the builder's; assert the word and `data-tone`).
@@ -329,7 +338,8 @@ group), edges 1–5, 18, 20–22. Mock: `D-MergeFlow.dc.html` (motion moments on
 - Modify: `client/src/components/github/PullRequestsView.tsx` (`write` for merges; drop `confirming`; expose `merging`, `held`, `receipts` to layouts),
   `client/src/components/github/pr-layout-props.ts` (drop `confirming` / `setConfirming`, `:30-36`), `client/src/components/github/PrFoot.tsx` (remove
   `MergeConfirm`), and every reader of `confirming`: `PrRow.tsx`, `PrActions.tsx`, `PrCards.tsx`, `PrInbox.tsx`, `PrMatrix.tsx` (Inbox and Matrix only
-  stop passing it; they are deleted in Task 10)
+  stop passing it; they are deleted in Task 10). `PrCards.tsx` also draws each held snapshot in its slot (the receipt foot and `cardRepos` /
+  `emptyRepoNote` counting held rows wait for Task 9)
 - Test: modify `test/github/prs-view.test.tsx` (delete Confirm tests, add flow tests), `test/github/prs-actions.test.tsx`, and the Confirm cases in
   `prs-inbox.test.tsx` / `prs-matrix.test.tsx` (deleted, not ported)
 
@@ -347,12 +357,12 @@ group), edges 1–5, 18, 20–22. Mock: `D-MergeFlow.dc.html` (motion moments on
     squash · just now`.
   - `fold waits for the last answer and ignores a refusal` — repo `futin/a` #1 and repo `futin/b` #2 merging, #3 in `futin/a` refused 409: #1 lands →
     held; #3 refused → normal row, red verbatim line, `Merge` back; advance 5 s → #1 still held (#2 in flight); #2 lands; advance 1499 ms → both held; 1 ms
-    more → both folded into receipts.
+    more → both folded: neither merged-in-place row renders and the layout's `receipts` prop holds both records (drawing receipts is Task 9's test).
+    Fixture: `futin/b` has a second open PR, so its card stays without Task 9's held-row counting.
   - `held row survives a read without its PR` — after #1 lands, the next payload omits #1: the merged-in-place row still renders in its slot.
   - `already-merged shows no method` — answer `already-merged` → `Merged into main · just now`; receipt has no method.
   - `no answer within 30 s` — POST never resolves: at 30 000 ms `merging` clears, red line `no answer from GitHub yet — the next read shows whether it
     merged`, main half `Merge` disabled (still in flight), and a held row elsewhere may now fold; a late `merged` then replaces the line with merged in place.
-  - `layout switch keeps the flow` — switch Cards → List mid-merge: the row is still `Merging…`; after landing it is held in List.
   - `a merge still posts its GitHub sweep` — `postSweep('github', repo)` called after `merged` (existing behaviour kept).
 - [ ] **Step 2: Run** `pnpm exec jest test/github/prs-view.test.tsx test/github/prs-actions.test.tsx` — FAIL.
 - [ ] **Step 3: Implement**: a `merging` set separate from `inFlight` (cleared on answer, error or the 30 s cap); records stored at answer time from the row
@@ -429,7 +439,8 @@ Spec §4.6 (whole), §4.7 (band chip, repo chips, control table), §4.3 (List re
   - No expand arrow; Enter on a row does not open anything.
   - View (`prs-view.test.tsx`): layout switch offers `List` and `Cards` only; stored `inbox` and `matrix` open List; band `Refresh` → `press(null)`; while
     out it reads `Refreshing…`, disabled, the band sub-line reads `refreshing…`, every repo control disabled; a named press leaves the band chip enabled; a
-    failed press shows `refresh failed — <error>`.
+    failed press shows `refresh failed — <error>`; `layout switch keeps the flow` (edge 22, moved from Task 8b: List draws held rows only from here) —
+    switch Cards → List mid-merge: the row is still `Merging…`; after landing it is held in List, also after a payload without its PR.
 - [ ] **Step 2: Run** — FAIL.
 - [ ] **Step 3: Implement** `PrList` on the E grid (`28px | 1fr | 4×128px | 190px`) with the shared row parts; delete Inbox, Matrix and their helpers.
 - [ ] **Step 4: Run** `prs-list`, `prs-view`, `pr-layouts-lib`, `test/guards/lib-import-cycles.test.ts`, plus `grep -l "PrInbox\|PrMatrix\|rankPrs\|matrixCells\|columnCounts\|MATRIX_" test/` hits

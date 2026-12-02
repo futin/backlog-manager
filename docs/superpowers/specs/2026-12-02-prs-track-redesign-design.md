@@ -155,7 +155,7 @@ branch` when `Update`; no row when the main half is `Blocked`, `Resolve` (its ro
    tokens; the build maps `ok` / `warn` / `bad` / `run` / `na` to the theme tokens today's Matrix cells and pills use, and adds ONE new token,
    `--merged`, to every palette in `shared/theme.css` for the merged-in-place tint and glyph (`--magenta` is not purple in every palette). The row stays in its slot even after the re-read drops the PR from the payload.
 3. **Fold**: while any merge on the page is in flight, every merged-in-place row holds. When none is, all merged-in-place rows fold together into
-   **receipts**: Cards → at the foot of their repo's card; List → one block at the bottom of the table (`✓ #677 title · Merged into main · squash · 2 m ago ·
+   **receipts**: Cards → at the foot of their repo's card; List → one block at the bottom of the table (`✓ #677 title · Merged into main · squash · 2m ago ·
    repo`). Receipts keep today's limit (`DEPARTED_KEEP = 3` per repo — in List's single block too, each repo cut on its own, block ordered by merged-at,
    newest last). Today a departed PR's line is `#n <outcome text>` for any non-`updating` outcome (`departedOutcomes`, `PrCards.tsx`) — `#12 merged`
    for a merge, with no title, base, method or time — so the page stores, at merge time and client-side only, the row's title and base, the method it
