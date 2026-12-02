@@ -82,7 +82,7 @@ called by `JiraBoardView` owns the optimistic map and the write, and patches the
 - Modify: `client/src/hooks/usePickedJiraBoard.ts:35-49` (second param; `raw` in the result)
 - Modify: `client/src/components/jira/JiraBoardView.tsx` (props `onWrote`; call the hook; pass `moving`/`failures`/`onDrop` to `JiraLaneBoard`)
 - Modify: `client/src/components/jira/JiraView.tsx:193` (pass `onWrote={() => setNudge((n) => n + 1)}` — the same bare nudge the modal's `JiraDetail` gets at
-  `JiraView.tsx:202`; not `landed`, which also closes the modal)
+  `JiraView.tsx:202`; not `landed`, which also reloads the Jira status and the sessions payload (`JiraView.tsx:165`) — a transition needs neither)
 - Test: `test/jira/jira-moves.test.tsx` (new, jsdom)
 
 **Interfaces:**
