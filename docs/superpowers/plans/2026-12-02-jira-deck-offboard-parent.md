@@ -62,8 +62,12 @@ No change to `DeckEntry`, lane headers, cards, the List or Detail.
   - `type: null, status: null, summary: ''`, site `''` → `type { name: '', level: 0, subtask: false }`, `status { name: '', category: 'new' }`,
     `summary 'PAY-1'`, `url ''`.
 
-  `offBoardLaneIssues`: over the nested describe's `deep` fixture, `offBoardLaneIssues(laneBoard(deep), '')` maps to keys `['PAY-1']` with summary
-  `'Checkout v2'` (the lane stub — the fresher sibling's copy); over `[top, child, other]` (no off-board parent) → `[]`.
+  `offBoardLaneIssues`: a fixture `wide = [...deep, p51]` where `p51 = issue({ key: 'PAY-51', summary: 'Refund form', parent: { key: 'PAY-5', summary:
+  'Refunds', type: { name: 'Story', level: 0, subtask: false }, status: { name: 'To Do', category: 'new' } } })` (a second off-board parent, with non-null
+  type and status, distinct from PAY-1's null ones). `offBoardLaneIssues(laneBoard(wide), '')` → keys equal to `laneBoard(wide).lanes` filtered to
+  `kind === 'off'`, in that order, i.e. both `PAY-1` and `PAY-5`; PAY-1's summary `'Checkout v2'` (the lane stub — the fresher sibling's copy) and type
+  `{ name: '', level: 0, subtask: false }`; PAY-5's summary `'Refunds'`, type `Story`, status `To Do`. Over `[top, child, other]` (no off-board parent) → `[]`.
+  Do not add `p51` to `deep` itself — the existing lane-model cases are pinned to it.
 
   `boardAgents` with `offBoard` (in the nested describe, `agentsOn` extended or a sibling helper passing `offBoardLaneIssues(laneBoard(deep), '')`):
   - links `PAY-1` `permission` started 1 h ago and `PAY-42` `working` 2 h ago → `['PAY-1:permission', 'PAY-42:working']`; the PAY-1 entry has `parent` null,
@@ -71,6 +75,8 @@ No change to `DeckEntry`, lane headers, cards, the List or Detail.
   - the same payload WITHOUT `offBoard` → no PAY-1 entry (today's behaviour pinned).
   - `live { 'PAY-1': reservation(1) }`, empty payload → one entry, `state 'starting'`, `issue.key 'PAY-1'`, id `'starting:PAY-1'`.
   - link `PAY-1` working AND `live { 'PAY-1': reservation(1) }` → two entries, ids distinct.
+  - over `wide`: links `PAY-1` `working` 3 h and `PAY-5` `plan` 1 h → `['PAY-5:plan', 'PAY-1:working']`, PAY-5's `issue.summary 'Refunds'`, PAY-1's
+    `'Checkout v2'` (each entry its OWN stub).
   - link `PAY-99` (neither loaded nor a lane head) with `offBoard` passed → `[]`.
 
 - [ ] **Step 2: Run and see them fail**
@@ -115,10 +121,12 @@ No change to `DeckEntry`, lane headers, cards, the List or Detail.
     and no `'not on this board'` text inside it.
   - the same → `headOf('PAY-99')` has no `[data-testid="session-line"]` and no `Open in Desktop` / `Desktop` control (header unchanged).
   - a live session on a key on no list and heading no lane (e.g. `PAY-777`) → no deck card for it.
-  - a search that matches only a card in a DIFFERENT lane (so PAY-99's lane is not drawn) → no PAY-99 deck card; a search matching `PAY-131`'s summary (lane
-    drawn, the stub's summary does not match) → the PAY-99 card is there.
-  - clicking the PAY-99 card's title opens Detail on PAY-99 (assert as the modifier-click describe at line ~2750 asserts a plain open), and no request for
-    `/api/jira/issue/PAY-99` was made BEFORE Detail mounted by the lane header's read (the header's title stays enabled).
+  - per-key filter, two off-board lanes: add `PAY-191` under off-board `PAY-998` (as the `reading an off-board parent` describe does at line ~1169) to
+    ALPHA's list, live sessions on both `PAY-99` and `PAY-998`; a search matching `PAY-131`'s summary only (PAY-99's lane drawn, PAY-998's not; neither
+    stub's summary matches) → the PAY-99 deck card is there and the PAY-998 one is not; a search matching `'Ledger export'` → the reverse.
+  - clicking the PAY-99 card's title opens Detail with no off-board read: hold the issue read with `answerReads({ 'PAY-99': () => deferred.promise })`
+    (helpers at line ~348), click the deck title, and assert WHILE it is pending that the Detail dialog is up (a click routed through
+    `useOffBoardParent.ask` would open nothing until the read settles) and `headOf('PAY-99')`'s `.jira-lane-title` is not disabled.
 
 - [ ] **Step 2: Run and see them fail**
 
