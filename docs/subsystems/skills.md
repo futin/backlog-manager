@@ -318,6 +318,15 @@ line), and every gate that could execute the item refuses it with `this plan awa
 off`, or delete-and-commit on a files project. A tick's groom never promotes an idea, never rejects, never commits and never asks a question. Why it is built
 this way: [invariants.md](invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review).
 
+**Except a plan for an issue a repo writer filed.** The mark is written for a tracker item an outsider filed and on every files project. A tick's groom of a
+tracker issue whose API row carries `filedByUs: true` — set by the server's `mapIssue` when the author is `OWNER` or a `MEMBER`/`COLLABORATOR` with write
+access, the same test as `unvetted` (#595) — writes none: `tick.mjs decide` prints `planReview: false` on the groom verdict and puts `--own-item` before the
+`[backlog-tick]` marker, the groom reference drops `--plan-review` from its one plan write on seeing that token, and the tick skill accepts the groom unmarked.
+The session never reads the author itself. Such a plan is executable at once, so its review moves to the PR an execute opens, and its
+`## Assumptions (unattended)` are read on the issue. Own items are groomed only while execute is not capped — the open `execute/*` PRs were counted and are
+under `maxPrs` — and otherwise the groom half of an `idle` reason reads `own-item grooms wait while execute is capped`; a full `maxPlans` pile still blocks
+every groom, own items included.
+
 **A plan an outsider wrote is gated the same way, one rung earlier** (#341). A tracker bug or task whose issue author is neither `OWNER` nor a
 `MEMBER`/`COLLABORATOR` with write access (#595) carries `unvetted` on its API item until a trusted groom's `body` write pins the body it wrote (below), and
 every gate that reads `planReview` reads it too, with `filed from outside the repo — groom it to vet the plan`: `trackerExecuteCandidate` in `tick.mjs` skips
