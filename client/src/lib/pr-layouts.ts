@@ -1,4 +1,5 @@
 import { elapsedSince } from './item-age';
+import { githubBlocked } from './pr-track';
 import { groupRepos, parsePrKey, checkTally, prChips, type PrChip, prKey, mergeBlock, updateBlock, type PrOutcome } from './prs';
 import type { DotTone } from '../components/ui/Dot';
 import type { GlyphName } from '../components/ui/Glyphs';
@@ -84,8 +85,7 @@ function levelFacts(pr: PullRequestRow): LevelFact[] {
   if (pr.mergeable === 'unknown') {
     facts.push({ kind: 'unknown', level: 'worth-a-look', severity: 3, text: 'GitHub is still working out whether it can merge.' });
   }
-  const blocked = pr.mergeState === 'blocked' || pr.mergeState === 'unstable';
-  if (blocked && facts.length === 0 && pr.checks !== 'pending') {
+  if (facts.length === 0 && githubBlocked(pr)) {
     facts.push({ kind: 'blocked', level: 'worth-a-look', severity: 4, text: `GitHub reports it ${pr.mergeState}.` });
   }
   return facts;
