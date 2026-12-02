@@ -463,7 +463,6 @@ describe('a hovered control on the board stays distinct from it', () => {
       return m ? m[1].trim() : null;
     };
     expect({
-      runChip: decl('.board-run-chip:hover', 'background'),
       planChip: decl('.board-plan-chip[aria-pressed="true"]', 'background'),
       band: decl('.ui-band', '--hover-fill'),
       popover: decl('.ui-popover', '--hover-fill'),
@@ -472,7 +471,6 @@ describe('a hovered control on the board stays distinct from it', () => {
       segment: decl('.ui-seg button:hover:not(:disabled)', 'background'),
       root: cascade('daylight')['--hover-fill']
     }).toEqual({
-      runChip: 'var(--tile-hover)',
       planChip: 'var(--tile-hover)',
       band: 'var(--tile-hover)',
       popover: 'var(--strip-hi)',

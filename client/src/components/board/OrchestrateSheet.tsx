@@ -54,7 +54,7 @@ type Step = 1 | 2 | 3;
  *   - LaunchSheet's success state replaces the form with a session link and
  *     stays open. This sheet closes immediately on success instead (see
  *     `start` in hooks/useOrchestrateDraft.ts) — the Runs section is the ongoing-progress surface for
- *     an orchestrate run, reached from the band's own run chip (task-37; the
+ *     an orchestrate run, reached from the side rail (task-37; the
  *     run strip, Task 11, was that surface until then), not this sheet, so
  *     there is no "launched" panel here to show at all.
  * All five state variables LaunchSheet holds (`plan`, `planError`, `prompt`,

@@ -102,7 +102,7 @@ code, kbd, samp, pre { font-family: inherit }
    face the way every other element does. A rule that sets only a size and a weight on a `<button>` — `.rail-link`, `.ui-chip` — rendered Arial at that
    size: every rail row and every card chip, side by side with the dashboard's Hanken Grotesk. The dashboard dodges it by naming `var(--font)` on each
    control rule; here guard 2 forbids that (one `var(--font)`, on body), so the controls are told to inherit once instead. `font-variant-numeric` rides
-   along because the shorthand resets it too, and a figure inside a button — the run chip's count — would otherwise lose body's tabular digits.
+   along because the shorthand resets it too, and a figure inside a button — a chip's count — would otherwise lose body's tabular digits.
    Family and figures only, never `font: inherit`: that would also hand every button body's 16 px wherever a rule relied on the UA's own size. */
 button, input, select, textarea { font-family: inherit; font-variant-numeric: inherit }
 
@@ -168,7 +168,7 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
 }
 .rail-prompt { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; letter-spacing: -.01em }
 /* Solid by default. It blinks — 530 ms on, 530 ms off, a terminal's own rate — while a run on this machine is working; `SideRail` picks the class from
-   `working`, and nothing else about the wordmark moves. A hint, never the record: RunChip and the Runs page say it in words. */
+   `working`, and nothing else about the wordmark moves. A hint, never the record: the Runs page says it in words. */
 .rail-cursor { flex: none; width: 7px; height: 14px; border-radius: 1px; background: var(--green-solid) }
 .rail-cursor.blink { animation: cursor-blink 1.06s steps(1) infinite }
 @keyframes cursor-blink { 0% { opacity: 1 } 50% { opacity: 0 } }
@@ -510,27 +510,10 @@ button.rail-count { cursor: pointer }
 .filter-bar-rule { height: 1px; margin: 12px 0; background: var(--hairline) }
 .filter-bar-foot { margin: 10px 0 0; font-size: 11px; color: var(--ink3) }
 
-/* The run chip (§8.3) — everything the Board still says about orchestrator
-   runs. Flat: it sits in a band beside the filter track and an ink chip, and a
-   stroke there would read as one more filter rather than as the one thing on
-   the row that navigates. A fill on hover is the same "a fill is the
-   affordance" move the rail's rows make, but it is `--tile-hover`, not the
-   rail's `--strip-hi`: the chip has no paper of its own and sits straight on
-   `--board`, and on daylight `--strip-hi` is 1.02:1 against that — the hover
-   painted nothing anybody could see. */
-.board-run-chip {
-  display: inline-flex; align-items: center; gap: 8px;
-  height: 32px; padding: 0 10px; border-radius: 12px;
-  font-family: inherit; color: var(--ink);
-  background: none; border: 0; cursor: pointer;
-  transition: background .15s;
-}
-.board-run-chip:hover { background: var(--tile-hover) }
-.board-run-chip-line { font-size: 12px; font-weight: 500; white-space: nowrap }
-.board-run-chip-mark { font-size: 12px; line-height: 1; color: var(--ink3) }
-/* #367/#387 — the band's plan-review chip: RunChip's geometry AND its affordance, since a click flips the Board's `Awaiting review` filter (§8.3). The
-   pressed state reads as the hover fill too, so "on" stays visible with the pointer elsewhere — `--tile-hover`, for the run chip's reason: on daylight a
-   `--strip-hi` "on" was as invisible as its hover. */
+/* #367/#387 — the band's plan-review chip (§8.3). Flat: it sits in a band beside the filter track and an ink chip, and a stroke there would read as one more
+   filter. A click flips the Board's `Awaiting review` filter, so a fill is the affordance — `--tile-hover`, not the rail's `--strip-hi`: the chip has no paper
+   of its own and sits straight on `--board`, and on daylight `--strip-hi` is 1.02:1 against that, so neither the hover nor an "on" painted anything anybody
+   could see. The pressed state reads as the hover fill too, so "on" stays visible with the pointer elsewhere. */
 .board-plan-chip {
   display: inline-flex; align-items: center; gap: 8px;
   height: 32px; padding: 0 10px; border-radius: 12px;
@@ -539,6 +522,8 @@ button.rail-count { cursor: pointer }
   transition: background .15s;
 }
 .board-plan-chip:hover, .board-plan-chip[aria-pressed="true"] { background: var(--tile-hover) }
+.board-plan-chip-line { font-size: 12px; font-weight: 500; white-space: nowrap }
+.board-plan-chip-mark { font-size: 12px; line-height: 1; color: var(--ink3) }
 
 /* A centred flex line, not plain centred text: the loading fallback puts an icon
    beside the word, and `vertical-align` would not align it — an inline SVG's

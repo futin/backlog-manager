@@ -65,7 +65,7 @@ const blocks = reducedMotionBlocks();
  */
 const MOVERS = [
   {
-    what: "the run chip's breathing dot",
+    what: "a live run's breathing dot",
     selector: '.ui-dot-breathe',
     animation: /animation\s*:\s*ui-dot-ring\b/,
     important: false

@@ -93,10 +93,9 @@ function landingOptions(jiraConfigured: boolean, drawn: DrawnSources | null, cur
  * run on, also the host's.
  *
  * `onOpenWatchdog` is the rail's own navigation, threaded down for the watchdog
- * group's `Live view` link (DESIGN.md §8.6), exactly as `BoardView` takes
- * `onOpenRuns` for its run chip and for the same reason: the link and the
- * rail's Watchdog sub-nav entry have to mean the same thing by construction,
- * and the section lives in `App`'s shell. Optional, because every suite that
+ * group's `Live view` link (DESIGN.md §8.6): the link and the rail's Watchdog
+ * sub-nav entry have to mean the same thing by construction, and the section
+ * lives in `App`'s shell. Optional, because every suite that
  * renders this view bare predates the link and none of them needs a
  * destination for it.
  *

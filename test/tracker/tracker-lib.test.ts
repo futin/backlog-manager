@@ -407,7 +407,7 @@ describe('remoteBadge', () => {
     expect(remoteBadge(tracker({ session: 's', host: 'pro-mac', heartbeat: beat(CLAIM_STALE_MS + 60_000) }), label, NOW)).toBeNull();
   });
 
-  it('is null for a claim a run holds — the run chip and the run row name that machine', () => {
+  it('is null for a claim a run holds — the run row names that machine', () => {
     expect(remoteBadge(tracker({ session: 's', host: 'pro-mac', heartbeat: beat(60_000), run: 'run-9' }), label, NOW)).toBeNull();
   });
 

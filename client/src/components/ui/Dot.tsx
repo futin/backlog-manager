@@ -16,7 +16,7 @@ export type DotTone = 'live' | 'paused' | 'warn' | 'crashed' | 'done' | 'ramp-re
  * one that said both would be two encodings on one 8 px circle.
  *
  * `breathe` is §8.8's one motion mechanism for a live dot, landed here rather
- * than as an animation local to the run chip, so any other live dot earns the
+ * than as an animation local to one surface, so any other live dot earns the
  * same ring for free. It is silenced under `prefers-reduced-motion` by this
  * family's own explicit `animation: none` in the stylesheet — not by the
  * blanket rule, which freezes an animation on its LAST keyframe rather than
@@ -27,8 +27,8 @@ export type DotTone = 'live' | 'paused' | 'warn' | 'crashed' | 'done' | 'ramp-re
  *
  * **No tone is a reading, not a missing prop** (task-37). `.ui-dot`'s base rule
  * paints `--ink3`, and that quiet grey is the honest answer for a dot whose
- * subject is in no state worth colouring — the run chip's, when every run in
- * the payload has finished. Before this, the nearest thing the props could say
+ * subject is in no state worth colouring — a run row's, when its run has
+ * finished. Before this, the nearest thing the props could say
  * was `done`, which is `--fill-progress`: the exact token §8.3 gives a LIVE
  * run, so a board with nothing running drew the same green as one mid-run. The
  * cost of the optional prop is that a mistyped tone name now paints the quiet

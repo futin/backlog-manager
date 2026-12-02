@@ -29,7 +29,7 @@ export function startingOnForItem(
   return entry === undefined ? null : startingOnText(view, entry);
 }
 
-/** The orchestrate launches — the entries the run chip and the Runs Live list draw. A card dispatch is the card's alone: those surfaces list runs. */
+/** The orchestrate launches — the entries the Runs Live list draws. A card dispatch is the card's alone: those surfaces list runs. */
 export function orchestrateStarting(remoteStarting: readonly RemoteStarting[] | undefined): RemoteStarting[] {
   return (remoteStarting ?? []).filter((e) => e.kind === 'orchestrate');
 }

@@ -957,7 +957,7 @@ export class AgentsService {
        The SAME `code`, deliberately, not a second one. It is the same lock
        the case above enforces, and `OrchestrateSheet` branches on that code
        to `refresh()` + `onClose()` — exactly the right behaviour here, since
-       the sheet closes and hands the screen to the board's run chip, which is
+       the sheet closes and hands the screen to the Runs page, which is
        already counting the starting entry. `RUN_IN_PROGRESS_CODE` stays this route's only coded
        409 — this is a second OCCASION for it, not a second code — and the
        comment on the throw above says so from its side too, since a reader
@@ -1018,8 +1018,8 @@ export class AgentsService {
 
   /**
    * A remote orchestrate's two locks — the same pair home has, one window apart, read from the records that describe THAT machine. Both uncoded:
-   * `RUN_IN_PROGRESS_CODE` tells OrchestrateSheet to close and hand the screen to the board's run chip, which counts home's runs, so a remote refusal
-   * carrying it would close the sheet onto a chip that shows nothing.
+   * `RUN_IN_PROGRESS_CODE` tells OrchestrateSheet to close and hand the screen to the Runs page, which lists home's runs, so a remote refusal
+   * carrying it would close the sheet onto a page that shows nothing.
    *
    * 1. Starting on that machine — keyed (project, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
    *    first claim lands no other record says a run is coming, which is the bug-21 gap one machine over.
@@ -1041,7 +1041,7 @@ export class AgentsService {
     // this project can be orchestrated at all, and this one answers what the
     // run should contain. Ordering matters for the two locks above — they are
     // the refusals this endpoint CODES, and OrchestrateSheet branches on that
-    // code to close itself and hand the screen to the board's run chip. A stale
+    // code to close itself and hand the screen to the Runs page. A stale
     // board tab whose selection has since
     // been archived must still be told "a run is already in progress", not
     // "task-3 is not open"; validating ids first would answer the second and
