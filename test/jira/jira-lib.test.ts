@@ -42,6 +42,11 @@ import {
   continueOffTicket,
   stopJira,
   transitionOptions,
+  transitionZones,
+  zoneOrder,
+  withMoves,
+  postJiraWrite,
+  MOVE_SETTLE_MS,
   JIRA_SWEEP_CALL_CEILING,
   bandSub,
   laneBoard,
@@ -2622,5 +2627,94 @@ describe('the board cap is never a literal in the client', () => {
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
     const hits = walk(join(__dirname, '..', '..', 'client', 'src')).filter((f) => /500 shown/.test(readFileSync(f, 'utf8')));
     expect(hits).toEqual([]);
+  });
+});
+
+describe('transitionZones', () => {
+  // TIMIFY-29698's list from the mock: a transition's own name is plumbing, its `to` is the status it lands in.
+  const T = (id: string, name: string, to: string, category: 'new' | 'indeterminate' | 'done') => ({ id, name, to: { name: to, category } });
+  const list = [
+    T('1', 'In Testing', 'In Testing', 'new'),
+    T('2', 'To Do', 'To Do', 'new'),
+    T('3', 'In progress', 'In Progress', 'indeterminate'),
+    T('4', 'Done', 'Done', 'done'),
+    T('5', 'In Review (2)', 'In Review', 'new')
+  ];
+  const names = (ts: { name: string }[]) => ts.map((t) => t.name);
+
+  it('drops the transition landing in the current status', () => {
+    const z = transitionZones({ name: 'To Do', category: 'new' }, list);
+    expect(names(z.todo)).toEqual(['In Testing', 'In Review (2)']);
+    expect(names(z.doing)).toEqual(['In progress']);
+    expect(names(z.done)).toEqual(['Done']);
+  });
+  it('compares by status name: from In Review, To Do stays and In Review (2) goes', () => {
+    const z = transitionZones({ name: 'In Review', category: 'new' }, list);
+    expect(names(z.todo)).toEqual(['In Testing', 'To Do']);
+  });
+  it('is three empty arrays for no transitions', () => {
+    expect(transitionZones({ name: 'To Do', category: 'new' }, [])).toEqual({ todo: [], doing: [], done: [] });
+  });
+  it('keeps two transitions landing in one status, in input order', () => {
+    const z = transitionZones({ name: 'To Do', category: 'new' }, [T('a', 'Start', 'In Progress', 'indeterminate'), T('b', 'Resume', 'In Progress', 'indeterminate')]);
+    expect(names(z.doing)).toEqual(['Start', 'Resume']);
+  });
+  it('files an unknown category under todo, as columnOf does', () => {
+    const odd = { id: 'x', name: 'Odd', to: { name: 'Odd', category: 'weird' } } as unknown as Parameters<typeof transitionZones>[1][number];
+    expect(names(transitionZones({ name: 'Done', category: 'done' }, [odd]).todo)).toEqual(['Odd']);
+  });
+  it('zoneOrder reads todo, doing, done', () => {
+    expect(names(zoneOrder(transitionZones({ name: 'To Do', category: 'new' }, list)))).toEqual(['In Testing', 'In Review (2)', 'In progress', 'Done']);
+  });
+});
+
+describe('withMoves', () => {
+  const a = issue({ key: 'A-1' });
+  const b = issue({ key: 'B-2' });
+  const c = issue({ key: 'C-3' });
+  const issues = [a, b, c];
+  it('returns the same array for an empty map or an untouched key', () => {
+    expect(withMoves(issues, new Map())).toBe(issues);
+    expect(withMoves(issues, new Map([['Z-9', { to: { name: 'Done', category: 'done' as const }, landedAt: null }]]))).toBe(issues);
+  });
+  it('patches one moved issue and leaves the rest identical', () => {
+    const out = withMoves(issues, new Map([['A-1', { to: { name: 'In Progress', category: 'indeterminate' as const }, landedAt: null }]]));
+    expect(out).not.toBe(issues);
+    expect(out[0].status).toEqual({ name: 'In Progress', category: 'indeterminate' });
+    expect(out[1]).toBe(b);
+    expect(out[2]).toBe(c);
+  });
+  it('patches two moves, each to its own status', () => {
+    const out = withMoves(
+      issues,
+      new Map([
+        ['A-1', { to: { name: 'In Progress', category: 'indeterminate' as const }, landedAt: 5 }],
+        ['B-2', { to: { name: 'Done', category: 'done' as const }, landedAt: null }]
+      ])
+    );
+    expect(out[0].status.name).toBe('In Progress');
+    expect(out[1].status).toEqual({ name: 'Done', category: 'done' });
+    expect(out[2]).toBe(c);
+  });
+  it('exports a 30 s settle window', () => {
+    expect(MOVE_SETTLE_MS).toBe(30_000);
+  });
+});
+
+describe('postJiraWrite', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+  it('resolves on 200 and posts { key, transitionId }', async () => {
+    const f = jest.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ reread: false }) });
+    global.fetch = f as unknown as typeof fetch;
+    await expect(postJiraWrite('transition', { key: 'A-1', transitionId: '31' })).resolves.toBeUndefined();
+    expect(f.mock.calls[0][0]).toBe('/api/jira/issue/transition');
+    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ key: 'A-1', transitionId: '31' });
+  });
+  it("rejects with failureOf's sentence on a refusal", async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 400, json: () => Promise.resolve({ error: 'transition not offered' }) }) as unknown as typeof fetch;
+    await expect(postJiraWrite('transition', { key: 'A-1', transitionId: '99' })).rejects.toThrow('transition not offered');
   });
 });
