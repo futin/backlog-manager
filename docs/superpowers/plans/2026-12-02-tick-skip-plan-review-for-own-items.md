@@ -45,7 +45,7 @@ skill omits `--plan-review` only when that token is present. A throttle keeps ow
    candidate search), not the throttle. (Task 2 test: capped + `planReview >= maxPlans` + our bug → reason's groom half is the existing `… plans awaiting
    review (cap N)`.)
 4. **The token and the groom reference drifting apart** — `tick.mjs` emits a token the groom skill never names, so every own groom silently marks (safe but
-   useless). (Task 2 test reads `skills/backlog-groom/references/backlog-tick.md` and asserts it names the exact token `decide` printed.)
+   useless). (Task 3 test runs `decide`, takes the token from its `args`, and asserts `skills/backlog-groom/references/backlog-tick.md` names that string.)
 5. **A whole-item equality somewhere in the server suites** — every fixture with no `author_association` now maps `filedByUs: true`, so `toEqual` on a mapped
    item changes. (Task 1 step: run every suite that maps issues and update each whole-item expectation by ADDING the key, never by loosening the matcher.)
 
@@ -59,7 +59,7 @@ skill omits `--plan-review` only when that token is present. A throttle keeps ow
 - Modify: `.claude/rules/tracker.md` (the "An outsider's tracker issue…" bullet: `trustedAssociation`'s caller list gains `filedByUs`; one sentence on what it
   is — the bare authorship fact, every section, no pin changes it, read by `tick.mjs decide` alone)
 - Test: `test/tracker/tracker-map.test.ts` (new `describe('filedByUs', …)` beside `describe('unvetted', …)`, reusing its `map(over, claims, writers)` helper,
-  `GROOMED`, `claim()`)
+  `GROOMED` — declared inside `describe('unvetted')` today, so hoist it to file scope — and `claim()`)
 
 **Interfaces:**
 - Produces: `BacklogItem.filedByUs?: true` — set by `mapIssue` iff `trustedAssociation(issue.author_association, issue.user?.login, writers)` is true, in every
@@ -80,7 +80,7 @@ skill omits `--plan-review` only when that token is present. A throttle keeps ow
   `unvetted` spread, with a comment in the file's style saying: why positive (an absent field must fail closed in `tick.mjs`), why every section (a refactor's
   promote reads the refactor's author), and that no pin changes it (contrast with `unvetted`). Add the `shared/types.ts` doc block in `unvetted`'s shape:
   optional, `true` or absent, never `false`, one writer (`map-issue.ts`), never on a files item, and its one reader (`tick.mjs decide`'s groom verdict).
-- [ ] **Step 4: Run** `pnpm exec jest test/tracker test/items test/agents` — expected: the new cases PASS. Any whole-item `toEqual`/`toStrictEqual` that now
+- [ ] **Step 4: Run** `pnpm exec jest test/tracker test/items test/agents test/runs` — expected: the new cases PASS. Any whole-item `toEqual`/`toStrictEqual` that now
   fails only on the new key: add `filedByUs: true` to the expected object (Review Focus 5). Anything else failing is a real regression — stop and fix.
 - [ ] **Step 5: Edit `.claude/rules/tracker.md`** as listed under Files, then run `pnpm exec jest test/guards/claude-rules.test.ts` — expected PASS.
 - [ ] **Step 6: Typecheck** `pnpm run typecheck` — expected clean.
@@ -108,7 +108,8 @@ Behaviour to implement:
 - `filesGroomCandidate` is untouched (files never skip by author).
 - `planReview` = `tracker && groom.filedByUs === true ? false : true`. For a refactor, `groom` IS the refactor row, so its own flag is read.
 - Groom half of the idle reason: `no ungroomed bug or refactor` as today, EXCEPT when the only reason nothing was found is the throttle (at least one own item
-  was skipped and nothing else qualified) → `own-item grooms wait while execute is capped`.
+  was skipped and nothing else qualified) → `own-item grooms wait while execute is capped`. "Skipped" counts every open own item the author filter removed,
+  applied before `groomTaken`, the body read and the failure record — so an own item those checks would also have dropped still reads as throttled.
 - Comment the throttle at length: why (an unmarked groom never counts toward `maxPlans`, so a capped tick would otherwise groom one own item per tick with no
   bound), what it does NOT guarantee (one unexecuted own plan at most — a skipped execute lets the next uncapped tick groom another), and why `maxPlans`
   still blocks own grooms (autopilot decision 4 in the spec).
@@ -116,7 +117,8 @@ Behaviour to implement:
 - [ ] **Step 1: Write the failing tests** (tracker unless named files; `--dry-run` unless the case needs a lock; "our" = `filedByUs: true`):
   1. Our ungroomed bug `#4` (`groomed: false, filedByUs: true`), gh `[]` → `verdict: 'groom'`, `id: '#4'`, `planReview: false`,
      `args: '#4, plan the fix --own-item [backlog-tick]'`.
-  2. Outsider's ungroomed bug `#4` (no `filedByUs`) → `planReview: true`, `args: '#4, plan the fix [backlog-tick]'`.
+  2. Outsider's ungroomed bug `#4` (no `filedByUs`, `unvetted: true` as a real unpinned outsider bug carries) → `planReview: true`,
+     `args: '#4, plan the fix [backlog-tick]'`; and `filedByUs: 'true'` (a string) also → `planReview: true` (the comparison is strict).
   3. Our refactor `#2` (`section: 'refactors', groomed: null, filedByUs: true`) → `planReview: false`, `args: '#2, promote it to a task --own-item [backlog-tick]'`.
   4. Outsider's refactor `#2` → `planReview: true`, no token.
   5. `filedByUs` absent AND `unvetted` absent on an ungroomed bug → `planReview: true`, no token (Review Focus 2 — name the older-server case).
@@ -125,26 +127,24 @@ Behaviour to implement:
   7. Throttle, capped (`setGh` two `execute/*` heads, cap 2), only our bug → `verdict: 'idle'`, reason
      `nothing to do: 2 open execute PRs (cap 2); own-item grooms wait while execute is capped`.
   8. Throttle, capped, our bug `#4` AND outsider's bug `#5` (`orderGroom` in `tick-lib.mjs` takes bugs by number, so a missing filter would pick `#4`) →
-     `groom` of `#5`, `planReview: true`, no token.
+     `groom` of `#5`, `planReview: true`, no token. Same shape for refactors: our refactor `#2` beside an outsider's refactor `#3` → `groom` of `#3`.
   9. Not capped (gh `[]`), no ready item, our bug → `groom`, `planReview: false` (same as 1, but asserted beside `caps.openPrs === 0`).
   10. `setGh(fx, 'fail')` (cannot count open PRs) with only our bug → `idle`, reason ends `; own-item grooms wait while execute is capped`, and starts
       `nothing to do: cannot count open PRs`.
   11. Pile full: not capped, one outsider task carrying `planReview: true` and `--max-plans 1`, plus our ungroomed bug → `idle`, reason
       `nothing to do: no ready bug or task; 1 plans awaiting review (cap 1)`.
   12. `--max-plans 0` with only our ungroomed bug → `idle`, reason ends `; 0 plans awaiting review (cap 0)`.
-  13. Capped AND pile full with only our bug → the reason's groom half is the pile sentence, not the throttle one (Review Focus 3).
+  13. Capped AND pile full (Review Focus 3): two `execute/*` heads, one outsider task with `planReview: true`, `--max-plans 1`, our ungroomed bug → `idle`,
+      reason exactly `nothing to do: 2 open execute PRs (cap 2); 1 plans awaiting review (cap 1)` — the pile sentence, not the throttle one.
   14. Non-dry-run of case 1: the lock file's `verdict` is exactly `{ kind: 'groom', id: '#4' }` (no `planReview` stored), and `last-decide.json`'s `caps`
       has exactly the four keys it has today.
-  15. Token/reference agreement (Review Focus 4): read `../../backlog-groom/references/backlog-tick.md` (a read, never an import) and assert it contains the
-      literal `` `--own-item` `` — the same string case 1 asserted in `args`. Name the test so its failure says the two skills disagree.
   - Update existing groom assertions that `deepEqual` a whole groom verdict (if any) by adding `planReview: true`; `args` assertions on existing files and
     tracker cases stay byte-identical.
-- [ ] **Step 2: Run** `node --test skills/backlog-tick/tools/tick.test.mjs` — expected: cases 1, 3, 7, 8, 9, 10, 13, 15 and the `planReview` field asserts
-  FAIL; the rest may already pass (they pin unchanged behaviour).
+- [ ] **Step 2: Run** `node --test skills/backlog-tick/tools/tick.test.mjs` — expected: cases 1, 3, 7, 8, 9, 10 and the `planReview` field asserts FAIL;
+  the rest (11, 12, 13 among them — the `maxPlans` check already runs before the candidate search) may already pass: they pin unchanged behaviour.
 - [ ] **Step 3: Implement** the behaviour listed above in `tick.mjs`.
 - [ ] **Step 4: Run** `node --test skills/backlog-tick/tools/tick.test.mjs skills/backlog-tick/tools/tick-lib.test.mjs skills/backlog-tick/tools/tick-state.test.mjs`
-  — expected: all PASS except case 15, which waits on Task 3 (leave it failing; Task 3 turns it green — or land Task 3's reference edit first if executing
-  out of order is easier, and say so in the commit).
+  — expected: all PASS.
 - [ ] **Step 5: Run the twin guards** `pnpm exec jest test/guards/claim-window-twin.test.ts test/guards/execute-held-twin.test.ts test/guards/source-marker-twin.test.ts test/guards/lock-claim-twin.test.ts`
   — expected PASS (nothing they pin should move; a failure means the change touched a twin).
 - [ ] **Step 6: Commit** `skills/backlog-tick/tools/tick.mjs skills/backlog-tick/tools/tick.test.mjs`, message
@@ -162,7 +162,7 @@ Behaviour to implement:
 - Modify: `skills/backlog-tick/SKILL.md`:
   - description (lines 3–5): replace "groom one into a plan marked plan-review" with routing-only wording that no longer claims every plan is marked (e.g.
     "or groom one into a plan"). Keep `>-`, no `Trigger:` trailer.
-  - step 1 field list (~line 40): `groom` also carries `planReview` — `true` when the plan must land marked, `false` when `args` carries `--own-item`.
+  - step 1 field list (~line 40): `groom` also carries a TOP-LEVEL `planReview` (a boolean — not `caps.planReview`, the count) — `true` when the plan must land marked, `false` when `args` carries `--own-item`.
   - step 3 `ok` rule (lines 74–77): `ok` when groomed AND, if the verdict said `planReview: true`, marked; a `planReview: false` plan that came back marked
     anyway is still `ok`. Keep the "an unmarked plan would be executed unseen" reasoning, scoped to `planReview: true`.
   - step 4 final message (~line 108): "its plan awaits review" only when `planReview: true`, otherwise "its plan is ready to execute".
@@ -174,14 +174,17 @@ Behaviour to implement:
 - [ ] **Step 1: Write the failing prose pins** in `backlog.test.mjs`, one `test(…)` named for the seam, each `assert.ok(text.includes(needle), '<rule lost>')`:
   - `GROOM_TICK_MD` includes `` `--own-item` `` and states that a files project marks regardless (pick a needle phrase from your wording).
   - `skills/backlog-groom/SKILL.md` includes `--own-item`.
-  - `skills/backlog-tick/SKILL.md` includes `planReview` in step 3's rule and the phrase `its plan is ready to execute`; its description no longer includes
-    `marked plan-review`.
+  - `skills/backlog-tick/SKILL.md` includes both `planReview: true` and `planReview: false` (absent today — line 85's `item.planReview` must not satisfy the
+    pin) and the phrase `its plan is ready to execute`; its description no longer includes `marked plan-review`.
+  - In `skills/backlog-tick/tools/tick.test.mjs`, token/reference agreement (Review Focus 4): run `decide --dry-run` on Task 2 case 1's fixture, take the
+    token from its `args` (the word between `plan the fix ` and ` [backlog-tick]`), read `../../backlog-groom/references/backlog-tick.md` (a read, never an
+    import) and assert it contains that string. Name the test so its failure says the two skills disagree.
 - [ ] **Step 2: Run** `node --test skills/backlog/tools/backlog.test.mjs` — expected: the new pins FAIL.
 - [ ] **Step 3: Edit the three Markdown files** as listed. Existing pins in `backlog.test.mjs` (the `## Verify` / `## Assumptions (unattended)` case ~line
   3097) must keep passing — keep their needles' text intact.
 - [ ] **Step 4: Run** `node --test skills/backlog/tools/backlog.test.mjs skills/backlog-tick/tools/tick.test.mjs` and
-  `pnpm exec jest test/guards/skill-descriptions.test.ts` — expected: all PASS, Task 2's case 15 included.
-- [ ] **Step 5: Commit** the three Markdown files and `backlog.test.mjs`, message `feat(skills): groom and tick honour the own-item skip`.
+  `pnpm exec jest test/guards/skill-descriptions.test.ts` — expected: all PASS, the token/reference agreement case included.
+- [ ] **Step 5: Commit** the three Markdown files, `backlog.test.mjs` and `skills/backlog-tick/tools/tick.test.mjs`, message `feat(skills): groom and tick honour the own-item skip`.
 
 ### Task 4: Settings hint
 
