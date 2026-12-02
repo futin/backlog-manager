@@ -323,7 +323,9 @@ tracker issue whose API row carries `filedByUs: true` — set by the server's `m
 access, the same test as `unvetted` (#595) — writes none: `tick.mjs decide` prints `planReview: false` on the groom verdict and puts `--own-item` before the
 `[backlog-tick]` marker, the groom reference drops `--plan-review` from its one plan write on seeing that token, and the tick skill accepts the groom unmarked.
 The session never reads the author itself. Such a plan is executable at once, so its review moves to the PR an execute opens, and its
-`## Assumptions (unattended)` are read on the issue. Own items are groomed only while execute is not capped — the open `execute/*` PRs were counted and are
+`## Assumptions (unattended)` are read on the issue — unless Settings' low-risk auto-merge is on: then the tick's execute carries `--low-risk-auto-merge`, and
+a diff the classifier calls low-risk can merge with nobody reading the plan or the PR. That is the trust the setting already grants every executed plan, now
+reaching own plans one step earlier. Own items are groomed only while execute is not capped — the open `execute/*` PRs were counted and are
 under `maxPrs` — and otherwise the groom half of an `idle` reason reads `own-item grooms wait while execute is capped`; a full `maxPlans` pile still blocks
 every groom, own items included.
 

@@ -345,7 +345,10 @@ outsider's last gate, and the skip must not lift it. Every skew fails closed —
 review nobody needed. The skip removes the bound the mark gave: an unmarked plan never counts toward `maxPlans`, so a tick whose execute is capped would groom
 one own item per tick with nothing to stop the pile. Own items are therefore groomed only while execute is not capped (open `execute/*` PRs counted and under
 the cap) — which bounds the pile to about one unexecuted own plan, not exactly one, since a skipped execute lets the next uncapped tick groom another — and a
-full `maxPlans` pile of outsiders' plans still blocks own grooms too, because a person with that much to read is not asking for more work to land.
+full `maxPlans` pile of outsiders' plans still blocks own grooms too, because a person with that much to read is not asking for more work to land. The skip
+does NOT always leave a person in the loop: with Settings' low-risk auto-merge on, the next tick's execute of an own plan may arm auto-merge on a low-risk
+diff, so plan and PR can both land unread. That is deliberate — the user turned that setting on for exactly the small changes it admits, and asked to trust
+the process for their own issues — and it is why an outsider's plan keeps the mark: the gate a person must pass is the one in front of work nobody trusted.
 
 **What a tick never does** is the same list the spec's non-goals make, and each is a rule about who owns the thing: it never merges (`backlog-orchestrate` is
 the only skill that merges into a base), never commits a groom, never promotes an idea, never rejects, never asks a question (a scheduled step has nobody to
