@@ -1,10 +1,10 @@
 import { createHubHandler, type HubHandler, type LoadResult, type RowStatus, type State, type StatusLine, type WidgetDecl } from 'lookout-widgets';
 
 import { ATTENTION_RUN_STAGES, RUN_CLAIMED_STAGES } from '../../../shared/types';
-import type { OrchestratorRunsPayload, ProjectSummary, SectionCounts } from '../../../shared/types';
+import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, SectionCounts } from '../../../shared/types';
 
 /**
- * hub-widgets.ts — this board's three Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
+ * hub-widgets.ts — this board's four Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
  * package (#249, docs/subsystems/api.md "Hub widgets").
  *
  * **Read-only, and that is the point, not a v1 shortcut.** The package does no authentication, and Lookout's POST is server-to-server with no `Origin`
@@ -15,6 +15,11 @@ import type { OrchestratorRunsPayload, ProjectSummary, SectionCounts } from '../
  * **The `run` tile reads THIS machine's run files only** — `payload.runs`, never `payload.remote`. A remote run is another machine's to watch and to rescue,
  * which is the same posture the watchdog takes: it walks local runs and nothing else. A hub that wants that machine's state polls that machine's board.
  *
+ * **The `prs` tile goes through `PullRequestsService.list()`, so a hub poll can READ GitHub**: `list()` re-reads every repo older than `PR_TTL_MS`. That
+ * makes the hub the PR cache's second on-demand reader beside the shell's `PullRequestsProvider` — accepted, because a cache peek would leave the tile empty
+ * whenever no board tab is open, which is the normal case when looking from the phone (spec 2026-12-02-hub-open-prs-widget-design.md, "Source and cost").
+ * The TTL and the shared in-flight read keep a board tab plus the hub at one query per repo per minute.
+ *
  * Every tile opens `/` because the client has no URL routing: Board, Runs, Archive and Settings are in-app state, so there is no deeper link to give.
  * No `icon` either: the board's favicon is a `data:` URI in `client/index.html` and the contract wants a relative path — an invalid icon is dropped anyway.
  *
@@ -24,6 +29,7 @@ import type { OrchestratorRunsPayload, ProjectSummary, SectionCounts } from '../
 export interface HubSources {
   projects: () => Promise<ProjectSummary[]>;
   runs: () => OrchestratorRunsPayload;
+  prs: () => Promise<PullRequestsPayload>;
 }
 
 /** `2 bugs`, `1 task` — the one pluralisation every caption and subtitle here goes through. */
@@ -124,11 +130,62 @@ export function runStatus(payload: OrchestratorRunsPayload): LoadResult['status'
   return { ...best, lines };
 }
 
+/** One repo's open-PR count as a colour: 1 is fine, 2-3 worth a look, 4 or more too many open (the user's bands, spec Goal 4). */
+function prBand(total: number): State {
+  if (total >= 4) return 'error';
+  if (total >= 2) return 'warn';
+  return 'ok';
+}
+
+/** `futin/lookout` → `lookout`. */
+function shortName(repo: string): string {
+  return repo.slice(repo.indexOf('/') + 1);
+}
+
+/**
+ * The `prs` status: are there open PRs, and how many in each repo. First match wins: no token, no repos, nothing readable, then the count.
+ *
+ * A repo the token cannot read (`forbidden`, `not-found`) is left out, as the PRs page hides it. A repo whose last read failed otherwise still counts its
+ * last known `total`. "Nothing readable" is no counted repo with a successful read (`polledAt`): a never-read repo carries `total: 0`, so without it a
+ * GitHub outage after a restart would say `no open PRs`. Its `detail` is the first non-null one in payload order.
+ *
+ * Lines are the repos with at least one PR, highest count first, ties in payload order; each is coloured by its own count, and the headline takes the worst
+ * line, never the total, so seven repos with one PR each stay green. A short name two lines share is shown as `owner/repo` on both.
+ */
+export function openPrs(payload: PullRequestsPayload): LoadResult['status'] {
+  if (!payload.token) return { state: 'idle', label: 'GitHub not connected' };
+  if (payload.repos.length === 0) return { state: 'idle', label: 'no GitHub repos' };
+
+  const counted = payload.repos.filter((r) => r.access !== 'forbidden' && r.access !== 'not-found');
+  if (!counted.some((r) => r.polledAt !== null)) {
+    const detail = payload.repos.find((r) => r.detail !== null)?.detail;
+    return detail ? { state: 'warn', label: 'cannot read PRs', detail } : { state: 'warn', label: 'cannot read PRs' };
+  }
+
+  // Array#sort is stable, so repos of one count keep payload order.
+  const busy: PrRepoView[] = counted.filter((r) => r.total > 0).sort((x, y) => y.total - x.total);
+  if (busy.length === 0) return { state: 'idle', label: 'no open PRs' };
+
+  const shorts = busy.map((r) => shortName(r.repo));
+  let best: State = 'idle';
+  let sum = 0;
+  const lines: StatusLine[] = busy.map((r, i) => {
+    const state = prBand(r.total);
+    if (SEVERITY[state] > SEVERITY[best]) best = state;
+    sum += r.total;
+    const label = shorts.indexOf(shorts[i]) === shorts.lastIndexOf(shorts[i]) ? shorts[i] : r.repo;
+    return { label, value: String(r.total), state };
+  });
+  return { state: best, label: `${sum} open`, lines };
+}
+
 export function createBacklogHub(sources: HubSources): HubHandler {
   const widgets: WidgetDecl[] = [
     { id: 'open-total', title: 'Open work', render: 'stat', refreshSeconds: 60, open: '/', load: async () => openTotal(await sources.projects()) },
     { id: 'projects', title: 'Projects', render: 'list', refreshSeconds: 60, open: '/', load: async () => projectRows(await sources.projects()) },
-    { id: 'run', title: 'Orchestrator', render: 'status', refreshSeconds: 15, open: '/?section=runs&runs=history', load: () => runStatus(sources.runs()) }
+    { id: 'run', title: 'Orchestrator', render: 'status', refreshSeconds: 15, open: '/?section=runs&runs=history', load: () => runStatus(sources.runs()) },
+    // 60 s: the PR cache's own TTL (`PR_TTL_MS`), so a poll never asks fresher than the cache serves.
+    { id: 'prs', title: 'Open PRs', render: 'status', refreshSeconds: 60, open: '/', load: async () => openPrs(await sources.prs()) }
   ];
   return createHubHandler({ app: { name: 'backlog-manager' }, widgets });
 }
