@@ -970,6 +970,20 @@ test('own item: the lock and last-decide.json store nothing new', async (t) => {
   assert.deepEqual(Object.keys(readJson(path.join(fx.lockDir, 'last-decide.json')).caps).sort(), ['maxPlans', 'maxPrs', 'openPrs', 'planReview']);
 });
 
+// The token is a contract between two skills: tick.mjs prints it, backlog-groom's tick reference tells the groom session what it means. A rename on one
+// side alone would leave the session reading a token it does not know — and a session that does not recognise it writes the mark, so the failure is silent
+// (every own plan waits for review again). Read the reference as text, never import it: one skill's tools/ never imports another's.
+test('own item: the skip token tick.mjs prints is the one backlog-groom/references/backlog-tick.md names — the two skills disagree otherwise', async (t) => {
+  const fx = project(t, { tracker: true });
+  const v = await decideTracker(fx, [OWN_BUG(fx)]);
+  const m = /plan the fix (\S+) \[backlog-tick\]$/.exec(v.args);
+  assert.ok(m, `no token between "plan the fix " and " [backlog-tick]" in ${JSON.stringify(v.args)}`);
+  const token = m[1];
+  assert.ok(token.startsWith('--'), `the token ${token} is not a flag`);
+  const ref = fs.readFileSync(fileURLToPath(new URL('../../backlog-groom/references/backlog-tick.md', import.meta.url)), 'utf8');
+  assert.ok(ref.includes(token), `tick.mjs prints ${token} but backlog-groom/references/backlog-tick.md never names it`);
+});
+
 // --- recover -------------------------------------------------------------
 
 const staleLock = (kind, id, at = ago(4 * 60 * MIN)) => ({ host: 'h', verdict: { kind, id }, base: 'main', at });

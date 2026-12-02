@@ -2,10 +2,11 @@
 
 Read this file **in full, once**, when the words that came with the trigger carry `[backlog-tick]` anywhere after the id — before `show`. A session without that
 token never opens it. The token means `backlog-tick` dispatched this session on its own, with nobody watching: the prompt is exactly `<id>, plan the fix
-[backlog-tick]` (a bug) or `<id>, promote it to a task [backlog-tick]` (a refactor), and that prompt IS the item-and-verdict confirmation "Mark it in progress"
-asks for, so `start` runs as the very next command after `show`. Everything in SKILL.md still holds except where this file narrows it. A reference file is read
-with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in: replace it in any command copied from here with the absolute path SKILL.md's own commands
-show.
+[backlog-tick]` (a bug) or `<id>, promote it to a task [backlog-tick]` (a refactor) — or either one with `--own-item` just before the marker
+(`<id>, plan the fix --own-item [backlog-tick]`), which only changes the plan-review mark below — and that prompt IS the item-and-verdict confirmation "Mark it
+in progress" asks for, so `start` runs as the very next command after `show`. Everything in SKILL.md still holds except where this file narrows it. A
+reference file is read with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in: replace it in any command copied from here with the absolute
+path SKILL.md's own commands show.
 
 ## Two verdicts, and the ones that do not exist
 
@@ -22,10 +23,11 @@ Nobody is there to answer, and an unanswered question parks the whole tick.
   work" or to settle a promote's open questions with the user, settle each one inline instead: pick the most conservative answer the code supports, and write it
   down.
 - **The unattended groom writes `## Verify` too**, to SKILL.md's contract (Promote step 4): after `## Fix` on a bug, after `## Done when` on a task, in the
-  same write as the plan — so the person approving the plan also approves the checklist the execute session will prove.
+  same write as the plan — so the person who reads the plan also reads the checklist the execute session will prove: before executing it when the plan is
+  marked, on the PR's issue when `--own-item` left it unmarked.
 - **Every open question you settled is listed, with the answer you chose, under a `## Assumptions (unattended)` heading** — the last heading of the body,
-  after `## Verify`. It is what the person approving the plan reads first. The heading is always written: with no open questions it holds the single line
-  `None.`, so a reviewer never has to wonder whether the section was forgotten.
+  after `## Verify`. It is what the person reading the plan reads first — before executing it when marked, on the PR's issue when not. The heading is
+  always written: with no open questions it holds the single line `None.`, so a reviewer never has to wonder whether the section was forgotten.
 - A promote's `## Plan` is written straight from what you settled — the "small change" route in Promote step 2, never the "project with a written design" one
   that writes a spec and invokes `superpowers:writing-plans`. It must still be real and substantive: `backlog-execute` refuses a placeholder, and under a
   tick that refusal is a wasted PR slot.
@@ -35,6 +37,12 @@ Nobody is there to answer, and an unanswered question parks the whole tick.
 A plan written here has not been read by a person, and `backlog-execute` refuses an item carrying the mark, so the mark is what keeps an unattended plan from
 being executed unseen. It is written **in the same write as the plan, never in a later one**: between two writes the item would be groomed and unmarked, which
 is exactly what an orchestrator run or an execute session treats as ready.
+
+**One exception: `--own-item` in the prompt.** `tick.mjs` puts that token before the marker only on a tracker project, and only when a repo writer filed the
+issue — the person trusts their own issues to the process, so the plan is written WITHOUT the mark and an execute may pick it up straight away. On a tracker
+project, then, drop `--plan-review` from the one `body` call or the `new tasks … --from` call below and change nothing else. The decision is `tick.mjs`'s, never
+this session's: do not read the issue's author, and do not omit the mark for any other reason. Files are the other way round: **a files project writes the mark
+whatever the prompt carries** — a files item has no author to trust, so a token reaching one is a mistake to ignore, never a licence.
 
 | Verdict | Files project | Tracker project |
 | --- | --- | --- |

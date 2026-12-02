@@ -3113,6 +3113,31 @@ test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ne
   )
 })
 
+const TICK_SKILL_MD = fileURLToPath(new URL('../../backlog-tick/SKILL.md', import.meta.url))
+
+// The own-item skip is three files agreeing: tick.mjs decides (`planReview` on the groom verdict, `--own-item` in its args), the groom reference obeys the
+// token, and the tick skill judges the groom's result by `planReview` rather than by "every plan is marked". tick.test.mjs pins that the token the tool prints
+// is the one the reference names; these pins keep each file's half of the rule from being edited away.
+test('backlog-groom omits the plan-review mark only on --own-item, and backlog-tick judges a groom by planReview', () => {
+  const ref = flat(GROOM_TICK_MD)
+  for (const [needle, rule] of [
+    ['`--own-item`', 'the groom reads the --own-item token'],
+    ['a files project writes the mark whatever the prompt carries', 'a files project marks regardless of the token'],
+  ]) {
+    assert.ok(ref.includes(needle), `backlog-groom/references/backlog-tick.md lost the rule: ${rule} (${needle})`)
+  }
+  assert.ok(flat(GROOM_SKILL_MD).includes('--own-item'), 'backlog-groom/SKILL.md lost the --own-item exception to the plan-review mark')
+  const tick = flat(TICK_SKILL_MD)
+  for (const [needle, rule] of [
+    ['planReview: true', 'a marked plan is required only when the verdict says planReview: true'],
+    ['planReview: false', 'a planReview: false groom is ok unmarked'],
+    ['its plan is ready to execute', 'the final message for an unmarked own-item plan'],
+  ]) {
+    assert.ok(tick.includes(needle), `backlog-tick/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
+  assert.ok(!tick.includes('marked plan-review'), 'backlog-tick/SKILL.md still claims every groom is marked plan-review')
+})
+
 test('backlog-capture gives a task the ## Verify slot after ## Done when, and a bug none', () => {
   const text = flat(VERIFY_CAPTURE_MD)
   assert.ok(
