@@ -540,17 +540,36 @@ async function cmdDecide(argv) {
   }
 
   // 6. Groom, when the plan-review pile has room.
+  //
+  // A groom of an item a repo writer filed (`filedByUs: true`, which only the server's `mapIssue` writes) skips the `plan-review` mark: the person who would
+  // approve the plan is the person who filed it, and approving every own plan by hand had become a rubber stamp. But an UNMARKED plan never counts toward
+  // `maxPlans` — that count reads the mark — so the pile cap alone would let a tick whose execute is capped groom one own item per tick with no bound,
+  // stacking plans nobody executes. Hence the throttle: own items are groomed only while execute is NOT capped, i.e. step 5 counted the open PRs, found room
+  // and simply had nothing ready (`ownAllowed`). A failed or untrustworthy count (`openPrs === null`) throttles too: it is the same "cannot prove room" that
+  // stops execute. What it does NOT guarantee: one unexecuted own plan at most. A tick that grooms one is followed by a tick that may execute it — or may
+  // not (the plan fails its own gates, execute is skipped by a failure record), and then the next uncapped tick grooms another. It bounds the pile by the
+  // execute cap's own cadence, not by a count. And `maxPlans` still blocks own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says
+  // a person is behind on review, and adding even unmarked plans then only adds to what they will find (spec, autopilot decision 4).
+  const ownAllowed = caps.openPrs !== null && caps.openPrs < caps.maxPrs;
   let groomWhy;
   let groom = null;
   if (caps.planReview >= caps.maxPlans) groomWhy = `${caps.planReview} plans awaiting review (cap ${caps.maxPlans})`;
   else {
-    groom = tracker ? await trackerGroomCandidate(ctx, mine, state) : filesGroomCandidate(ctx, state);
-    if (groom === null) groomWhy = 'no ungroomed bug or refactor';
+    let throttled = false;
+    if (tracker) ({ item: groom, throttled } = await trackerGroomCandidate(ctx, mine, state, ownAllowed));
+    else groom = filesGroomCandidate(ctx, state);
+    if (groom === null) groomWhy = throttled ? 'own-item grooms wait while execute is capped' : 'no ungroomed bug or refactor';
   }
   if (groom !== null) {
-    const args = groom.section === 'bugs' ? `${groom.id}, plan the fix ${MARKER}` : `${groom.id}, promote it to a task ${MARKER}`;
+    // Strictly `=== true`, and only on a tracker project: an absent key (an older server, a fixture, a missed mapping), a string `'true'` and every files item
+    // read as "not ours" and keep the mark — the failure mode of this flag is one extra review, never one missing. For a refactor `groom` is the refactor's own
+    // row, so the REFACTOR's author decides, read before the promote creates the task. The token rides `args` (the skill omits `--plan-review` only on
+    // seeing it) and `planReview` rides the verdict for the board's log; neither reaches the lock, which stores `{ kind, id }` alone.
+    const planReview = !(tracker && groom.filedByUs === true);
+    const own = planReview ? '' : ' --own-item';
+    const args = groom.section === 'bugs' ? `${groom.id}, plan the fix${own} ${MARKER}` : `${groom.id}, promote it to a task${own} ${MARKER}`;
     const reason = `groom ${groom.id} (execute: ${executeWhy})`;
-    return act(dir, ctx, base, now, opts, caps, say, { kind: 'groom', id: groom.id, reason, skill: 'backlog-groom', args });
+    return act(dir, ctx, base, now, opts, caps, say, { kind: 'groom', id: groom.id, reason, skill: 'backlog-groom', args, extra: { planReview } });
   }
 
   // 7. Nothing.
@@ -722,16 +741,25 @@ function filesGroomCandidate({ root }, state) {
   return null;
 }
 
-async function trackerGroomCandidate({ root }, mine, state) {
-  const items = mine.filter((it) => it.status === 'open' && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors'));
+// `ownAllowed` false (execute capped, step 6 says why) drops every item a repo writer filed BEFORE `groomTaken`, the body read and the failure record, and
+// `throttled` reports that at least one was dropped — so the idle reason names the throttle whenever an own item was waiting, even one those later checks
+// would have skipped too. It answers `{ item, throttled }`; `item` is `null` when nothing qualified.
+async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
+  let items = mine.filter((it) => it.status === 'open' && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors'));
+  let throttled = false;
+  if (!ownAllowed) {
+    const others = items.filter((it) => it.filedByUs !== true);
+    throttled = others.length < items.length;
+    items = others;
+  }
   for (const it of orderGroom(items)) {
     if (groomTaken(root, it.id)) continue;
     const body = await issueBody(it.path);
     if (body === null) continue;
     if (isSkipped(state.items[it.id], contentHash(body), 'groom')) continue;
-    return it;
+    return { item: it, throttled };
   }
-  return null;
+  return { item: null, throttled };
 }
 
 // --- recover -------------------------------------------------------------

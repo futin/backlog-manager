@@ -52,7 +52,11 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   frontmatter line on a files project, written in the SAME write as the plan — `backlog.mjs body|new --plan-review`, or the frontmatter groom prints — so no
   moment exists where an approved-looking plan has no mark, and every gate refuses it with one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
   `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and the execute skill): the board's Run, the server's `plan`/`dispatch` ladder
-  (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write. A tick never merges, never commits a groom,
+  (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write.
+  The mark is written for an outsider-filed tracker item and on every files project; a groom whose verdict carries
+  `planReview: false` — `args` with `--own-item` before the marker, chosen by `decide` from the API row's `filedByUs: true` — writes none, and is offered only
+  while execute is not capped (open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads `own-item grooms wait while execute is
+  capped`, and a full `maxPlans` pile blocks it like any groom. A tick never merges, never commits a groom,
   never promotes an idea, never rejects, never asks and never leaves anything running — save an execute that carries `--low-risk-auto-merge`, which may leave an
   auto-merge armed on its own PR (GitHub merges it, not the tick) and may wait up to 45 minutes for it while holding the lock, which is why `decide` appends the
   flag only when `--lock-ttl` is at least 180. `decide --peek` runs the same ladder with dry-run's lock semantics (no
@@ -120,7 +124,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   which round-trip unknown keys and the body byte-for-byte; "in progress" is decided in the client. `groomed-at:` (#322) is an anchor, not a lifecycle key:
   `new` stamps `HEAD` for a bug or task (a tracker body's one `bm:groomed-at` footer, kept to one by `body`), a groom `stop` re-stamps it, and nothing else
   writes it — `drift <id>` derives from it and stores nothing. `plan-review: true` (backlog-tick) is the other non-lifecycle key a tool-written item can carry,
-  `runner-fix:`'s family — a GATE, not a lifecycle key, and not a status: a tick's groom writes it in the same write as the plan, every execute gate refuses an
+  `runner-fix:`'s family — a GATE, not a lifecycle key, and not a status: a files project's tick groom always writes it
+  in the same write as the plan (no own-item skip there), every execute gate refuses an
   item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
   counting, so a hand-typed `plan-review: yes` still gates. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)

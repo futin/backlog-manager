@@ -336,6 +336,20 @@ an item carrying both says the PR, the stronger fact, since a PR means the plan 
 project — the board reads the working tree, so a line deleted but not yet committed still disables Run (the conservative direction), while the tick and the
 orchestrator read `<base>`, the tree an execute worktree is cut from, so approval there is delete-and-commit.
 
+**Except a plan for an issue we filed.** The user approved every plan a tick wrote for an issue they or a teammate had filed, so the mark there was a click
+and no check: they asked for the work and trust the process that planned it. Authorship is the one fact that tells a plan nobody trusted asked for apart from
+ours, so the skip keys on the AUTHOR (`filedByUs` on the API row, the same `trustedAssociation` test `unvetted` uses) and on nothing the plan or the groom
+says. It cannot key on `unvetted` instead: a tick's own groom pins an outsider's body, which clears `unvetted`, so after the groom `plan-review` is the
+outsider's last gate, and the skip must not lift it. Every skew fails closed — an older server that sends no `filedByUs`, a value that is not literally
+`true`, a files project (whose items have no author) and a groom skill that does not know `--own-item` all write the mark, so the worst a mismatch costs is a
+review nobody needed. The skip removes the bound the mark gave: an unmarked plan never counts toward `maxPlans`, so a tick whose execute is capped would groom
+one own item per tick with nothing to stop the pile. Own items are therefore groomed only while execute is not capped (open `execute/*` PRs counted and under
+the cap) — which bounds the pile to about one unexecuted own plan, not exactly one, since a skipped execute lets the next uncapped tick groom another — and a
+full `maxPlans` pile of outsiders' plans still blocks own grooms too, because a person with that much to read is not asking for more work to land. The skip
+does NOT always leave a person in the loop: with Settings' low-risk auto-merge on, the next tick's execute of an own plan may arm auto-merge on a low-risk
+diff, so plan and PR can both land unread. That is deliberate — the user turned that setting on for exactly the small changes it admits, and asked to trust
+the process for their own issues — and it is why an outsider's plan keeps the mark: the gate a person must pass is the one in front of work nobody trusted.
+
 **What a tick never does** is the same list the spec's non-goals make, and each is a rule about who owns the thing: it never merges (`backlog-orchestrate` is
 the only skill that merges into a base), never commits a groom, never promotes an idea, never rejects, never asks a question (a scheduled step has nobody to
 answer, and an

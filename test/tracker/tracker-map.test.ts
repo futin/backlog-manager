@@ -68,7 +68,10 @@ const BASE: BacklogItem = {
   source: 'github',
   url: 'https://github.com/futin/x/issues/31',
   assignee: null,
-  untyped: false
+  untyped: false,
+  // The default fixture carries no `author_association`, which `trustedAssociation` trusts (the shared "absent is trusted" rule), so every case that
+  // spreads BASE maps an item filed by us. The `filedByUs` describe below pins the untrusted rows.
+  filedByUs: true
 };
 
 /** A claim, with only the fields a case cares about spelled out. */
@@ -332,8 +335,10 @@ describe('issue → BacklogItem', () => {
  * `unvetted` (#341): a bug or task whose AUTHOR is outside the repository and whose body no trusted claim has pinned. Every gate that reads `planReview`
  * reads this too, so a case that maps it wrong is an outsider's plan executed on this machine.
  */
+/** A groomed bug body, shared by `unvetted` and `filedByUs` — both rules key on the author, and the second's pinned-outsider case needs the first's pin. */
+const GROOMED = '## Symptom\n\nx\n\n## Cause\n\nc\n\n## Fix\n\nf\n';
+
 describe('unvetted', () => {
-  const GROOMED = '## Symptom\n\nx\n\n## Cause\n\nc\n\n## Fix\n\nf\n';
   const outsider = { body: GROOMED, author_association: 'NONE' };
 
   it('marks a groomed bug filed by an outsider with no claims unvetted, and leaves groomed as the headings say', () => {
@@ -428,6 +433,45 @@ describe('unvetted', () => {
 
   it.each(['type:idea', 'type:refactor'])('never marks a %s, which nothing executes', (label) => {
     expect('unvetted' in (map({ ...outsider, labels: [{ name: label }] })?.item ?? {})).toBe(false);
+  });
+});
+
+/**
+ * `filedByUs`: the bare authorship fact `tick.mjs decide` reads to skip the `plan-review` mark on a groom of our own item. Positive on purpose — an absent
+ * key reads "not ours" and the groom marks — so every case below asserts PRESENCE (`toBe(true)`) or ABSENCE (`'filedByUs' in item`), never a `false` value.
+ */
+describe('filedByUs', () => {
+  const has = (item: BacklogItem | undefined): boolean => 'filedByUs' in (item ?? {});
+
+  it('sets filedByUs on an issue whose author is the OWNER, whatever the write lookup says', () => {
+    expect(map({ author_association: 'OWNER', user: { login: 'o' } }, [], () => false)?.item.filedByUs).toBe(true);
+  });
+
+  it.each(['MEMBER', 'COLLABORATOR'])('sets filedByUs on a %s author whose write permission is confirmed', (association) => {
+    expect(map({ author_association: association, user: { login: 'writer' } }, [], (l) => l === 'writer')?.item.filedByUs).toBe(true);
+  });
+
+  it.each([undefined, false])('puts no filedByUs key on a MEMBER whose write lookup answers %s (fails closed)', (verdict) => {
+    expect(has(map({ author_association: 'MEMBER', user: { login: 'reader' } }, [], () => verdict)?.item)).toBe(false);
+  });
+
+  it.each(['NONE', 'CONTRIBUTOR'])('puts no filedByUs key on a %s author', (association) => {
+    expect(has(map({ author_association: association, user: { login: 'x' } })?.item)).toBe(false);
+  });
+
+  it.each(['type:refactor', 'type:idea'])('holds for a %s, not only bugs and tasks — a refactor promote reads the refactor author', (label) => {
+    expect(map({ labels: [{ name: label }], author_association: 'OWNER', user: { login: 'o' } })?.item.filedByUs).toBe(true);
+    expect(has(map({ labels: [{ name: label }], author_association: 'NONE', user: { login: 'x' } })?.item)).toBe(false);
+  });
+
+  it('leaves a pinned outsider bug neither filedByUs nor unvetted — a pin vets the body, never the author', () => {
+    const item = map({ body: GROOMED, author_association: 'NONE' }, [claim({ pin: bodyHash(GROOMED) })])?.item;
+    expect(has(item)).toBe(false);
+    expect('unvetted' in (item ?? {})).toBe(false);
+  });
+
+  it('sets filedByUs on an issue with no author_association — the shared "absent is trusted" rule', () => {
+    expect(map()?.item.filedByUs).toBe(true);
   });
 });
 

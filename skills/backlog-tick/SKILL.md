@@ -1,8 +1,8 @@
 ---
 name: backlog-tick
 description: >-
-  Run one unattended unit of backlog work per scheduled tick, only when the project is idle: execute a ready bug or task to a PR, or groom one into a plan
-  marked plan-review. Started by a dashboard job.
+  Run one unattended unit of backlog work per scheduled tick, only when the project is idle: execute a ready bug or task to a PR, or groom one into a plan.
+  Started by a dashboard job.
 trigger: /backlog-tick
 disable-model-invocation: true
 ---
@@ -40,7 +40,9 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-tick/tools/tick.mjs" decide <the trig
 It prints ONE JSON line: `verdict`, `reason`, `root`, `caps`, `dryRun`, and for `execute` / `groom` also `id`, `skill` and `args`; for `recover` also `stop`,
 and `id` when a lock was readable; an `execute` also carries `lowRiskAutoMerge` — `true` when `args` carries `--low-risk-auto-merge` (the machine's setting is
 on and the lock TTL is at least 180 minutes), `false` when the setting is off, or `"off: lock TTL <n> min < 180"` when the setting was on but a shorter
-`--lock-ttl` vetoed it. `root` is the project's main checkout (`null` when the cwd is not one); step 3 runs from it.
+`--lock-ttl` vetoed it. A `groom` also carries a top-level boolean `planReview` (not `caps.planReview`, which is the count of plans awaiting review):
+`planReview: true` when the plan must land with the `plan-review` mark, `planReview: false` when `args` carries `--own-item` — a tracker issue a repo writer
+filed, whose plan the groom writes unmarked. `root` is the project's main checkout (`null` when the cwd is not one); step 3 runs from it.
 On `execute` and `groom` it has taken the lock; from here to step 3 the lock is held, and only `record` releases it.
 
 **`dryRun` is `true` — whatever the verdict, run nothing and record nothing:** no lock was taken and no `stop` is safe. The final message is the `verdict` and
@@ -71,9 +73,11 @@ Decide `ok` or `failed` from what the skill left behind, never from how confiden
 | `execute` | the skill's final message ends with a PR URL on a line of its own | anything else — reason: its `failed:` line, or a one-line summary |
 | `groom` | the item is groomed afterwards (below) | anything else, a skill that wrote nothing included — same reason |
 
-A groom is `ok` only when the item is groomed AND carries the `plan-review` mark: a **bug** has `## Cause` and `## Fix` filled, neither a deferral
-(`unknown`, `Not decided`, `TBD`, …), and the mark; a **refactor** was promoted to a task that has a plan and the mark. Anything else is `failed` — a bug groom that ends still ungroomed, recorded `ok`,
-would be re-picked every tick, and an unmarked plan would be executed unseen. Read it back, read-only, on the bug's id, or on the new task id the groom printed
+A groom is `ok` only when the item is groomed AND, when step 1 said `planReview: true`, carries the `plan-review` mark: a **bug** has `## Cause` and `## Fix`
+filled, neither a deferral (`unknown`, `Not decided`, `TBD`, …), and the mark; a **refactor** was promoted to a task that has a plan and the mark. Under
+`planReview: false` the mark is not required — the plan was meant to land unmarked — and a plan that came back marked anyway is still `ok`: it only waits for a
+review it did not need. Anything else is `failed` — a bug groom that ends still ungroomed, recorded `ok`, would be re-picked every tick, and under
+`planReview: true` an unmarked plan would be executed unseen. Read it back, read-only, on the bug's id, or on the new task id the groom printed
 — that new id is for this read-back ONLY:
 
 ```bash
@@ -105,7 +109,8 @@ A halted project is reset on the board (Runs › Ticks), not by `forget`, which 
 
 ## 4. Final message
 
-One short paragraph: what was done, the PR URL (execute) or the item groomed and that its plan awaits review (groom), or why nothing was done. A `failed` tick
+One short paragraph: what was done, the PR URL (execute) or the item groomed and, for a groom, `its plan awaits review` when step 1 said
+`planReview: true`, otherwise `its plan is ready to execute`, or why nothing was done. A `failed` tick
 still ends as an ordinary result — the run log is the signal, and a push per failed night would be noise — so do not escalate it. A `record` that exited
 non-zero replaces the paragraph with its stderr line (see Rules). When the execute's final message carries `low-risk:` and `auto-merge:` lines (the flag was
 passed), copy them into this paragraph — never into `record`'s `--reason`: a PR that opened is `ok` whatever auto-merge did, so a repo that refuses auto-merge

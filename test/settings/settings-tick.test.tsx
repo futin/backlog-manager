@@ -103,6 +103,11 @@ describe('TickGroup', () => {
     // Each hint names the job flag that still wins over the setting.
     expect(screen.getByText('--max-plans')).toBeInTheDocument();
     expect(screen.getByText('--max-prs')).toBeInTheDocument();
+    // The plans hint also says which plans the cap never counts: a groom of an issue a repo writer filed skips review (backlog-tick's own-item skip), so
+    // a person reading "stops grooming once this many plans wait" is not left wondering why own plans pile past it. textContent, so the <code> vanishes.
+    expect(screen.getByText('--max-plans').parentElement?.textContent).toBe(
+      'A tick stops grooming once this many plans wait for review. A plan for an issue filed by a repo writer skips review and is not counted. A job’s --max-plans overrides it.',
+    );
   });
 
   it('posts {maxPlans: 4} once — only the key that was picked — and shows the answer', async () => {

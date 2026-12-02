@@ -24,7 +24,8 @@ which is why the two verdicts that produce one end by saying so out loud (see "G
 The token `[backlog-tick]` anywhere after the id means `backlog-tick` dispatched this session unattended, and this file is read narrowed. Only two verdicts
 exist — plan a bug's fix, or promote a refactor to a task — never a reject, an out-of-scope or an idea's promotion. Never ask: do not invoke
 `superpowers:brainstorming` or `superpowers:writing-plans`, settle each open question inline and list it, with the answer chosen, under `## Assumptions
-(unattended)` in the plan. The plan carries the `plan-review` mark, written in the same write as the plan and never after it. A cause you cannot find with
+(unattended)` in the plan. The plan carries the `plan-review` mark, written in the same write as the plan and never after it — unless the prompt carries
+`--own-item` on a tracker project, which writes the plan unmarked. A cause you cannot find with
 confidence, an item that should be rejected, or any refusal writes no verdict, runs your own `stop` as usual and ends with one line starting `failed:` and the
 reason — and on a files project never takes over a `started:` marker you did not set. Read
 `${CLAUDE_PLUGIN_ROOT}/skills/backlog-groom/references/backlog-tick.md` in full, before `show`: it holds the mark's spelling per source and the stops.
