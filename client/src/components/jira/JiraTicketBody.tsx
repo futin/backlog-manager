@@ -9,12 +9,11 @@ import { setJiraDetailTab, useJiraDetailTab, type DetailTab } from '../../hooks/
 import { useNow } from '../../hooks/useNow';
 import { useParentRead } from '../../hooks/useParentRead';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
-import { sendJson } from '../../lib/http';
 import { elapsedSince } from '../../lib/item-age';
 import {
-  failureOf,
   fetchJiraWorktrees,
   modalTree,
+  postJiraWrite,
   stopJira,
   ticketWorktrees,
   unlinkJira,
@@ -65,15 +64,6 @@ import { WorktreesFold } from './WorktreesList';
  * `JiraAgentTab` (spec §5: the gate line, the live cards or the empty band, History folded) and Children & comments is `JiraChildrenTab` (spec §6: two
  * folds); a fold's open state is per ticket in both, and both take their writes and walk steps from this body.
  */
-
-/**
- * POSTs one issue write and resolves when it LANDED: a non-OK answer rejects with `failureOf`'s sentence, a dropped request with the network's own error.
- * The 200's body is not read — `reread: false` is the SERVER's re-read failing after the write stood, and must not turn a landed write into an error.
- */
-async function postWrite(path: 'assign' | 'transition', body: Record<string, string>): Promise<void> {
-  const res = await sendJson(`/api/jira/issue/${path}`, body);
-  if (!res.ok) throw new Error(await failureOf(res));
-}
 
 const TAB_LABEL: Record<DetailTab, string> = { ticket: 'Ticket', delivery: 'Delivery', agent: 'Agent', children: 'Children & comments' };
 
@@ -227,7 +217,7 @@ export function JiraTicketBody({
   /** An Assign or a Move: one guard, one error line, one key stamp; a landed one asks the frame to re-read only while its key is still shown. */
   const write = (path: 'assign' | 'transition', body: Record<string, string>): void => {
     const asked = issue.key;
-    run(() => postWrite(path, body), {
+    run(() => postJiraWrite(path, body), {
       onSuccess: () => {
         reload();
         onWrote(keyRef.current === asked);

@@ -1262,6 +1262,63 @@ export function transitionOptions(transitions: readonly JiraTransition[]): { val
   return transitions.map((t) => ({ value: t.id, label: (landings.get(t.to.name) ?? 0) > 1 ? t.name : t.to.name }));
 }
 
+/** The board's three drop zones: the transitions landing in each column's status category, in Jira's own order. */
+export type JiraZones = Record<JiraColumnSlug, JiraTransition[]>;
+
+/**
+ * Where a card can be dropped, from its issue's current status and the transitions Jira offers it. A transition lands in the column of its `to.category`
+ * (the one `JIRA_COLUMNS` table `columnOf` reads, so the board and the drop zones cannot disagree; an unknown category is `todo`, as there). The one
+ * transition landing in the status the issue already has is dropped, compared by status NAME only — a category is not a status, and `To Do` → `In Review`
+ * (both `new`) is a real move. Two transitions into one status are both kept, in input order: the caller's menu tells them apart by their own names.
+ */
+export function transitionZones(current: JiraIssue['status'], transitions: readonly JiraTransition[]): JiraZones {
+  const zones: JiraZones = { todo: [], doing: [], done: [] };
+  for (const t of transitions) {
+    if (t.to.name === current.name) continue;
+    zones[JIRA_COLUMNS.find((c) => c.category === t.to.category)?.slug ?? 'todo'].push(t);
+  }
+  return zones;
+}
+
+/** Every transition in the zones, in reading order — `todo`, `doing`, `done`, each in Jira's order — the order a keyboard menu lists them. */
+export function zoneOrder(zones: JiraZones): JiraTransition[] {
+  return JIRA_COLUMNS.flatMap((c) => zones[c.slug]);
+}
+
+/** A card moved on the board and not yet confirmed by a poll: the status it lands in, and when the write landed (`null` while it is still in flight). */
+export interface JiraMove {
+  to: JiraTransition['to'];
+  landedAt: number | null;
+}
+
+/**
+ * How long a landed move holds its card in the new column before the polled status is trusted again. Jira's search index trails a transition by seconds, so
+ * a poll right after the write can still return the OLD status and would snap the card back.
+ */
+export const MOVE_SETTLE_MS = 30_000;
+
+/**
+ * The polled issues with each pending move laid over them: a moved issue is a new object whose `status` is the move's `to`. Returns the SAME array when there
+ * is nothing to patch, so a memo keyed on the list does not recompute for every poll that carries no move.
+ */
+export function withMoves(issues: readonly JiraIssue[], moves: ReadonlyMap<string, JiraMove>): readonly JiraIssue[] {
+  if (moves.size === 0 || !issues.some((i) => moves.has(i.key))) return issues;
+  return issues.map((i) => {
+    const move = moves.get(i.key);
+    return move === undefined ? i : { ...i, status: move.to };
+  });
+}
+
+/**
+ * POSTs one issue write and resolves when it LANDED: a non-OK answer rejects with `failureOf`'s sentence, a dropped request with the network's own error.
+ * The 200's body is not read — `reread: false` is the SERVER's re-read failing after the write stood, and must not turn a landed write into an error.
+ * Lifted from the ticket body when the board's drag became its second caller.
+ */
+export async function postJiraWrite(path: 'assign' | 'transition', body: Record<string, string>): Promise<void> {
+  const res = await sendJson(`/api/jira/issue/${path}`, body);
+  if (!res.ok) throw new Error(await failureOf(res));
+}
+
 /**
  * `GET /api/jira/prompt` — exactly what Copy prompt copies and Start sends, as text. `text/plain` on success, so this reads `.text()`, never `.json()`;
  * a refusal is the usual `{ error }` and rejects with its sentence (`unknown skill s_…`, `prompt too long`, `<branch> exists — switch to Continue`). The query

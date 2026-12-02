@@ -2421,6 +2421,13 @@ as long as it is mounted — so Escape cancels the edit and nothing under it (th
 are the same function: both close the editor and clear the card's alert row, because a refusal shown there belonged to the edit that is gone and would otherwise
 speak about nothing on screen. It is a component of its own so that its draft, like its place on the stack, lives and dies with it.
 
+The fourth entry that is not a dialog is the Jira Board's drag (`JiraDragEscape`, `components/jira/JiraDragEscape.tsx`, Jira board drag-and-drop spec §4.6). dnd-kit
+ends a drag on Escape through its own listeners — the keyboard sensor's cancel code, the pointer and touch sensors' `keydown` — and has no imperative cancel, so the
+stack cannot end a drag itself; what it can do is make sure the same press closes nothing else. While a drag is live the entry is mounted, topmost by mount order,
+and its close does nothing: dnd-kit cancels the drag and the press stops there, instead of also closing a dialog, a sheet or a popover under the board. It comes off
+one macrotask AFTER the drag ends, never in the dispatch that ended it — dnd-kit's listener and the stack's `window` listener see the one Escape in an order neither
+controls, and unmounting on the drag's end would let the stack find the entry beneath on top and close it too. Still ten dialogs counted.
+
 Ranking is by **mount order**, a contract and not an accident: the entry's position is fixed for the dialog's mounted lifetime (registration effect keyed on
 `[]`, `onClose` read through a ref rewritten every render), because every call site passes an inline arrow and an effect keyed on `[onClose]` would re-push the
 drawer above the sheet on the next runs poll. Entries are removed by identity, never popped — a dialog can unmount from under one that is still open.

@@ -62,6 +62,10 @@ import { useEffect, useRef } from 'react';
  * drawn in place of the skill row it edits, mounted only while open, one call to this hook, and Escape cancels the edit and nothing under it — the same
  * shape as `Confirm`, and like it not one of the ten.
  *
+ * The fourth non-dialog entry is the Jira board's drag (`JiraDragEscape` in `components/jira/JiraDragEscape.tsx`, 2026-12-02 board drag-and-drop spec §4.6): mounted
+ * while a card is lifted, with a close that does nothing — dnd-kit's own sensors cancel the drag on Escape, so the entry only absorbs the press, and it comes off
+ * one macrotask after the drag ends so the same press cannot reach a popover or dialog beneath. Not one of the ten either.
+ *
  * They stay `window` listeners rather than becoming element handlers because
  * none of these overlays traps focus (each one's own comment says so): Escape
  * has to work wherever focus happens to sit, including on the card button that

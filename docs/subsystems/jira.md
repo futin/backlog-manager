@@ -376,6 +376,14 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   Since the GitLab connection, while `useDeliveryIndex` answers an index: `MrChip` on each card (`components/jira/MrChip.tsx`), `GitlabBandLine` on
   `JiraBandSub`'s row, the List's Delivery column after Status (`DeliveryTrack`'s compact shape), and a `Delivery` section in the Filters popover beside a
   List-only segmented control, stored with the board filters (`lib/jira.ts`'s `delivery`) — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
+  **The drag** (`JiraLaneBoard`'s `DndContext`, `JiraDropZones`, `jira-drag-keys.ts`, `JiraDragEscape`, `hooks/useJiraMoves.ts`; DESIGN.md §8.9.1): a lane card lifts
+  by pointer, touch (long press) or keyboard (Space lifts and drops, arrows walk the zones, Enter still opens the modal and is ignored mid-drag), and the lane's tiles
+  draw one zone per transition of that issue, read when the card lifts through the same detail read the modal uses. A drop posts `{ key, transitionId }` to
+  `POST /api/jira/issue/transition` through `postJiraWrite` (`lib/jira.ts`, the one home of the issue write, shared with the Detail's Status chip), and that is the
+  Board's only write path besides the modal's — no new route. The card is held in its landing status by `useJiraMoves` (applied before the filters and `laneViews`,
+  so a filter that hides the landing status hides the card at once) until a poll shows it there, the write fails, or `MOVE_SETTLE_MS` (30 s) after the write landed;
+  a refusal restores the card and keeps the server's sentence under it for `MOVE_FAILURE_MS`. One write per card: a card still moving is not draggable. Escape
+  cancels the drag and nothing under it through `JiraDragEscape`, the Board's entry on the Escape stack ([invariants.md](invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes)).
 - **Jira › Sessions** (`components/jira/JiraSessionsView.tsx`, `JiraBandSub.tsx`). The session table, `JiraSessionList`, on a page of its own: the shared board pick and
   load (`usePickedJiraBoard`), its own `Search sessions` text, no FilterBar and no view switch. The table's bar is drawn in every state and `All tickets` on is scoped
   to every linked ticket whatever the board is doing, so the rail badge's click (page `sessions`, filters `{ chip: 'needs-you', allTickets: true }`) never waits on a

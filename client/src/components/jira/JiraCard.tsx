@@ -1,3 +1,5 @@
+import type { DraggableSyntheticListeners } from '@dnd-kit/core';
+
 import { useAction } from '../../hooks/useAction';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useJiraContext } from '../../hooks/JiraContext';
@@ -56,13 +58,27 @@ import { OpenChip, SessionOpen } from './SessionOpen';
  * **The browser never talks to Jira.** The person is initials on a disc, never Jira's `avatarUrls`. The one link out is the issue's `url` exactly as the
  * SERVER built it, in a new tab with no referrer; the card never composes a Jira URL of its own.
  *
- * The whole card is a `role="button"` that opens the issue (`onOpen`), Enter and Space included, exactly as `ItemCard`; the link out, `Run ▾`, the session's
- * open control and Reopen each stop both the click and those two keys — without that one press opens Jira AND the modal, and the card's `preventDefault()`
- * on Enter would cancel the inner control's own activation.
+ * The whole card is a `role="button"` that opens the issue (`onOpen`) on a click or Enter. Space is the drag's since the Board drag (spec §4.4: Space lifts,
+ * and a key cannot both lift and open), so unlike `ItemCard` it opens nothing — on every card, draggable or not, so one card never answers Space two ways.
+ * The link out, `Run ▾`, the session's open control and Reopen each stop both the click and Enter and Space — without that one press opens Jira AND the
+ * modal, and the card's `preventDefault()` on Enter would cancel the inner control's own activation.
  *
  * **Modal or page** (Jira detail tabs spec §2.3). Given `onOpenPage`, a Cmd-, Ctrl- or middle-click on the card opens the full ticket page instead of the
  * modal (`wantsPage`), and the card's title names the modifier. The inner controls stop `auxclick` as they stop `click`: a middle-click on the `↗` link is
  * the browser's own new tab, and a middle-click on `Run ▾` is nobody's, so neither may also move the section to the page.
+ *
+ * **Drag** (Jira board drag-and-drop spec §4.2–§4.4; DESIGN.md §8.9.1; mock `drag-over-zones.jpg`).
+ * The card does not know dnd-kit's rules — `JiraLaneBoard` owns the context, the sensors and which cards may lift — it only wears what it is handed: `drag`
+ * puts the draggable's ref and the sensors' press listeners on the root (the whole card is the handle, as the whole card is the button), and `lifted` marks
+ * the origin slot, which stays in its tile faded with a dashed outline so the tile does not reflow under the pointer. `float` is the copy the drag overlay
+ * draws under the pointer, tilted, with no handle and no listeners. The keyboard sensor's `onKeyDown` activator is one of those listeners, and the card has
+ * its own `onKeyDown` for Enter, so the two are composed in the one handler rather than spread (a spread before it would be silently replaced): the sensor
+ * sees every key first, and Enter opens the issue only while no drag is `busy` — anywhere on the board, since the keys of a drag in progress land on the
+ * card that started it. `describedBy` points the card at dnd-kit's hidden instructions, which say Space lifts and Escape cancels. A press that starts on an
+ * inner control never lifts: the sensors refuse it, so `Run ▾`, the link out and the session controls keep their clicks.
+ * `moving` is the `moving…` mark beside the status word, which `withMoves` has already patched to
+ * the landing status; `failure` is the sentence a refused drop carried, set verbatim under the title as a `role="status"` line — readable without hovering
+ * (§4.3.4), and gone on its own after `MOVE_FAILURE_MS` or on the card's next lift (`useJiraMoves`).
  */
 export function JiraCard({
   issue,
@@ -75,7 +91,11 @@ export function JiraCard({
   trees,
   onOpen,
   onOpenPage,
-  onRun
+  onRun,
+  drag,
+  float = false,
+  moving = false,
+  failure = null
 }: {
   issue: JiraIssue;
   board: JiraBoard;
@@ -89,6 +109,23 @@ export function JiraCard({
   /** A Cmd-, Ctrl- or middle-click: the ticket page on this issue. Absent, every click opens the modal. */
   onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
+  /** The draggable's handle on the root, from `JiraLaneBoard`; absent, the card cannot be dragged (a lane header's row, the overlay's copy). */
+  drag?: {
+    ref: (el: HTMLElement | null) => void;
+    listeners: DraggableSyntheticListeners;
+    /** This card is the one lifted. */
+    lifted: boolean;
+    /** Some card on the board is being dragged: Enter opens nothing until it ends. */
+    busy: boolean;
+    /** The id of dnd-kit's hidden instructions. */
+    describedBy: string;
+  };
+  /** The drag overlay's copy under the pointer. */
+  float?: boolean;
+  /** Dropped and not yet confirmed: the `moving…` mark. */
+  moving?: boolean;
+  /** The sentence a refused drop carried, under the title. */
+  failure?: string | null;
 }) {
   const kind = crumbOf(issue, board, me, parent);
   const crumb = kind?.kind === 'parent' ? null : crumbText(kind);
@@ -102,18 +139,28 @@ export function JiraCard({
       data-tone={tone}
       data-state={lead?.state}
       data-key={issue.key}
+      data-drag={float ? 'float' : drag?.lifted === true ? 'lifted' : undefined}
+      ref={drag?.ref}
+      {...drag?.listeners}
       role="button"
-      tabIndex={0}
+      // The overlay's copy sits under `aria-hidden` and `inert` for the length of a drag: it must not also be a tab stop.
+      tabIndex={float ? -1 : 0}
+      aria-describedby={drag?.describedBy}
       title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
       onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : open())}
       onAuxClick={(e) => {
         if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          open();
-        }
+        drag?.listeners?.onKeyDown?.(e);
+        // A card that cannot lift (`moving…`, or no drag wired) gets no sensor listener from dnd-kit, so Space would fall through to the browser and
+        // scroll the page; before the drag existed Space opened the card, and it must not open one now (Enter opens). When the sensor did lift, its
+        // activator already prevented the default, so this is harmless there. Only the card's own Space: one that bubbles up from a control inside the
+        // card (the session row's open buttons) is that control's to activate, and preventing it here would swallow the press.
+        if (e.key === ' ' && e.target === e.currentTarget) e.preventDefault();
+        if (e.key !== 'Enter' || drag?.busy === true) return;
+        e.preventDefault();
+        open();
       }}
     >
       <div className="board-card-face">
@@ -132,9 +179,15 @@ export function JiraCard({
           )}
         </div>
         <div className="board-card-title">{issue.summary}</div>
+        {failure !== null && (
+          <p className="jira-card-fail" role="status">
+            {failure}
+          </p>
+        )}
         <div className="board-card-foot">
           <PersonMark name={issue.assignee?.name ?? null} />
           <IssueStatus status={issue.status} />
+          {moving && <span className="jira-card-moving">moving…</span>}
           <span className="board-card-meta">{cardAgeStamp(issue, now)}</span>
           <IssueLinkOut issueKey={issue.key} url={issue.url} />
         </div>
