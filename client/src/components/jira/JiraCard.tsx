@@ -155,8 +155,9 @@ export function JiraCard({
         drag?.listeners?.onKeyDown?.(e);
         // A card that cannot lift (`moving…`, or no drag wired) gets no sensor listener from dnd-kit, so Space would fall through to the browser and
         // scroll the page; before the drag existed Space opened the card, and it must not open one now (Enter opens). When the sensor did lift, its
-        // activator already prevented the default, so this is harmless there.
-        if (e.key === ' ') e.preventDefault();
+        // activator already prevented the default, so this is harmless there. Only the card's own Space: one that bubbles up from a control inside the
+        // card (the session row's open buttons) is that control's to activate, and preventing it here would swallow the press.
+        if (e.key === ' ' && e.target === e.currentTarget) e.preventDefault();
         if (e.key !== 'Enter' || drag?.busy === true) return;
         e.preventDefault();
         open();
