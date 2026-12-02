@@ -125,7 +125,7 @@ Behaviour to implement:
   6. Files: `bug-4` `BUG_RAW` → `planReview: true`, `args: 'bug-4, plan the fix [backlog-tick]'` — and the same with a hand-added `filedByUs: true` frontmatter
      line (an impossible field the files path must ignore).
   7. Throttle, capped (`setGh` two `execute/*` heads, cap 2), only our bug → `verdict: 'idle'`, reason
-     `nothing to do: 2 open execute PRs (cap 2); own-item grooms wait while execute is capped`.
+     `nothing to do: 2 open execute PRs (cap 2); own-item grooms wait while execute is capped`. The same reason when `#4` also has a `failed` groom record.
   8. Throttle, capped, our bug `#4` AND outsider's bug `#5` (`orderGroom` in `tick-lib.mjs` takes bugs by number, so a missing filter would pick `#4`) →
      `groom` of `#5`, `planReview: true`, no token. Same shape for refactors: our refactor `#2` beside an outsider's refactor `#3` → `groom` of `#3`.
   9. Not capped (gh `[]`), no ready item, our bug → `groom`, `planReview: false` (same as 1, but asserted beside `caps.openPrs === 0`).
@@ -178,8 +178,9 @@ Behaviour to implement:
     pin) and the phrase `its plan is ready to execute`; its description no longer includes `marked plan-review`.
   - In `skills/backlog-tick/tools/tick.test.mjs`, token/reference agreement (Review Focus 4): run `decide --dry-run` on Task 2 case 1's fixture, take the
     token from its `args` (the word between `plan the fix ` and ` [backlog-tick]`), read `../../backlog-groom/references/backlog-tick.md` (a read, never an
-    import) and assert it contains that string. Name the test so its failure says the two skills disagree.
-- [ ] **Step 2: Run** `node --test skills/backlog/tools/backlog.test.mjs` — expected: the new pins FAIL.
+    import) and assert the token starts with `--` and the file contains it. Name the test so its failure says the two skills disagree.
+- [ ] **Step 2: Run** `node --test skills/backlog/tools/backlog.test.mjs skills/backlog-tick/tools/tick.test.mjs` — expected: the new pins and the agreement
+  case FAIL.
 - [ ] **Step 3: Edit the three Markdown files** as listed. Existing pins in `backlog.test.mjs` (the `## Verify` / `## Assumptions (unattended)` case ~line
   3097) must keep passing — keep their needles' text intact.
 - [ ] **Step 4: Run** `node --test skills/backlog/tools/backlog.test.mjs skills/backlog-tick/tools/tick.test.mjs` and
@@ -226,5 +227,5 @@ A copy-only change in one existing row; no mock, so no `/ui-verify` task.
 
 - [ ] **Step 1:** `grep -rl "filedByUs\|own-item" test/ skills/*/tools/*.test.mjs` — add every hit not already run to the run below (source guards).
 - [ ] **Step 2:** Run the touched suites only (CI runs the full one): `node --test skills/backlog-tick/tools/*.test.mjs skills/backlog/tools/backlog.test.mjs`
-  and `pnpm exec jest test/tracker test/items test/agents test/settings/settings-tick.test.tsx test/guards` — expected all PASS; `pnpm run typecheck` clean.
+  and `pnpm exec jest test/tracker test/items test/agents test/runs test/settings/settings-tick.test.tsx test/guards` — expected all PASS; `pnpm run typecheck` clean.
 - [ ] **Step 3:** `git diff main --stat` lists only the files named in Tasks 1–5 plus the spec, plan and review reports.
