@@ -173,14 +173,15 @@ export function mergeMenuRows(pr: PullRequestRow, repo: PrRepoView, move: NextMo
   rows.push({
     id: 'auto-merge',
     label: armed ? 'Disable auto-merge' : 'Enable auto-merge',
-    line: armed ? 'takes the PR back from GitHub' : `GitHub merges into ${pr.base} when it can`,
+    // The lines are today's menu copy (`PrActions.tsx`, mock F-Kept), kept verbatim.
+    line: armed ? 'GitHub stops waiting to merge' : 'GitHub merges when checks pass',
     block: armReason,
     ticked: armReason === null && (move.kind === 'arm' || move.kind === 'disarm')
   });
   const updateReason = updateBlock(pr, repo, state.updating);
-  rows.push({ id: 'update', label: 'Update branch', line: `merges ${pr.base} into the branch`, block: updateReason, ticked: updateReason === null && move.kind === 'update' });
+  rows.push({ id: 'update', label: 'Update branch', line: `merge ${pr.base} into ${pr.head}`, block: updateReason, ticked: updateReason === null && move.kind === 'update' });
   if (state.resolveGate === 'shown') {
-    rows.push({ id: 'resolve', label: 'Resolve conflicts', line: 'starts a headless session', block: state.resolveBlock, ticked: state.resolveBlock === null && move.kind === 'resolve' });
+    rows.push({ id: 'resolve', label: 'Resolve conflicts', line: `merge ${pr.base} in with a headless session`, block: state.resolveBlock, ticked: state.resolveBlock === null && move.kind === 'resolve' });
   }
   return rows;
 }

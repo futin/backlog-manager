@@ -176,6 +176,14 @@ describe('mergeMenuRows', () => {
       ticked: false
     });
   });
+  it('keeps today\'s sub-lines on the auto-merge, update and resolve rows', () => {
+    const line = (r: ReturnType<typeof rows>, id: string) => r.find((x) => x.id === id)?.line;
+    const open = rows({ head: 'groom/655', mergeable: 'conflicting' }, {}, { resolveGate: 'shown' });
+    expect(line(open, 'auto-merge')).toBe('GitHub merges when checks pass');
+    expect(line(open, 'update')).toBe('merge main into groom/655');
+    expect(line(open, 'resolve')).toBe('merge main in with a headless session');
+    expect(line(rows(armedPr), 'auto-merge')).toBe('GitHub stops waiting to merge');
+  });
   it('carries each block reason in place of its line', () => {
     const r = rows({ draft: true }, three);
     expect(r.filter((x) => x.id.startsWith('merge')).every((x) => x.block === 'draft')).toBe(true);
