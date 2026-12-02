@@ -94,7 +94,7 @@ import {
 } from '../../client/src/lib/jira';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
-import { NO_JIRA_FILTERS, NO_JIRA_PANEL_FILTERS, boardFilterCount, boardFilterOptions, clampJiraPanelFilters, effectiveBoardFilters, launchFootLine, matchesBoardFilters } from '../../client/src/lib/jira';
+import { NO_JIRA_FILTERS, NO_JIRA_PANEL_FILTERS, boardFilterCount, boardFilterOptions, clampJiraPanelFilters, effectiveBoardFilters, launchFootLine, matchesBoardFilters, statusChips } from '../../client/src/lib/jira';
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';
@@ -648,11 +648,17 @@ describe('the status filter', () => {
     expect([todo, doing, done].every((i) => matchesBoardFilters(i, NO_JIRA_FILTERS, null))).toBe(true);
   });
 
-  // Per name, not all-or-nothing: a board switch that loses `In Progress` must keep the `To Do` half rather than drop the whole pick or empty the board.
-  it('drops only the picked statuses the loaded list no longer offers', () => {
+  // A picked status stays picked when its last ticket moves on: the reader asked for a fixed Status filter, and the chip stays drawn (`statusChips`).
+  it('keeps every picked status, even one the loaded list no longer offers', () => {
     const f = { ...NO_JIRA_FILTERS, statuses: ['To Do', 'In Progress'] };
-    expect(effectiveBoardFilters(f, boardFilterOptions([todo, done]), null).statuses).toEqual(['To Do']);
-    expect(effectiveBoardFilters(f, boardFilterOptions([done]), null).statuses).toEqual([]);
+    expect(effectiveBoardFilters(f, boardFilterOptions([todo, done]), null).statuses).toEqual(['To Do', 'In Progress']);
+    expect(effectiveBoardFilters(f, boardFilterOptions([done]), null).statuses).toEqual(['To Do', 'In Progress']);
+  });
+
+  it('draws the offered statuses, then each picked status no issue carries, in pick order', () => {
+    expect(statusChips(['To Do', 'Done'], [])).toEqual(['To Do', 'Done']);
+    expect(statusChips(['To Do', 'Done'], ['Done', 'In Testing', 'Blocked'])).toEqual(['To Do', 'Done', 'In Testing', 'Blocked']);
+    expect(statusChips([], ['In Testing'])).toEqual(['In Testing']);
   });
 });
 
