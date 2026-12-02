@@ -1,5 +1,5 @@
-import { checkTally } from './prs';
-import type { PrRepoView, PullRequestRow } from '../../../shared/types';
+import { autoMergeBlock, checkTally, mergeBlock, updateBlock } from './prs';
+import type { MergeMethod, PrRepoView, PullRequestRow } from '../../../shared/types';
 
 /**
  * The four cells of a PR row's pipeline track (GitHub › PRs, spec `docs/superpowers/specs/2026-12-02-prs-track-redesign-design.md` §4.1): Checks, Review, Base and
@@ -89,4 +89,98 @@ function mergeCell(pr: PullRequestRow, repo: PrRepoView, merging: boolean): Trac
 /** The four cells of one PR. `merging` is a merge write in flight for this row; `updating` is the presence of its update mark. */
 export function trackCells(pr: PullRequestRow, repo: PrRepoView, state: { merging: boolean; updating: boolean }): Record<TrackCell, TrackValue> {
   return { checks: checksCell(pr), review: reviewCell(pr), base: baseCell(pr, state.updating), merge: mergeCell(pr, repo, state.merging) };
+}
+
+/**
+ * What the row's main button does (spec §4.2, main-half table), one derivation for Inbox and Cards. The kinds are the table's rows in the order written — first
+ * match wins, and the order IS the logic: `Update` sits before every block because updating is often the fix for a failing PR, and `Blocked` sits after `Resolve`
+ * so a conflict the page can clear is never shown as a dead end. `busy` marks the three in-flight labels, which are disabled and dimmed; `block` is the reason
+ * the half is dashed and `aria-disabled` (`null` when it is live). `ink` is the filled skin, drawn only when the Merge cell says `ready`.
+ */
+export type NextMoveKind = 'merging' | 'resolving' | 'updating' | 'disarm' | 'update' | 'resolve' | 'blocked' | 'arm' | 'merge';
+
+export interface NextMove {
+  kind: NextMoveKind;
+  label: string;
+  block: string | null;
+  busy: boolean;
+  ink: boolean;
+}
+
+/** The row's own state the page holds: a merge write in flight, a live resolve session, the update mark, and the resolve gate (`pr-resolve.ts`' answer). */
+export interface NextMoveState {
+  merging: boolean;
+  resolveLive: boolean;
+  updating: boolean;
+  resolveGate: 'hidden' | 'shown';
+  resolveBlock: string | null;
+}
+
+export function nextMove(pr: PullRequestRow, repo: PrRepoView, state: NextMoveState): NextMove {
+  const move = (kind: NextMoveKind, label: string, block: string | null = null, busy = false, ink = false): NextMove => ({ kind, label, block, busy, ink });
+  if (state.merging) return move('merging', 'Merging…', null, true);
+  if (state.resolveLive) return move('resolving', 'Resolving…', null, true);
+  if (state.updating) return move('updating', 'Updating…', null, true);
+  // The name stays `Auto-merge on` when only `sync off` blocks the disarm: the half is dashed, the name is still the PR's true state.
+  if (pr.autoMerge !== null) return move('disarm', 'Auto-merge on', autoMergeBlock(pr, repo));
+  if (pr.mergeState === 'behind' && updateBlock(pr, repo, state.updating) === null) return move('update', 'Update');
+  if (pr.mergeable === 'conflicting' && state.resolveGate === 'shown' && state.resolveBlock === null) return move('resolve', 'Resolve');
+  const blocked = mergeBlock(pr, repo);
+  if (blocked !== null) return move('blocked', 'Blocked', blocked);
+  if (pr.checks === 'pending' && autoMergeBlock(pr, repo) === null) return move('arm', 'Auto-merge');
+  return move('merge', 'Merge', null, false, trackCells(pr, repo, { merging: false, updating: false }).merge.tone === 'go');
+}
+
+/** One row of the chevron menu. `line` is the sub-line when the row is live; `block` replaces it when the row is disabled. `ticked` marks the row the main half repeats. */
+export interface MergeMenuRow {
+  id: 'merge' | `merge:${MergeMethod}` | 'auto-merge' | 'update' | 'resolve';
+  label: string;
+  line: string;
+  block: string | null;
+  ticked: boolean;
+  method?: MergeMethod;
+}
+
+const METHOD_LABEL: Record<MergeMethod, string> = { squash: 'Squash and merge', merge: 'Create a merge commit', rebase: 'Rebase and merge' };
+
+/**
+ * The chevron menu (spec §4.2): a row per allowed merge method (the repo's `methods` arrive in `MERGE_METHODS` order, the first being `defaultMethod`'s), then
+ * auto-merge, Update branch and — only when the resolve gate is shown — Resolve conflicts. The tick marks the single row that does what the main half does, and
+ * only while that row is not blocked: a `Blocked` or busy main half ticks nothing.
+ */
+export function mergeMenuRows(pr: PullRequestRow, repo: PrRepoView, move: NextMove, state: NextMoveState): MergeMenuRow[] {
+  const now = `merges into ${pr.base} now`;
+  const mergeReason = mergeBlock(pr, repo);
+  const rows: MergeMenuRow[] = [];
+  if (repo.methods.length === 0) {
+    rows.push({ id: 'merge', label: 'Merge', line: 'no merge method allowed', block: mergeReason, ticked: false });
+  } else if (repo.methods.length === 1) {
+    rows.push({ id: 'merge', label: 'Merge', line: now, block: mergeReason, ticked: move.kind === 'merge', method: repo.methods[0] });
+  } else {
+    repo.methods.forEach((method, i) =>
+      rows.push({
+        id: `merge:${method}`,
+        label: METHOD_LABEL[method],
+        line: i === 0 ? `${now} · default` : now,
+        block: mergeReason,
+        ticked: i === 0 && move.kind === 'merge',
+        method
+      })
+    );
+  }
+  const armed = pr.autoMerge !== null;
+  const armReason = autoMergeBlock(pr, repo);
+  rows.push({
+    id: 'auto-merge',
+    label: armed ? 'Disable auto-merge' : 'Enable auto-merge',
+    line: armed ? 'takes the PR back from GitHub' : `GitHub merges into ${pr.base} when it can`,
+    block: armReason,
+    ticked: armReason === null && (move.kind === 'arm' || move.kind === 'disarm')
+  });
+  const updateReason = updateBlock(pr, repo, state.updating);
+  rows.push({ id: 'update', label: 'Update branch', line: `merges ${pr.base} into the branch`, block: updateReason, ticked: updateReason === null && move.kind === 'update' });
+  if (state.resolveGate === 'shown') {
+    rows.push({ id: 'resolve', label: 'Resolve conflicts', line: 'starts a headless session', block: state.resolveBlock, ticked: state.resolveBlock === null && move.kind === 'resolve' });
+  }
+  return rows;
 }
