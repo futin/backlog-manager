@@ -114,6 +114,7 @@ Bands at their edges: 1 → ok, 2 → warn, 3 → warn, 4 → error.
 
 ## Left to the builder (calls made here, correct me)
 
-- **Tap target is `/`**, like `open-total` and `projects`. A `?section=github&github=prs` deep link would land on the PRs page, but `deep-link.ts` has no
+- **Tap target** (changed at the finish, user's call 2026-12-02): `/?section=github&github=prs`, with `deep-link.ts` gaining a `github` page parameter
+  beside `section=github`. Originally `/`, like `open-total` and `projects`. A `?section=github&github=prs` deep link would land on the PRs page, but `deep-link.ts` has no
   GitHub page parameter today, so that is a client change of its own; worth a backlog item, not this one.
 - After merge, placing the tile on a Lookout board is a manual step in Lookout (Add widget → backlog-manager → Open PRs), per machine.

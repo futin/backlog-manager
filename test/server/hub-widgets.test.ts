@@ -104,7 +104,7 @@ describe('hub widgets', () => {
       'open-total': '/',
       projects: '/',
       run: '/?section=runs&runs=history',
-      prs: '/'
+      prs: '/?section=github&github=prs'
     });
   });
 

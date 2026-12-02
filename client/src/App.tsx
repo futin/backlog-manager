@@ -156,6 +156,8 @@ function AppShell() {
   const [link] = useState(() => {
     const read = readDeepLink(window.location.search);
     if (read.runsMode !== null) setRunsMode(read.runsMode);
+    // The GitHub page (`&github=prs`, Lookout's Open PRs tile) is written here for the Runs page's reason: the source page reads the store as it mounts.
+    if (read.githubPage !== null) setGithubPage(read.githubPage);
     forgetLegacyTicketKey();
     if (read.ticket !== null) {
       syncJiraTicket(read.ticket, originFromState(window.history.state));

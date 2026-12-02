@@ -17,10 +17,11 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
  *
  * **The `prs` tile goes through `PullRequestsService.list()`, so a hub poll can READ GitHub**: `list()` re-reads every repo older than `PR_TTL_MS`. That
  * makes the hub the PR cache's second on-demand reader beside the shell's `PullRequestsProvider` — accepted, because a cache peek would leave the tile empty
- * whenever no board tab is open, which is the normal case when looking from the phone (spec 2026-12-02-hub-open-prs-widget-design.md, "Source and cost").
+ * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md, "Hub widgets").
  * The TTL and the shared in-flight read keep a board tab plus the hub at one query per repo per minute.
  *
- * Every tile opens `/` because the client has no URL routing: Board, Runs, Archive and Settings are in-app state, so there is no deeper link to give.
+ * The client has no URL routing, so a tile opens `/` unless the one deep-link reader (`client/src/lib/deep-link.ts`) has a page for it: `run` opens
+ * Runs › History and `prs` GitHub › PRs; `open-total` and `projects` span every source, so `/` is their page.
  * No `icon` either: the board's favicon is a `data:` URI in `client/index.html` and the contract wants a relative path — an invalid icon is dropped anyway.
  *
  * The reductions are small exported pure functions so the suite hits them directly; `createBacklogHub` only wires them to the getters.
@@ -185,7 +186,7 @@ export function createBacklogHub(sources: HubSources): HubHandler {
     { id: 'projects', title: 'Projects', render: 'list', refreshSeconds: 60, open: '/', load: async () => projectRows(await sources.projects()) },
     { id: 'run', title: 'Orchestrator', render: 'status', refreshSeconds: 15, open: '/?section=runs&runs=history', load: () => runStatus(sources.runs()) },
     // 60 s: the PR cache's own TTL (`PR_TTL_MS`), so a poll never asks fresher than the cache serves.
-    { id: 'prs', title: 'Open PRs', render: 'status', refreshSeconds: 60, open: '/', load: async () => openPrs(await sources.prs()) }
+    { id: 'prs', title: 'Open PRs', render: 'status', refreshSeconds: 60, open: '/?section=github&github=prs', load: async () => openPrs(await sources.prs()) }
   ];
   return createHubHandler({ app: { name: 'backlog-manager' }, widgets });
 }

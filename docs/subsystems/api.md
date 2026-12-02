@@ -496,7 +496,8 @@ tool. The third, `settings/tracker-sync.json` (#17), is written through `tracker
 
 `/api/hub/widgets` serves Lookout's widget catalog contract v1 through the `lookout-widgets` package (#249): `hub.controller.ts` hands every method and path
 under that prefix to the package's handler, which owns the contract's routing and answers 404 for anything not declared. `hub-widgets.ts` declares four tiles,
-`open-total`, `projects` and `prs` opening `/`, and since #328 the `run` tile `/?section=runs&runs=history` — a deep link `client/src/lib/deep-link.ts` reads,
+`open-total` and `projects` opening `/`, since #328 the `run` tile `/?section=runs&runs=history` and the `prs` tile `/?section=github&github=prs` —
+deep links `client/src/lib/deep-link.ts` reads,
 because the client has no URL routing and otherwise opens on whatever section localStorage holds:
 
 - **`open-total`** (stat, 60 s) — open bugs plus open tasks across every registered project; `warn` while any bug is open. Ideas and refactors are not work

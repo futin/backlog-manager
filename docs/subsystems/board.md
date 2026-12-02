@@ -21,9 +21,11 @@ PROVISIONAL GitHub, remembering the page a `board`/`archive` meant, and the shel
 a blank main area.
 
 One URL beats both the stored section and `landing` (#328): `readDeepLink` (`client/src/lib/deep-link.ts`) reads `section`, `runs=history|watchdog` only beside
-`section=runs`, and `settings=local|shared|dashboards` only beside `section=settings`, and ignores anything it does not recognise, so a bad link opens the app
-as a plain load does — an old `?section=board` included, since it names no section. Lookout's Orchestrator tile opens `/?section=runs&runs=history`. `App` reads
-it once, in a `useState` initializer for the no-flash reason — the Runs page through the same `setRunsMode` the tree calls, the Settings page through `update({ settingsScope
+`section=runs`, `settings=local|shared|dashboards` only beside `section=settings`, and `github=board|prs|archive|settings` only beside `section=github`, and
+ignores anything it does not recognise, so a bad link opens the app as a plain load does — an old `?section=board` included, since it names no section.
+Lookout's Orchestrator tile opens `/?section=runs&runs=history` and its Open PRs tile `/?section=github&github=prs`. `App` reads it once, in a `useState`
+initializer for the no-flash reason — the Runs page through the same `setRunsMode` the tree calls, the GitHub page through `setGithubPage`, the Settings page
+through `update({ settingsScope
 })` in a layout effect — then records the section as a rail click would and strips the parameters with `history.replaceState`, so a reload reopens
 where the reader has gone since.
 One pair is kept rather than stripped (#580): `ticket=<KEY>` beside `section=jira`, valid only as that pair and only when `isJiraKey` passes, is the Jira

@@ -9,6 +9,7 @@ import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { JIRA_TICKET_KEY_KEY, getJiraTicket, syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
 import { JIRA_PAGE_KEY } from '../../client/src/lib/jira-page';
 import { RUNS_MODE_KEY } from '../../client/src/lib/runs-mode';
+import { GITHUB_PAGE_KEY } from '../../client/src/lib/source-page';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { AGENTS_ON, ISSUE, detail, status } from '../helpers/ticket-body-cases';
 import type { JiraStatusPayload } from '../../shared/types';
@@ -30,6 +31,11 @@ jest.mock('../../client/src/components/runs/RunsView', () => ({
     const [mode] = require('../../client/src/hooks/useRunsMode').useRunsMode();
     return require('react').createElement('div', null, `runs stub: ${mode}`);
   }
+}));
+
+jest.mock('../../client/src/components/github/PullRequestsView', () => ({
+  __esModule: true,
+  default: () => require('react').createElement('div', null, 'prs stub')
 }));
 
 const SECTION_KEY = 'backlog-manager.section';
@@ -56,6 +62,15 @@ describe('a deep link', () => {
     expect(await screen.findByText('runs stub: runs')).toBeInTheDocument();
     expect(stored(SECTION_KEY)).toBe('runs');
     expect(stored(RUNS_MODE_KEY)).toBe('runs');
+    expect(window.location.search).toBe('');
+  });
+
+  it('opens GitHub › PRs over a stored GitHub Board, records the page, and leaves the address bar', async () => {
+    localStorage.setItem(GITHUB_PAGE_KEY, JSON.stringify('board'));
+    window.history.replaceState(null, '', '/?section=github&github=prs');
+    render(<App />);
+    expect(await screen.findByText('prs stub')).toBeInTheDocument();
+    expect(stored(GITHUB_PAGE_KEY)).toBe('prs');
     expect(window.location.search).toBe('');
   });
 

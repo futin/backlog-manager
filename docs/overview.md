@@ -119,9 +119,10 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   `POST /api/gitlab/sync`. It writes nothing to GitLab, and to disk only its sweep interval, `settings/gitlab-sync.json` (#527) — part of the
   [GitLab connection](superpowers/specs/2026-11-12-gitlab-connection-design.md); [full doc](subsystems/gitlab.md).
 - **`registry/`** — read-only view of the registry file.
-- **`hub/`** — four read-only Lookout widgets (open work, projects, this machine's run state, open PRs per repo) at `/api/hub/widgets`, served through the `lookout-widgets`
-  package (#249). No actions, so no write path; it reads runs through the pure service read, so a hub poll never arms the watchdog. The run widget opens
-  `/?section=runs&runs=history`, read by the client's one deep-link reader (`client/src/lib/deep-link.ts`); the other three open `/`. The PRs widget reads through the PR cache's `list()`, so a hub poll can re-read GitHub.
+- **`hub/`** — four read-only Lookout widgets (open work, projects, this machine's run state, open PRs per repo) at `/api/hub/widgets`, served through
+  the `lookout-widgets` package (#249). No actions, so no write path; it reads runs through the pure service read, so a hub poll never arms the watchdog. The
+  run widget opens `/?section=runs&runs=history` and the PRs widget `/?section=github&github=prs`, read by the client's one deep-link reader
+  (`client/src/lib/deep-link.ts`); the other two open `/`. The PRs widget reads through the PR cache's `list()`, so a hub poll can re-read GitHub.
   That reader has two more parameters:
   `settings=shared|local|dashboards`, honoured only beside `section=settings`: the launch sheets' "Run on" card links to the Dashboards page with it, because
   the viewer's stored scope defaults to `local`; and `ticket=<KEY>`, honoured only beside `section=jira`, the Jira ticket page's own address, which the client
