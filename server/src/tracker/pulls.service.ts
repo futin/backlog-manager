@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 
 import { GithubClient, isRepo, type GithubResponse } from './github.client';
 import { TrackerPollerService, failureVerdict, type Access, type FailureVerdict } from './poller.service';
@@ -178,8 +178,33 @@ export class PullRequestsService {
     const token = githubToken();
     if (token === null) return { token: false, repos: [] };
 
-    const repos = this.registeredRepos();
+    return this.build(this.registeredRepos(), now, token);
+  }
 
+  /**
+   * `POST /api/prs/refresh`: the same payload `list()` builds, with the named repo — or every repo the list reads, sync-off ones included, when `repo` is
+   * null — read regardless of its TTL (spec §4.7). Order: `404` for a repo the PR list does not read (decided from the registry, no GitHub call), then no token
+   * answers `{ token: false, repos: [] }` as `list()` does, then the reads. An unreadable registry is `registeredRepos`'s 503, as for `GET /api/prs`.
+   *
+   * A repo with a read already out is JOINED and not marked due: `dueBy` would leave a due time standing that the joined read (started before it) cannot
+   * answer, and the next `GET` would chain a second read — one GitHub read per repo per burst of presses is the contract. A repo with none out is made due
+   * through `dueBy`, the mechanism `refreshNow`'s `pressedAt` and update-branch use, so `refresh` reads it inside its TTL and the read clears the due time. A
+   * repo asleep in the GraphQL pool is not marked either: the sleep wins (`refresh` would skip it anyway, and a due time left standing would fire the moment
+   * the sleep ends). Every repo not forced follows `list()`'s own TTL rule.
+   */
+  async forceRefresh(repo: string | null, now: number = Date.now()): Promise<PullRequestsPayload> {
+    const repos = this.registeredRepos();
+    if (repo !== null && !repos.has(repo)) throw new HttpException({ error: `${repo} is not a registered GitHub repository` }, 404);
+    const token = githubToken();
+    if (token === null) return { token: false, repos: [] };
+    for (const target of repo === null ? repos.keys() : [repo]) {
+      if (this.reading.has(target) || this.sleepingUntil(target, now, 'graphql') !== null) continue;
+      this.dueBy(target, now);
+    }
+    return this.build(repos, now, token);
+  }
+
+  private async build(repos: Map<string, string>, now: number, token: string): Promise<PullRequestsPayload> {
     // Every repo's read starts synchronously inside `map` (no await before `refresh` registers its promise), which is what lets a concurrent `list()`
     // find the in-flight read and join it.
     const views = await Promise.all(

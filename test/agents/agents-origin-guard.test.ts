@@ -180,7 +180,8 @@ describe('the agents POST guard', () => {
     '/api/dashboards/settings',
     '/api/prs/merge',
     '/api/prs/auto-merge',
-    '/api/prs/update-branch'
+    '/api/prs/update-branch',
+    '/api/prs/refresh'
   ];
 
   for (const route of GUARDED) {

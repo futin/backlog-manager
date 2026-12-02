@@ -222,6 +222,11 @@ successful read clears only a `graphql` sleep that has run out. `pulls.controlle
   the same rollup's `contexts(first: 0)` — GitHub's per-state tallies of check runs and status contexts, summed in `pulls.query.ts`'s `checkCounts`, never a
   list of checks — and is `null` without a rollup or without tallies. A refusal whose path passes through `statusCheckRollup` (the tallies beneath it) is
   the same tolerated refusal: the delivered state stands and that row has no counts.
+- `POST /api/prs/refresh` `{ repo? }` → the same `PullRequestsPayload`, with the named repo (or, unnamed, every repo the list reads, sync-off ones included)
+  read regardless of its TTL (`PullRequestsService.forceRefresh`). A READ, not a write — GitHub is asked and nothing changes — but guarded like the writes.
+  Order: `400` malformed `repo` · `404` a repo the PR list does not read (registry only, no GitHub call) · no token is `{ token: false, repos: [] }` · the
+  reads. A repo with a read in flight is joined and not marked due, so no second read chains after it; a repo asleep in the `graphql` pool is not read
+  (a `200` carrying its `rate-limited` access); every repo not forced follows `GET`'s TTL rule.
 - `POST /api/prs/merge` `{ repo, number, method, headSha }` → REST `PUT /repos/{repo}/pulls/{n}/merge` with `merge_method` and `sha`; `200` `merged`, or
   `already-merged` when GitHub refused and the re-read says `MERGED`.
 - `POST /api/prs/auto-merge` `{ repo, number, enable, method? }` (`method` required to enable) → the single-PR read (node id, armed state), then
