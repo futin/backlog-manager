@@ -22,6 +22,12 @@ D still folds each merged row on its own after 3.2 s and draws rows without the 
 - D's main half `Squash & merge`: the main half reads `Merge` (§4.2).
 - E's group hints and count pills: §4.6's words and pill rules win (E counts `run` as amber; the spec does not).
 - Monospace `#n` and branch names in the mocks: the build follows `.claude/DESIGN.md` guard 2 (no mono outside code), as today's rows do.
+- The spinning status tile on running-checks rows in B, E and F: the tile keeps today's `checksTone` / `checksGlyph` (the clock for pending); the only
+  spinner tile is the merging one (§4.1).
+- F row 5's why-line `sync off · auto-merge not enabled on the repo`: the why-line is whatever `whyLine` returns today; F draws a combination it cannot
+  produce.
+- F's sync-off sentence: the build prints the server's sentence (`repo.syncOff`) verbatim, as today, not F's wording.
+- D's moving line under a merging row: removed (anti-goal: no moving bars or hairlines).
 
 ## 1. Intent
 
@@ -129,10 +135,13 @@ themselves (`mergeBlock`, `updateBlock`, `autoMergeBlock`, `resolveBlock`) do no
 a refusal lands in the red outcome line); the row sits in Needs you and its Review cell is red.
 
 **The chevron menu** (mock F, right): with several allowed methods, one row per method in `MERGE_METHODS` order (`Squash and merge`, `Create a merge commit`,
-`Rebase and merge`), the default ticked and labelled `default` (the first allowed in that order — `defaultMethod`; GitHub exposes no repo default, so the
-word never claims one); with one method, one `Merge` row (`merges into <base> now`). Then `Enable / Disable
-auto-merge`, `Update branch`, and `Resolve conflicts` under today's hidden-versus-disabled gate. Every row keeps today's block reasons in place of its line.
-A Merge row merges at once like the main half.
+`Rebase and merge`), each with the line `merges into <base> now`, and the default's line `merges into <base> now · default` (the first allowed in that
+order — `defaultMethod`; GitHub exposes no repo default, so the word never claims one); with one method, one `Merge` row (`merges into <base> now`); with
+none, one `Merge` row, disabled, its line `no merge method allowed`. Then `Enable / Disable auto-merge`, `Update branch`, and `Resolve conflicts` under
+today's hidden-versus-disabled gate. Every row keeps today's block reasons in place of its line. A Merge row merges at once like the main half. **Tick
+rule (today's, `PrActions.tsx`):** the tick and the selected ground mark the one row that does what the main half does, when it is not blocked — the
+default method's row when the main half is `Merge`, `Enable auto-merge` when it is `Auto-merge`, `Disable auto-merge` when `Auto-merge on`, `Update
+branch` when `Update`; no row when the main half is `Blocked`, `Resolve` (its row is `Resolve conflicts`, ticked) or a busy label.
 
 ### 4.3 Merge flow (G4)
 
@@ -140,16 +149,20 @@ A Merge row merges at once like the main half.
    chevron closed and disabled. A **new client `merging` set** drives it, cleared the moment the merge answer lands — NOT today's `inFlight`, which stays
    set through the follow-up `postSweep` and `refresh()` (`PullRequestsView.tsx` `write`; the sweep alone can take up to 20 s), so it would show `Merging…`
    long after GitHub merged and hold the fold back. `inFlight` keeps its job of disabling the row's other writes.
-2. Answer `merged` / `already-merged` → row enters **merged in place**: magenta tint (`--t-mag`), cells and actions hidden, text `Merged into <base> ·
-   <method> · just now` across the cells' span. The row stays in its slot even after the re-read drops the PR from the payload.
+2. Answer `merged` / `already-merged` → row enters **merged in place**: merged tint, cells and actions hidden, text `Merged into <base> ·
+   <method> · just now` across the cells' span. For `already-merged` someone else merged it by a method this page does not know, so the method is left
+   out: `Merged into <base> · just now` (and the receipt drops it too). Tint tokens: the mock's `--t-*` variables are mock-only and the app has no such
+   tokens; the build maps `ok` / `warn` / `bad` / `run` / `na` to the theme tokens today's Matrix cells and pills use, and adds ONE new token,
+   `--merged`, to every palette in `shared/theme.css` for the merged-in-place tint and glyph (`--magenta` is not purple in every palette). The row stays in its slot even after the re-read drops the PR from the payload.
 3. **Fold**: while any merge on the page is in flight, every merged-in-place row holds. When none is, all merged-in-place rows fold together into
    **receipts**: Cards → at the foot of their repo's card; List → one block at the bottom of the table (`✓ #677 title · Merged into main · squash · 2 m ago ·
    repo`). Receipts keep today's limit (`DEPARTED_KEEP = 3` per repo — in List's single block too, each repo cut on its own, block ordered by merged-at,
    newest last). Today a departed PR's line is `#n <outcome text>` for any non-`updating` outcome (`departedOutcomes`, `PrCards.tsx`) — `#12 merged`
    for a merge, with no title, base, method or time — so the page stores, at merge time and client-side only, the row's title and base, the method it
    merged with and the moment the answer landed (the merged-in-place row and the receipt both read it; nothing persists across a reload, as today). A
-   departed PR whose last outcome was NOT a merge (an error, an arm, a disarm, then the PR left the list) keeps today's plain `#n <outcome text>` line, in
-   the same place as the receipts (Cards: card foot; List: the bottom block), under the same per-repo cut.
+   departed PR whose last outcome was NOT a merge (an error, an arm, a disarm, then the PR left the list) keeps today's plain line, in the same place as
+   the receipts (Cards: card foot, `#n <outcome text>`; List: the bottom block, `<owner/name>#n <outcome text>` as list layouts print it today, since two
+   repos can share a number), under the same per-repo cut.
 4. Error → row stays a normal row, red outcome line under it (`PrOutcomeLine`, server sentence verbatim), button returns. The line stays until that row's next
    write (today's rule).
 
@@ -159,7 +172,10 @@ a held row is kept once the re-read no longer lists the PR (a client-side "held"
 Fixed rules around the flow:
 - **A merge POST that never answers** must not hold the fold forever: the `merging` entry clears on the answer, on a thrown error (network failure → the
   red outcome line with the error text, as any failed write today) and at the latest after 30 s (my call), which draws the red line
-  `no answer from GitHub yet — the next read shows whether it merged`. The next poll or refresh then shows the truth.
+  `no answer from GitHub yet — the next read shows whether it merged`. The next poll or refresh then shows the truth. The POST is not aborted and
+  `inFlight` stays set until it answers, so meanwhile the main half reads `Merge`, disabled outright (today's busy state). A late answer still counts:
+  `merged` / `already-merged` replaces the red line with merged-in-place (and holds the fold again until it folds); a late error replaces the line with
+  its own sentence. If the PR leaves the payload before any answer, the red line stays as a departed line until the next write or a reload.
 - **Layout switch** while rows are merging or held: the `merging` set, the held snapshots and the merge records live in the page (`PullRequestsView`), not
   in a layout, so they survive a switch; the other layout draws them in its own place (Cards: in the repo card; List: in the group the row had).
 
@@ -174,9 +190,11 @@ Meta line: `repo (List only) · author disc + login · head → base · opened <
 
 ### 4.5 Cards
 
-- **Repo order becomes stable**: repos with open PRs (or held merged rows) by full name, then repos kept only for receipts, by name. Today's `groupRepos`
-  order (newest-touched repo on top) makes whole cards jump when any PR updates or a held row's PR leaves the payload — the anti-goal. Change the Cards
-  ordering only; `groupRepos`' other readers (counts) do not care about order.
+- **Repo order becomes stable**: every drawn repo — open PRs, held rows or receipts only — in ONE list by full name, so a repo whose last PR merged keeps
+  its slot through the fold. Today's `groupRepos` order (newest-touched repo on top) makes whole cards jump when any PR updates or a held row's PR leaves
+  the payload — the anti-goal. `groupRepos`' order feeds every layout (`PullRequestsView` `shown`), so the by-name order is page-wide: Cards' cards, List's
+  repo chips and every per-repo page note (sync-off sentences, `showing n of total`, `Can't read`) follow it. List draws a repo chip for every shown repo
+  with an open PR, a held row or a receipt.
 - Repo cards as today (two-up grid, head with ink branch tile, short name, `N open` pill, `sync off` pill, polled age, `showing n of total`,
   sync-off sentence). Head gains a refresh icon chip (§4.7).
 - **Inside a repo, PRs sort by `createdAt` ascending (oldest first)**, ties by number. A PR that updates does not move.
@@ -193,7 +211,9 @@ Meta line: `repo (List only) · author disc + login · head → base · opened <
   1. merging or merged in place → the group it had when the merge started (held until the fold).
   2. draft, or its repo's sync is off → **Parked** (a failing draft is Parked, as mock E draws #511; sync off is not fixed per PR — my call).
   3. checks failing, conflicts, or changes requested → **Needs you**.
-  4. behind its base → **Update** (whether or not `updateBlock` allows it; a fork that refuses edits says why in the why-line).
+  4. behind its base and NOT auto-merge armed → **Update** (whether or not `updateBlock` allows it; a fork that refuses edits says why in the why-line).
+     An armed behind PR falls to rule 5 (In motion), matching its `Auto-merge on` button (§4.2 puts armed before behind); its Base cell still says
+     `behind <base>`, and `Update branch` stays in its menu.
   5. checks running, auto-merge armed, mergeability computing, or an update mark → **In motion**.
   6. Merge cell `go` → **Ready to merge**.
   7. anything else — review required, an unnamed GitHub block, no allowed merge method → **Parked**. (Checks `unknown` with nothing else wrong has a `go`
@@ -242,6 +262,9 @@ New:
   (`server/src/tracker/pulls.controller.ts`, which serves `GET /api/prs`) with `@UseGuards(SameOriginPostGuard)` per route like its three POSTs, and the
   guard-list test that pins those routes (`test/agents/agents-origin-guard.test.ts`) gains it. Outbound stays inside `tracker/` (invariant: the server's
   outbound modules). It is not a write: it reads GitHub only, so the "four writes" non-goal holds.
+- **Payload scope**: always the whole list, built exactly as `GET /api/prs` builds it. A named press forces only its repo; every other repo follows
+  `GET`'s own rule (re-read past `PR_TTL_MS`, otherwise served from cache).
+- **Check order**: 400 (malformed `repo`) → 404 (repo not in the PR list, decided from the registry, no GitHub call) → no token → read.
 - **Route answers in the awkward cases** (each mirrors what `GET /api/prs` already does, so nothing new is invented):
   - No token → 200 with the same `{ token: false, … }` payload `GET` answers; nothing is read.
   - A repo asleep on a rate limit (its `graphql` pool) → **the sleep still wins**: it is not read, and the payload carries its existing `access`/`detail`
@@ -250,20 +273,22 @@ New:
   - A read already in flight for a repo when the press arrives → joined; its result answers the press, and no second read is chained after it (one GitHub
     read per repo per burst of presses). The rows may predate the press by the length of that read — accepted.
 - **Band chip** `Refresh` → the route unnamed; **per repo** (Cards head icon, List repo chip) → the route named. The client stores the answer as it stores
-  a poll (no wait for the 60 s timer), through `usePullRequests` — the press is another fetcher behind the same `data` / `error` state, and it also re-reads
-  the resolves (`fetchPrResolves`) as a poll does. **Ordering:** each read (poll or press) takes a sequence number when it starts; an answer whose read
-  started before the latest stored answer's read is dropped, so a `GET /api/prs` that was in flight when the press was sent cannot overwrite the press's
-  fresher payload (and a press that started before a newer poll cannot overwrite it either).
+  a poll (no wait for the 60 s timer), through `usePullRequests`' ONE coalesced request — not a second fetcher, so the hook keeps board.md's "never two
+  of its own requests in flight" rule and stays off its exception list. A press while a poll is out becomes that request's follow-up; a poll that wakes
+  while a press is pending folds into the press. The follow-up carries the press's repo; two pending presses for different repos, or a named and an
+  unnamed one, merge into one unnamed press (my call — at worst one extra read per repo). The press re-reads the resolves (`fetchPrResolves`) as a poll
+  does. Because reads never overlap, no answer can overwrite a fresher one and no read is dropped, so every `refresh()` caller (the update-mark timer
+  included) still gets the payload its request stored.
 - **Control states** (no hairline anywhere):
 
   | Control | Idle | While its press is out | While another press is out | Failed |
   | ------- | ---- | ---------------------- | -------------------------- | ------ |
-  | Band chip (unnamed) | refresh icon + `Refresh` | icon spins, text `Refreshing…`, disabled; the band sub-line's `polled <age>` reads `refreshing…` | an unnamed press marks every repo control as out too (spinning, disabled); a named press elsewhere leaves the band chip enabled | page's `refresh failed — <error>` line (today's) |
-  | Cards head icon (named) | icon chip, accessible name `Refresh <owner/name>`, `title` the same | icon spins, disabled; the head's polled age reads `refreshing…` | disabled while an unnamed press is out | same line |
-  | List repo chip (named) | `<short> N open · <polled age>` + icon | icon spins, age reads `refreshing…`, disabled | disabled while an unnamed press is out | same line |
+  | Band chip (unnamed) | refresh icon + `Refresh` | icon spins, text `Refreshing…`, disabled; the band sub-line's `polled <age>` reads `refreshing…` | a named press leaves the band chip enabled | page's `refresh failed — <error>` line (today's) |
+  | Cards head icon (named) | icon chip, accessible name `Refresh <owner/name>`, `title` the same | icon spins, disabled; the head's polled age reads `refreshing…` | while an unnamed press is out: the same as its own press (spins, disabled, age `refreshing…`); a named press on another repo leaves it alone | same line |
+  | List repo chip (named) | `<short> N open · <polled age>` + icon | icon spins, age reads `refreshing…`, disabled | same as the Cards icon | same line |
 
   A sync-off repo's control works like any other (the route reads sync-off repos). A repo never polled shows `not read yet` in place of its age, and its
-  control works. Two named presses on different repos run side by side.
+  control works. A press merged into an unnamed one (above) shows as unnamed.
 - A merge keeps posting its GitHub sweep (`postSweep('github', repo)`) as today — that also refreshes the tracker side.
 
 ### 4.8 Server change: `createdAt`
@@ -276,8 +301,14 @@ set is honest.
 ### 4.9 Docs that change with this
 
 - `.claude/DESIGN.md` §8.11: layouts (two, not three), Inbox/Matrix paragraphs → List, the key strip (next move, no Confirm, methods in the menu), the
-  outcome line (merged in place, hold and fold), Cards sort, refresh controls, the track. §8.7's `Confirm` composer list and `.claude/rules/board.md`'s
-  `useDialogEscape` composer list drop GitHub › PRs' Merge.
+  outcome line (merged in place, hold and fold), Cards sort, refresh controls, the track; and the two §8.11 passages that describe the merge Confirm —
+  "What every layout carries" (the one Confirm per page) and "Actions and their reasons" (`Merge` asks first through `Confirm`). §8.7's `Popover`
+  list keeps `PrActions`' `Merge menu`; its `Confirm` composer list never named PRs and does not change. `.claude/rules/board.md`'s `useDialogEscape`
+  composer list drops GitHub › PRs' Merge.
+- `.claude/DESIGN.md` §8.8 (motion): the PR page's three moving things — the `run` cell's stripes, the merging spinner tile and the refresh icon's spin —
+  join its list, each frozen to a static resting frame under `prefers-reduced-motion: reduce` (stripes drawn still, the spinner tile shows a static
+  merge glyph, the icon stops unrotated) with an explicit `animation: none` per selector, as §8.8 requires; `test/guards/motion-style.test.ts`'s table
+  gains the three selectors.
 - `docs/subsystems/board.md` (PRs section) to match.
 - `.claude/rules/tracker.md`: the PR-cache paragraph (a read now also happens inside `POST /api/prs/refresh`, forcing past the TTL but never past a sleep)
   and the "pull-request writes" rule's route list (`PullsController` gains a guarded read-only POST). `docs/subsystems/api.md`, which lists
@@ -289,7 +320,8 @@ set is honest.
    own method.
 2. Two merges in parallel: first lands → merged in place, holds; second still merging; second lands → both fold together; no fold while either is in flight.
 3. A merge lands while the user has the List filtered to another group → the held row is not drawn there, but the fold still waits for it.
-4. Merge refused (409 head modified, 405 not mergeable, 502 permission) → row stays, red verbatim line, button back to `Merge`, no fold triggered.
+4. Merge refused (409 — the server maps GitHub's 405/409/422 to it, e.g. head modified or not mergeable; 502 permission; 429 rate limit) → row stays, red
+   verbatim line, button back to `Merge`, no fold triggered. `already-merged` → merged in place without a method.
 5. `already-merged` → treated as merged in place.
 6. Update mark → Base `updating…`, main `Updating…`; mark drops on head move (`branch updated` line) — today's `updateTransition` untouched.
 7. Sync-off repo → every row's main half dashed and `aria-disabled` (`Blocked`, or `Auto-merge on` for an armed PR, §4.2), Merge cell `sync off` (also
@@ -306,11 +338,13 @@ set is honest.
     repo while one is out cause one GitHub read; while out → spinner + `refreshing…`, chip disabled; result drawn without waiting for the 60 s poll; a
     failure → `refresh failed — …`; malformed repo → 400; unknown repo → 404; a cross-origin POST → refused by the guard; an asleep repo is not read and
     keeps `rate-limited`; no token → `token: false`; a `GET /api/prs` started before the press and answering after it does not overwrite the press's
-    payload; an unnamed press disables every repo control.
-17. Classifier precedence: failing draft → Parked; behind + failing → Needs you (rule 3 before 4) but its button is `Update`; behind + running → Update;
+    payload (the press waits as the coalesced follow-up); an unnamed press spins and disables every repo control; named presses on two repos merge into
+    one unnamed read; a named press returns the whole list with only its repo forced; 400 before 404 before the no-token answer.
+17. Classifier precedence: armed + behind → In motion, `Auto-merge on`, Base `behind <base>`; failing draft → Parked; behind + failing → Needs you (rule 3 before 4) but its button is `Update`; behind + running → Update;
     review required alone → Parked, outline `Merge`, Merge cell `needs review`; changes requested → Needs you, outline `Merge`, Merge cell `after changes`.
 18. `Merging…` clears when the merge answer lands, while `inFlight` is still set for the sweep + re-read; the fold may run before the re-read finishes.
-19. Cards repo order does not change when a PR in another repo updates; a repo whose only PR merged stays in place (held row, then receipts).
+19. Cards repo order does not change when a PR in another repo updates; a repo whose only PR merged stays in place (held row, then receipts) — repos
+    `b/x` (only PR merging), `a/y`, `c/z` stay `a/y, b/x, c/z` before and after the fold; List's repo chips follow the same order.
 20. Receipt shows title, base, method and age from the stored merge record; a reload drops receipts (as today); a departed PR whose last outcome was an
     error keeps a plain `#n <text>` line in the receipts' place.
 21. Merge POST with no answer for 30 s → `merging` clears, red `no answer from GitHub yet — …` line, the fold is no longer held by it.
