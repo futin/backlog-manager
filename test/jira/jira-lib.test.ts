@@ -93,6 +93,7 @@ import { NO_JIRA_FILTERS, NO_JIRA_PANEL_FILTERS, boardFilterCount, boardFilterOp
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';
+import { offBoardIssue, offBoardLaneIssues } from '../../client/src/lib/jira-list';
 import { elapsedSince, formatCreated } from '../../client/src/lib/item-age';
 import type { JiraBoard, JiraBoardStatus, JiraIssue, JiraLiveSession, JiraRepoRefs, JiraSessionsPayload, JiraSkill, JiraStatusPayload } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
@@ -2216,6 +2217,104 @@ describe('lib/jira-deck', () => {
       const [own] = agentsOn(loaded, answer([link('PAY-1', 'a', 'working', 2)]));
       expect(own.parent).toBeNull();
       expect(deckCrumb(own, [])).not.toContain('↳');
+    });
+
+    /*
+      An off-board lane's parent on the deck (DESIGN.md §8.9.1): Timify names the branch — and so the session link — after the PARENT of the
+      assignee's sub-task, and that parent is on no loaded list; the board draws it only as an off-board lane head. PAY-51 under PAY-5 is a second off-board
+      parent whose stub carries a type and status, where PAY-1's (read from PAY-12's copy) carries neither — so a swapped or shared stub fails.
+    */
+    const p51 = issue({
+      key: 'PAY-51',
+      summary: 'Refund form',
+      parent: { key: 'PAY-5', summary: 'Refunds', type: { name: 'Story', level: 0, subtask: false }, status: { name: 'To Do', category: 'new' } }
+    });
+    const wide = [...deep, p51];
+    const agentsOff = (issues: JiraIssue[], payload: JiraSessionsPayload | null, live: Record<string, JiraLiveSession> = {}) =>
+      boardAgents(issues, laneBoard(issues).parentOf, payload, live, offBoardLaneIssues(laneBoard(issues), ''));
+
+    describe('offBoardIssue', () => {
+      it('builds the stub issue from a full lane stub, with the Jira URL when the site is known', () => {
+        const stub = offBoardIssue(
+          {
+            key: 'PAY-1',
+            summary: 'Checkout v2',
+            type: { name: 'Epic', level: 1, subtask: false },
+            status: { name: 'In Progress', category: 'indeterminate' }
+          },
+          'acme.atlassian.net'
+        );
+        expect(stub.key).toBe('PAY-1');
+        expect(stub.summary).toBe('Checkout v2');
+        expect(stub.project).toEqual({ key: 'PAY', name: 'PAY' });
+        expect(stub.type).toEqual({ name: 'Epic', level: 1, subtask: false });
+        expect(stub.status).toEqual({ name: 'In Progress', category: 'indeterminate' });
+        expect(stub.parent).toBeNull();
+        expect(stub.assignee).toBeNull();
+        expect(stub.url).toBe('https://acme.atlassian.net/browse/PAY-1');
+      });
+
+      it('reads a null type and status as unknown, an empty summary as the key, and no site as no URL', () => {
+        const stub = offBoardIssue({ key: 'PAY-1', summary: '', type: null, status: null }, '');
+        expect(stub.type).toEqual({ name: '', level: 0, subtask: false });
+        expect(stub.status).toEqual({ name: '', category: 'new' });
+        expect(stub.summary).toBe('PAY-1');
+        expect(stub.url).toBe('');
+      });
+    });
+
+    it('offBoardLaneIssues gives every off-board lane head, in lane order, each from its own stub', () => {
+      const offKeys = laneBoard(wide).lanes.filter((l) => l.kind === 'off').map((l) => l.key);
+      const out = offBoardLaneIssues(laneBoard(wide), '');
+      expect(out.map((i) => i.key)).toEqual(offKeys);
+      expect(out.map((i) => i.key).sort()).toEqual(['PAY-1', 'PAY-5']);
+      const pay1 = out.find((i) => i.key === 'PAY-1');
+      const pay5 = out.find((i) => i.key === 'PAY-5');
+      expect(pay1?.summary).toBe('Checkout v2');
+      expect(pay1?.type).toEqual({ name: '', level: 0, subtask: false });
+      expect(pay5?.summary).toBe('Refunds');
+      expect(pay5?.type).toEqual({ name: 'Story', level: 0, subtask: false });
+      expect(pay5?.status).toEqual({ name: 'To Do', category: 'new' });
+      expect(offBoardLaneIssues(laneBoard(loaded), '')).toEqual([]);
+    });
+
+    it('boardAgents draws a session on an off-board lane head, parentless, ordered among the on-board ones', () => {
+      const entries = agentsOff(deep, answer([link('PAY-1', 'w', 'permission', 1), link('PAY-42', 'v', 'working', 2)]));
+      expect(entries.map((e) => `${e.issue.key}:${e.state}`)).toEqual(['PAY-1:permission', 'PAY-42:working']);
+      const [head] = entries;
+      expect(head.parent).toBeNull();
+      expect(head.issue.summary).toBe('Checkout v2');
+      expect(head.id).toBe('PAY-1:w');
+    });
+
+    it('boardAgents without the off-board heads still draws no session on them', () => {
+      const entries = agentsOn(deep, answer([link('PAY-1', 'w', 'permission', 1), link('PAY-42', 'v', 'working', 2)]));
+      expect(entries.map((e) => e.issue.key)).toEqual(['PAY-42']);
+    });
+
+    it('boardAgents draws a starting reservation on an off-board lane head', () => {
+      const entries = agentsOff(deep, answer([]), { 'PAY-1': reservation(1) });
+      expect(entries).toHaveLength(1);
+      expect(entries[0].state).toBe('starting');
+      expect(entries[0].issue.key).toBe('PAY-1');
+      expect(entries[0].id).toBe('starting:PAY-1');
+    });
+
+    it('boardAgents gives a live link and a reservation on one off-board head two entries with distinct ids', () => {
+      const entries = agentsOff(deep, answer([link('PAY-1', 'w', 'working', 1)]), { 'PAY-1': reservation(1) });
+      expect(entries).toHaveLength(2);
+      expect(new Set(entries.map((e) => e.id)).size).toBe(2);
+    });
+
+    it('boardAgents gives each off-board head its own stub, ordered by deckOrder', () => {
+      const entries = agentsOff(wide, answer([link('PAY-1', 'w', 'working', 3), link('PAY-5', 'u', 'plan', 1)]));
+      expect(entries.map((e) => `${e.issue.key}:${e.state}`)).toEqual(['PAY-5:plan', 'PAY-1:working']);
+      expect(entries[0].issue.summary).toBe('Refunds');
+      expect(entries[1].issue.summary).toBe('Checkout v2');
+    });
+
+    it('boardAgents with the off-board heads still draws nothing for a key neither loaded nor heading a lane', () => {
+      expect(agentsOff(deep, answer([link('PAY-99', 'x', 'working', 1)]))).toEqual([]);
     });
   });
 

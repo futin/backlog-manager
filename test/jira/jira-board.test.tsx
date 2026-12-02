@@ -1557,6 +1557,75 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
     expect(deck.querySelector('.ui-fold')).toBeNull();
   });
 
+  /*
+    DESIGN.md §8.9.1, an off-board lane's head on the deck: Timify names a sub-task's branch after its PARENT, so the session runs on a key no loaded list holds — here PAY-99, which
+    ALPHA draws only as the off-board lane head PAY-131 names. Its session gets an ordinary deck card; the lane header gains nothing.
+  */
+  describe('a session on an off-board lane parent', () => {
+    const liveOn = (...keys: string[]): Record<string, JiraLiveSession> =>
+      Object.fromEntries(keys.map((k, i) => [k, { sessionId: `s${i + 1}`, name: `jira ${k}`, startedAt: threeHoursAgo(), repo: '/Users/ada/pay', starting: false }]));
+    const oneDeckCard = (key: string): Promise<HTMLElement> =>
+      waitFor(() => {
+        const found = deckCards(key);
+        expect(found).toHaveLength(1);
+        return found[0];
+      });
+    const search = async (text: string): Promise<void> => {
+      await userEvent.type(screen.getByRole('searchbox', { name: 'Search issues' }), text);
+    };
+
+    it('draws an ordinary deck card titled with the lane stub’s summary, no fold mark and no `not on this board`', async () => {
+      await renderRun({ live: liveOn('PAY-99') });
+      const deck = await oneDeckCard('PAY-99');
+      expect(deck.querySelector('.jira-deck-title')).toHaveTextContent('Payments platform');
+      expect(deck.querySelector('.ui-fold')).toBeNull();
+      expect(deck).not.toHaveTextContent('not on this board');
+    });
+
+    it('leaves the off-board lane header as it was: no session line, no Open control', async () => {
+      await renderRun({ live: liveOn('PAY-99') });
+      await oneDeckCard('PAY-99');
+      const head = headOf('PAY-99');
+      expect(head.querySelector('[data-testid="session-line"]')).toBeNull();
+      expect(within(head).queryByRole('button', { name: /Open in|Desktop/ })).toBeNull();
+    });
+
+    it('draws no deck card for a session on a key no list holds and no lane heads', async () => {
+      await renderRun({ live: liveOn('PAY-777', 'PAY-131') });
+      await oneDeckCard('PAY-131');
+      expect(deckCards('PAY-777')).toEqual([]);
+    });
+
+    it('keeps an off-board parent’s card only while a filter leaves its lane drawn', async () => {
+      lists[ALPHA.id] = [
+        ...ALPHA_ISSUES,
+        issue({ key: 'PAY-191', summary: 'Ledger export', parent: { key: 'PAY-998', summary: 'Ledger platform', type: null, status: null } })
+      ];
+      await renderRun({ live: liveOn('PAY-99', 'PAY-998') });
+      await oneDeckCard('PAY-99');
+      await oneDeckCard('PAY-998');
+      await search('partial captures');
+      await waitFor(() => expect(deckCards('PAY-998')).toEqual([]));
+      expect(deckCards('PAY-99')).toHaveLength(1);
+      await userEvent.clear(screen.getByRole('searchbox', { name: 'Search issues' }));
+      await search('Ledger export');
+      await waitFor(() => expect(deckCards('PAY-99')).toEqual([]));
+      expect(deckCards('PAY-998')).toHaveLength(1);
+    });
+
+    it('a title click opens Detail at once, without the header’s off-board read', async () => {
+      const held = deferred<Response>();
+      answerReads({ 'PAY-99': () => held.promise });
+      await renderRun({ live: liveOn('PAY-99') });
+      const deck = await oneDeckCard('PAY-99');
+      await userEvent.click(within(deck).getByRole('button', { name: 'Payments platform' }));
+      // Still pending: a click routed through the header's read would open nothing until the answer lands, and would disable the header's title meanwhile.
+      expect(await screen.findByRole('dialog', { name: /Payments platform/ })).toBeInTheDocument();
+      expect(headOf('PAY-99').querySelector('.jira-lane-title')).not.toBeDisabled();
+      await act(async () => held.resolve(await ok(detailOf(issue({ key: 'PAY-99', summary: 'Payments platform' })))));
+    });
+  });
+
   it('a deck card shows the session\'s context as a 4 px meter reading `context 42%`', async () => {
     const live = { 'PAY-131': { sessionId: 's1', name: 'jira PAY-131', startedAt: threeHoursAgo(), repo: '/Users/ada/pay', starting: false } };
     sessionsAnswer = () => ({ links: [runLink('PAY-131', live['PAY-131'], { id: 's1', status: 'busy', contextPct: 42 })], reachable: true, rowsAt: null });

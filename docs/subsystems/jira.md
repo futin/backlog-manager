@@ -704,9 +704,12 @@ section (nine dialogs). The browser still never talks to Jira or the dashboard: 
 - **The deck.** The Board page's live sessions are the agent deck above the parent lanes (`JiraAgentDeck`; DESIGN.md §8.9.1). The
   sessions come from the one `useJiraSessionsContext()` provider — never a second poll — and `boardAgents` (`lib/jira-deck.ts`) turns the loaded issues, the lanes'
   `parentOf` and `GET /api/jira/sessions` into entries: every non-ended link whose key is on the loaded list, plus a `starting` entry for each `status.live[key]`
-  that carries `starting`, because the sessions payload never does. `deckGroup` orders them (needs you, working, quiet, then starting and lost, newest first).
+  that carries `starting`, because the sessions payload never does. An off-board lane head's key counts as well (DESIGN.md §8.9.1): `offBoardLaneIssues`
+  (`lib/jira-list.ts`) builds a stub issue from each off lane's stub, with no parent, so a session on a parent that only heads a lane still draws a card; a key
+  off every list that heads no lane still shows on no board. `deckGroup` orders them (needs you, working, quiet, then starting and lost, newest first).
   Nothing leaves a lane for the deck: a card with a live session keeps its cell and wears the session's state line (`sessionCells`), so the deck and the lane are
-  two views of one session. An entry shows when the issue its session runs on passes the filters and search, the rule every card follows. A ticket's newest ended
+  two views of one session. An entry shows when the issue its session runs on passes the filters and search, the rule every card follows; an off-board lane
+  head's entry, whose stub cannot be matched, shows while the filters and search leave its lane drawn. A ticket's newest ended
   session is the card's `ended` line. `status.live` is still the shell's reservation source and still what the Run chip gates on; a `live` entry with no payload
   link yet (before the first sessions answer) draws no deck card and no state line until that answer lands. The deck, like Detail, clears on the next read of
   the sessions provider.
