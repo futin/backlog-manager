@@ -88,7 +88,8 @@ export function TickGroup() {
         name="Plans awaiting review"
         hint={
           <>
-            A tick stops grooming once this many plans wait for review. A job’s <code>--max-plans</code> overrides it.
+            A tick stops grooming once this many plans wait for review. A plan for an issue filed by a repo writer skips review and is not counted. A
+            job’s <code>--max-plans</code> overrides it.
           </>
         }
       >
