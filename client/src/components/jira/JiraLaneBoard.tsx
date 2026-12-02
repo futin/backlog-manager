@@ -12,7 +12,7 @@ import {
 } from '../../lib/jira';
 import type { SessionCell } from '../../lib/jira-deck';
 import type { SessionLink } from '../../lib/jira-sessions';
-import type { JiraAction, JiraBoard, JiraIssue, JiraWorktree } from '../../../../shared/types';
+import type { JiraAction, JiraBoard, JiraIssue, JiraTransition, JiraWorktree } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { JiraCard } from './JiraCard';
 import { JiraLaneHeader } from './JiraLaneHeader';
@@ -57,7 +57,11 @@ export function JiraLaneBoard({
   site,
   onOpenIssue,
   onOpenPage,
-  onRun
+  onRun,
+  moving,
+  failures,
+  onDrop,
+  onLift
 }: {
   views: readonly JiraLaneView[];
   /** The UNFILTERED lanes of the loaded list — the kept parents (`parentOf`). */
@@ -77,6 +81,14 @@ export function JiraLaneBoard({
   /** A card's Cmd-, Ctrl- or middle-click: the ticket page (`JiraCard`). */
   onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
+  /** Keys of the cards dropped and not yet confirmed — drawn as moving in the drag UI. */
+  moving: ReadonlySet<string>;
+  /** Key → the sentence a refused drop carried. */
+  failures: ReadonlyMap<string, string>;
+  /** A card dropped on a zone: the transition to write. */
+  onDrop: (issue: JiraIssue, t: JiraTransition) => void;
+  /** A card lifted again: clears that key's failure. */
+  onLift: (key: string) => void;
 }) {
   const [openCells, setOpenCells] = useState<ReadonlySet<string>>(() => new Set());
   const isLive = (key: string): boolean => (cells.get(key)?.lead ?? null) !== null;

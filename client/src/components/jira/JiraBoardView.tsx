@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useFetched } from '../../hooks/useFetched';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
+import { useJiraMoves } from '../../hooks/useJiraMoves';
 import { useJiraView } from '../../hooks/useJiraView';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useLaneFolds } from '../../hooks/useLaneFolds';
@@ -49,6 +50,7 @@ const DELIVERY_OPTIONS = (Object.keys(DELIVERY_FILTER_LABELS) as DeliveryFilter[
 /** The status while it is unknown: no sessions. One object, so `live` is not a fresh `{}` per render. */
 const NO_LIVE: Readonly<Record<string, JiraLiveSession>> = {};
 const NO_TREES: readonly JiraWorktree[] = [];
+const NO_WROTE = (): void => {};
 
 /**
  * Jira › Board — one tracked board's issues in three status-category columns, grouped into parent lanes (parent-lanes spec §1, §3) (Jira phase 2, spec §6.2;
@@ -126,7 +128,8 @@ export function JiraBoardView({
   onOpenIssue,
   onOpenPage,
   onRun,
-  nudge
+  nudge,
+  onWrote
 }: {
   onOpenJiraPage: (p: JiraPage) => void;
   onOpenIssue: (issue: JiraIssue, childrenOf: JiraChildrenIndex | null) => void;
@@ -134,9 +137,16 @@ export function JiraBoardView({
   onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
   nudge: number;
+  /** A landed drop: `JiraView`'s bare write counter, the one the modal's writes bump, so the list is re-read at once (a transition needs nothing more). */
+  onWrote?: () => void;
 }) {
   const { data } = useJiraContext();
-  const { boards, board, unreadable, pick, list, lanes, loaded, shown } = usePickedJiraBoard(nudge);
+  // The drag's optimistic layer sits BEFORE the lanes: `usePickedJiraBoard` lays the held moves over the polled list, and the effect below tells the hook
+  // each poll so it can drop the moves the poll confirms.
+  const { moves, failures, move, reconcile, clearFailure } = useJiraMoves(onWrote ?? NO_WROTE);
+  const { boards, board, unreadable, pick, list, raw, lanes, loaded, shown } = usePickedJiraBoard(nudge, moves);
+  useEffect(() => reconcile(raw), [raw, reconcile]);
+  const moving = useMemo(() => new Set(moves.keys()), [moves]);
   // Card ages are relative (`now`, `4m`, `2h`, `6d`), so a minute's tick is plenty; the band's seconds have their own clock below.
   const now = useNow(true);
 
@@ -343,6 +353,10 @@ export function JiraBoardView({
               onOpenIssue={openWithTree}
               onOpenPage={onOpenPage}
               onRun={onRun}
+              moving={moving}
+              failures={failures}
+              onDrop={move}
+              onLift={clearFailure}
             />
           </>
         )

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
-import { JIRA_BOARD_KEY, laneBoard, pickBoard, type JiraLanes } from '../lib/jira';
-import type { JiraBoardStatus } from '../../../shared/types';
+import { JIRA_BOARD_KEY, laneBoard, pickBoard, withMoves, type JiraLanes, type JiraMove } from '../lib/jira';
+import type { JiraBoardStatus, JiraIssue } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { useJiraBoard, type JiraBoardState } from './useJiraBoard';
 import { usePersistedState } from './usePersistedState';
@@ -12,7 +12,10 @@ export interface PickedJiraBoard {
   board: JiraBoardStatus | null;
   unreadable: string | null;
   pick: (id: string) => void;
+  /** The loaded list with every pending move laid over it (`withMoves`) — the one list every reader draws. */
   list: JiraBoardState;
+  /** The polled list as the server sent it, no move applied: what `reconcile` compares a move's destination against. */
+  raw: readonly JiraIssue[];
   /**
    * The loaded list as parent lanes (parent-lanes spec §1) — the one hierarchy model in the client, built once here so every reader (the Board and its List,
    * the deck's `↳` pills through `parentOf`, the band's parent count, Detail's tree and the Sessions page through `childrenOf`) reads one answer.
@@ -25,6 +28,8 @@ export interface PickedJiraBoard {
 }
 
 const NO_BOARDS: readonly JiraBoardStatus[] = [];
+/** The Sessions page passes no moves; one shared empty map keeps `withMoves`' memo key stable across its renders. */
+const NO_MOVES: ReadonlyMap<string, JiraMove> = new Map();
 
 /**
  * The picked board and its issue list, loaded one way for every Jira page that reads them. Two pages (Board and Sessions) read the ONE stored pick under
@@ -32,7 +37,7 @@ const NO_BOARDS: readonly JiraBoardStatus[] = [];
  * one page would show a different board, or a stale list, on the other. The stored value is only a preference: `pickBoard` resolves it against the status's
  * live list on every render, and `useJiraBoard` is handed ONLY the resolved id.
  */
-export function usePickedJiraBoard(nudge: number): PickedJiraBoard {
+export function usePickedJiraBoard(nudge: number, moves: ReadonlyMap<string, JiraMove> = NO_MOVES): PickedJiraBoard {
   const { data } = useJiraContext();
   const [stored, setStored] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
   const boards = data?.boards ?? NO_BOARDS;
@@ -40,12 +45,16 @@ export function usePickedJiraBoard(nudge: number): PickedJiraBoard {
   // Resolved against the live list every render; `null` while unreadable, so nothing is requested from a board list the server could not read.
   const board = unreadable === null ? pickBoard(stored, boards) : null;
   // The ONLY id a page ever asks the server about (the one stored pick).
-  const list = useJiraBoard(board?.id ?? null, board?.interval ?? null, nudge);
-  const lanes = useMemo(() => laneBoard(list.issues), [list.issues]);
+  const polled = useJiraBoard(board?.id ?? null, board?.interval ?? null, nudge);
+  // Patched BEFORE laneBoard, so a moved card is in its new column everywhere (the lanes, the List, the band's counts, the filters). `withMoves` returns
+  // the same array when nothing is patched, so with no move the list and `lanes` keep the reference they had without this layer.
+  const issues = useMemo(() => withMoves(polled.issues, moves) as JiraIssue[], [polled.issues, moves]);
+  const list = useMemo<JiraBoardState>(() => (issues === polled.issues ? polled : { ...polled, issues }), [polled, issues]);
+  const lanes = useMemo(() => laneBoard(issues), [issues]);
   const loaded = !list.loading && !(list.error && list.issues.length === 0);
   const shown: JiraBoardStatus | null =
     board !== null && list.polledAt !== null && newer(list.polledAt, board.polledAt) ? { ...board, polledAt: list.polledAt } : board;
-  return { boards, board, unreadable, pick: setStored, list, lanes, loaded, shown };
+  return { boards, board, unreadable, pick: setStored, list, raw: polled.issues, lanes, loaded, shown };
 }
 
 /** Whether stamp `a` is strictly later than `b` (an unparseable or absent `b` loses). */

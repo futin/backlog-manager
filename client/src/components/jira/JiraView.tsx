@@ -190,7 +190,14 @@ export default function JiraView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraP
           onReviewSkill={runReviewSkill}
         />
       ) : (
-        <JiraBoardView onOpenJiraPage={onOpenJiraPage} onOpenIssue={openOne} onOpenPage={openPageOn} onRun={run} nudge={nudge} />
+        <JiraBoardView
+          onOpenJiraPage={onOpenJiraPage}
+          onOpenIssue={openOne}
+          onOpenPage={openPageOn}
+          onRun={run}
+          nudge={nudge}
+          onWrote={() => setNudge((n) => n + 1)}
+        />
       )}
       {openIssue !== null && (
         <JiraDetail
