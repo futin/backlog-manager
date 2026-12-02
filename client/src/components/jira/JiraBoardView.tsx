@@ -17,6 +17,7 @@ import {
   boardFilterCount,
   clampJiraPanelFilters,
   boardFilterOptions,
+  statusChips,
   effectiveBoardFilters,
   fetchJiraWorktrees,
   laneParents,
@@ -72,8 +73,9 @@ const NO_WROTE = (): void => {};
  *
  * **The panel filters persist; the search is per mount**: type, status (multi-select, by name), assignee (`anyone` / `me` / `unassigned`; no `me` while
  * the identity is unknown) and sprint, all read off the LOADED list and stored under `JIRA_FILTERS_KEY` (one value for every board — `JiraBoardFilters`
- * says why the panel persists and the search does not), plus the search over key and summary, held in this mount only — none a request. A pick the current list
- * no longer offers reads as "any" (`effectiveBoardFilters`), so switching boards cannot leave the columns emptied by a filter the panel no longer draws. The
+ * says why the panel persists and the search does not), plus the search over key and summary, held in this mount only — none a request. A type or sprint
+ * pick the current list no longer offers reads as "any" (`effectiveBoardFilters`), so switching boards cannot leave the columns emptied by a filter the panel
+ * no longer draws; a status pick instead stays in force AND keeps its chip (`statusChips`), so it is never a filter the panel does not draw either. The
  * options read EVERY loaded issue, so a type only sub-tasks carry is still pickable. On the Board a filter matches per issue (parent-lanes spec §6.2): a card
  * shows when it matches, a header when it or anything under it does, and nothing is ringed — no issue is hidden under another any more. The List reads the
  * same filtered lanes, so a filter narrows its rows per issue too.
@@ -268,14 +270,14 @@ export function JiraBoardView({
           showing={{ shown: matching.length, total: list.issues.length, note: 'options come from the loaded issues' }}
           onClear={() => setStored(NO_JIRA_PANEL_FILTERS)}>
             <Picks title="Type" all="All types" values={options.types} value={applied.type} onPick={(v) => set('type', v ?? undefined)} />
-            {/* The one multi-select: a chip toggles its status in or out, `All statuses` empties the set. Toggled against `applied`, not `filters`, so a
-                pick the board no longer offers is dropped by the next click rather than lingering unseen in state. */}
+            {/* The one multi-select: a chip toggles its status in or out, `All statuses` empties the set. A picked status keeps its chip even when no
+                loaded issue carries it any more (`statusChips`), so the pick never vanishes from the panel while it still filters the board. */}
             <FilterSection title="Status">
               <div className="filter-bar-picks" role="group" aria-label="Status">
                 <Chip size={28} pressed={applied.statuses.length === 0} onClick={() => set('statuses', [])}>
                   All statuses
                 </Chip>
-                {options.statuses.map((s) => (
+                {statusChips(options.statuses, applied.statuses).map((s) => (
                   <Chip
                     key={s}
                     size={28}

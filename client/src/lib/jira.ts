@@ -897,8 +897,8 @@ const DELIVERY_FILTERS = Object.keys(DELIVERY_FILTER_LABELS) as DeliveryFilter[]
 
 /**
  * The per-browser key holding the panel filters (`usePersistedState`, so the value is JSON). ONE key for every board, not one per board: a pick already
- * rode along a board switch within a mount, and `effectiveBoardFilters` reads a pick the next board does not offer as "any", so the stored value is only
- * ever a preference and can never empty a board that lacks the status or type it names.
+ * rode along a board switch within a mount, and `effectiveBoardFilters` reads a type or sprint pick the next board does not offer as "any". A status pick
+ * does carry over and can empty a board that lacks it, but its chip is drawn pressed there (`statusChips`), so the reader sees why and can clear it.
  */
 export const JIRA_FILTERS_KEY = 'backlog-manager.jira-filters';
 
@@ -945,9 +945,22 @@ export function boardFilterOptions(issues: readonly JiraIssue[]): { types: strin
 }
 
 /**
- * The filters as they actually apply: a pick the current list no longer offers reads as "any" rather than as a filter that hides everything — the board was
- * switched, or the sweep moved the last card of that sprint out — and `me` reads as `anyone` while the identity is unknown, since the panel draws no `me`
- * chip then and a filter nobody can see must not be in force. The Board's own `projectValue` is the same fail-open, for the same reason.
+ * The Status chips the panel draws: every status the loaded list offers, in workflow order, then every PICKED status no loaded issue carries, in pick order.
+ * A picked status therefore never disappears from the panel — the reader picked `In Testing`, the last ticket moved on, and the chip stays drawn and pressed,
+ * so the empty columns are explained by a control in plain sight and one click takes it back out. A status nobody picked and no issue carries still draws no
+ * chip: the browser has no other source of a board's statuses (it never talks to Jira, and the server fetches no workflow catalogue).
+ */
+export function statusChips(offered: readonly string[], picked: readonly string[]): string[] {
+  return [...offered, ...picked.filter((s) => !offered.includes(s))];
+}
+
+/**
+ * The filters as they actually apply: a type or sprint pick the current list no longer offers reads as "any" rather than as a filter that hides everything —
+ * the board was switched, or the sweep moved the last card of that sprint out — and `me` reads as `anyone` while the identity is unknown, since the panel
+ * draws no `me` chip then and a filter nobody can see must not be in force. The Board's own `projectValue` is the same fail-open, for the same reason.
+ *
+ * Statuses are the exception and pass through untouched: the panel always draws a chip for a picked status (`statusChips`), so the pick is never a filter
+ * nobody can see, and a reader who picked `In Testing` wants it to stay picked when the last such ticket moves on, not to come back to every status.
  */
 export function effectiveBoardFilters(
   filters: JiraBoardFilters,
@@ -959,8 +972,8 @@ export function effectiveBoardFilters(
     type: filters.type !== undefined && options.types.includes(filters.type) ? filters.type : undefined,
     assignee: filters.assignee === 'me' && me === null ? 'anyone' : filters.assignee,
     sprint: sprintOffered ? filters.sprint : undefined,
-    // Per name, not all-or-nothing: of `To Do` + `In Progress`, a board with no `In Progress` still keeps the `To Do` half of the pick.
-    statuses: filters.statuses.filter((s) => options.statuses.includes(s)),
+    // Kept as picked, even a status no loaded issue carries: its chip stays drawn (`statusChips`), so it is visible and one click clears it.
+    statuses: filters.statuses,
     // Passed through: whether GitLab is shown is not this function's to know (it takes no payload), so the board overrides it with `effectiveDeliveryFilter`.
     delivery: filters.delivery,
     search: filters.search

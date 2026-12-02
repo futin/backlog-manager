@@ -976,6 +976,25 @@ describe('filters and search', () => {
     expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
   });
 
+  // A status pick is the exception: it stays in force on a board that carries no such issue, and its chip stays drawn and pressed there, so the empty
+  // columns are explained by a control in plain sight and one click clears it.
+  it('a status pick the next board does not carry keeps its chip and stays in force', async () => {
+    await renderAlpha();
+    await pick('Status', 'Backlog');
+    await userEvent.click(screen.getByRole('button', { name: /Pick a Jira board/ }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: 'Beta board' }));
+    await screen.findByRole('heading', { name: 'Beta board' });
+    await screen.findByRole('button', { name: 'Filters, 1 set' });
+    expect(screen.queryByText('Beta only issue')).not.toBeInTheDocument();
+    await openFilters();
+    const group = (): HTMLElement => within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('group', { name: 'Status' });
+    expect(within(group()).getAllByRole('button').map((b) => b.textContent)).toEqual(['All statuses', 'To Do', 'Backlog']);
+    expect(within(group()).getByRole('button', { name: 'Backlog' })).toHaveAttribute('aria-pressed', 'true');
+    await pick('Status', 'Backlog');
+    expect(await screen.findByText('Beta only issue')).toBeInTheDocument();
+    expect(within(group()).getAllByRole('button').map((b) => b.textContent)).toEqual(['All statuses', 'To Do']);
+  });
+
   // The panel filters survive a reload (a remount over the same localStorage); the search does not, and `Clear all` clears what is stored too.
   it('the panel filters survive a remount; the search does not', async () => {
     await renderAlpha();
@@ -985,10 +1004,11 @@ describe('filters and search', () => {
     expect(JSON.parse(localStorage.getItem(JIRA_FILTERS_KEY) ?? 'null')).toEqual({ assignee: 'me', statuses: ['Backlog'], delivery: 'all' });
     cleanup();
 
-    // Not `renderAlpha`: the card it waits for is one the restored filters hide. The badge counts the APPLIED filters, so it lights only once the list
-    // has loaded and offers the picks — which is the wait this case needs.
+    // Not `renderAlpha`: the card it waits for is one the restored filters hide. A status pick applies before the list has loaded (it is never dropped as
+    // not offered), so the badge alone is no proof the list is in: wait for the one card the restored filters keep.
     renderPage();
-    await screen.findByRole('button', { name: 'Filters, 2 set' });
+    await screen.findByText('Rounding wrong on invoices over 1,000');
+    expect(screen.getByRole('button', { name: 'Filters, 2 set' })).toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Search issues' })).toHaveValue('');
     expect(shown()).toEqual(['Rounding wrong on invoices over 1,000']);
     await userEvent.click(within(await openFilters()).getByRole('button', { name: 'Clear all' }));
