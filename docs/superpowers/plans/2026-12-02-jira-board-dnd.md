@@ -66,7 +66,8 @@ called by `JiraBoardView` owns the optimistic map and the write, and patches the
   - a transition whose `to.category` is unknown (cast) → in `todo`, as `columnOf` does.
   - `zoneOrder` of the first case → `[In Testing, In Review (2), In progress, Done]`.
   - `withMoves`: empty map returns the same reference (`toBe`); a map on a key absent from the list returns the same reference; one move on `A-1` returns a
-    new array where `A-1.status` is `{ name: 'In Progress', category: 'indeterminate' }`, other issues `toBe` the originals.
+    new array where `A-1.status` is `{ name: 'In Progress', category: 'indeterminate' }`, other issues `toBe` the originals; two moves (`A-1` → In
+    Progress, `B-2` → Done) patch both, each to its own `to`, and a third issue stays `toBe`.
   - `postJiraWrite`: 200 resolves and posts `{ key, transitionId }` to `/api/jira/issue/transition`; a 400 `{ error: 'transition not offered' }` rejects with
     `failureOf`'s sentence for it.
 - [ ] **Step 2: Run** `pnpm exec jest test/jira/jira-lib.test.ts` → FAIL (exports missing).
@@ -80,7 +81,8 @@ called by `JiraBoardView` owns the optimistic map and the write, and patches the
 - Create: `client/src/hooks/useJiraMoves.ts`
 - Modify: `client/src/hooks/usePickedJiraBoard.ts:35-49` (second param; `raw` in the result)
 - Modify: `client/src/components/jira/JiraBoardView.tsx` (props `onWrote`; call the hook; pass `moving`/`failures`/`onDrop` to `JiraLaneBoard`)
-- Modify: `client/src/components/jira/JiraView.tsx:193` (pass `onWrote={landed}` — the same callback the modal's frame uses)
+- Modify: `client/src/components/jira/JiraView.tsx:193` (pass `onWrote={() => setNudge((n) => n + 1)}` — the same bare nudge the modal's `JiraDetail` gets at
+  `JiraView.tsx:202`; not `landed`, which also closes the modal)
 - Test: `test/jira/jira-moves.test.tsx` (new, jsdom)
 
 **Interfaces:**
@@ -106,12 +108,15 @@ does nothing. After unmount a settling write still calls `onWrote` and sets no s
   - 400 → entry gone, `failures.get('A-1')` is the `failureOf` sentence; advance 6 000 ms → gone; `clearFailure` clears it at once.
   - `move` twice on `A-1` while pending → one fetch.
   - unmount before the 200 resolves → `onWrote` called once; no act() warning (the act guard fails the test otherwise).
-  - `JiraBoardView` (render as `test/jira/jira-board.test.tsx`'s `renderPage` does, own fixtures): after a drop handler call for `A-1` → `A-1`'s card is in
-    `cell-<lane>-doing` before the board list changes; with the status filter set to `To Do` only, the card leaves the board at once.
+  - two keys: `move(A-1 → In Progress, id '31')` and `move(B-2 → Done, id '41')` → two fetches with those bodies; both 200; `reconcile` with `A-1` In
+    Progress and `B-2` still To Do → only `A-1`'s entry gone; landings 10 s apart under fake timers → each entry clears 30 s after its own landing, not
+    together; a 400 on `B-2` with `A-1` pending → `failures` has `B-2` only and `A-1`'s entry stays.
+  - `usePickedJiraBoard(nudge, moves)` (mocked board fetch, `A-1` and `A-2` To Do) with a move on `A-1` → `list.issues` shows `A-1` In Progress and `A-2`
+    To Do; `raw` still shows `A-1` To Do; the lane holding `A-1` carries the patched issue.
+  The two `JiraBoardView` cases (doing cell, filter) are Task 3's, where the drop exists.
 - [ ] **Step 2: Run** `pnpm exec jest test/jira/jira-moves.test.tsx` → FAIL.
-- [ ] **Step 3: Implement** the hook, the `usePickedJiraBoard` param (memoised so an empty map keeps `lanes` stable), and the threading. To call the drop handler
-  before Task 3 exists, the `JiraBoardView` case may drive `useJiraMoves` through a test-only path; prefer adding the `JiraLaneBoard` props now with `onDrop`
-  unused, and drive the view case from Task 3's suite instead if no clean seam exists — say which you did.
+- [ ] **Step 3: Implement** the hook, the `usePickedJiraBoard` param (memoised so an empty map keeps `lanes` stable), and the threading. Add the `JiraLaneBoard`
+  props now with `onDrop` unused until Task 3.
 - [ ] **Step 4: Run** `pnpm exec jest test/jira/jira-moves.test.tsx test/jira/jira-board.test.tsx && pnpm run typecheck` → PASS.
 - [ ] **Step 5: Commit** `feat(jira): hold optimistic board moves and patch the list before lanes`.
 
@@ -156,6 +161,11 @@ jsdom has no layout: stub `getBoundingClientRect` for `[data-zone]` and the card
   - a `moving…` card does not lift (no detail fetch on drag attempt); another card in the lane does; a card with a live session lifts.
   - board list re-read mid-drag without A-1 → release over a zone posts nothing.
   - detail answer arriving after the drag was cancelled → next drag of another card shows its own `loading…`, not A-1's zones.
+  - `JiraBoardView` (rendered as `test/jira/jira-board.test.tsx`'s `renderPage` does, own fixtures): drop A-1 on `In progress` with the POST still pending →
+    A-1's card is in `cell-<lane>-doing` before any board list re-read.
+  - filter: two To Do issues `A-1` and `A-2`, status filter `To Do` only; drop A-1 on `In progress` → `A-2` still shows, `A-1` is gone from the board at once.
+  - page level, through `JiraView`: drop A-1 → POST answers 200 → a second `GET /api/jira/boards/:id/issues` goes out (the nudge); answer it with A-1 In
+    Progress → card in the doing cell with no `moving…`, before any timer advance (reconcile, not the 30 s clear).
 - [ ] **Step 2: Run** `pnpm exec jest test/jira/jira-board-dnd.test.tsx` → FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `pnpm exec jest test/jira/jira-board-dnd.test.tsx test/jira/jira-board.test.tsx test/jira/jira-delivery-surfaces.test.tsx test/jira/jira-session-open.test.tsx && pnpm run typecheck` → PASS.
