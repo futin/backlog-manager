@@ -11,7 +11,8 @@ process for our own items; the manual approve should stay only where it guards s
 ## Goals
 
 - On a TRACKER project, a tick groom of an item filed by us writes **no** `plan-review` mark, so the next idle tick may execute it to a PR. The person's review moves from the plan
-  to the PR (the `## Assumptions (unattended)` section still lands in the plan, and so in the PR's diff of the item).
+  to the PR (the `## Assumptions (unattended)` section still lands in the plan, which lives in the issue body — a tracker project has no item files — so it
+  is read on the issue the PR closes; the PR body is unchanged).
 - A tick groom of an item filed by anyone else keeps today's behaviour exactly: the plan lands with the mark, and every execute gate refuses it until a person
   approves.
 
@@ -79,8 +80,10 @@ The user picked A.
    groom never counts there, so without a new rule our grooms would run one per capped tick with no bound, piling up plans nobody reads while the PR pile is
    full. The rule (autopilot call, review 1-1): **a groom that would get `planReview: false` runs only when execute was not capped** — `decide` reached the
    groom step because no execute candidate existed, so the plan it writes is what the next tick executes. When execute IS capped, `trackerGroomCandidate`
-   offers only items that would be marked (outsider items), still under `maxPlans`. So at most one unexecuted own plan exists at a time from ticks. The
-   `maxPlans` count is unchanged in code; it now counts outsider tracker plans and every files plan. When the throttle leaves nothing to groom, the `idle`
+   offers only items that would be marked (outsider items), still under `maxPlans`. What this guarantees: no own-item groom while the PR pile is full. It
+   does not bound unexecuted own plans to one — a plan the execute step skips (a failed execute record, an `execute/<id>` branch, an unreadable body) lets
+   the next uncapped tick groom another — and the spec claims no such bound. **The `maxPlans` gate stays and blocks EVERY groom** (autopilot call, review 2-2):
+   a full pile of marked plans, or `--max-plans 0` ("never groom"), stops our grooms too, exactly as today. The `maxPlans` count is unchanged in code; it now counts outsider tracker plans and every files plan. When the throttle leaves nothing to groom, the `idle`
    reason's groom half says so, e.g. `own-item grooms wait while execute is capped` (spelling the builder's).
    **Settings copy** (`client/src/components/settings/TickGroup.tsx`, row `Plans awaiting review`, name unchanged), hint becomes exactly:
    `A tick stops grooming once this many plans wait for review. A plan for an issue filed by a repo writer skips review and is not counted. A job’s
@@ -92,13 +95,15 @@ The user picked A.
    write as the plan" sentence and the `plan-review: true` frontmatter sentence: the mark is written for an outsider-filed tracker item and on every files
    project, and our own tracker grooms carry none, under the throttle of design 6) and `.claude/rules/tracker.md` (the outsider bullet, where `mapIssue`'s
    derived fields live: add `filedByUs`).
-8. **Skill copy that becomes false** — each line is rewritten to say the mark depends on who filed the item, keeping the description under the byte ratchet
-   (`test/guards/skill-descriptions.test.ts`):
+8. **Skill copy that becomes false** — each line is rewritten to say the mark depends on who filed the item, keeping the description to the shape rule
+   (`>-` block scalar, routing only, no `Trigger:` trailer — `.claude/rules/skills.md`; `backlog-tick` is typed-only, so the byte ratchet does not count it):
    - `skills/backlog-tick/SKILL.md` description (lines 4–5, "groom one into a plan marked plan-review"); step 1's verdict-field list (~line 40: add
      `planReview` on a groom); step 3's `ok` rule (~lines 74–76, per design 5); step 4's final message (~line 108, "its plan awaits review" — only when the
      verdict said `planReview: true`, else "its plan is ready to execute").
+   - `skills/backlog-groom/SKILL.md` line 27 ("The plan carries the `plan-review` mark, written in the same write as the plan and never after it"), which the
+     groom session reads before the reference file: it carries the mark unless the skip token is present.
    - `skills/backlog-groom/references/backlog-tick.md`: the opening's "the prompt is exactly …" (lines 4–5, now with the optional skip token); "Never ask"'s
-     "the person approving the plan" bullets (lines 24–27: the person reads them in the plan, or in the PR when no mark was written); the plan-review mark
+     "the person approving the plan" bullets (lines 24–27: the person reads them in the plan — on the issue — whether or not a mark was written); the plan-review mark
      section (per design 4).
 
 ## Test cases the plan must carry
@@ -111,6 +116,8 @@ The user picked A.
 - `tick.mjs decide` throttle: execute capped (`openPrs >= maxPrs`) with only our ungroomed bug → `idle`, no groom; execute capped with our bug AND an
   outsider's bug → `groom` of the outsider's, `planReview: true`; execute not capped, no ready item, our bug → `groom`, `planReview: false`; `cannot count
   open PRs` counts as capped.
+- `tick.mjs decide` pile full: execute not capped, no ready item, `caps.planReview >= caps.maxPlans`, our ungroomed bug → `idle`, no groom; `--max-plans 0`
+  with our bug → `idle`.
 - `mapIssue`: an issue with no `author_association` → `filedByUs: true` (the shared "absent is trusted" rule).
 - Existing plan-review execute gates (`trackerExecuteCandidate`, orchestrator, board Run, server ladder, execute's refusal) unchanged — their suites stay green.
 
