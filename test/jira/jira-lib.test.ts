@@ -2220,7 +2220,7 @@ describe('lib/jira-deck', () => {
     });
 
     /*
-      An off-board lane's parent on the deck (deck off-board parent spec): Timify names the branch — and so the session link — after the PARENT of the
+      An off-board lane's parent on the deck (DESIGN.md §8.9.1): Timify names the branch — and so the session link — after the PARENT of the
       assignee's sub-task, and that parent is on no loaded list; the board draws it only as an off-board lane head. PAY-51 under PAY-5 is a second off-board
       parent whose stub carries a type and status, where PAY-1's (read from PAY-12's copy) carries neither — so a swapped or shared stub fails.
     */

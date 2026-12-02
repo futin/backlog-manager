@@ -12,7 +12,7 @@ import { pollAge } from './tracker';
  *
  * **The deck is the live sessions on this board, one card each.** A session counts for a board when its key is on that board's LOADED list — at any lane
  * depth, a parent's own card as much as a child's — so a ticket two boards both hold shows its card on each of them (the controller's ruling). An off-board
- * lane's head counts too (deck off-board parent spec): Timify names a sub-task's branch after its parent, so the session sits on a key the board draws only
+ * lane's head counts too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so the session sits on a key the board draws only
  * as a lane head, and it would otherwise wait on the person unseen. A session on a ticket off every loaded list that heads no lane still shows on no board
  * (the Sessions page is where it lives). `starting` never comes from `GET /api/jira/sessions`: a
  * reservation has no link until the dashboard answers, so a Starting card is built from the status's `live[key]` entry (`JiraStartingCard`'s and Detail's
