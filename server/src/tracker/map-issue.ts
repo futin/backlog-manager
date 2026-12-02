@@ -315,6 +315,12 @@ export function mapIssue(
     ...(planReview ? { planReview: true as const } : {}),
     // #341 — the same spread, one writer (this one), and read by every gate that reads `planReview`, one rung before it. See `isUnvetted` for the rule.
     ...(isUnvetted(section, issue, claims, writers) ? { unvetted: true as const } : {}),
+    // The bare authorship fact `tick.mjs decide` reads to let a groom of OUR item skip the `plan-review` mark. Positive, by the same spread: the tool reads
+    // an absent key as "not ours" and marks, so an older server or a missed mapping fails closed — an `outsider: true` flag would have failed open. Every
+    // section, not only bugs and tasks like `unvetted`: a refactor's promote is judged by the REFACTOR's author, read before the promote, because the task
+    // it creates is a new issue we author. And no pin changes it — `unvetted` asks "has a trusted groom vouched for this body", which a pin answers; this
+    // asks "who filed it", which nothing after the filing can change.
+    ...(trustedAssociation(issue.author_association, issue.user?.login, writers) ? { filedByUs: true as const } : {}),
     // #225 — the holding claim, off the same `held` reading `started` and `phase` use, spread-absent for the reason the two above give. Optional keys
     // inside it are spread too, so a claim with no `host` or `run` carries no such key. `dispatched` is not set here: the mapper knows claims, not which
     // sessions this server spawned — `GithubSource.list` adds it.

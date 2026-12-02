@@ -356,6 +356,17 @@ export interface BacklogItem {
    */
   unvetted?: true;
   /**
+   * A TRACKER item, in ANY section, whose issue author `trustedAssociation` trusts — `OWNER`, a `MEMBER`/`COLLABORATOR` with confirmed write access, or an
+   * issue with no `author_association` at all (the shared "absent is trusted" rule). The bare authorship fact, distinct from `unvetted`: no pin changes it,
+   * and it is set on ideas and refactors too, because a refactor's promote is judged by the REFACTOR's author (the promoted task is a new issue we author).
+   *
+   * Its one reader is `tick.mjs decide`, which prints `planReview: false` on a groom verdict — and so lets the groom skip the `plan-review` mark — only
+   * when the picked item carries this key. **Optional, `true` or absent, and never `false`,** by `planReview`'s rule, with ONE writer:
+   * `server/src/tracker/map-issue.ts`. Positive on purpose: an older server, a fixture or a missed mapping leaves the key absent, which reads "not ours" and
+   * writes the mark — an `outsider: true` flag would have failed open. A files item never carries it; a files groom always marks.
+   */
+  filedByUs?: true;
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
