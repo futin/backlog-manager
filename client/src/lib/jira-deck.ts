@@ -11,8 +11,10 @@ import { pollAge } from './tracker';
  * and the components draw what they return, so no component holds a copy of "which session a card leads with" or "which card comes first".
  *
  * **The deck is the live sessions on this board, one card each.** A session counts for a board when its key is on that board's LOADED list — at any lane
- * depth, a parent's own card as much as a child's — so a ticket two boards both hold shows its card on each of them (the controller's ruling), and a session
- * on a ticket off every loaded list shows on no board (the Sessions page is where it lives). `starting` never comes from `GET /api/jira/sessions`: a
+ * depth, a parent's own card as much as a child's — so a ticket two boards both hold shows its card on each of them (the controller's ruling). An off-board
+ * lane's head counts too (deck off-board parent spec): Timify names a sub-task's branch after its parent, so the session sits on a key the board draws only
+ * as a lane head, and it would otherwise wait on the person unseen. A session on a ticket off every loaded list that heads no lane still shows on no board
+ * (the Sessions page is where it lives). `starting` never comes from `GET /api/jira/sessions`: a
  * reservation has no link until the dashboard answers, so a Starting card is built from the status's `live[key]` entry (`JiraStartingCard`'s and Detail's
  * approach); Lost contact IS in the payload, as the state the server derived.
  *
@@ -76,14 +78,20 @@ export function deckOrder(a: { group: DeckGroup; startedAt: string; id: string }
  *
  * `parentOf` is the same input's `laneBoard(issues).parentOf` — the caller already holds the lanes, and taking the walk's answer rather than reading
  * `issue.parent` here is what keeps a cycle member's card from naming a parent the lanes did not draw it under.
+ *
+ * `offBoard` is the off-board lane heads as stub issues (`offBoardLaneIssues`), counted with no parent — an off lane is a root. A key the loaded list also
+ * holds keeps its loaded issue: `laneBoard` never makes such a key an off lane, but the map should not depend on that to be honest.
  */
 export function boardAgents(
   issues: readonly JiraIssue[],
   parentOf: JiraLanes['parentOf'],
   payload: JiraSessionsPayload | null,
-  live: Readonly<Record<string, JiraLiveSession>>
+  live: Readonly<Record<string, JiraLiveSession>>,
+  offBoard: readonly JiraIssue[] = []
 ): DeckEntry[] {
-  const on = new Map(issues.map((issue) => [issue.key, { issue, parent: parentOf.get(issue.key) ?? null }] as const));
+  const on = new Map<string, { issue: JiraIssue; parent: JiraParentRef | null }>();
+  for (const issue of offBoard) on.set(issue.key, { issue, parent: null });
+  for (const issue of issues) on.set(issue.key, { issue, parent: parentOf.get(issue.key) ?? null });
   return liveEntries(on, payload, live);
 }
 
