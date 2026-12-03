@@ -1219,23 +1219,30 @@ describe('laneBoard', () => {
       expect(laneKeys(l.lanes)).toEqual(['PAY-200', 'PAY-210']);
     });
 
-    it('ranks open lanes by the newest updated across header and subtree, not the header’s own', () => {
+    it('orders open lanes by key alone, whatever their updated stamps, so an edit under a lane never moves it', () => {
       const l = lanes([
         n('PAY-81', null, 5 * 24 * HOUR),
         n('PAY-82', 'PAY-81', 1 * HOUR),
         n('PAY-85', null, 2 * HOUR),
-        n('PAY-86', 'PAY-85', 3 * HOUR)
+        n('PAY-86', 'PAY-85', MINUTE)
       ]);
+      // PAY-86 is the newest issue on the board; under the old newest-stamp rule it lifted PAY-85 above PAY-81.
       expect(laneKeys(l.lanes)).toEqual(['PAY-81', 'PAY-85']);
-      expect(l.lanes[0].stamp).toBe(Date.parse(ago(now, 1 * HOUR)));
-      expect(l.lanes[1].stamp).toBe(Date.parse(ago(now, 2 * HOUR)));
     });
 
-    it('breaks a stamp tie by lane key, whatever the input order', () => {
+    it('keeps a lane in place when a card under it is touched — the card moving to In Progress re-stamps nothing that orders lanes', () => {
+      const before = [n('PAY-11', 'PAY-10', 1 * HOUR), n('PAY-21', 'PAY-20', 2 * HOUR), n('PAY-31', 'PAY-30', 3 * HOUR)];
+      const after = [before[0], before[1], n('PAY-31', 'PAY-30', 0, { status: { name: 'In Progress', category: 'indeterminate' } })];
+      expect(laneKeys(lanes(before).lanes)).toEqual(['PAY-10', 'PAY-20', 'PAY-30']);
+      expect(laneKeys(lanes(after).lanes)).toEqual(['PAY-10', 'PAY-20', 'PAY-30']);
+    });
+
+    it('orders by plain string key, whatever the input order', () => {
       const a = n('PAY-94', 'PAY-91', 1 * HOUR);
       const b = n('PAY-93', 'PAY-92', 1 * HOUR);
-      expect(laneKeys(lanes([b, a]).lanes)).toEqual(['PAY-91', 'PAY-92']);
-      expect(laneKeys(lanes([a, b]).lanes)).toEqual(['PAY-91', 'PAY-92']);
+      const c = n('PAY-95', 'PAY-100', 1 * HOUR);
+      expect(laneKeys(lanes([b, a, c]).lanes)).toEqual(['PAY-100', 'PAY-91', 'PAY-92']);
+      expect(laneKeys(lanes([c, a, b]).lanes)).toEqual(['PAY-100', 'PAY-91', 'PAY-92']);
     });
 
     const openLane = (): JiraIssue => n('PAY-301', 'PAY-300', 5 * HOUR);
@@ -1337,12 +1344,11 @@ describe('laneBoard', () => {
       expect(shape(lanes([...input].reverse()).lanes)).toEqual(shape(out.lanes));
     });
 
-    it('ranks a lane whose only stamp is unparseable last among the open lanes', () => {
+    it('places a lane whose only stamp is unparseable by its key like any other', () => {
       const under = (key: string, parent: string, ms: number, over: Partial<JiraIssue> = {}): JiraIssue =>
         n(key, null, ms, { parent: { key: parent, summary: `${parent} summary`, type: null, status: null }, ...over });
       const l = lanes([under('PAY-81', 'PAY-8', 1 * HOUR), under('PAY-61', 'PAY-6', 1 * HOUR, { updated: 'not a date' }), under('PAY-71', 'PAY-7', 2 * HOUR)]);
-      // PAY-6 holds the LOWEST key, so a NaN stamp falling through to key order would put it first and fail the case.
-      expect(laneKeys(l.lanes)).toEqual(['PAY-8', 'PAY-7', 'PAY-6']);
+      expect(laneKeys(l.lanes)).toEqual(['PAY-6', 'PAY-7', 'PAY-8']);
     });
   });
 });
@@ -2708,7 +2714,7 @@ describe('laneCell', () => {
 describe('lane folds', () => {
   const none = (v: unknown, id: string): boolean => Object.keys(laneOverrides(clampLaneFolds(v), id)).length === 0;
   const lane = (key: string, lanes: JiraLane[] = []): JiraLane =>
-    ({ key, kind: key === 'none' ? 'none' : 'off', header: null, stub: null, cards: [], lanes, depth: 0, subtree: [], settled: false, stamp: 0 }) as JiraLane;
+    ({ key, kind: key === 'none' ? 'none' : 'off', header: null, stub: null, cards: [], lanes, depth: 0, subtree: [], settled: false }) as JiraLane;
   const boardOf = (lanes: JiraLane[]): JiraLanes => ({ lanes, childrenOf: new Map(), parentOf: new Map() });
 
   it('clamps a value that is not an object of board entries to no overrides', () => {

@@ -150,18 +150,15 @@ export function sortForBoard(issues: readonly JiraIssue[]): JiraIssue[] {
   return [...issues].sort((a, b) => updatedMs(b) - updatedMs(a) || byKey(a, b));
 }
 
-/**
- * An issue's `updated` as epoch ms, an unparseable stamp as 0 (the oldest) — shared by `sortForBoard` and `laneBoard`'s lane stamp, so neither can age a
- * stamp a second way.
- */
+/** An issue's `updated` as epoch ms, an unparseable stamp as 0 (the oldest) — `sortForBoard`'s key. */
 const updatedMs = (i: JiraIssue): number => {
   const t = Date.parse(i.updated);
   return Number.isNaN(t) ? 0 : t;
 };
 
 /**
- * The board's tie-break: plain string order on the key. Split in two so `laneBoard` breaks a lane tie on the lane's KEY — which for an off-board lane or
- * the `No parent` lane is not an issue's — with the very comparator a card tie uses, rather than a second spelling of it.
+ * The board's tie-break: plain string order on the key. Split in two so `laneBoard` orders lanes on the lane's KEY — which for an off-board lane or the
+ * `No parent` lane is not an issue's — with the very comparator a card tie uses, rather than a second spelling of it.
  */
 const compareKeys = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const byKey = (a: JiraIssue, b: JiraIssue): number => compareKeys(a.key, b.key);
@@ -388,7 +385,7 @@ export const NO_PARENT_LANE = 'none';
  * is not in the loaded list, drawn from the `stub` the freshest card under it carries; `none`, the one lane of parentless cards. `cards` are the lane's own,
  * in `sortForBoard` order; `lanes` the lanes nested in it (§1.3), in §3.5 order. `depth` is uncapped — the draw caps the indent, not the model.
  * `subtree` (§1.3) is every on-board issue under the header — its cards, its nested lanes' headers and their subtrees, in `sortForBoard` order — and is
- * what `settled` and `stamp` (§3.5) read, so an In Progress story under an off-board epic keeps the epic's lane open.
+ * what `settled` (§3.5) reads, so an In Progress story under an off-board epic keeps the epic's lane open.
  */
 export interface JiraLane {
   key: string;
@@ -400,8 +397,6 @@ export interface JiraLane {
   depth: number;
   subtree: readonly JiraIssue[];
   settled: boolean;
-  /** The newest `updated` (epoch ms, unparseable as 0) across the on-board header and the subtree — the sort key, never drawn. */
-  stamp: number;
 }
 
 /**
@@ -469,8 +464,7 @@ export function laneBoard(issues: readonly JiraIssue[]): JiraLanes {
       lanes,
       depth,
       subtree,
-      settled: counted.every(isDone),
-      stamp: counted.reduce((m, i) => Math.max(m, updatedMs(i)), 0)
+      settled: counted.every(isDone)
     };
   };
 
@@ -478,16 +472,17 @@ export function laneBoard(issues: readonly JiraIssue[]): JiraLanes {
 }
 
 /**
- * §3.5's order, for root lanes and for siblings nested in one lane alike: open before settled; within a group the `No parent` lane last, then the newest
- * `stamp` first, then the lane key by the comparator a card tie uses. Returns a new array.
+ * §3.5's order, for root lanes and for siblings nested in one lane alike: open before settled; within a group the `No parent` lane last, then the lane key
+ * by the comparator a card tie uses. Returns a new array.
+ *
+ * No recency term (2026-12-03). Lanes used to rank by the newest `updated` across header and subtree, so moving any card — a sub-task to In Progress — re-stamped
+ * its lane and lifted it to the top of the page: the person scrolled far down to act on a lane lost it the moment they acted. The key never changes under an
+ * edit, so a lane moves only when its whole subtree settles or reopens. Cards inside a cell keep `sortForBoard`'s newest-first order: a moved card lands at
+ * the top of its new cell, which is where the eye goes after the move.
  */
 const sortLanes = (lanes: readonly JiraLane[]): JiraLane[] =>
   [...lanes].sort(
-    (a, b) =>
-      Number(a.settled) - Number(b.settled) ||
-      Number(a.kind === 'none') - Number(b.kind === 'none') ||
-      b.stamp - a.stamp ||
-      compareKeys(a.key, b.key)
+    (a, b) => Number(a.settled) - Number(b.settled) || Number(a.kind === 'none') - Number(b.kind === 'none') || compareKeys(a.key, b.key)
   );
 
 // ── Lane views, cells and folds ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
