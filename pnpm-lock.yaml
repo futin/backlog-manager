@@ -146,8 +146,8 @@ importers:
         specifier: ^0.2.2
         version: 0.2.2
       release-kit:
-        specifier: github:futin/release-kit#v1.4.0
-        version: https://codeload.github.com/futin/release-kit/tar.gz/2d267373d206ba5ea7012f6bf6d945abd85202a3
+        specifier: github:futin/release-kit#v1.5.0
+        version: https://codeload.github.com/futin/release-kit/tar.gz/05f1e64f69a65b50e97df1c2c0d877a62e555e7c
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -2739,8 +2739,8 @@ packages:
   reflect-metadata@0.2.2:
     resolution: {integrity: sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==}
 
-  release-kit@https://codeload.github.com/futin/release-kit/tar.gz/2d267373d206ba5ea7012f6bf6d945abd85202a3:
-    resolution: {gitHosted: true, integrity: sha512-RfedYmU5uK+e/6sfA4LhR94x7GNlIUnzIxnqMBS8u4GKVqKFZX9Z388ppugn3kMzhASxKDzKxaYhoMsrqZkUkA==, tarball: https://codeload.github.com/futin/release-kit/tar.gz/2d267373d206ba5ea7012f6bf6d945abd85202a3}
+  release-kit@https://codeload.github.com/futin/release-kit/tar.gz/05f1e64f69a65b50e97df1c2c0d877a62e555e7c:
+    resolution: {gitHosted: true, integrity: sha512-1B2teTkIYkk584Vo/ak1tDhsDG0CBzSpl/K3aiqaGex0V6vk3hjx0E7wAyUGADKGex8NiRnie2sPSpxXk2gyoA==, tarball: https://codeload.github.com/futin/release-kit/tar.gz/05f1e64f69a65b50e97df1c2c0d877a62e555e7c}
     version: 0.0.0
     engines: {node: '>=22'}
 
@@ -6135,7 +6135,7 @@ snapshots:
 
   reflect-metadata@0.2.2: {}
 
-  release-kit@https://codeload.github.com/futin/release-kit/tar.gz/2d267373d206ba5ea7012f6bf6d945abd85202a3: {}
+  release-kit@https://codeload.github.com/futin/release-kit/tar.gz/05f1e64f69a65b50e97df1c2c0d877a62e555e7c: {}
 
   require-directory@2.1.1: {}
 
