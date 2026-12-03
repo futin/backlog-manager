@@ -3968,9 +3968,9 @@ button.rail-count { cursor: pointer }
 /* Cards' rows are the compact ones: the head already says the repo, so each row needs less air between hairlines. */
 .prs-list .prs-row { padding: 12px 0 }
 .prs-list .prs-row:first-child { padding-top: 12px }
-/* Cards only (user override, 2026-11-06, per mock `PRsLayouts.dc.html`): a two-up card is ~480-520 px of inner width, so the 320 px basis below would drop the keys
-   under every row's text. Here the text takes a 240 px basis instead — tile 28 + two 16 px gaps + the ~170 px keys still fit at ~480 — and the title wraps rather than
-   the keys moving. Inbox's rows are not under `.prs-list` and keep the 320 px rule; the narrow block below still sends the keys under the text at 700 px. */
+/* Cards only: since the track redesign a Cards row's keys sit in its title line (`.prs-row-top`), so the text column is the row's only flexible child and
+   fills the card beside the tile; the 240 px basis just keeps it from wrapping under the tile in a narrow card. Inbox's rows are not under `.prs-list` and
+   keep the 320 px rule beside their keys column. */
 .prs-list .prs-row-main { flex: 1 1 240px }
 .prs-row + .prs-row { border-top: 1px solid var(--hairline) }
 .prs-row:first-child { padding-top: 0 }
@@ -4042,19 +4042,19 @@ button.rail-count { cursor: pointer }
 /* A card's receipt (spec §4.5, mock `B-Track.dc.html`'s card foot): `✓ #12 <title> · Merged into main · squash · 2m ago`, the mark in `--merged` — the token
    the merged row draws in — so the receipt reads as that row folded down to one line. */
 .prs-receipt-mark { color: var(--merged); font-weight: 600 }
-/* Cards' column labels (`PrTrackHeader`, mock `B-Track.dc.html`'s per-card header): a row shaped like `.prs-row` — an empty 28 px tile column, the track on
-   the row text's 240 px basis, an empty keys column — so each label sits over its cell. The keys column is a floor, not a measure: Cards' keys get the same
-   170 px minimum below, so a row whose split is narrower still lines its track up with the labels; a wider split (a long next move) shifts its own track by
-   the difference. Below 700 px the keys drop under the text in the rows, and the header's keys column drops with them, so the track spans the same width. */
-.prs-cards-colhead { display: flex; flex-wrap: wrap; column-gap: 16px; min-width: 0; margin-top: 4px }
+/* Cards' column labels (`PrTrackHeader`, mock `B-Track.dc.html` `.pr.hd`): a 28 px spacer for the tile column, the row's 16 px gap, then the track across
+   the rest — exactly the width of every row's track, because in Cards the keys sit in the title line (`.prs-row-top`) and the track spans the whole text
+   column. No keys column to size, so a long next move moves no label. */
+.prs-cards-colhead { display: flex; column-gap: 16px; min-width: 0; margin-top: 4px }
 .prs-cards-colhead::before { content: ''; flex: none; width: 28px }
-.prs-cards-colhead > .prs-track { flex: 1 1 240px }
-.prs-cards-colhead::after { content: ''; flex: 0 0 170px }
-.prs-list .prs-keys-side { min-width: 170px }
-@media (max-width: 700px) {
-  .prs-cards-colhead::after { flex: 1 0 100% }
-  .prs-list .prs-keys-side { min-width: 0 }
-}
+.prs-cards-colhead > .prs-track { flex: 1 1 0 }
+/* Cards' title line (`PrRow` `actions="title"`, mock `.pr-top`): `#n`, the title, then the split and the GitHub link at the end. Centred, as the mock's,
+   because the 28 px split is taller than the title's line. The title keeps a 160 px basis and wraps rather than ellipsizing, so nothing of it is lost; when
+   a narrow card cannot hold that beside the keys, the keys wrap to their own line, still at the trailing edge (`margin-left: auto`). `flex: none` beats the
+   700 px block's full-width keys, which is for the side column, not this line. */
+.prs-row-top { flex-wrap: wrap; align-items: center; row-gap: 6px }
+.prs-row-top > .prs-title { flex: 1 1 160px }
+.prs-row-top > .prs-keys-side { flex: none; margin-left: auto }
 /* The sub-line stack under a row (`PrSubLines` in `PrRow`, spec `2026-12-02-prs-track-redesign-design.md` §4.4): why, resolve, outcome, in that order, under
    the text column. `:empty` hides the box when no line has anything to say, so a quiet row carries no gap for it. */
 .prs-subs { display: flex; flex-direction: column; gap: 4px; min-width: 0 }

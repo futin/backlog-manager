@@ -115,6 +115,7 @@ function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly st
                     props={props}
                     tileSize={28}
                     showRepo={false}
+                    actions="title"
                     merging={props.merging.has(key)}
                     held={props.held.get(key)}
                     onMerge={props.onMerge}

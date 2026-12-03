@@ -16,7 +16,7 @@ import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../
 /**
  * One pull request's row, the anatomy every GitHub › PRs layout with rows shares (.claude/DESIGN.md §8.11, "Row anatomy"; spec
  * `2026-12-02-prs-track-redesign-design.md` §4.1, §4.3 step 2 and §4.4; mocks `B-Track.dc.html`, `F-Kept.dc.html`): the status tile, the `#n` link and title,
- * the four-cell track (`PrTrack`), the meta line, then the sub-line stack; the next-move split is the row's right-hand side. It decides nothing — the cells are
+ * the four-cell track (`PrTrack`), the meta line, then the sub-line stack; the next-move split sits where `actions` puts it. It decides nothing — the cells are
  * `trackCells`', the split `nextMove`'s, the tile `checksTone` / `checksGlyph`, the warning `prRunWarning` — so the layouts that draw it cannot read one PR
  * two ways.
  *
@@ -35,6 +35,11 @@ import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../
  * **What the layout hands in.** `tileSize` is 40 or 28 (the mocks' `.tile.lg` and `.tile`): the row does not guess which layout drew it. `repoLabel` is the
  * short name the layout computed from the shown set. `onMerge` is the row's own, carrying the method, so a menu's method row merges with what it says.
  *
+ * **Where the keys sit** (`actions`, spec §4.4: same parts, layout-specific placement). `side` puts the split and the GitHub link in a column beside the
+ * row's text. `title` puts them at the end of the title line (Cards, mock `B-Track.dc.html` `.pr-top > .acts`), so the track spans the whole text column under
+ * the title, every row's track is the same width as its card's column labels, and none shifts with the width of its own next move. It is the same
+ * `PrActions` either way: only its parent changes, so no layout forks the split, its menu or its busy state.
+ *
  * The row is keyed by the caller on `<repo>#<number>`, never by index, so a re-read that reorders the list cannot remount a row under the person's eye — nor
  * hand a held record's merged-in-place drawing to the row that now sits in its slot.
  */
@@ -47,6 +52,7 @@ export function PrRow({
   held,
   showRepo,
   repoLabel,
+  actions,
   onMerge
 }: {
   repo: PrRepoView;
@@ -60,6 +66,8 @@ export function PrRow({
   /** Lead the meta line with the repo label — the List's rows span repos; a Cards row sits under its repo's head. */
   showRepo: boolean;
   repoLabel?: string;
+  /** Where the keys sit: `title` at the end of the title line (Cards), `side` in a column beside the text. Required, so no layout inherits the other's. */
+  actions: 'title' | 'side';
   onMerge: (repo: PrRepoView, pr: PullRequestRow, method: MergeMethod) => void;
 }) {
   const key = prKey(repo.repo, pr.number);
@@ -129,6 +137,23 @@ export function PrRow({
   });
   if (age !== null) metaItems.push({ key: 'age', node: <span>{`opened ${age}`}</span> });
   const write = (call: () => Promise<PrWriteResult>) => props.write(key, repo.repo, pr.headSha, call);
+  const keys = (
+    <PrActions
+      repo={repo}
+      pr={pr}
+      updating={updating}
+      outcome={outcome}
+      busy={props.inFlight.has(key)}
+      merging={merging}
+      lines={false}
+      onMerge={(method) => onMerge(repo, pr, method)}
+      onWrite={write}
+      warning={warning}
+      gate={props.gateFor(repo.repo)}
+      resolveState={resolveState}
+      onResolve={() => void props.resolve(key, repo.repo, pr.number)}
+    />
+  );
   return (
     <li className="prs-row" data-testid={`pr-row-${key}`}>
       {merging ? (
@@ -143,11 +168,12 @@ export function PrRow({
         <GlyphTile glyph={checksGlyph(pr.checks)} tone={checksTone(pr.checks)} size={tileSize} />
       )}
       <div className="prs-row-main">
-        <div className="prs-row-title">
+        <div className={actions === 'title' ? 'prs-row-title prs-row-top' : 'prs-row-title'}>
           <a className="prs-num" href={pr.url} target="_blank" rel="noreferrer noopener">
             #{pr.number}
           </a>
           <span className="prs-title">{pr.title}</span>
+          {actions === 'title' && keys}
         </div>
         <PrTrack cells={trackCells(pr, repo, { merging, updating })} />
         <div className="prs-line">
@@ -171,21 +197,7 @@ export function PrRow({
           <PrSubLines repo={repo} pr={pr} updating={updating} outcome={outcome} resolveState={resolveState} withOutcome />
         </div>
       </div>
-      <PrActions
-        repo={repo}
-        pr={pr}
-        updating={updating}
-        outcome={outcome}
-        busy={props.inFlight.has(key)}
-        merging={merging}
-        lines={false}
-        onMerge={(method) => onMerge(repo, pr, method)}
-        onWrite={write}
-        warning={warning}
-        gate={props.gateFor(repo.repo)}
-        resolveState={resolveState}
-        onResolve={() => void props.resolve(key, repo.repo, pr.number)}
-      />
+      {actions === 'side' && keys}
     </li>
   );
 }

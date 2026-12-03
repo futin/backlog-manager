@@ -592,6 +592,20 @@ describe('PullRequestsView — Cards order, refresh and receipts', () => {
     }
   });
 
+  it('puts every row’s keys in its title line, so each track spans the text column under the column names (mock B-Track)', async () => {
+    await mount();
+    for (const key of ['futin/x#7', 'futin/x#9', 'futin/y#12']) {
+      const keys = row(key).querySelector('.prs-keys-side') as HTMLElement;
+      expect(keys.parentElement).toHaveClass('prs-row-title');
+      const track = row(key).querySelector('.prs-row-main > .prs-track') as HTMLElement;
+      expect(track).not.toBeNull();
+      expect(keys.contains(track)).toBe(false);
+    }
+    // The header is a tile-wide spacer and a full-width track, nothing for a keys column to size.
+    const colhead = screen.getByTestId('pr-repo-futin/x').querySelector('.prs-cards-colhead') as HTMLElement;
+    expect([...colhead.children].map((el) => el.className)).toEqual(['prs-track prs-track-head']);
+  });
+
   it("draws the folded merges as receipts at the card's foot, and a departed refusal as its plain line", async () => {
     // #12 merges; #9's merge is refused and its re-read no longer lists it (closed elsewhere meanwhile), so it departs with its sentence.
     answerPost = (_url, body) =>

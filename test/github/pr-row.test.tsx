@@ -101,10 +101,11 @@ interface Draw {
   held?: MergeRecord;
   showRepo?: boolean;
   tileSize?: 28 | 40;
+  actions?: 'title' | 'side';
   onMerge?: (r: PrRepoView, p: PullRequestRow, method: MergeMethod) => void;
 }
 
-function draw({ r = repo(), p = pr(), layout = {}, merging = false, held, showRepo = false, tileSize = 28, onMerge = () => {} }: Draw = {}) {
+function draw({ r = repo(), p = pr(), layout = {}, merging = false, held, showRepo = false, tileSize = 28, actions = 'side', onMerge = () => {} }: Draw = {}) {
   render(
     <ul>
       <PrRow
@@ -116,6 +117,7 @@ function draw({ r = repo(), p = pr(), layout = {}, merging = false, held, showRe
         held={held}
         showRepo={showRepo}
         repoLabel="x"
+        actions={actions}
         onMerge={onMerge}
       />
     </ul>
@@ -351,6 +353,29 @@ describe('PrRow — merging and merged in place', () => {
     expect(row.querySelector('.prs-tile[data-tile="merged"]')).not.toBeNull();
     expect(within(row).getByRole('link', { name: '#5' })).toHaveAttribute('href', 'https://github.com/futin/x/pull/5');
     expect(row).toHaveTextContent('title 5');
+  });
+});
+
+describe('PrRow — where the keys sit', () => {
+  it('puts the keys at the end of the title line under actions="title", with the track and meta under it across the text column', () => {
+    const row = draw({ actions: 'title' });
+    const main = row.querySelector(':scope > .prs-row-main') as HTMLElement;
+    const title = main.querySelector(':scope > .prs-row-title') as HTMLElement;
+    expect(title).toHaveClass('prs-row-top');
+    expect(title.lastElementChild).toBe(keysOf(row));
+    // The track is the text column's own child, outside the keys, so its width never depends on the next move's.
+    const track = main.querySelector(':scope > .prs-track') as HTMLElement;
+    expect(track).not.toBeNull();
+    expect(keysOf(row).contains(track)).toBe(false);
+    expect([...main.children].map((el) => el.className)).toEqual(['prs-row-title prs-row-top', 'prs-track', 'prs-line', 'prs-subs']);
+    expect(row.querySelector(':scope > .prs-keys-side')).toBeNull();
+  });
+
+  it('puts the keys in a column beside the text under actions="side"', () => {
+    const row = draw({ actions: 'side' });
+    expect(row.querySelector(':scope > .prs-keys-side')).toBe(keysOf(row));
+    expect(row.querySelector('.prs-row-title')).not.toHaveClass('prs-row-top');
+    expect(row.querySelector('.prs-row-title .prs-keys-side')).toBeNull();
   });
 });
 

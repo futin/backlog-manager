@@ -96,6 +96,7 @@ export function PrInbox(props: PrLayoutProps) {
                   tileSize={40}
                   repoLabel={repoShortName(r.repo.repo, shownNames)}
                   showRepo
+                  actions="side"
                   merging={props.merging.has(r.key)}
                   held={props.held.get(r.key)}
                   onMerge={props.onMerge}
@@ -116,6 +117,7 @@ export function PrInbox(props: PrLayoutProps) {
                     tileSize={40}
                     repoLabel={repoShortName(r.repo.repo, shownNames)}
                     showRepo
+                    actions="side"
                     merging={props.merging.has(r.key)}
                     held={props.held.get(r.key)}
                     onMerge={props.onMerge}
