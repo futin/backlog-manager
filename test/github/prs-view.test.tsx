@@ -295,7 +295,9 @@ describe('PullRequestsView — grouping and the rows', () => {
     const r7 = row('futin/x#7');
     expect(r7).toHaveTextContent('Draft the importer');
     expect(r7).toHaveTextContent('feature/importer → main');
-    expect(within(r7).getByText('draft', { selector: '.ui-pill' })).toBeInTheDocument();
+    // A draft is a fact of two track cells now, not a pill (spec 2026-12-02-prs-track-redesign-design.md, "Track").
+    expect(r7.querySelector('.prs-track-cell[data-cell="review"]')).toHaveTextContent('Review: draft');
+    expect(r7.querySelector('.ui-pill')).toBeNull();
   });
 
   it('heads each card with a dark 28 px repo tile, the short repo name, the `N open` pill, then the age at the trailing edge', async () => {
@@ -365,11 +367,12 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(r.querySelector('.prs-inbox-repo')).toBeNull();
   });
 
-  it('draws each card row with its checks tile, the pills and the split Merge', async () => {
+  it('draws each card row with its checks tile, the four-cell track and the split', async () => {
     await mount();
     const r = row('futin/y#12');
     expect(r.firstElementChild).toHaveClass('ui-glyph-tile');
-    expect(r.querySelector('.prs-chips')).not.toBeNull();
+    expect(r.querySelector('.prs-chips')).toBeNull();
+    expect(r.querySelectorAll('.prs-track > .prs-track-cell')).toHaveLength(4);
     expect(within(r).getByRole('button', { name: 'Merge options for #12' })).toBeInTheDocument();
   });
 
@@ -635,8 +638,12 @@ describe('PullRequestsView — blocked actions', () => {
       release({ ok: true, status: 202, json: () => Promise.resolve({ ok: true, outcome: 'update-requested', pr: null, reread: false }) } as Response);
     });
     await flush();
-    expect(mainHalf('futin/y#12')).toBeEnabled();
-    expect(chevron('futin/y#12')).toBeEnabled();
+    // The flight is over, but the answer left an update mark, and a marked PR's next move is `Updating…` — busy, so the split stays off under that name
+    // until the head moves (spec 2026-12-02-prs-track-redesign-design.md, "Next move"). The neighbour was never held.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mainHalf('futin/x#9')).toBeEnabled();
   });
 });
 
@@ -723,7 +730,7 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     payload.repos[1].prs = [{ ...PR12, autoMerge: { method: 'merge', enabledAt: ago(3_600_000) } }];
     answerPost = () => ({ status: 200, body: { ok: true, outcome: 'auto-merge-disabled', pr: null, reread: true } });
     await mount();
-    expect(within(row('futin/y#12')).getByText('auto-merge · merge')).toBeInTheDocument();
+    expect(row('futin/y#12').querySelector('.prs-track-cell[data-cell="merge"]')).toHaveTextContent('Merge: auto · merge');
     const auto = mainHalf('futin/y#12');
     expect(auto).toHaveAccessibleName('Auto-merge on #12');
     expect(auto).toHaveTextContent(/^Auto-merge on$/);
@@ -760,11 +767,17 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('branch updated');
   });
 
-  it("says branch updated when the timer's own re-read brings the new head, and frees Update only once that re-read is in", async () => {
+  it("says branch updated when the timer's own re-read brings the new head, and frees the split only once that re-read is in", async () => {
     answerPost = () => ({ status: 202, body: { ok: true, outcome: 'update-requested', pr: null, reread: false } });
     await mount();
     await clickAndSettle(action('futin/y#12', 'Update'));
-    expect(action('futin/y#12', 'Update')).toHaveAttribute('aria-disabled', 'true');
+    // A marked PR's next move is the busy `Updating…`, which holds the whole split — the menu's Update row is out of reach until the mark drops.
+    const updating = () => {
+      expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+      expect(mainHalf('futin/y#12')).toBeDisabled();
+      expect(chevron('futin/y#12')).toBeDisabled();
+    };
+    updating();
 
     let release: (v: Response) => void = () => {};
     const ok = global.fetch;
@@ -783,7 +796,7 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     });
     await flush();
     expect(reads).toBe(before + 1);
-    expect(action('futin/y#12', 'Update')).toHaveAttribute('aria-disabled', 'true');
+    updating();
 
     payload.repos[1].prs = [{ ...PR12, headSha: 'd'.repeat(40) }];
     const answer = JSON.parse(JSON.stringify(payload)) as unknown;
@@ -1279,8 +1292,12 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       release({ ok: true, status: 202, json: () => Promise.resolve({ ok: true, outcome: 'update-requested', pr: null, reread: false }) } as Response);
     });
     await flush();
-    expect(mainHalf('futin/y#12')).toBeEnabled();
-    expect(chevron('futin/y#12')).toBeEnabled();
+    // The flight is over, but the answer left an update mark, and a marked PR's next move is `Updating…` — busy, so the split stays off under that name
+    // until the head moves (spec 2026-12-02-prs-track-redesign-design.md, "Next move"). The neighbour was never held.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mainHalf('futin/x#9')).toBeEnabled();
   });
 
   /** A write that ENDS badly must release its PR as surely as one that ends well, or its keys stay dead until a reload. */
@@ -1414,11 +1431,14 @@ describe('PullRequestsView — Resolve conflicts', () => {
       await drain();
     });
     await flush();
-    expect(chevron(KEY)).toBeEnabled();
+    // The flight is over, and the live resolve session that the re-read brought is the next move now: `Resolving…`, busy, so the split stays off under
+    // that name for as long as the session lives (spec 2026-12-02-prs-track-redesign-design.md, "Next move").
+    expect(mainHalf(KEY)).toHaveAccessibleName('Resolving… #3');
+    expect(mainHalf(KEY)).toBeDisabled();
+    expect(chevron(KEY)).toBeDisabled();
     // A dispatch that stood records no outcome line; the re-read's live state says it instead, and is now the row's reason.
     expect(within(row(KEY)).queryByTestId('pr-outcome')).toBeNull();
     expect(within(row(KEY)).getByTestId('pr-resolve')).toHaveTextContent('resolving…');
-    expect(menuRow(strip(KEY), 'Resolve conflicts')).toHaveAccessibleDescription('resolving…');
   });
 
   it("draws a refused POST's sentence verbatim on the outcome line, in the error kind, and re-reads", async () => {

@@ -6,7 +6,7 @@ import { PrRepoNotes } from './PrRepoNotes';
 import { useNow } from '../../hooks/useNow';
 import type { PrLayoutProps } from './pr-layout-props';
 import { cardRepos, departedOutcomes, repoShortName, transientFailures } from '../../lib/pr-layouts';
-import { parsePrKey } from '../../lib/prs';
+import { parsePrKey, prKey } from '../../lib/prs';
 import { pollAge } from '../../lib/tracker';
 import type { PrRepoView, PullRequestRow } from '../../../../shared/types';
 
@@ -61,7 +61,18 @@ function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly st
         {repo.prs.length > 0 && (
           <ul className="prs-list" aria-label={`${repo.repo} pull requests`}>
             {repo.prs.map((pr) => (
-              <PrRow key={pr.number} repo={repo} pr={pr} props={props} tileSize={28} />
+              <PrRow
+                key={pr.number}
+                repo={repo}
+                pr={pr}
+                props={props}
+                tileSize={28}
+                showRepo={false}
+                merging={false}
+                held={undefined}
+                // Interim until Task 8b: the method is dropped and today's Confirm opens, which asks for one itself.
+                onMerge={() => props.setConfirming(prKey(repo.repo, pr.number))}
+              />
             ))}
           </ul>
         )}

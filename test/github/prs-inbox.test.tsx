@@ -135,7 +135,7 @@ describe('PrInbox — tiles, order and filter', () => {
     const order = ['pr-row-a/x#1', 'pr-row-a/x#2', 'pr-row-a/x#3'].map((id) => screen.getByTestId(id));
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(order[0].querySelector('.prs-chips') as HTMLElement).getByText('checks failing')).toBeInTheDocument();
+    expect(order[0].querySelector('.prs-track-cell[data-cell="checks"]')).toHaveAttribute('data-tone', 'bad');
   });
 
   it('filters on a tile and clears on a second click', async () => {
@@ -179,12 +179,13 @@ describe('PrInbox — tiles, order and filter', () => {
 });
 
 describe('PrInbox — items', () => {
-  it('draws author, branches and age, and ghost for a deleted account', () => {
+  it('draws author, branches and the opened age, and ghost for a deleted account', () => {
     render(<PrInbox {...props([repo('a/x', [failing, pr({ number: 4, author: null, checks: 'failure', mergeable: 'conflicting' })])])} />);
     const item = screen.getByTestId('pr-row-a/x#1');
     expect(item).toHaveTextContent('ana');
     expect(item).toHaveTextContent('feature/1 → main');
-    expect(item).toHaveTextContent('1h ago');
+    // The age is when the PR was opened (`createdAt`, six days before NOW), not when it last moved.
+    expect(item).toHaveTextContent('opened 6d ago');
     expect(screen.getByTestId('pr-row-a/x#4')).toHaveTextContent('ghost');
   });
 
@@ -235,16 +236,19 @@ describe('PrInbox — items', () => {
     expect(tone(11)).toHaveAttribute('data-size', '40');
   });
 
-  it('draws the facts as pills and no verdict, steps or quiet-facts line', () => {
+  it('draws the facts as track cells, no pills, and no verdict, steps or quiet-facts line', () => {
     render(<PrInbox {...props([repo('a/x', [pr({ number: 6, checks: 'failure', review: 'approved', mergeState: 'behind' })])])} />);
     const item = screen.getByTestId('pr-row-a/x#6');
-    const pills = within(item.querySelector('.prs-chips') as HTMLElement);
-    for (const label of ['checks failing', 'behind base', 'approved']) expect(pills.getByText(label)).toBeInTheDocument();
+    expect(item.querySelector('.prs-chips')).toBeNull();
+    const cell = (name: string) => item.querySelector(`.prs-track-cell[data-cell="${name}"]`);
+    expect(cell('checks')).toHaveAttribute('data-tone', 'bad');
+    expect(cell('review')).toHaveTextContent('Review: approved');
+    expect(cell('base')).toHaveTextContent('Base: behind main');
     expect(item.querySelector('.prs-inbox-verdict, .prs-inbox-steps, .prs-inbox-facts')).toBeNull();
     expect(within(item).queryByText('Checks are failing.')).not.toBeInTheDocument();
   });
 
-  it('leads the checks and mergeability pills with a glyph, and draws none on a pill that is only text', () => {
+  it('tones every checks and mergeability fact in its track cell, each led by an aria-hidden dot, and draws no fact pill', () => {
     const rows = [
       pr({ number: 21, checks: 'failure' }),
       pr({ number: 22, checks: 'success' }),
@@ -253,21 +257,26 @@ describe('PrInbox — items', () => {
       pr({ number: 25, mergeState: 'behind' })
     ];
     render(<PrInbox {...props([repo('a/x', rows)])} />);
-    const pill = (n: number, label: string) => within(screen.getByTestId(`pr-row-a/x#${n}`)).getByText(label, { selector: '.ui-pill' });
-    expect(pill(21, 'checks failing').querySelector('svg')).not.toBeNull();
-    expect(pill(22, 'checks passing').querySelector('svg')).not.toBeNull();
-    expect(pill(23, 'checks pending').querySelector('svg')).not.toBeNull();
-    expect(pill(24, 'conflicts').querySelector('svg')).not.toBeNull();
-    expect(pill(25, 'behind base').querySelector('svg')).toBeNull();
+    const cell = (n: number, name: string) => screen.getByTestId(`pr-row-a/x#${n}`).querySelector(`.prs-track-cell[data-cell="${name}"]`) as HTMLElement;
+    expect(cell(21, 'checks')).toHaveAttribute('data-tone', 'bad');
+    expect(cell(22, 'checks')).toHaveAttribute('data-tone', 'ok');
+    expect(cell(23, 'checks')).toHaveAttribute('data-tone', 'run');
+    expect(cell(24, 'base')).toHaveAttribute('data-tone', 'bad');
+    expect(cell(25, 'base')).toHaveAttribute('data-tone', 'warn');
+    for (const n of [21, 22, 23, 24, 25]) {
+      const row = screen.getByTestId(`pr-row-a/x#${n}`);
+      expect(row.querySelectorAll('.prs-track-dot[aria-hidden="true"]')).toHaveLength(4);
+      expect(row.querySelector('.ui-pill')).toBeNull();
+    }
   });
 
-  it('puts the pills and the meta in one container, so they wrap as one line, and the run warning stays at its end', () => {
+  it('puts the meta alone on its line, under the track: the facts pills it once shared the line with are track cells now', () => {
     render(<PrInbox {...props([repo('a/x', [pr({ number: 31, checks: 'failure' })])])} />);
-    const line = screen.getByTestId('pr-row-a/x#31').querySelector('.prs-line') as HTMLElement;
-    expect(line.querySelector('.prs-chips')).not.toBeNull();
-    expect(line.querySelector('.prs-meta')).not.toBeNull();
-    // Pills first, then the meta: the order the eye reads, and the only DOM order that wraps them as one flow.
-    expect(Array.from(line.children).map((el) => el.className)).toEqual(['prs-chips', 'prs-meta']);
+    const row = screen.getByTestId('pr-row-a/x#31');
+    const line = row.querySelector('.prs-line') as HTMLElement;
+    expect(Array.from(line.children).map((el) => el.className)).toEqual(['prs-meta']);
+    const track = row.querySelector('.prs-track') as HTMLElement;
+    expect(track.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('names a PR\'s repo at the start of the meta line, short, and the full owner/name only where two shown repos share a short one', () => {
@@ -284,11 +293,13 @@ describe('PrInbox — items', () => {
     expect(meta(43, 'futin/ui-kit').querySelector('.prs-inbox-repo')).toHaveTextContent(/^futin\/ui-kit$/);
   });
 
-  it('draws an armed auto-merge as a tinted done pill, not the solid live fill', () => {
+  it('draws an armed auto-merge in the Merge cell as running, never as a pill', () => {
     render(<PrInbox {...props([repo('a/x', [pr({ number: 51, autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } })])])} />);
-    const pill = within(screen.getByTestId('pr-row-a/x#51')).getByText('auto-merge · squash');
-    expect(pill).toHaveClass('ui-pill-done');
-    expect(pill).not.toHaveClass('ui-pill-live');
+    const row = screen.getByTestId('pr-row-a/x#51');
+    const merge = row.querySelector('.prs-track-cell[data-cell="merge"]');
+    expect(merge).toHaveTextContent('Merge: auto · squash');
+    expect(merge).toHaveAttribute('data-tone', 'run');
+    expect(within(row).queryByText('auto-merge · squash')).not.toBeInTheDocument();
   });
 
   it('draws two repos each with #7, keyed apart', () => {
@@ -330,8 +341,7 @@ describe('PrInbox — items', () => {
 });
 
 describe('PrInbox — one row vocabulary', () => {
-  const KEYS = ['Merge', 'Open on GitHub'];
-  /** The strip is the split Merge and the Open link, named by their labels (not the face, which reads `Blocked` on a loud row) minus the PR's `#n`. */
+  /** The strip is the split and the Open link, named by their labels minus the PR's `#n`; the split's main half is named for the PR's next move (`nextMove`). */
   const keyNames = (row: HTMLElement) =>
     [mainOf(keysOf(row)), openOf(keysOf(row))].map((el) => (el.getAttribute('aria-label') ?? '').replace(/ #\d+/, ''));
 
@@ -339,8 +349,9 @@ describe('PrInbox — one row vocabulary', () => {
     render(<PrInbox {...props([trio()])} />);
     const loud = screen.getByTestId('pr-row-a/x#1');
     const quiet = screen.getByTestId('pr-row-a/x#3');
-    expect(keyNames(loud)).toEqual(KEYS);
-    expect(keyNames(quiet)).toEqual(KEYS);
+    // The same two keys on both; only the next move differs — a failing PR's is `Blocked`, a clean one's `Merge`.
+    expect(keyNames(loud)).toEqual(['Blocked', 'Open on GitHub']);
+    expect(keyNames(quiet)).toEqual(['Merge', 'Open on GitHub']);
     // The row's text block has exactly one link, `#n`; `Open ↗` is the keys column's.
     const main = quiet.querySelector('.prs-row-main') as HTMLElement;
     expect(
@@ -384,7 +395,7 @@ describe('PrInbox — one row vocabulary', () => {
     expect(outcome).toHaveClass('prs-outcome-error');
   });
 
-  it('draws the run warning of a loud row as one pill on its meta line, after author · head → base · age, and not as a step', () => {
+  it('draws the run warning of a loud row as one pill on its meta line, after author · head → base · opened age, and not as a step', () => {
     const runPr = pr({ number: 9, author: 'futin', head: 'backlog/42', checks: 'failure', updatedAt: '2026-10-29T10:00:00Z' });
     const runCtx: PrLayoutProps['ctx'] = {
       ...EMPTY_CTX,
@@ -408,7 +419,7 @@ describe('PrInbox — one row vocabulary', () => {
       // The author is the disc's letter and the login in one flex item (`.prs-author`); the glyph before the branches has no text.
       'Ffutin·',
       'backlog/42 → main·',
-      '2h ago',
+      'opened 6d ago',
       'run in progress on this machine'
     ]);
     // No child of the wrapping line is a bare separator, and every dot is decoration the screen reader skips.

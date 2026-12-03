@@ -4033,6 +4033,59 @@ button.rail-count { cursor: pointer }
 .prs-outcome { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 .prs-outcome-error { color: var(--red) }
 .prs-repo-inner > .prs-outcome { margin-top: 12px }
+/* The sub-line stack under a row (`PrSubLines` in `PrRow`, spec `2026-12-02-prs-track-redesign-design.md` §4.4): why, resolve, outcome, in that order, under
+   the text column. `:empty` hides the box when no line has anything to say, so a quiet row carries no gap for it. */
+.prs-subs { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.prs-subs:empty { display: none }
+.prs-subs > p { margin: 0 }
+
+/* The four-cell track (`PrTrack`, spec §4.1, mock `B-Track.dc.html` `.track` / `.c`): four equal columns, so a cell sits in the same place on every row, the
+   outer corners rounded and the inner ones nearly square, so the four read as one bar cut in four. The tints are the board's pill pairs (`.ui-pill-done`,
+   `.ui-pill-warn`, `.ui-pill-bad`): each word on a 14 % tint of its own hue over `--strip`, which daylight-contrast already measures at AA, so a cell reads
+   the same as the pill it replaced. `na` is the quiet `--ink3` on `--strip-hi` with a hollow dot, the mock's `.c.na`; `go` is the one solid cell — the
+   `--green-solid` fill under `--on-fill`, as the board's other filled marks pair them — because a ready Merge is the one fact the eye should find first. */
+.prs-track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; min-width: 0 }
+.prs-track-cell {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 9px; border-radius: 3px; box-sizing: border-box;
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; background: var(--strip-hi); color: var(--ink3);
+}
+.prs-track-cell:first-child { border-radius: 8px 3px 3px 8px }
+.prs-track-cell:last-child { border-radius: 3px 8px 8px 3px }
+.prs-track-word { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.prs-track-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; background: currentColor; box-sizing: border-box }
+.prs-track-cell[data-tone='na'] .prs-track-dot { background: none; border: 1.5px solid currentColor }
+.prs-track-cell[data-tone='ok'] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
+.prs-track-cell[data-tone='bad'] { background: color-mix(in srgb, var(--red) 14%, var(--strip)); color: var(--red) }
+.prs-track-cell[data-tone='warn'] { background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink) }
+/* `run` — moving by itself — is the warn pair under sliding diagonal stripes (the mock's `.c.run`): the stripes are a `background-image` over the tint, so the
+   word keeps the measured pair, and they stop under reduced motion, where the stripes alone still say "moving". */
+.prs-track-cell[data-tone='run'] {
+  background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink);
+  background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--amber-solid) 16%, transparent) 0 6px, transparent 6px 12px);
+  background-size: 17px 100%; animation: prs-slide 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .prs-track-cell[data-tone='run'] { animation: none } }
+@keyframes prs-slide { to { background-position: 17px 0 } }
+.prs-track-cell[data-tone='go'] { background: var(--green-solid); color: var(--on-fill); font-weight: 600 }
+/* The column labels (`PrTrackHeader`): the same grid with no ground, so each label sits over its cell. */
+.prs-track-head .prs-track-cell { height: 16px; background: none; color: var(--ink3); font-size: 11px; font-weight: 600 }
+
+/* The row tile the page draws itself (`PrRow`): the merging spinner and the merged mark, which `GlyphTile`'s fixed tones do not have. Sized as `GlyphTile`'s
+   28 and 40, so a row does not shift when its tile changes kind. */
+.prs-tile { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--strip-hi); color: var(--ink2) }
+.prs-tile[data-size='40'] { width: 40px; height: 40px; border-radius: 10px }
+.prs-spin { display: inline-flex; animation: spin 1s linear infinite }
+@media (prefers-reduced-motion: reduce) { .prs-spin { animation: none } }
+/* Merged in place (spec §4.3 step 2, mock `.tile.m` and the merged row): `--merged` is its own token in every palette because `--magenta` is not purple in
+   every palette. The row is a tint of it, the line and the mark in it; the tile is a `--strip` square so the mark keeps its contrast on the tint. */
+.prs-row.prs-row-merged { padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--merged) 12%, var(--strip)); color: var(--merged) }
+.prs-row-merged .prs-row-title { color: var(--ink) }
+.prs-tile-merged { background: var(--strip); color: var(--merged) }
+.prs-merged-line { margin: 0; font-size: 12px; font-weight: 500 }
+/* The menu's rule after the merge rows (mock `.sep`). */
+.prs-keys-sep { display: block; height: 1px; margin: 4px 6px; background: var(--hairline) }
+/* A busy split (`Merging…`, `Resolving…`, `Updating…`) is the mock's `.split.off`: both halves `disabled`, the whole pill stepped back. */
+.prs-keys-merge[data-busy] { opacity: .55 }
 
 /* GitHub › PRs, Inbox layout (DESIGN.md §8.11). The triage is a `Segmented` and each row leads with a `GlyphTile` in its checks tone. Its rows are the shared
    `.prs-row` above; each is its own card (restyle fixes I1, mock `PRs.dc.html`:109) — `--card` ground, hairline border, 14 px radius, 14 x 16 padding, 10 px

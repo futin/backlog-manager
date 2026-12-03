@@ -128,18 +128,6 @@ export function mergeBlock(pr: PullRequestRow, repo: PrRepoView): string | null 
   return null;
 }
 
-/**
- * What the split Merge's main half does, and why it cannot. One derivation so Inbox, Matrix and Cards cannot disagree (spec §4.8). Armed → `disarm`, whose block
- * is `autoMergeBlock`'s (only `sync off` can block a disarm: taking an armed PR back must stay possible whatever else changed). Checks still running and arming
- * allowed → `arm` (enable auto-merge rather than merge a PR GitHub would refuse right now). Anything else → `merge`, blocked by `mergeBlock`'s reason. A draft
- * with pending checks therefore reads `merge` + `draft`: `autoMergeBlock` refuses to arm a draft, so the pending-checks shortcut never applies to it.
- */
-export function mergeMain(pr: PullRequestRow, repo: PrRepoView): { mode: 'merge' | 'arm' | 'disarm'; block: string | null } {
-  const armBlock = autoMergeBlock(pr, repo);
-  if (pr.autoMerge !== null) return { mode: 'disarm', block: armBlock };
-  if (pr.checks === 'pending' && armBlock === null) return { mode: 'arm', block: null };
-  return { mode: 'merge', block: mergeBlock(pr, repo) };
-}
 
 /**
  * Why Update branch is disabled, or `null`. A conflicting PR is refused first, after `sync off` and `updating…`: GitHub's update-branch merges the base in

@@ -26,8 +26,6 @@ import {
   prGroup,
   trackCounts,
   prLevel,
-  prPills,
-  primaryKey,
   prSeverity,
   rankPrs,
   repoShortName,
@@ -345,76 +343,6 @@ describe('page-level readings', () => {
   });
 });
 
-describe('primaryKey', () => {
-  it('a behind PR whose update the strip would let through has update as its primary', () => {
-    const pr = row({ mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(pr, repo({ autoMergeAllowed: true }), false)).toBeNull();
-    expect(primaryKey(pr, repo({ autoMergeAllowed: true }), false)).toBe('update');
-  });
-
-  it('a ready quiet PR on a repo without auto-merge has merge as its primary', () => {
-    expect(primaryKey(row({ review: 'approved', checks: 'success' }), repo({ autoMergeAllowed: false }), false)).toBe('merge');
-  });
-
-  it('a PR merge would refuse has no primary, and the refusal is the one the action strip already says', () => {
-    const failing = row({ checks: 'failure' });
-    const r = repo();
-    expect(mergeBlock(failing, r)).toBe('checks failing');
-    expect(primaryKey(failing, r, false)).toBeNull();
-  });
-
-  it('a draft has no primary', () => {
-    expect(primaryKey(row({ draft: true }), repo(), false)).toBeNull();
-  });
-
-  it('a quiet PR that is not ready for a person (worth a look) has no primary either, unless it is behind', () => {
-    expect(primaryKey(row({ review: 'review-required' }), repo(), false)).toBeNull();
-  });
-
-  it('armed auto-merge keeps the merge primary on a repo whose setting is now off: the primary reads the PR and mergeBlock, not the setting', () => {
-    const armed = row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } });
-    expect(mergeBlock(armed, repo({ autoMergeAllowed: false }))).toBeNull();
-    expect(primaryKey(armed, repo({ autoMergeAllowed: false }), false)).toBe('merge');
-  });
-
-  it('a behind PR whose update the strip would refuse has no primary — a filled key that is disabled would be the opposite of the merge rule', () => {
-    const fork = row({ mergeState: 'behind', canUpdateBranch: false, crossRepository: true, maintainerCanModify: false });
-    expect(updateBlock(fork, repo(), false)).toBe('fork does not allow edits');
-    expect(primaryKey(fork, repo(), false)).toBeNull();
-    // GitHub's `viewerCanUpdateBranch` alone no longer refuses a behind PR (claude-agents-dashboard#493), so update stays its primary.
-    expect(primaryKey(row({ mergeState: 'behind', canUpdateBranch: false }), repo(), false)).toBe('update');
-    const synced = repo({ syncOff: 'sync is off for futin/x — turn it on in GitHub › Settings' });
-    expect(primaryKey(row({ mergeState: 'behind', canUpdateBranch: true }), synced, false)).toBeNull();
-  });
-
-  it('a draft that is behind still makes update the primary, because updateBlock does not refuse a draft', () => {
-    const draftBehind = row({ draft: true, mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(draftBehind, repo(), false)).toBeNull();
-    expect(primaryKey(draftBehind, repo(), false)).toBe('update');
-  });
-
-  it('a behind PR that is updating has no primary: the update was asked for, and a behind PR is never quiet enough for merge to take over', () => {
-    const behind = row({ mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(behind, repo(), true)).toBe('updating…');
-    // The pair pins the third argument: the same PR and repo, asked before and after the mark.
-    expect(primaryKey(behind, repo(), false)).toBe('update');
-    expect(primaryKey(behind, repo(), true)).toBeNull();
-    // A draft is quiet, so it is the case where `merge` could have taken over — it does not, because a draft is refused by mergeBlock.
-    const draftBehind = row({ draft: true, mergeState: 'behind', canUpdateBranch: true });
-    expect(primaryKey(draftBehind, repo(), true)).toBeNull();
-  });
-
-  it('a quiet PR whose auto-merge is armed and whose checks are pending has no merge primary: GitHub will merge it itself', () => {
-    const armed = row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' }, checks: 'pending', mergeState: 'blocked' });
-    expect(prLevel(armed)).toBe('quiet');
-    expect(primaryKey(armed, repo({ autoMergeAllowed: true }), false)).toBeNull();
-  });
-
-  it('a repo with no allowed method has no merge primary', () => {
-    expect(primaryKey(row({ review: 'approved', checks: 'success' }), repo({ methods: [] }), false)).toBeNull();
-  });
-});
-
 describe('cardRepos', () => {
   const populated = repo({ repo: 'a/x', prs: [row({ number: 41, headSha: 'b'.repeat(40) })], total: 1 });
   const emptyOk = repo({ repo: 'a/y', polledAt: '2026-10-29T10:20:00Z' });
@@ -581,25 +509,6 @@ describe('checksTone and checksGlyph', () => {
   ] as const)('%s reads %s and draws %s', (checks, tone, glyph) => {
     expect(checksTone(checks)).toBe(tone);
     expect(checksGlyph(checks)).toBe(glyph);
-  });
-});
-
-describe('prPills', () => {
-  it('equals prChips for an ordinary row', () => {
-    const p = row({ checks: 'success', review: 'approved' });
-    expect(prPills(p)).toEqual(prChips(p));
-  });
-  it('adds exactly one warn chip with the mergeState word for an unnamed block', () => {
-    const p = row({ mergeState: 'blocked', checks: 'none', review: null });
-    expect(prPills(p)).toEqual([...prChips(p), { label: 'blocked', tone: 'warn' }]);
-  });
-  it('adds the mergeState word for an unnamed unstable state too', () => {
-    const p = row({ mergeState: 'unstable', checks: 'none', review: null });
-    expect(prPills(p)).toEqual([...prChips(p), { label: 'unstable', tone: 'warn' }]);
-  });
-  it('adds nothing when a named fact already explains the state', () => {
-    const p = row({ mergeState: 'blocked', checks: 'pending' });
-    expect(prPills(p)).toEqual(prChips(p));
   });
 });
 

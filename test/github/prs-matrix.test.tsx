@@ -478,7 +478,7 @@ describe('PrMatrix — outcomes, run warning and failing repos', () => {
     expect(document.querySelector('.prs-matrix-outcome')).toBeNull();
   });
 
-  it('says updating… in the Base cell only: no outcome row or line, collapsed or open, and Update says why it waits', async () => {
+  it('says updating… in the Base cell only: no outcome row or line, collapsed or open, and the split itself reads Updating…', async () => {
     const user = userEvent.setup();
     const marks = { 'a/x#2': { sha: SHA } };
     render(<PrMatrix {...props([repo('a/x', [behind])], { marks, outcomes: { 'a/x#2': { text: 'updating…', kind: 'updating' } } })} />);
@@ -488,9 +488,10 @@ describe('PrMatrix — outcomes, run warning and failing repos', () => {
     await user.click(row('a/x#2'));
     const expansion = screen.getByTestId('pr-expand-a/x#2');
     expect(screen.queryByTestId('pr-outcome')).not.toBeInTheDocument();
-    const update = menuRow(expansion, 'Update branch');
-    expect(update).toHaveAttribute('aria-disabled', 'true');
-    expect(update).toHaveAccessibleDescription('updating…');
+    // A busy next move (`nextMove`'s `updating`) disables the whole split, so the menu's old `updating…` Update row is unreachable: the main half says it.
+    const main = within(expansion).getByRole('button', { name: 'Updating… #2' });
+    expect(main).toBeDisabled();
+    expect(within(expansion).getByRole('button', { name: 'Merge options for #2' })).toBeDisabled();
     expect(expansion.querySelector('.prs-why')?.textContent ?? '').not.toContain('updating…');
   });
 

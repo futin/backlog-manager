@@ -172,7 +172,7 @@ function Harness({ rows, busy = false, blockedText = false }: { rows: Row[]; bus
 }
 
 const strip = (key: string) => screen.getByTestId(`pr-keys-${key}`);
-/** The main half of the split Merge: `Merge #n`, `Auto-merge #n` or `Auto-merge on #n`, whichever `mergeMain` says. */
+/** The main half of the next-move split: `<label> #n`, whichever label `nextMove` (`lib/pr-track.ts`) picks. */
 const main = (k: string) => mainOf(strip(k));
 /** The chevron: `Merge options for #n`. */
 const more = (k: string) => moreOf(strip(k));
@@ -211,16 +211,20 @@ describe('PrActions — the split Merge', () => {
     expect(more('futin/x#5')).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('fills the main half ink and ticks the primary row — Update branch on a behind PR, Merge on a clean one, nothing on a failing one', async () => {
+  it('fills the main half ink and ticks the next move\'s row — Update branch on a behind PR, the default method on a clean one, nothing on a failing one', async () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5({ mergeState: 'behind' }), y6({ checks: 'failure' }), { ...x5(), repo: repo('futin/z') }]} />);
+    // Spec §4.2: a behind PR's next move is Update, drawn outline; a clean one's is Merge, ink because the merge cell is `go`.
+    expect(main('futin/x#5')).toHaveTextContent(/^Update$/);
+    expect(main('futin/z#5')).toHaveTextContent(/^Merge$/);
     expect(strip('futin/x#5').querySelector('.ui-split')).toHaveClass('ui-split-outline');
     expect(strip('futin/z#5').querySelector('.ui-split')).not.toHaveClass('ui-split-outline');
     await user.click(more('futin/x#5'));
     expect(menu('futin/x#5').querySelectorAll('.prs-keys-tick')).toHaveLength(1);
     expect(within(menu('futin/x#5')).getByRole('button', { name: 'Update branch' }).querySelector('.prs-keys-tick')).toHaveAttribute('aria-hidden', 'true');
     await user.click(more('futin/z#5'));
-    expect(within(menu('futin/z#5')).getByRole('button', { name: 'Merge' }).querySelector('.prs-keys-tick')).not.toBeNull();
+    expect(within(menu('futin/z#5')).getByRole('button', { name: 'Squash and merge' }).querySelector('.prs-keys-tick')).not.toBeNull();
+    expect(within(menu('futin/z#5')).getByRole('button', { name: 'Create a merge commit' }).querySelector('.prs-keys-tick')).toBeNull();
     expect(within(menu('futin/z#5')).getByRole('button', { name: 'Update branch' }).querySelector('.prs-keys-tick')).toBeNull();
     await user.click(more('futin/y#6'));
     expect(menu('futin/y#6').querySelector('.prs-keys-tick')).toBeNull();
@@ -234,8 +238,9 @@ describe('PrActions — the split Merge', () => {
     render(<Harness rows={[x5({ mergeState: 'behind' }), { ...x5(), repo: repo('futin/z') }, y6({ checks: 'failure' })]} />);
     const tile = (k: string, row: MenuRowName) => within(menu(k)).getByRole('button', { name: row }).querySelector('.ui-glyph-tile');
     await user.click(more('futin/z#5'));
-    expect(tile('futin/z#5', 'Merge')).toHaveAttribute('data-size', '28');
-    expect(tile('futin/z#5', 'Merge')).toHaveAttribute('data-tone', 'green');
+    expect(tile('futin/z#5', 'Squash and merge')).toHaveAttribute('data-size', '28');
+    expect(tile('futin/z#5', 'Squash and merge')).toHaveAttribute('data-tone', 'green');
+    expect(tile('futin/z#5', 'Create a merge commit')).toHaveAttribute('data-tone', 'neutral');
     expect(tile('futin/z#5', 'Enable auto-merge')).toHaveAttribute('data-size', '28');
     expect(tile('futin/z#5', 'Enable auto-merge')).toHaveAttribute('data-tone', 'neutral');
     expect(tile('futin/z#5', 'Update branch')).toHaveAttribute('data-size', '28');
@@ -246,15 +251,15 @@ describe('PrActions — the split Merge', () => {
     // The mock's `.mi.on`: the primary row sits on the `--strip-hi` ground at rest, beside its tick — and no other row does.
     const on = (k: string) => [...menu(k).querySelectorAll('.prs-keys-row-on')].map((el) => el.textContent);
     expect(on('futin/z#5')).toHaveLength(1);
-    expect(within(menu('futin/z#5')).getByRole('button', { name: 'Merge' })).toHaveClass('prs-keys-row-on');
+    expect(within(menu('futin/z#5')).getByRole('button', { name: 'Squash and merge' })).toHaveClass('prs-keys-row-on');
     await user.click(more('futin/x#5'));
     expect(within(menu('futin/x#5')).getByRole('button', { name: 'Update branch' })).toHaveClass('prs-keys-row-on');
     expect(on('futin/x#5')).toHaveLength(1);
     // A failing PR has no primary (no tick), so no row is on, and the blocked rows are still aria-disabled.
     await user.click(more('futin/y#6'));
     expect(on('futin/y#6')).toHaveLength(0);
-    expect(within(menu('futin/y#6')).getByRole('button', { name: 'Merge' })).toHaveAttribute('aria-disabled', 'true');
-    expect(within(menu('futin/y#6')).getByRole('button', { name: 'Merge' }).querySelector('.ui-glyph-tile')).toHaveAttribute('data-size', '28');
+    expect(within(menu('futin/y#6')).getByRole('button', { name: 'Squash and merge' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(menu('futin/y#6')).getByRole('button', { name: 'Squash and merge' }).querySelector('.ui-glyph-tile')).toHaveAttribute('data-size', '28');
   });
 
   it('names the main half by its mode: Merge #12, Auto-merge #12 while checks run, Auto-merge on #12 once armed', () => {
@@ -279,7 +284,7 @@ describe('PrActions — the split Merge', () => {
     expect(openLink('futin/x#12')).toHaveAccessibleName('Open #12 on GitHub');
   });
 
-  it('opens the menu with exactly Merge, Enable auto-merge and Update branch, focus on the first, and Escape closes it back onto the chevron', async () => {
+  it('opens the menu with one row per allowed method, Enable auto-merge and Update branch, a rule after the methods, focus on the first, and Escape closes it back onto the chevron', async () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5({ mergeState: 'behind' })]} />);
     expect(screen.queryByRole('dialog', { name: 'Merge menu' })).toBeNull();
@@ -287,11 +292,18 @@ describe('PrActions — the split Merge', () => {
     expect(more('futin/x#5')).toHaveAttribute('aria-expanded', 'true');
     const rows = within(menu('futin/x#5')).getAllByRole('button');
     expect(rows.map((b) => b.getAttribute('aria-labelledby') && document.getElementById(b.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
-      'Merge',
+      'Squash and merge',
+      'Create a merge commit',
       'Enable auto-merge',
       'Update branch'
     ]);
-    expect(menu('futin/x#5')).toHaveTextContent('asks first, then merges into main');
+    expect(description(rows[0])).toHaveTextContent(/^merges into main now · default$/);
+    expect(description(rows[1])).toHaveTextContent(/^merges into main now$/);
+    // The mock's `.sep`: one decorative rule between the method rows and the rest, right after the last method row.
+    const seps = menu('futin/x#5').querySelectorAll('.prs-keys-sep');
+    expect(seps).toHaveLength(1);
+    expect(seps[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(seps[0].previousElementSibling).toBe(rows[1]);
     expect(menu('futin/x#5')).toHaveTextContent('GitHub merges when checks pass');
     expect(menu('futin/x#5')).toHaveTextContent('merge main into feature/5');
     expect(rows[0]).toHaveFocus();
@@ -304,7 +316,7 @@ describe('PrActions — the split Merge', () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5({ checks: 'failure' })]} />);
     await user.click(more('futin/x#5'));
-    expect(within(menu('futin/x#5')).getByRole('button', { name: 'Merge' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(menu('futin/x#5')).getByRole('button', { name: 'Squash and merge' })).toHaveAttribute('aria-disabled', 'true');
     expect(within(menu('futin/x#5')).getByRole('button', { name: 'Update branch' })).toHaveFocus();
   });
 });
@@ -339,7 +351,7 @@ describe('PrActions + PrFoot — the merge Confirm', () => {
   it('the menu\'s Merge row asks the same question and closes the menu, leaving focus to the Confirm\'s safe answer', async () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5()]} />);
-    await pick(user, 'futin/x#5', 'Merge');
+    await pick(user, 'futin/x#5', 'Squash and merge');
     expect(screen.getByTestId('pr-merge-confirm')).toHaveTextContent('Merge #5 into main?');
     expect(screen.queryByRole('dialog', { name: 'Merge menu' })).toBeNull();
     // The row hands focus to the chevron, and the Confirm that mounts in the same beat takes it for its safe answer (`Confirm`'s own rule), so it ends there.
@@ -385,7 +397,7 @@ describe('PrActions — blocked halves and the why-line', () => {
     render(<Harness rows={[x5({ checks: 'failure' })]} />);
     const merge = main('futin/x#5');
     expect(merge).toHaveTextContent(/^Blocked$/);
-    expect(merge).toHaveAccessibleName('Merge #5');
+    expect(merge).toHaveAccessibleName('Blocked #5');
     expect(merge).toHaveAttribute('aria-disabled', 'true');
     expect(merge).not.toHaveAttribute('disabled');
     expect(merge).toHaveAttribute('title', 'checks failing');
@@ -399,13 +411,19 @@ describe('PrActions — blocked halves and the why-line', () => {
     expect(more('futin/x#5')).toBeEnabled();
     await user.click(more('futin/x#5'));
     const rows = within(menu('futin/x#5')).getAllByRole('button');
-    expect(rows.map((b) => document.getElementById(b.getAttribute('aria-labelledby')!)?.textContent)).toEqual(['Merge', 'Enable auto-merge', 'Update branch']);
-    // Merge and Enable auto-merge share the PR's own reason; Update branch is open.
+    expect(rows.map((b) => document.getElementById(b.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
+      'Squash and merge',
+      'Create a merge commit',
+      'Enable auto-merge',
+      'Update branch'
+    ]);
+    // Both method rows and Enable auto-merge share the PR's own reason; Update branch is open.
     expect(rows[0]).toHaveAttribute('aria-disabled', 'true');
     expect(rows[1]).toHaveAttribute('aria-disabled', 'true');
-    expect(rows[2]).not.toHaveAttribute('aria-disabled');
+    expect(rows[2]).toHaveAttribute('aria-disabled', 'true');
+    expect(rows[3]).not.toHaveAttribute('aria-disabled');
     expect(description(rows[0])).toHaveTextContent(/^checks failing$/);
-    expect(rows[0]).not.toHaveTextContent('asks first');
+    expect(rows[0]).not.toHaveTextContent('merges into');
   });
 
   it('a repo without auto-merge says so on the why-line, and the Enable auto-merge row is aria-disabled with the reason as its sub-line', async () => {
@@ -432,7 +450,7 @@ describe('PrActions — blocked halves and the why-line', () => {
     expect(description(m)).toHaveTextContent(/^sync off$/);
     await user.click(m);
     await user.click(more('futin/x#5'));
-    for (const name of ['Merge', 'Enable auto-merge', 'Update branch'] as const) {
+    for (const name of ['Squash and merge', 'Create a merge commit', 'Enable auto-merge', 'Update branch'] as const) {
       const r = within(menu('futin/x#5')).getByRole('button', { name });
       expect(r).toHaveAttribute('aria-disabled', 'true');
       expect(description(r)).toHaveTextContent(/^sync off$/);
@@ -445,20 +463,22 @@ describe('PrActions — blocked halves and the why-line', () => {
     expect(posts).toEqual([]);
   });
 
-  it('an armed PR on a sync-off repo keeps its name, Auto-merge on #12, but reads Blocked and sends nothing; Disable auto-merge is blocked too', async () => {
+  it('an armed PR on a sync-off repo keeps its name and word, Auto-merge on, dashed and aria-disabled, and sends nothing; Disable auto-merge is blocked too', async () => {
     const user = userEvent.setup();
     const armed = { method: 'squash' as const, enabledAt: '2026-10-29T11:00:00Z' };
     render(<Harness rows={[x5({ number: 12, autoMerge: armed }, { syncOff: 'sync is off for futin/x' })]} />);
     const m = main('futin/x#12');
     expect(m).toHaveAccessibleName('Auto-merge on #12');
-    expect(m).toHaveTextContent(/^Blocked$/);
+    // Spec §4.2: the visible word is always the next move's label; the block rides the dashed skin, the title and the description.
+    expect(m).toHaveTextContent(/^Auto-merge on$/);
+    expect(strip('futin/x#12').querySelector('.ui-split')).toHaveClass('ui-split-dashed');
     expect(m).toHaveAttribute('aria-disabled', 'true');
     expect(m).toHaveAttribute('title', 'sync off');
     await user.click(m);
     expect(posts).toEqual([]);
     expect(more('futin/x#12')).toBeEnabled();
     await user.click(more('futin/x#12'));
-    for (const name of ['Merge', 'Disable auto-merge', 'Update branch'] as const) {
+    for (const name of ['Squash and merge', 'Create a merge commit', 'Disable auto-merge', 'Update branch'] as const) {
       const r = within(menu('futin/x#12')).getByRole('button', { name });
       expect(r).toHaveAttribute('aria-disabled', 'true');
       expect(description(r)).toHaveTextContent(/^sync off$/);
@@ -479,16 +499,17 @@ describe('PrActions — blocked halves and the why-line', () => {
 });
 
 describe('PrActions — auto-merge and Update branch', () => {
-  it('while checks run, the main half arms with the default method, and sends no method when the repo allows none', async () => {
+  it('while checks run, the main half arms with the default method; a repo allowing no method reads Blocked first (spec §4.2 order) and its menu still arms with no method', async () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5({ checks: 'pending' }), y6({ checks: 'pending' }, { methods: [] })]} />);
     expect(main('futin/x#5')).toHaveAccessibleName('Auto-merge #5');
     await user.click(main('futin/x#5'));
+    expect(main('futin/y#6')).toHaveAccessibleName('Blocked #6');
+    expect(main('futin/y#6')).toHaveAttribute('title', 'no merge method allowed');
     await user.click(main('futin/y#6'));
-    expect(posts).toEqual([
-      { url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: true, method: 'squash' } },
-      { url: '/api/prs/auto-merge', body: { repo: 'futin/y', number: 6, enable: true } }
-    ]);
+    expect(posts).toEqual([{ url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: true, method: 'squash' } }]);
+    await pick(user, 'futin/y#6', 'Enable auto-merge');
+    expect(posts[1]).toEqual({ url: '/api/prs/auto-merge', body: { repo: 'futin/y', number: 6, enable: true } });
     expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
   });
 
@@ -521,18 +542,24 @@ describe('PrActions — auto-merge and Update branch', () => {
     expect(screen.queryByRole('dialog', { name: 'Merge menu' })).toBeNull();
   });
 
-  it('Update branch sends one POST of its own head, and is aria-disabled while the PR is updating', async () => {
+  it('Update branch sends one POST of its own head, and the main half Update does the same', async () => {
     const user = userEvent.setup();
-    render(<Harness rows={[x5({ mergeState: 'behind' }), { ...y6({ mergeState: 'behind' }), updating: true }]} />);
+    render(<Harness rows={[x5({ mergeState: 'behind' }), y6({ mergeState: 'behind' })]} />);
     await pick(user, 'futin/x#5', 'Update branch');
     expect(posts).toEqual([{ url: '/api/prs/update-branch', body: { repo: 'futin/x', number: 5, headSha: SHA5 } }]);
     expect(more('futin/x#5')).toHaveFocus();
-    await user.click(more('futin/y#6'));
-    const update = within(menu('futin/y#6')).getByRole('button', { name: 'Update branch' });
-    expect(update).toHaveAttribute('aria-disabled', 'true');
-    expect(description(update)).toHaveTextContent(/^updating…$/);
-    await user.click(update);
-    expect(posts).toHaveLength(1);
+    expect(main('futin/y#6')).toHaveAccessibleName('Update #6');
+    await user.click(main('futin/y#6'));
+    expect(posts[1]).toEqual({ url: '/api/prs/update-branch', body: { repo: 'futin/y', number: 6, headSha: SHA6 } });
+  });
+
+  it('while the PR is updating the split reads Updating…, dimmed, both halves disabled, and Open stays a link', () => {
+    render(<Harness rows={[{ ...y6({ mergeState: 'behind' }), updating: true }]} />);
+    expect(main('futin/y#6')).toHaveTextContent(/^Updating…$/);
+    expect(main('futin/y#6')).toBeDisabled();
+    expect(more('futin/y#6')).toBeDisabled();
+    expect(strip('futin/y#6').querySelector('.prs-keys-merge')).toHaveAttribute('data-busy');
+    expect(openLink('futin/y#6')).not.toHaveAttribute('aria-disabled');
   });
 
   it('a blocked Update branch row says why it is blocked', async () => {
@@ -633,7 +660,7 @@ describe('PrActions — the Resolve conflicts row', () => {
     render(<Harness rows={[{ ...conflicting(), gate: null }]} />);
     await user.click(more('futin/x#5'));
     expect(resolveRow('futin/x#5')).toBeNull();
-    expect(within(menu('futin/x#5')).getAllByRole('button')).toHaveLength(3);
+    expect(within(menu('futin/x#5')).getAllByRole('button')).toHaveLength(4);
   });
 
   it('draws no Resolve conflicts row on a hidden gate', async () => {
@@ -644,7 +671,7 @@ describe('PrActions — the Resolve conflicts row', () => {
     expect(menu('futin/x#5')).not.toHaveTextContent('BM_AGENTS');
   });
 
-  it('on an enabled gate and a conflicting PR draws the row last, enabled, with its sub-line, and a click calls onResolve once', async () => {
+  it('on an enabled gate and a conflicting PR the main half reads Resolve, and the menu draws the row last, enabled and ticked, with its sub-line; a click calls onResolve once', async () => {
     const user = userEvent.setup();
     render(
       <Harness
@@ -654,10 +681,15 @@ describe('PrActions — the Resolve conflicts row', () => {
         ]}
       />
     );
+    expect(main('futin/x#5')).toHaveAccessibleName('Resolve #5');
+    await user.click(main('futin/x#5'));
+    expect(resolves).toEqual(['futin/x#5']);
+    resolves.length = 0;
     await user.click(more('futin/x#5'));
     const rows = within(menu('futin/x#5')).getAllByRole('button');
     expect(rows.map((b) => document.getElementById(b.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
-      'Merge',
+      'Squash and merge',
+      'Create a merge commit',
       'Enable auto-merge',
       'Update branch',
       'Resolve conflicts'
@@ -665,7 +697,9 @@ describe('PrActions — the Resolve conflicts row', () => {
     const row = resolveRow('futin/x#5')!;
     expect(row).not.toHaveAttribute('aria-disabled');
     expect(row).toHaveAccessibleDescription('merge main in with a headless session');
-    expect(row.querySelector('.prs-keys-tick')).toBeNull();
+    // The tick marks the row that does what the main half does (spec §4.2): here that is Resolve conflicts, and only it.
+    expect(row.querySelector('.prs-keys-tick')).not.toBeNull();
+    expect(menu('futin/x#5').querySelectorAll('.prs-keys-tick')).toHaveLength(1);
     await user.click(row);
     expect(resolves).toEqual(['futin/x#5']);
     expect(posts).toEqual([]);
@@ -683,7 +717,6 @@ describe('PrActions — the Resolve conflicts row', () => {
     ['fork — cannot push', { ...conflicting({ crossRepository: true }), gate: ENABLED }],
     ['mergeability pending', { ...x5({ mergeable: 'unknown', mergeState: 'unknown' }), gate: ENABLED }],
     ['no conflicts', { ...x5(), gate: ENABLED }],
-    ['resolving…', { ...conflicting(), gate: ENABLED, resolveState: state({ live: { sessionId: 's1' } }) }],
     [
       'resolved — waiting for GitHub',
       {
@@ -704,6 +737,15 @@ describe('PrActions — the Resolve conflicts row', () => {
     await user.click(row);
     expect(resolves).toEqual([]);
     expect(posts).toEqual([]);
+  });
+
+  // A live resolve is a busy move (spec §4.2): the whole split reads Resolving… and neither half opens, so its menu row is unreachable by design.
+  it('a live resolve turns the split into Resolving…, both halves disabled, Open still a link', () => {
+    render(<Harness rows={[{ ...conflicting(), gate: ENABLED, resolveState: state({ live: { sessionId: 's1' } }) }]} />);
+    expect(main('futin/x#5')).toHaveTextContent(/^Resolving…$/);
+    expect(main('futin/x#5')).toBeDisabled();
+    expect(more('futin/x#5')).toBeDisabled();
+    expect(openLink('futin/x#5')).not.toHaveAttribute('aria-disabled');
   });
 
   it('a stopped outcome is not a block: the row is enabled again for another try', async () => {

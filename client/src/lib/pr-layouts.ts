@@ -1,6 +1,6 @@
 import { elapsedSince } from './item-age';
 import { githubBlocked, TRACK_CELLS, trackCells, type TrackCell } from './pr-track';
-import { groupRepos, parsePrKey, checkTally, prChips, type PrChip, prKey, mergeBlock, updateBlock, type PrOutcome } from './prs';
+import { groupRepos, parsePrKey, checkTally, prKey, type PrOutcome } from './prs';
 import type { DotTone } from '../components/ui/Dot';
 import type { GlyphName } from '../components/ui/Glyphs';
 import type { PrRepoView, PullRequestRow, PullRequestsPayload } from '../../../shared/types';
@@ -107,15 +107,6 @@ export function checksGlyph(checks: PullRequestRow['checks']): GlyphName {
   return 'pull-request';
 }
 
-/**
- * `prChips` plus the one fact the Inbox verdict line used to carry alone: GitHub's own `blocked` / `unstable` word when nothing else names the reason
- * (`levelFacts`' unnamed block). The verdict line goes with the restyle, so without this chip that fact would vanish from the row.
- */
-export function prPills(pr: PullRequestRow): PrChip[] {
-  const chips = prChips(pr);
-  if (levelFacts(pr).some((f) => f.kind === 'blocked')) chips.push({ label: pr.mergeState, tone: 'warn' });
-  return chips;
-}
 
 /** Which of the three levels a PR sits in: a draft is Quiet before anything else is read; otherwise the first level-driving fact decides. */
 export function prLevel(pr: PullRequestRow): PrLevel {
@@ -304,27 +295,6 @@ export function emptyRepoNote(repos: readonly PrRepoView[], outcomes: Record<str
   return empty.length === 0 ? null : `${empty.length} ${empty.length === 1 ? 'repo' : 'repos'} with no open PRs`;
 }
 
-/**
- * The key on a row's strip that is the filled one — `update`, `merge` or none. The key SET is `lib/prs.ts`' (`PR_KEYS`, always four); this only picks the one
- * a person most likely wants next, and whether any key is disabled, and why, stays `mergeBlock` / `updateBlock` / `autoMergeBlock`'s, so the strip and its
- * primary cannot disagree about what is refused.
- *
- * `update` when GitHub says the PR is behind and `updateBlock(pr, repo, updating)` lets the click through — nothing else is sensible until the branch has
- * moved. A filled key that is disabled would be the opposite of a primary, so a behind PR whose update is refused has none, and so does one whose update was
- * just asked for: `updating` is the page's mark, and `updateBlock` is the one reader of it (it answers `updating…`), so this does not test the flag a second
- * time — the primary goes with the key it pointed at, and the two cannot disagree about whether `Update` is open. A behind PR that is updating does not fall
- * through to `merge` either, because a behind PR is Worth a look, never Quiet — except a draft, which is Quiet and is stopped by the `!pr.draft` test (a draft
- * that is behind still gets `update`: `updateBlock` does not refuse a draft).
- *
- * Else `merge` for a PR that is Quiet, not a draft, whose checks are not still running and whose `mergeBlock` is null. A Quiet PR with checks pending is one
- * whose auto-merge is armed (an unarmed one is Worth a look), and GitHub will merge it itself — a manual merge is likely refused while required checks run.
- * A PR with anything wrong has no primary: the row's verdict is what the eye should land on, not a bright Merge button.
- */
-export function primaryKey(pr: PullRequestRow, repo: PrRepoView, updating: boolean): 'merge' | 'update' | null {
-  if (pr.mergeState === 'behind' && updateBlock(pr, repo, updating) === null) return 'update';
-  if (prLevel(pr) === 'quiet' && !pr.draft && pr.checks !== 'pending' && mergeBlock(pr, repo) === null) return 'merge';
-  return null;
-}
 
 /** How a Matrix cell is drawn: healthy, needs you, worth a look, in motion (pending / computing / updating), and not applicable. Colour is for failure only. */
 export type CellTone = 'ok' | 'bad' | 'meh' | 'live' | 'na';
