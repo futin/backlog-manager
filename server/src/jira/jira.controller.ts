@@ -9,6 +9,7 @@ import type {
   JiraBoardStatusesPayload,
   JiraIssue,
   JiraIssueDetail,
+  JiraIssueTransitions,
   JiraJqlCheckResult,
   JiraProjectRef,
   JiraRepoRefs,
@@ -148,6 +149,18 @@ export class JiraController {
       return renderTicketBlock(detail);
     }
     return { ...detail, session: this.live.snapshot()[key] ?? null };
+  }
+
+  /**
+   * `GET /api/jira/issue/:key/transitions` — the issue's current status and the transitions it offers, read fresh in one Jira call: the board's drag places
+   * its drop zones from it on every lift (`JiraLaneBoard`), where the full detail above cost three sequential calls and one to two seconds. Same refusals in
+   * the same order as the detail: malformed key 400, unconfigured 503, then `unwrapJira`'s mapping (a key Jira does not hold is 404 `issue not found`).
+   */
+  @Get('issue/:key/transitions')
+  async issueTransitions(@Param('key') key: string): Promise<JiraIssueTransitions> {
+    if (!isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
+    this.requireConfigured();
+    return unwrapJira(await this.poller.issueTransitions(key));
   }
 
   /**

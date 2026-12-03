@@ -18,6 +18,7 @@ import {
   JIRA_QUERY_PRESETS,
   dispatchJira,
   fetchJiraDetail,
+  fetchJiraTransitions,
   fetchJiraProjects,
   fetchJiraPrompt,
   fetchJiraRefs,
@@ -1681,6 +1682,23 @@ describe('the branch choice wire', () => {
     await expect(fetchJiraWorktrees()).rejects.toThrow(/^malformed response$/);
     html();
     await expect(fetchJiraSessions(false)).rejects.toThrow(/^malformed response$/);
+  });
+
+  describe('fetchJiraTransitions', () => {
+    it('reads the status and transitions from /api/jira/issue/:key/transitions', async () => {
+      const read = { key: 'PAY-1', status: { name: 'To Do', category: 'new' }, transitions: [{ id: '2', name: 'Go', to: { name: 'Doing', category: 'indeterminate' } }] };
+      const f = answer(200, read);
+      await expect(fetchJiraTransitions('PAY-1')).resolves.toEqual(read);
+      expect(f.mock.calls[0][0]).toBe('/api/jira/issue/PAY-1/transitions');
+    });
+    it('rejects with the server sentence, and a body without a status name or a transitions array as malformed', async () => {
+      answer(502, { error: 'Jira answered 500' });
+      await expect(fetchJiraTransitions('PAY-1')).rejects.toThrow('Jira answered 500');
+      answer(200, { key: 'PAY-1', status: { name: 'To Do' } });
+      await expect(fetchJiraTransitions('PAY-1')).rejects.toThrow(/^malformed response$/);
+      answer(200, { key: 'PAY-1', status: null, transitions: [] });
+      await expect(fetchJiraTransitions('PAY-1')).rejects.toThrow(/^malformed response$/);
+    });
   });
 
   describe('fetchJiraProjects', () => {

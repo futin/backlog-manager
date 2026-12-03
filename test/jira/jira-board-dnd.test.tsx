@@ -151,7 +151,7 @@ function status(over: Partial<JiraStatusPayload> = {}): JiraStatusPayload {
 const reply = (status: number, body: unknown): Response =>
   ({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve('') }) as Response;
 const ok = (body: unknown) => Promise.resolve(reply(200, body));
-const detailOf = (i: JiraIssue, transitions: JiraTransition[]) => ({ ...i, description: '', children: [], boards: [BOARD.id], transitions });
+const detailOf = (i: JiraIssue, transitions: JiraTransition[]) => ({ key: i.key, status: i.status, transitions });
 
 let statusAnswer: JiraStatusPayload;
 let list: JiraIssue[];
@@ -177,7 +177,7 @@ beforeEach(() => {
     if (url.startsWith('/api/jira/sessions')) return ok({ links: [], reachable: true, rowsAt: null });
     if (/^\/api\/jira\/boards\/[^/]+\/issues$/.test(url)) return ok({ issues: list, polledAt: BOARD.polledAt });
     if (url === '/api/jira/issue/transition') return transitionAnswer();
-    const detail = /^\/api\/jira\/issue\/([^/]+)$/.exec(url);
+    const detail = /^\/api\/jira\/issue\/([^/]+)\/transitions$/.exec(url);
     if (detail !== null && init?.method === undefined) return detailAnswer(decodeURIComponent(detail[1]));
     if (url === '/api/jira/worktrees') return ok({ worktrees: [], unavailable: [] });
     if (url === '/api/agents/status')
@@ -187,7 +187,7 @@ beforeEach(() => {
 });
 
 const posts = () => requested.filter((r) => r.url === '/api/jira/issue/transition');
-const detailReads = (key: string) => requested.filter((r) => r.url === `/api/jira/issue/${key}`);
+const detailReads = (key: string) => requested.filter((r) => r.url === `/api/jira/issue/${key}/transitions`);
 const boardReads = () => requested.filter((r) => r.url.startsWith('/api/jira/boards/'));
 
 let onOpenIssue: jest.Mock;

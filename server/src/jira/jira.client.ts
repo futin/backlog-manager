@@ -151,6 +151,18 @@ export class JiraClient {
   }
 
   /**
+   * An issue's current status and the transitions it offers, in ONE call: `GET issue/{key}?fields=status&expand=transitions`, which carries the same list
+   * `transitions` above reads as a top-level `transitions` beside `fields`. The board's drag reads it on every lift, so it is one round trip rather than the
+   * issue detail's three; the status rides along because a transition list is relative to the status the issue has NOW, which a polled card may trail.
+   */
+  async statusAndTransitions(
+    auth: JiraAuth,
+    key: string
+  ): Promise<JiraResponse<{ key: string; fields: Record<string, unknown>; transitions?: unknown[] }>> {
+    return this.request('GET', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}?fields=status&expand=transitions`, auth);
+  }
+
+  /**
    * Assigns an issue (Jira phase 3, spec §8): `PUT issue/{key}/assignee` with `{ accountId }`, a 204 with no body on success. This is a WRITE — the first
    * two this client makes, with `transition` — and the caller owns the one rule it cannot enforce from here: never pass an `accountId` that is not known.
    * Jira reads `{ accountId: null }` as UNASSIGN, so a caller that handed this a missing identity would silently clear the assignee instead of setting it.

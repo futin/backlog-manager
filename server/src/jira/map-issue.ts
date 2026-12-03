@@ -24,7 +24,7 @@
  * Every malformed shape folds into the empty value the shape allows (a non-string summary is `''`, a non-array `labels` is `[]`), and only an object with
  * neither a key nor `fields` is not an issue at all: one odd issue costs its own fields, never the sweep.
  */
-import type { JiraIssue, JiraStatusCategory } from '../../../shared/types';
+import type { JiraIssue, JiraStatusCategory, JiraTransition } from '../../../shared/types';
 
 /** The sweep's field list, exactly (§4). The discovered sprint field is appended by the caller, because only the caller knows it. */
 export const JIRA_ISSUE_FIELDS: readonly string[] = [
@@ -78,10 +78,28 @@ export function mapType(raw: unknown): JiraIssue['type'] {
   return { name: str(t.name), level: typeof t.hierarchyLevel === 'number' ? t.hierarchyLevel : subtask ? -1 : 0, subtask };
 }
 
-/** A status from a raw `status`; an issue's own and its parent's go through this one path. A missing name reads as empty. */
-function mapStatus(raw: unknown): JiraIssue['status'] {
+/**
+ * A status from a raw `status`; an issue's own, its parent's and the drag's status-and-transitions read all go through this one path. A missing name reads
+ * as empty.
+ */
+export function mapStatus(raw: unknown): JiraIssue['status'] {
   const s = isObj(raw) ? raw : {};
   return { name: str(s.name), category: categoryOf(isObj(s.statusCategory) ? s.statusCategory.key : undefined) };
+}
+
+/**
+ * Jira's raw `transitions` list as the board reads it: a non-array is `[]`, a non-object entry is dropped, and a transition's `to` maps its category through
+ * `categoryOf` like a status. The issue detail's `issue/{key}/transitions` read and the drag's `expand=transitions` read carry the same list, so both map it here.
+ */
+export function mapTransitions(raw: unknown): JiraTransition[] {
+  return (Array.isArray(raw) ? raw : []).filter(isObj).map((t) => {
+    const to = isObj(t.to) ? t.to : {};
+    return {
+      id: str(t.id),
+      name: str(t.name),
+      to: { name: str(to.name), category: categoryOf(isObj(to.statusCategory) ? to.statusCategory.key : undefined) }
+    };
+  });
 }
 
 /** A parent's type or status is `null` when Jira sent no object, or one without a string `name` — absent, not an empty-named one. */
