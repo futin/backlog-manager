@@ -119,6 +119,7 @@ describe('unconfigured', () => {
     ['/search?q=pay'],
     ['/search?q='],
     ['/projects'],
+    [`/statuses?board=${B1}`],
     ['/jql/check?jql=assignee%20%3D%20currentUser()'],
     ['/prompt?key=PAY-131&action=execute&repo=%2Fwork%2Fpay&mode=new&branch=pay-131-export&base=develop'],
     ['/refs?repo=%2Fwork%2Fpay'],
@@ -217,6 +218,27 @@ describe('configured, against a healthy Jira', () => {
       ['a query id (P10: the board form only)', 'q_0123abcd']
     ])('is 404 unknown board for %s', async (_label, id) => {
       expect((await get(`/boards/${id}/issues`).expect(404)).body).toEqual({ error: 'unknown board' });
+    });
+  });
+
+  describe('GET /api/jira/statuses', () => {
+    it('is 200 { statuses } for a board the file holds: its projects\' workflow statuses, for the issue types on it', async () => {
+      fake.projectStatuses.set('PAY', [
+        { type: 'Task', statuses: [{ name: 'In Testing', category: 'indeterminate' }] },
+        { type: 'Unused type', statuses: [{ name: 'Never drawn', category: 'new' }] }
+      ]);
+      const res = await get(`/statuses?board=${B1}`).expect(200);
+      expect(res.body.statuses).toContainEqual({ name: 'In Testing', category: 'indeterminate' });
+      expect(res.body.statuses).not.toContainEqual(expect.objectContaining({ name: 'Never drawn' }));
+    });
+
+    it.each([
+      ['no board', ''],
+      ['a well-formed id the file does not hold', '?board=b_ffffffff'],
+      ['an id that is not one', '?board=b_zz'],
+      ['a query id (P10: the board form only)', '?board=q_0123abcd']
+    ])('is 404 unknown board for %s', async (_label, q) => {
+      expect((await get(`/statuses${q}`).expect(404)).body).toEqual({ error: 'unknown board' });
     });
   });
 

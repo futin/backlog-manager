@@ -178,6 +178,14 @@ export class JiraClient {
     return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/comment`, auth, { body });
   }
 
+  /**
+   * A project's workflow statuses, grouped by issue type — `[{ name: <type>, statuses: [{ name, statusCategory: { key } }] }]`. The Status filter's catalogue
+   * (`JiraPollerService.boardStatuses`): the one source of a status no loaded ticket sits in.
+   */
+  async projectStatuses(auth: JiraAuth, project: string): Promise<JiraResponse<unknown[]>> {
+    return this.request('GET', `${gatewayBase(auth.cloudId)}/project/${encodeURIComponent(project)}/statuses`, auth);
+  }
+
   /** One page of projects, fifty at a time from `startAt`. */
   async projects(auth: JiraAuth, startAt: number): Promise<JiraResponse<{ values: { key: string; name: string }[]; isLast: boolean }>> {
     return this.request('GET', `${gatewayBase(auth.cloudId)}/project/search?startAt=${startAt}&maxResults=50`, auth);

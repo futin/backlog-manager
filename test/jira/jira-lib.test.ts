@@ -642,6 +642,19 @@ describe('the status filter', () => {
     expect(boardFilterOptions([done, review, todo, doing]).statuses).toEqual(['To Do', 'Code Review', 'In Progress', 'Done']);
   });
 
+  // The board's workflow catalogue (`GET /api/jira/statuses`) adds the statuses no loaded ticket sits in, in the same order; a name both carry keeps the
+  // loaded issue's category, and an empty catalogue (a failed read) is the loaded list alone.
+  it('adds the workflow catalogue to the loaded statuses, in workflow order, the loaded category winning a shared name', () => {
+    const catalogue = [
+      { name: 'In Testing', category: 'indeterminate' as const },
+      { name: 'Done', category: 'new' as const },
+      { name: 'Backlog', category: 'new' as const }
+    ];
+    expect(boardFilterOptions([todo, done], catalogue).statuses).toEqual(['Backlog', 'To Do', 'In Testing', 'Done']);
+    expect(boardFilterOptions([todo, done], []).statuses).toEqual(['To Do', 'Done']);
+    expect(boardFilterOptions([], catalogue).statuses).toEqual(['Backlog', 'Done', 'In Testing']);
+  });
+
   it('keeps an issue whose status is in the set; an empty set keeps everything', () => {
     const f = { ...NO_JIRA_FILTERS, statuses: ['To Do', 'In Progress'] };
     expect([todo, doing, done, review].filter((i) => matchesBoardFilters(i, f, null)).map((i) => i.key)).toEqual(['PAY-1', 'PAY-2']);

@@ -14,7 +14,9 @@ import {
   type JiraBoard,
   type JiraBoardFailure,
   type JiraBoardIssuesPayload,
+  type JiraBoardStatusesPayload,
   type JiraIssue,
+  type JiraIssueStatus,
   type JiraIssueDetail,
   type JiraIssueWriteResult,
   type JiraJqlCheckResult,
@@ -194,6 +196,13 @@ export { JIRA_POLL_MS };
  * it the route answers and the sweep finishes on its own.
  */
 export const JIRA_SAVE_SWEEP_WAIT_MS = 20_000;
+/**
+ * How long one project's workflow statuses are trusted (`boardStatuses`). A workflow is edited by a Jira admin, rarely, and a stale catalogue only costs a
+ * missing or extra filter chip — never a card — so an hour keeps the route to one call per project per hour however often the board re-reads it.
+ */
+export const JIRA_STATUSES_TTL_MS = 3600_000;
+/** Projects one `boardStatuses` answer asks Jira about. A board spanning more is unusual; past the cap the rest fall back to the loaded issues' statuses. */
+export const JIRA_STATUSES_PROJECT_CAP = 10;
 /** Issues kept per saved query. Silent: spec §3 ties `truncated` to the board cap alone (`JIRA_BOARD_CAP`, `shared/types.ts`), which the band names. */
 export const JIRA_QUERY_CAP = 200;
 /** Issues kept per root walk, the root itself counting as the first. Silent, for the same reason. */
@@ -257,6 +266,27 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const iso = (ms: number): string => new Date(ms).toISOString();
 const ok = (res: JiraResponse<unknown>): boolean => res.status >= 200 && res.status < 300;
 
+/** `PAY` from `PAY-12`. Called only on a key `isJiraKey` passed, so the last `-` is the one before the number. */
+const projectOf = (key: string): string => key.slice(0, key.lastIndexOf('-'));
+
+/**
+ * `project/{key}/statuses` as issue type → statuses, each through `categoryOf` like an issue's own (P5). Read defensively: an entry without a string type
+ * name, or a status without a string name, is skipped rather than failing the answer — this is a filter's chip list, and a partial one is still useful.
+ */
+function statusesByType(data: unknown[] | null): Map<string, JiraIssueStatus[]> {
+  const out = new Map<string, JiraIssueStatus[]>();
+  for (const entry of Array.isArray(data) ? data : []) {
+    if (!isObj(entry) || typeof entry.name !== 'string' || !Array.isArray(entry.statuses)) continue;
+    const statuses: JiraIssueStatus[] = [];
+    for (const raw of entry.statuses) {
+      if (!isObj(raw) || typeof raw.name !== 'string' || raw.name === '') continue;
+      statuses.push({ name: raw.name, category: categoryOf(isObj(raw.statusCategory) ? raw.statusCategory.key : undefined) });
+    }
+    out.set(entry.name, statuses);
+  }
+  return out;
+}
+
 /** A response that says the SITE could not be read (as opposed to one entry): transport, a 5xx, a 401, a 429. Those end the sweep. */
 const wholeBoard = (res: JiraResponse<unknown>): boolean => res.status === 0 || res.status === 401 || res.status === 429 || res.status >= 500;
 
@@ -310,6 +340,8 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private readonly forced = new Map<string, number>();
   /** Bumped by every `boardSaved`; a sweep remembers the value it read the file under, so it can tell a save it saw from one that landed after. */
   private forceSeq = 0;
+  /** Per project key, its workflow statuses by issue type and when Jira gave them (`boardStatuses`). Memory only; a restart re-asks. */
+  private readonly projectStatuses = new Map<string, { at: number; byType: Map<string, JiraIssueStatus[]> }>();
   /** The calls the last sweep made, for the chip's CALLS meter (§6). */
   private sweepCalls = 0;
   /**
@@ -804,6 +836,50 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     }
     const value = [...byKey].map(([key, name]) => ({ key, name })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     return { ok: true, value };
+  }
+
+  /**
+   * `GET /api/jira/statuses?board=<id>` — the Status filter's catalogue: every status the workflows of the board's projects can put one of the board's issue
+   * types in, so the panel draws a chip for `In Testing` while no loaded ticket sits there. `null` for a board `jira.json` does not hold.
+   *
+   * The projects are the key prefixes of the board's cached issues and of its roots — a board is JQL and roots, not a Jira agile board, so it has no
+   * `board/{id}/configuration` to ask. Each project's answer is kept `JIRA_STATUSES_TTL_MS` in memory, so a board re-read on every sweep costs Jira nothing
+   * until the hour is up; only a stale or missing project goes through the gate and out. A 403 or 404 for one project (deleted, or not browsable) is kept
+   * as an empty answer for the hour rather than failing the rest — the client falls back to the loaded issues' statuses for it anyway. Any other failure is
+   * the route's, through `routeFailed`, and the client keeps drawing what the loaded list offers.
+   *
+   * The types filter is what keeps an Epic's or a sub-task's workflow off a board of stories: a status only those types can reach is a chip that empties
+   * the board. While the board holds no issues every type counts — the alternative is no chips at all.
+   */
+  async boardStatuses(id: string): Promise<JiraResult<JiraBoardStatusesPayload> | null> {
+    const board = readJiraConfig().boards.find((b) => b.id === id);
+    if (board === undefined) return null;
+    const issues = this.caches.get(id)?.issues ?? [];
+    const projects = [...new Set([...issues.map((i) => i.key), ...board.roots].filter(isJiraKey).map(projectOf))].sort().slice(0, JIRA_STATUSES_PROJECT_CAP);
+    const now = Date.now();
+    const stale = projects.filter((p) => {
+      const held = this.projectStatuses.get(p);
+      return held === undefined || now - held.at >= JIRA_STATUSES_TTL_MS;
+    });
+    if (stale.length > 0) {
+      const gate = this.gate();
+      if ('refused' in gate) return gate.refused;
+      for (const p of stale) {
+        const res = await this.client.projectStatuses(gate.auth, p);
+        if (res.status === 403 || res.status === 404) this.projectStatuses.set(p, { at: Date.now(), byType: new Map() });
+        else if (!ok(res)) return this.routeFailed(res);
+        else this.projectStatuses.set(p, { at: Date.now(), byType: statusesByType(res.data) });
+      }
+    }
+    const types = new Set(issues.map((i) => i.type.name));
+    const byName = new Map<string, JiraIssueStatus>();
+    for (const p of projects) {
+      for (const [type, statuses] of this.projectStatuses.get(p)?.byType ?? []) {
+        if (types.size > 0 && !types.has(type)) continue;
+        for (const st of statuses) if (!byName.has(st.name)) byName.set(st.name, st);
+      }
+    }
+    return { ok: true, value: { statuses: [...byName.values()] } };
   }
 
   /**

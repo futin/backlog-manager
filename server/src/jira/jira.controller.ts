@@ -6,6 +6,7 @@ import { sessionState } from '../../../shared/jira-sessions';
 import { isJiraKey, parseJiraActionParam } from '../../../shared/types';
 import type {
   JiraBoardIssuesPayload,
+  JiraBoardStatusesPayload,
   JiraIssue,
   JiraIssueDetail,
   JiraJqlCheckResult,
@@ -110,6 +111,20 @@ export class JiraController {
     const board = this.poller.boardIssues(id);
     if (board === null) throw new HttpException({ error: 'unknown board' }, 404);
     return board;
+  }
+
+  /**
+   * `GET /api/jira/statuses?board=<id>` — the Status filter's catalogue for one board (`JiraPollerService.boardStatuses`). A query parameter rather than
+   * `boards/:id/statuses`: everything under `boards/:id/` is the board's cached list and its sweep, and this is a separate, slower-moving read. The same
+   * order of refusals as `boards/:id/issues` — malformed or unknown board 404, then 503 — and a Jira failure maps through `unwrapJira` like any read.
+   */
+  @Get('statuses')
+  async boardStatuses(@Query('board') board: unknown): Promise<JiraBoardStatusesPayload> {
+    if (typeof board !== 'string' || !isJiraId('b', board)) throw new HttpException({ error: 'unknown board' }, 404);
+    this.requireConfigured();
+    const got = await this.poller.boardStatuses(board);
+    if (got === null) throw new HttpException({ error: 'unknown board' }, 404);
+    return unwrapJira(got);
   }
 
   /**

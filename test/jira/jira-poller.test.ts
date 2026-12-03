@@ -16,6 +16,7 @@ import {
   JIRA_SAVE_SWEEP_WAIT_MS,
   JIRA_SEARCH_LIMIT,
   JIRA_SEARCH_MAX_CHARS,
+  JIRA_STATUSES_TTL_MS,
   JiraPollerService
 } from '../../server/src/jira/poller.service';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
@@ -1042,6 +1043,105 @@ describe('projects()', () => {
     expect(r.value).toHaveLength(70);
     expect(r.value[0].key).toBe('P00X');
     expect(r.value[69].key).toBe('P69X');
+  });
+});
+
+describe('boardStatuses()', () => {
+  const st = (name: string, category: string) => ({ name, category });
+  const TASK = { type: 'Task', statuses: [st('To Do', 'new'), st('In Progress', 'indeterminate'), st('In Testing', 'indeterminate'), st('Done', 'done')] };
+  const EPIC = { type: 'Epic', statuses: [st('Discovery', 'new'), st('Done', 'done')] };
+  const statusCalls = () => fake.calls.map(label).filter((l) => l.endsWith('/statuses'));
+
+  /** A board of PAY Tasks, swept once, then the call log cleared — so a case sees the catalogue's calls alone. */
+  async function sweptBoard(over: Partial<JiraBoard> = {}): Promise<void> {
+    seedMany(2);
+    writeConfig([board({ queries: [query('project = PAY')], ...over })]);
+    fake.answers.set('project = PAY', ['PAY-1', 'PAY-2']);
+    await poller.tick();
+    fake.calls.length = 0;
+  }
+
+  it('is null for a board jira.json does not hold, with no call', async () => {
+    await sweptBoard();
+    expect(await poller.boardStatuses('b_nope0000')).toBeNull();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('answers every status of the issue types on the board, from each project its issues and roots name', async () => {
+    fake.projectStatuses.set('PAY', [TASK, EPIC]);
+    fake.projectStatuses.set('OPS', [{ type: 'Task', statuses: [st('Blocked', 'indeterminate')] }]);
+    await sweptBoard({ roots: ['OPS-9'] });
+    const r = await poller.boardStatuses(B1);
+    // OPS-9 is a root Jira does not know, so the cache holds no OPS issue — the root still names its project. `Discovery` is the Epic's: no Epic is on it.
+    expect(statusCalls()).toEqual(['project/OPS/statuses', 'project/PAY/statuses']);
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        statuses: [
+          { name: 'Blocked', category: 'indeterminate' },
+          { name: 'To Do', category: 'new' },
+          { name: 'In Progress', category: 'indeterminate' },
+          { name: 'In Testing', category: 'indeterminate' },
+          { name: 'Done', category: 'done' }
+        ]
+      }
+    });
+  });
+
+  it('takes every issue type while the board holds no issue', async () => {
+    fake.projectStatuses.set('PAY', [TASK, EPIC]);
+    writeConfig([board({ roots: ['PAY-404'] })]);
+    await poller.tick();
+    const r = await poller.boardStatuses(B1);
+    if (r === null || !r.ok) throw new Error('expected ok');
+    expect(r.value.statuses.map((s) => s.name)).toEqual(['To Do', 'In Progress', 'In Testing', 'Done', 'Discovery']);
+  });
+
+  it('asks each project once an hour: a re-read inside the hour costs no call, one past it asks again', async () => {
+    fake.projectStatuses.set('PAY', [TASK]);
+    await sweptBoard();
+    await poller.boardStatuses(B1);
+    await poller.boardStatuses(B1);
+    expect(statusCalls()).toEqual(['project/PAY/statuses']);
+    now += JIRA_STATUSES_TTL_MS - 1;
+    await poller.boardStatuses(B1);
+    expect(statusCalls()).toHaveLength(1);
+    now += 1;
+    await poller.boardStatuses(B1);
+    expect(statusCalls()).toHaveLength(2);
+  });
+
+  it('keeps a project Jira answers 404 for as empty for the hour, and still answers the others', async () => {
+    fake.projectStatuses.set('OPS', [{ type: 'Task', statuses: [st('Blocked', 'indeterminate')] }]);
+    await sweptBoard({ roots: ['OPS-9'] });
+    expect(await poller.boardStatuses(B1)).toEqual({ ok: true, value: { statuses: [{ name: 'Blocked', category: 'indeterminate' }] } });
+    await poller.boardStatuses(B1);
+    expect(statusCalls()).toEqual(['project/OPS/statuses', 'project/PAY/statuses']);
+  });
+
+  it('fails through routeFailed on a 429, and sends nothing while the window is open', async () => {
+    fake.projectStatuses.set('PAY', [TASK]);
+    await sweptBoard();
+    fake.failNext = ({ url }) => (url.endsWith('/statuses') ? { status: 429, headers: { 'retry-after': '30' } } : null);
+    expect(await poller.boardStatuses(B1)).toMatchObject({ ok: false, response: { status: 429 } });
+    fake.failNext = null;
+    fake.calls.length = 0;
+    expect(await poller.boardStatuses(B1)).toMatchObject({ ok: false, response: { status: 429 } });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('skips a status entry with no name and maps an unknown category to new (P5)', async () => {
+    fake.projectStatuses.set('PAY', [{ type: 'Task', statuses: [st('', 'new'), st('Parked', 'undefined'), st('Done', 'done')] }]);
+    await sweptBoard();
+    expect(await poller.boardStatuses(B1)).toEqual({
+      ok: true,
+      value: {
+        statuses: [
+          { name: 'Parked', category: 'new' },
+          { name: 'Done', category: 'done' }
+        ]
+      }
+    });
   });
 });
 

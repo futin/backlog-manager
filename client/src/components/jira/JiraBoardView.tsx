@@ -17,6 +17,7 @@ import {
   boardFilterCount,
   clampJiraPanelFilters,
   boardFilterOptions,
+  fetchJiraBoardStatuses,
   statusChips,
   effectiveBoardFilters,
   fetchJiraWorktrees,
@@ -33,7 +34,7 @@ import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticke
 import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';
 import type { JiraPage } from '../../lib/jira-page';
-import type { JiraAction, JiraIssue, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
+import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { FilterBar, FilterSection } from '../FilterBar';
 import { Band } from '../ui/Band';
 import { Chip } from '../ui/Chip';
@@ -52,6 +53,7 @@ const DELIVERY_OPTIONS = (Object.keys(DELIVERY_FILTER_LABELS) as DeliveryFilter[
 /** The status while it is unknown: no sessions. One object, so `live` is not a fresh `{}` per render. */
 const NO_LIVE: Readonly<Record<string, JiraLiveSession>> = {};
 const NO_TREES: readonly JiraWorktree[] = [];
+const NO_STATUSES: readonly JiraIssueStatus[] = [];
 const NO_WROTE = (): void => {};
 
 /**
@@ -172,7 +174,17 @@ export function JiraBoardView({
   if (worktrees.status === 'ok') lastTrees.current = worktrees.value;
   else if (worktrees.status === 'failed') lastTrees.current = null;
   const treesOf = (key: string): readonly JiraWorktree[] => (lastTrees.current === null ? NO_TREES : ticketWorktrees(key, lastTrees.current));
-  const options = useMemo(() => boardFilterOptions(list.issues), [list.issues]);
+  // The board's workflow statuses, so the Status filter offers a chip for a status no loaded ticket sits in yet (`boardFilterOptions`). Re-read on a board
+  // switch and on each sweep's `polledAt` — the server answers from its hour-long cache, so that costs Jira nothing — because a sweep can bring the
+  // board's first ticket of a new project or issue type. Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
+  // a failed read just leaves the chips the loaded list offers, which is what the panel drew before the catalogue existed.
+  const boardId = board?.id ?? null;
+  const catalogueRead = useFetched(boardId === null ? null : () => fetchJiraBoardStatuses(boardId), [boardId, list.polledAt]);
+  const lastCatalogue = useRef<{ board: string; statuses: readonly JiraIssueStatus[] } | null>(null);
+  if (catalogueRead.status === 'ok' && boardId !== null) lastCatalogue.current = { board: boardId, statuses: catalogueRead.value! };
+  else if (catalogueRead.status === 'failed') lastCatalogue.current = null;
+  const catalogue = lastCatalogue.current !== null && lastCatalogue.current.board === boardId ? lastCatalogue.current.statuses : NO_STATUSES;
+  const options = useMemo(() => boardFilterOptions(list.issues, catalogue), [list.issues, catalogue]);
   // GitLab's index, or null while delivery is not shown. Both delivery controls and the filter's effect hang on it: a stored value reads as `all` when it is
   // null, so a filter the reader cannot see or clear never empties the board or lights the badge (spec §7.4, Review Focus 5).
   const deliveryIndex = useDeliveryIndex();
@@ -267,11 +279,12 @@ export function JiraBoardView({
             both views since the List became an issue table: its type, status, assignee and sprint describe issues, as the Board's do. */}
         <FilterBar
           count={boardFilterCount(applied)}
-          showing={{ shown: matching.length, total: list.issues.length, note: 'options come from the loaded issues' }}
+          showing={{ shown: matching.length, total: list.issues.length, note: 'statuses from the workflow, the rest from loaded issues' }}
           onClear={() => setStored(NO_JIRA_PANEL_FILTERS)}>
             <Picks title="Type" all="All types" values={options.types} value={applied.type} onPick={(v) => set('type', v ?? undefined)} />
             {/* The one multi-select: a chip toggles its status in or out, `All statuses` empties the set. A picked status keeps its chip even when no
-                loaded issue carries it any more (`statusChips`), so the pick never vanishes from the panel while it still filters the board. */}
+                loaded issue carries it any more (`statusChips`), so the pick never vanishes from the panel while it still filters the board. The offered
+                statuses are the loaded list's AND the board's workflow catalogue (`GET /api/jira/statuses`), so a status no ticket sits in yet has a chip. */}
             <FilterSection title="Status">
               <div className="filter-bar-picks" role="group" aria-label="Status">
                 <Chip size={28} pressed={applied.statuses.length === 0} onClick={() => set('statuses', [])}>
