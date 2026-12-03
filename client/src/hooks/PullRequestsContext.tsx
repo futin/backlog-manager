@@ -14,21 +14,33 @@ export interface PullRequestsContextValue {
    * the first resolves read answers. It is not judged by `error`: a failed resolves read keeps the last answer (`usePullRequests`).
    */
   resolves: PrResolveState[];
+  /** Force a read of one repo (`null` = all) through the shell's one coalesced request (`usePullRequests`); resolves `null` while disabled, asking nothing. */
+  press: (repo: string | null) => Promise<PullRequestsPayload | null>;
+  /** The press parked or in flight; `repo: null` is every repo. */
+  pressing: { repo: string | null } | null;
   /** Whether the shell is reading PRs at all: a GitHub project is registered. `false` means `data` and `error` are `null` because nothing was asked. */
   enabled: boolean;
 }
 
 const PullRequestsContext = createContext<PullRequestsContextValue | null>(null);
 
-type Read = Pick<PullRequestsContextValue, 'data' | 'error' | 'refresh' | 'resolves'>;
+type Read = Pick<PullRequestsContextValue, 'data' | 'error' | 'refresh' | 'resolves' | 'press' | 'pressing'>;
 
-const DISABLED: PullRequestsContextValue = { data: null, error: null, refresh: () => Promise.resolve(null), resolves: [], enabled: false };
+const DISABLED: PullRequestsContextValue = {
+  data: null,
+  error: null,
+  refresh: () => Promise.resolve(null),
+  resolves: [],
+  press: () => Promise.resolve(null),
+  pressing: null,
+  enabled: false
+};
 
 /** The one mounted `usePullRequests()`: it renders nothing and reports its answer up, so toggling `enabled` never remounts the tree under the provider. */
 function PullRequestsReader({ onRead }: { onRead: (read: Read) => void }) {
   const read = usePullRequests();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is these four parts
-  useEffect(() => onRead(read), [onRead, read.data, read.error, read.refresh, read.resolves]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is these six parts
+  useEffect(() => onRead(read), [onRead, read.data, read.error, read.refresh, read.resolves, read.press, read.pressing]);
   return null;
 }
 

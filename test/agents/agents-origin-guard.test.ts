@@ -147,8 +147,9 @@ describe('the agents POST guard', () => {
   // eighth (the orchestrator:queued spec, §2), `abort`, the ninth (#225) — the one item write that lives in `agents/`, because it calls the
   // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9) — and `plan-review`, the eleventh (backlog-tick) — and the four `/api/dashboards` settings POSTs
   // (multi-dashboard task 2), which change which machine a launch may be sent to and so are as guarded as the launch itself.
-  // `dispatch-jira` is Jira phase 5's Start, the second session-starting POST; `jira-stop` is its Stop, `jira-open-desktop` its desktop hand-over, and `jira-link` / `jira-unlink` make and drop a link by hand. The three `/api/prs` POSTs (Plan B, task 4) write
-  // to GitHub — merge, auto-merge, update-branch — and are guarded per route beside their unguarded `GET /api/prs`.
+  // `dispatch-jira` is Jira phase 5's Start, the second session-starting POST; `jira-stop` is its Stop, `jira-open-desktop` its desktop hand-over, and `jira-link` / `jira-unlink` make and drop a link by hand. The four `/api/prs` POSTs are guarded per route
+  // beside their unguarded `GET /api/prs`: three (Plan B, task 4) write to GitHub — merge, auto-merge, update-branch — and `/api/prs/refresh` (the PRs track
+  // redesign) only reads, but a cross-origin page could still spend the token's rate limit on it, so it is guarded like the writes.
   const GUARDED = [
     '/api/agents/plan',
     '/api/agents/dispatch',
@@ -180,7 +181,8 @@ describe('the agents POST guard', () => {
     '/api/dashboards/settings',
     '/api/prs/merge',
     '/api/prs/auto-merge',
-    '/api/prs/update-branch'
+    '/api/prs/update-branch',
+    '/api/prs/refresh'
   ];
 
   for (const route of GUARDED) {

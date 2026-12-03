@@ -9,10 +9,8 @@ import {
   groupRepos,
   autoMergeBlock,
   mergeBlock,
-  mergeMain,
   outcomeLine,
   parsePrKey,
-  prChips,
   prKey,
   PR_KEYS,
   REPO_REASONS,
@@ -41,6 +39,7 @@ function pr(over: Partial<PullRequestRow> = {}): PullRequestRow {
     base: 'main',
     crossRepository: false,
     maintainerCanModify: true,
+    createdAt: '2026-10-22T07:20:00Z',
     updatedAt: '2026-10-29T10:00:00Z',
     mergeable: 'mergeable',
     mergeState: 'clean',
@@ -72,78 +71,29 @@ function repo(over: Partial<PrRepoView> = {}): PrRepoView {
 
 const SYNC_OFF = 'sync is off for futin/x — turn it on in GitHub › Settings';
 
-describe('prChips', () => {
-  it('draws one chip per fact, in reading order, with the tone each means', () => {
-    const chips = prChips(
-      pr({
-        draft: true,
-        review: 'changes-requested',
-        checks: 'failure',
-        mergeable: 'conflicting',
-        mergeState: 'behind',
-        autoMerge: { method: 'rebase', enabledAt: '2026-10-29T09:00:00Z' }
-      })
-    );
-    expect(chips).toEqual([
-      { label: 'draft', tone: 'neutral' },
-      { label: 'changes requested', tone: 'bad' },
-      { label: 'checks failing', tone: 'bad', glyph: 'cross' },
-      { label: 'conflicts', tone: 'bad', glyph: 'cross' },
-      { label: 'behind base', tone: 'warn' },
-      // The `done` tint, as the mock's `auto-merge on` — not the solid `live` fill, which reads as a running thing.
-      { label: 'auto-merge · rebase', tone: 'done' }
-    ]);
-  });
+// `prChips` went with the last layout that drew fact pills (spec `2026-12-02-prs-track-redesign-design.md` §4.1: every fact has a cell); the count it sized
+// its checks pill with is `checkTally`, which the Checks cell (`trackCells`) still reads, so its cases stay here.
+describe('checkTally', () => {
+  const counts = (total: number, failing: number, running: number) => ({ checkCounts: { total, failing, running } });
 
-  it('maps the other review and check values', () => {
-    expect(prChips(pr({ review: 'approved', checks: 'success' }))).toEqual([
-      { label: 'approved', tone: 'done' },
-      { label: 'checks passing', tone: 'done', glyph: 'tick' }
-    ]);
-    expect(prChips(pr({ review: 'review-required', checks: 'pending' }))).toEqual([
-      { label: 'review required', tone: 'warn' },
-      { label: 'checks pending', tone: 'warn', glyph: 'clock' }
-    ]);
-  });
-
-  it('sizes the checks chip with GitHub\'s counts: the failing part, the running part, or all of them', () => {
-    const counts = (total: number, failing: number, running: number) => ({ checkCounts: { total, failing, running } });
-    expect(prChips(pr({ checks: 'failure', ...counts(7, 2, 3) }))).toEqual([{ label: '2 of 7 checks failing', tone: 'bad', glyph: 'cross' }]);
-    expect(prChips(pr({ checks: 'pending', ...counts(7, 0, 3) }))).toEqual([{ label: '3 of 7 checks running', tone: 'warn', glyph: 'clock' }]);
-    expect(prChips(pr({ checks: 'success', ...counts(7, 0, 0) }))).toEqual([{ label: '7 checks passing', tone: 'done', glyph: 'tick' }]);
+  it("sizes the checks word with GitHub's counts: the failing part, the running part, or all of them", () => {
+    expect(checkTally(pr({ checks: 'failure', ...counts(7, 2, 3) }))).toEqual({ count: '2 of 7', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'pending', ...counts(7, 0, 3) }))).toEqual({ count: '3 of 7', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'success', ...counts(7, 0, 0) }))).toEqual({ count: '7', noun: 'checks' });
     // The part that is the whole drops the `of`, and one check is singular.
-    expect(prChips(pr({ checks: 'failure', ...counts(2, 2, 0) }))[0].label).toBe('2 checks failing');
-    expect(prChips(pr({ checks: 'success', ...counts(1, 0, 0) }))[0].label).toBe('1 check passing');
-    expect(prChips(pr({ checks: 'failure', ...counts(1, 1, 0) }))[0].label).toBe('1 check failing');
+    expect(checkTally(pr({ checks: 'failure', ...counts(2, 2, 0) }))).toEqual({ count: '2', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'success', ...counts(1, 0, 0) }))).toEqual({ count: '1', noun: 'check' });
+    expect(checkTally(pr({ checks: 'failure', ...counts(1, 1, 0) }))).toEqual({ count: '1', noun: 'check' });
   });
 
   it('says the bare word when the counts are missing or do not back it', () => {
     expect(checkTally(pr({ checks: 'failure', checkCounts: null }))).toBeNull();
     // A rollup PENDING on a required check that does not exist yet: nothing is running, so `0 of 3 running` would contradict the word.
-    expect(prChips(pr({ checks: 'pending', checkCounts: { total: 3, failing: 0, running: 0 } }))[0].label).toBe('checks pending');
-    expect(prChips(pr({ checks: 'failure', checkCounts: { total: 3, failing: 0, running: 1 } }))[0].label).toBe('checks failing');
-    expect(prChips(pr({ checks: 'success', checkCounts: { total: 0, failing: 0, running: 0 } }))[0].label).toBe('checks passing');
-    expect(checkTally(pr({ checks: 'none', checkCounts: { total: 3, failing: 1, running: 0 } }))).toBeNull();
-    expect(checkTally(pr({ checks: 'unknown', checkCounts: { total: 3, failing: 1, running: 0 } }))).toBeNull();
-  });
-
-  it('checks the token may not read are a neutral chip — said, because silence would read as "no checks"', () => {
-    expect(prChips(pr({ checks: 'unknown' }))).toEqual([{ label: 'checks unknown', tone: 'neutral' }]);
-  });
-
-  it('says mergeability pending, neutral with a clock, while GitHub has not computed it — the mock draws it, and Matrix\'s cell already says computing', () => {
-    expect(prChips(pr({ mergeable: 'unknown' }))).toEqual([{ label: 'mergeability pending', tone: 'neutral', glyph: 'clock' }]);
-    // In reading order: after the checks chip, before `behind base` and auto-merge.
-    expect(prChips(pr({ checks: 'success', mergeable: 'unknown', mergeState: 'behind' }))).toEqual([
-      { label: 'checks passing', tone: 'done', glyph: 'tick' },
-      { label: 'mergeability pending', tone: 'neutral', glyph: 'clock' },
-      { label: 'behind base', tone: 'warn' }
-    ]);
-    expect(prChips(pr({ mergeable: 'mergeable' }))).toEqual([]);
-  });
-
-  it('draws no checks chip for checks: none, and nothing for a clean PR with no review', () => {
-    expect(prChips(pr({ checks: 'none', review: null }))).toEqual([]);
+    expect(checkTally(pr({ checks: 'pending', ...counts(3, 0, 0) }))).toBeNull();
+    expect(checkTally(pr({ checks: 'failure', ...counts(3, 0, 1) }))).toBeNull();
+    expect(checkTally(pr({ checks: 'success', ...counts(0, 0, 0) }))).toBeNull();
+    expect(checkTally(pr({ checks: 'none', ...counts(3, 1, 0) }))).toBeNull();
+    expect(checkTally(pr({ checks: 'unknown', ...counts(3, 1, 0) }))).toBeNull();
   });
 });
 
@@ -540,25 +490,3 @@ describe('one home for the key and for the head-moved rule', () => {
   });
 });
 
-describe('mergeMain', () => {
-  it('merges a mergeable PR with green checks', () => {
-    expect(mergeMain(pr({ checks: 'success' }), repo())).toEqual({ mode: 'merge', block: null });
-  });
-  it('merges with mergeBlock\'s own reason when checks fail', () => {
-    expect(mergeMain(pr({ checks: 'failure' }), repo())).toEqual({ mode: 'merge', block: 'checks failing' });
-  });
-  it('arms while checks are pending and the repo allows auto-merge', () => {
-    expect(mergeMain(pr({ checks: 'pending' }), repo({ autoMergeAllowed: true }))).toEqual({ mode: 'arm', block: null });
-  });
-  it('falls back to merge when pending but auto-merge is not allowed on the repo', () => {
-    expect(mergeMain(pr({ checks: 'pending' }), repo({ autoMergeAllowed: false }))).toEqual({ mode: 'merge', block: null });
-  });
-  it('disarms an armed PR, and keeps the sync-off reason on it', () => {
-    const armed = pr({ checks: 'pending', autoMerge: { method: 'squash' } as PullRequestRow['autoMerge'] });
-    expect(mergeMain(armed, repo())).toEqual({ mode: 'disarm', block: null });
-    expect(mergeMain(armed, repo({ syncOff: SYNC_OFF }))).toEqual({ mode: 'disarm', block: 'sync off' });
-  });
-  it('a draft with pending checks cannot arm: merge, blocked as a draft', () => {
-    expect(mergeMain(pr({ draft: true, checks: 'pending' }), repo())).toEqual({ mode: 'merge', block: 'draft' });
-  });
-});

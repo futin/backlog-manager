@@ -3853,7 +3853,7 @@ button.rail-count { cursor: pointer }
   .run-track-val { font-size: 11px }
   /* Seven equal columns still (§8.4.3), but each at least as wide as the longest stage word plus its gutter: at 390 px a `minmax(0, 1fr)` column is about
      39 px and `dispatched` alone is 54 px at the 11 px floor, so the words clipped (#474). The track scrolls sideways inside itself instead, the way the
-     Matrix does (§8.11). `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
+     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
      `margin-top: 12px` moves into `padding-top`: the pill stays inside the scroll box and the spacing is unchanged. */
   .run-track {
     grid-template-columns: repeat(7, minmax(64px, 1fr)); overflow-x: auto; overscroll-behavior-x: contain;
@@ -3945,27 +3945,31 @@ button.rail-count { cursor: pointer }
 .prs-status-error { color: var(--red) }
 .prs-repo-inner { display: flex; flex-direction: column; min-width: 0 }
 /* A card's head (mock `PRsLayouts.dc.html`, Cards): the dark repo tile, the short name and the `N open` pill (with `sync off`) lead as one group in the title, and the
-   poll age is the only thing in the head's right slot, so it sits at the trailing edge. `nowrap` on the trail keeps `polled 12 s ago` one line; the title group
+   poll age and the refresh icon are the head's right slot, so they sit at the trailing edge. `nowrap` on the trail keeps `polled 12 s ago` one line; the title group
    wraps its pill under the name instead when a narrow card cannot hold both. */
 .prs-repo-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; overflow-wrap: anywhere }
 .prs-repo-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px }
-.prs-repo-trail { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; font-size: 13px; font-weight: 400; color: var(--ink2); white-space: nowrap }
+.prs-repo-trail { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; font-size: 13px; font-weight: 400; color: var(--ink2); white-space: nowrap }
+/* The head's refresh icon (spec 2026-12-02-prs-track-redesign-design.md §4.7, mock `B-Track.dc.html` `.chip.ic.ghost`): a square 28 px flat chip after the age.
+   A structural selector, as `.prs-keys > a` is, because a `ui-*` class outside the primitives block fails design-guards guard 7. Its arc turns in `.prs-spin`
+   while the page's `pressing` slot names this repo or none — the one motion this page adds, frozen under reduced motion by `.prs-spin`'s own guard. */
+.prs-repo-trail > button { width: 28px; padding: 0; justify-content: center }
+.prs-refresh-glyph { display: inline-flex }
 /* Cards flow two-up where the pane has room for two 520 px cards and one column below that; `min(520px, 100%)` lets a pane narrower than 520 px still take one
    column without sideways scroll. Top-aligned, because a repo with two PRs beside one with six should not stretch to its neighbour's height. */
 .prs-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr)); gap: 16px; align-items: start; min-width: 0 }
 /* The repo's own note under its head — the sync-off sentence. Readable without hover: on a phone there is none. */
 .prs-note { font-size: 13px; color: var(--ink2); line-height: 1.45; margin-bottom: 12px }
 .prs-list { list-style: none; margin: 0; padding: 0 }
-/* One row anatomy for Inbox and Cards (spec `2026-10-30-prs-page-fixes-design.md`): the text on the left, the four keys and their why-line on the right,
-   top-aligned with the title. Inbox's text keeps a 320 px basis, so the keys drop under it whenever the title would get less — the title is never squeezed to
-   make room for keys (Cards overrides that, see `.prs-list .prs-row-main`) — and always below the narrow breakpoint, left-aligned there. The foot (Confirm, outcome) lives in the text column, never the keys'. */
+/* One row anatomy for the List and Cards (spec `2026-10-30-prs-page-fixes-design.md`, `2026-12-02-prs-track-redesign-design.md` §4.4): the tile, the text,
+   and the keys where the layout puts them. This flex shape is the base; Cards lays it out through `.prs-list` below and the List through its table grid
+   (`.prs-list-rows > .prs-row`), so a row's parts never change, only their placement. */
 .prs-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 16px 0; min-width: 0 }
 /* Cards' rows are the compact ones: the head already says the repo, so each row needs less air between hairlines. */
 .prs-list .prs-row { padding: 12px 0 }
 .prs-list .prs-row:first-child { padding-top: 12px }
-/* Cards only (user override, 2026-11-06, per mock `PRsLayouts.dc.html`): a two-up card is ~480-520 px of inner width, so the 320 px basis below would drop the keys
-   under every row's text. Here the text takes a 240 px basis instead — tile 28 + two 16 px gaps + the ~170 px keys still fit at ~480 — and the title wraps rather than
-   the keys moving. Inbox's rows are not under `.prs-list` and keep the 320 px rule; the narrow block below still sends the keys under the text at 700 px. */
+/* Cards only: since the track redesign a Cards row's keys sit in its title line (`.prs-row-top`), so the text column is the row's only flexible child and
+   fills the card beside the tile; the 240 px basis just keeps it from wrapping under the tile in a narrow card. */
 .prs-list .prs-row-main { flex: 1 1 240px }
 .prs-row + .prs-row { border-top: 1px solid var(--hairline) }
 .prs-row:first-child { padding-top: 0 }
@@ -3991,11 +3995,10 @@ button.rail-count { cursor: pointer }
 .prs-keys-sub { font-size: 11px; color: var(--ink2) }
 .prs-keys-row[aria-disabled='true'] .prs-keys-sub { color: var(--ink3) }
 .prs-keys-tick { display: inline-flex; flex: none; color: var(--ink) }
-.prs-foot { display: flex; flex-direction: column; gap: 8px; margin-top: 8px }
 /* A stopped resolve's note (`PrResolveLine`) is the one free-text line the keys column carries — the why-line's reasons are a few words each. Uncapped, its
-   max-content width became the column's flex basis, so on a wide Inbox or Cards row the keys dropped under the text even with the title nowhere near its
-   320 px (ui-verify D1, 2026-11-17). Capped, it wraps inside a column no wider than the text's own basis. Scoped to `.prs-row`: Matrix's expansion is a full
-   row of its own and lets the note run. Below the fold the keys take their own line anyway, so the cap is lifted there. */
+   max-content width became the column's flex basis, so on a wide row the keys dropped under the text even with the title nowhere near its 320 px (ui-verify
+   D1, 2026-11-17). Capped, it wraps inside a column no wider than the text's own basis. Below the fold the keys take their own line anyway, so the cap is
+   lifted there. */
 .prs-row .prs-resolve-note { max-width: 320px }
 @media (max-width: 700px) {
   .prs-keys-side { flex: 1 0 100%; align-items: flex-start }
@@ -4004,7 +4007,13 @@ button.rail-count { cursor: pointer }
 .prs-row-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 15px; font-weight: 500; color: var(--ink) }
 .prs-num { color: var(--ink2); text-decoration: none; flex: none }
 .prs-num:hover { text-decoration: underline }
-.prs-title { min-width: 0; overflow-wrap: anywhere }
+/* One line, ellipsised, the full title on the span's `title` (`PrRow`) — both mocks draw it so (`B-Track.dc.html` and `E-List.dc.html` `.ttl`), and a title
+   that wrapped to three lines made a Cards row three times the height of its neighbours (ui-verify D1, 2026-12-03). Under 700 px it wraps again: a phone's
+   column holds a dozen characters, and an ellipsis there would leave nothing of the title to read. */
+.prs-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+@media (max-width: 700px) {
+  .prs-title { white-space: normal; overflow-wrap: anywhere }
+}
 .prs-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 13px; color: var(--ink2) }
 .prs-branches { overflow-wrap: anywhere }
 /* The meta line's two lead-ins, from the mock's row (`PRs.dc.html`: `<span class="av">F</span>futin · <branch glyph> head → base`). Each pair is one flex item of
@@ -4021,11 +4030,10 @@ button.rail-count { cursor: pointer }
   background: color-mix(in srgb, var(--magenta) 14%, var(--strip)); color: var(--magenta); font-size: 11px; font-weight: 600; line-height: 1;
 }
 .prs-branch-pair > svg { flex: none }
-.prs-chips { display: flex; flex-wrap: wrap; gap: 6px }
-/* A row's pills and meta are ONE wrapping line (mock `PRs.dc.html`: the pills, then `author · head → base · age`). The two wrappers stay in the markup so the meta's
-   children are still a list, and dissolve here so their items flow in this container; Matrix's own `.prs-meta` is untouched, it is not inside `.prs-line`. */
+/* A row's meta is ONE wrapping line (mock `PRs.dc.html`: `repo · author · head → base · age`, then the run warning). The wrapper stays in the markup so the
+   meta's children are still a list, and dissolves here so its items flow in this container. */
 .prs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0 }
-.prs-line > .prs-chips, .prs-line > .prs-meta { display: contents }
+.prs-line > .prs-meta { display: contents }
 .prs-why { font-size: 12px; color: var(--ink2) }
 /* The resolve line's live and pushed shapes (`PrResolveLine`): the dot leads the words, centred on the first line, so a state reads as a dot and a word and
    never as a chip under the Merge split (user report, 2026-11-24). `margin: 0` because it is a `<p>`, like the stopped note. */
@@ -4033,32 +4041,88 @@ button.rail-count { cursor: pointer }
 .prs-outcome { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 .prs-outcome-error { color: var(--red) }
 .prs-repo-inner > .prs-outcome { margin-top: 12px }
+.prs-repo-inner > .prs-outcome + .prs-outcome { margin-top: 4px }
+/* A receipt (spec §4.5, mock `D-MergeFlow.dc.html`'s folded rows; `E-List.dc.html` for the List's bottom block): `✓ #12 <title> · Merged into main · squash
+   · 2m ago`, the mark in `--merged` — the token the merged row draws in — so the receipt reads as that row folded down to one line. */
+.prs-receipt-mark { color: var(--merged); font-weight: 600 }
+/* Cards' column labels (`PrTrackHeader`, mock `B-Track.dc.html` `.pr.hd`): a 28 px spacer for the tile column, the row's 16 px gap, then the track across
+   the rest — exactly the width of every row's track, because in Cards the keys sit in the title line (`.prs-row-top`) and the track spans the whole text
+   column. No keys column to size, so a long next move moves no label. */
+.prs-cards-colhead { display: flex; column-gap: 16px; min-width: 0; margin-top: 4px }
+.prs-cards-colhead::before { content: ''; flex: none; width: 28px }
+.prs-cards-colhead > .prs-track { flex: 1 1 0 }
+/* Cards' title line (`PrRow` `actions="title"`, mock `.pr-top`): `#n`, the title, then the split and the GitHub link at the end. Centred, as the mock's,
+   because the 28 px split is taller than the title's line. The title keeps a 160 px basis and ellipsises past it (`.prs-title`, the full text on hover); when
+   a narrow card cannot hold that beside the keys, the keys wrap to their own line, still at the trailing edge (`margin-left: auto`). `flex: none` beats the
+   700 px block's full-width keys, which is for the side column, not this line. */
+.prs-row-top { flex-wrap: wrap; align-items: center; row-gap: 6px }
+.prs-row-top > .prs-title { flex: 1 1 160px }
+.prs-row-top > .prs-keys-side { flex: none; margin-left: auto }
+/* The sub-line stack under a row (`PrSubLines` in `PrRow`, spec `2026-12-02-prs-track-redesign-design.md` §4.4): why, resolve, outcome, in that order, under
+   the text column. `:empty` hides the box when no line has anything to say, so a quiet row carries no gap for it. */
+.prs-subs { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.prs-subs:empty { display: none }
+.prs-subs > p { margin: 0 }
 
-/* GitHub › PRs, Inbox layout (DESIGN.md §8.11). The triage is a `Segmented` and each row leads with a `GlyphTile` in its checks tone. Its rows are the shared
-   `.prs-row` above; each is its own card (restyle fixes I1, mock `PRs.dc.html`:109) — `--card` ground, hairline border, 14 px radius, 14 x 16 padding, 10 px
-   between rows and no divider rule. The skin is the LIST's (`.prs-inbox-list > .prs-row`), never the shared `.prs-row`, because Cards draws the same row boxless
-   inside its repo card. Own `.prs-inbox*` and `.prs-notes*` classes only — a `.ui-*` primitive is never restyled from here
-   (guard 7). */
-.prs-inbox { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
-.prs-inbox-triage { display: flex; min-width: 0 }
-.prs-inbox-list { list-style: none; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px }
-/* On a phone the 320 px text basis plus the 40 px tile and the 16 px gap is wider than a boxed card's ~306 px inner width, so the text column wrapped under the
-   tile and left it alone on the first line. Under 700 px the basis drops to 0 (the keys already take their own line below), so the text grows into whatever the
-   tile leaves and the tile stays beside the title. Inbox's list only: Cards' rows already have a 240 px basis. */
-@media (max-width: 700px) {
-  .prs-inbox-list > .prs-row > .prs-row-main { flex: 1 1 0 }
+/* The four-cell track (`PrTrack`, spec §4.1, mock `B-Track.dc.html` `.track` / `.c`): four equal columns, so a cell sits in the same place on every row, the
+   outer corners rounded and the inner ones nearly square, so the four read as one bar cut in four. The tints are the board's pill pairs (`.ui-pill-done`,
+   `.ui-pill-warn`, `.ui-pill-bad`): each word on a 14 % tint of its own hue over `--strip`, which daylight-contrast already measures at AA, so a cell reads
+   the same as the pill it replaced. `na` is the quiet `--ink3` on `--strip-hi` with a hollow dot, the mock's `.c.na`; `go` is the one solid cell — the
+   `--green-solid` fill under `--on-fill`, as the board's other filled marks pair them — because a ready Merge is the one fact the eye should find first. */
+.prs-track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; min-width: 0 }
+.prs-track-cell {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 9px; border-radius: 3px; box-sizing: border-box;
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; background: var(--strip-hi); color: var(--ink3);
 }
-/* The shared row's first/last padding resets and its between-rows rule are each as specific as this and earlier in the sheet, so they are restated here for
-   the card: every card is padded the same and the hairline is its border, not a divider. */
-.prs-inbox-list > .prs-row,
-.prs-inbox-list > .prs-row:first-child,
-.prs-inbox-list > .prs-row:last-child {
-  padding: 14px 16px; background: var(--card); border: 1px solid var(--hairline); border-radius: 14px
+.prs-track-cell:first-child { border-radius: 8px 3px 3px 8px }
+.prs-track-cell:last-child { border-radius: 3px 8px 8px 3px }
+.prs-track-word { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.prs-track-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; background: currentColor; box-sizing: border-box }
+.prs-track-cell[data-tone='na'] .prs-track-dot { background: none; border: 1.5px solid currentColor }
+.prs-track-cell[data-tone='ok'] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
+.prs-track-cell[data-tone='bad'] { background: color-mix(in srgb, var(--red) 14%, var(--strip)); color: var(--red) }
+.prs-track-cell[data-tone='warn'] { background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink) }
+/* `run` — moving by itself — is the warn pair under sliding diagonal stripes (the mock's `.c.run`): the stripes are a `background-image` over the tint, so the
+   word keeps the measured pair, and they stop under reduced motion, where the stripes alone still say "moving". */
+.prs-track-cell[data-tone='run'] {
+  background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink);
+  background-image: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--amber-solid) 16%, transparent) 0 6px, transparent 6px 12px);
+  background-size: 17px 100%; animation: prs-slide 1s linear infinite;
 }
-/* `Quiet` is a section label, not a bare word between cards: the triage's own 13/500 type, with 8 px on top of `.prs-inbox`'s 16 px gap (24 px above, 16 at
-   least). */
-.prs-inbox-heading { margin: 8px 0 0; font-size: 13px; font-weight: 500; color: var(--ink2) }
-.prs-inbox-repo { flex: none; font-size: 13px; font-weight: 400; color: var(--ink3) }
+@media (prefers-reduced-motion: reduce) { .prs-track-cell[data-tone='run'] { animation: none } }
+@keyframes prs-slide { to { background-position: 17px 0 } }
+.prs-track-cell[data-tone='go'] { background: var(--green-solid); color: var(--on-fill); font-weight: 600 }
+/* The column labels (`PrTrackHeader`): the same grid with no ground, so each label sits over its cell. */
+.prs-track-head .prs-track-cell { height: 16px; background: none; color: var(--ink3); font-size: 11px; font-weight: 600 }
+
+/* The row tile the page draws itself (`PrRow`): the merging spinner and the merged mark, which `GlyphTile`'s fixed tones do not have. Sized as `GlyphTile`'s
+   28 and 40, so a row does not shift when its tile changes kind. */
+.prs-tile { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--strip-hi); color: var(--ink2) }
+.prs-tile[data-size='40'] { width: 40px; height: 40px; border-radius: 10px }
+.prs-spin { display: inline-flex; animation: spin 1s linear infinite }
+/* The merging tile's resting frame under reduced motion is the static merge glyph (spec §4.9), not the arc frozen at 0deg, which reads as a stalled spinner.
+   `PrRow` draws both; the glyph is hidden until the media query swaps them. The swap is tile-scoped because `.prs-spin` is also the refresh icon's arc, which
+   rests unrotated. Three classes beat `.prs-spin`'s one, so no `!important`. */
+.prs-merge-rest { display: none }
+@media (prefers-reduced-motion: reduce) {
+  .prs-spin { animation: none }
+  .prs-tile[data-tile='merging'] .prs-spin { display: none }
+  .prs-tile[data-tile='merging'] .prs-merge-rest { display: inline-flex }
+}
+/* Merged in place (spec §4.3 step 2, mock `.tile.m` and the merged row): `--merged` is its own token in every palette because `--magenta` is not purple in
+   every palette. The row is a tint of it, the line and the mark in it; the tile is a `--strip` square so the mark keeps its contrast on the tint. */
+.prs-row.prs-row-merged { padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--merged) 12%, var(--strip)); color: var(--merged) }
+.prs-row-merged .prs-row-title { color: var(--ink) }
+.prs-tile-merged { background: var(--strip); color: var(--merged) }
+.prs-merged-line { margin: 0; font-size: 12px; font-weight: 500 }
+/* The repo label that leads a List row's meta line (`PrRow` `showRepo`): the short name in the meta's quieter ink, since the List's rows span repos and the
+   label is what tells two of them apart. */
+.prs-row-repo { flex: none; color: var(--ink3) }
+/* The menu's rule after the merge rows (mock `.sep`). */
+.prs-keys-sep { display: block; height: 1px; margin: 4px 6px; background: var(--hairline) }
+/* A busy split (`Merging…`, `Resolving…`, `Updating…`) is the mock's `.split.off`: both halves `disabled`, the whole pill stepped back. */
+.prs-keys-merge[data-busy] { opacity: .55 }
+
 /* One text-link look for the page's inline controls — the toolbar's `GitHub › Settings`. `.set-link` is §8.6's 36 px bordered row control and reads as a
    button inside a sentence, so this page keeps its own (a PRs class, not a restyle of `.set-link`). */
 .prs-textlink {
@@ -4067,16 +4131,15 @@ button.rail-count { cursor: pointer }
 .prs-textlink:hover { color: var(--ink) }
 .prs-notes { display: flex; flex-direction: column; gap: 4px }
 .prs-notes-line { font-size: 13px; color: var(--ink2); line-height: 1.45 }
-.prs-notes-error { color: var(--red) }
 
-/* GitHub › PRs head (.claude/DESIGN.md §8.11; restyle fixes I5): one band for all three layouts. The sub-line leads with a live dot (the mock's 7 px `.dot.g`),
-   and the layout switch rides the band's trailing slot, wrapped in `.prs-switch` so this page owns its width — the `Segmented`'s `.ui-*` look is never restyled
-   here (design guard 7), only laid out through `[role='group']`. On a phone the slot wraps under the title (`.prs-band`'s last child is `.ui-band-right`,
-   reached positionally because guard 7 forbids naming the primitive's class) and the switch takes the full width, its three buttons sharing it, so Inbox,
-   Matrix and Cards are reachable without sideways scroll. */
+/* GitHub › PRs head (.claude/DESIGN.md §8.11; restyle fixes I5): one band for both layouts. The sub-line leads with a live dot (the mock's 7 px `.dot.g`),
+   and the band's Refresh chip and the layout switch ride the band's trailing slot, wrapped in `.prs-switch` so this page owns its width — the `Segmented`'s
+   `.ui-*` look is never restyled here (design guard 7), only laid out through `[role='group']`. On a phone the slot wraps under the title (`.prs-band`'s last
+   child is `.ui-band-right`, reached positionally because guard 7 forbids naming the primitive's class) and the switch takes the rest of the width beside
+   the chip, its two buttons sharing it, so both layouts are reachable without sideways scroll. */
 .prs-band-sub { display: inline-flex; align-items: center; gap: 6px }
 .prs-band-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green-solid) }
-.prs-switch { display: flex; min-width: 0 }
+.prs-switch { display: flex; align-items: center; gap: 8px; min-width: 0 }
 @media (max-width: 700px) {
   .prs-band:has(.prs-switch) > :last-child { flex: 1 0 100%; margin-left: 0 }
   .prs-switch { flex: 1 1 auto }
@@ -4089,87 +4152,129 @@ button.rail-count { cursor: pointer }
 .prs-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px }
 .prs-toolbar-note { margin: 0; font-size: 13px; color: var(--ink2) }
 
-/* GitHub › PRs, Matrix layout (§8.11; specs 2026-10-29-prs-layouts-design.md and 2026-10-30-prs-page-fixes-design.md, "Matrix"). One `<table>` inside the
-   page's own scroll box, one row per PR, one column per check. Colour is for a problem only: ok and na stay in ink (--ink2 / --ink3), bad is --red, meh --amber-ink and live --live-ink — the §8.2 TEXT
-   tokens, never the --amber / --green marks, which do not clear 4.5:1 as text on paper. The cell's word is always printed, so a tone is never the only carrier.
-   A row is the toggle that opens the expansion under it, so it takes the pointer and a focus ring. Own `.prs-matrix*` / `.prs-cell-*` classes only — design
-   guard 7 forbids restyling a `.ui-*` primitive from here. */
-.prs-matrix { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
-/* The cell geometry is the dashboard's Management matrices' (`.git-mx`), which this layout was ported from: 14 px rows, cells centred on the row, the header
-   in `--ink2` at 400 over a hairline. Matrix is drawn at every width, so the table is as wide as its columns want (`max-content`, never less than the box) and
-   the box scrolls sideways rather than squeezing the evidence; the box is a size container, so the pinned blocks and the PR column's cap can be measured
-   against what is visible (`cqw`). The sheet (`Sheet`, §8.4's "every table scrolls inside its own sheet") is the card. */
-.prs-matrix-scroll { overflow-x: auto; container-type: inline-size; min-width: 0 }
-.prs-matrix-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 13px; color: var(--ink2) }
-.prs-matrix-table th {
-  text-align: left; font-size: 12px; font-weight: 400; color: var(--ink2); padding: 0 12px 12px 0; white-space: nowrap;
-  border-bottom: 1px solid var(--hairline)
+/* GitHub › PRs, List layout (.claude/DESIGN.md §8.11; spec `2026-12-02-prs-track-redesign-design.md` §4.6, mock `E-List.dc.html`). One card-grounded table
+   across every shown repo: a header row naming the four cells, a group head per next move, the rows, then the bottom block of receipts and departed lines.
+   Every row is the shared `PrRow` laid on the mock's grid — 28 px tile, the text, four 128 px cells, a 190 px keys column — by dissolving the row's text
+   column and its track (`display: contents`), so the cells of every row and the header's labels sit in the same columns whatever a title or a next move
+   says. Own `.prs-list-*` classes and structural selectors only; a `.ui-*` primitive is never restyled from here (guard 7). */
+.prs-list-layout { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.prs-list-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0 }
+.prs-list-lbl { font-size: 11px; font-weight: 600; color: var(--ink3) }
+/* The `Show` track at phone width: five segments with counts are about 470 px, and squeezed into 327 each label wrapped to three lines inside the track's
+   fixed 30 px and was clipped (ui-verify D5, 2026-12-03). The group is held at its own width and this box scrolls it sideways instead, the way `.run-track`
+   does. The group is reached by its role, not its class, because design guard 7 keeps the primitive's classes out of page rules — width is layout, which a
+   page may set. */
+.prs-list-show { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain }
+.prs-list-show > [role='group'] { width: max-content }
+.prs-list-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0 }
+.prs-list-chip-name { color: var(--ink2) }
+/* The card ground. NOT a size container, though the collapse below would read best off its own width: `container-type` makes the box the containing block
+   of `position: fixed` descendants, and a row's Merge menu takes a fixed phone shape on a narrow window (the reason `.jira-list-frame` stops being one under
+   its fold). No `overflow` either, so that menu can leave the card. */
+.prs-list-table { min-width: 0; background: var(--strip); border: 1px solid var(--hairline); border-radius: 14px }
+.prs-list-rows { list-style: none; margin: 0; padding: 0 }
+.prs-list-head,
+.prs-list-rows > .prs-row,
+.prs-list-rows > .prs-row:first-child,
+.prs-list-rows > .prs-row:last-child {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) repeat(4, 128px) 190px; gap: 4px 8px; align-items: center; padding: 9px 14px
 }
-.prs-matrix-table td { padding: 14px 12px 14px 0; border-top: 1px solid var(--hairline); vertical-align: middle }
-.prs-matrix-table tbody tr:first-child td { border-top: 0 }
-.prs-matrix-table th:last-child, .prs-matrix-table td:last-child { padding-right: 0 }
-/* Width as padding, not `width`: a table squeezed below its columns' sum shrinks a cell to its min-content, and a `width` is not min-content — padding is.
-   Without this the dot sat flush against `#n` on a window just wide enough to offer Matrix. The left 12 px keeps the dot clear of the open row's ink bar. */
-.prs-matrix-table .prs-matrix-dot { width: 10px; padding-left: 12px; padding-right: 12px }
-/* The dot and PR cells stay put while the evidence scrolls under them, so each carries its row's ground — the sheet's, hover's, or the open row's — and
-   nothing scrolling beneath shows through. 34 px is the dot column's 12 + 10 + 12. */
-.prs-matrix-sticky { position: sticky; z-index: 1; background: var(--strip) }
-.prs-matrix-table .prs-matrix-dot.prs-matrix-sticky { left: 0 }
-.prs-matrix-table .prs-matrix-pr.prs-matrix-sticky { left: 34px }
-.prs-matrix-row { cursor: pointer }
-.prs-matrix-row:hover td { background: var(--strip-hi) }
-.prs-matrix-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px }
-/* The open row keeps a pressed ground (`--strip-hi`) and an inset ink bar on its left edge; its expansion is the next table row, on the same ground with the
-   bar riding its pinned block (so it stays in view while the table is scrolled), and the two read as one block (mock `PRsLayouts.dc.html`). */
-.prs-matrix-row[aria-expanded="true"] td, .prs-matrix-expand td { background: var(--strip-hi) }
-.prs-matrix-row[aria-expanded="true"] td:first-child, .prs-matrix-expand .prs-matrix-pinned { box-shadow: inset 3px 0 0 var(--ink) }
-/* The cap is on a block inside the cell, never on the `<td>` — CSS leaves `max-width` on a table cell undefined and Chrome ignores it. The dot and PR cells
-   together take at most 60 % of the box (34 px dot, 12 px of the PR cell's padding), and the 200 px floor yields to that cap, so a 375 px phone keeps about
-   120 px of evidence in view; the title stays one line and ellipsizes (rule below), its full text in the span's `title`. */
-.prs-matrix-pr-inner { min-width: min(200px, calc(60cqw - 46px)); max-width: calc(60cqw - 46px) }
-.prs-matrix-pr .prs-row-title { font-size: 14px }
-/* Matrix's title is one line with an ellipsis (mock `PRsLayouts.dc.html`; the full title is the span's `title`). `min-width: 0` on this flex item is what lets the
-   ellipsis engage inside `.prs-matrix-pr-inner`'s 60cqw cap, so a long title never widens the table past its columns' natural widths. Inbox and Cards keep
-   `.prs-title`'s wrapping — they are not under `.prs-matrix-pr`. */
-.prs-matrix-pr .prs-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.prs-matrix-pr .prs-meta { margin-top: 3px; font-size: 12px; color: var(--ink3) }
-/* The sub-line under the title (`repo · head → base`) is one line too, for the same reason: `.prs-branches`' `overflow-wrap: anywhere` is there for Inbox
-   and Cards, and inside the 60cqw cap — about 120 px at 390 — it broke long branch names mid-word (#474). The full text is the span's `title`. */
-.prs-matrix-pr .prs-branches { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; overflow-wrap: normal }
-.prs-matrix-cell, .prs-matrix-age { white-space: nowrap }
-.prs-matrix-outcome td { border-top: 0; padding-top: 0 }
-/* The expansion's ink bar is its pinned block's inset shadow (it must ride the sticky block to stay in view while the table scrolls), so the cell keeps no
-   vertical padding of its own: the 14 px every table cell keeps below its content was a strip of ground under the block with no bar on it, and the bar
-   stopped short of the row's foot. That 14 px moves into the block's own bottom padding (12 + 14), so the spacing is unchanged. */
-.prs-matrix-expand td { border-top: 0; padding-top: 0; padding-bottom: 0 }
-/* A collapsed row's outcome, and the open row's expansion, are one cell across every column; the content is pinned to the box's visible width, so it never
-   sits off-screen while the table is scrolled. 34 px starts it under the PR's `#n` rather than under the dot. */
-.prs-matrix-pinned { position: sticky; left: 0; width: 100cqw; box-sizing: border-box; padding-left: 34px }
-/* `min-width: 0` on the sheet so the scroll box still shrinks inside the flex column. */
-.prs-matrix-sheet { min-width: 0 }
-.prs-matrix-expand .prs-matrix-pinned { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-bottom: 26px }
-.prs-matrix-expand .prs-keys-side { align-items: flex-start; flex: none }
-.prs-matrix-expand .prs-foot { margin-top: 0 }
-/* The Merge menu is drawn IN FLOW here, under the split, at every width. The scroll box's `overflow-x: auto` clips both axes, so an absolute menu was cut
-   at the box's edge — which is why #473 drew the whole expansion after the table, where it sat under the LAST row and read as that PR's. The phone shape's
-   `position: fixed` would not escape either: the box is a size container (`container-type`), and its containment pins a fixed descendant to it. So the
-   menu lengthens the row instead. The family is never named, which guard 7 forbids in a page selector; this selector outranks `[class*='narrow']`'s, so one
-   rule covers both shapes, and `100cqw` (the scroll box's width) less the pinned padding keeps it on a phone.
-   The keys become a two-column grid with the merge wrapper dissolved (`display: contents`), so the split and the Open link share row 1 and the menu spans
-   row 2. Inside the wrapper the 280 px menu widened it and pushed the link 280 px right, away from the split it belongs beside; the `1fr` second column
-   takes a spanning menu's extra width, so the link stays next to the split; the first is `max-content`, not `auto`, because on a phone the box is
-   narrower than its contents and an `auto` track shrank to the split's min-content (18 px), laying the link over it. */
-.prs-matrix-expand .prs-keys { display: grid; grid-template-columns: max-content 1fr; justify-items: start; align-items: center }
-.prs-matrix-expand .prs-keys-merge { display: contents }
-.prs-matrix-expand .prs-keys-merge > [role='dialog'] {
-  grid-row: 2; grid-column: 1 / -1; position: static; width: var(--ui-popover-width); max-width: calc(100cqw - 50px); max-height: none; box-shadow: none
+.prs-list-rows > .prs-row { border-top: 1px solid var(--hairline) }
+.prs-list-head { padding-top: 12px; padding-bottom: 8px; font-size: 11px; font-weight: 600; color: var(--ink3) }
+.prs-list-head-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
+/* The row's text column and its track dissolve into the grid: the title and meta take the text column, each cell its own column, the keys the last. */
+.prs-list-rows > .prs-row > .prs-row-main,
+.prs-list-rows > .prs-row .prs-track { display: contents }
+.prs-list-rows > .prs-row > :first-child { grid-column: 1; grid-row: 1 / span 2; align-self: start }
+.prs-list-rows .prs-row-title { grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 600 }
+.prs-list-rows .prs-line { grid-column: 2; grid-row: 2; font-size: 11px }
+.prs-list-rows .prs-line .prs-meta { font-size: 11px; color: var(--ink3) }
+/* A List row is two lines, title and meta (mock `E-List.dc.html` `.pr-meta`: nowrap, ellipsis), so its meta does not wrap: as a flex line it dropped
+   `opened 5d ago` onto a third (ui-verify D2, 2026-12-03). Block flow with inline items lets one ellipsis cut the line's end, which a flex line cannot do. The
+   700 px block gives the wrap back, where the row is stacked anyway. */
+.prs-list-rows .prs-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.prs-list-rows .prs-line .prs-meta-item,
+.prs-list-rows .prs-line .prs-author,
+.prs-list-rows .prs-line .prs-branch-pair { display: inline }
+.prs-list-rows .prs-line .prs-branch-pair > svg { vertical-align: -2px; margin-right: 4px }
+.prs-list-rows .prs-line .prs-av { margin-right: 4px; vertical-align: middle }
+/* The keys column is the mock's 190 px (`.acts`: one line), and `Auto-merge on ▾` (157 px, the longest next move) plus the 8 px gap and the 28 px GitHub
+   chip measured 193, so the chip fell to a second line (ui-verify D4). The mock fits because its split is smaller, but the split's padding is the primitive's
+   to set (design guard 7), so the List takes the slack from its own gap instead: 4 px makes 189. `nowrap` keeps the pair one line even where a font renders
+   wider — the overflow then runs into the row's 8 px column gap, toward the title, since the column is end-justified. */
+.prs-list-rows .prs-keys { flex-wrap: nowrap; gap: 4px }
+.prs-list-rows .prs-track-cell { grid-row: 1 / span 2; height: 26px; border-radius: 7px }
+.prs-list-rows .prs-track-cell[data-cell='checks'] { grid-column: 3 }
+.prs-list-rows .prs-track-cell[data-cell='review'] { grid-column: 4 }
+.prs-list-rows .prs-track-cell[data-cell='base'] { grid-column: 5 }
+.prs-list-rows .prs-track-cell[data-cell='merge'] { grid-column: 6 }
+.prs-list-rows > .prs-row > .prs-keys-side { grid-column: 7; grid-row: 1 / span 2; justify-self: end; align-items: flex-end }
+.prs-list-rows .prs-subs { grid-column: 2 / -1 }
+/* Merged in place (spec §4.3 step 2): the mock's merged row — the sentence across where the cells were, on the merged tint — keeps the grid, so the title
+   does not jump when the cells give way to it. */
+.prs-list-rows > .prs-row.prs-row-merged { border-radius: 0 }
+.prs-list-rows .prs-merged-line { grid-column: 3 / -1; grid-row: 1 / span 2 }
+/* A group head (mock `.grp`): name, count pill and the hint in the quieter ink, over the hairline that also ends the group above. */
+.prs-list-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 14px 14px 6px; border-top: 1px solid var(--hairline) }
+.prs-list-group-name { font-size: 12px; font-weight: 600; color: var(--ink) }
+.prs-list-group-hint { font-size: 11.5px; color: var(--ink3) }
+.prs-list-none { padding: 14px; border-top: 1px solid var(--hairline); font-size: 13px; color: var(--ink2) }
+.prs-list-foot { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-top: 1px solid var(--hairline) }
+/* The tone legend (mock `.lg`): each tone drawn as a small cell of its own colours, so the key is the thing it explains. */
+.prs-list-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.prs-list-legend > .prs-track-cell { height: 18px; padding: 0 7px; border-radius: 5px; font-size: 11px }
+/* Below the mock's width the seven columns cannot hold: the header goes (each cell already says its name to a screen reader, and its word reads alone),
+   the track takes its own line under the text as four equal cells, and the keys follow, left-aligned. The number is derived from the grid above, with a
+   200 px floor for the title column (about 30 characters of the 13 px title a line, so a typical title takes two lines, not five):
+     fixed columns  28 + 4 × 128 + 190 = 730
+     column gaps    6 × 8              =  48
+     row padding    2 × 14             =  28
+     table border   2 × 1              =   2   → 808 px of row that never gives way, 1008 px of table with the floor
+     outside        240 px rail + 2 × 24 px `--body-pad` = 288   (the 1440 → 1152 well `.jira-issues-frame` measures)
+   so 1008 + 288 = 1296 px of window. Above it the title column is never under 200 px; the mock's 1040 px frame gives it 232.
+   The floor lives in this arithmetic, NOT in the track (`minmax(0, 1fr)` stays): a window media query reads unzoomed pixels, and `.shell`'s
+   `zoom: var(--font-scale)` (up to 130 %) shrinks the well in CSS px, so at 130 % text a 1300 px window leaves a 712 px well — a `minmax(200px, 1fr)` track
+   would push 1008 px of row into it and scroll the page sideways, where `0` only narrows the title until the collapse. At 100 % text the two are the same
+   above 1296; below it the collapse takes over. The window is the measure because the table cannot be a container (see `.prs-list-table`). */
+@media (max-width: 1296px) {
+  .prs-list-head { display: none }
+  .prs-list-rows > .prs-row,
+  .prs-list-rows > .prs-row:first-child,
+  .prs-list-rows > .prs-row:last-child { grid-template-columns: 28px repeat(4, minmax(0, 1fr)) }
+  .prs-list-rows .prs-row-title, .prs-list-rows .prs-line, .prs-list-rows .prs-subs { grid-column: 2 / -1 }
+  .prs-list-rows .prs-track-cell { grid-row: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='checks'] { grid-column: 2 }
+  .prs-list-rows .prs-track-cell[data-cell='review'] { grid-column: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='base'] { grid-column: 4 }
+  .prs-list-rows .prs-track-cell[data-cell='merge'] { grid-column: 5 }
+  .prs-list-rows > .prs-row > .prs-keys-side { grid-column: 2 / -1; grid-row: 4; justify-self: start; align-items: flex-start }
+  .prs-list-rows .prs-merged-line { grid-column: 2 / -1; grid-row: 2 }
 }
-.prs-matrix-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 12px }
-.prs-cell-ok { color: var(--ink2) }
-.prs-cell-bad { color: var(--red) }
-.prs-cell-meh { color: var(--amber-ink) }
-.prs-cell-live { color: var(--live-ink) }
-.prs-cell-na { color: var(--ink3) }
+/* Under 700 px (spec §4.9 edge 16): a further step on the collapse above, not a second one. Four cells in a row are about 60 px each at 375 px and only
+   ellipsize their words, so the track becomes two rows of two — in the List by moving the cells onto rows 3 and 4 and the keys to row 5, in Cards by giving
+   the row's own track two columns — and the keys take the line under the cells. The Cards column labels go: with two rows of two they no longer sit over
+   their cells, and each cell's word reads alone (the List drops its header the same way). Every box here is `minmax(0, …)` or wraps, so nothing sets a width
+   the pane cannot give and the page never scrolls sideways. The cell radius is the List's 7 px, since a 2 × 2 block has no "outer corners" to round. */
+@media (max-width: 700px) {
+  .prs-row .prs-track { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .prs-row .prs-track-cell, .prs-row .prs-track-cell:first-child, .prs-row .prs-track-cell:last-child { border-radius: 7px }
+  .prs-cards-colhead { display: none }
+  .prs-list-rows > .prs-row,
+  .prs-list-rows > .prs-row:first-child,
+  .prs-list-rows > .prs-row:last-child { grid-template-columns: 28px repeat(2, minmax(0, 1fr)) }
+  .prs-list-rows .prs-track-cell[data-cell='checks'] { grid-column: 2; grid-row: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='review'] { grid-column: 3; grid-row: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='base'] { grid-column: 2; grid-row: 4 }
+  .prs-list-rows .prs-track-cell[data-cell='merge'] { grid-column: 3; grid-row: 4 }
+  .prs-list-rows > .prs-row > .prs-keys-side { grid-row: 5 }
+  /* The stacked row gets the wrapping meta line back (`.prs-line`'s own flex shape): a phone-wide ellipsis would cut the age and the branches. */
+  .prs-list-rows .prs-line { display: flex; white-space: normal }
+  .prs-list-rows .prs-line .prs-meta-item,
+  .prs-list-rows .prs-line .prs-author,
+  .prs-list-rows .prs-line .prs-branch-pair { display: inline-flex }
+  .prs-list-rows .prs-line .prs-branch-pair > svg,
+  .prs-list-rows .prs-line .prs-av { margin-right: 0 }
+}
 
 /* ── ui primitives ────────────────────────────────────────────────────────────
    Every class family owned by a component in client/src/components/ui/, and

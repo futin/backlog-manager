@@ -655,6 +655,8 @@ export interface PullRequestRow {
   /** The head lives in a fork. With `maintainerCanModify` false, GitHub refuses update-branch with a 422, so the page disables it with a reason. */
   crossRepository: boolean;
   maintainerCanModify: boolean;
+  /** When the PR was opened (GitHub's `createdAt`, ISO 8601): the Cards' sort key, because `updatedAt` moves on every comment and push. */
+  createdAt: string;
   updatedAt: string;
   /** `UNKNOWN` is GitHub still computing it — common for a few seconds after a push or an update-branch, so it is a state, not an error. */
   mergeable: 'mergeable' | 'conflicting' | 'unknown';

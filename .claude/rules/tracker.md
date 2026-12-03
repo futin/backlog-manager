@@ -126,6 +126,7 @@ paths: ["server/src/tracker/**"]
   `splice` puts a write's re-read row in place without moving `polledAt`, counts down `total` on a removal and up only on a complete list, and bumps the
   entry's `splices`: a list read that lands with a different count drops its rows (the attempt still counts), and a successful read clears the `graphql` sleep only
   when it has run out. An `update-requested` sets `dueAt = now + PR_UPDATING_MS` (`shared/types.ts`, also the client's `UPDATING_MS`), and a
+  `POST /api/prs/refresh` (`forceRefresh`) sets it to the press's time for every repo it forces that has no read out, and a
   `POST /api/github/sweep` naming its repo sets `dueAt` to the press's time unless a read has started since (`refreshNow`'s `pressedAt`, #505; an
   unnamed press keeps the TTL): `refresh` reads an entry past its `dueAt` inside the TTL too, still joining a read in flight.
   Each write reads its clock when its serialised turn comes. **The Jira mentions cache
@@ -145,7 +146,7 @@ paths: ["server/src/tracker/**"]
   is refused (`SyncConfigUnreadableError`) and left untouched, never replaced by the one key being written (#270); a MISSING file is still written fresh. `RemoteRunsService` drops `off` repos before deriving. Why:
   [invariants.md](docs/subsystems/invariants.md#a-repo-whose-sync-is-off-refuses-every-write-path-and-cannot-be-switched-off-under-a-live-or-paused-run)
 - **The board's pull-request writes are merge, auto-merge and update-branch, nothing else, and each re-reads the PR.** `PullsController`
-  (`server/src/tracker/pulls.controller.ts`) serves `GET /api/prs` (unguarded) and `POST /api/prs/merge` `{ repo, number, method, headSha }`, `/auto-merge`
+  (`server/src/tracker/pulls.controller.ts`) serves `GET /api/prs` (unguarded), `POST /api/prs/refresh` `{ repo? }` (guarded, a READ that forces the named repo, or every repo the list reads, past its TTL through `forceRefresh` — joined when a read is out, not past a `graphql` sleep, 400 → 404 → no token → read) and `POST /api/prs/merge` `{ repo, number, method, headSha }`, `/auto-merge`
   `{ repo, number, enable, method? }` and `/update-branch` `{ repo, number, headSha }`, each with `@UseGuards(SameOriginPostGuard)` per route; the controller
   validates (`400`: `isRepo`, positive integer `number`, `method` in `MERGE_METHODS` — required when `enable` — `headSha` 40 lowercase hex, boolean `enable`)
   and `PullRequestsService` does the rest: `404` for a repo no registered project resolves to, `503` no token, then inside `serialise('<repo>#<number>')`

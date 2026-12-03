@@ -7,7 +7,9 @@ import { mainOf, moreOf, menuRow } from '../helpers/pr-keys';
 import '@testing-library/jest-dom';
 
 import PullRequestsView from '../../client/src/components/github/PullRequestsView';
+import type { PrLayoutProps } from '../../client/src/components/github/pr-layout-props';
 import { PR_LAYOUT_KEY } from '../../client/src/lib/pr-layouts';
+import { FOLD_MIN_HOLD_MS } from '../../client/src/lib/pr-merge-flow';
 import { UPDATING_MS } from '../../client/src/lib/prs';
 import { RUN_HELD_STAGES } from '../../shared/agent';
 import type { AgentsStatus, OrchestratorRun, PrRepoView, PrResolveState, PullRequestRow, PullRequestsPayload, RunQueueItem } from '../../shared/types';
@@ -17,7 +19,7 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
 
 /**
  * GitHub › PRs (source-sections spec, Goal 2 and "Left to the builder"; `.claude/DESIGN.md` §8.11). The page draws the server's PR cache grouped by repo and
- * offers the three writes. What it must never do: show a payload's order instead of `groupRepos`', send a method the repo does not allow, let a blocked
+ * offers the three writes. What it must never do: show a payload's order instead of its own (`byRepoName` for repos, `byCreated` for PRs), send a method the repo does not allow, let a blocked
  * write be clicked, paraphrase the server's refusal, or forget an `updating…` mark it set.
  *
  * Every PR differs in every field a row draws (number, title, author, head, SHA, timestamp), so a row that drew a neighbour's value fails here. The board and
@@ -31,6 +33,22 @@ const mockRuns: { runs: OrchestratorRun[] } = { runs: [] };
 jest.mock('../../client/src/hooks/useBoard', () => ({
   useBoard: () => ({ items: { items: mockBoard.items, errors: [] }, projects: mockBoard.projects, loading: false, error: false, refetch: () => {} })
 }));
+/**
+ * The props the page last handed Cards. `PrCards` still renders for real; the wrapper only records what it was given, so a case can read state the layout
+ * does not draw yet — the folded `receipts` (drawn by the Cards foot in a later change) and each held record's `group`.
+ */
+const mockCards: { props: PrLayoutProps | null } = { props: null };
+jest.mock('../../client/src/components/github/PrCards', () => {
+  const actual = jest.requireActual<typeof import('../../client/src/components/github/PrCards')>('../../client/src/components/github/PrCards');
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    PrCards: (p: PrLayoutProps) => {
+      mockCards.props = p;
+      return createElement(actual.PrCards, p);
+    }
+  };
+});
 jest.mock('../../client/src/hooks/useOrchestratorRuns', () => ({
   useOrchestratorRuns: () => ({
     runs: mockRuns.runs,
@@ -62,6 +80,7 @@ function pr(over: Partial<PullRequestRow> & Pick<PullRequestRow, 'number'>): Pul
     base: 'main',
     crossRepository: false,
     maintainerCanModify: true,
+    createdAt: '2026-10-25T07:50:00Z',
     updatedAt: ago(60_000),
     mergeable: 'mergeable',
     mergeState: 'clean',
@@ -162,7 +181,7 @@ function agentsRead(url: string): Promise<Response> | null {
 }
 
 /** The layout is a stored per-device choice (`PR_LAYOUT_KEY`); a case that asserts one layout's anatomy pins it before it renders. */
-const storeLayout = (layout: 'inbox' | 'matrix' | 'cards'): void => localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(layout));
+const storeLayout = (layout: 'list' | 'cards'): void => localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(layout));
 
 beforeEach(() => {
   localStorage.clear();
@@ -177,6 +196,7 @@ beforeEach(() => {
     { name: 'y', path: '/p/y', repo: 'futin/y', source: 'github' }
   ];
   mockRuns.runs = [];
+  mockCards.props = null;
   answerPost = () => ({ status: 200, body: { ok: true, outcome: 'merged', pr: null, reread: true } });
   sweeps = [];
   answerSweep = () => ({ status: 200, body: { platforms: [], projects: [] } });
@@ -271,11 +291,14 @@ const keysIn = (root: ParentNode = document): string[] =>
 describe('PullRequestsView — grouping and the rows', () => {
   beforeEach(() => storeLayout('cards'));
 
-  it('orders repos and PRs by groupRepos, not by the payload', async () => {
+  it('orders repos by name and PRs oldest first, not by the payload', async () => {
+    // `futin/y` holds the most recently updated PR and `#9` was updated after `#7`: neither moves anything. `#7` and `#9` share a `createdAt`, so the tie
+    // goes to the lower number.
+    payload.repos.reverse();
     await mount();
     const repos = [...document.querySelectorAll('[data-testid^="pr-repo-"]')].map((el) => el.getAttribute('data-testid'));
-    expect(repos).toEqual(['pr-repo-futin/y', 'pr-repo-futin/x']);
-    expect(keysIn()).toEqual(['pr-row-futin/y#12', 'pr-row-futin/x#9', 'pr-row-futin/x#7']);
+    expect(repos).toEqual(['pr-repo-futin/x', 'pr-repo-futin/y']);
+    expect(keysIn()).toEqual(['pr-row-futin/x#7', 'pr-row-futin/x#9', 'pr-row-futin/y#12']);
   });
 
   it("draws each PR's own title, author, link and head → base on its own row", async () => {
@@ -294,7 +317,9 @@ describe('PullRequestsView — grouping and the rows', () => {
     const r7 = row('futin/x#7');
     expect(r7).toHaveTextContent('Draft the importer');
     expect(r7).toHaveTextContent('feature/importer → main');
-    expect(within(r7).getByText('draft', { selector: '.ui-pill' })).toBeInTheDocument();
+    // A draft is a fact of two track cells now, not a pill (spec 2026-12-02-prs-track-redesign-design.md, "Track").
+    expect(r7.querySelector('.prs-track-cell[data-cell="review"]')).toHaveTextContent('Review: draft');
+    expect(r7.querySelector('.ui-pill')).toBeNull();
   });
 
   it('heads each card with a dark 28 px repo tile, the short repo name, the `N open` pill, then the age at the trailing edge', async () => {
@@ -309,7 +334,7 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(tile).toHaveAttribute('data-tone', 'ink');
     expect(tile).toHaveAttribute('data-size', '28');
     expect(name).toHaveTextContent(/^x$/);
-    // The short name drops the owner, so the full `owner/name` is on hover, as Inbox's repo label has it.
+    // The short name drops the owner, so the full `owner/name` is on hover, as the List's repo label has it.
     expect(name).toHaveAttribute('title', 'futin/x');
     expect(pill).toHaveClass('ui-pill');
     expect(head.querySelectorAll('.ui-glyph-tile')).toHaveLength(1);
@@ -330,13 +355,13 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(screen.getByTestId('pr-head-futin/y').querySelector('.prs-repo-name')).toHaveTextContent(/^y$/);
   });
 
-  it('shortens against every shown repo, drawn or not, so Cards agrees with Inbox and Matrix', async () => {
+  it('shortens against every shown repo, drawn or not, so Cards agrees with the List', async () => {
     payload.repos.push(
       repo({ repo: 'acme/ui-kit', prs: [pr({ number: 41, headSha: 'c'.repeat(40) })], total: 1 }),
       repo({ repo: 'futin/ui-kit', prs: [], total: 0 })
     );
     await mount();
-    // `futin/ui-kit` has no card, but it is shown, so `acme/ui-kit` must keep its owner here just as it does in Inbox's meta line and Matrix's rows.
+    // `futin/ui-kit` has no card, but it is shown, so `acme/ui-kit` must keep its owner here just as it does on the List's rows.
     expect(screen.queryByTestId('pr-head-futin/ui-kit')).toBeNull();
     expect(screen.getByTestId('pr-head-acme/ui-kit').querySelector('.prs-repo-name')).toHaveTextContent(/^acme\/ui-kit$/);
   });
@@ -361,14 +386,15 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(r.querySelector('.ui-glyph-tile')).toHaveAttribute('data-size', '28');
     const line = r.querySelector('.prs-line') as HTMLElement;
     expect(line.querySelector('.prs-meta')).not.toBeNull();
-    expect(r.querySelector('.prs-inbox-repo')).toBeNull();
+    expect(r.querySelector('.prs-row-repo')).toBeNull();
   });
 
-  it('draws each card row with its checks tile, the pills and the split Merge', async () => {
+  it('draws each card row with its checks tile, the four-cell track and the split', async () => {
     await mount();
     const r = row('futin/y#12');
     expect(r.firstElementChild).toHaveClass('ui-glyph-tile');
-    expect(r.querySelector('.prs-chips')).not.toBeNull();
+    expect(r.querySelector('.prs-chips')).toBeNull();
+    expect(r.querySelectorAll('.prs-track > .prs-track-cell')).toHaveLength(4);
     expect(within(r).getByRole('button', { name: 'Merge options for #12' })).toBeInTheDocument();
   });
 
@@ -425,88 +451,272 @@ describe('PullRequestsView — grouping and the rows', () => {
   });
 
   it('keeps the card of a repo whose only PR departed, with the outcome and no empty reading', async () => {
-    const { user } = await mount();
+    // A refusal whose re-read no longer lists the PR (closed elsewhere meanwhile): the outcome departs with it. A landed merge leaves a record instead.
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
+    await mount();
     payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     const card = screen.getByTestId('pr-repo-futin/y');
-    expect(card).toHaveTextContent('#12 merged');
+    expect(card).toHaveTextContent('#12 Pull Request is not mergeable');
     expect(card).not.toHaveTextContent('showing');
     expect(card).not.toHaveTextContent('no open pull requests');
   });
 
   it("draws no page-level truncated or departed line beside the cards' own (spec 249)", async () => {
-    const { user } = await mount();
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
+    await mount();
     payload = {
       ...basePayload(),
       repos: [repo({ repo: 'futin/x', prs: basePayload().repos[0].prs, total: 5, truncated: true }), repo({ repo: 'futin/y', prs: [], total: 0 })]
     };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(screen.getByTestId('pr-repo-futin/x')).toHaveTextContent('showing 2 of 5');
     expect(document.querySelectorAll('[data-testid^="pr-truncated-"]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-testid^="pr-departed-"]')).toHaveLength(0);
   });
 });
 
-describe('PullRequestsView — merge', () => {
+/**
+ * Cards (spec 2026-12-02-prs-track-redesign-design.md §4.5, §4.3 step 3, §4.7; edges 14, 19, 23): the cards keep one order by repo name and the rows one order
+ * by `createdAt`, whatever updates; a repo whose only PR merged keeps its card and its slot through the hold and the fold; each head carries a refresh icon
+ * driven by the shell's one `pressing` slot; the folded merges are receipts at the card's foot.
+ */
+describe('PullRequestsView — Cards order, refresh and receipts', () => {
   beforeEach(() => storeLayout('cards'));
 
-  it('asks before merging, with the method inside the Confirm, sends nothing on dismiss, and one POST on accept', async () => {
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    const confirm = within(row('futin/y#12')).getByTestId('pr-merge-confirm');
-    expect(confirm).toHaveTextContent('Merge #12 into main?');
-    expect(within(confirm).getByRole('combobox', { name: 'Merge method' })).toHaveValue('squash');
-    await user.click(within(confirm).getByTestId('pr-merge-confirm-dismiss'));
-    expect(posts).toEqual([]);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
+  const DAY = 24 * 3_600_000;
+  const cardOrder = (): string[] =>
+    [...document.querySelectorAll('[data-testid^="pr-repo-"]')].map((el) => (el.getAttribute('data-testid') ?? '').slice('pr-repo-'.length));
+  const head = (name: string): HTMLElement => screen.getByTestId(`pr-head-${name}`);
+  const refreshIcon = (name: string): HTMLElement => within(head(name)).getByRole('button', { name: `Refresh ${name}` });
 
-    const before = reads;
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts).toEqual([{ url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 } }]);
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('merged');
-    expect(reads).toBe(before + 1);
-  });
+  /** One PR of `name`, every drawn field its own, opened `created` ms ago and updated `updated` ms ago. */
+  function cardPr(name: string, number: number, created: number, updated: number): PullRequestRow {
+    return pr({
+      number,
+      title: `${name} change ${number}`,
+      url: `https://github.com/${name}/pull/${number}`,
+      author: `dev${number}`,
+      head: `feature/${name.split('/')[1]}-${number}`,
+      headSha: number.toString(16).padStart(40, '0'),
+      createdAt: ago(created),
+      updatedAt: ago(updated)
+    });
+  }
 
-  it('closes the Confirm before the merge POST is answered', async () => {
-    let release: (v: Response) => void = () => {};
-    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/prs' && init?.method !== 'POST') return respond(200, payload);
-      const agents = agentsRead(String(input));
-      if (agents !== null) return agents;
-      posts.push({ url: String(input), body: JSON.parse(String(init?.body)) as unknown });
-      return new Promise<Response>((r) => {
-        release = r;
-      });
-    }) as unknown as typeof fetch;
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts).toHaveLength(1);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
+  async function advance(ms: number): Promise<void> {
     await act(async () => {
-      release({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, outcome: 'merged', pr: null, reread: true }) } as Response);
+      jest.advanceTimersByTime(ms);
+      await drain();
+    });
+  }
+
+  async function reread(): Promise<void> {
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
     });
     await flush();
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('merged');
+  }
+
+  it('orders the cards by repo name, and an update in another repo moves none', async () => {
+    // The payload's order is neither, and `zeta/c` holds the newest update — `groupRepos` would have put it first.
+    payload = {
+      token: true,
+      repos: [
+        repo({ repo: 'zeta/c', prs: [cardPr('zeta/c', 31, 5 * DAY, 30_000)], total: 1 }),
+        repo({ repo: 'futin/b', prs: [cardPr('futin/b', 21, 4 * DAY, 20 * 60_000)], total: 1 }),
+        repo({ repo: 'futin/a', prs: [cardPr('futin/a', 11, 6 * DAY, 40 * 60_000)], total: 1 })
+      ]
+    };
+    await mount();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+
+    payload.repos[1] = { ...payload.repos[1], prs: [cardPr('futin/b', 21, 4 * DAY, 0)] };
+    await reread();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
   });
 
-  it('keeps the outcome on the page when the re-read no longer lists the PR', async () => {
-    const { user } = await mount();
-    payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(screen.queryByTestId('pr-row-futin/y#12')).toBeNull();
-    expect(screen.getByTestId('pr-repo-futin/y')).toHaveTextContent('#12 merged');
+  it('orders the rows inside a card oldest first, and an update to the oldest keeps it first', async () => {
+    const make = (updated10: number) =>
+      repo({
+        repo: 'futin/a',
+        prs: [cardPr('futin/a', 10, 3 * DAY, updated10), cardPr('futin/a', 12, 3_600_000, 2 * 60_000), cardPr('futin/a', 11, 2 * DAY, 3 * 60_000)],
+        total: 3
+      });
+    payload = { token: true, repos: [make(50 * 60_000), repo({ repo: 'futin/b', prs: [cardPr('futin/b', 20, DAY, 4 * 60_000)], total: 1 })] };
+    await mount();
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(['pr-row-futin/a#10', 'pr-row-futin/a#11', 'pr-row-futin/a#12']);
+
+    payload.repos[0] = make(0);
+    await reread();
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(['pr-row-futin/a#10', 'pr-row-futin/a#11', 'pr-row-futin/a#12']);
   });
+
+  it('repo with only a held row keeps its card and slot', async () => {
+    const B21 = cardPr('futin/b', 21, 4 * DAY, 20 * 60_000);
+    // `futin/e` is read and empty, so the toolbar counts exactly one repo — `futin/b`, once its PR is gone, must never be counted beside it.
+    const withB = (prs: PullRequestRow[]): PullRequestsPayload => ({
+      token: true,
+      repos: [
+        repo({ repo: 'zeta/c', prs: [cardPr('zeta/c', 31, 5 * DAY, 30_000)], total: 1 }),
+        repo({ repo: 'futin/e', prs: [], total: 0 }),
+        repo({ repo: 'futin/b', prs, total: prs.length }),
+        repo({ repo: 'futin/a', prs: [cardPr('futin/a', 11, 6 * DAY, 40 * 60_000)], total: 1 })
+      ]
+    });
+    payload = withB([B21]);
+    await mount();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+
+    // The merge's own re-read no longer lists #21: the held row is all `futin/b` has.
+    payload = withB([]);
+    await clickAndSettle(mainHalf('futin/b#21'));
+    expect(row('futin/b#21').querySelector('.prs-merged-line')).not.toBeNull();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+
+    // The fold: the row becomes a receipt, and the receipt keeps the card where it was.
+    await advance(1_500);
+    expect(screen.queryByTestId('pr-row-futin/b#21')).toBeNull();
+    expect(within(screen.getByTestId('pr-repo-futin/b')).getByTestId('pr-receipt-futin/b#21')).toBeInTheDocument();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+  });
+
+  it('heads every card with the four column names', async () => {
+    await mount();
+    for (const name of ['futin/x', 'futin/y']) {
+      const header = screen.getByTestId(`pr-repo-${name}`).querySelector('.prs-track-head') as HTMLElement;
+      expect([...header.children].map((el) => el.textContent)).toEqual(['Checks', 'Review', 'Base', 'Merge']);
+      expect(header).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('puts every row’s keys in its title line, so each track spans the text column under the column names (mock B-Track)', async () => {
+    await mount();
+    for (const key of ['futin/x#7', 'futin/x#9', 'futin/y#12']) {
+      const keys = row(key).querySelector('.prs-keys-side') as HTMLElement;
+      expect(keys.parentElement).toHaveClass('prs-row-title');
+      const track = row(key).querySelector('.prs-row-main > .prs-track') as HTMLElement;
+      expect(track).not.toBeNull();
+      expect(keys.contains(track)).toBe(false);
+    }
+    // The header is a tile-wide spacer and a full-width track, nothing for a keys column to size.
+    const colhead = screen.getByTestId('pr-repo-futin/x').querySelector('.prs-cards-colhead') as HTMLElement;
+    expect([...colhead.children].map((el) => el.className)).toEqual(['prs-track prs-track-head']);
+  });
+
+  it("draws the folded merges as receipts at the card's foot, and a departed refusal as its plain line", async () => {
+    // #12 merges; #9's merge is refused and its re-read no longer lists it (closed elsewhere meanwhile), so it departs with its sentence.
+    answerPost = (_url, body) =>
+      (body as { number: number }).number === 9
+        ? { status: 409, body: { error: 'Pull Request is not mergeable' } }
+        : { status: 200, body: { ok: true, outcome: 'merged', pr: null, reread: true } };
+    await mount();
+    payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
+    await clickAndSettle(mainHalf('futin/y#12'));
+    payload = { ...basePayload(), repos: [{ ...basePayload().repos[0], prs: [PR7], total: 1 }, repo({ repo: 'futin/y', prs: [], total: 0 })] };
+    await clickAndSettle(mainHalf('futin/x#9'));
+    await advance(1_500);
+    // Two minutes after the merge landed, by the page's own clock.
+    await advance(120_000);
+    const receipt = within(screen.getByTestId('pr-repo-futin/y')).getByTestId('pr-receipt-futin/y#12');
+    expect(receipt).toHaveTextContent(/^✓ #12 Ship the queue · Merged into main · squash · 2m ago$/);
+    expect(within(screen.getByTestId('pr-repo-futin/x')).getByText('#9 Pull Request is not mergeable')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-repo-futin/x').querySelector('[data-testid^="pr-receipt-"]')).toBeNull();
+  });
+
+  describe('the head refresh icon', () => {
+    /** Each `POST /api/prs/refresh` waits here, in order, until a case answers it with the current `payload`. */
+    let refreshes: { body: unknown; answer: () => void }[];
+
+    beforeEach(() => {
+      refreshes = [];
+      const stub = global.fetch;
+      global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/api/prs/refresh') return stub(input, init);
+        const body: unknown = JSON.parse(String(init?.body));
+        return new Promise<Response>((resolve) => {
+          refreshes.push({ body, answer: () => void respond(200, payload).then(resolve) });
+        });
+      }) as unknown as typeof fetch;
+    });
+
+    async function answerRefresh(i: number): Promise<void> {
+      await act(async () => {
+        refreshes[i].answer();
+        await drain();
+      });
+    }
+
+    const spinning = (name: string): boolean => refreshIcon(name).querySelector('.prs-spin') !== null;
+
+    it('names the repo, presses it, and spins, disables and says refreshing… only on its own card while its press is out', async () => {
+      await mount();
+      expect(refreshIcon('futin/x')).toHaveAttribute('title', 'Refresh futin/x');
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      expect(spinning('futin/x')).toBe(false);
+
+      await clickAndSettle(refreshIcon('futin/x'));
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }]);
+      expect(refreshIcon('futin/x')).toBeDisabled();
+      expect(spinning('futin/x')).toBe(true);
+      expect(head('futin/x')).toHaveTextContent('refreshing…');
+      expect(head('futin/x')).not.toHaveTextContent('polled');
+      // A named press on another repo leaves this one alone.
+      expect(refreshIcon('futin/y')).toBeEnabled();
+      expect(spinning('futin/y')).toBe(false);
+      expect(head('futin/y')).toHaveTextContent('polled 40 s ago');
+
+      await answerRefresh(0);
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      expect(spinning('futin/x')).toBe(false);
+      expect(head('futin/x')).not.toHaveTextContent('refreshing…');
+    });
+
+    it('spins and disables every card while an unnamed press is out', async () => {
+      await mount();
+      // x goes out; y parks behind it; x again while y is parked is a second repo, so the two merge into one unnamed press.
+      await clickAndSettle(refreshIcon('futin/x'));
+      await clickAndSettle(refreshIcon('futin/y'));
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      await clickAndSettle(refreshIcon('futin/x'));
+      for (const name of ['futin/x', 'futin/y']) {
+        expect(refreshIcon(name)).toBeDisabled();
+        expect(spinning(name)).toBe(true);
+        expect(head(name)).toHaveTextContent('refreshing…');
+      }
+
+      await answerRefresh(0);
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }, {}]);
+      expect(refreshIcon('futin/y')).toBeDisabled();
+      await answerRefresh(1);
+      for (const name of ['futin/x', 'futin/y']) {
+        expect(refreshIcon(name)).toBeEnabled();
+        expect(head(name)).not.toHaveTextContent('refreshing…');
+      }
+    });
+
+    it('says not read yet for a repo never polled, and its icon still works', async () => {
+      payload.repos[1] = { ...payload.repos[1], polledAt: null };
+      await mount();
+      expect(head('futin/y')).toHaveTextContent('not read yet');
+      expect(head('futin/y')).not.toHaveTextContent('polled');
+      await clickAndSettle(refreshIcon('futin/y'));
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/y' }]);
+      await answerRefresh(0);
+    });
+  });
+});
+
+describe('PullRequestsView — merge', () => {
+  beforeEach(() => storeLayout('cards'));
 
   it("clears a PR's outcome the moment its next write leaves", async () => {
     answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
     const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('Head branch was modified');
 
     let release: (v: Response) => void = () => {};
@@ -528,52 +738,362 @@ describe('PullRequestsView — merge', () => {
   });
 
   it('keeps only the newest three departed lines on a repo', async () => {
+    // Refusals whose re-read drops the PR each time: the departed-outcome path is every write's but a landed merge's, and it still caps at three.
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
     const prs = [12, 13, 14, 15].map((number) => ({ ...PR12, number }));
     payload.repos[1] = repo({ repo: 'futin/y', prs, total: prs.length });
-    const { user } = await mount();
+    await mount();
     for (const number of [12, 13, 14, 15]) {
       payload = { ...payload, repos: [payload.repos[0], repo({ repo: 'futin/y', prs: payload.repos[1].prs.filter((p) => p.number !== number) })] };
-      await user.click(action(`futin/y#${number}`, 'Merge'));
-      await clickAndSettle(within(row(`futin/y#${number}`)).getByTestId('pr-merge-confirm-accept'));
+      await clickAndSettle(action(`futin/y#${number}`, 'Merge'));
     }
     const card = screen.getByTestId('pr-repo-futin/y');
-    expect(card).not.toHaveTextContent('#12 merged');
-    for (const number of [13, 14, 15]) expect(card).toHaveTextContent(`#${number} merged`);
-  });
-
-  it("offers only the repo's methods, defaults to the first allowed, and sends the one picked", async () => {
-    payload.repos[0].prs = [PR7, { ...PR9, crossRepository: false }];
-    const { user } = await mount();
-    await user.click(action('futin/x#9', 'Merge'));
-    const confirm = within(row('futin/x#9')).getByTestId('pr-merge-confirm');
-    const select = within(confirm).getByRole('combobox', { name: 'Merge method' }) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['merge', 'rebase']);
-    expect(select.value).toBe('merge');
-    await user.selectOptions(select, 'rebase');
-    expect(confirm).toHaveTextContent('Merge #9 into develop?');
-    await clickAndSettle(within(row('futin/x#9')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', number: 9, method: 'rebase', headSha: SHA9 }]);
+    expect(card).not.toHaveTextContent('#12 Pull Request is not mergeable');
+    for (const number of [13, 14, 15]) expect(card).toHaveTextContent(`#${number} Pull Request is not mergeable`);
   });
 
   it("shows a 409 refusal's text verbatim, and re-reads", async () => {
     answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
-    const { user } = await mount();
+    await mount();
     const before = reads;
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(/^Head branch was modified\. Review and try the merge again\.$/);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
     expect(reads).toBe(before + 1);
   });
 
   it("shows a 502 permission answer's text", async () => {
     answerPost = () => ({ status: 502, body: { error: 'the token lacks permission for this — Resource not accessible by integration' } });
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await mount();
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(
       'the token lacks permission for this — Resource not accessible by integration'
     );
+  });
+});
+
+/* ---------------------------------------------------------------------------------------------------------------------------------------------------------
+   The merge flow (spec 2026-12-02-prs-track-redesign-design.md §4.3, §4.6; edges 1–5, 18, 20–22): Merge merges at once, the row is `merging` until the
+   answer lands — not until the sweep and re-read after it — then merged in place, held until no merge on the page is in flight and the newest landing has
+   been on screen for the minimum hold, and then every held row folds together into receipts. Drawn in Cards; the List's half waits for the List itself.
+   ------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+describe('PullRequestsView — the merge flow', () => {
+  beforeEach(() => storeLayout('cards'));
+
+  const MERGED = { ok: true, outcome: 'merged', pr: null, reread: true };
+  const NO_ANSWER = 'no answer from GitHub yet — the next read shows whether it merged';
+
+  /** Each merge POST waits here, by PR number, until a case answers it. */
+  let merges: Map<number, (status: number, body: unknown) => void>;
+  /** While set, every `/api/prs` read is left unanswered and counted in `pendingReads`, so a case can look at the page before the re-read lands. */
+  let holdReads: boolean;
+  let pendingReads: number;
+  /** One per held read: answers it with the payload as it is when called. */
+  let heldReads: (() => void)[];
+
+  /** `fetch` with every merge POST held per call; reads, the agents reads and the sweep answer as in the file's own stub. */
+  function stubMerges(): void {
+    merges = new Map();
+    holdReads = false;
+    pendingReads = 0;
+    heldReads = [];
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const agents = agentsRead(url);
+      if (agents !== null) return agents;
+      if (url === '/api/prs' && init?.method !== 'POST') {
+        reads += 1;
+        if (!holdReads) return respond(200, payload);
+        pendingReads += 1;
+        return new Promise<Response>((resolve) => heldReads.push(() => resolve(respond(200, payload))));
+      }
+      if (url === '/api/github/sweep') {
+        sweeps.push(JSON.parse(String(init?.body)));
+        return respond(200, { platforms: [], projects: [] });
+      }
+      const body = JSON.parse(String(init?.body)) as { number: number };
+      posts.push({ url, body });
+      return new Promise<Response>((resolve) => {
+        merges.set(body.number, (status, answer) => resolve({ ok: status < 300, status, json: () => Promise.resolve(answer) } as Response));
+      });
+    }) as unknown as typeof fetch;
+  }
+
+  async function answer(number: number, status: number, body: unknown): Promise<void> {
+    await act(async () => {
+      merges.get(number)?.(status, body);
+      await drain();
+    });
+  }
+
+  async function advance(ms: number): Promise<void> {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      await drain();
+    });
+  }
+
+  const mergedLine = (key: string): HTMLElement | null => row(key).querySelector('.prs-merged-line');
+  const mergeCell = (key: string): HTMLElement => row(key).querySelector('[data-cell="merge"]') as HTMLElement;
+
+  /**
+   * `futin/a` and `futin/b`, two open PRs each, every PR distinct in number, title, head, SHA and both stamps. The lower number is the older PR, so Cards'
+   * oldest-first order (`byCreated`) is number order.
+   */
+  function flowPr(name: string, number: number): PullRequestRow {
+    return pr({
+      number,
+      title: `${name} change ${number}`,
+      url: `https://github.com/${name}/pull/${number}`,
+      author: `dev${number}`,
+      head: `feature/${name.split('/')[1]}-${number}`,
+      headSha: String(number).repeat(40),
+      createdAt: ago((20 - number) * 3_600_000),
+      updatedAt: ago(number * 60_000)
+    });
+  }
+  const A1 = flowPr('futin/a', 1);
+  const B2 = flowPr('futin/b', 2);
+  const A3 = flowPr('futin/a', 3);
+  const B4 = flowPr('futin/b', 4);
+  function flowPayload(a: PullRequestRow[], b: PullRequestRow[]): PullRequestsPayload {
+    return { token: true, repos: [repo({ repo: 'futin/a', prs: a, total: a.length }), repo({ repo: 'futin/b', prs: b, total: b.length })] };
+  }
+
+  it('merges at once with the only method', async () => {
+    payload.repos[1] = { ...payload.repos[1], methods: ['squash'] };
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(posts).toEqual([{ url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 } }]);
+    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Merge method' })).toBeNull();
+  });
+
+  it('menu method merges with its own method', async () => {
+    const SHA13 = 'd'.repeat(40);
+    const PR13 = pr({ number: 13, title: 'Tidy the queue', author: 'di', head: 'backlog/13', headSha: SHA13, url: 'https://github.com/futin/y/pull/13' });
+    payload.repos[1] = { ...payload.repos[1], prs: [PR12, PR13], total: 2 };
+    await mount();
+    await clickAndSettle(menuRow(strip('futin/y#12'), 'Rebase and merge'));
+    await clickAndSettle(mainHalf('futin/y#13'));
+    expect(posts).toEqual([
+      { url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'rebase', headSha: SHA12 } },
+      { url: '/api/prs/merge', body: { repo: 'futin/y', number: 13, method: 'squash', headSha: SHA13 } }
+    ]);
+  });
+
+  it('merging shows spinner, Merging… and merging… then clears on the answer', async () => {
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(row('futin/y#12').querySelector('.prs-tile[data-tile="merging"]')).not.toBeNull();
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merging… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mergeCell('futin/y#12')).toHaveTextContent('merging…');
+
+    // The answer lands while the re-read after it is still out, so the write is still in flight: the row must not wait for that read to say it merged.
+    holdReads = true;
+    await answer(12, 200, MERGED);
+    expect(pendingReads).toBe(1);
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(row('futin/y#12').querySelector('[data-tile="merging"]')).toBeNull();
+  });
+
+  it('fold waits for the last answer and ignores a refusal', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    for (const key of ['futin/a#1', 'futin/b#2', 'futin/a#3']) await clickAndSettle(mainHalf(key));
+    expect(posts.map((p) => (p.body as { number: number }).number)).toEqual([1, 2, 3]);
+
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(mergedLine('futin/a#1')).toHaveTextContent('Merged into main · squash');
+
+    await answer(3, 409, { error: 'Head branch was modified. Review and try the merge again.' });
+    expect(mergedLine('futin/a#3')).toBeNull();
+    expect(within(row('futin/a#3')).getByTestId('pr-outcome')).toHaveTextContent(/^Head branch was modified\. Review and try the merge again\.$/);
+    expect(mainHalf('futin/a#3')).toHaveAccessibleName('Merge #3');
+    expect(mainHalf('futin/a#3')).toBeEnabled();
+
+    // #2 is still in flight, so #1 holds however long it has been on screen.
+    await advance(5_000);
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+
+    payload = flowPayload([A3], [B4]);
+    await answer(2, 200, MERGED);
+    await advance(1_499);
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+    expect(mergedLine('futin/b#2')).not.toBeNull();
+
+    await advance(1);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(screen.queryByTestId('pr-row-futin/b#2')).toBeNull();
+    expect(document.querySelector('.prs-merged-line')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/a#1', 'futin/b#2']);
+    expect(mockCards.props?.held.size).toBe(0);
+  });
+
+  it('holds the merged row past the hold while its own re-read is out, so it never redraws as open, and folds once the read lands', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    await clickAndSettle(mainHalf('futin/a#1'));
+    // The page's payload is still the pre-merge one, which lists #1; the re-read that drops it is held well past the 1.5 s hold.
+    holdReads = true;
+    await answer(1, 200, MERGED);
+    expect(pendingReads).toBe(1);
+    await advance(5_000);
+    expect(mergedLine('futin/a#1')).toHaveTextContent('Merged into main · squash');
+    expect(screen.queryByRole('button', { name: 'Merge #1' })).toBeNull();
+    expect(mockCards.props?.receipts).toEqual([]);
+
+    // The read lands without #1: only now does the fold run, and #1 is a receipt, not an open row.
+    payload = flowPayload([A3], [B2, B4]);
+    await act(async () => {
+      heldReads.forEach((release) => release());
+      await drain();
+    });
+    await advance(FOLD_MIN_HOLD_MS);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/a#1']);
+  });
+
+  it('held row survives a read without its PR', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    const before = keysIn(screen.getByTestId('pr-repo-futin/a'));
+    expect(before).toEqual(['pr-row-futin/a#1', 'pr-row-futin/a#3']);
+    await clickAndSettle(mainHalf('futin/a#1'));
+    const readsBefore = reads;
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(reads).toBe(readsBefore + 1);
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(before);
+    expect(mergedLine('futin/a#1')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(within(row('futin/a#1')).getByText('futin/a change 1')).toBeInTheDocument();
+  });
+
+  it('held row keeps its group', async () => {
+    const PR13 = pr({ number: 13, title: 'Tidy the queue', author: 'di', head: 'backlog/13', headSha: 'd'.repeat(40), url: 'https://github.com/futin/y/pull/13' });
+    payload.repos[1] = { ...payload.repos[1], prs: [PR12, PR13], total: 2 };
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    // The re-read after the merge still lists #12, now failing — `prGroup` would put it under Needs you; the held row stays where it was, Ready to merge.
+    payload.repos[1] = { ...payload.repos[1], prs: [{ ...PR12, checks: 'failure' }, PR13], total: 2 };
+    await answer(12, 200, MERGED);
+    expect(mockCards.props?.held.get('futin/y#12')?.group).toBe('ready');
+    expect(mergedLine('futin/y#12')).not.toBeNull();
+
+    // A later read omits it altogether: still held, still in the group it had.
+    payload.repos[1] = { ...payload.repos[1], prs: [PR13], total: 1 };
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush();
+    expect(mockCards.props?.held.get('futin/y#12')?.group).toBe('ready');
+    expect(mergedLine('futin/y#12')).not.toBeNull();
+  });
+
+  it('layout switch keeps the flow (edge 22)', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    await clickAndSettle(mainHalf('futin/a#1'));
+    // Cards → List mid-merge: the List mounts fresh, and the merge it did not start is still drawn as one.
+    await clickAndSettle(within(switcher()).getByRole('button', { name: 'List' }));
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
+    expect(mainHalf('futin/a#1')).toHaveAccessibleName('Merging… #1');
+
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(within(screen.getByTestId('pr-group-ready')).getByTestId('pr-row-futin/a#1')).toBeInTheDocument();
+    expect(mergedLine('futin/a#1')).toHaveTextContent(/^Merged into main · squash · just now$/);
+
+    // A focus read that no longer lists it: still held, still under Ready to merge.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush();
+    expect(within(screen.getByTestId('pr-group-ready')).getByTestId('pr-row-futin/a#1')).toBeInTheDocument();
+
+    await advance(1_500);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(within(screen.getByTestId('pr-list-foot')).getByTestId('pr-receipt-futin/a#1')).toBeInTheDocument();
+  });
+
+  it('a merge landing under a filtered-out group folds on its own clock, and the held row shows when the filter clears (edge 3)', async () => {
+    storeLayout('list');
+    stubMerges();
+    const failing = { ...A3, checks: 'failure' as const };
+    payload = flowPayload([A1, failing], [B2, B4]);
+    await mount();
+    const segment = (name: RegExp): HTMLElement => within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name });
+    await clickAndSettle(mainHalf('futin/a#1'));
+    await clickAndSettle(segment(/^Needs you/));
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+
+    payload = flowPayload([failing], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    await advance(1_499);
+    await clickAndSettle(segment(/^Needs you/));
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+
+    await advance(1);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(screen.getByTestId('pr-receipt-futin/a#1')).toBeInTheDocument();
+  });
+
+  it('already-merged shows no method', async () => {
+    answerPost = () => ({ status: 200, body: { ok: true, outcome: 'already-merged', pr: null, reread: true } });
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · just now$/);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
+    await advance(1_500);
+    expect(mockCards.props?.receipts).toHaveLength(1);
+    expect(mockCards.props?.receipts[0]).toMatchObject({ key: 'futin/y#12', method: null, base: 'main', title: 'Ship the queue' });
+  });
+
+  it('no answer within 30 s', async () => {
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    // A second merge lands while #12 is still unanswered, so it holds — until #12's cap lets the fold run.
+    payload = { ...payload, repos: [{ ...payload.repos[0], prs: [PR7], total: 1 }, payload.repos[1]] };
+    await clickAndSettle(mainHalf('futin/x#9'));
+    await answer(9, 200, MERGED);
+    expect(mergedLine('futin/x#9')).toHaveTextContent('Merged into develop · merge');
+
+    await advance(29_999);
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merging… #12');
+    expect(mergedLine('futin/x#9')).not.toBeNull();
+
+    await advance(1);
+    expect(mergeCell('futin/y#12')).not.toHaveTextContent('merging…');
+    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(new RegExp(`^${NO_ANSWER}$`));
+    // The POST is not aborted, so the write is still in flight: the half is plain `Merge` again, and disabled outright.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merge #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    await advance(0);
+    expect(screen.queryByTestId('pr-row-futin/x#9')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/x#9']);
+
+    // A late answer still counts: merged replaces the red line with merged in place.
+    await answer(12, 200, MERGED);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · squash · just now$/);
+  });
+
+  it('a merge still posts its GitHub sweep', async () => {
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(sweeps).toEqual([{ repo: 'futin/y' }]);
+    expect(reloadTrackers).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -634,8 +1154,12 @@ describe('PullRequestsView — blocked actions', () => {
       release({ ok: true, status: 202, json: () => Promise.resolve({ ok: true, outcome: 'update-requested', pr: null, reread: false }) } as Response);
     });
     await flush();
-    expect(mainHalf('futin/y#12')).toBeEnabled();
-    expect(chevron('futin/y#12')).toBeEnabled();
+    // The flight is over, but the answer left an update mark, and a marked PR's next move is `Updating…` — busy, so the split stays off under that name
+    // until the head moves (spec 2026-12-02-prs-track-redesign-design.md, "Next move"). The neighbour was never held.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mainHalf('futin/x#9')).toBeEnabled();
   });
 });
 
@@ -643,11 +1167,7 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
   beforeEach(() => storeLayout('cards'));
 
   async function merge(key: string): Promise<void> {
-    await act(async () => {
-      fireEvent.click(action(key, 'Merge'));
-      await drain();
-    });
-    await clickAndSettle(within(row(key)).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action(key, 'Merge'));
   }
 
   it.each(['merged', 'already-merged'])('a Merge answered %s posts one sweep naming its repo, reloads the trackers, then re-reads /api/prs', async (outcome) => {
@@ -696,7 +1216,9 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
     expect(sweeps).toEqual([{ repo: 'futin/y' }]);
     expect(reloadTrackers).not.toHaveBeenCalled();
     expect(reads).toBe(before + 1);
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(/^merged$/);
+    // Merged in place, from its record: a landed merge draws no outcome line of its own.
+    expect(row('futin/y#12').querySelector('.prs-merged-line')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
     expect(screen.queryByText(/rate limited|asked to wait/)).toBeNull();
   });
 
@@ -722,7 +1244,7 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     payload.repos[1].prs = [{ ...PR12, autoMerge: { method: 'merge', enabledAt: ago(3_600_000) } }];
     answerPost = () => ({ status: 200, body: { ok: true, outcome: 'auto-merge-disabled', pr: null, reread: true } });
     await mount();
-    expect(within(row('futin/y#12')).getByText('auto-merge · merge')).toBeInTheDocument();
+    expect(row('futin/y#12').querySelector('.prs-track-cell[data-cell="merge"]')).toHaveTextContent('Merge: auto · merge');
     const auto = mainHalf('futin/y#12');
     expect(auto).toHaveAccessibleName('Auto-merge on #12');
     expect(auto).toHaveTextContent(/^Auto-merge on$/);
@@ -759,11 +1281,17 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('branch updated');
   });
 
-  it("says branch updated when the timer's own re-read brings the new head, and frees Update only once that re-read is in", async () => {
+  it("says branch updated when the timer's own re-read brings the new head, and frees the split only once that re-read is in", async () => {
     answerPost = () => ({ status: 202, body: { ok: true, outcome: 'update-requested', pr: null, reread: false } });
     await mount();
     await clickAndSettle(action('futin/y#12', 'Update'));
-    expect(action('futin/y#12', 'Update')).toHaveAttribute('aria-disabled', 'true');
+    // A marked PR's next move is the busy `Updating…`, which holds the whole split — the menu's Update row is out of reach until the mark drops.
+    const updating = () => {
+      expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+      expect(mainHalf('futin/y#12')).toBeDisabled();
+      expect(chevron('futin/y#12')).toBeDisabled();
+    };
+    updating();
 
     let release: (v: Response) => void = () => {};
     const ok = global.fetch;
@@ -782,7 +1310,7 @@ describe('PullRequestsView — auto-merge and update branch', () => {
     });
     await flush();
     expect(reads).toBe(before + 1);
-    expect(action('futin/y#12', 'Update')).toHaveAttribute('aria-disabled', 'true');
+    updating();
 
     payload.repos[1].prs = [{ ...PR12, headSha: 'd'.repeat(40) }];
     const answer = JSON.parse(JSON.stringify(payload)) as unknown;
@@ -925,65 +1453,40 @@ const FORBIDDEN_Z = repo({
   total: 4
 });
 
-/** Answers `window.matchMedia` as a phone, for the one case that pins Matrix at every width. */
-function stubNarrow(): void {
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    writable: true,
-    value: () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })
-  });
-}
-
 afterEach(() => {
   Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'matchMedia');
 });
 
 describe('PullRequestsView — the layout switcher', () => {
-  it('draws Inbox by default, with the three layouts on offer', async () => {
+  it('draws the List by default, with List and Cards on offer', async () => {
     await mount();
-    expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
-    expect(screen.queryByTestId('pr-matrix')).toBeNull();
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
     expect(document.querySelectorAll('[data-testid^="pr-repo-"]')).toHaveLength(0);
     expect(
       within(switcher())
         .getAllByRole('button')
         .map((b) => b.textContent)
-    ).toEqual(['Inbox', 'Matrix', 'Cards']);
-    expect(within(switcher()).getByRole('button', { name: 'Inbox' })).toHaveAttribute('aria-pressed', 'true');
+    ).toEqual(['List', 'Cards']);
+    expect(within(switcher()).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('stores the choice, and a fresh render draws it', async () => {
     const { user, unmount } = await mount();
-    await user.click(within(switcher()).getByRole('button', { name: 'Matrix' }));
-    expect(stored()).toBe('matrix');
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
-    expect(screen.queryByTestId('pr-inbox')).toBeNull();
+    await user.click(within(switcher()).getByRole('button', { name: 'Cards' }));
+    expect(stored()).toBe('cards');
+    expect(screen.queryByTestId('pr-list')).toBeNull();
     unmount();
 
     await mount();
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
-    expect(within(switcher()).getByRole('button', { name: 'Matrix' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('pr-list')).toBeNull();
+    expect(within(switcher()).getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('draws a stored Matrix on a narrow window too, with the three layouts on offer', async () => {
-    storeLayout('matrix');
-    stubNarrow();
+  it.each(['inbox', 'matrix', 'wall'])('reads a stored %s as the List', async (word) => {
+    localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(word));
     await mount();
-    expect(screen.getByTestId('pr-matrix')).toBeInTheDocument();
-    expect(screen.queryByTestId('pr-inbox')).toBeNull();
-    expect(
-      within(switcher())
-        .getAllByRole('button')
-        .map((b) => b.textContent)
-    ).toEqual(['Inbox', 'Matrix', 'Cards']);
-    expect(within(switcher()).getByRole('button', { name: 'Matrix' })).toHaveAttribute('aria-pressed', 'true');
-    expect(stored()).toBe('matrix');
-  });
-
-  it('reads an unknown stored word as Inbox', async () => {
-    localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify('wall'));
-    await mount();
-    expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
+    expect(within(switcher()).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it("states the band's polled age from the newest shown repo, and draws it nowhere else", async () => {
@@ -996,7 +1499,7 @@ describe('PullRequestsView — the layout switcher', () => {
 /* The shared head (restyle fixes I5; mocks `PRs.dc.html` and `PRsLayouts.dc.html`): one band for all three layouts — a live dot and `N open in M repos ·
    polled <age>` under the title, the layout switch in the band's trailing slot, and no `N open` pill. */
 describe('PullRequestsView — the band', () => {
-  it.each(['inbox', 'matrix', 'cards'] as const)('reads `3 open in 2 repos` led by a live dot, in %s', async (layout) => {
+  it.each(['list', 'cards'] as const)('reads `3 open in 2 repos` led by a live dot, in %s', async (layout) => {
     storeLayout(layout);
     await mount();
     expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
@@ -1021,7 +1524,7 @@ describe('PullRequestsView — the band', () => {
     expect(bandSub()).toHaveTextContent(/^1 open in 1 repo$/);
   });
 
-  it.each(['inbox', 'matrix', 'cards'] as const)('holds the layout switch inside the band, not the toolbar, in %s', async (layout) => {
+  it.each(['list', 'cards'] as const)('holds the layout switch inside the band, not the toolbar, in %s', async (layout) => {
     storeLayout(layout);
     await mount();
     expect(screen.getByRole('banner')).toContainElement(switcher());
@@ -1042,8 +1545,88 @@ describe('PullRequestsView — the band', () => {
   });
 });
 
+/* The band's `Refresh` chip (spec `2026-12-02-prs-track-redesign-design.md` §4.7; mock `B-Track.dc.html`): one unnamed press for every repo, drawn in both
+   layouts beside the switch. While it is out the chip, the sub-line and every repo control say so; a named press leaves the chip alone. */
+describe('PullRequestsView — the band Refresh chip', () => {
+  /** Each `POST /api/prs/refresh` waits here, in order, until a case answers it — with the current `payload` unless the case names another answer. */
+  let refreshes: { body: unknown; answer: (status: number, body: unknown) => void }[];
+
+  beforeEach(() => {
+    refreshes = [];
+    const stub = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/prs/refresh') return stub(input, init);
+      const body: unknown = JSON.parse(String(init?.body));
+      return new Promise<Response>((resolve) => {
+        refreshes.push({ body, answer: (status, answer) => void respond(status, answer).then(resolve) });
+      });
+    }) as unknown as typeof fetch;
+  });
+
+  async function answerRefresh(i: number, status = 200, body: unknown = payload): Promise<void> {
+    await act(async () => {
+      refreshes[i].answer(status, body);
+      await drain();
+    });
+  }
+
+  const bandChip = (): HTMLElement => screen.getByTestId('pr-band-refresh');
+  /** Every per-repo refresh control on the page: the List's repo chips or the Cards heads' icons. */
+  const repoControls = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[title^="Refresh futin/"]')];
+
+  it.each(['list', 'cards'] as const)('sits in the band before the layout switch, reading Refresh with its icon, in %s', async (layout) => {
+    storeLayout(layout);
+    await mount();
+    expect(screen.getByRole('banner')).toContainElement(bandChip());
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandChip().querySelector('.prs-refresh-glyph svg')).not.toBeNull();
+    expect(bandChip().compareDocumentPosition(switcher()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each(['list', 'cards'] as const)('presses every repo, says Refreshing… and refreshing…, and holds every repo control while out, in %s', async (layout) => {
+    storeLayout(layout);
+    await mount();
+    await clickAndSettle(bandChip());
+    expect(refreshes.map((r) => r.body)).toEqual([{}]);
+    expect(bandChip()).toHaveTextContent(/^Refreshing…$/);
+    expect(bandChip()).toBeDisabled();
+    expect(bandChip().querySelector('.prs-spin')).not.toBeNull();
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · refreshing…$/);
+    expect(repoControls()).toHaveLength(2);
+    for (const control of repoControls()) expect(control).toBeDisabled();
+
+    await answerRefresh(0);
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandChip()).toBeEnabled();
+    expect(bandChip().querySelector('.prs-spin')).toBeNull();
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
+    for (const control of repoControls()) expect(control).toBeEnabled();
+  });
+
+  it('leaves the band chip and the sub-line alone while a named press is out', async () => {
+    storeLayout('list');
+    await mount();
+    await clickAndSettle(screen.getByTestId('pr-chip-futin/x'));
+    expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }]);
+    expect(bandChip()).toBeEnabled();
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
+    expect(screen.getByTestId('pr-chip-futin/x')).toBeDisabled();
+    expect(screen.getByTestId('pr-chip-futin/y')).toBeEnabled();
+    await answerRefresh(0);
+  });
+
+  it("says refresh failed — <the server's error> when the press is refused", async () => {
+    await mount();
+    await clickAndSettle(bandChip());
+    await answerRefresh(0, 502, { error: 'GitHub did not answer' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/^refresh failed — GitHub did not answer$/);
+    expect(bandChip()).toBeEnabled();
+  });
+});
+
 describe('PullRequestsView — repos the token cannot read', () => {
-  it.each(['inbox', 'matrix', 'cards'] as const)('keeps a no-access repo out of %s, out of the band count, and says so in the toolbar', async (layout) => {
+  it.each(['list', 'cards'] as const)('keeps a no-access repo out of %s, out of the band count, and says so in the toolbar', async (layout) => {
     storeLayout(layout);
     payload.repos.push(FORBIDDEN_Z);
     const onOpenSettings = jest.fn();
@@ -1141,7 +1724,7 @@ describe('PullRequestsView — the Cards toolbar count', () => {
     expect(screen.getByTestId('pr-toolbar')).toHaveTextContent('2 repos with no open PRs');
   });
 
-  it.each(['inbox', 'matrix'] as const)('draws no count in %s', async (layout) => {
+  it.each(['list'] as const)('draws no count in %s', async (layout) => {
     storeLayout(layout);
     payload.repos.push(EMPTY_W);
     await mount();
@@ -1176,69 +1759,19 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     await clickAndSettle(action('futin/y#12', 'Update'));
     expect(row('futin/y#12')).toHaveTextContent('updating…');
 
-    await switchTo(user, 'Inbox');
+    await switchTo(user, 'List');
     expect(row('futin/y#12')).toHaveTextContent('updating…');
-    await switchTo(user, 'Matrix');
-    expect(screen.getByTestId('pr-mrow-futin/y#12')).toHaveTextContent('updating…');
   });
 
-  it('closes an open Confirm when the layout changes', async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    await switchTo(user, 'Inbox');
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    await switchTo(user, 'Cards');
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    expect(posts).toEqual([]);
-  });
-
-  it('closes the Confirm when a re-read makes its PR unmergeable, and it stays closed once the PR recovers', async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    payload.repos[1].prs = [{ ...PR12, checks: 'failure' }];
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await flush();
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    payload.repos[1].prs = [PR12];
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await flush();
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    expect(posts).toEqual([]);
-  });
-
-  it("closes the first PR's Confirm when Merge is pressed on a second", async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await user.click(action('futin/x#9', 'Merge'));
-    expect(screen.getAllByTestId('pr-merge-confirm')).toHaveLength(1);
-    expect(within(row('futin/x#9')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-  });
-
-  type Layout = 'cards' | 'inbox' | 'matrix';
+  type Layout = 'cards' | 'list';
   type Kind = 'merge' | 'auto-merge' | 'update';
 
-  /** Opens whatever holds the strip for futin/y#12 in this layout and runs one write through it, by clicks alone. */
-  async function runWrite(user: ReturnType<typeof userEvent.setup>, layout: Layout, kind: Kind): Promise<void> {
-    let strip: HTMLElement;
-    if (layout === 'matrix') {
-      await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-      strip = screen.getByTestId('pr-expand-futin/y#12');
-    } else strip = row('futin/y#12');
+  /** Runs one write for futin/y#12 through its strip in this layout, by clicks alone. */
+  async function runWrite(kind: Kind): Promise<void> {
+    const strip = row('futin/y#12');
     if (kind === 'update') await clickAndSettle(menuRow(strip, 'Update branch'));
     else if (kind === 'auto-merge') await clickAndSettle(menuRow(strip, 'Enable auto-merge'));
-    else {
-      await user.click(mainOf(strip));
-      await clickAndSettle(within(strip).getByTestId('pr-merge-confirm-accept'));
-    }
+    else await clickAndSettle(mainOf(strip));
   }
 
   const WRITES: Record<Kind, { url: string; body: unknown; answer: unknown; says: string }> = {
@@ -1246,7 +1779,8 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       url: '/api/prs/merge',
       body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 },
       answer: { ok: true, outcome: 'merged', pr: null, reread: true },
-      says: 'merged'
+      // A landed merge says it on the merged-in-place row, not on an outcome line (spec §4.3).
+      says: 'Merged into main · squash · just now'
     },
     'auto-merge': {
       url: '/api/prs/auto-merge',
@@ -1262,7 +1796,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     }
   };
 
-  const CASES = (['cards', 'inbox', 'matrix'] as const).flatMap((layout) =>
+  const CASES = (['cards', 'list'] as const).flatMap((layout) =>
     (['merge', 'auto-merge', 'update'] as const).map((kind) => [layout, kind] as const)
   );
 
@@ -1271,22 +1805,17 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     const w = WRITES[kind];
     answerPost = () => ({ status: w.answer && kind === 'update' ? 202 : 200, body: w.answer });
     if (kind === 'update') payload.repos[1].prs = [{ ...PR12, mergeState: 'behind' }];
-    const { user } = await mount();
-    await runWrite(user, layout, kind);
+    await mount();
+    await runWrite(kind);
     expect(posts).toEqual([{ url: w.url, body: w.body }]);
-    if (layout === 'matrix' && kind === 'update') {
-      // Matrix says `updating…` in the Base cell alone (spec `2026-10-30-prs-page-fixes-design.md`), never as an outcome line too.
-      expect(screen.queryAllByTestId('pr-outcome')).toHaveLength(0);
-      expect(screen.getByTestId('pr-mrow-futin/y#12')).toHaveTextContent('updating…');
-      return;
-    }
-    const lines = screen.getAllByTestId('pr-outcome');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toHaveTextContent(w.says);
+    const shown = kind === 'merge' ? [...document.querySelectorAll('.prs-merged-line')] : screen.getAllByTestId('pr-outcome');
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toHaveTextContent(w.says);
+    if (kind === 'merge') expect(screen.queryAllByTestId('pr-outcome')).toHaveLength(0);
   });
 
   it("keeps a PR's keys disabled in whatever layout is drawn while its write is still running", async () => {
-    storeLayout('matrix');
+    storeLayout('list');
     let release: (v: Response) => void = () => {};
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/prs' && init?.method !== 'POST') return respond(200, payload);
@@ -1298,8 +1827,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     }) as unknown as typeof fetch;
     const { user } = await mount();
 
-    await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-    await user.click(menuRow(screen.getByTestId('pr-expand-futin/y#12'), 'Update branch'));
+    await user.click(menuRow(row('futin/y#12'), 'Update branch'));
 
     // Cards: a full strip drawn after the write started — every key of that PR is still off, the neighbour's are not.
     await switchTo(user, 'Cards');
@@ -1307,8 +1835,8 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     expect(chevron('futin/y#12')).toBeDisabled();
     expect(mainHalf('futin/x#9')).toBeEnabled();
 
-    // Inbox: a strip mounted fresh by the switch must not forget the write either.
-    await switchTo(user, 'Inbox');
+    // List: a strip mounted fresh by the switch must not forget the write either.
+    await switchTo(user, 'List');
     expect(mainHalf('futin/y#12')).toBeDisabled();
     expect(chevron('futin/y#12')).toBeDisabled();
 
@@ -1316,8 +1844,12 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       release({ ok: true, status: 202, json: () => Promise.resolve({ ok: true, outcome: 'update-requested', pr: null, reread: false }) } as Response);
     });
     await flush();
-    expect(mainHalf('futin/y#12')).toBeEnabled();
-    expect(chevron('futin/y#12')).toBeEnabled();
+    // The flight is over, but the answer left an update mark, and a marked PR's next move is `Updating…` — busy, so the split stays off under that name
+    // until the head moves (spec 2026-12-02-prs-track-redesign-design.md, "Next move"). The neighbour was never held.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Updating… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mainHalf('futin/x#9')).toBeEnabled();
   });
 
   /** A write that ENDS badly must release its PR as surely as one that ends well, or its keys stay dead until a reload. */
@@ -1327,11 +1859,14 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       arrange: (): void => {
         answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
       },
+      press: (): HTMLElement => action('futin/y#12', 'Merge'),
       says: 'Head branch was modified. Review and try the merge again.'
     },
     {
+      // An auto-merge arm, not a merge: a merge that lands is drawn merged in place, with no keys to enable again.
       name: 'the /api/prs re-read rejects',
       arrange: (): void => {
+        answerPost = () => ({ status: 200, body: { ok: true, outcome: 'auto-merge-enabled', pr: null, reread: true } });
         const ok = global.fetch;
         global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
           // The first read is the mount's; every later one is the write's re-read (or the poll), and it fails.
@@ -1339,23 +1874,22 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
           return (ok as jest.Mock)(input, init) as Promise<Response>;
         }) as unknown as typeof fetch;
       },
-      says: 'merged'
+      press: (): HTMLElement => action('futin/y#12', 'Auto-merge'),
+      says: 'auto-merge armed'
     }
-  ])('when $name', ({ arrange, says }) => {
-    it.each(['inbox', 'matrix', 'cards'] as const)('enables the keys again in %s once the write has settled', async (layout) => {
+  ])('when $name', ({ arrange, press, says }) => {
+    it.each(['list', 'cards'] as const)('enables the keys again in %s once the write has settled', async (layout) => {
       storeLayout('cards');
       const { user } = await mount();
       arrange();
-      await clickAndSettle(action('futin/y#12', 'Merge'));
-      await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+      await clickAndSettle(press());
       expect(posts).toHaveLength(1);
       expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(says);
 
       // Cards is the layout the write started in, so it is reached by leaving and returning — the strip is a fresh mount either way.
-      await switchTo(user, layout === 'matrix' ? 'Matrix' : 'Inbox');
+      await switchTo(user, 'List');
       if (layout === 'cards') await switchTo(user, 'Cards');
-      if (layout === 'matrix') await user.click(screen.getByTestId('pr-mrow-futin/y#12'));
-      const strip = layout === 'matrix' ? screen.getByTestId('pr-expand-futin/y#12') : row('futin/y#12');
+      const strip = row('futin/y#12');
       expect(mainOf(strip)).toBeEnabled();
       expect(moreOf(strip)).toBeEnabled();
     });
@@ -1401,8 +1935,8 @@ describe('PullRequestsView — Resolve conflicts', () => {
     payload.repos[1] = { ...payload.repos[1], prs: [PR3, PR12], total: 2 };
   });
 
-  it("Inbox: a run holding the PR's item is the Resolve row's reason", async () => {
-    storeLayout('inbox');
+  it("List: a run holding the PR's item is the Resolve row's reason", async () => {
+    storeLayout('list');
     holdRun();
     await mount();
     const resolve = menuRow(strip(KEY), 'Resolve conflicts');
@@ -1410,16 +1944,6 @@ describe('PullRequestsView — Resolve conflicts', () => {
     expect(resolve).toHaveAccessibleDescription('run in progress on this machine');
     fireEvent.click(resolve);
     expect(dispatches()).toEqual([]);
-  });
-
-  it("Matrix (expanded row): a run holding the PR's item is the Resolve row's reason", async () => {
-    storeLayout('matrix');
-    holdRun();
-    const { user } = await mount();
-    await user.click(screen.getByTestId(`pr-mrow-${KEY}`));
-    const resolve = menuRow(screen.getByTestId(`pr-expand-${KEY}`), 'Resolve conflicts');
-    expect(resolve).toHaveAttribute('aria-disabled', 'true');
-    expect(resolve).toHaveAccessibleDescription('run in progress on this machine');
   });
 
   it('draws no Resolve row while dispatch is off (a hidden gate)', async () => {
@@ -1462,11 +1986,14 @@ describe('PullRequestsView — Resolve conflicts', () => {
       await drain();
     });
     await flush();
-    expect(chevron(KEY)).toBeEnabled();
+    // The flight is over, and the live resolve session that the re-read brought is the next move now: `Resolving…`, busy, so the split stays off under
+    // that name for as long as the session lives (spec 2026-12-02-prs-track-redesign-design.md, "Next move").
+    expect(mainHalf(KEY)).toHaveAccessibleName('Resolving… #3');
+    expect(mainHalf(KEY)).toBeDisabled();
+    expect(chevron(KEY)).toBeDisabled();
     // A dispatch that stood records no outcome line; the re-read's live state says it instead, and is now the row's reason.
     expect(within(row(KEY)).queryByTestId('pr-outcome')).toBeNull();
     expect(within(row(KEY)).getByTestId('pr-resolve')).toHaveTextContent('resolving…');
-    expect(menuRow(strip(KEY), 'Resolve conflicts')).toHaveAccessibleDescription('resolving…');
   });
 
   it("draws a refused POST's sentence verbatim on the outcome line, in the error kind, and re-reads", async () => {
@@ -1484,7 +2011,7 @@ describe('PullRequestsView — Resolve conflicts', () => {
     expect(chevron(KEY)).toBeEnabled();
   });
 
-  it.each(['cards', 'inbox', 'matrix'] as const)(
+  it.each(['cards', 'list'] as const)(
     'a resolve state for a PR no repo lists renders nothing and throws nothing in %s (Review Focus 4)',
     async (layout) => {
       storeLayout(layout);

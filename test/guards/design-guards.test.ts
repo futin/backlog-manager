@@ -437,6 +437,16 @@ describe('guard 8 — --magenta has a reader here, and a value in every theme (r
     const missing = themeBlocks.filter((b) => !/--magenta: *[^;]+/.test(b.body)).map((b) => b.selector);
     expect({ blocks: themeBlocks.length, missing }).toEqual({ blocks: 5, missing: [] });
   });
+
+  /**
+   * `--merged` is the same hazard one token over: GitHub › PRs' merged-in-place row (`.prs-row-merged`) and its receipt mark (`.prs-receipt-mark`) read it,
+   * and it is declared per palette because `--magenta` is pink in most of them. A block that loses it leaves both uncoloured in that theme, and no other
+   * guard would notice. Kept in this describe because the failure, and the reason prose cannot prevent it, are guard 8's.
+   */
+  it('every theme block declares --merged', () => {
+    const missing = themeBlocks.filter((b) => !/--merged: *[^;]+/.test(b.body)).map((b) => b.selector);
+    expect({ blocks: themeBlocks.length, missing }).toEqual({ blocks: 5, missing: [] });
+  });
 });
 
 /**

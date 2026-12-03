@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PR List by next move</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--board:#f4f4f3;--steel:#ededec;--strip:#fff;--strip-hi:#f2f2f1;--hairline:#eaeae8;--hairline2:#dcdcda;--ink:#131313;--ink2:#525252;--ink3:#6b6b6b;--green:#38631a;--green-solid:#7dc242;--amber:#c4761f;--amber-ink:#8a5214;--red:#b03b28;--magenta:#6b52a8;--t-green:#eef6e6;--t-amber:#fbf1e4;--t-red:#fbe9e5;--t-mag:#efecf7}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Hanken Grotesk',system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;margin:0}
+.ab{background:#fff;padding:36px 44px;display:flex;flex-direction:column;gap:20px}
+.ab-t{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.ab-s{font-size:13px;color:var(--ink3);max-width:1040px;line-height:1.45;margin-top:4px}
+.page{background:var(--board);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.ph{display:flex;align-items:flex-end;gap:10px}
+.ph-t{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.ph-s{font-size:12px;color:var(--ink3);margin-top:2px}
+.sp{flex:1}
+.chip{height:28px;padding:0 10px;border-radius:10px;border:1px solid var(--hairline2);background:var(--strip);font-weight:500;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.chip.ic{width:28px;padding:0;justify-content:center}
+.chip.repo{color:var(--ink2)}
+.chip.repo b{color:var(--ink);font-weight:600}
+.chip.repo svg{color:var(--ink3)}
+.split{display:inline-flex;height:28px;border-radius:10px;overflow:hidden;font-weight:500;font-size:12.5px;border:1px solid var(--hairline2);background:var(--strip);flex:none;white-space:nowrap}
+.split>button{border:0;background:transparent;display:inline-flex;align-items:center;gap:6px;padding:0 10px}
+.split>button+button{padding:0 6px;border-left:1px solid var(--hairline2)}
+.split.ink{background:var(--ink);border-color:var(--ink);color:#fff}
+.split.ink>button+button{border-left-color:rgba(255,255,255,.2)}
+.split.dash{border-style:dashed;background:transparent;color:var(--ink3)}
+.split.off{opacity:.55;pointer-events:none}
+.seg{display:inline-flex;background:var(--steel);border-radius:10px;padding:3px;gap:2px}
+.seg>button{border:0;background:transparent;height:26px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink2)}
+.seg>button.on{background:var(--strip);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg .n{color:var(--ink3);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:var(--strip-hi);color:var(--ink2);white-space:nowrap;flex:none}
+.pill.r{background:var(--t-red);color:var(--red)}.pill.a{background:var(--t-amber);color:var(--amber-ink)}.pill.g{background:var(--green-solid);color:#17290a}
+.tile{width:28px;height:28px;border-radius:8px;background:var(--strip-hi);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tile.g{background:var(--t-green);color:var(--green)}.tile.a{background:var(--t-amber);color:var(--amber-ink)}.tile.r{background:var(--t-red);color:var(--red)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lbl{font-size:11px;font-weight:600;color:var(--ink3);letter-spacing:.02em}
+.card{background:var(--strip);border:1px solid var(--hairline);border-radius:14px;overflow:hidden}
+.mx-r{display:grid;grid-template-columns:28px minmax(0,1fr) repeat(4,128px) 190px;gap:8px;align-items:center;padding:9px 14px}
+.mx-h{padding-top:12px;padding-bottom:8px;font-size:11px;font-weight:600;color:var(--ink3)}
+.mx-h span{display:inline-flex;align-items:center;gap:6px}
+.mx-w{border-top:1px solid var(--hairline)}
+.mx-w.done{background:var(--t-mag)}
+.grp{display:flex;align-items:center;gap:8px;padding:14px 14px 6px;border-top:1px solid var(--hairline);font-size:12px;font-weight:600;color:var(--ink)}
+.grp small{font-size:11.5px;font-weight:400;color:var(--ink3)}
+.cellpr{min-width:0}
+.pr-top{display:flex;align-items:center;gap:8px}
+.num{color:var(--ink3);flex:none}
+.ttl{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pr-meta{font-size:11px;color:var(--ink3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr-meta b{color:var(--ink2);font-weight:600}
+.acts{display:flex;gap:6px;justify-content:flex-end}
+.c{height:26px;display:flex;align-items:center;gap:6px;padding:0 9px;font-size:11.5px;font-weight:500;background:var(--strip-hi);color:var(--ink3);white-space:nowrap;overflow:hidden;border-radius:7px}
+.c .d{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.c.na .d{background:transparent;border:1.5px solid currentColor}
+.c.ok{background:var(--t-green);color:var(--green)}
+.c.bad{background:var(--t-red);color:var(--red)}
+.c.warn{background:var(--t-amber);color:var(--amber-ink)}
+.c.run{background-color:var(--t-amber);color:var(--amber-ink);background-image:repeating-linear-gradient(-45deg,rgba(196,118,31,.16) 0 6px,transparent 6px 12px);background-size:17px 100%;animation:slide 1s linear infinite}
+.c.go{background:var(--green-solid);color:#17290a;font-weight:600}
+@keyframes slide{to{background-position:17px 0}}
+.done .mx-r{padding-top:8px;padding-bottom:8px;color:var(--magenta)}
+.done .ttl{color:var(--ink)}
+.rest{display:none}
+.done .rest{display:block;grid-column:3/-1;font-size:12px;font-weight:500}
+.tile.m{background:#fff;color:var(--magenta)}
+.mx-w.mrg{background:var(--t-mag)}
+.mrg .c,.mrg .acts{display:none}
+.mrg .rest{display:block;grid-column:3/-1;font-size:12px;font-weight:600;color:var(--magenta)}
+.lg{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--ink3)}
+.lg span{display:inline-flex;align-items:center;gap:6px}
+.lg .c{height:18px;padding:0 7px;font-size:10.5px;border-radius:5px}
+@media (prefers-reduced-motion:reduce){svg.spin,.c.run{animation:none}}
+</style>
+</helmet>
+<div class="ab" style="width:1280px;min-height:1180px">
+<div>
+  <div class="ab-t">E · List: Inbox and Matrix as one, ordered by next move</div>
+  <div class="ab-s">Replaces mocks E (Inbox) and F (Matrix). One flat list across repos, so the page has two layouts: List and Cards. Cards answers "what is open in this repo"; the list answers "what can I do now". Groups run in the order you would act: ready to merge on top, then what is broken, then what needs an update, then what is moving by itself, then parked. Oldest first inside a group; a repo has no priority, it is a label on the row. The five buttons filter to one group (from Inbox), the column heads count what is red or amber (from Matrix). Two merges run in parallel here: #680 has just merged and says so in its own row, #681 is still merging, #512 waits for a click. Merged rows hold their place until no merge is in flight, then fold together into receipts at the bottom (#677), so nothing moves under the pointer while you click the next Merge.</div>
+</div>
+<div class="page">
+  <div class="ph">
+    <div><div class="ph-t">Pull requests</div><div class="ph-s">10 open in 2 repos · polled 12 s ago</div></div>
+    <span class="sp"></span>
+    <button type="button" class="chip"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.7h-2.7"></path></svg>Refresh</button>
+    <span class="seg"><button type="button" class="on">List</button><button type="button">Cards</button></span>
+  </div>
+  <div class="bar">
+    <span class="lbl">Show</span>
+    <span class="seg"><button type="button">Ready to merge <span class="n">3</span></button><button type="button">Needs you <span class="n">2</span></button><button type="button">Update <span class="n">1</span></button><button type="button">In motion <span class="n">3</span></button><button type="button">Parked <span class="n">1</span></button></span>
+    <span class="sp"></span>
+    <button type="button" class="chip repo"><b>backlog-manager</b>7 open · 12 s ago<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.7h-2.7"></path></svg></button>
+    <button type="button" class="chip repo"><b>claude-agents-dashboard</b>3 open · refreshing…<svg class="i spin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"></path></svg></button>
+  </div>
+  <section class="card">
+    <div class="mx-r mx-h">
+      <span></span><span>Pull request</span>
+      <span>Checks <i class="pill r">2</i><i class="pill a">2</i></span>
+      <span>Review</span>
+      <span>Base <i class="pill r">1</i><i class="pill a">2</i></span>
+      <span>Merge <i class="pill g">2</i></span>
+      <span></span>
+    </div>
+    <sc-for list="{{ rows }}" as="pr" hint-placeholder-count="10">
+        <sc-if value="{{ pr.head }}" hint-placeholder-val="{{ false }}"><div class="grp">{{pr.gname}} <span class="pill">{{pr.gcount}}</span><small>{{pr.ghint}}</small></div></sc-if>
+        <div class="mx-w {{pr.state}}">
+          <div class="mx-r">
+            <span class="tile {{pr.tone}}"><svg class="i {{pr.spin}}" viewBox="0 0 16 16" aria-hidden="true"><path d="{{pr.icon}}"></path></svg></span>
+            <div class="cellpr">
+              <div class="pr-top"><span class="mono num">#{{pr.n}}</span><span class="ttl">{{pr.title}}</span></div>
+              <div class="pr-meta"><b>{{pr.repo}}</b> · <span class="mono">{{pr.branch}}</span> · opened {{pr.age}} ago</div>
+            </div>
+            <span class="c {{pr.c1}}"><i class="d"></i>{{pr.t1}}</span>
+            <span class="c {{pr.c2}}"><i class="d"></i>{{pr.t2}}</span>
+            <span class="c {{pr.c3}}"><i class="d"></i>{{pr.t3}}</span>
+            <span class="c {{pr.c4}}"><i class="d"></i>{{pr.t4}}</span>
+            <span class="rest">{{pr.rest}}</span>
+            <span class="acts">
+              <span class="split {{pr.btn}}"><button type="button"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="{{pr.bicon}}"></path></svg>{{pr.label}}</button><button type="button" aria-label="Merge options"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"></path></svg></button></span>
+              <button type="button" class="chip ic" aria-label="Open on GitHub"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5H3.5v9h9V10M9 3h4v4M13 3 7.5 8.5"></path></svg></button>
+            </span>
+          </div>
+        </div>
+    </sc-for>
+    <div class="mx-w done">
+      <div class="mx-r">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true" style="margin-left:7px"><path d="m3.5 8.5 3 3 6-7"></path></svg>
+        <div class="cellpr"><div class="pr-top"><span class="mono num">#677</span><span class="ttl">fix(jira): keep a picked status chip when no ticket has it</span></div></div>
+        <span class="rest">Merged into main · squash · 2 m ago · backlog-manager</span>
+      </div>
+    </div>
+  </section>
+  <div class="lg">
+    <span><i class="c ok">fine</i></span><span><i class="c warn">yours to fix</i></span><span><i class="c bad">broken</i></span><span><i class="c run">moving</i></span><span><i class="c go">ready</i></span><span><i class="c na">not yet</i></span>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1180}}'>
+class Component extends DCLogic {
+renderVals() {
+var I = {
+  tick: 'm3.5 8.5 3 3 6-7',
+  cross: 'm4.5 4.5 7 7M11.5 4.5l-7 7',
+  clock: 'M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 5v3.2l2 1.3',
+  spin: 'M8 2.5a5.5 5.5 0 1 0 5.5 5.5',
+  up: 'M8 12.5v-9M4.5 7 8 3.5 11.5 7',
+  merge: 'M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4',
+  robot: 'M4 6.5h8v6H4zM8 4v2.5M6.5 9.5v.01M9.5 9.5v.01'
+};
+var BM = 'backlog-manager', CAD = 'claude-agents-dashboard';
+function P(repo, n, title, tone, icon, cells, branch, age, btn, label, bicon, state, rest) {
+  return {
+    repo: repo, n: n, title: title, tone: tone, icon: I[icon], spin: icon === 'spin' ? 'spin' : '', state: state || '', rest: rest || '',
+    c1: cells[0][0], t1: cells[0][1], c2: cells[1][0], t2: cells[1][1], c3: cells[2][0], t3: cells[2][1], c4: cells[3][0], t4: cells[3][1],
+    branch: branch, age: age, btn: btn, label: label, bicon: I[bicon]
+  };
+}
+function G(name, hint, rows) { return { name: name, hint: hint, rows: rows, count: rows.length }; }
+var none = ['na', 'not required'];
+var groups = [
+  G('Ready to merge', 'one click each', [
+    P(BM, 680, 'fix(jira): keep the drag ghost inside its lane', 'm', 'merge', [['ok', '9 passed'], none, ['ok', 'up to date'], ['go', 'ready']], 'execute/672 → main', '9h', 'off', 'Merged', 'merge', 'mrg', 'Merged into main · squash · just now'),
+    P(BM, 681, 'feat(prs): refresh control on the PRs band', '', 'spin', [['ok', '9 passed'], none, ['ok', 'up to date'], ['run', 'merging…']], 'execute/679 → main', '6h', 'off', 'Merging…', 'merge'),
+    P(CAD, 512, 'fix(hooks): kill-guard anchors under the session cwd', 'g', 'tick', [['ok', '6 passed'], ['ok', 'approved'], ['ok', 'up to date'], ['go', 'ready']], 'fix/kill-guard-cwd → main', '25m', 'ink', 'Merge', 'merge')
+  ]),
+  G('Needs you', 'failing checks, conflicts, changes requested', [
+    P(BM, 682, 'refactor(agents): one ordered item-block ladder', 'r', 'cross', [['bad', '2 of 9 failing'], none, ['ok', 'up to date'], ['na', 'blocked']], 'execute/668 → main', '5h', 'dash', 'Blocked', 'merge'),
+    P(BM, 683, 'feat(runs): stage track on the archive rows', 'g', 'tick', [['ok', '9 passed'], none, ['bad', 'conflicts'], ['na', 'blocked']], 'execute/661 → main', '2h', '', 'Resolve', 'robot')
+  ]),
+  G('Update', 'behind its base', [
+    P(BM, 684, 'docs(subsystems): tracker poller intervals', 'g', 'tick', [['ok', '9 passed'], none, ['warn', 'behind main'], ['na', 'update first']], 'groom/655 → main', '14m', '', 'Update', 'up')
+  ]),
+  G('In motion', 'nothing to do yet', [
+    P(CAD, 509, 'chore(deps): bump vite to 7.2', 'g', 'tick', [['ok', '6 passed'], ['ok', 'approved'], ['run', 'computing'], ['na', 'waiting']], 'deps/vite-7.2 → main', '3d', '', 'Merge', 'merge'),
+    P(BM, 678, 'feat(hub): open-PRs widget on the hub', 'a', 'spin', [['run', '2 of 9 running'], none, ['ok', 'up to date'], ['na', 'after checks']], 'execute/670 → main', '2d', '', 'Auto-merge', 'clock'),
+    P(BM, 679, 'feat(tick): hold a tick while usage is capped', 'a', 'spin', [['run', '4 of 9 running'], none, ['ok', 'up to date'], ['run', 'auto · squash']], 'execute/674 → main', '1d', '', 'Auto-merge on', 'clock')
+  ]),
+  G('Parked', 'drafts and blocks GitHub does not name', [
+    P(CAD, 511, 'feat(dashboard): remote answers on the phone card', 'r', 'cross', [['bad', '1 of 6 failing'], ['na', 'draft'], ['ok', 'up to date'], ['na', 'draft']], 'feat/remote-answers → main', '1d', 'dash', 'Blocked', 'merge')
+  ])
+];
+var rows = [];
+groups.forEach(function (g) {
+  g.rows.forEach(function (p, i) {
+    p.head = i === 0; p.gname = g.name; p.gcount = g.count; p.ghint = g.hint;
+    rows.push(p);
+  });
+});
+return { rows: rows };
+}
+}
+</script>
+</body>
+</html>

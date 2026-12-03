@@ -14,8 +14,8 @@ import {
 } from '../../../shared/types';
 
 /**
- * The PRs page's routes (spec 2026-10-29-source-sections-design.md, Goal 2): one read and the board's three pull-request writes — merge, auto-merge,
- * update-branch, nothing else. Every one is a GitHub API call made by `PullRequestsService` through the one `GithubClient`; none runs git, so "the server
+ * The PRs page's routes (spec 2026-10-29-source-sections-design.md, Goal 2): one read, a forcing read (`POST /api/prs/refresh`) and the board's three pull-request writes — merge,
+ * auto-merge, update-branch, nothing else. Every one is a GitHub API call made by `PullRequestsService` through the one `GithubClient`; none runs git, so "the server
  * never writes git" holds.
  *
  * `GET /api/prs` is unguarded, like every read here. The three POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
@@ -97,6 +97,20 @@ export class PullsController {
   @Get()
   list(): Promise<PullRequestsPayload> {
     return this.prs.list();
+  }
+
+  /**
+   * `POST /api/prs/refresh` — `{ repo? }`; `200` the fresh `PullRequestsPayload`. Unnamed forces every repo the list reads, named forces that one. A read, not a
+   * write: it asks GitHub and changes nothing there, so the "three writes" rule holds. Guarded all the same, because it spends GraphQL budget on a cross-origin
+   * form's say-so otherwise. 400 here for a malformed `repo`, then the service's 404 / no-token ladder.
+   */
+  @Post('refresh')
+  @HttpCode(200)
+  @UseGuards(SameOriginPostGuard)
+  refresh(@Body() body: unknown): Promise<PullRequestsPayload> {
+    const b = fieldsOf(body);
+    if (b.repo !== undefined && !isRepo(b.repo)) throw new HttpException({ error: 'repo must be an owner/name repository' }, 400);
+    return this.prs.forceRefresh(b.repo ?? null);
   }
 
   /** `POST /api/prs/merge` — `{ repo, number, method, headSha }`; `200` `merged` or `already-merged`. */

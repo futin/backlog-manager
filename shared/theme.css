@@ -41,6 +41,10 @@
      task-39 moved Archive onto BoardColumn and the section ticks went with it; that is not the same as losing every job, which is what the prose ref-4 was
      filed against said. test/guards/design-guards.test.ts's guard 8 pins both halves — the reader exists, and every theme block declares the token. */
   --magenta:#cf6f9e;          /* Task subagent / kaizen */
+  /* GitHub › PRs' merged-in-place row and receipt (spec 2026-12-02-prs-track-redesign-design.md §4.3): its own token, per palette, because `--magenta` is
+     pink here, in graphite and in nightshift, and "merged" reads as GitHub's purple. Amber is the one palette that keeps its warm accent for it (its whole
+     range is warm), and daylight's `--magenta` is already that purple, so those two equal their `--magenta`. */
+  --merged:#a58ae8;
   --on-accent:#0c1220;        /* ink ON a filled accent (the amber Send button) */
   --scrim:rgba(4,8,16,.66);   /* drawer backdrop */
   --shadow:rgba(0,0,0,.4);    /* card lift — lighter themes need far less */
@@ -108,7 +112,7 @@
   --edge:rgba(255,255,255,.05);--hairline:#33363b;--hairline2:#43474e;
   --ink:#e4e5e7;--ink2:#a6a9ae;--ink3:#6d7176;
   --green:#5ac98a;--amber:#e6a445;--mustard:#c8b45e;--cyan:#6fc5cf;
-  --red:#dd5f4c;--magenta:#c47fa4;
+  --red:#dd5f4c;--magenta:#c47fa4;--merged:#a892e4;
   --on-accent:#111214;--scrim:rgba(0,0,0,.66);
   --shadow:rgba(0,0,0,.45);--shadow2:rgba(0,0,0,.55);
   --fill-live:var(--amber);--fill-progress:var(--green);--on-fill:var(--on-accent);
@@ -122,7 +126,7 @@
   --edge:rgba(255,176,58,.07);--hairline:#3a2f18;--hairline2:#544425;
   --ink:#ffcf7a;--ink2:#c69a4f;--ink3:#8a6a35;
   --green:#c8d24a;--amber:#ffb03a;--mustard:#e0a63c;--cyan:#ffc76b;
-  --red:#e2603a;--magenta:#e0975a;
+  --red:#e2603a;--magenta:#e0975a;--merged:#e0975a;
   --on-accent:#0a0805;--scrim:rgba(10,6,0,.72);
   --shadow:rgba(0,0,0,.55);--shadow2:rgba(0,0,0,.65);
   --fill-live:var(--amber);--fill-progress:var(--green);--on-fill:var(--on-accent);
@@ -135,7 +139,7 @@
   --edge:rgba(255,255,255,.05);--hairline:#204030;--hairline2:#2d5641;
   --ink:#d7ecdf;--ink2:#94b7a4;--ink3:#5e7e6c;
   --green:#4fe09a;--amber:#ffbe52;--mustard:#cfc55e;--cyan:#54cfba;
-  --red:#e2664b;--magenta:#c982ad;
+  --red:#e2664b;--magenta:#c982ad;--merged:#a794e2;
   --on-accent:#07120d;--scrim:rgba(2,10,7,.68);
   --shadow:rgba(0,0,0,.42);--shadow2:rgba(0,0,0,.52);
   --fill-live:var(--amber);--fill-progress:var(--green);--on-fill:var(--on-accent);
@@ -180,7 +184,7 @@
   --green:#38631a;--green-solid:#7dc242;
   --amber:#c4761f;--amber-solid:#c4761f;--amber-text:var(--ink);--amber-ink:#8a5214;
   --mustard:#5f530b;--cyan:#306c0f;
-  --red:#b03b28;--magenta:#6b52a8;
+  --red:#b03b28;--magenta:#6b52a8;--merged:#6b52a8;
   --on-accent:#ffffff;--scrim:rgba(19,19,19,.28);
   --shadow:rgba(0,0,0,.06);--shadow2:rgba(0,0,0,.1);
   /* The literal ramp fills (--orange-400 / --green-500, DESIGN.md §2): with the -solid marks above, the places in the palette a colour is allowed to be

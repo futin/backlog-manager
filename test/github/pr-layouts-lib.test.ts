@@ -1,35 +1,39 @@
 import {
+  byCreated,
+  byRepoName,
   cardRepos,
   checksGlyph,
   checksTone,
-  columnCounts,
   DEPARTED_KEEP,
   departedOutcomes,
   emptyRepoNote,
   isNoAccess,
-  LEVEL_DOT,
   needsYouCount,
   levelCounts,
-  MATRIX_COLUMNS,
-  MATRIX_LABEL,
-  matrixCells,
   newestPolledAt,
   openPrCount,
   openRepoCount,
   parseLayout,
+  PR_GROUP_HINT,
+  PR_GROUPS,
+  PR_GROUP_LABEL,
   PR_LAYOUT_OPTIONS,
+  prGroup,
+  pressBusy,
+  trackCounts,
   prLevel,
-  prPills,
-  primaryKey,
   prSeverity,
   rankPrs,
   repoShortName,
   splitReach,
   transientFailures
 } from '../../client/src/lib/pr-layouts';
-import { groupRepos, mergeBlock, prChips, updateBlock, type PrOutcome } from '../../client/src/lib/prs';
+import { groupRepos, mergeBlock, updateBlock, type PrOutcome } from '../../client/src/lib/prs';
 import { repo, row } from '../helpers/pr-fixtures';
 import type { PullRequestRow } from '../../shared/types';
+
+/** No repo holds a held row or a receipt: `cardRepos` / `emptyRepoNote`'s third argument for every case that is not about them. */
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * The PRs layouts' triage derivations (`docs/superpowers/specs/2026-10-29-prs-layouts-design.md`: Level of a PR, Rank, Layout key). Fixtures set every field
@@ -147,21 +151,142 @@ describe('rankPrs', () => {
 });
 
 describe('layout key', () => {
-  it('parseLayout reads a known value and falls back to inbox for anything else', () => {
+  it('parseLayout reads cards, and maps the retired inbox and matrix and anything unknown to list', () => {
     expect(parseLayout('cards')).toBe('cards');
-    expect(parseLayout('matrix')).toBe('matrix');
-    expect(parseLayout('inbox')).toBe('inbox');
-    for (const v of ['bogus', null, 3, undefined, {}]) expect(parseLayout(v)).toBe('inbox');
+    expect(parseLayout('list')).toBe('list');
+    expect(parseLayout('inbox')).toBe('list');
+    expect(parseLayout('matrix')).toBe('list');
+    for (const v of ['bogus', null, 3, undefined, {}]) expect(parseLayout(v)).toBe('list');
   });
 
-  it('PR_LAYOUT_OPTIONS offers the three layouts in the switcher\'s order, every one of them at every width', () => {
+  it("PR_LAYOUT_OPTIONS offers List and Cards in the switcher's order", () => {
     expect(PR_LAYOUT_OPTIONS).toEqual([
-      { value: 'inbox', label: 'Inbox' },
-      { value: 'matrix', label: 'Matrix' },
+      { value: 'list', label: 'List' },
       { value: 'cards', label: 'Cards' }
     ]);
     // The options are the whole of `PrLayout`: a value `parseLayout` can return is a value the switcher can show as selected.
-    expect(PR_LAYOUT_OPTIONS.map((o) => o.value)).toEqual(['inbox', 'matrix', 'cards'].map(parseLayout));
+    expect(PR_LAYOUT_OPTIONS.map((o) => o.value)).toEqual(['list', 'cards'].map(parseLayout));
+  });
+});
+
+describe('prGroup', () => {
+  const r = repo();
+  const g = (over: Partial<PullRequestRow>, rp = r, updating = false) => prGroup(row(over), rp, { updating });
+
+  it.each([
+    ['failing draft', { draft: true, checks: 'failure' }, 'parked'],
+    ['behind + failing', { mergeState: 'behind', checks: 'failure' }, 'needs-you'],
+    ['behind + running', { mergeState: 'behind', checks: 'pending' }, 'update'],
+    ['armed + behind', { mergeState: 'behind', autoMerge: { method: 'squash' } }, 'in-motion'],
+    ['armed, checks success', { checks: 'success', autoMerge: { method: 'squash' } }, 'in-motion'],
+    ['pending', { checks: 'pending' }, 'in-motion'],
+    ['mergeable unknown', { mergeable: 'unknown' }, 'in-motion'],
+    ['clean', {}, 'ready'],
+    ['checks unknown, clean', { checks: 'unknown' }, 'ready'],
+    ['review required', { review: 'review-required' }, 'parked'],
+    ['unstable', { mergeState: 'unstable' }, 'parked'],
+    ['changes requested', { review: 'changes-requested' }, 'needs-you'],
+    ['conflicting', { mergeable: 'conflicting' }, 'needs-you']
+  ] as const)('%s → %s', (_n, over, want) => {
+    expect(g(over as unknown as Partial<PullRequestRow>)).toBe(want);
+  });
+
+  it('sync off parks a clean row, and an armed one too (rule 2 before 5)', () => {
+    const off = repo({ syncOff: 'off' as never });
+    expect(g({}, off)).toBe('parked');
+    expect(g({ autoMerge: { method: 'squash' } as never }, off)).toBe('parked');
+  });
+
+  it('no allowed merge method parks', () => {
+    expect(g({}, repo({ methods: [] }))).toBe('parked');
+  });
+
+  it('a behind fork that refuses edits still lands in update — updateBlock is not consulted (spec §4.6 rule 4)', () => {
+    expect(updateBlock(row({ mergeState: 'behind', crossRepository: true, maintainerCanModify: false }), repo(), false)).toBe('fork does not allow edits');
+    expect(g({ mergeState: 'behind', crossRepository: true, maintainerCanModify: false })).toBe('update');
+  });
+
+  it('the update mark moves a behind row to update and a settled row to in-motion; without it the same row is ready', () => {
+    expect(g({ mergeState: 'behind' }, r, true)).toBe('update');
+    expect(g({ checks: 'success' }, r, true)).toBe('in-motion');
+    expect(g({ checks: 'success' }, r, false)).toBe('ready');
+  });
+});
+
+describe('PR_GROUPS and hints', () => {
+  it('draws ready, needs-you, update, in-motion, parked', () => {
+    expect(PR_GROUPS).toEqual(['ready', 'needs-you', 'update', 'in-motion', 'parked']);
+    expect(PR_GROUPS.map((k) => PR_GROUP_LABEL[k])).toEqual(['Ready to merge', 'Needs you', 'Update', 'In motion', 'Parked']);
+  });
+
+  it('PR_GROUP_HINT is the spec words', () => {
+    expect(PR_GROUP_HINT).toEqual({
+      ready: 'checks passed, nothing in the way',
+      'needs-you': 'failing, conflicting or changes asked for',
+      update: 'behind the base — update first',
+      'in-motion': 'running, armed or still computing — no click needed',
+      parked: 'drafts, sync off, waiting on a review, blocks GitHub does not name'
+    });
+  });
+});
+
+describe('byCreated', () => {
+  const ago = (ms: number) => new Date(Date.UTC(2026, 11, 3) - ms).toISOString();
+  const H = 3600_000;
+  it('sorts oldest first by createdAt, never by updatedAt', () => {
+    const rows = [
+      row({ number: 12, createdAt: ago(H), updatedAt: ago(0) }),
+      row({ number: 10, createdAt: ago(72 * H), updatedAt: ago(0) }),
+      row({ number: 11, createdAt: ago(48 * H), updatedAt: ago(100 * H) })
+    ];
+    expect(rows.sort(byCreated).map((p) => p.number)).toEqual([10, 11, 12]);
+  });
+
+  it('ties by number; missing or unparseable createdAt sorts after every dated row', () => {
+    const rows = [
+      row({ number: 5, createdAt: '' }),
+      row({ number: 9, createdAt: ago(H) }),
+      row({ number: 4, createdAt: 'garbage' }),
+      row({ number: 8, createdAt: ago(H) })
+    ];
+    expect(rows.sort(byCreated).map((p) => p.number)).toEqual([8, 9, 4, 5]);
+  });
+});
+
+describe('pressBusy', () => {
+  it("is this repo's own press or an unnamed one, and nothing else", () => {
+    expect(pressBusy(null, 'futin/a')).toBe(false);
+    expect(pressBusy({ repo: null }, 'futin/a')).toBe(true);
+    expect(pressBusy({ repo: 'futin/a' }, 'futin/a')).toBe(true);
+    expect(pressBusy({ repo: 'futin/b' }, 'futin/a')).toBe(false);
+  });
+});
+
+describe('byRepoName', () => {
+  it('orders by full name', () => {
+    const repos = [repo({ repo: 'futin/b' }), repo({ repo: 'zeta/c' }), repo({ repo: 'futin/a' })];
+    expect(repos.sort(byRepoName).map((x) => x.repo)).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+  });
+});
+
+describe('trackCounts', () => {
+  const r = repo();
+  it('counts bad, warn and go per cell, leaving run out', () => {
+    const c = trackCounts([
+      { pr: row({ number: 1, checks: 'failure' }), repo: r },
+      { pr: row({ number: 2, review: 'review-required' }), repo: r },
+      { pr: row({ number: 3, checks: 'pending' }), repo: r },
+      { pr: row({ number: 4 }), repo: r }
+    ]);
+    expect(c.checks).toEqual({ bad: 1, warn: 0, go: 0 });
+    expect(c.review).toEqual({ bad: 0, warn: 1, go: 0 });
+    expect(c.merge.go).toBe(1);
+    // Every Base here reads `up to date`, an `ok` tone: counted as nothing, never as go.
+    expect(c.base).toEqual({ bad: 0, warn: 0, go: 0 });
+  });
+
+  it('a behind PR counts Base warn 1 (cells are read without the update mark)', () => {
+    expect(trackCounts([{ pr: row({ mergeState: 'behind' }), repo: r }]).base.warn).toBe(1);
   });
 });
 
@@ -233,76 +358,6 @@ describe('page-level readings', () => {
   });
 });
 
-describe('primaryKey', () => {
-  it('a behind PR whose update the strip would let through has update as its primary', () => {
-    const pr = row({ mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(pr, repo({ autoMergeAllowed: true }), false)).toBeNull();
-    expect(primaryKey(pr, repo({ autoMergeAllowed: true }), false)).toBe('update');
-  });
-
-  it('a ready quiet PR on a repo without auto-merge has merge as its primary', () => {
-    expect(primaryKey(row({ review: 'approved', checks: 'success' }), repo({ autoMergeAllowed: false }), false)).toBe('merge');
-  });
-
-  it('a PR merge would refuse has no primary, and the refusal is the one the action strip already says', () => {
-    const failing = row({ checks: 'failure' });
-    const r = repo();
-    expect(mergeBlock(failing, r)).toBe('checks failing');
-    expect(primaryKey(failing, r, false)).toBeNull();
-  });
-
-  it('a draft has no primary', () => {
-    expect(primaryKey(row({ draft: true }), repo(), false)).toBeNull();
-  });
-
-  it('a quiet PR that is not ready for a person (worth a look) has no primary either, unless it is behind', () => {
-    expect(primaryKey(row({ review: 'review-required' }), repo(), false)).toBeNull();
-  });
-
-  it('armed auto-merge keeps the merge primary on a repo whose setting is now off: the primary reads the PR and mergeBlock, not the setting', () => {
-    const armed = row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } });
-    expect(mergeBlock(armed, repo({ autoMergeAllowed: false }))).toBeNull();
-    expect(primaryKey(armed, repo({ autoMergeAllowed: false }), false)).toBe('merge');
-  });
-
-  it('a behind PR whose update the strip would refuse has no primary — a filled key that is disabled would be the opposite of the merge rule', () => {
-    const fork = row({ mergeState: 'behind', canUpdateBranch: false, crossRepository: true, maintainerCanModify: false });
-    expect(updateBlock(fork, repo(), false)).toBe('fork does not allow edits');
-    expect(primaryKey(fork, repo(), false)).toBeNull();
-    // GitHub's `viewerCanUpdateBranch` alone no longer refuses a behind PR (claude-agents-dashboard#493), so update stays its primary.
-    expect(primaryKey(row({ mergeState: 'behind', canUpdateBranch: false }), repo(), false)).toBe('update');
-    const synced = repo({ syncOff: 'sync is off for futin/x — turn it on in GitHub › Settings' });
-    expect(primaryKey(row({ mergeState: 'behind', canUpdateBranch: true }), synced, false)).toBeNull();
-  });
-
-  it('a draft that is behind still makes update the primary, because updateBlock does not refuse a draft', () => {
-    const draftBehind = row({ draft: true, mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(draftBehind, repo(), false)).toBeNull();
-    expect(primaryKey(draftBehind, repo(), false)).toBe('update');
-  });
-
-  it('a behind PR that is updating has no primary: the update was asked for, and a behind PR is never quiet enough for merge to take over', () => {
-    const behind = row({ mergeState: 'behind', canUpdateBranch: true });
-    expect(updateBlock(behind, repo(), true)).toBe('updating…');
-    // The pair pins the third argument: the same PR and repo, asked before and after the mark.
-    expect(primaryKey(behind, repo(), false)).toBe('update');
-    expect(primaryKey(behind, repo(), true)).toBeNull();
-    // A draft is quiet, so it is the case where `merge` could have taken over — it does not, because a draft is refused by mergeBlock.
-    const draftBehind = row({ draft: true, mergeState: 'behind', canUpdateBranch: true });
-    expect(primaryKey(draftBehind, repo(), true)).toBeNull();
-  });
-
-  it('a quiet PR whose auto-merge is armed and whose checks are pending has no merge primary: GitHub will merge it itself', () => {
-    const armed = row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' }, checks: 'pending', mergeState: 'blocked' });
-    expect(prLevel(armed)).toBe('quiet');
-    expect(primaryKey(armed, repo({ autoMergeAllowed: true }), false)).toBeNull();
-  });
-
-  it('a repo with no allowed method has no merge primary', () => {
-    expect(primaryKey(row({ review: 'approved', checks: 'success' }), repo({ methods: [] }), false)).toBeNull();
-  });
-});
-
 describe('cardRepos', () => {
   const populated = repo({ repo: 'a/x', prs: [row({ number: 41, headSha: 'b'.repeat(40) })], total: 1 });
   const emptyOk = repo({ repo: 'a/y', polledAt: '2026-10-29T10:20:00Z' });
@@ -310,23 +365,29 @@ describe('cardRepos', () => {
   const outcomes: Record<string, PrOutcome> = { 'a/z#4': { text: 'merged', kind: 'ok' } };
 
   it('keeps a repo with a row and a repo with a departed outcome, drops an empty one, and keeps the order it was given', () => {
-    expect(cardRepos([populated, emptyOk, emptyDeparted], outcomes).map((r) => r.repo)).toEqual(['a/x', 'a/z']);
-    // The order is the caller's (`groupRepos`'), not a sort: the same three, reversed, come back reversed.
-    expect(cardRepos([emptyDeparted, emptyOk, populated], outcomes).map((r) => r.repo)).toEqual(['a/z', 'a/x']);
+    expect(cardRepos([populated, emptyOk, emptyDeparted], outcomes, NONE).map((r) => r.repo)).toEqual(['a/x', 'a/z']);
+    // The order is the caller's (the page's by-name `byRepoName`), not a sort: the same three, reversed, come back reversed.
+    expect(cardRepos([emptyDeparted, emptyOk, populated], outcomes, NONE).map((r) => r.repo)).toEqual(['a/z', 'a/x']);
   });
 
   it('returns the repo objects themselves, so a card reads the same fields the page does', () => {
-    const [first, second] = cardRepos([populated, emptyOk, emptyDeparted], outcomes);
+    const [first, second] = cardRepos([populated, emptyOk, emptyDeparted], outcomes, NONE);
     expect(first).toBe(populated);
     expect(second).toBe(emptyDeparted);
   });
 
   it('an updating outcome is not a departed line, so an empty repo that only has one is not a card', () => {
-    expect(cardRepos([emptyOk], { 'a/y#9': { text: 'updating…', kind: 'updating' } })).toEqual([]);
+    expect(cardRepos([emptyOk], { 'a/y#9': { text: 'updating…', kind: 'updating' } }, NONE)).toEqual([]);
   });
 
   it('no repos and no outcomes draw no card', () => {
-    expect(cardRepos([], {})).toEqual([]);
+    expect(cardRepos([], {}, NONE)).toEqual([]);
+  });
+
+  it('keeps an empty repo that holds a held row or a receipt (spec 2026-12-02 §4.5, edge 23), and only that repo', () => {
+    // `a/y` lists nothing and owes no outcome line, but a merge of its PR is held or folded: its card stays. `a/z` holds nothing and stays out.
+    const emptyOther = repo({ repo: 'a/w', polledAt: '2026-10-29T10:40:00Z' });
+    expect(cardRepos([populated, emptyOk, emptyOther], {}, new Set(['a/y'])).map((r) => r.repo)).toEqual(['a/x', 'a/y']);
   });
 });
 
@@ -342,120 +403,50 @@ describe('emptyRepoNote', () => {
   const departed: Record<string, PrOutcome> = { 'a/e4#9': { text: 'merged', kind: 'ok' } };
 
   it('says nothing when no repo is empty', () => {
-    expect(emptyRepoNote([populated], {})).toBeNull();
-    expect(emptyRepoNote([], {})).toBeNull();
+    expect(emptyRepoNote([populated], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([], {}, NONE)).toBeNull();
   });
 
   it('counts one empty ok repo beside a card: `1 repo with no open PRs`', () => {
-    expect(emptyRepoNote([populated, emptyOk], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('counts a sync-off empty repo — it was read, and it has nothing open: `2 repos with no open PRs`', () => {
-    expect(emptyRepoNote([populated, emptyOk, emptySyncOff], {})).toBe('2 repos with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk, emptySyncOff], {}, NONE)).toBe('2 repos with no open PRs');
   });
 
   it('does not count an empty repo that has not been read yet: it may have PRs this page has not seen', () => {
-    expect(emptyRepoNote([populated, emptyUnread], {})).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyUnread], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyUnread], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyUnread], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('does not count an empty repo that has a departed outcome: it is a card, with its line', () => {
-    expect(emptyRepoNote([populated, emptyDeparted], departed)).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyDeparted], departed)).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyDeparted], departed, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyDeparted], departed, NONE)).toBe('1 repo with no open PRs');
+  });
+
+  it('does not count an empty repo that holds a held row or a receipt: it is a card (edge 23)', () => {
+    expect(emptyRepoNote([populated, emptyOk, emptyOk2], {}, new Set(['a/e1']))).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk], {}, new Set(['a/e1']))).toBeNull();
+    // Nothing else drawn, but the held repo's card is: the count still has a card to sit beside, so it is not swallowed by `no open pull requests`.
+    expect(emptyRepoNote([emptyOk, emptyOk2], {}, new Set(['a/e1']))).toBe('1 repo with no open PRs');
   });
 
   it('does not count a repo whose last read failed: it is not known to be empty, it has its own `Can\'t read` line', () => {
-    expect(emptyRepoNote([populated, emptyLimited], {})).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyLimited], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyLimited], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyLimited], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('is null when nothing is drawn at all: two empty ok repos and nothing else is `no open pull requests`, not a count of two', () => {
-    expect(cardRepos([emptyOk, emptyOk2], {})).toEqual([]);
+    expect(cardRepos([emptyOk, emptyOk2], {}, NONE)).toEqual([]);
     expect(transientFailures([emptyOk, emptyOk2])).toEqual([]);
-    expect(emptyRepoNote([emptyOk, emptyOk2], {})).toBeNull();
-    expect(emptyRepoNote([emptyOk], {})).toBeNull();
+    expect(emptyRepoNote([emptyOk, emptyOk2], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([emptyOk], {}, NONE)).toBeNull();
   });
 
   it('keeps the count when a failed repo is drawn beside the empty ok ones: the `Can\'t read` line is drawn, `no open pull requests` is not', () => {
-    expect(emptyRepoNote([emptyOk, emptyLimited], {})).toBe('1 repo with no open PRs');
-    expect(emptyRepoNote([emptyOk, emptyOk2, emptyLimited], {})).toBe('2 repos with no open PRs');
-  });
-});
-
-describe('matrixCells', () => {
-  it('names the columns and their labels', () => {
-    expect(MATRIX_COLUMNS).toEqual(['checks', 'review', 'mergeable', 'base', 'autoMerge']);
-    expect(MATRIX_LABEL).toEqual({ checks: 'Checks', review: 'Review', mergeable: 'Mergeable', base: 'Base', autoMerge: 'Auto-merge' });
-  });
-
-  it('reads checks and review from their own facts', () => {
-    expect(matrixCells(row({ checks: 'success' }), false).checks).toEqual({ text: 'passing', tone: 'ok' });
-    expect(matrixCells(row({ checks: 'pending' }), false).checks).toEqual({ text: 'running', tone: 'live' });
-    expect(matrixCells(row({ checks: 'none' }), false).checks).toEqual({ text: '—', tone: 'na' });
-    // Never `running` or `passing`: the token could not read them, and a cell that guessed would be a claim GitHub refused to make.
-    expect(matrixCells(row({ checks: 'unknown' }), false).checks).toEqual({ text: 'unknown', tone: 'na' });
-    // Sized by GitHub's tallies when they back the word; the tone is the word's either way.
-    const counted = (checks: PullRequestRow['checks'], total: number, failing: number, running: number) =>
-      matrixCells(row({ checks, checkCounts: { total, failing, running } }), false).checks;
-    expect(counted('failure', 7, 2, 3)).toEqual({ text: '2 of 7 failing', tone: 'bad' });
-    expect(counted('pending', 7, 0, 3)).toEqual({ text: '3 of 7 running', tone: 'live' });
-    expect(counted('success', 7, 0, 0)).toEqual({ text: '7 passing', tone: 'ok' });
-    expect(counted('pending', 3, 0, 0)).toEqual({ text: 'running', tone: 'live' });
-    expect(matrixCells(row({ review: 'approved' }), false).review).toEqual({ text: 'approved', tone: 'ok' });
-    expect(matrixCells(row({ review: 'changes-requested' }), false).review).toEqual({ text: 'changes', tone: 'bad' });
-    expect(matrixCells(row({ review: 'review-required' }), false).review).toEqual({ text: 'required', tone: 'meh' });
-    expect(matrixCells(row({ review: null }), false).review).toEqual({ text: '—', tone: 'na' });
-  });
-
-  it('a cell ignores draft: failing checks on a draft are a red Checks cell', () => {
-    expect(matrixCells(row({ draft: true, checks: 'failure' }), false).checks).toEqual({ text: 'failing', tone: 'bad' });
-  });
-
-  it('mergeable: conflicts, computing, an unnamed block, and otherwise mergeable', () => {
-    expect(matrixCells(row({ mergeable: 'conflicting' }), false).mergeable).toEqual({ text: 'conflicts', tone: 'bad' });
-    expect(matrixCells(row({ mergeable: 'unknown' }), false).mergeable).toEqual({ text: 'computing', tone: 'live' });
-    expect(matrixCells(row({ mergeState: 'blocked' }), false).mergeable).toEqual({ text: 'blocked', tone: 'meh' });
-    expect(matrixCells(row({ mergeState: 'unstable' }), false).mergeable).toEqual({ text: 'unstable', tone: 'meh' });
-    expect(matrixCells(row(), false).mergeable).toEqual({ text: 'mergeable', tone: 'ok' });
-  });
-
-  it('a block with a name (a review is required) is not shown as blocked in Mergeable', () => {
-    expect(matrixCells(row({ mergeState: 'blocked', review: 'review-required' }), false).mergeable).toEqual({ text: 'mergeable', tone: 'ok' });
-  });
-
-  it('base: updating wins over behind, behind is meh, otherwise up to date', () => {
-    expect(matrixCells(row({ mergeState: 'behind' }), true).base).toEqual({ text: 'updating…', tone: 'live' });
-    expect(matrixCells(row({ mergeState: 'behind' }), false).base).toEqual({ text: 'behind', tone: 'meh' });
-    expect(matrixCells(row(), false).base).toEqual({ text: 'up to date', tone: 'ok' });
-  });
-
-  it('autoMerge: the armed method, else not applicable', () => {
-    expect(matrixCells(row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } }), false).autoMerge).toEqual({ text: 'squash', tone: 'live' });
-    expect(matrixCells(row(), false).autoMerge).toEqual({ text: '—', tone: 'na' });
-  });
-});
-
-describe('columnCounts', () => {
-  it('counts the rows whose cell is bad or meh, per column', () => {
-    const r = repo({ prs: [row({ number: 1, checks: 'failure' }), row({ number: 2, review: 'review-required' }), row({ number: 3, review: 'approved', checks: 'success' })] });
-    expect(columnCounts(rankPrs([r]))).toEqual({ checks: 1, review: 1, mergeable: 0, base: 0, autoMerge: 0 });
-  });
-
-  it('counts a behind row in Base whether or not its update was asked for: the header says how many are behind, the cell says what is happening to one', () => {
-    // Two behind rows. One of them is being updated — the page knows that, `columnCounts` no longer asks — and both still count.
-    const r = repo({
-      prs: [row({ number: 1, mergeState: 'behind', headSha: 'd'.repeat(40) }), row({ number: 2, mergeState: 'behind', headSha: 'e'.repeat(40) })]
-    });
-    const ranked = rankPrs([r]);
-    expect(matrixCells(ranked[0].pr, true).base).toEqual({ text: 'updating…', tone: 'live' });
-    expect(matrixCells(ranked[1].pr, false).base).toEqual({ text: 'behind', tone: 'meh' });
-    expect(columnCounts(ranked).base).toBe(2);
-  });
-});
-
-describe('LEVEL_DOT', () => {
-  it('maps the two loud levels to Dot tones and leaves Quiet toneless', () => {
-    expect(LEVEL_DOT).toEqual({ 'needs-you': 'crashed', 'worth-a-look': 'warn', quiet: undefined });
+    expect(emptyRepoNote([emptyOk, emptyLimited], {}, NONE)).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([emptyOk, emptyOk2, emptyLimited], {}, NONE)).toBe('2 repos with no open PRs');
   });
 });
 
@@ -469,25 +460,6 @@ describe('checksTone and checksGlyph', () => {
   ] as const)('%s reads %s and draws %s', (checks, tone, glyph) => {
     expect(checksTone(checks)).toBe(tone);
     expect(checksGlyph(checks)).toBe(glyph);
-  });
-});
-
-describe('prPills', () => {
-  it('equals prChips for an ordinary row', () => {
-    const p = row({ checks: 'success', review: 'approved' });
-    expect(prPills(p)).toEqual(prChips(p));
-  });
-  it('adds exactly one warn chip with the mergeState word for an unnamed block', () => {
-    const p = row({ mergeState: 'blocked', checks: 'none', review: null });
-    expect(prPills(p)).toEqual([...prChips(p), { label: 'blocked', tone: 'warn' }]);
-  });
-  it('adds the mergeState word for an unnamed unstable state too', () => {
-    const p = row({ mergeState: 'unstable', checks: 'none', review: null });
-    expect(prPills(p)).toEqual([...prChips(p), { label: 'unstable', tone: 'warn' }]);
-  });
-  it('adds nothing when a named fact already explains the state', () => {
-    const p = row({ mergeState: 'blocked', checks: 'pending' });
-    expect(prPills(p)).toEqual(prChips(p));
   });
 });
 

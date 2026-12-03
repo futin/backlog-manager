@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PR Cards D: merge flow and refresh</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--board:#f4f4f3;--steel:#ededec;--strip:#fff;--strip-hi:#f2f2f1;--hairline:#eaeae8;--hairline2:#dcdcda;--ink:#131313;--ink2:#525252;--ink3:#6b6b6b;--green:#38631a;--green-solid:#7dc242;--amber:#c4761f;--amber-ink:#8a5214;--red:#b03b28;--magenta:#6b52a8;--t-green:#eef6e6;--t-amber:#fbf1e4;--t-red:#fbe9e5;--t-mag:#efecf7}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Hanken Grotesk',system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;margin:0}
+.ab{background:#fff;padding:36px 44px;display:flex;flex-direction:column;gap:20px}
+.ab-t{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.ab-s{font-size:13px;color:var(--ink3);max-width:1040px;line-height:1.45;margin-top:4px}
+.lbl{font-size:12px;font-weight:600;color:var(--ink2);margin-bottom:8px}
+.page{background:var(--board);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:16px}
+.ph{display:flex;align-items:flex-end;gap:10px}
+.ph-t{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.ph-s{font-size:12px;color:var(--ink3);margin-top:2px}
+.sp{flex:1}
+.chip{height:28px;padding:0 10px;border-radius:10px;border:1px solid var(--hairline2);background:var(--strip);font-weight:500;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.chip:hover{background:var(--strip-hi)}
+.chip.ic{width:28px;padding:0;justify-content:center}
+.chip.ghost{border-color:transparent;background:transparent;color:var(--ink3)}
+.chip.off{color:var(--ink3);cursor:default;background:var(--strip-hi)}
+.split{display:inline-flex;height:28px;border-radius:10px;overflow:hidden;font-weight:500;font-size:12.5px;border:1px solid var(--hairline2);background:var(--strip);flex:none;white-space:nowrap}
+.split>button{border:0;background:transparent;display:inline-flex;align-items:center;gap:6px;padding:0 10px}
+.split>button+button{padding:0 6px;border-left:1px solid var(--hairline2)}
+.split.ink{background:var(--ink);border-color:var(--ink);color:#fff}
+.split.ink>button:hover{background:rgba(255,255,255,.14)}
+.split.ink>button+button{border-left-color:rgba(255,255,255,.2)}
+.pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:500;background:var(--strip-hi);color:var(--ink2);white-space:nowrap}
+.tile{width:28px;height:28px;border-radius:8px;background:var(--strip-hi);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tile.xs{width:20px;height:20px;border-radius:6px}
+.tile.xs svg.i{width:12px;height:12px}
+.tile.g{background:var(--t-green);color:var(--green)}.tile.a{background:var(--t-amber);color:var(--amber-ink)}.tile.m{background:var(--t-mag);color:var(--magenta)}.tile.k{background:var(--ink);color:#fff}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.spin{animation:spin .8s linear infinite}
+.card{background:var(--strip);border:1px solid var(--hairline);border-radius:14px;padding:16px 16px 8px;min-width:0;overflow:hidden}
+.card-h{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.card-t{font-size:15px;font-weight:600}
+.card-s{font-size:12px;color:var(--ink3)}
+.hair{height:2px;margin:0 -16px;position:relative;overflow:hidden}
+.hair.on{background:var(--hairline)}
+.hair.on::after,.indet::after{content:'';position:absolute;top:0;bottom:0;width:35%;background:var(--ink);animation:indet 1.1s ease-in-out infinite}
+.pr{position:relative;display:flex;align-items:flex-start;gap:10px;padding:10px 8px;margin:0 -8px;border-top:1px solid var(--hairline)}
+.pr-m{flex:1;min-width:0}
+.pr-t{display:flex;align-items:baseline;gap:8px}
+.num{color:var(--ink3);flex:none}
+.ttl{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pr-v{font-size:12px;color:var(--ink3);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+.pr-v b{font-weight:600;color:var(--ink2)}
+.pr-v b.g{color:var(--green)}.pr-v b.a{color:var(--amber-ink)}.pr-v b.m{color:var(--magenta)}
+.pr-meta{font-size:11px;color:var(--ink3);margin-top:3px}
+.acts{display:flex;gap:6px;flex:none}
+.grace{position:relative;height:28px;padding:0 10px;border-radius:10px;border:1px solid var(--ink);background:var(--strip);font-weight:500;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;flex:none}
+.grace>i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--ink);transform-origin:left;animation:drain 3s linear forwards}
+.grace.still>i{animation:none;transform:scaleX(.6)}
+.indet{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden;background:var(--hairline)}
+.pr.done{animation:flash 1.4s ease-out}
+.pr.done .tile{animation:pop .4s ease-out}
+.pr.leave{overflow:hidden;animation:fold .45s ease-in forwards}
+.gone{display:flex;align-items:center;gap:10px;height:36px;border-top:1px solid var(--hairline);font-size:12px;color:var(--ink3)}
+.gone .ttl{font-weight:500;font-size:12.5px;color:var(--ink3);flex:1}
+.gone b{font-weight:600;color:var(--magenta)}
+.gone.new{animation:rise .4s ease-out}
+.two{display:flex;gap:28px;align-items:flex-start}
+.menu{background:var(--strip);border:1px solid var(--hairline);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.12);padding:8px;width:300px;margin-top:8px}
+.mh{font-size:11px;font-weight:600;color:var(--ink3);padding:6px 8px 4px}
+.mi{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;font-size:13px;font-weight:500}
+.mi.on{background:var(--strip-hi)}
+.mi .sub{font-size:11px;color:var(--ink3);font-weight:400}
+.radio{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--hairline2);flex:none}
+.radio.on{border:4.5px solid var(--ink)}
+.hr{height:1px;background:var(--hairline);margin:6px 0}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.mini{background:var(--strip);border:1px solid var(--hairline);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0;position:relative;overflow:hidden}
+.mini-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.step-n{width:20px;height:20px;border-radius:50%;background:var(--ink);color:#fff;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.mini-c{font-size:12px;color:var(--ink3);line-height:1.4;min-height:50px}
+.mini-r{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink3)}
+.mini-r b{font-weight:600}
+.mini-r b.g{color:var(--green)}.mini-r b.m{color:var(--magenta)}.mini-r b.k{color:var(--ink2)}
+.mini-a{min-height:28px;display:flex;align-items:center}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes drain{to{transform:scaleX(0)}}
+@keyframes indet{from{left:-35%}to{left:100%}}
+@keyframes flash{from{background:var(--t-mag)}to{background:transparent}}
+@keyframes pop{from{transform:scale(.6)}60%{transform:scale(1.14)}to{transform:scale(1)}}
+@keyframes fold{from{max-height:90px;opacity:1}to{max-height:0;opacity:0;padding-top:0;padding-bottom:0}}
+@keyframes rise{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){svg.spin,.pr.done,.pr.done .tile,.pr.leave,.gone.new{animation:none}}
+</style>
+</helmet>
+<div class="ab" style="width:1280px;min-height:940px">
+<div>
+  <div class="ab-t">D · Merge flow and refresh</div>
+  <div class="ab-s">Picked: merge at once. Press Play, then Merge on a ready row: with one allowed method there is no question and no Confirm. The row says merging, then merged, and folds into the card's last line. The refresh buttons re-read now instead of waiting for the next poll. The 3 s undo variant is still under Tweaks.</div>
+</div>
+<div class="two">
+  <div style="width:660px;flex:none">
+    <div class="lbl">Live: one-method repo (squash only)</div>
+    <div class="page">
+      <div class="ph">
+        <div><div class="ph-t">Pull requests</div><div class="ph-s">{{bandSub}}</div></div>
+        <span class="sp"></span>
+        <button type="button" class="chip" onClick="{{ refresh }}"><svg class="{{refIcon}}" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.7h-2.7"></path></svg>Refresh</button>
+      </div>
+      <section class="card">
+        <div class="card-h">
+          <span class="tile k"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 6a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M11 7.6c0 2.4-6 1.6-6 2.8"></path></svg></span>
+          <span class="card-t">backlog-manager</span>
+          <span class="pill">{{openLabel}}</span>
+          <span class="sp"></span>
+          <span class="card-s">{{polled}}</span>
+          <button type="button" class="chip ic ghost" aria-label="Refresh backlog-manager" onClick="{{ refresh }}"><svg class="{{refIcon}}" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.8v2.7h-2.7"></path></svg></button>
+        </div>
+        <div class="{{hair}}"></div>
+        <sc-for list="{{ prs }}" as="pr" hint-placeholder-count="3">
+          <div class="{{pr.cls}}">
+            <span class="tile {{pr.tone}}"><svg class="i {{pr.spin}}" viewBox="0 0 16 16" aria-hidden="true"><path d="{{pr.icon}}"></path></svg></span>
+            <div class="pr-m">
+              <div class="pr-t"><span class="mono num">#{{pr.n}}</span><span class="ttl">{{pr.title}}</span></div>
+              <div class="pr-v"><b class="{{pr.tone}}">{{pr.verdict}}</b><span>{{pr.facts}}</span></div>
+              <div class="pr-meta">futin · <span class="mono">{{pr.branch}}</span> · {{pr.age}}</div>
+            </div>
+            <div class="acts">
+              <sc-if value="{{ pr.isIdle }}" hint-placeholder-val="{{ true }}">
+                <span class="split ink"><button type="button" onClick="{{ pr.merge }}"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4"></path></svg>Squash &amp; merge</button><button type="button" aria-label="Merge options"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"></path></svg></button></span>
+              </sc-if>
+              <sc-if value="{{ pr.isGrace }}" hint-placeholder-val="{{ false }}">
+                <button type="button" class="grace" onClick="{{ pr.undo }}">Undo · merging in 3 s<i></i></button>
+              </sc-if>
+              <sc-if value="{{ pr.isBusy }}" hint-placeholder-val="{{ false }}">
+                <span class="chip off">Merging…</span>
+              </sc-if>
+              <sc-if value="{{ pr.isArmed }}" hint-placeholder-val="{{ false }}">
+                <span class="split"><button type="button"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 5v3.2l2 1.3"></path></svg>Auto-merge on</button><button type="button" aria-label="Merge options"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"></path></svg></button></span>
+              </sc-if>
+              <button type="button" class="chip ic" aria-label="Open on GitHub"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5H3.5v9h9V10M9 3h4v4M13 3 7.5 8.5"></path></svg></button>
+            </div>
+                      </div>
+        </sc-for>
+        <sc-for list="{{ merged }}" as="m" hint-placeholder-count="1">
+          <div class="{{m.cls}}">
+            <span class="tile xs m"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4"></path></svg></span>
+            <span class="mono">#{{m.n}}</span>
+            <span class="ttl">{{m.title}}</span>
+            <span><b>Merged</b> into main · {{m.when}}</span>
+          </div>
+        </sc-for>
+      </section>
+      <div><button type="button" class="chip ghost" onClick="{{ reset }}">Reset the demo</button></div>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0">
+    <div class="lbl">A repo that allows several methods</div>
+    <div class="card-s" style="max-width:420px;line-height:1.45;margin-bottom:12px">The main half names the repo's default and merges with it. The choice moves out of the Confirm and into the menu, so nothing is asked on the way.</div>
+    <span class="split ink"><button type="button"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4"></path></svg>Squash &amp; merge</button><button type="button" aria-label="Merge options"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"></path></svg></button></span>
+    <div class="menu">
+      <div class="mh">Merge method</div>
+      <div class="mi on"><span class="radio on"></span><div style="flex:1"><div>Squash and merge</div><div class="sub">this repo's default</div></div></div>
+      <div class="mi"><span class="radio"></span><div style="flex:1"><div>Create a merge commit</div></div></div>
+      <div class="mi"><span class="radio"></span><div style="flex:1"><div>Rebase and merge</div></div></div>
+      <div class="hr"></div>
+      <div class="mi"><span class="tile"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M8 5v3.2l2 1.3"></path></svg></span><div style="flex:1"><div>Enable auto-merge</div><div class="sub">GitHub merges when checks pass</div></div></div>
+      <div class="mi"><span class="tile"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"></path></svg></span><div style="flex:1"><div>Update branch</div><div class="sub">merge main into execute/679</div></div></div>
+    </div>
+  </div>
+</div>
+<div>
+  <div class="lbl">The four moments of a merge</div>
+  <div class="steps">
+    <div class="mini">
+      <div class="mini-h"><span class="step-n">1</span>Click</div>
+      <div class="mini-c">One allowed method, so no question. The button already says what it will do.</div>
+      <div class="mini-r"><span class="tile g"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"></path></svg></span><b class="g">Ready</b></div>
+      <div class="mini-a"><span class="split ink"><button type="button">Squash &amp; merge</button><button type="button" aria-label="Merge options"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"></path></svg></button></span></div>
+    </div>
+    <div class="mini">
+      <div class="mini-h"><span class="step-n">2</span>Merging</div>
+      <div class="mini-c">The tile spins, a line runs under the row, and the row's buttons are off.</div>
+      <div class="mini-r"><span class="tile"><svg class="i spin" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"></path></svg></span><b class="k">Merging into main…</b></div>
+      <div class="mini-a"><span class="chip off">Merging…</span></div>
+          </div>
+    <div class="mini">
+      <div class="mini-h"><span class="step-n">3</span>Merged</div>
+      <div class="mini-c">Said in place for a few seconds, in the purple GitHub uses for merged.</div>
+      <div class="mini-r"><span class="tile m"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4"></path></svg></span><b class="m">Merged into main</b></div>
+      <div class="mini-a"><span class="card-s">squash · just now</span></div>
+    </div>
+    <div class="mini">
+      <div class="mini-h"><span class="step-n">4</span>Folds away</div>
+      <div class="mini-c">The row closes into the card's last line. The newest three stay, as today.</div>
+      <div class="mini-r"><span class="tile xs m"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4"></path></svg></span><span class="mono">#681</span><b class="m">Merged</b></div>
+      <div class="mini-a"><span class="card-s">into main · just now</span></div>
+    </div>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"grace":{"editor":"enum","options":["Merge at once","3 s undo"],"default":"Merge at once","section":"Merge"},"$preview":{"width":1280,"height":940}}'>
+class Component extends DCLogic {
+later(fn, ms) {
+  var t = setTimeout(fn, ms);
+  this._timers = this._timers || [];
+  this._timers.push(t);
+  return t;
+}
+setPhase(n, ph) {
+  var cur = (this.state && this.state.phase) || {};
+  var next = {};
+  for (var k in cur) next[k] = cur[k];
+  next[n] = ph;
+  this.setState({ phase: next });
+}
+merge(n) {
+  var self = this;
+  var grace = (this.props.grace || 'Merge at once') !== 'Merge at once';
+  if (!grace) { this.run(n); return; }
+  this.setPhase(n, 'grace');
+  this._grace = this._grace || {};
+  this._grace[n] = this.later(function () { self.run(n); }, 3000);
+}
+undo(n) {
+  if (this._grace && this._grace[n]) clearTimeout(this._grace[n]);
+  this.setPhase(n, 'idle');
+}
+run(n) {
+  var self = this;
+  this.setPhase(n, 'merging');
+  this.later(function () {
+    self.setPhase(n, 'merged');
+    self.later(function () {
+      self.setPhase(n, 'leaving');
+      self.later(function () { self.setPhase(n, 'gone'); }, 450);
+    }, 3200);
+  }, 1700);
+}
+refresh() {
+  var self = this;
+  if (this.state && this.state.refreshing) return;
+  this.setState({ refreshing: true });
+  this.later(function () { self.setState({ refreshing: false, polled: 'just now' }); }, 1300);
+}
+reset() {
+  (this._timers || []).forEach(function (t) { clearTimeout(t); });
+  this._timers = [];
+  this.setState({ phase: {}, refreshing: false, polled: '12 s ago' });
+}
+componentWillUnmount() {
+  (this._timers || []).forEach(function (t) { clearTimeout(t); });
+}
+renderVals() {
+  var self = this;
+  var s = this.state || {};
+  var phase = s.phase || {};
+  var I = {
+    tick: 'm3.5 8.5 3 3 6-7',
+    spin: 'M8 2.5a5.5 5.5 0 1 0 5.5 5.5',
+    merge: 'M3.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M3.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M9.4 10a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M5 5.6v4.8M5 6c0 2.5 2 4 4.4 4'
+  };
+  var base = [
+    { n: 681, title: 'feat(prs): refresh control on the PRs band', facts: '9 checks passed · up to date with main', branch: 'execute/679 → main', age: '14m', kind: 'ready' },
+    { n: 680, title: 'fix(jira): keep the drag ghost inside its lane', facts: '9 checks passed · up to date with main', branch: 'execute/672 → main', age: '1h', kind: 'ready' },
+    { n: 679, title: 'feat(tick): hold a tick while usage is capped', facts: '4 of 9 checks running · squash when green', branch: 'execute/674 → main', age: '6m', kind: 'armed' }
+  ];
+  var prs = [];
+  var merged = [];
+  base.forEach(function (p) {
+    var ph = p.kind === 'ready' ? (phase[p.n] || 'idle') : 'armed';
+    if (ph === 'gone') {
+      merged.push({ n: p.n, title: p.title, when: 'just now', cls: 'gone new' });
+      return;
+    }
+    var v = {
+      n: p.n, title: p.title, branch: p.branch, age: p.age,
+      isIdle: ph === 'idle', isGrace: ph === 'grace', isBusy: ph === 'merging', isArmed: ph === 'armed',
+      cls: 'pr', tone: 'g', icon: I.tick, spin: '', verdict: 'Ready', facts: p.facts,
+      merge: function () { self.merge(p.n); },
+      undo: function () { self.undo(p.n); }
+    };
+    if (ph === 'grace') { v.verdict = 'Merging in 3 s'; v.facts = 'Undo keeps it open'; }
+    if (ph === 'merging') { v.tone = ''; v.icon = I.spin; v.spin = 'spin'; v.verdict = 'Merging into main…'; v.facts = 'squash'; }
+    if (ph === 'merged' || ph === 'leaving') { v.tone = 'm'; v.icon = I.merge; v.verdict = 'Merged into main'; v.facts = 'squash · just now'; v.cls = ph === 'leaving' ? 'pr done leave' : 'pr done'; }
+    if (ph === 'armed') { v.tone = 'a'; v.icon = I.spin; v.spin = 'spin'; v.verdict = 'Auto-merge on'; }
+    prs.push(v);
+  });
+  merged.push({ n: 677, title: 'fix(jira): keep a picked status chip when no ticket has it', when: '2 m ago', cls: 'gone' });
+  var polled = s.refreshing ? 'refreshing…' : 'polled ' + (s.polled || '12 s ago');
+  return {
+    prs: prs,
+    merged: merged,
+    openLabel: prs.length + ' open',
+    bandSub: prs.length + ' open in 1 repo · ' + polled,
+    polled: polled,
+    refIcon: s.refreshing ? 'i spin' : 'i',
+    hair: 'hair',
+    refresh: function () { self.refresh(); },
+    reset: function () { self.reset(); }
+  };
+}
+}
+</script>
+</body>
+</html>
