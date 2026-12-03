@@ -7,9 +7,11 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
-  type DragStartEvent
+  type DragStartEvent,
+  type DropAnimation,
+  type DropAnimationKeyframeResolver
 } from '@dnd-kit/core';
-import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
 
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
@@ -145,8 +147,12 @@ const markInert = (el: HTMLElement | null): void => el?.setAttribute('inert', ''
  * The drop writes only when it lands on a zone of the card's own lane AND the card is still in that lane in the CURRENT `views` (§4.5: a poll mid-drag can
  * move or remove it); anything else — the lane head, a tile head, another lane, a loading or failed tile — is a cancel, and nothing is written. The write
  * itself is the page's (`onDrop` → `useJiraMoves.move`), handed the issue as `views` now holds it. Collision is `pointerWithin`: the zone under the
- * POINTER, not under the floating card's rectangle, is the one the user is aiming at. The overlay's copy has no drop animation — the card has already been
- * placed optimistically where it landed, and an animation back to the origin would contradict that.
+ * POINTER, not under the floating card's rectangle, is the one the user is aiming at. A landed drop has no drop animation — the card has already been
+ * placed optimistically where it landed, and an animation back to the origin would contradict that. A drag that ends without a write (a release anywhere
+ * but a zone, Escape) DOES animate: the floating copy glides back onto the card it came from (`SNAP_BACK`), so a miss reads as "put back" and not as a
+ * card that blinked out and in again (2026-12-03). The overlay's drop animation is ALWAYS configured and decides inside its keyframes (`snapBackOf`), from
+ * a ref the end handler sets: dnd-kit refreshes its copy of the `dropAnimation` prop in a layout effect that runs AFTER the overlay has already started
+ * its drop, so a prop flipped by the end handler arrives one drop late.
  *
  * **The keyboard** (§4.4) is `jira-drag-keys.ts`': Space lifts the focused card and drops it, the arrows walk the lane's zones in reading order, Escape
  * cancels, and the live region speaks in keys and statuses. Its collision answers the zone in focus for a keyboard drag and keeps `pointerWithin` for the
@@ -216,6 +222,9 @@ export function JiraLaneBoard({
     })
   );
   const escape = useDragEscape();
+  // Set by the end handler before dnd-kit renders the drop; read by the overlay's keyframes during it. A ref, not state: see `snapBackOf`.
+  const snapBack = useRef(false);
+  const dropAnimation = useMemo(() => snapBackOf(snapBack), []);
   const sensors = useSensors(
     useSensor(CardPointerSensor, { activationConstraint: { distance: POINTER_LIFT_PX } }),
     useSensor(CardTouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_TOLERANCE_PX } }),
@@ -262,10 +271,13 @@ export function JiraLaneBoard({
   const onDragEnd = ({ over }: DragEndEvent): void => {
     const was = endDrag();
     const zone = over?.data.current as ZoneData | undefined;
-    if (was === null || zone === undefined || zone.lane !== was.lane) return;
-    const issue = cardInLane(viewsRef.current, was.lane, was.issue.key);
-    if (issue === null) return;
-    onDrop(issue, zone.transition);
+    const issue = was === null || zone === undefined || zone.lane !== was.lane ? null : cardInLane(viewsRef.current, was.lane, was.issue.key);
+    snapBack.current = issue === null;
+    if (issue !== null && zone !== undefined) onDrop(issue, zone.transition);
+  };
+  const onDragCancel = (): void => {
+    endDrag();
+    snapBack.current = true;
   };
   const isLive = (key: string): boolean => (cells.get(key)?.lead ?? null) !== null;
   const toggleCell = (id: string): void =>
@@ -373,13 +385,13 @@ export function JiraLaneBoard({
       accessibility={{ announcements: DRAG_ANNOUNCEMENTS, screenReaderInstructions: DRAG_INSTRUCTIONS }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      onDragCancel={endDrag}
+      onDragCancel={onDragCancel}
     >
       {escape.held && <JiraDragEscape />}
       <div className="jira-lanes">
         {views.length === 0 ? <div className="board-empty">{total === 0 ? 'No issues' : 'No issues match'}</div> : views.flatMap(drawLane)}
       </div>
-      <DragOverlay dropAnimation={null} className="jira-drag-float">
+      <DragOverlay dropAnimation={dropAnimation} className="jira-drag-float">
         {lifted !== null && (
           <div aria-hidden="true" ref={markInert}>
             <JiraCard
@@ -401,6 +413,24 @@ export function JiraLaneBoard({
     </DndContext>
   );
 }
+
+/**
+ * The overlay's drop: a drag that writes nothing glides its floating copy back onto the card it lifted from, 200 ms and decelerating, since the card is
+ * settling rather than travelling; dnd-kit's default side effect hides the slot while the copy covers it, so the landing does not double up. A landed drop,
+ * or any drop under `prefers-reduced-motion: reduce`, answers two identical keyframes, which dnd-kit reads as "no animation needed" and skips — side effect
+ * included. The flag is a ref because the keyframes run inside dnd-kit's drop, after the end handler has set it and before any re-render could carry a prop.
+ */
+function snapBackOf(snapBack: { readonly current: boolean }): DropAnimation {
+  const frame = (t: { x: number; y: number; scaleX: number; scaleY: number }): Keyframe => ({
+    transform: `translate3d(${t.x}px, ${t.y}px, 0) scaleX(${t.scaleX}) scaleY(${t.scaleY})`
+  });
+  const keyframes: DropAnimationKeyframeResolver = ({ transform }) =>
+    snapBack.current && motionAllowed() ? [frame(transform.initial), frame(transform.final)] : [frame(transform.initial), frame(transform.initial)];
+  return { duration: 200, easing: 'ease-out', keyframes };
+}
+
+/** Read at the drop, not at mount: the setting can change while the board is open. jsdom and old engines without `matchMedia` animate. */
+const motionAllowed = (): boolean => typeof window.matchMedia !== 'function' || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * One lane card as a draggable (spec §4.6): the issue key is its id, `{ issue, lane }` its data, and a key still `moving` is disabled — no listeners, so a
