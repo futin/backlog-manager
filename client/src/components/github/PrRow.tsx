@@ -156,10 +156,14 @@ export function PrRow({
     <li className="prs-row" data-testid={`pr-row-${key}`}>
       {merging ? (
         // The spinner tile (spec §4.1): a page-own box rather than `GlyphTile`, whose tones are fixed marks; the arc turns inside `.prs-spin`, which owns the
-        // motion and stops under reduced motion.
+        // motion. Under reduced motion CSS hides the arc and shows the merge glyph beside it (spec §4.9: a frozen arc reads as a stalled spinner), so both are in
+        // the DOM and both `aria-hidden` (`Glyph` always is) — the row's words and the disabled `Merging…` split carry the meaning.
         <span className="prs-tile" data-tile="merging" data-size={tileSize}>
           <span className="prs-spin">
             <Glyph name="spin" size={tileSize === 40 ? 16 : 14} />
+          </span>
+          <span className="prs-merge-rest">
+            <Glyph name="merge" size={tileSize === 40 ? 16 : 14} />
           </span>
         </span>
       ) : (

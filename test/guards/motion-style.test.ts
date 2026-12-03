@@ -138,6 +138,22 @@ describe('§8.8 — the moving elements', () => {
   });
 });
 
+/* Spec §4.9's resting frame for the merging tile is "the static merge glyph", not a frozen arc (a stalled-looking spinner). `PrRow` draws both inside the tile,
+   CSS alone picks: the glyph (`.prs-merge-rest`) is hidden by default, and under reduced motion the arc goes and the glyph shows. The reduced-motion selectors are
+   tile-scoped because `.prs-spin` is also the refresh icon's arc, whose resting frame (unrotated) the spec accepts. */
+describe('the merging tile rests on the merge glyph under reduced motion', () => {
+  const inReduced = (selector: string) => blocks.flatMap((block) => ruleBlocks(block, selector));
+
+  it('hides the merge glyph by default', () => {
+    expect(ruleBlocks(css, '.prs-merge-rest').some((rule) => /display\s*:\s*none/.test(rule))).toBe(true);
+  });
+
+  it('hides the spinning arc and shows the merge glyph under reduced motion', () => {
+    expect(inReduced(".prs-tile[data-tile='merging'] .prs-spin").some((rule) => /display\s*:\s*none/.test(rule))).toBe(true);
+    expect(inReduced(".prs-tile[data-tile='merging'] .prs-merge-rest").some((rule) => /display\s*:\s*inline-flex/.test(rule))).toBe(true);
+  });
+});
+
 /* Spec §4.9: the PR page adds ONE keyframe set of its own (`prs-slide`; the spinner and the refresh icon reuse the board's `spin`), and it is applied at
    the three places the spec names. A fourth would be motion the spec ruled out ("no moving bars or hairlines"). */
 describe('the PR page adds no motion beyond the three', () => {

@@ -4094,7 +4094,15 @@ button.rail-count { cursor: pointer }
 .prs-tile { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--strip-hi); color: var(--ink2) }
 .prs-tile[data-size='40'] { width: 40px; height: 40px; border-radius: 10px }
 .prs-spin { display: inline-flex; animation: spin 1s linear infinite }
-@media (prefers-reduced-motion: reduce) { .prs-spin { animation: none } }
+/* The merging tile's resting frame under reduced motion is the static merge glyph (spec §4.9), not the arc frozen at 0deg, which reads as a stalled spinner.
+   `PrRow` draws both; the glyph is hidden until the media query swaps them. The swap is tile-scoped because `.prs-spin` is also the refresh icon's arc, which
+   rests unrotated. Three classes beat `.prs-spin`'s one, so no `!important`. */
+.prs-merge-rest { display: none }
+@media (prefers-reduced-motion: reduce) {
+  .prs-spin { animation: none }
+  .prs-tile[data-tile='merging'] .prs-spin { display: none }
+  .prs-tile[data-tile='merging'] .prs-merge-rest { display: inline-flex }
+}
 /* Merged in place (spec §4.3 step 2, mock `.tile.m` and the merged row): `--merged` is its own token in every palette because `--magenta` is not purple in
    every palette. The row is a tint of it, the line and the mark in it; the tile is a `--strip` square so the mark keeps its contrast on the tint. */
 .prs-row.prs-row-merged { padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--merged) 12%, var(--strip)); color: var(--merged) }

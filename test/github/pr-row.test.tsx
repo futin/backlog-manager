@@ -322,6 +322,10 @@ describe('PrRow — merging and merged in place', () => {
     const row = draw({ merging: true });
     expect(row.querySelector('.prs-tile[data-tile="merging"]')).not.toBeNull();
     expect(row.querySelector('.prs-spin')).not.toBeNull();
+    // The reduced-motion resting frame (spec §4.9): the merge glyph is in the tile beside the arc, both decorative; CSS alone picks (motion-style guard).
+    const tile = row.querySelector('.prs-tile[data-tile="merging"]') as HTMLElement;
+    expect(tile.querySelectorAll('.prs-spin svg[aria-hidden="true"]')).toHaveLength(1);
+    expect(tile.querySelectorAll('.prs-merge-rest svg[aria-hidden="true"]')).toHaveLength(1);
     expect(row.querySelector('.ui-glyph-tile')).toBeNull();
     expect(cellOf(row, 'merge')).toHaveTextContent('merging…');
     expect(cellOf(row, 'merge')).toHaveAttribute('data-tone', 'run');
