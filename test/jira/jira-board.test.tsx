@@ -589,8 +589,8 @@ describe('the band', () => {
 
   /*
     Sixteen issues under eight parents (parent-lanes spec §6.1), on a query-only board: four on-board headers PAY-201..204 with one card each, and four
-    off-board parents PAY-901..904 with two cards each. Half the issues are Bugs, so a Type filter hides half of them — and the band, which describes the
-    board and not the view, does not move.
+    off-board parents PAY-901..904 with two cards each. Half the issues are Bugs — the four headers and one card under each off-board parent — so a Type
+    filter halves the issue count and still draws all eight lanes: the band counts what the filters keep, lanes included.
   */
   const EIGHT = (() => {
     const out: JiraIssue[] = [];
@@ -612,25 +612,42 @@ describe('the band', () => {
   })();
   const QUERY_ONLY = { ...ALPHA, roots: [] as string[] };
 
-  it('sixteen issues under eight parents read `16 issues from 1 query · 8 parents`, and a filter that hides half of them moves nothing', async () => {
+  it('sixteen issues under eight parents read `16 issues from 1 query · 8 parents`, and a filter that keeps half of them reads `8 issues`', async () => {
     statusAnswer = status({ boards: [BETA, QUERY_ONLY] });
     lists[ALPHA.id] = EIGHT;
     renderPage();
     await screen.findByText('Issue PAY-301');
-    const before = document.querySelector('.jira-band-sub')?.getAttribute('title');
-    expect(before).toBe('acme.atlassian.net · 16 issues from 1 query · 8 parents · polled 10m ago');
+    expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toBe('acme.atlassian.net · 16 issues from 1 query · 8 parents · polled 10m ago');
     await pick('Type', 'Bug');
     expect(screen.queryByText('Issue PAY-301')).toBeNull();
+    expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toBe('acme.atlassian.net · 8 issues from 1 query · 8 parents · polled 10m ago');
+  });
+
+  // The band counts what the filters keep: the matching issues, and the parent lanes they leave drawn at every depth — the same views the lanes draw.
+  it('a panel filter narrows both counts, and Clear all restores them', async () => {
+    await renderGroup();
+    const before = document.querySelector('.jira-band-sub')?.getAttribute('title');
+    expect(before).toContain(' · 7 issues from 1 root and 1 query · 3 parents · ');
+    // PAY-161 and PAY-162, under PAY-160 under PAY-120; the off-board PAY-999 lane goes.
+    await pick('Type', 'Sub-task');
+    expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toContain(' · 2 issues from 1 root and 1 query · 2 parents · ');
+    expect(Array.from(document.querySelectorAll('.jira-band-sub .ui-pill')).map((p) => p.textContent)).toEqual(
+      expect.arrayContaining(['2 issues', '2 parents'])
+    );
+    await userEvent.click(within(await openFilters()).getByRole('button', { name: 'Clear all' }));
     expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toBe(before);
   });
 
-  // Review Focus 5: the band counts the unfiltered list, whatever the filters hide.
-  it('a filter never moves the band', async () => {
+  it('the search narrows the counts too, and a search that leaves no parent lane drops the parents part', async () => {
     await renderGroup();
-    const before = document.querySelector('.jira-band-sub')?.getAttribute('title');
-    await pick('Type', 'Sub-task');
-    expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toBe(before);
-    expect(before).toContain('7 issues from 1 root and 1 query · 3 parents');
+    const search = screen.getByRole('searchbox', { name: 'Search issues' });
+    await userEvent.type(search, 'Payout');
+    expect(document.querySelector('.jira-band-sub')?.getAttribute('title')).toContain(' · 1 issue from 1 root and 1 query · 1 parent · ');
+    await userEvent.clear(search);
+    await userEvent.type(search, 'Standalone');
+    const title = document.querySelector('.jira-band-sub')?.getAttribute('title') ?? '';
+    expect(title).toContain(' · 1 issue from 1 root and 1 query · ');
+    expect(title).not.toContain('parent');
   });
 });
 

@@ -53,6 +53,7 @@ import {
   NO_PARENT_LANE,
   laneViews,
   laneParents,
+  viewParents,
   laneCell,
   LANE_CELL_LIMIT,
   clampLaneFolds,
@@ -2639,6 +2640,20 @@ describe('lane views', () => {
       expect(laneParents(laneBoard(nesting()))).toBe(2);
       expect(laneParents(laneBoard(off()))).toBe(1);
       expect(laneParents(laneBoard([n('PAY-71', 'PAY-72', HOUR), n('PAY-72', 'PAY-71', 2 * HOUR)]))).toBe(0);
+    });
+  });
+
+  describe('viewParents', () => {
+    it('counts the drawn lanes that are not No parent, every depth, so it equals laneParents when nothing is filtered', () => {
+      expect(viewParents(laneViews(laneBoard(nesting()), () => true))).toBe(laneParents(laneBoard(nesting())));
+      expect(viewParents(laneViews(laneBoard(off()), () => true))).toBe(1);
+    });
+
+    it('drops a lane the filter does not draw, and a nested lane whose subtree has no match', () => {
+      expect(viewParents(laneViews(laneBoard(nesting()), only('PAY-44')))).toBe(1);
+      expect(viewParents(laneViews(laneBoard(nesting()), only('PAY-42')))).toBe(2);
+      expect(viewParents(laneViews(laneBoard(off()), only('PAY-20')))).toBe(0);
+      expect(viewParents([])).toBe(0);
     });
   });
 });
