@@ -114,6 +114,8 @@ export class FakeJira {
   issues = new Map<string, RawIssue>();
   transitions = new Map<string, FakeTransition[]>();
   projects: { key: string; name: string }[] = [];
+  /** `GET project/{key}/statuses`, per project key: issue type → its workflow's statuses. A key with no entry answers 404, as Jira's does. */
+  projectStatuses = new Map<string, { type: string; statuses: { name: string; category: string }[] }[]>();
   /** Canned search results by EXACT JQL, for a person's query; the server's own JQL is resolved against `issues` instead. Keys not seeded in `issues` are
    *  dropped, so a case seeds every key it names. */
   answers = new Map<string, string[]>();
@@ -339,6 +341,21 @@ export class FakeJira {
       if (issuePath[2]) return this.json(200, { transitions: this.transitions.get(key) ?? [] });
       const asked = query.get('fields');
       return this.json(200, this.subset(issue, asked === null ? null : asked.split(',')));
+    }
+
+    const statusesPath = /^\/project\/([^/]+)\/statuses$/.exec(path);
+    if (method === 'GET' && statusesPath) {
+      const types = this.projectStatuses.get(decodeURIComponent(statusesPath[1]));
+      if (types === undefined) return this.refuse(404, 'No project could be found with key.');
+      return this.json(
+        200,
+        types.map((t, i) => ({
+          id: String(10_000 + i),
+          name: t.type,
+          subtask: false,
+          statuses: t.statuses.map((st, j) => ({ id: String(j + 1), name: st.name, statusCategory: { key: st.category } }))
+        }))
+      );
     }
 
     if (method === 'GET' && path === '/project/search') {

@@ -172,6 +172,8 @@ let lists: Record<string, JiraIssue[]>;
 let requested: string[];
 /* `GET /api/jira/worktrees` — what the board reads once on mount and again when the set of live keys changes. */
 let worktreesAnswer: () => Promise<Response>;
+/* `GET /api/jira/statuses?board=<id>` — the board's workflow catalogue for the Status chips, per board id. */
+let statusesAnswer: (board: string) => Promise<Response>;
 /* `GET /api/jira/sessions` — the section's one sessions poll (Jira sessions, Task 10); nothing linked unless a case says so. */
 let sessionsAnswer: () => unknown;
 /**
@@ -208,6 +210,8 @@ beforeEach(() => {
   lists = { [ALPHA.id]: ALPHA_ISSUES, [BETA.id]: BETA_ISSUES };
   requested = [];
   worktreesAnswer = () => ok({ worktrees: [], unavailable: [] });
+  // No catalogue by default, so every other case sees the loaded list's statuses alone — what the panel drew before the catalogue existed.
+  statusesAnswer = () => ok({ statuses: [] });
   sessionsAnswer = () => ({
     links: Object.entries(statusAnswer.live).filter(([, l]) => !l.starting && l.sessionId !== null).map(([k, l]) => runLink(k, l)),
     reachable: true,
@@ -226,6 +230,7 @@ beforeEach(() => {
     }
     if (url === '/api/agents/status') return ok(AGENTS);
     if (url === '/api/jira/worktrees') return worktreesAnswer();
+    if (url.startsWith('/api/jira/statuses?')) return statusesAnswer(new URL(url, 'http://x').searchParams.get('board') ?? '');
     if (url.startsWith('/api/jira/prompt')) return ok('a prompt');
     // The launch sheet's Branch section reads the repository's branches before it lets an execute Start: a readable repo with a default base, so the sheet
     // opens on a New branch it will launch (a `{}` would be a failed read — the unavailable form, with no base and Start refused for it).
@@ -993,6 +998,30 @@ describe('filters and search', () => {
     await pick('Status', 'Backlog');
     expect(await screen.findByText('Beta only issue')).toBeInTheDocument();
     expect(within(group()).getAllByRole('button').map((b) => b.textContent)).toEqual(['All statuses', 'To Do']);
+  });
+
+  // The board's workflow catalogue draws a chip for a status no loaded ticket sits in — the reported gap: a board whose tickets are all To Do or Done
+  // offered no `In Testing` to wait on. Picking it empties the board, honestly; a failed catalogue read is the loaded list's chips alone.
+  it('draws a chip for every workflow status, even one no loaded ticket has; a failed catalogue read falls back to the loaded ones', async () => {
+    statusesAnswer = (board) =>
+      board === ALPHA.id
+        ? ok({ statuses: [{ name: 'In Testing', category: 'indeterminate' }, { name: 'To Do', category: 'new' }] })
+        : Promise.resolve(new Response(JSON.stringify({ error: 'Jira is unreachable' }), { status: 502 }));
+    await renderAlpha();
+    const group = (): HTMLElement => within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('group', { name: 'Status' });
+    await openFilters();
+    await waitFor(() =>
+      expect(within(group()).getAllByRole('button').map((b) => b.textContent)).toEqual(['All statuses', 'Backlog', 'To Do', 'In Review', 'In Testing', 'Done'])
+    );
+    expect(requested).toContain(`/api/jira/statuses?board=${ALPHA.id}`);
+    await pick('Status', 'In Testing');
+    expect(shown()).toEqual([]);
+    await pick('Status', 'In Testing');
+    await userEvent.click(screen.getByRole('button', { name: /Pick a Jira board/ }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Boards' })).getByRole('button', { name: 'Beta board' }));
+    await screen.findByText('Beta only issue');
+    await openFilters();
+    await waitFor(() => expect(within(group()).getAllByRole('button').map((b) => b.textContent)).toEqual(['All statuses', 'To Do']));
   });
 
   // The panel filters survive a reload (a remount over the same localStorage); the search does not, and `Clear all` clears what is stored too.

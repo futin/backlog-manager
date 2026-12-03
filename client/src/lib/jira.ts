@@ -16,11 +16,13 @@ import type {
   JiraBoardFailure,
   JiraBoardIssuesPayload,
   JiraBoardStatus,
+  JiraBoardStatusesPayload,
   JiraBranchChoice,
   JiraDispatchRequest,
   JiraDispatchResult,
   JiraIssue,
   JiraIssueDetail,
+  JiraIssueStatus,
   JiraLink,
   JiraLiveSession,
   JiraParentRef,
@@ -925,11 +927,18 @@ const byText = (a: string, b: string): number => a.localeCompare(b, undefined, {
 
 /**
  * The picks the panel offers, read off the LOADED list rather than off Jira's own catalogue: a type or a sprint no card on this board carries would be a
- * chip that empties the columns, and the browser has no other source anyway (it never talks to Jira). Sorted, with `Sprint 9` before `Sprint 10`.
- * `noSprint` says whether the `no sprint` chip has anything to show. Statuses are the exception to the alphabetical order: they sort by category first
- * (`CATEGORY_RANK`), then by name, so `To Do` never lands after `Done`. A name two categories share (a misconfigured workflow) takes the first one seen.
+ * chip that empties the columns. Sorted, with `Sprint 9` before `Sprint 10`. `noSprint` says whether the `no sprint` chip has anything to show.
+ *
+ * Statuses are the exception twice over. They also take `catalogue` — the board's workflow statuses from `GET /api/jira/statuses` — because a status filter
+ * is how a reader waits for a ticket to REACH `In Testing`, so its chip has to be there before any ticket is; an empty board column for a status the
+ * workflow has is the honest answer, not a trap. The loaded list still counts (a catalogue read that failed, a project past the server's cap, a status
+ * renamed within the hour), and its category wins for a name both carry. And they sort by category first (`CATEGORY_RANK`), then by name, so `To Do` never
+ * lands after `Done`. A name two categories share (a misconfigured workflow) takes the first one seen.
  */
-export function boardFilterOptions(issues: readonly JiraIssue[]): { types: string[]; sprints: string[]; noSprint: boolean; statuses: string[] } {
+export function boardFilterOptions(
+  issues: readonly JiraIssue[],
+  catalogue: readonly JiraIssueStatus[] = []
+): { types: string[]; sprints: string[]; noSprint: boolean; statuses: string[] } {
   const types = new Set<string>();
   const sprints = new Set<string>();
   const statuses = new Map<string, JiraStatusCategory>();
@@ -940,15 +949,16 @@ export function boardFilterOptions(issues: readonly JiraIssue[]): { types: strin
     if (i.sprint === null) noSprint = true;
     else sprints.add(i.sprint);
   }
+  for (const st of catalogue) if (!statuses.has(st.name)) statuses.set(st.name, st.category);
   const byWorkflow = (a: string, b: string): number => CATEGORY_RANK[statuses.get(a)!] - CATEGORY_RANK[statuses.get(b)!] || byText(a, b);
   return { types: [...types].sort(byText), sprints: [...sprints].sort(byText), noSprint, statuses: [...statuses.keys()].sort(byWorkflow) };
 }
 
 /**
- * The Status chips the panel draws: every status the loaded list offers, in workflow order, then every PICKED status no loaded issue carries, in pick order.
- * A picked status therefore never disappears from the panel — the reader picked `In Testing`, the last ticket moved on, and the chip stays drawn and pressed,
- * so the empty columns are explained by a control in plain sight and one click takes it back out. A status nobody picked and no issue carries still draws no
- * chip: the browser has no other source of a board's statuses (it never talks to Jira, and the server fetches no workflow catalogue).
+ * The Status chips the panel draws: every status `boardFilterOptions` offers (the loaded list's and the workflow catalogue's), in workflow order, then every
+ * PICKED status neither carries, in pick order. A picked status therefore never disappears from the panel — the reader picked `In Testing`, the catalogue
+ * read failed and the last ticket moved on, and the chip stays drawn and pressed, so the empty columns are explained by a control in plain sight and one
+ * click takes it back out.
  */
 export function statusChips(offered: readonly string[], picked: readonly string[]): string[] {
   return [...offered, ...picked.filter((s) => !offered.includes(s))];
@@ -1388,6 +1398,21 @@ export async function fetchJiraRefs(repo: string, key: string | null): Promise<J
   const body = (await res.json().catch(() => null)) as Partial<JiraRepoRefs> | null;
   if (typeof body !== 'object' || body === null || typeof body.repo !== 'string' || typeof body.available !== 'boolean') throw new Error('malformed response');
   return body as JiraRepoRefs;
+}
+
+/**
+ * `GET /api/jira/statuses?board=<id>` — the board's workflow statuses for the Status filter. Rejects with the server's sentence, or `malformed response`
+ * without a `statuses` array; an entry that is not a `{ name, category }` is dropped rather than failing the read, since the chips are only a convenience.
+ */
+export async function fetchJiraBoardStatuses(board: string): Promise<JiraIssueStatus[]> {
+  const res = await fetch(`/api/jira/statuses?board=${encodeURIComponent(board)}`);
+  if (!res.ok) throw new Error(await failureOf(res));
+  const body = (await res.json().catch(() => null)) as Unchecked<JiraBoardStatusesPayload> | null;
+  if (typeof body !== 'object' || body === null || !Array.isArray(body.statuses)) throw new Error('malformed response');
+  return body.statuses.filter(
+    (st): st is JiraIssueStatus =>
+      typeof st === 'object' && st !== null && typeof st.name === 'string' && st.name !== '' && ['new', 'indeterminate', 'done'].includes(st.category)
+  );
 }
 
 /** `GET /api/jira/worktrees` — every working tree of every mapped repo. Rejects with the server's sentence, or `malformed response` without both lists. */

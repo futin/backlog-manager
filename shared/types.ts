@@ -1518,6 +1518,15 @@ export interface JiraBoardIssuesPayload {
 }
 
 /**
+ * `GET /api/jira/statuses?board=<id>` — every status the workflows of the board's projects can put a ticket in, for the Status filter's chips. Read
+ * off Jira's `project/{key}/statuses`, not off the loaded issues, so a status no ticket on the board sits in today still gets a chip. Limited to the issue
+ * types the board holds (every type while it holds none), unordered — the client sorts by category then name, as it sorts the loaded ones.
+ */
+export interface JiraBoardStatusesPayload {
+  statuses: JiraIssueStatus[];
+}
+
+/**
  * `GET /api/jira/jql/check` — the board sheet's check line. A JQL Jira rejects is the `ok: false` arm of a 200, not a 4xx: the sheet shows it inline as an
  * answer, and a 4xx would read as the check itself having failed. `count` is Jira's approximate count, not a sweep.
  */
