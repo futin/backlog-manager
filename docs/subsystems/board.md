@@ -587,55 +587,55 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   `Checks not readable`; a rate-limited or `error` repo is transient, keeps its rows and is said once below the list as `Can't read · <repo> — <detail>` in
   every layout, never as a row.
   The layout is a `Segmented` in the band's trailing slot (`.prs-switch`, after the `Refresh` chip) offering `List` and `Cards` at every width
-(`PR_LAYOUT_OPTIONS`), stored per device (`PR_LAYOUT_KEY`; `parseLayout` reads anything but `cards` — an unknown word or a retired `inbox` or `matrix` — as the
-List). Both draw the one row component, `PrRow` (`actions: 'title' | 'side'` says where the key strip sits: Cards at the end of the title line, the List in its
-side column), and every row carries the same four-cell **track** under its title (`PrTrack`, `lib/pr-track.ts`): Checks, Review, Base, Merge, each a tone (`ok |
-warn | bad | run | go | na`) and a short word from `trackCells`, first match winning per cell, so the two layouts cannot word one PR two ways. A row is a status
-`GlyphTile` (`checksTone`, `checksGlyph`; 28 px in the List, 40 in Cards), the `#n` link and title, the track, then `[repo short name ·] author · head → base ·
-opened <age>` (`repoShortName`, the List only; the age is from `createdAt`) with the run warning as the one pill left (`prPills` and `prChips` are gone — every
-fact they carried has a cell), then the sub-lines (`PrSubLines`: why-line, resolve line, outcome line). The Checks cell is sized by `checkTally` (`lib/prs.ts`)
-from `PullRequestRow.checkCounts`.
+  (`PR_LAYOUT_OPTIONS`), stored per device (`PR_LAYOUT_KEY`; `parseLayout` reads anything but `cards` — an unknown word or a retired `inbox` or `matrix` — as
+  the List). Both draw the one row component, `PrRow` (`actions: 'title' | 'side'` says where the key strip sits: Cards at the end of the title line, the List
+  in its side column), and every row carries the same four-cell **track** under its title (`PrTrack`, `lib/pr-track.ts`): Checks, Review, Base, Merge, each a
+  tone (`ok | warn | bad | run | go | na`) and a short word from `trackCells`, first match winning per cell, so the two layouts cannot word one PR two ways. A
+  row is a status `GlyphTile` (`checksTone`, `checksGlyph`; 28 px in both layouts), the `#n` link and title, the track, then `[repo short name ·]
+  author · head → base · opened <age>` (`repoShortName`, the List only; the age is from `createdAt`) with the run warning as the one pill left (`prPills` and
+  `prChips` are gone — every fact they carried has a cell), then the sub-lines (`PrSubLines`: why-line, resolve line, outcome line). The Checks cell is sized by
+  `checkTally` (`lib/prs.ts`) from `PullRequestRow.checkCounts`.
   **List** (`PrList`, default) is one table across every shown repo, grouped by next move: Ready to merge, Needs you, Update, In motion, Parked (`PR_GROUPS`;
-`prGroup` is the one ordered classifier, and a held row keeps the group it had when Merge was pressed). Rows are oldest first by `createdAt` (`byCreated`)
-across repos; a `Show` `Segmented` filters by group (a second click clears it, no `All`), the head carries a count pill per track column (`trackCounts`: `bad`,
-`warn`, and `go` on Merge alone; `run` and held rows are not counted), a repo chip per repo (`<short> N open · polled <age>`, a `sync off` pill and the refresh
-icon) leads the table, and the bottom block holds the receipts (`receiptsBlock`) and the departed outcomes. There is no expansion and no row toggle. The grid
-collapses at a 1296 px window — the arithmetic (730 fixed columns, 48 gaps, 28 padding, 2 border, a 200 px title floor, the 240 px rail and 2 × 24 px body pad)
-is in the `styles.css` comment, and it is a window query because a table cannot be a container — stacking the track under the title as four cells, and goes 2 ×
-2 under 700 px.
+  `prGroup` is the one ordered classifier, and a held row keeps the group it had when Merge was pressed). Rows are oldest first by `createdAt` (`byCreated`)
+  across repos; a `Show` `Segmented` filters by group (a second click clears it, no `All`), the head carries a count pill per track column (`trackCounts`:
+  `bad`, `warn`, and `go` on Merge alone; `run` and held rows are not counted), a repo chip per repo (`<short> N open · polled <age>`, a `sync off` pill and the
+  refresh icon) leads the table, and the bottom block holds the receipts (`receiptsBlock`) and the departed outcomes. There is no expansion and no row toggle.
+  The grid collapses at a 1296 px window — the arithmetic (730 fixed columns, 48 gaps, 28 padding, 2 border, a 200 px title floor, the 240 px rail and 2 × 24 px
+  body pad) is in the `styles.css` comment, and it is a window query because a table cannot be a container — stacking the track under the title as four cells,
+  and goes 2 × 2 under 700 px.
   **Cards** is a sheet per repo with an open PR, a held row, a receipt or a departed outcome (`cardRepos`), in `byRepoName` order page-wide and `byCreated`
-inside each card (the old `groupRepos` order is gone — it reshuffled under every poll), flowing two-up in `.prs-cards-grid` (one column under ~1100 px of pane).
-Its head is a dark 28 px repo `GlyphTile`, the short repo name, the `N open` pill and a `sync off` pill, then at the trailing edge `polled <age>` (`PolledAge`:
-`refreshing…` while its press runs, `not read yet` before a first read), `showing n of total` and the repo's refresh icon (`RepoRefresh`, `Refresh <repo>`);
-under it a per-card column header (`PrTrackHeader`, `aria-hidden`) names the four cells, the rows follow, and the receipts and departed lines sit at the foot. A
-repo read cleanly with none is counted in the toolbar instead (`emptyRepoNote`, `N repos with no open PRs`).
+  inside each card (the old `groupRepos` order is gone — it reshuffled under every poll), flowing two-up in `.prs-cards-grid` (one column under ~1100 px of
+  pane). Its head is a dark 28 px repo `GlyphTile`, the short repo name, the `N open` pill and a `sync off` pill, then at the trailing edge `polled <age>`
+  (`PolledAge`: `refreshing…` while its press runs, `not read yet` before a first read), `showing n of total` and the repo's refresh icon (`RepoRefresh`,
+  `Refresh <repo>`); under it a per-card column header (`PrTrackHeader`, `aria-hidden`) names the four cells, the rows follow, and the receipts and departed
+  lines sit at the foot. A repo read cleanly with none is counted in the toolbar instead (`emptyRepoNote`, `N repos with no open PRs`).
   Both draw the same key strip, `PrActions`: a split **next move** — the main half is `nextMove`'s answer (`Merging…`, `Resolving…`, `Updating…`, `Auto-merge
-on`, `Update`, `Resolve`, `Blocked`, `Auto-merge` or `Merge`, first match winning; the busy labels disable the whole split) — and an icon link `Open #n on
-GitHub`; the chevron opens `Merge menu` (`mergeMenuRows`): one row per allowed merge method (the first `· default`), then Enable/Disable auto-merge, Update
-branch and, when the gate is shown, Resolve conflicts, with the row the main half does ticked. **Merge merges at once**: there is no Confirm and no `confirming`
-key; the main half uses the repo's `defaultMethod` and a menu row the method it names. A blocked main half (dashed, reading `Blocked`) or menu row is
-`aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock` — `sync off` on each for a sync-off repo) as its `title` (the half) and its
-`aria-describedby` (both; a row's sub-line is the reason); the split is `disabled` outright only while its PR's write runs, because the page owns an in-flight
-set keyed `<repo>#<number>` (`prKey` / `parsePrKey`, `lib/prs.ts`). The why-line (`whyLine`: the repo's and the token's reasons only) and the resolve line
-(`PrResolveLine`) are `PrSubLines` under the row.
+  on`, `Update`, `Resolve`, `Blocked`, `Auto-merge` or `Merge`, first match winning; the busy labels disable the whole split) — and an icon link `Open #n on
+  GitHub`; the chevron opens `Merge menu` (`mergeMenuRows`): one row per allowed merge method (the first `· default`), then Enable/Disable auto-merge, Update
+  branch and, when the gate is shown, Resolve conflicts, with the row the main half does ticked. **Merge merges at once**: there is no Confirm and no
+  `confirming` key; the main half uses the repo's `defaultMethod` and a menu row the method it names. A blocked main half (dashed, reading `Blocked`) or menu
+  row is `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock` — `sync off` on each for a sync-off repo) as its `title` (the half) and
+  its `aria-describedby` (both; a row's sub-line is the reason); the split is `disabled` outright only while its PR's write runs, because the page owns an
+  in-flight set keyed `<repo>#<number>` (`prKey` / `parsePrKey`, `lib/prs.ts`). The why-line (`whyLine`: the repo's and the token's reasons only) and the
+  resolve line (`PrResolveLine`) are `PrSubLines` under the row.
   **A merge is held, then folded** (`lib/pr-merge-flow.ts`). While a merge is in flight the row's tile is a spinner (`data-tile="merging"`) and its Merge cell
-reads `merging…`; on a `merged` or `already-merged` answer the page keeps a `MergeRecord` (the row's snapshot and group) and draws the row from it in place — a
-merged tile and `Merged into <base> · <method> · <age>` (`mergedLine`), no cells, no keys — until nothing is merging and the newest landing has been held
-`FOLD_MIN_HOLD_MS` (1.5 s, `shouldFold`), when the held rows fold into receipts (`receiptsByRepo` at a card's foot, `receiptsBlock` in the List's bottom block,
-each repo keeping its newest `DEPARTED_KEEP`). A refused merge folds nothing; past `MERGE_ANSWER_CAP_MS` (30 s) the row stops saying `merging…` and the outcome
-line reads `no answer from GitHub yet — the next read shows whether it merged`. A POST is never aborted, so a late answer is still honoured. `PrRepoNotes` says
-the `sync off` sentence once above the List's table and `showing n of total` below it, then the `Can't read` lines; Cards says the first three in each card and
-the `Can't read` lines below the cards. A token-less server reads `no token — set BM_GITHUB_TOKEN in .env and restart`.
+  reads `merging…`; on a `merged` or `already-merged` answer the page keeps a `MergeRecord` (the row's snapshot and group) and draws the row from it in place —
+  a merged tile and `Merged into <base> · <method> · <age>` (`mergedLine`), no cells, no keys — until nothing is merging and the newest landing has been held
+  `FOLD_MIN_HOLD_MS` (1.5 s, `shouldFold`), when the held rows fold into receipts (`receiptsByRepo` at a card's foot, `receiptsBlock` in the List's bottom
+  block, each repo keeping its newest `DEPARTED_KEEP`). A refused merge folds nothing; past `MERGE_ANSWER_CAP_MS` (30 s) the row stops saying `merging…` and the
+  outcome line reads `no answer from GitHub yet — the next read shows whether it merged`. A POST is never aborted, so a late answer is still honoured.
+  `PrRepoNotes` says the `sync off` sentence once above the List's table and `showing n of total` below it, then the `Can't read` lines; Cards says the first
+  three in each card and the `Can't read` lines below the cards. A token-less server reads `no token — set BM_GITHUB_TOKEN in .env and restart`.
   **Refresh.** The band's `Refresh` chip (`pr-band-refresh`), Cards' head icon and the List's repo chip are three controls on one state: `press(repo | null)`
-from `PullRequestsContext` calls `POST /api/prs/refresh` (`{repo?}`, `SameOriginPostGuard`-guarded, answering a fresh `PullRequestsPayload`; unnamed forces
-every repo past the cache's 60 s TTL, named forces one, `PullRequestsService.refreshNow`) and `pressing` (`{repo: string | null} | null`) is the one slot each
-control reads its spin and its words from, so none keeps a busy flag of its own. The route is a read, not a write. A refused press lands in the context's
-`error`, drawn as `refresh failed — <error>`; the band's sub-line reads `· refreshing…` for an unnamed press only. The arc turns in `.prs-spin`, and under
-`prefers-reduced-motion` the arc rests unrotated while the merging tile swaps to the static merge glyph (`.prs-merge-rest`) and the `run` cell's stripes are
-drawn still.
+  from `PullRequestsContext` calls `POST /api/prs/refresh` (`{repo?}`, `SameOriginPostGuard`-guarded, answering a fresh `PullRequestsPayload`; unnamed forces
+  every repo past the cache's 60 s TTL, named forces one, `PullRequestsService.forceRefresh`) and `pressing` (`{repo: string | null} | null`) is the one slot
+  each control reads its spin and its words from, so none keeps a busy flag of its own. The route is a read, not a write. A refused press lands in the context's
+  `error`, drawn as `refresh failed — <error>`; the band's sub-line reads `· refreshing…` for an unnamed press only. The arc turns in `.prs-spin`, and under
+  `prefers-reduced-motion` the arc rests unrotated while the merging tile swaps to the static merge glyph (`.prs-merge-rest`) and the `run` cell's stripes are
+  drawn still.
   A row's run warning — while a live or paused run, a remote launch or a live claim is still working the branch (`prRunWarning`, from what the Board already
-polls) — is a warn pill that leaves every action
-  enabled. A write's outcome is one line — `outcomeLine`, or the server's refusal verbatim — held by the page per `<repo>#<number>`, so a non-merge write that left
+  polls) — is a warn pill that leaves every action enabled. A write's outcome is one line — `outcomeLine`, or the server's refusal verbatim — held by the page
+  per `<repo>#<number>`, so a non-merge write that left
   the list keeps a `#12 <outcome>` line — the newest three per repo (`DEPARTED_KEEP`) — and a PR's line clears when its next write leaves. An update-branch's 202
   marks the PR at the head SHA it was asked from (`UpdateMark`): the Base cell and the split's main half read `updating…` while the mark is present, and a read
   that shows a new head drops it and says `branch updated`; `UPDATING_MS` (30 s, `PR_UPDATING_MS` in `shared/types.ts`) after the update the page re-reads once
