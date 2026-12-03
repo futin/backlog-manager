@@ -52,6 +52,9 @@ function rectOf(el: Element): DOMRect {
     if (!ZONE_SLOTS.has(zone)) ZONE_SLOTS.set(zone, ZONE_SLOTS.size);
     return box(1000, (ZONE_SLOTS.get(zone) as number) * 100, 200, 80);
   }
+  // The floating copy (dnd-kit measures the overlay's one child) sits under the pointer, so a drop animation back to the origin card at 0,0 has a
+  // distance to cover.
+  if (el.closest('.jira-drag-float') !== null) return box(at.x, at.y, 200, 60);
   if (el.classList.contains('board-card')) return box(0, 0, 200, 60);
   return box(0, 0, 0, 0);
 }
@@ -755,5 +758,97 @@ describe('Escape during a drag', () => {
     release();
     await macrotask();
     expect(posts()).toHaveLength(0);
+  });
+});
+
+/*
+  The snap-back: a drag that ends anywhere but a drop zone animates the floating copy back to the card it came from; a landed drop does not (the card has
+  already been placed where it landed), and neither does anything under `prefers-reduced-motion: reduce`. jsdom has no Web Animations API, so
+  `Element.prototype.animate` is a stub that records its receiver and finishes only when the case says so. dnd-kit reads the overlay's computed
+  `transform` and parses only the `matrix(...)` form a browser resolves it to, where jsdom hands back the declared `translate3d(...)`, so the overlay's
+  computed style answers a matrix.
+*/
+describe('the snap-back', () => {
+  let animated: Element[];
+  let finish: (() => void)[];
+  const realMatchMedia = window.matchMedia;
+  const realComputed = window.getComputedStyle;
+  const reduceMotion = (on: boolean): void => {
+    window.matchMedia = ((query: string) => ({
+      matches: on && query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    })) as unknown as typeof window.matchMedia;
+  };
+  beforeEach(() => {
+    animated = [];
+    finish = [];
+    (Element.prototype as { animate?: unknown }).animate = function (this: Element) {
+      animated.push(this);
+      const animation: { onfinish: (() => void) | null } = { onfinish: null };
+      finish.push(() => animation.onfinish?.());
+      return animation;
+    };
+    reduceMotion(false);
+    window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
+      const real = realComputed(el, pseudo);
+      if (!el.classList.contains('jira-drag-float')) return real;
+      return new Proxy(real, { get: (target, prop) => (prop === 'transform' ? 'matrix(1, 0, 0, 1, 30, 0)' : Reflect.get(target, prop)) });
+    }) as typeof window.getComputedStyle;
+  });
+  afterEach(() => {
+    act(() => finish.forEach((f) => f()));
+    delete (Element.prototype as { animate?: unknown }).animate;
+    window.matchMedia = realMatchMedia;
+    window.getComputedStyle = realComputed;
+  });
+
+  it('a release away from every zone animates the floating copy back, and posts nothing', async () => {
+    await renderBoard();
+    await liftReady('A-1');
+    moveTo(500, 500);
+    release();
+    await waitFor(() => expect(animated).toHaveLength(1));
+    expect(animated[0].classList.contains('jira-drag-float')).toBe(true);
+    expect(posts()).toHaveLength(0);
+    act(() => finish.forEach((f) => f()));
+    await waitFor(() => expect(document.querySelector('.jira-drag-float [data-key]')).toBeNull());
+    expect(columnOf('A-1')).toBe('todo');
+  });
+
+  it('Escape mid-drag animates the copy back', async () => {
+    await renderBoard();
+    await liftReady('A-1');
+    press(document.body, 'Escape');
+    await waitFor(() => expect(animated).toHaveLength(1));
+    act(() => finish.forEach((f) => f()));
+    await waitFor(() => expect(document.querySelector('.jira-drag-float [data-key]')).toBeNull());
+    await macrotask();
+    expect(posts()).toHaveLength(0);
+    expect(columnOf('A-1')).toBe('todo');
+  });
+
+  it('a drop on a zone does not animate: the card is already in its new tile', async () => {
+    transitionAnswer = () => new Promise<Response>(() => {});
+    await renderBoard();
+    await liftReady('A-1');
+    moveOver('In progress');
+    release();
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    await macrotask();
+    expect(animated).toHaveLength(0);
+    expect(columnOf('A-1')).toBe('doing');
+  });
+
+  it('under prefers-reduced-motion a miss puts the card back without animating', async () => {
+    reduceMotion(true);
+    await renderBoard();
+    await liftReady('A-1');
+    moveTo(500, 500);
+    release();
+    await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+    await macrotask();
+    expect(animated).toHaveLength(0);
   });
 });
