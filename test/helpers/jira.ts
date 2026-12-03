@@ -130,7 +130,7 @@ export class FakeJira {
    * whose search index has not caught up with the write — the lag the poller's `answeredAt` exists for — so a case proves the poller hides the answered
    * mention itself rather than seeing the reply come back through a read. A case that wants the reply in the thread adds it with `addComments`.
    */
-  readonly posted: { key: string; id: string; created: string; body: unknown }[] = [];
+  readonly posted: { key: string; id: string; created: string; body: unknown; parentId?: unknown }[] = [];
   private commentGate: Promise<void> | null = null;
 
   /**
@@ -328,9 +328,16 @@ export class FakeJira {
     if (method === 'POST' && commentPath) {
       const key = decodeURIComponent(commentPath[1]);
       if (!this.issues.has(key)) return this.refuse(404, 'Issue does not exist or you do not have permission to see it.');
-      const posted = { key, id: String(90_000 + this.posted.length + 1), created: new Date(Date.now()).toISOString(), body: (body as { body?: unknown }).body };
+      const sent = body as { body?: unknown; parentId?: unknown };
+      const posted = {
+        key,
+        id: String(90_000 + this.posted.length + 1),
+        created: new Date(Date.now()).toISOString(),
+        body: sent.body,
+        ...(sent.parentId === undefined ? {} : { parentId: sent.parentId })
+      };
       this.posted.push(posted);
-      return this.json(201, { id: posted.id, created: posted.created, body: posted.body });
+      return this.json(201, { id: posted.id, created: posted.created, body: posted.body, ...(posted.parentId === undefined ? {} : { parentId: posted.parentId }) });
     }
 
     const issuePath = /^\/issue\/([^/]+)(\/transitions)?$/.exec(path);

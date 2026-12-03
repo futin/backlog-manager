@@ -27,6 +27,8 @@ export interface RawComment {
   author?: { accountId?: string; displayName?: string; avatarUrls?: Record<string, string> };
   created: string;
   body: unknown;
+  /** The comment this one replies to (Jira's threaded comments); absent on a top-level comment. `rawComments` reads Jira's number into a string. */
+  parentId?: string;
 }
 
 /** True when the ADF holds a `mention` node whose `attrs.id` is `accountId`, at any depth. Anything that is not an object holds none. */
@@ -96,7 +98,8 @@ export function judgeComments(input: {
         author: authorOf(c),
         created: c.created,
         excerpt: excerptOf(c.body),
-        url: `https://${site}/browse/${key}?focusedCommentId=${c.id}`
+        url: `https://${site}/browse/${key}?focusedCommentId=${c.id}`,
+        ...(c.parentId === undefined ? {} : { parentId: c.parentId })
       }
     });
   }

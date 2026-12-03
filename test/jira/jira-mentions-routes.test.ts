@@ -931,7 +931,8 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
       const before = threadReads();
       await reply('SUP-208', 'hi').expect(200);
       expect(threadReads()).toBe(before);
-      expect(commentPosts()).toHaveLength(2);
+      // Three: the refused attempt is two POSTs — threaded, then the plain retry a 400 earns (`postReply`) — and the retry here lands on its first.
+      expect(commentPosts()).toHaveLength(3);
     });
   });
 });

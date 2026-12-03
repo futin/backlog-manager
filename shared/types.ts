@@ -1441,6 +1441,11 @@ export interface JiraMention {
   /** Plain text, one line, cut at `JIRA_MENTIONS_EXCERPT_CHARS`. */
   excerpt: string;
   url: string;
+  /**
+   * The comment this one replies to, when Jira threads it under another (its "Reply" on a comment); absent on a top-level comment. Post reply threads the
+   * answer under `parentId ?? commentId` — the thread's root — so it lands beside the mention, not at the bottom of the ticket.
+   */
+  parentId?: string;
 }
 
 /**

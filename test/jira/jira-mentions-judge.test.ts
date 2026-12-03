@@ -1,4 +1,5 @@
 import { JIRA_MENTIONS_EXCERPT_CHARS } from '../../shared/types';
+import { rawComments } from '../../server/src/jira/mentions-check.util';
 import { excerptOf, judgeComments, mentionsJql, mentionsUser, MENTION_SEARCH_FIELDS, type RawComment } from '../../server/src/jira/mentions.util';
 
 /* `now` is a pure-function input here, not a jsdom fixture, so absolute instants are the clearer fixture (the clock guard scopes to .tsx). */
@@ -67,6 +68,21 @@ describe('judgeComments', () => {
   it('falls back to the largest avatar when 48x48 is absent', () => {
     const a = { accountId: 'acc-m', displayName: 'M', avatarUrls: { '16x16': 'https://a/16', '32x32': 'https://a/32' } };
     expect(judge([c('1', a, '2026-11-16T10:00:00Z', atMe)])[0].author.avatarUrl).toBe('https://a/32');
+  });
+});
+
+describe('threaded comments (a reply under another comment)', () => {
+  it('carries a reply\'s parentId onto its mention, and none on a top-level comment', () => {
+    const r = judge([c('11', MARA, '2026-11-16T10:00:00Z', atMe), { ...c('12', IVO, '2026-11-16T10:30:00Z', atMe), parentId: '9' }]);
+    expect(r.map((m) => m.commentId)).toEqual(['12', '11']);
+    expect(r[0].parentId).toBe('9');
+    expect(r[1]).not.toHaveProperty('parentId');
+  });
+  it('rawComments reads Jira\'s numeric parentId as a string, keeps a numeric string, and drops anything else', () => {
+    const raw = (parentId: unknown) => ({ id: '1', created: '2026-11-16T10:00:00Z', body: atMe, author: MARA, parentId });
+    expect(rawComments([raw(117265)])[0].parentId).toBe('117265');
+    expect(rawComments([raw('42')])[0].parentId).toBe('42');
+    for (const bad of [null, undefined, {}, 'abc', 1.5, -3, '']) expect(rawComments([raw(bad)])[0]).not.toHaveProperty('parentId');
   });
 });
 

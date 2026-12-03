@@ -185,9 +185,15 @@ export class JiraClient {
    * `created`. The third write this client makes and the only one that ADDS text to Jira; its one caller is `JiraPollerService.postReply`, reached only from
    * the person's Post reply click (`POST /api/jira/mentions/reply`) — no session, schedule or retry. The token needs `write:comment:jira` for it, a scope
    * the reads and the other two writes never asked for, which is why the route names it on a 401/403.
+   *
+   * `parentId` threads the comment under that one, as Jira's own "Reply" on a comment does. The v3 reference documents no such field, but Jira Cloud takes
+   * it on this POST and echoes it on every read (probed 2026-12-03: 201, and the comment came back with `parentId`), as a NUMBER — so a numeric id is sent
+   * as one, and anything else is left off and the comment posts unthreaded. The caller owns the fallback should Jira ever refuse the field.
    */
-  async addComment(auth: JiraAuth, key: string, body: AdfDoc): Promise<JiraResponse<{ id: string; created: string }>> {
-    return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/comment`, auth, { body });
+  async addComment(auth: JiraAuth, key: string, body: AdfDoc, parentId?: string): Promise<JiraResponse<{ id: string; created: string }>> {
+    const parent = parentId !== undefined && /^[1-9]\d*$/.test(parentId) ? Number(parentId) : undefined;
+    const payload = parent !== undefined && Number.isSafeInteger(parent) ? { body, parentId: parent } : { body };
+    return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/comment`, auth, payload);
   }
 
   /**
