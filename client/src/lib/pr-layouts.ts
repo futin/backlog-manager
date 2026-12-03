@@ -338,6 +338,14 @@ export function byCreated(a: PullRequestRow, b: PullRequestRow): number {
 }
 
 /** Repos by full name, so a card or chip keeps its slot while its PRs change. */
+/**
+ * Whether a repo's refresh control draws as pressing (spec §4.7): the shell's one `pressing` slot names this repo, or names none — an unnamed press reads
+ * every repo. The Cards head icon and the List's repo chip both ask this, so the two layouts cannot disagree about which controls spin.
+ */
+export function pressBusy(pressing: { readonly repo: string | null } | null, repo: string): boolean {
+  return pressing !== null && (pressing.repo === null || pressing.repo === repo);
+}
+
 export function byRepoName(a: PrRepoView, b: PrRepoView): number {
   return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0;
 }

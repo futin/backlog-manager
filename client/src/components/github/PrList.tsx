@@ -15,12 +15,13 @@ import {
   PR_GROUPS,
   PR_GROUP_HINT,
   PR_GROUP_LABEL,
+  pressBusy,
   repoShortName,
   trackCounts,
   transientFailures,
   type PrGroup
 } from '../../lib/pr-layouts';
-import { mergedLine, receiptsBlock, type MergeRecord } from '../../lib/pr-merge-flow';
+import { mergedLine, receiptsBlock, shownRecords, unlistedHeld, type MergeRecord } from '../../lib/pr-merge-flow';
 import { TRACK_CELLS, TRACK_LABEL, type TrackTone } from '../../lib/pr-track';
 import { prKey } from '../../lib/prs';
 import type { PrRepoView, PullRequestRow } from '../../../../shared/types';
@@ -47,22 +48,20 @@ const LEGEND: readonly { tone: TrackTone; word: string }[] = [
 /**
  * Every row the List draws: each listed PR in the group `prGroup` puts it in — or, while the page holds its merge, the group its record kept (spec §4.6 rule 1,
  * edges 3 and 22: a re-read that would re-classify a merged PR cannot move it) — plus each held record whose PR the payload no longer lists, drawn from its
- * snapshot in the same group, so the row does not vanish under the person who pressed Merge. An update mark's presence is what puts a row In motion, as it
- * is what makes the row say `updating…`.
+ * snapshot in the same group (`unlistedHeld`, the rule Cards draws by too, so a record on a repo no longer shown is drawn by neither), so the row does not
+ * vanish under the person who pressed Merge. An update mark's presence is what puts a row In motion, as it is what makes the row say `updating…`.
  */
 function listRows(props: PrLayoutProps): ListRow[] {
   const rows: ListRow[] = [];
-  const listed = new Set<string>();
   for (const repo of props.repos) {
     for (const pr of repo.prs) {
       const key = prKey(repo.repo, pr.number);
-      listed.add(key);
       const held = props.held.get(key);
       rows.push({ key, repo, pr, held, group: held?.group ?? prGroup(pr, repo, { updating: props.marks[key] !== undefined }) });
     }
   }
-  for (const record of props.held.values()) {
-    if (!listed.has(record.key)) rows.push({ key: record.key, repo: record.snapshot.repo, pr: record.snapshot.pr, held: record, group: record.group });
+  for (const record of unlistedHeld(props.held.values(), props.repos)) {
+    rows.push({ key: record.key, repo: record.snapshot.repo, pr: record.snapshot.pr, held: record, group: record.group });
   }
   return rows;
 }
@@ -71,13 +70,15 @@ function listRows(props: PrLayoutProps): ListRow[] {
  * A repo chip in the List's bar (spec §4.6, §4.7, mock `E-List.dc.html` `.chip.repo`, `F-Kept.dc.html` for the sync-off pill): `<short> N open · <polled
  * age>` with the refresh icon, the whole chip being the repo's refresh press — the List has no repo head to carry an icon of its own. Its spin, disabled state
  * and `refreshing…` are the page's `pressing` slot's (this repo's press, or an unnamed one, which reads every repo), never a busy flag of its own. The full
- * name is the title, as the Cards icon's, because the visible short name drops the owner.
+ * name is the title, as the Cards icon's, because the visible short name drops the owner. The accessible name is set apart from the visible text, which
+ * carries the poll age and so would change every tick under a screen reader's cursor: `Refresh <owner/name> · N open`, the age left to the eye.
  */
 function RepoChip({ repo, short, busy, press }: { repo: PrRepoView; short: string; busy: boolean; press: PrLayoutProps['press'] }) {
   return (
     <Chip
       size={28}
       title={`Refresh ${repo.repo}`}
+      aria-label={`Refresh ${repo.repo} · ${repo.prs.length} open`}
       data-testid={`pr-chip-${repo.repo}`}
       disabled={busy}
       onClick={() => void press(repo.repo)}
@@ -130,15 +131,13 @@ export function PrList(props: PrLayoutProps) {
 
   const drawnGroups = PR_GROUPS.filter((g) => (filter === null || filter === g) && (byGroup.get(g)?.length ?? 0) > 0);
   const counts = trackCounts(drawnGroups.flatMap((g) => byGroup.get(g) ?? []).filter((row) => row.held === undefined));
-  const receipts = receiptsBlock(props.receipts);
+  const receipts = receiptsBlock(shownRecords(props.receipts, props.repos));
   const departed = departedOutcomes(props.outcomes, props.repos);
 
   // A chip per repo with something on screen (spec §4.5): an open PR, a held row or a receipt; by full name, as every per-repo thing on the page is.
   const kept = new Set<string>([...rows.map((row) => row.repo.repo), ...receipts.map((r) => r.repo)]);
   const chipRepos = [...props.repos].sort(byRepoName).filter((repo) => repo.prs.length > 0 || kept.has(repo.repo));
   const names = props.repos.map((repo) => repo.repo);
-  const pressing = props.pressing;
-  const busy = (repo: string) => pressing !== null && (pressing.repo === null || pressing.repo === repo);
 
   const empty = rows.length === 0 && receipts.length === 0 && departed.length === 0;
 
@@ -163,7 +162,7 @@ export function PrList(props: PrLayoutProps) {
         {chipRepos.length > 0 && (
           <div className="prs-list-chips">
             {chipRepos.map((repo) => (
-              <RepoChip key={repo.repo} repo={repo} short={repoShortName(repo.repo, names)} busy={busy(repo.repo)} press={props.press} />
+              <RepoChip key={repo.repo} repo={repo} short={repoShortName(repo.repo, names)} busy={pressBusy(props.pressing, repo.repo)} press={props.press} />
             ))}
           </div>
         )}

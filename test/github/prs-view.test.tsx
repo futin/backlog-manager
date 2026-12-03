@@ -9,6 +9,7 @@ import '@testing-library/jest-dom';
 import PullRequestsView from '../../client/src/components/github/PullRequestsView';
 import type { PrLayoutProps } from '../../client/src/components/github/pr-layout-props';
 import { PR_LAYOUT_KEY } from '../../client/src/lib/pr-layouts';
+import { FOLD_MIN_HOLD_MS } from '../../client/src/lib/pr-merge-flow';
 import { UPDATING_MS } from '../../client/src/lib/prs';
 import { RUN_HELD_STAGES } from '../../shared/agent';
 import type { AgentsStatus, OrchestratorRun, PrRepoView, PrResolveState, PullRequestRow, PullRequestsPayload, RunQueueItem } from '../../shared/types';
@@ -18,7 +19,7 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
 
 /**
  * GitHub › PRs (source-sections spec, Goal 2 and "Left to the builder"; `.claude/DESIGN.md` §8.11). The page draws the server's PR cache grouped by repo and
- * offers the three writes. What it must never do: show a payload's order instead of `groupRepos`', send a method the repo does not allow, let a blocked
+ * offers the three writes. What it must never do: show a payload's order instead of its own (`byRepoName` for repos, `byCreated` for PRs), send a method the repo does not allow, let a blocked
  * write be clicked, paraphrase the server's refusal, or forget an `updating…` mark it set.
  *
  * Every PR differs in every field a row draws (number, title, author, head, SHA, timestamp), so a row that drew a neighbour's value fails here. The board and
@@ -787,12 +788,15 @@ describe('PullRequestsView — the merge flow', () => {
   /** While set, every `/api/prs` read is left unanswered and counted in `pendingReads`, so a case can look at the page before the re-read lands. */
   let holdReads: boolean;
   let pendingReads: number;
+  /** One per held read: answers it with the payload as it is when called. */
+  let heldReads: (() => void)[];
 
   /** `fetch` with every merge POST held per call; reads, the agents reads and the sweep answer as in the file's own stub. */
   function stubMerges(): void {
     merges = new Map();
     holdReads = false;
     pendingReads = 0;
+    heldReads = [];
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const agents = agentsRead(url);
@@ -801,7 +805,7 @@ describe('PullRequestsView — the merge flow', () => {
         reads += 1;
         if (!holdReads) return respond(200, payload);
         pendingReads += 1;
-        return new Promise<Response>(() => {});
+        return new Promise<Response>((resolve) => heldReads.push(() => resolve(respond(200, payload))));
       }
       if (url === '/api/github/sweep') {
         sweeps.push(JSON.parse(String(init?.body)));
@@ -929,6 +933,31 @@ describe('PullRequestsView — the merge flow', () => {
     expect(document.querySelector('.prs-merged-line')).toBeNull();
     expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/a#1', 'futin/b#2']);
     expect(mockCards.props?.held.size).toBe(0);
+  });
+
+  it('holds the merged row past the hold while its own re-read is out, so it never redraws as open, and folds once the read lands', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    await clickAndSettle(mainHalf('futin/a#1'));
+    // The page's payload is still the pre-merge one, which lists #1; the re-read that drops it is held well past the 1.5 s hold.
+    holdReads = true;
+    await answer(1, 200, MERGED);
+    expect(pendingReads).toBe(1);
+    await advance(5_000);
+    expect(mergedLine('futin/a#1')).toHaveTextContent('Merged into main · squash');
+    expect(screen.queryByRole('button', { name: 'Merge #1' })).toBeNull();
+    expect(mockCards.props?.receipts).toEqual([]);
+
+    // The read lands without #1: only now does the fold run, and #1 is a receipt, not an open row.
+    payload = flowPayload([A3], [B2, B4]);
+    await act(async () => {
+      heldReads.forEach((release) => release());
+      await drain();
+    });
+    await advance(FOLD_MIN_HOLD_MS);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/a#1']);
   });
 
   it('held row survives a read without its PR', async () => {

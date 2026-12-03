@@ -19,6 +19,7 @@ import {
   PR_GROUP_LABEL,
   PR_LAYOUT_OPTIONS,
   prGroup,
+  pressBusy,
   trackCounts,
   prLevel,
   prSeverity,
@@ -200,6 +201,11 @@ describe('prGroup', () => {
     expect(g({}, repo({ methods: [] }))).toBe('parked');
   });
 
+  it('a behind fork that refuses edits still lands in update — updateBlock is not consulted (spec §4.6 rule 4)', () => {
+    expect(updateBlock(row({ mergeState: 'behind', crossRepository: true, maintainerCanModify: false }), repo(), false)).toBe('fork does not allow edits');
+    expect(g({ mergeState: 'behind', crossRepository: true, maintainerCanModify: false })).toBe('update');
+  });
+
   it('the update mark moves a behind row to update and a settled row to in-motion; without it the same row is ready', () => {
     expect(g({ mergeState: 'behind' }, r, true)).toBe('update');
     expect(g({ checks: 'success' }, r, true)).toBe('in-motion');
@@ -247,6 +253,15 @@ describe('byCreated', () => {
   });
 });
 
+describe('pressBusy', () => {
+  it("is this repo's own press or an unnamed one, and nothing else", () => {
+    expect(pressBusy(null, 'futin/a')).toBe(false);
+    expect(pressBusy({ repo: null }, 'futin/a')).toBe(true);
+    expect(pressBusy({ repo: 'futin/a' }, 'futin/a')).toBe(true);
+    expect(pressBusy({ repo: 'futin/b' }, 'futin/a')).toBe(false);
+  });
+});
+
 describe('byRepoName', () => {
   it('orders by full name', () => {
     const repos = [repo({ repo: 'futin/b' }), repo({ repo: 'zeta/c' }), repo({ repo: 'futin/a' })];
@@ -266,6 +281,8 @@ describe('trackCounts', () => {
     expect(c.checks).toEqual({ bad: 1, warn: 0, go: 0 });
     expect(c.review).toEqual({ bad: 0, warn: 1, go: 0 });
     expect(c.merge.go).toBe(1);
+    // Every Base here reads `up to date`, an `ok` tone: counted as nothing, never as go.
+    expect(c.base).toEqual({ bad: 0, warn: 0, go: 0 });
   });
 
   it('a behind PR counts Base warn 1 (cells are read without the update mark)', () => {

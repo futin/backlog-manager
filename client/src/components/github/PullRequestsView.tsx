@@ -16,7 +16,7 @@ import { usePersistedState } from '../../hooks/usePersistedState';
 import { usePullRequestsContext } from '../../hooks/PullRequestsContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
 import { byRepoName, emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
-import { FOLD_MIN_HOLD_MS, MERGE_ANSWER_CAP_MS, receiptsBlock, recordRepos, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
+import { FOLD_MIN_HOLD_MS, lastLanding, MERGE_ANSWER_CAP_MS, receiptsBlock, recordRepos, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
 import { resolveGateFor, resolveIndex } from '../../lib/pr-resolve';
 import type { PrRunContext } from '../../lib/pr-run';
 import { applyUpdateOutcome, outcomeLine, prKey, updateTransition, UPDATING_MS, type PrOutcome, type UpdateMark } from '../../lib/prs';
@@ -98,9 +98,10 @@ const WARNING_CLOCK_MS = 15_000;
  * stays in flight (the POST is not aborted), and a late answer is still honoured. A `merged` or `already-merged` answer stores a `MergeRecord` built from
  * the row as it was when Merge was pressed — the group too, read with `prGroup` then, so a re-read that would re-classify the PR cannot move it (§4.6) — and
  * the row draws merged in place from that record, from its snapshot once the payload drops the PR. The held rows fold together into `receipts` when
- * `shouldFold` says so: nothing in `merging` and the newest landing on screen `FOLD_MIN_HOLD_MS`. A timer aimed at that moment re-checks, and the effect that
- * owns it re-runs whenever `merging` or the held list changes, so the last answer (or a cap) starting the hold is what lets the fold run. After the fold a PR
- * the payload still lists — a re-read that has not caught up — draws as an open row again: the read is the truth.
+ * `shouldFold` says so: nothing in `merging`, no held row's key still in `inFlight` (its sweep and the page's re-read not yet back, so the payload is the
+ * pre-merge one and still lists the PR), and the newest landing on screen `FOLD_MIN_HOLD_MS`. A timer aimed at that moment re-checks, and the effect that
+ * owns it re-runs whenever `merging`, `inFlight` or the held list changes, so the last answer (or a cap) starting the hold, or the last re-read landing, is
+ * what lets the fold run. After the fold a PR a re-read still lists — GitHub not caught up — draws as an open row again: the read is the truth.
  *
  * **In flight.** A strip's own busy state dies when the strip unmounts — a Show filter that hides its group, a layout switch — and a key that came back while its
  * write still ran would send a head SHA the write may already have moved. So `write` also holds `<repo>#<number>` in `inFlight` from before the call until the
@@ -197,14 +198,15 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   }, [data, marks, dropMark]);
 
   // The fold: one timer aimed at the moment `shouldFold` could first say yes, re-armed whenever what it reads changes. It is never armed while a merge is
-  // in flight — the answer (or its cap) changes `merging`, which re-runs this — and `shouldFold` is asked again when it fires rather than trusted, so a
-  // timer that fired early re-checks instead of folding before the hold is up.
+  // in flight — the answer (or its cap) changes `merging`, which re-runs this — nor while a held row's own sweep and re-read are (its key leaving `inFlight`
+  // re-runs this), and `shouldFold` is asked again when it fires rather than trusted, so a timer that fired early re-checks instead of folding before the
+  // hold is up.
   useEffect(() => {
-    if (flow.held.length === 0 || merging.size > 0) return;
-    const newest = Math.max(...flow.held.map((r) => r.landedAt));
+    if (flow.held.length === 0 || merging.size > 0 || flow.held.some((r) => inFlight.has(r.key))) return;
+    const newest = lastLanding(flow.held);
     const timer = setTimeout(
       () => {
-        if (!shouldFold(merging, flow.held, Date.now())) {
+        if (!shouldFold(merging, inFlight, flow.held, Date.now())) {
           setRecheck((n) => n + 1);
           return;
         }
@@ -213,7 +215,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
       Math.max(0, newest + FOLD_MIN_HOLD_MS - Date.now())
     );
     return () => clearTimeout(timer);
-  }, [flow.held, merging, recheck]);
+  }, [flow.held, merging, inFlight, recheck]);
 
   const dropMerging = useCallback((key: string) => {
     const cap = mergeCaps.current.get(key);

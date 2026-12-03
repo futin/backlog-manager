@@ -27,11 +27,21 @@ export const FOLD_MIN_HOLD_MS = 1500;
 /** The longest the page waits for a merge's answer before it stops showing the row as merging. */
 export const MERGE_ANSWER_CAP_MS = 30_000;
 
-/** Fold only when nothing is mid-merge AND the newest landing has been on screen for the minimum hold; one fold closes every held row together. */
-export function shouldFold(merging: ReadonlySet<string>, held: readonly MergeRecord[], now: number): boolean {
+/** The newest readable landing among the held rows, or -Infinity when none has one: a non-finite stamp is skipped, so it can never hold the fold forever. */
+export function lastLanding(held: readonly MergeRecord[]): number {
+  return held.reduce((m, r) => (Number.isFinite(r.landedAt) ? Math.max(m, r.landedAt) : m), Number.NEGATIVE_INFINITY);
+}
+
+/**
+ * Fold only when nothing is mid-merge, no held row's own write is still in flight, AND the newest landing has been on screen for the minimum hold; one fold
+ * closes every held row together. `inFlight` is the page's: a merge's key stays there through its sweep and the page's re-read after it, and until that
+ * re-read lands the page's payload is the one from before the merge, which still lists the PR — folding then would draw the merged PR as an open row again
+ * beside its own receipt. The server spliced the PR out when the merge answered, so the re-read is what drops it, not GitHub catching up.
+ */
+export function shouldFold(merging: ReadonlySet<string>, inFlight: ReadonlySet<string>, held: readonly MergeRecord[], now: number): boolean {
   if (merging.size > 0) return false;
-  const last = held.reduce((m, r) => Math.max(m, r.landedAt), Number.NEGATIVE_INFINITY);
-  return now - last >= FOLD_MIN_HOLD_MS;
+  if (held.some((r) => inFlight.has(r.key))) return false;
+  return now - lastLanding(held) >= FOLD_MIN_HOLD_MS;
 }
 
 /** `Merged into main · squash · 2m ago`; the method and the age each drop out when unknown. */
@@ -65,6 +75,25 @@ export function recordRepos(held: Iterable<MergeRecord>, receipts: Iterable<Merg
   for (const r of held) repos.add(r.repo);
   for (const r of receipts) repos.add(r.repo);
   return repos;
+}
+
+/**
+ * The records that belong to a shown repo. The page hands the layouts only the shown repos (`splitReach`), so a record whose repo has since gone no-access is
+ * drawn by no layout: Cards has no card for it, and the List must not draw it either, or the two layouts disagree about one merge.
+ */
+export function shownRecords<R extends MergeRecord>(records: Iterable<R>, repos: readonly PrRepoView[]): R[] {
+  const names = new Set(repos.map((r) => r.repo));
+  return [...records].filter((r) => names.has(r.repo));
+}
+
+/**
+ * Every held merge whose PR its shown repo no longer lists (spec §4.3 step 3): a merged PR leaves the open list on the very re-read the merge asked for, and
+ * the row must not vanish under the person who pressed Merge before the fold, so each layout draws these from their snapshots. A held PR the payload still
+ * lists is already a row, which `PrRow` draws merged from its record; a held record on a repo that is not shown is neither.
+ */
+export function unlistedHeld(held: Iterable<MergeRecord>, repos: readonly PrRepoView[]): MergeRecord[] {
+  const listed = new Map(repos.map((r) => [r.repo, new Set(r.prs.map((pr) => pr.number))]));
+  return [...held].filter((r) => listed.get(r.repo)?.has(r.number) === false);
 }
 
 /** List: one block — each repo cut on its own, then flattened and ordered by `landedAt` across repos, newest last. */

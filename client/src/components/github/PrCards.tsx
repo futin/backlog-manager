@@ -8,8 +8,8 @@ import { PrRepoNotes } from './PrRepoNotes';
 import { PrTrackHeader } from './PrTrack';
 import { useNow } from '../../hooks/useNow';
 import type { PrLayoutProps } from './pr-layout-props';
-import { byCreated, cardRepos, departedOutcomes, repoShortName, transientFailures } from '../../lib/pr-layouts';
-import { mergedLine, receiptsByRepo, recordRepos } from '../../lib/pr-merge-flow';
+import { byCreated, cardRepos, departedOutcomes, pressBusy, repoShortName, transientFailures } from '../../lib/pr-layouts';
+import { mergedLine, receiptsByRepo, recordRepos, unlistedHeld } from '../../lib/pr-merge-flow';
 import { parsePrKey, prKey } from '../../lib/prs';
 import { pollAge } from '../../lib/tracker';
 import type { PrRepoView, PullRequestRow } from '../../../../shared/types';
@@ -31,13 +31,11 @@ export function PolledAge({ polledAt }: { polledAt: string | null }) {
  * The repo's rows, oldest first (`byCreated`, spec §4.5 — a PR that updates does not move), with every held merge whose PR the payload no longer lists put
  * back from its snapshot (spec §4.3 step 3): a merged PR leaves the open list on the very re-read the merge asked for, and the row must not vanish under the
  * person who pressed Merge before the fold closes the held rows together. The snapshot goes through the same comparator as the listed rows, so it lands in
- * the slot it had rather than at the end. A held PR the payload still lists is already a row, and `PrRow` draws it merged from its record. The `N open` pill
- * keeps counting `repo.prs`: a held row is not open.
+ * the slot it had rather than at the end. Which records come back is `unlistedHeld`'s, the rule the List draws by too. A held PR the payload still lists is
+ * already a row, and `PrRow` draws it merged from its record. The `N open` pill keeps counting `repo.prs`: a held row is not open.
  */
 function cardRows(repo: PrRepoView, held: PrLayoutProps['held']): PullRequestRow[] {
-  const listed = new Set(repo.prs.map((pr) => pr.number));
-  const missing = [...held.values()].filter((r) => r.repo === repo.repo && !listed.has(r.number)).map((r) => r.snapshot.pr);
-  return [...repo.prs, ...missing].sort(byCreated);
+  return [...repo.prs, ...unlistedHeld(held.values(), [repo]).map((r) => r.snapshot.pr)].sort(byCreated);
 }
 
 /**
@@ -69,7 +67,7 @@ function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly st
   const { repo, outcomes, shown, receipts, pressing } = props;
   const departed = departedOutcomes(outcomes, [repo]);
   const rows = cardRows(repo, props.held);
-  const busy = pressing !== null && (pressing.repo === null || pressing.repo === repo.repo);
+  const busy = pressBusy(pressing, repo.repo);
 
   return (
     <Sheet as="section" className="prs-repo">

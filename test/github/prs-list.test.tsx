@@ -213,6 +213,9 @@ describe('PrList — held rows', () => {
     render(<PrList {...props([after], { held })} />);
     expect(rowsIn('ready')).toEqual(['pr-row-futin/a#1']);
     expect(screen.getByTestId('pr-row-futin/a#1').querySelector('.prs-merged-line')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    // The Show segments count the held row in the group it is drawn in.
+    expect(within(show()).getByRole('button', { name: 'Ready to merge 1' })).toBeInTheDocument();
+    expect(within(show()).getByRole('button', { name: 'Needs you 1' })).toBeInTheDocument();
 
     // Filtered to Needs you: the held row is not drawn there, and nothing about it changes — the fold is the page's and does not read the filter.
     await user.click(within(show()).getByRole('button', { name: /^Needs you/ }));
@@ -226,6 +229,24 @@ describe('PrList — held rows', () => {
     render(<PrList {...props([repo('futin/a', [{ ...READY, checks: 'failure' }])], { held })} />);
     expect(rowsIn('ready')).toEqual(['pr-row-futin/a#1']);
     expect(groupOf('needs-you')).toBeNull();
+  });
+
+  it('draws a chip for a repo whose only content is a held row', () => {
+    const a = repo('futin/a', [READY]);
+    const held = new Map([['futin/a#1', record(a, READY, { landedAt: NOW })]]);
+    render(<PrList {...props([repo('futin/a', []), repo('futin/b', [pr({ number: 2 })])], { held })} />);
+    expect(screen.getByTestId('pr-chip-futin/a')).toHaveTextContent(/^a0 open · /);
+    expect(rowsIn('ready')).toEqual(['pr-row-futin/a#1', 'pr-row-futin/b#2']);
+  });
+
+  it('draws neither a held row nor a receipt for a repo that is not shown, as Cards does not', () => {
+    const gone = repo('futin/gone', [READY]);
+    const held = new Map([['futin/gone#1', record(gone, READY, { landedAt: NOW })]]);
+    const receipts = [record(gone, pr({ number: 9 }), { repo: 'futin/gone', key: 'futin/gone#9' })];
+    render(<PrList {...props([repo('futin/b', [pr({ number: 2 })])], { held, receipts })} />);
+    expect(screen.queryByTestId('pr-row-futin/gone#1')).toBeNull();
+    expect(screen.queryByTestId('pr-receipt-futin/gone#9')).toBeNull();
+    expect(screen.queryByTestId('pr-chip-futin/gone')).toBeNull();
   });
 });
 
@@ -331,6 +352,8 @@ describe('PrList — the repo chips', () => {
     expect(chips).toEqual(['pr-chip-futin/b', 'pr-chip-futin/z']);
     expect(chip('futin/b')).toHaveTextContent(/^b2 open · polled 12 s ago$/);
     expect(chip('futin/b')).toHaveAttribute('title', 'Refresh futin/b');
+    // The name is stable: the full repo and its count, never the ticking poll age the chip shows.
+    expect(chip('futin/b')).toHaveAccessibleName('Refresh futin/b · 2 open');
     expect(chip('futin/b').querySelector('.prs-refresh-glyph svg')).not.toBeNull();
     fireEvent.click(chip('futin/z'));
     expect(press).toHaveBeenCalledWith('futin/z');

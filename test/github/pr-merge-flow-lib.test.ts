@@ -1,12 +1,15 @@
 import type { PrRepoView, PullRequestRow } from '../../shared/types';
 import {
   FOLD_MIN_HOLD_MS,
+  lastLanding,
   MERGE_ANSWER_CAP_MS,
   mergedLine,
   receiptsBlock,
   receiptsByRepo,
   recordRepos,
   shouldFold,
+  shownRecords,
+  unlistedHeld,
   type MergeRecord,
 } from '../../client/src/lib/pr-merge-flow';
 
@@ -38,12 +41,31 @@ describe('constants', () => {
 
 describe('shouldFold', () => {
   it('is false while any key is merging', () => {
-    expect(shouldFold(new Set(['a#1']), [rec()], T0 + 10_000)).toBe(false);
+    expect(shouldFold(new Set(['a#1']), new Set(), [rec()], T0 + 10_000)).toBe(false);
   });
   it('is false within the hold of the last landing, true after', () => {
     const held = [rec({ at: T0 - 5000 }), rec({ at: T0 })];
-    expect(shouldFold(new Set(), held, T0 + 1499)).toBe(false);
-    expect(shouldFold(new Set(), held, T0 + 1500)).toBe(true);
+    expect(shouldFold(new Set(), new Set(), held, T0 + 1499)).toBe(false);
+    expect(shouldFold(new Set(), new Set(), held, T0 + 1500)).toBe(true);
+  });
+  it("is false while a held row's own write is still in flight, whatever the hold says", () => {
+    const held = [rec({ repo: 'futin/a', at: T0 }), rec({ repo: 'futin/b', at: T0 })];
+    expect(shouldFold(new Set(), new Set(['futin/b#1']), held, T0 + 10_000)).toBe(false);
+    // A key in flight that is not a held row (another PR's update) does not hold the fold.
+    expect(shouldFold(new Set(), new Set(['futin/c#1']), held, T0 + 10_000)).toBe(true);
+  });
+  it('skips a non-finite landing instead of holding the fold forever', () => {
+    const held = [rec({ repo: 'futin/a', at: Number.NaN }), rec({ repo: 'futin/b', at: T0 })];
+    expect(shouldFold(new Set(), new Set(), held, T0 + 1499)).toBe(false);
+    expect(shouldFold(new Set(), new Set(), held, T0 + 1500)).toBe(true);
+    expect(shouldFold(new Set(), new Set(), [rec({ at: Number.NaN })], T0)).toBe(true);
+  });
+});
+
+describe('lastLanding', () => {
+  it('is the newest finite stamp, -Infinity when there is none', () => {
+    expect(lastLanding([rec({ at: T0 - 5 }), rec({ at: Number.NaN }), rec({ at: T0 })])).toBe(T0);
+    expect(lastLanding([])).toBe(Number.NEGATIVE_INFINITY);
   });
 });
 
@@ -79,6 +101,25 @@ describe('receipts', () => {
     const at = (repo: string, t: number) => rec({ repo, key: `${repo}@${t}`, at: T0 + t });
     const out = receiptsBlock([at('futin/a', 1), at('futin/a', 3), at('futin/a', 5), at('futin/a', 6), at('futin/b', 2), at('futin/b', 4)]);
     expect(out.map((r) => `${r.repo.slice(-1)}${r.landedAt - T0}`)).toEqual(['b2', 'a3', 'b4', 'a5', 'a6']);
+  });
+});
+
+describe('shownRecords and unlistedHeld', () => {
+  const view = (name: string, numbers: number[]) => ({ repo: name, prs: numbers.map((number) => ({ number }) as PullRequestRow) }) as PrRepoView;
+  const a5 = rec({ repo: 'futin/a', key: 'futin/a#5', number: 5 });
+  const a6 = rec({ repo: 'futin/a', key: 'futin/a#6', number: 6 });
+  const b7 = rec({ repo: 'futin/b', key: 'futin/b#7', number: 7 });
+
+  it('keeps only the records whose repo is shown', () => {
+    expect(shownRecords([a5, b7], [view('futin/a', [])]).map((r) => r.key)).toEqual(['futin/a#5']);
+    expect(shownRecords([a5, b7], [])).toEqual([]);
+  });
+
+  it('returns a held record only when its shown repo no longer lists its PR', () => {
+    // #5 is still listed (already a row), #6 is not (drawn from its snapshot), futin/b is not shown at all (drawn by neither layout).
+    expect(unlistedHeld([a5, a6, b7], [view('futin/a', [5])]).map((r) => r.key)).toEqual(['futin/a#6']);
+    // The same number in another repo does not count as listed.
+    expect(unlistedHeld([b7], [view('futin/a', [7]), view('futin/b', [])]).map((r) => r.key)).toEqual(['futin/b#7']);
   });
 });
 

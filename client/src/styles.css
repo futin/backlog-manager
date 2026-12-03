@@ -4042,8 +4042,8 @@ button.rail-count { cursor: pointer }
 .prs-outcome-error { color: var(--red) }
 .prs-repo-inner > .prs-outcome { margin-top: 12px }
 .prs-repo-inner > .prs-outcome + .prs-outcome { margin-top: 4px }
-/* A card's receipt (spec §4.5, mock `B-Track.dc.html`'s card foot): `✓ #12 <title> · Merged into main · squash · 2m ago`, the mark in `--merged` — the token
-   the merged row draws in — so the receipt reads as that row folded down to one line. */
+/* A receipt (spec §4.5, mock `D-MergeFlow.dc.html`'s folded rows; `E-List.dc.html` for the List's bottom block): `✓ #12 <title> · Merged into main · squash
+   · 2m ago`, the mark in `--merged` — the token the merged row draws in — so the receipt reads as that row folded down to one line. */
 .prs-receipt-mark { color: var(--merged); font-weight: 600 }
 /* Cards' column labels (`PrTrackHeader`, mock `B-Track.dc.html` `.pr.hd`): a 28 px spacer for the tile column, the row's 16 px gap, then the track across
    the rest — exactly the width of every row's track, because in Cards the keys sit in the title line (`.prs-row-top`) and the track spans the whole text

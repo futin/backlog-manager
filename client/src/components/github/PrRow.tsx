@@ -24,7 +24,7 @@ import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../
  * The one pill left is the run warning, at the meta line's end, because a run working the branch is not a fact about the PR and has no cell.
  *
  * **Meta line.** `repo · author · head → base · opened <age>`, each `·` trailing inside the item before it so a wrap can never strand one. The age is from
- * `createdAt`, matching the page's sort (the newest-opened PR first); an unreadable stamp drops the part rather than printing a wrong one. The repo label leads
+ * `createdAt`, matching the page's sort (oldest first, `byCreated`); an unreadable stamp drops the part rather than printing a wrong one. The repo label leads
  * only with `showRepo` (the List, whose rows are a list across repos; a Cards row sits under its repo's head).
  *
  * **Merging and merged in place** (spec §4.3). While `merging`, the tile is a turning arc instead of the checks mark and the cells and split say so

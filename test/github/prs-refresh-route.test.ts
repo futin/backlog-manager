@@ -9,7 +9,7 @@ import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { PR_TTL_MS } from '../../server/src/tracker/pulls.service';
+import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { FakeGithub } from '../helpers/github';
@@ -133,8 +133,11 @@ describe('POST /api/prs/refresh', () => {
     const release = gh.holdAnswers('PullRequests');
     const first = get().then((r) => r);
     await waitFor(() => reads(A) === 1);
+    // Release only once the press has reached the service: `forceRefresh` checks `reading` synchronously on entry, so a call counted here has already
+    // seen the read in flight. A fixed sleep instead is a false red on a loaded worker, where the loopback round trip can outlast it.
+    const forced = jest.spyOn(app.get(PullRequestsService), 'forceRefresh');
     const pressed = press().then((r) => r);
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(() => forced.mock.calls.length === 1);
     release();
     await Promise.all([first, pressed]);
 
@@ -146,7 +149,8 @@ describe('POST /api/prs/refresh', () => {
 
   it('asleep repo is not read', async () => {
     await build();
-    const reset = Math.floor((realNow() + skew) / 1000) + 3_600;
+    // A sleep shorter than the TTL, so the last step below can land past the reset and still inside the failed read's TTL.
+    const reset = Math.floor((realNow() + skew) / 1000) + 20;
     gh.failNext = {
       fragment: '/graphql',
       status: 403,
@@ -165,6 +169,13 @@ describe('POST /api/prs/refresh', () => {
     expect(reads(A)).toBe(1);
     expect(viewOf(unnamed.body, A).access).toBe('rate-limited');
     expect(viewOf(named.body, A).access).toBe('rate-limited');
+
+    // The half of the sleep rule only `forceRefresh` owns: a press on an asleep repo leaves no due time behind. `build` skips an asleep repo either way,
+    // so the presses alone read nothing whether or not the press set one; a due time left standing would fire on the first GET after the sleep ends,
+    // inside the TTL, and read A again.
+    skew += 20_000;
+    await get().expect(200);
+    expect(reads(A)).toBe(1);
   });
 
   it('no token answers token false', async () => {
