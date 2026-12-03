@@ -1,8 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -10,7 +9,7 @@ import { Glyph, type GlyphName } from '../../client/src/components/ui/Glyphs';
 import { PrInbox } from '../../client/src/components/github/PrInbox';
 import type { PrLayoutProps } from '../../client/src/components/github/pr-layout-props';
 import { prRunWarning } from '../../client/src/lib/pr-run';
-import { mainOf, moreOf, openOf, menuRow } from '../helpers/pr-keys';
+import { mainOf, openOf, menuRow } from '../helpers/pr-keys';
 import { readStyles, ruleBlock, ruleBlocks } from '../helpers/css-rule';
 import { PrCards } from '../../client/src/components/github/PrCards';
 import type { OrchestratorRun, ProjectSummary, PrRepoView, PullRequestRow, RunQueueItem } from '../../shared/types';
@@ -20,9 +19,8 @@ const glyphSvg = (name: GlyphName): string => render(<Glyph name={name} />, { co
 
 /**
  * GitHub › PRs, Inbox layout (`.claude/DESIGN.md` §8.11; specs `2026-10-29-prs-layouts-design.md`, "Inbox" and "Writes and outcomes", and
- * `2026-10-30-prs-page-fixes-design.md`, "Inbox"). `PrInbox` is rendered with fixture props and a `jest.fn` write — or, for every case that opens a Confirm,
- * inside `Harness`, which holds the confirming key the way the page does. What must hold: the tiles count and filter, the order is the rank's, a filter that a
- * re-read empties says so, a row is keyed by `<repo>#<number>` (two repos' `#7`, and a Confirm that survives a re-render), every row — loud or quiet — carries
+ * `2026-10-30-prs-page-fixes-design.md`, "Inbox"). `PrInbox` is rendered with fixture props and a `jest.fn` write. What must hold: the tiles count and filter,
+ * the order is the rank's, a filter that a re-read empties says so, a row is keyed by `<repo>#<number>` (two repos' `#7`), every row — loud or quiet — carries
  * the same four keys, its why-line and its foot, and a repo whose read failed keeps its rows and gets a `Can't read` line below the list.
  */
 
@@ -71,33 +69,8 @@ function repo(name: string, prs: PullRequestRow[], over: Partial<PrRepoView> = {
   };
 }
 
-/**
- * The page's half of the Confirm, mirrored: the confirming key is state here, `Merge` sets it, and `write` clears it when it names the writing row before the
- * call runs, so a Confirm is gone before its POST is answered. `confirming-key` shows the state for the cases that assert it went back to `null`.
- */
-function Harness(p: Omit<PrLayoutProps, 'confirming' | 'setConfirming'>) {
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const write: PrLayoutProps['write'] = (key, repo, sha, call) => {
-    if (confirming === key) setConfirming(null);
-    return p.write(key, repo, sha, call);
-  };
-  return (
-    <>
-      <output data-testid="confirming-key">{confirming ?? ''}</output>
-      <PrInbox {...p} write={write} confirming={confirming} setConfirming={setConfirming} />
-    </>
-  );
-}
-
-/** `props(...)` without the confirming pair, for `Harness`. */
-function hp(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}) {
-  const { confirming: _c, setConfirming: _s, ...rest } = props(repos, over);
-  return rest;
-}
-
-/** The keys column of a row, and its split Merge's main half — the Confirm's own accept is also named `Merge`, so the half is always found in the column. */
+/** The keys column of a row. */
 const keysOf = (row: HTMLElement) => row.querySelector('.prs-keys-side') as HTMLElement;
-const mergeKey = (row: HTMLElement) => mainOf(keysOf(row));
 
 const EMPTY_CTX: PrLayoutProps['ctx'] = { projects: [], items: [], runs: [], remote: [], remoteStarting: [] };
 
@@ -110,8 +83,10 @@ function props(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}): PrLayout
     ctx: EMPTY_CTX,
     write: jest.fn(() => Promise.resolve()),
     inFlight: new Set(),
-    confirming: null,
-    setConfirming: jest.fn(),
+    merging: new Set(),
+    held: new Map(),
+    receipts: [],
+    onMerge: jest.fn(),
     // The Resolve conflicts inputs: no state, the agents status unread (no row), and a resolve that never runs — the page's suite covers those.
     resolves: new Map(),
     gateFor: () => null,
@@ -308,21 +283,6 @@ describe('PrInbox — items', () => {
     expect(screen.getByTestId('pr-row-a/y#7')).toBeInTheDocument();
   });
 
-  it('keeps an open Confirm on a/y#7 when a/x#7, ranked ahead of it, leaves the list', async () => {
-    const user = userEvent.setup();
-    // Both are loud; a/y#7 has a missing review rather than red checks, because red checks block Merge. a/x#7 is newer, so it ranks first.
-    const ax = pr({ number: 7, checks: 'failure', updatedAt: '2026-10-29T11:30:00Z', url: 'https://github.com/a/x/pull/7' });
-    const ay = pr({ number: 7, review: 'review-required', url: 'https://github.com/a/y/pull/7' });
-    const { rerender } = render(<Harness {...hp([repo('a/x', [ax]), repo('a/y', [ay])])} />);
-    expect(screen.getAllByTestId(/^pr-row-/).map((el) => el.getAttribute('data-testid'))).toEqual(['pr-row-a/x#7', 'pr-row-a/y#7']);
-    const row = () => screen.getByTestId('pr-row-a/y#7');
-    await user.click(mergeKey(row()));
-    expect(within(row()).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    rerender(<Harness {...hp([repo('a/x', []), repo('a/y', [{ ...ay }])])} />);
-    expect(screen.queryByTestId('pr-row-a/x#7')).not.toBeInTheDocument();
-    expect(within(row()).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-  });
-
   it('hands the page its write keyed by <repo>#<number>, with the repo and the PR head', async () => {
     const user = userEvent.setup();
     const write = jest.fn(() => Promise.resolve());
@@ -432,58 +392,6 @@ describe('PrInbox — one row vocabulary', () => {
     }
     expect(meta.querySelectorAll('.prs-sep')).toHaveLength(3);
     expect(within(row).getAllByText('run in progress on this machine')).toHaveLength(1);
-  });
-
-  it("opens one Confirm on the page, in the second row's foot under its text and not in its keys column", async () => {
-    const user = userEvent.setup();
-    const one = pr({ number: 5, review: 'review-required', url: 'https://github.com/a/x/pull/5' });
-    const two = pr({ number: 6, review: 'review-required', url: 'https://github.com/a/x/pull/6', updatedAt: '2026-10-29T10:00:00Z' });
-    render(<Harness {...hp([repo('a/x', [one, two])])} />);
-    await user.click(mergeKey(screen.getByTestId('pr-row-a/x#5')));
-    const second = screen.getByTestId('pr-row-a/x#6');
-    await user.click(mergeKey(second));
-    expect(screen.getAllByTestId('pr-merge-confirm')).toHaveLength(1);
-    const confirm = screen.getByTestId('pr-merge-confirm');
-    expect(second.querySelector('.prs-row-main')).toContainElement(confirm);
-    expect(keysOf(second)).not.toContainElement(confirm);
-  });
-
-  it('opens the Confirm under a/x#7 alone when a/y#7 is listed too (Review Focus 4)', async () => {
-    const user = userEvent.setup();
-    const ax = pr({ number: 7, review: 'review-required', url: 'https://github.com/a/x/pull/7', headSha: 'b'.repeat(40) });
-    const ay = pr({ number: 7, review: 'review-required', url: 'https://github.com/a/y/pull/7', headSha: 'c'.repeat(40) });
-    render(<Harness {...hp([repo('a/x', [ax]), repo('a/y', [ay])])} />);
-    await user.click(mergeKey(screen.getByTestId('pr-row-a/x#7')));
-    expect(screen.getAllByTestId('pr-merge-confirm')).toHaveLength(1);
-    expect(within(screen.getByTestId('pr-row-a/x#7')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    expect(within(screen.getByTestId('pr-row-a/y#7')).queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
-  });
-
-  it('keeps an open Confirm on its quiet row when a newer quiet PR is ranked ahead of it', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<Harness {...hp([repo('a/x', [clean])])} />);
-    await user.click(mergeKey(screen.getByTestId('pr-row-a/x#3')));
-    expect(within(screen.getByTestId('pr-row-a/x#3')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    // #8 is clean and newer, so it ranks first and #3 moves from index 0 to index 1: an index key would hand #3's Confirm to #8's row.
-    const newer = pr({ number: 8, title: 'newer clean', updatedAt: '2026-10-29T11:30:00Z', url: 'https://github.com/a/x/pull/8' });
-    rerender(<Harness {...hp([repo('a/x', [{ ...newer }, { ...clean }])])} />);
-    expect(screen.getAllByTestId(/^pr-row-/).map((el) => el.getAttribute('data-testid'))).toEqual(['pr-row-a/x#8', 'pr-row-a/x#3']);
-    expect(within(screen.getByTestId('pr-row-a/x#3')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    expect(screen.getAllByTestId('pr-merge-confirm')).toHaveLength(1);
-  });
-
-  it('closes the Confirm when a tile filter hides its row', async () => {
-    const user = userEvent.setup();
-    render(<Harness {...hp([trio()])} />);
-    await user.click(mergeKey(screen.getByTestId('pr-row-a/x#3')));
-    expect(screen.getByTestId('confirming-key')).toHaveTextContent('a/x#3');
-    await user.click(screen.getByRole('button', { name: /^Needs you \d/ }));
-    expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
-    expect(screen.getByTestId('confirming-key')).toHaveTextContent(/^$/);
-    // Cleared, not hidden: lifting the filter does not bring it back.
-    await user.click(screen.getByRole('button', { name: /^Needs you \d/ }));
-    await act(async () => {});
-    expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
   });
 
   it('carries the run warning in a clean PR on a branch a run still holds, as a quiet row', () => {

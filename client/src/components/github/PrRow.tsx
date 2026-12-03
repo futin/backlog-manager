@@ -3,7 +3,6 @@ import { Glyph } from '../ui/Glyphs';
 import { GlyphTile } from '../ui/GlyphTile';
 import { Pill } from '../ui/Pill';
 import { PrActions } from './PrActions';
-import { PrFoot } from './PrFoot';
 import { PrSubLines } from './PrSubLines';
 import { PrTrack } from './PrTrack';
 import type { PrLayoutProps } from './pr-layout-props';
@@ -36,7 +35,8 @@ import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../
  * **What the layout hands in.** `tileSize` is 40 or 28 (the mocks' `.tile.lg` and `.tile`): the row does not guess which layout drew it. `repoLabel` is the
  * short name the layout computed from the shown set. `onMerge` is the row's own, carrying the method, so a menu's method row merges with what it says.
  *
- * The row is keyed by the caller on `<repo>#<number>`, never by index, and the open Confirm is the page's (`PrLayoutProps.confirming`), so it follows the key.
+ * The row is keyed by the caller on `<repo>#<number>`, never by index, so a re-read that reorders the list cannot remount a row under the person's eye — nor
+ * hand a held record's merged-in-place drawing to the row that now sits in its slot.
  */
 export function PrRow({
   repo,
@@ -167,16 +167,6 @@ export function PrRow({
             {warning !== null && <Pill tone="warn">{warning}</Pill>}
           </div>
         </div>
-        {/* The Confirm only (Task 8b removes it): the outcome line moved into the sub-line stack below, so the foot is handed none. */}
-        <PrFoot
-          repo={repo}
-          pr={pr}
-          outcome={undefined}
-          updating={updating}
-          confirming={props.confirming === key}
-          onDismiss={() => props.setConfirming(null)}
-          onWrite={write}
-        />
         <div className="prs-subs">
           <PrSubLines repo={repo} pr={pr} updating={updating} outcome={outcome} resolveState={resolveState} withOutcome />
         </div>

@@ -6,7 +6,7 @@ import { PrRepoNotes } from './PrRepoNotes';
 import { useNow } from '../../hooks/useNow';
 import type { PrLayoutProps } from './pr-layout-props';
 import { cardRepos, departedOutcomes, repoShortName, transientFailures } from '../../lib/pr-layouts';
-import { parsePrKey, prKey } from '../../lib/prs';
+import { groupRepos, parsePrKey, prKey } from '../../lib/prs';
 import { pollAge } from '../../lib/tracker';
 import type { PrRepoView, PullRequestRow } from '../../../../shared/types';
 
@@ -22,6 +22,19 @@ export function PolledAge({ polledAt }: { polledAt: string | null }) {
 }
 
 /**
+ * The repo's rows with every held merge whose PR the payload no longer lists put back from its snapshot (spec §4.3 step 3, edge 4): a merged PR leaves the
+ * open list on the very re-read the merge asked for, and the row must not vanish under the person who pressed Merge before the fold closes the held rows
+ * together. The snapshot goes back through `groupRepos`, the page's own sort, so it lands in the slot it had rather than at the end — one comparator, not a
+ * second copy here. A held PR the payload still lists is already a row, and `PrRow` draws it merged from its record. The `N open` pill keeps counting
+ * `repo.prs`: a held row is not open.
+ */
+function withHeldSnapshots(repo: PrRepoView, held: PrLayoutProps['held']): PullRequestRow[] {
+  const listed = new Set(repo.prs.map((pr) => pr.number));
+  const missing = [...held.values()].filter((r) => r.repo === repo.repo && !listed.has(r.number)).map((r) => r.snapshot.pr);
+  return missing.length === 0 ? repo.prs : groupRepos([{ ...repo, prs: [...repo.prs, ...missing] }])[0].prs;
+}
+
+/**
  * One repo's card: its head (a dark repo tile, the short repo name, an `N open` pill, and the poll age at the trailing edge) and its rows (`PrRow`, the anatomy Inbox
  * shares, minus the repo name the head already says), plus a line for each PR a write of this page took off the list (.claude/DESIGN.md §8.11, "Repo
  * heading" and "Row anatomy"). The departed rule is `departedOutcomes'` — the same function Inbox and Matrix's notes call — so the rule that keeps `#12 merged` on the page after
@@ -31,6 +44,7 @@ export function PolledAge({ polledAt }: { polledAt: string | null }) {
 function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly string[] }) {
   const { repo, outcomes, shown } = props;
   const departed = departedOutcomes(outcomes, [repo]);
+  const rows = withHeldSnapshots(repo, props.held);
 
   return (
     <Sheet as="section" className="prs-repo">
@@ -58,22 +72,24 @@ function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly st
           />
           {repo.syncOff !== null && <p className="prs-note">{repo.syncOff}</p>}
         </div>
-        {repo.prs.length > 0 && (
+        {rows.length > 0 && (
           <ul className="prs-list" aria-label={`${repo.repo} pull requests`}>
-            {repo.prs.map((pr) => (
-              <PrRow
-                key={pr.number}
-                repo={repo}
-                pr={pr}
-                props={props}
-                tileSize={28}
-                showRepo={false}
-                merging={false}
-                held={undefined}
-                // Interim until Task 8b: the method is dropped and today's Confirm opens, which asks for one itself.
-                onMerge={() => props.setConfirming(prKey(repo.repo, pr.number))}
-              />
-            ))}
+            {rows.map((pr) => {
+              const key = prKey(repo.repo, pr.number);
+              return (
+                <PrRow
+                  key={pr.number}
+                  repo={repo}
+                  pr={pr}
+                  props={props}
+                  tileSize={28}
+                  showRepo={false}
+                  merging={props.merging.has(key)}
+                  held={props.held.get(key)}
+                  onMerge={props.onMerge}
+                />
+              );
+            })}
           </ul>
         )}
         {departed.map(({ key, outcome }) => (

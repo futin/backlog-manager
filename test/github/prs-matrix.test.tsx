@@ -5,20 +5,18 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { useState } from 'react';
 import '@testing-library/jest-dom';
 
 import { PrMatrix } from '../../client/src/components/github/PrMatrix';
 import type { PrLayoutProps } from '../../client/src/components/github/pr-layout-props';
 import { prRunWarning } from '../../client/src/lib/pr-run';
-import { mainOf, moreOf, openOf, menuRow } from '../helpers/pr-keys';
+import { mainOf, moreOf, menuRow } from '../helpers/pr-keys';
 import type { OrchestratorRun, ProjectSummary, PrRepoView, PullRequestRow, RunQueueItem } from '../../shared/types';
 
 /**
  * GitHub › PRs, Matrix layout (`.claude/DESIGN.md` §8.11; spec `2026-10-29-prs-layouts-design.md`, "Matrix" and "Writes and outcomes"). `PrMatrix` is rendered with
- * fixture props and a `jest.fn` write — or, for every case that opens a Confirm, inside `Harness`, which holds the confirming key the way the page does (spec
- * `2026-10-30-prs-page-fixes-design.md`, "Matrix"). What must hold: the header counts the rows whose cell is a problem, a cell reports its own fact whatever
- * the row's rank, one row's expansion is open at a time and is UNMOUNTED (not hidden) when it closes — closing its Confirm with it — a click on a link or
+ * fixture props and a `jest.fn` write (spec `2026-10-30-prs-page-fixes-design.md`, "Matrix"). What must hold: the header counts the rows whose cell is a
+ * problem, a cell reports its own fact whatever the row's rank, one row's expansion is open at a time and is UNMOUNTED (not hidden) when it closes, a click on a link or
  * control inside a row never toggles, every element is keyed by `<repo>#<number>`, an outcome is drawn once (inside the open block, or as its own row while
  * collapsed), `updating…` is said only in the Base cell, the table scrolls sideways with its first two columns pinned, and a repo whose read failed keeps its
  * rows and is a `Can't read` line below the table.
@@ -80,8 +78,10 @@ function props(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}): PrLayout
     ctx: EMPTY_CTX,
     write: jest.fn(() => Promise.resolve()),
     inFlight: new Set(),
-    confirming: null,
-    setConfirming: jest.fn(),
+    merging: new Set(),
+    held: new Map(),
+    receipts: [],
+    onMerge: jest.fn(),
     // The Resolve conflicts inputs: no state, the agents status unread (no row), and a resolve that never runs — the page's suite covers those.
     resolves: new Map(),
     gateFor: () => null,
@@ -96,28 +96,7 @@ const behind = pr({ number: 2, title: 'behind one', mergeState: 'behind', url: '
 const clean = pr({ number: 3, title: 'clean one', url: 'https://github.com/a/x/pull/3' });
 const trio = () => repo('a/x', [clean, behind, failing]);
 
-/** The page's half of the Confirm, mirrored, as in `prs-inbox.test.tsx`; `confirming-key` shows the state. */
-function Harness(p: Omit<PrLayoutProps, 'confirming' | 'setConfirming'>) {
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const write: PrLayoutProps['write'] = (key, repo, sha, call) => {
-    if (confirming === key) setConfirming(null);
-    return p.write(key, repo, sha, call);
-  };
-  return (
-    <>
-      <output data-testid="confirming-key">{confirming ?? ''}</output>
-      <PrMatrix {...p} write={write} confirming={confirming} setConfirming={setConfirming} />
-    </>
-  );
-}
 
-function hp(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}) {
-  const { confirming: _c, setConfirming: _s, ...rest } = props(repos, over);
-  return rest;
-}
-
-/** The main half of the split Merge in an open expansion — the Confirm's accept is also named `Merge`, so the key is found in the strip. */
-const mergeKey = (key: string) => mainOf(screen.getByTestId(`pr-expand-${key}`).querySelector('.prs-keys-side') as HTMLElement);
 
 const row = (key: string) => screen.getByTestId(`pr-mrow-${key}`);
 const rowIds = () => screen.getAllByTestId(/^pr-mrow-/).map((el) => el.getAttribute('data-testid'));
@@ -256,9 +235,9 @@ describe('PrMatrix — header, cells and order', () => {
 });
 
 describe('PrMatrix — the expansion', () => {
-  it('opens the split Merge and Open link under a row on click and reaches the merge confirm through Merge', async () => {
+  it('opens the split Merge and Open link under a row on click', async () => {
     const user = userEvent.setup();
-    render(<Harness {...hp([repo('a/x', [clean])])} />);
+    render(<PrMatrix {...props([repo('a/x', [clean])])} />);
     expect(screen.queryByTestId('pr-expand-a/x#3')).not.toBeInTheDocument();
     await user.click(row('a/x#3'));
     expect(row('a/x#3')).toHaveAttribute('aria-expanded', 'true');
@@ -266,8 +245,6 @@ describe('PrMatrix — the expansion', () => {
     const keys = within(expansion.querySelector('.prs-keys') as HTMLElement);
     expect(keys.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Merge #3', 'Merge options for #3']);
     expect(keys.getByRole('link', { name: 'Open #3 on GitHub' })).toHaveAttribute('href', 'https://github.com/a/x/pull/3');
-    await user.click(mergeKey('a/x#3'));
-    expect(within(expansion).getByTestId('pr-merge-confirm')).toBeInTheDocument();
   });
 
   it('draws the why-line in the expansion when a repo reason holds', async () => {
@@ -337,32 +314,13 @@ describe('PrMatrix — the expansion', () => {
     expect(blocked).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('closes the Confirm when its row collapses', async () => {
+  it('closes the first expansion when a second row opens, and UNMOUNTS it', async () => {
     const user = userEvent.setup();
-    render(<Harness {...hp([repo('a/x', [clean])])} />);
+    render(<PrMatrix {...props([repo('a/x', [clean, pr({ number: 8, url: 'https://github.com/a/x/pull/8' })])])} />);
     await user.click(row('a/x#3'));
-    await user.click(mergeKey('a/x#3'));
-    expect(screen.getByTestId('confirming-key')).toHaveTextContent('a/x#3');
-    await user.click(row('a/x#3'));
-    expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
-    expect(screen.getByTestId('confirming-key')).toHaveTextContent(/^$/);
-    // Re-opened, the row starts from its keys, not from a Confirm the state still remembered.
-    await user.click(row('a/x#3'));
-    expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
-  });
-
-  it('closes the first expansion when a second row opens, and UNMOUNTS it with its Confirm', async () => {
-    const user = userEvent.setup();
-    render(<Harness {...hp([repo('a/x', [clean, pr({ number: 8, url: 'https://github.com/a/x/pull/8' })])])} />);
-    await user.click(row('a/x#3'));
-    await user.click(mergeKey('a/x#3'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
     await user.click(row('a/x#8'));
-    expect(screen.getByTestId('confirming-key')).toHaveTextContent(/^$/);
     expect(screen.queryByTestId('pr-expand-a/x#3')).not.toBeInTheDocument();
     expect(row('a/x#3')).toHaveAttribute('aria-expanded', 'false');
-    // Unmounted, not hidden: a Confirm left in a hidden subtree would still sit on useDialogEscape's stack.
-    expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
     expect(screen.getByTestId('pr-expand-a/x#8')).toBeInTheDocument();
   });
 
@@ -405,11 +363,9 @@ describe('PrMatrix — the expansion', () => {
 
   it('does not toggle on a click inside the expansion', async () => {
     const user = userEvent.setup();
-    render(<Harness {...hp([repo('a/x', [clean])])} />);
+    render(<PrMatrix {...props([repo('a/x', [clean])])} />);
     await user.click(row('a/x#3'));
-    await user.click(mergeKey('a/x#3'));
-    const confirm = screen.getByTestId('pr-merge-confirm');
-    await user.click(within(confirm).getByRole('combobox', { name: 'Merge method' }));
+    await user.click(moreOf(screen.getByTestId('pr-expand-a/x#3')));
     expect(screen.getByTestId('pr-expand-a/x#3')).toBeInTheDocument();
   });
 
@@ -435,19 +391,17 @@ describe('PrMatrix — the expansion', () => {
 });
 
 describe('PrMatrix — keys', () => {
-  it('keeps the open expansion, and its Confirm, on a/y#7 when a/x#7, ranked ahead of it, leaves the list', async () => {
+  it('keeps the open expansion on a/y#7 when a/x#7, ranked ahead of it, leaves the list', async () => {
     const user = userEvent.setup();
     const ax = pr({ number: 7, checks: 'failure', updatedAt: '2026-10-29T11:30:00Z', url: 'https://github.com/a/x/pull/7' });
     const ay = pr({ number: 7, review: 'review-required', url: 'https://github.com/a/y/pull/7' });
-    const { rerender } = render(<Harness {...hp([repo('a/x', [ax]), repo('a/y', [ay])])} />);
+    const { rerender } = render(<PrMatrix {...props([repo('a/x', [ax]), repo('a/y', [ay])])} />);
     expect(rowIds()).toEqual(['pr-mrow-a/x#7', 'pr-mrow-a/y#7']);
     await user.click(row('a/y#7'));
-    await user.click(mergeKey('a/y#7'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    rerender(<Harness {...hp([repo('a/x', []), repo('a/y', [{ ...ay }])])} />);
+    rerender(<PrMatrix {...props([repo('a/x', []), repo('a/y', [{ ...ay }])])} />);
     expect(screen.queryByTestId('pr-mrow-a/x#7')).not.toBeInTheDocument();
     expect(row('a/y#7')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(screen.getByTestId('pr-expand-a/y#7')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-expand-a/y#7')).toBeInTheDocument();
   });
 
   it('keeps the same DOM row for a PR whose position shifts across a re-render', () => {

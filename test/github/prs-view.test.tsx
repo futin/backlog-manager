@@ -7,6 +7,7 @@ import { mainOf, moreOf, menuRow } from '../helpers/pr-keys';
 import '@testing-library/jest-dom';
 
 import PullRequestsView from '../../client/src/components/github/PullRequestsView';
+import type { PrLayoutProps } from '../../client/src/components/github/pr-layout-props';
 import { PR_LAYOUT_KEY } from '../../client/src/lib/pr-layouts';
 import { UPDATING_MS } from '../../client/src/lib/prs';
 import { RUN_HELD_STAGES } from '../../shared/agent';
@@ -31,6 +32,22 @@ const mockRuns: { runs: OrchestratorRun[] } = { runs: [] };
 jest.mock('../../client/src/hooks/useBoard', () => ({
   useBoard: () => ({ items: { items: mockBoard.items, errors: [] }, projects: mockBoard.projects, loading: false, error: false, refetch: () => {} })
 }));
+/**
+ * The props the page last handed Cards. `PrCards` still renders for real; the wrapper only records what it was given, so a case can read state the layout
+ * does not draw yet — the folded `receipts` (drawn by the Cards foot in a later change) and each held record's `group`.
+ */
+const mockCards: { props: PrLayoutProps | null } = { props: null };
+jest.mock('../../client/src/components/github/PrCards', () => {
+  const actual = jest.requireActual<typeof import('../../client/src/components/github/PrCards')>('../../client/src/components/github/PrCards');
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    PrCards: (p: PrLayoutProps) => {
+      mockCards.props = p;
+      return createElement(actual.PrCards, p);
+    }
+  };
+});
 jest.mock('../../client/src/hooks/useOrchestratorRuns', () => ({
   useOrchestratorRuns: () => ({
     runs: mockRuns.runs,
@@ -178,6 +195,7 @@ beforeEach(() => {
     { name: 'y', path: '/p/y', repo: 'futin/y', source: 'github' }
   ];
   mockRuns.runs = [];
+  mockCards.props = null;
   answerPost = () => ({ status: 200, body: { ok: true, outcome: 'merged', pr: null, reread: true } });
   sweeps = [];
   answerSweep = () => ({ status: 200, body: { platforms: [], projects: [] } });
@@ -429,24 +447,25 @@ describe('PullRequestsView — grouping and the rows', () => {
   });
 
   it('keeps the card of a repo whose only PR departed, with the outcome and no empty reading', async () => {
-    const { user } = await mount();
+    // A refusal whose re-read no longer lists the PR (closed elsewhere meanwhile): the outcome departs with it. A landed merge leaves a record instead.
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
+    await mount();
     payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     const card = screen.getByTestId('pr-repo-futin/y');
-    expect(card).toHaveTextContent('#12 merged');
+    expect(card).toHaveTextContent('#12 Pull Request is not mergeable');
     expect(card).not.toHaveTextContent('showing');
     expect(card).not.toHaveTextContent('no open pull requests');
   });
 
   it("draws no page-level truncated or departed line beside the cards' own (spec 249)", async () => {
-    const { user } = await mount();
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
+    await mount();
     payload = {
       ...basePayload(),
       repos: [repo({ repo: 'futin/x', prs: basePayload().repos[0].prs, total: 5, truncated: true }), repo({ repo: 'futin/y', prs: [], total: 0 })]
     };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(screen.getByTestId('pr-repo-futin/x')).toHaveTextContent('showing 2 of 5');
     expect(document.querySelectorAll('[data-testid^="pr-truncated-"]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-testid^="pr-departed-"]')).toHaveLength(0);
@@ -456,61 +475,10 @@ describe('PullRequestsView — grouping and the rows', () => {
 describe('PullRequestsView — merge', () => {
   beforeEach(() => storeLayout('cards'));
 
-  it('asks before merging, with the method inside the Confirm, sends nothing on dismiss, and one POST on accept', async () => {
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    const confirm = within(row('futin/y#12')).getByTestId('pr-merge-confirm');
-    expect(confirm).toHaveTextContent('Merge #12 into main?');
-    expect(within(confirm).getByRole('combobox', { name: 'Merge method' })).toHaveValue('squash');
-    await user.click(within(confirm).getByTestId('pr-merge-confirm-dismiss'));
-    expect(posts).toEqual([]);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-
-    const before = reads;
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts).toEqual([{ url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 } }]);
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('merged');
-    expect(reads).toBe(before + 1);
-  });
-
-  it('closes the Confirm before the merge POST is answered', async () => {
-    let release: (v: Response) => void = () => {};
-    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/prs' && init?.method !== 'POST') return respond(200, payload);
-      const agents = agentsRead(String(input));
-      if (agents !== null) return agents;
-      posts.push({ url: String(input), body: JSON.parse(String(init?.body)) as unknown });
-      return new Promise<Response>((r) => {
-        release = r;
-      });
-    }) as unknown as typeof fetch;
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts).toHaveLength(1);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    await act(async () => {
-      release({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, outcome: 'merged', pr: null, reread: true }) } as Response);
-    });
-    await flush();
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('merged');
-  });
-
-  it('keeps the outcome on the page when the re-read no longer lists the PR', async () => {
-    const { user } = await mount();
-    payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
-    expect(screen.queryByTestId('pr-row-futin/y#12')).toBeNull();
-    expect(screen.getByTestId('pr-repo-futin/y')).toHaveTextContent('#12 merged');
-  });
-
   it("clears a PR's outcome the moment its next write leaves", async () => {
     answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
     const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent('Head branch was modified');
 
     let release: (v: Response) => void = () => {};
@@ -532,52 +500,281 @@ describe('PullRequestsView — merge', () => {
   });
 
   it('keeps only the newest three departed lines on a repo', async () => {
+    // Refusals whose re-read drops the PR each time: the departed-outcome path is every write's but a landed merge's, and it still caps at three.
+    answerPost = () => ({ status: 409, body: { error: 'Pull Request is not mergeable' } });
     const prs = [12, 13, 14, 15].map((number) => ({ ...PR12, number }));
     payload.repos[1] = repo({ repo: 'futin/y', prs, total: prs.length });
-    const { user } = await mount();
+    await mount();
     for (const number of [12, 13, 14, 15]) {
       payload = { ...payload, repos: [payload.repos[0], repo({ repo: 'futin/y', prs: payload.repos[1].prs.filter((p) => p.number !== number) })] };
-      await user.click(action(`futin/y#${number}`, 'Merge'));
-      await clickAndSettle(within(row(`futin/y#${number}`)).getByTestId('pr-merge-confirm-accept'));
+      await clickAndSettle(action(`futin/y#${number}`, 'Merge'));
     }
     const card = screen.getByTestId('pr-repo-futin/y');
-    expect(card).not.toHaveTextContent('#12 merged');
-    for (const number of [13, 14, 15]) expect(card).toHaveTextContent(`#${number} merged`);
-  });
-
-  it("offers only the repo's methods, defaults to the first allowed, and sends the one picked", async () => {
-    payload.repos[0].prs = [PR7, { ...PR9, crossRepository: false }];
-    const { user } = await mount();
-    await user.click(action('futin/x#9', 'Merge'));
-    const confirm = within(row('futin/x#9')).getByTestId('pr-merge-confirm');
-    const select = within(confirm).getByRole('combobox', { name: 'Merge method' }) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['merge', 'rebase']);
-    expect(select.value).toBe('merge');
-    await user.selectOptions(select, 'rebase');
-    expect(confirm).toHaveTextContent('Merge #9 into develop?');
-    await clickAndSettle(within(row('futin/x#9')).getByTestId('pr-merge-confirm-accept'));
-    expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', number: 9, method: 'rebase', headSha: SHA9 }]);
+    expect(card).not.toHaveTextContent('#12 Pull Request is not mergeable');
+    for (const number of [13, 14, 15]) expect(card).toHaveTextContent(`#${number} Pull Request is not mergeable`);
   });
 
   it("shows a 409 refusal's text verbatim, and re-reads", async () => {
     answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
-    const { user } = await mount();
+    await mount();
     const before = reads;
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(/^Head branch was modified\. Review and try the merge again\.$/);
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
     expect(reads).toBe(before + 1);
   });
 
   it("shows a 502 permission answer's text", async () => {
     answerPost = () => ({ status: 502, body: { error: 'the token lacks permission for this — Resource not accessible by integration' } });
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+    await mount();
+    await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(
       'the token lacks permission for this — Resource not accessible by integration'
     );
+  });
+});
+
+/* ---------------------------------------------------------------------------------------------------------------------------------------------------------
+   The merge flow (spec 2026-12-02-prs-track-redesign-design.md §4.3, §4.6; edges 1–5, 18, 20–22): Merge merges at once, the row is `merging` until the
+   answer lands — not until the sweep and re-read after it — then merged in place, held until no merge on the page is in flight and the newest landing has
+   been on screen for the minimum hold, and then every held row folds together into receipts. Drawn in Cards; the List's half waits for the List itself.
+   ------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+describe('PullRequestsView — the merge flow', () => {
+  beforeEach(() => storeLayout('cards'));
+
+  const MERGED = { ok: true, outcome: 'merged', pr: null, reread: true };
+  const NO_ANSWER = 'no answer from GitHub yet — the next read shows whether it merged';
+
+  /** Each merge POST waits here, by PR number, until a case answers it. */
+  let merges: Map<number, (status: number, body: unknown) => void>;
+  /** While set, every `/api/prs` read is left unanswered and counted in `pendingReads`, so a case can look at the page before the re-read lands. */
+  let holdReads: boolean;
+  let pendingReads: number;
+
+  /** `fetch` with every merge POST held per call; reads, the agents reads and the sweep answer as in the file's own stub. */
+  function stubMerges(): void {
+    merges = new Map();
+    holdReads = false;
+    pendingReads = 0;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const agents = agentsRead(url);
+      if (agents !== null) return agents;
+      if (url === '/api/prs' && init?.method !== 'POST') {
+        reads += 1;
+        if (!holdReads) return respond(200, payload);
+        pendingReads += 1;
+        return new Promise<Response>(() => {});
+      }
+      if (url === '/api/github/sweep') {
+        sweeps.push(JSON.parse(String(init?.body)));
+        return respond(200, { platforms: [], projects: [] });
+      }
+      const body = JSON.parse(String(init?.body)) as { number: number };
+      posts.push({ url, body });
+      return new Promise<Response>((resolve) => {
+        merges.set(body.number, (status, answer) => resolve({ ok: status < 300, status, json: () => Promise.resolve(answer) } as Response));
+      });
+    }) as unknown as typeof fetch;
+  }
+
+  async function answer(number: number, status: number, body: unknown): Promise<void> {
+    await act(async () => {
+      merges.get(number)?.(status, body);
+      await drain();
+    });
+  }
+
+  async function advance(ms: number): Promise<void> {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      await drain();
+    });
+  }
+
+  const mergedLine = (key: string): HTMLElement | null => row(key).querySelector('.prs-merged-line');
+  const mergeCell = (key: string): HTMLElement => row(key).querySelector('[data-cell="merge"]') as HTMLElement;
+
+  /** `futin/a` and `futin/b`, two open PRs each, every PR distinct in number, title, head, SHA and both stamps. */
+  function flowPr(name: string, number: number): PullRequestRow {
+    return pr({
+      number,
+      title: `${name} change ${number}`,
+      url: `https://github.com/${name}/pull/${number}`,
+      author: `dev${number}`,
+      head: `feature/${name.split('/')[1]}-${number}`,
+      headSha: String(number).repeat(40),
+      createdAt: ago((10 + number) * 3_600_000),
+      updatedAt: ago(number * 60_000)
+    });
+  }
+  const A1 = flowPr('futin/a', 1);
+  const B2 = flowPr('futin/b', 2);
+  const A3 = flowPr('futin/a', 3);
+  const B4 = flowPr('futin/b', 4);
+  function flowPayload(a: PullRequestRow[], b: PullRequestRow[]): PullRequestsPayload {
+    return { token: true, repos: [repo({ repo: 'futin/a', prs: a, total: a.length }), repo({ repo: 'futin/b', prs: b, total: b.length })] };
+  }
+
+  it('merges at once with the only method', async () => {
+    payload.repos[1] = { ...payload.repos[1], methods: ['squash'] };
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(posts).toEqual([{ url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 } }]);
+    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Merge method' })).toBeNull();
+  });
+
+  it('menu method merges with its own method', async () => {
+    const SHA13 = 'd'.repeat(40);
+    const PR13 = pr({ number: 13, title: 'Tidy the queue', author: 'di', head: 'backlog/13', headSha: SHA13, url: 'https://github.com/futin/y/pull/13' });
+    payload.repos[1] = { ...payload.repos[1], prs: [PR12, PR13], total: 2 };
+    await mount();
+    await clickAndSettle(menuRow(strip('futin/y#12'), 'Rebase and merge'));
+    await clickAndSettle(mainHalf('futin/y#13'));
+    expect(posts).toEqual([
+      { url: '/api/prs/merge', body: { repo: 'futin/y', number: 12, method: 'rebase', headSha: SHA12 } },
+      { url: '/api/prs/merge', body: { repo: 'futin/y', number: 13, method: 'squash', headSha: SHA13 } }
+    ]);
+  });
+
+  it('merging shows spinner, Merging… and merging… then clears on the answer', async () => {
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(row('futin/y#12').querySelector('.prs-tile[data-tile="merging"]')).not.toBeNull();
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merging… #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    expect(chevron('futin/y#12')).toBeDisabled();
+    expect(mergeCell('futin/y#12')).toHaveTextContent('merging…');
+
+    // The answer lands while the re-read after it is still out, so the write is still in flight: the row must not wait for that read to say it merged.
+    holdReads = true;
+    await answer(12, 200, MERGED);
+    expect(pendingReads).toBe(1);
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(row('futin/y#12').querySelector('[data-tile="merging"]')).toBeNull();
+  });
+
+  it('fold waits for the last answer and ignores a refusal', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    for (const key of ['futin/a#1', 'futin/b#2', 'futin/a#3']) await clickAndSettle(mainHalf(key));
+    expect(posts.map((p) => (p.body as { number: number }).number)).toEqual([1, 2, 3]);
+
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(mergedLine('futin/a#1')).toHaveTextContent('Merged into main · squash');
+
+    await answer(3, 409, { error: 'Head branch was modified. Review and try the merge again.' });
+    expect(mergedLine('futin/a#3')).toBeNull();
+    expect(within(row('futin/a#3')).getByTestId('pr-outcome')).toHaveTextContent(/^Head branch was modified\. Review and try the merge again\.$/);
+    expect(mainHalf('futin/a#3')).toHaveAccessibleName('Merge #3');
+    expect(mainHalf('futin/a#3')).toBeEnabled();
+
+    // #2 is still in flight, so #1 holds however long it has been on screen.
+    await advance(5_000);
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+
+    payload = flowPayload([A3], [B4]);
+    await answer(2, 200, MERGED);
+    await advance(1_499);
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+    expect(mergedLine('futin/b#2')).not.toBeNull();
+
+    await advance(1);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(screen.queryByTestId('pr-row-futin/b#2')).toBeNull();
+    expect(document.querySelector('.prs-merged-line')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/a#1', 'futin/b#2']);
+    expect(mockCards.props?.held.size).toBe(0);
+  });
+
+  it('held row survives a read without its PR', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    const before = keysIn(screen.getByTestId('pr-repo-futin/a'));
+    expect(before).toEqual(['pr-row-futin/a#1', 'pr-row-futin/a#3']);
+    await clickAndSettle(mainHalf('futin/a#1'));
+    const readsBefore = reads;
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(reads).toBe(readsBefore + 1);
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(before);
+    expect(mergedLine('futin/a#1')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(within(row('futin/a#1')).getByText('futin/a change 1')).toBeInTheDocument();
+  });
+
+  it('held row keeps its group', async () => {
+    const PR13 = pr({ number: 13, title: 'Tidy the queue', author: 'di', head: 'backlog/13', headSha: 'd'.repeat(40), url: 'https://github.com/futin/y/pull/13' });
+    payload.repos[1] = { ...payload.repos[1], prs: [PR12, PR13], total: 2 };
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    // The re-read after the merge still lists #12, now failing — `prGroup` would put it under Needs you; the held row stays where it was, Ready to merge.
+    payload.repos[1] = { ...payload.repos[1], prs: [{ ...PR12, checks: 'failure' }, PR13], total: 2 };
+    await answer(12, 200, MERGED);
+    expect(mockCards.props?.held.get('futin/y#12')?.group).toBe('ready');
+    expect(mergedLine('futin/y#12')).not.toBeNull();
+
+    // A later read omits it altogether: still held, still in the group it had.
+    payload.repos[1] = { ...payload.repos[1], prs: [PR13], total: 1 };
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush();
+    expect(mockCards.props?.held.get('futin/y#12')?.group).toBe('ready');
+    expect(mergedLine('futin/y#12')).not.toBeNull();
+  });
+
+  it('already-merged shows no method', async () => {
+    answerPost = () => ({ status: 200, body: { ok: true, outcome: 'already-merged', pr: null, reread: true } });
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · just now$/);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
+    await advance(1_500);
+    expect(mockCards.props?.receipts).toHaveLength(1);
+    expect(mockCards.props?.receipts[0]).toMatchObject({ key: 'futin/y#12', method: null, base: 'main', title: 'Ship the queue' });
+  });
+
+  it('no answer within 30 s', async () => {
+    stubMerges();
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    // A second merge lands while #12 is still unanswered, so it holds — until #12's cap lets the fold run.
+    payload = { ...payload, repos: [{ ...payload.repos[0], prs: [PR7], total: 1 }, payload.repos[1]] };
+    await clickAndSettle(mainHalf('futin/x#9'));
+    await answer(9, 200, MERGED);
+    expect(mergedLine('futin/x#9')).toHaveTextContent('Merged into develop · merge');
+
+    await advance(29_999);
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merging… #12');
+    expect(mergedLine('futin/x#9')).not.toBeNull();
+
+    await advance(1);
+    expect(mergeCell('futin/y#12')).not.toHaveTextContent('merging…');
+    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(new RegExp(`^${NO_ANSWER}$`));
+    // The POST is not aborted, so the write is still in flight: the half is plain `Merge` again, and disabled outright.
+    expect(mainHalf('futin/y#12')).toHaveAccessibleName('Merge #12');
+    expect(mainHalf('futin/y#12')).toBeDisabled();
+    await advance(0);
+    expect(screen.queryByTestId('pr-row-futin/x#9')).toBeNull();
+    expect(mockCards.props?.receipts.map((r) => r.key)).toEqual(['futin/x#9']);
+
+    // A late answer still counts: merged replaces the red line with merged in place.
+    await answer(12, 200, MERGED);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
+    expect(mergedLine('futin/y#12')).toHaveTextContent(/^Merged into main · squash · just now$/);
+  });
+
+  it('a merge still posts its GitHub sweep', async () => {
+    await mount();
+    await clickAndSettle(mainHalf('futin/y#12'));
+    expect(sweeps).toEqual([{ repo: 'futin/y' }]);
+    expect(reloadTrackers).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -651,11 +848,7 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
   beforeEach(() => storeLayout('cards'));
 
   async function merge(key: string): Promise<void> {
-    await act(async () => {
-      fireEvent.click(action(key, 'Merge'));
-      await drain();
-    });
-    await clickAndSettle(within(row(key)).getByTestId('pr-merge-confirm-accept'));
+    await clickAndSettle(action(key, 'Merge'));
   }
 
   it.each(['merged', 'already-merged'])('a Merge answered %s posts one sweep naming its repo, reloads the trackers, then re-reads /api/prs', async (outcome) => {
@@ -704,7 +897,9 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
     expect(sweeps).toEqual([{ repo: 'futin/y' }]);
     expect(reloadTrackers).not.toHaveBeenCalled();
     expect(reads).toBe(before + 1);
-    expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(/^merged$/);
+    // Merged in place, from its record: a landed merge draws no outcome line of its own.
+    expect(row('futin/y#12').querySelector('.prs-merged-line')).toHaveTextContent(/^Merged into main · squash · just now$/);
+    expect(within(row('futin/y#12')).queryByTestId('pr-outcome')).toBeNull();
     expect(screen.queryByText(/rate limited|asked to wait/)).toBeNull();
   });
 
@@ -1169,59 +1364,15 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     expect(row('futin/y#12')).toHaveTextContent('updating…');
   });
 
-  it('closes an open Confirm when the layout changes', async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    await switchTo(user, 'List');
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    await switchTo(user, 'Cards');
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    expect(posts).toEqual([]);
-  });
-
-  it('closes the Confirm when a re-read makes its PR unmergeable, and it stays closed once the PR recovers', async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    expect(screen.getByTestId('pr-merge-confirm')).toBeInTheDocument();
-    payload.repos[1].prs = [{ ...PR12, checks: 'failure' }];
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await flush();
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    payload.repos[1].prs = [PR12];
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    await flush();
-    expect(screen.queryByTestId('pr-merge-confirm')).toBeNull();
-    expect(posts).toEqual([]);
-  });
-
-  it("closes the first PR's Confirm when Merge is pressed on a second", async () => {
-    storeLayout('cards');
-    const { user } = await mount();
-    await user.click(action('futin/y#12', 'Merge'));
-    await user.click(action('futin/x#9', 'Merge'));
-    expect(screen.getAllByTestId('pr-merge-confirm')).toHaveLength(1);
-    expect(within(row('futin/x#9')).getByTestId('pr-merge-confirm')).toBeInTheDocument();
-  });
-
   type Layout = 'cards' | 'list';
   type Kind = 'merge' | 'auto-merge' | 'update';
 
-  /** Opens whatever holds the strip for futin/y#12 in this layout and runs one write through it, by clicks alone. */
-  async function runWrite(user: ReturnType<typeof userEvent.setup>, layout: Layout, kind: Kind): Promise<void> {
+  /** Runs one write for futin/y#12 through its strip in this layout, by clicks alone. */
+  async function runWrite(kind: Kind): Promise<void> {
     const strip = row('futin/y#12');
     if (kind === 'update') await clickAndSettle(menuRow(strip, 'Update branch'));
     else if (kind === 'auto-merge') await clickAndSettle(menuRow(strip, 'Enable auto-merge'));
-    else {
-      await user.click(mainOf(strip));
-      await clickAndSettle(within(strip).getByTestId('pr-merge-confirm-accept'));
-    }
+    else await clickAndSettle(mainOf(strip));
   }
 
   const WRITES: Record<Kind, { url: string; body: unknown; answer: unknown; says: string }> = {
@@ -1229,7 +1380,8 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       url: '/api/prs/merge',
       body: { repo: 'futin/y', number: 12, method: 'squash', headSha: SHA12 },
       answer: { ok: true, outcome: 'merged', pr: null, reread: true },
-      says: 'merged'
+      // A landed merge says it on the merged-in-place row, not on an outcome line (spec §4.3).
+      says: 'Merged into main · squash · just now'
     },
     'auto-merge': {
       url: '/api/prs/auto-merge',
@@ -1254,12 +1406,13 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     const w = WRITES[kind];
     answerPost = () => ({ status: w.answer && kind === 'update' ? 202 : 200, body: w.answer });
     if (kind === 'update') payload.repos[1].prs = [{ ...PR12, mergeState: 'behind' }];
-    const { user } = await mount();
-    await runWrite(user, layout, kind);
+    await mount();
+    await runWrite(kind);
     expect(posts).toEqual([{ url: w.url, body: w.body }]);
-    const lines = screen.getAllByTestId('pr-outcome');
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toHaveTextContent(w.says);
+    const shown = kind === 'merge' ? [...document.querySelectorAll('.prs-merged-line')] : screen.getAllByTestId('pr-outcome');
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toHaveTextContent(w.says);
+    if (kind === 'merge') expect(screen.queryAllByTestId('pr-outcome')).toHaveLength(0);
   });
 
   it("keeps a PR's keys disabled in whatever layout is drawn while its write is still running", async () => {
@@ -1307,11 +1460,14 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
       arrange: (): void => {
         answerPost = () => ({ status: 409, body: { error: 'Head branch was modified. Review and try the merge again.' } });
       },
+      press: (): HTMLElement => action('futin/y#12', 'Merge'),
       says: 'Head branch was modified. Review and try the merge again.'
     },
     {
+      // An auto-merge arm, not a merge: a merge that lands is drawn merged in place, with no keys to enable again.
       name: 'the /api/prs re-read rejects',
       arrange: (): void => {
+        answerPost = () => ({ status: 200, body: { ok: true, outcome: 'auto-merge-enabled', pr: null, reread: true } });
         const ok = global.fetch;
         global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
           // The first read is the mount's; every later one is the write's re-read (or the poll), and it fails.
@@ -1319,15 +1475,15 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
           return (ok as jest.Mock)(input, init) as Promise<Response>;
         }) as unknown as typeof fetch;
       },
-      says: 'merged'
+      press: (): HTMLElement => action('futin/y#12', 'Auto-merge'),
+      says: 'auto-merge armed'
     }
-  ])('when $name', ({ arrange, says }) => {
+  ])('when $name', ({ arrange, press, says }) => {
     it.each(['list', 'cards'] as const)('enables the keys again in %s once the write has settled', async (layout) => {
       storeLayout('cards');
       const { user } = await mount();
       arrange();
-      await clickAndSettle(action('futin/y#12', 'Merge'));
-      await clickAndSettle(within(row('futin/y#12')).getByTestId('pr-merge-confirm-accept'));
+      await clickAndSettle(press());
       expect(posts).toHaveLength(1);
       expect(within(row('futin/y#12')).getByTestId('pr-outcome')).toHaveTextContent(says);
 

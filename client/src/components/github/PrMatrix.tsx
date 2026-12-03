@@ -30,7 +30,7 @@ import type { PrWriteResult } from '../../../../shared/types';
  * GitHub › PRs, Matrix layout (.claude/DESIGN.md §8.11; specs `2026-10-29-prs-layouts-design.md`, "Matrix", and `2026-10-30-prs-page-fixes-design.md`,
  * "Matrix"): one table row per pull request, one column per check, so a person scanning for "what is red" reads down a column instead of across a card. It
  * decides nothing — the rank, the dot, every cell's text and tone and every header count are `lib/pr-layouts.ts`'s, the run warning is `lib/pr-run.ts`'s, and
- * every write is `PrActions`' and `PrFoot`'s — so Matrix cannot triage a PR differently from Inbox.
+ * every write is `PrActions`' and its outcome `PrFoot`'s — so Matrix cannot triage a PR differently from Inbox.
  *
  * **The dot is the triage; the cells are the evidence.** A cell reports its own fact whatever the row's level (`matrixCells`), so a draft with failing checks
  * sits among the Quiet rows with a red Checks cell, counted in that header. Colour is for a problem only: `.prs-cell-ok` and `-na` are ink, and the tone word
@@ -64,10 +64,8 @@ import type { PrWriteResult } from '../../../../shared/types';
  * being a size container, would also pin the phone shape's `position: fixed` to itself. The cell's content is pinned to the box's visible width
  * (`.prs-matrix-pinned`) like a collapsed row's outcome, so the strip never sits off-screen while the table is scrolled. The row stays the disclosure
  * (`aria-expanded`, `aria-controls` = the expansion row's id) and shares its pressed ground and ink bar. A write's result lands inside the block that caused
- * it; a COLLAPSED row's outcome keeps a row of its own beneath it — a collapsed part never hides the result of a write. Collapsing a row whose Confirm is
- * open — a second click, or another row opening — closes that Confirm: the page owns it (`PrLayoutProps.confirming`), and a Confirm no row draws would still
- * hold the Escape stack. The expansion is not drawn at spec §4.8's "failing check names": the server serves one five-value enum per PR, no names (spec §2,
- * no new data).
+ * it; a COLLAPSED row's outcome keeps a row of its own beneath it — a collapsed part never hides the result of a write. The expansion is not drawn at spec
+ * §4.8's "failing check names": the server serves one five-value enum per PR, no names (spec §2, no new data).
  *
  * **Colour marks problems only, and as a pill.** A `bad` cell is a red pill and a `meh` cell an amber one; every other tone is plain `--ink2` text (`na` quieter).
  * A header's count is a pill too, red under Checks and amber elsewhere, absent at zero.
@@ -105,7 +103,8 @@ function MatrixExpand({ r, props, id }: { r: RankedPr; props: PrLayoutProps; id:
             updating={updating}
             outcome={props.outcomes[key]}
             busy={props.inFlight.has(key)}
-            onMerge={() => props.setConfirming(key)}
+            merging={props.merging.has(key)}
+            onMerge={(method) => props.onMerge(repo, pr, method)}
             onWrite={write}
             warning={warning}
             gate={props.gateFor(repo.repo)}
@@ -114,15 +113,7 @@ function MatrixExpand({ r, props, id }: { r: RankedPr; props: PrLayoutProps; id:
             omitUpdatingReason
             blockedText
           />
-          <PrFoot
-            repo={repo}
-            pr={pr}
-            outcome={outcome}
-            updating={updating}
-            confirming={props.confirming === key}
-            onDismiss={() => props.setConfirming(null)}
-            onWrite={write}
-          />
+          <PrFoot outcome={outcome} updating={updating} />
         </div>
       </td>
     </tr>
@@ -249,12 +240,7 @@ export function PrMatrix(props: PrLayoutProps) {
   const shownNames = useMemo(() => repos.map((x) => x.repo), [repos]);
   const failures = transientFailures(repos);
   const counts = useMemo(() => columnCounts(ranked), [ranked]);
-  const { confirming, setConfirming } = props;
-  // Opening another row, or closing this one, unmounts the expansion; a Confirm open in it goes with it.
-  const toggle = (key: string) => {
-    if (openKey !== null && confirming === openKey) setConfirming(null);
-    setOpenKey(openKey === key ? null : key);
-  };
+  const toggle = (key: string) => setOpenKey(openKey === key ? null : key);
 
   return (
     <div className="prs-matrix" data-testid="pr-matrix">

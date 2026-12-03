@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { Dot } from '../ui/Dot';
 import { Segmented } from '../ui/Segmented';
@@ -20,21 +20,20 @@ import {
  * GitHub › PRs, Inbox layout (.claude/DESIGN.md §8.11; specs `2026-10-29-prs-layouts-design.md`, "Inbox", and `2026-10-30-prs-page-fixes-design.md`,
  * "Inbox"): the dashboard Git inbox's shape for pull requests — three count tiles that filter, the PRs that need a person first, everything else after a
  * `Quiet` heading. It decides nothing: the level, the rank, the verdict and the steps are `lib/pr-layouts.ts`'s, the run warning is `lib/pr-run.ts`'s, and
- * every write is `PrActions`' and `PrFoot`'s, so the three layouts cannot triage one PR three ways.
+ * every write is `PrActions`', so the three layouts cannot triage one PR three ways.
  *
  * **The triage is one `Segmented`** (label `Triage`): a button per level with its count, no `all` option. Clicking one filters, clicking the pressed one again
  * clears — `Segmented` only reports the value, so the toggle is this file's. The filter is held here as a
  * LEVEL, not as a list of keys, so a PR that a re-read moves out of the selected level simply leaves the list and the empty filter says
  * `No pull request at this level.` — a tile that still selected a PR the data no longer puts there would be lying. An option for an empty level stays drawn, so
- * the person who selected it can see why the list is empty and click it off. A filter that hides the row whose Confirm is open closes that Confirm: a row out
- * of the list is out of the list, whatever took it, and a Confirm nothing draws would still hold the Escape stack.
+ * the person who selected it can see why the list is empty and click it off.
  *
  * **Each row is its own card** — a rule of the list (`.prs-inbox-list > .prs-row`), not of `PrRow`, so Cards' rows stay boxless inside their repo card. The triage's
  * `Needs you` and `Worth a look` lead with their level `Dot` (Quiet none, as the mock), and `Quiet` is a section label with room above it.
  *
  * **Every row is keyed by `<repo>#<number>`, never by index.** Two repos can each have a `#7`, and a re-read reorders the list; a row that remounted because
- * its position changed would lose its place under the person's eye. The open Confirm is the page's (`PrLayoutProps.confirming`), so it follows the key, not
- * the position.
+ * its position changed would lose its place under the person's eye. The merging set and the held records are the page's, keyed the same way, so they follow
+ * the key, not the position.
  *
  * **One row, loud or quiet.** `PrRow` (shared with Cards, which draws it at 28 px and without the repo name): a 40 px checks `GlyphTile`, the `#n` link and title, the
  * four-cell track (`PrTrack`), then the meta line that opens with the repo's short name (`repoShortName`: the last segment, the full `owner/name` only where two
@@ -58,13 +57,6 @@ export function PrInbox(props: PrLayoutProps) {
   const visible = filter === null ? ranked : ranked.filter((r) => r.level === filter);
   const loud = visible.filter((r) => r.level !== 'quiet');
   const quiet = visible.filter((r) => r.level === 'quiet');
-
-  // A filter that hides the confirming row closes its Confirm. Only a row still ranked counts: one the re-read dropped is the page's to close.
-  const { confirming, setConfirming } = props;
-  const hidden = confirming !== null && ranked.some((r) => r.key === confirming) && !visible.some((r) => r.key === confirming);
-  useEffect(() => {
-    if (hidden) setConfirming(null);
-  }, [hidden, setConfirming]);
 
   return (
     <div className="prs-inbox" data-testid="pr-inbox">
@@ -104,10 +96,9 @@ export function PrInbox(props: PrLayoutProps) {
                   tileSize={40}
                   repoLabel={repoShortName(r.repo.repo, shownNames)}
                   showRepo
-                  merging={false}
-                  held={undefined}
-                  // Interim until Task 8b: the method is dropped and today's Confirm opens, which asks for one itself.
-                  onMerge={() => props.setConfirming(r.key)}
+                  merging={props.merging.has(r.key)}
+                  held={props.held.get(r.key)}
+                  onMerge={props.onMerge}
                 />
               ))}
             </ul>
@@ -125,10 +116,9 @@ export function PrInbox(props: PrLayoutProps) {
                     tileSize={40}
                     repoLabel={repoShortName(r.repo.repo, shownNames)}
                     showRepo
-                    merging={false}
-                    held={undefined}
-                    // Interim until Task 8b: the method is dropped and today's Confirm opens, which asks for one itself.
-                    onMerge={() => props.setConfirming(r.key)}
+                    merging={props.merging.has(r.key)}
+                    held={props.held.get(r.key)}
+                    onMerge={props.onMerge}
                   />
                 ))}
               </ul>

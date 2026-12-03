@@ -13,16 +13,20 @@ import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext'
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { usePullRequestsContext } from '../../hooks/PullRequestsContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
-import { emptyRepoNote, openPrCount, parseLayout, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
+import { emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
+import { FOLD_MIN_HOLD_MS, MERGE_ANSWER_CAP_MS, receiptsBlock, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
 import { resolveGateFor, resolveIndex } from '../../lib/pr-resolve';
 import type { PrRunContext } from '../../lib/pr-run';
-import { applyUpdateOutcome, findPr, groupRepos, mergeBlock, outcomeLine, updateTransition, UPDATING_MS, type PrOutcome, type UpdateMark } from '../../lib/prs';
-import { dispatchPrResolve } from '../../lib/prs-api';
+import { applyUpdateOutcome, groupRepos, outcomeLine, prKey, updateTransition, UPDATING_MS, type PrOutcome, type UpdateMark } from '../../lib/prs';
+import { dispatchPrResolve, mergePr } from '../../lib/prs-api';
 import { postSweep } from '../../lib/sweep';
-import type { PrWriteResult } from '../../../../shared/types';
+import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../../../../shared/types';
 
 /** The page's own words for the token-less server — an instruction, because the only fix is on the host. */
 const NO_TOKEN = 'no token — set BM_GITHUB_TOKEN in .env and restart';
+
+/** What a merge row says once `MERGE_ANSWER_CAP_MS` has passed with no answer (spec §4.3, edge 5): the POST is not aborted, so the truth is the next read's. */
+const NO_ANSWER = 'no answer from GitHub yet — the next read shows whether it merged';
 
 /** How often the run-in-progress warning's clock moves. A live claim goes stale in minutes, so a quarter-minute is ample, and the run poll re-renders anyway. */
 const WARNING_CLOCK_MS = 15_000;
@@ -54,10 +58,10 @@ const WARNING_CLOCK_MS = 15_000;
  *
  * **Writes and their outcomes.** A row asks the page to run a write (`write`); the page records the one-line outcome under `<repo>#<number>` — the server's
  * own word through `outcomeLine`, or a refusal's sentence verbatim (`prs-api`'s `errorOf`) — then re-reads, after success AND failure, because a refusal
- * such as a moved head is exactly when the row is out of date. The outcome lives here and not in the row because a merge's re-read takes the PR off the open
- * list: a repo keeps a `#12 merged` line for a PR that left it, or the most important outcome on the page would vanish with the row that earned it. A PR's
- * line is cleared the moment its next write leaves, and a repo shows only its newest `DEPARTED_KEEP` departed lines, so a page left mounted through many
- * writes does not pile them up (#396).
+ * such as a moved head is exactly when the row is out of date. The outcome lives here and not in the row because a write's re-read can take the PR off the
+ * open list (a refusal on a PR closed elsewhere): the repo keeps the line for a PR that left it. A PR's line is cleared the moment its next write leaves, and
+ * a repo shows only its newest `DEPARTED_KEEP` departed lines, so a page left mounted through many writes does not pile them up (#396). A merge that lands
+ * records no outcome at all — its record says it (see "Merge at once, hold, fold").
  *
  * **A merge syncs its repo (#505).** A write answered `merged` or `already-merged` posts the same GitHub sweep a repo's sync icon does
  * (`postSweep('github', repo)`, the repo handed in by the layout rather than parsed back out of the key) before the page's re-read, and on `ok` reloads the
@@ -77,9 +81,16 @@ const WARNING_CLOCK_MS = 15_000;
  * the answer. The timer's verdict lands only while the page is mounted. Marks, outcomes and timers are this page's, not a layout's, so switching layout
  * mid-update keeps the mark.
  *
- * **The Confirm.** One merge Confirm per page (`confirming`, a key), opened by a row's `Merge` and closed by Cancel, by any write of that PR leaving, by a
- * layout switch, and by a read in which its PR is gone or `mergeBlock` refuses it — so a Confirm never outlives the facts it was opened on, and a PR whose
- * checks recover does not re-open one nobody asked for.
+ * **Merge at once, hold, fold** (spec 2026-12-02-prs-track-redesign-design.md §4.3, §4.6; `lib/pr-merge-flow.ts`). A row's `Merge` (or a menu's method
+ * row) calls `onMerge` with the method it names, and the merge leaves at once — no Confirm, since the only question the Confirm asked was the method. The key
+ * joins `merging` before the POST and leaves it the moment the answer lands, on a thrown error, or at `MERGE_ANSWER_CAP_MS`, whichever is first; `inFlight`
+ * keeps holding through the sweep and re-read, so a row whose answer is in still cannot be pressed twice. At the cap the row says `NO_ANSWER` in red and
+ * stays in flight (the POST is not aborted), and a late answer is still honoured. A `merged` or `already-merged` answer stores a `MergeRecord` built from
+ * the row as it was when Merge was pressed — the group too, read with `prGroup` then, so a re-read that would re-classify the PR cannot move it (§4.6) — and
+ * the row draws merged in place from that record, from its snapshot once the payload drops the PR. The held rows fold together into `receipts` when
+ * `shouldFold` says so: nothing in `merging` and the newest landing on screen `FOLD_MIN_HOLD_MS`. A timer aimed at that moment re-checks, and the effect that
+ * owns it re-runs whenever `merging` or the held list changes, so the last answer (or a cap) starting the hold is what lets the fold run. After the fold a PR
+ * the payload still lists — a re-read that has not caught up — draws as an open row again: the read is the truth.
  *
  * **In flight.** A strip's own busy state dies when the strip unmounts — an Inbox fold, a Matrix collapse, a layout switch — and a key that came back while its
  * write still ran would send a head SHA the write may already have moved. So `write` also holds `<repo>#<number>` in `inFlight` from before the call until the
@@ -92,7 +103,7 @@ const WARNING_CLOCK_MS = 15_000;
  * the same cleared outcome before it leaves, a refusal's sentence recorded as an error outcome, and the same re-read after — but a success records NOTHING,
  * because what a started session has to say is the status line under the PR (`PrResolveLine`, `resolving…`), which the re-read's resolves answer draws.
  *
- * No Escape handler here (`Confirm` joins `useDialogEscape` itself) and no page switch (the rail's GitHub tree is the only one). The page scrolls in the well
+ * No Escape handler here (nothing on this page opens a dialog) and no page switch (the rail's GitHub tree is the only one). The page scrolls in the well
  * like Settings and reserves no height, so it reads no strip token at all.
  *
  * Default export, because `App` loads it lazily like every other page.
@@ -108,9 +119,13 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   const [outcomes, setOutcomes] = useState<Record<string, PrOutcome>>({});
   const [marks, setMarks] = useState<Record<string, UpdateMark>>({});
   const [inFlight, setInFlight] = useState<ReadonlySet<string>>(() => new Set());
-  // The one open merge Confirm on the page, by `<repo>#<number>` — page state beside the outcomes and marks, so a layout switch cannot strand one.
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const [merging, setMerging] = useState<ReadonlySet<string>>(() => new Set());
+  // Held and folded records move together in one state, so a fold is one update and no render ever shows a record in both or in neither.
+  const [flow, setFlow] = useState<{ held: readonly MergeRecord[]; receipts: readonly MergeRecord[] }>({ held: [], receipts: [] });
+  // Bumped by a fold timer that fired too early to fold, which re-arms the effect below without a change of its own inputs.
+  const [recheck, setRecheck] = useState(0);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const mergeCaps = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const mountedRef = useRef(true);
 
   const dropMark = useCallback((key: string) => {
@@ -151,11 +166,13 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   // already started, whose answer may land after the page has gone.
   useEffect(() => {
     const pending = timers.current;
+    const caps = mergeCaps.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      for (const timer of pending.values()) clearTimeout(timer);
+      for (const timer of [...pending.values(), ...caps.values()]) clearTimeout(timer);
       pending.clear();
+      caps.clear();
     };
   }, []);
 
@@ -169,17 +186,44 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
     }
   }, [data, marks, dropMark]);
 
-  // A read in which the confirming PR is gone, or would be refused a merge, closes its Confirm for good — not merely hides it until the PR recovers.
+  // The fold: one timer aimed at the moment `shouldFold` could first say yes, re-armed whenever what it reads changes. It is never armed while a merge is
+  // in flight — the answer (or its cap) changes `merging`, which re-runs this — and `shouldFold` is asked again when it fires rather than trusted, so a
+  // timer that fired early re-checks instead of folding before the hold is up.
   useEffect(() => {
-    if (data === null || confirming === null) return;
-    const found = findPr(data.repos, confirming);
-    if (found === undefined || mergeBlock(found.pr, found.repo) !== null) setConfirming(null);
-  }, [data, confirming]);
+    if (flow.held.length === 0 || merging.size > 0) return;
+    const newest = Math.max(...flow.held.map((r) => r.landedAt));
+    const timer = setTimeout(
+      () => {
+        if (!shouldFold(merging, flow.held, Date.now())) {
+          setRecheck((n) => n + 1);
+          return;
+        }
+        setFlow((prev) => ({ held: [], receipts: receiptsBlock([...prev.receipts, ...prev.held]) }));
+      },
+      Math.max(0, newest + FOLD_MIN_HOLD_MS - Date.now())
+    );
+    return () => clearTimeout(timer);
+  }, [flow.held, merging, recheck]);
 
-  const write = useCallback(
-    async (key: string, repo: string, sha: string, call: () => Promise<PrWriteResult>): Promise<void> => {
-      // The Confirm that started this write (or any other of this PR's) has done its job; it closes before the call, not when the answer lands.
-      setConfirming((prev) => (prev === key ? null : prev));
+  const dropMerging = useCallback((key: string) => {
+    const cap = mergeCaps.current.get(key);
+    if (cap !== undefined) clearTimeout(cap);
+    mergeCaps.current.delete(key);
+    setMerging((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
+  /**
+   * `write`, plus what a merge needs: `pending` is the record a landed merge leaves, built when Merge was pressed (everything but `landedAt`). For a merge the
+   * answer — or a throw — first takes the key out of `merging`; a landed one then stores its record in place of an outcome line, and anything else records
+   * its outcome as every write does.
+   */
+  const runWrite = useCallback(
+    async (key: string, repo: string, sha: string, call: () => Promise<PrWriteResult>, pending: Omit<MergeRecord, 'landedAt'> | null): Promise<void> => {
       setInFlight((prev) => new Set(prev).add(key));
       // The last outcome answered the last write; a new one is leaving, so the old line goes now rather than standing beside a write it says nothing about
       // (the Jira modal clears its error the same way). Dropping the key also makes the re-add below land last, which is the order `departedOutcomes` caps by.
@@ -192,15 +236,31 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
       try {
         let outcome: PrOutcome;
         let merged = false;
+        let method: MergeMethod | null = null;
         try {
           const result = await call();
           outcome = { text: outcomeLine(result), kind: result.outcome === 'update-requested' ? 'updating' : 'ok' };
           if (result.outcome === 'update-requested') markUpdating(key, sha);
           merged = result.outcome === 'merged' || result.outcome === 'already-merged';
+          // `already-merged`: someone merged it elsewhere, with a method nobody here chose, so the record names none (spec §4.3).
+          method = result.outcome === 'merged' && pending !== null ? pending.method : null;
         } catch (e) {
           outcome = { text: e instanceof Error ? e.message : String(e), kind: 'error' };
         }
-        setOutcomes((prev) => ({ ...prev, [key]: outcome }));
+        if (pending !== null) dropMerging(key);
+        if (pending !== null && merged) {
+          const record: MergeRecord = { ...pending, method, landedAt: Date.now() };
+          setFlow((prev) => ({ ...prev, held: [...prev.held.filter((r) => r.key !== key), record] }));
+          // A cap that fired first left its red line; the answer that did come replaces it with merged in place.
+          setOutcomes((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        } else {
+          setOutcomes((prev) => ({ ...prev, [key]: outcome }));
+        }
         // A refused sweep says nothing here: the merge itself succeeded, and its line already says so (see the file's doc).
         if (merged && (await postSweep('github', repo)).ok) reloadTrackers();
         await refresh();
@@ -212,7 +272,46 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
         });
       }
     },
-    [markUpdating, refresh, reloadTrackers]
+    [dropMerging, markUpdating, refresh, reloadTrackers]
+  );
+
+  const write = useCallback(
+    (key: string, repo: string, sha: string, call: () => Promise<PrWriteResult>): Promise<void> => runWrite(key, repo, sha, call, null),
+    [runWrite]
+  );
+
+  const onMerge = useCallback(
+    (repo: PrRepoView, pr: PullRequestRow, method: MergeMethod): void => {
+      const key = prKey(repo.repo, pr.number);
+      const pending: Omit<MergeRecord, 'landedAt'> = {
+        key,
+        repo: repo.repo,
+        number: pr.number,
+        title: pr.title,
+        base: pr.base,
+        method,
+        // The group the row sits in NOW, as the person pressed Merge: the answer's re-read may already re-classify it, and a held row keeps its group (§4.6).
+        group: prGroup(pr, repo, { updating: marks[key] !== undefined }),
+        snapshot: { repo, pr }
+      };
+      setMerging((prev) => new Set(prev).add(key));
+      const existing = mergeCaps.current.get(key);
+      if (existing !== undefined) clearTimeout(existing);
+      mergeCaps.current.set(
+        key,
+        setTimeout(() => {
+          mergeCaps.current.delete(key);
+          setMerging((prev) => {
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+          setOutcomes((prev) => ({ ...prev, [key]: { text: NO_ANSWER, kind: 'error' } }));
+        }, MERGE_ANSWER_CAP_MS)
+      );
+      void runWrite(key, repo.repo, pr.headSha, () => mergePr({ repo: repo.repo, number: pr.number, method, headSha: pr.headSha }), pending);
+    },
+    [marks, runWrite]
   );
 
   const resolve = useCallback(
@@ -256,15 +355,11 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
 
   const [stored, setStored] = usePersistedState<PrLayout>(PR_LAYOUT_KEY, 'list');
   const layout = parseLayout(stored);
-  // A Confirm belongs to the layout it was opened in; switching closes it rather than carrying it to a row drawn somewhere else.
-  const pickLayout = (next: PrLayout): void => {
-    setConfirming(null);
-    setStored(next);
-  };
   const emptyNote = layout === 'cards' ? emptyRepoNote(shown, outcomes) : null;
   // The band draws the switch and the count whenever the payload names a repo; the toolbar is only what is left over — the notes — and is not drawn without one.
   const counted = data !== null && data.token && data.repos.length > 0;
   const toolbarNotes = hidden.length > 0 || emptyNote !== null;
+  const held = useMemo(() => new Map(flow.held.map((r) => [r.key, r])), [flow.held]);
   const props: PrLayoutProps = {
     repos: shown,
     outcomes,
@@ -273,8 +368,10 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
     ctx,
     write,
     inFlight,
-    confirming,
-    setConfirming,
+    merging,
+    held,
+    receipts: flow.receipts,
+    onMerge,
     resolves: resolveMap,
     gateFor,
     resolve
@@ -292,7 +389,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
       >
         {counted && (
           <div className="prs-switch">
-            <Segmented<PrLayout> label="Layout" value={layout} options={PR_LAYOUT_OPTIONS} onChange={pickLayout} track />
+            <Segmented<PrLayout> label="Layout" value={layout} options={PR_LAYOUT_OPTIONS} onChange={setStored} track />
           </div>
         )}
       </Band>

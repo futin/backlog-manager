@@ -68,7 +68,7 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  * pick both hand it back to the chevron. The first method row's tile is the one green mark: it is what the main half merges with.
  *
  * **Merge merges.** The main half and a method row call `onMerge` with a method — the main half with the repo's default, a row with its own — and the page
- * decides what happens next (spec §4.3: at once; until Task 8b, today's Confirm). Auto-merge and Update do not ask: arming is undone by the same action, and an
+ * runs the merge at once (spec §4.3) — no Confirm: the method is the question, and the split or the row already named it. Auto-merge and Update do not ask: arming is undone by the same action, and an
  * update-branch is GitHub merging base into head, which the next push or merge simply includes. Arming uses the repo's default method, leaving `method` out of
  * the request entirely when the repo allows none.
  *
