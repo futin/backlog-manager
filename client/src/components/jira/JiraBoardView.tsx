@@ -21,7 +21,7 @@ import {
   statusChips,
   effectiveBoardFilters,
   fetchJiraWorktrees,
-  laneParents,
+  viewParents,
   laneViews,
   matchesBoardFilters,
   ticketWorktrees,
@@ -91,13 +91,14 @@ const NO_WROTE = (): void => {};
  * **One lane per parent** (parent-lanes spec §3; DESIGN.md §8.9.1). `laneBoard` (through `usePickedJiraBoard`) is the one walk: every issue with an
  * on-board child is a lane header, every other issue a card in its parent's lane — an on-board header, an off-board stub, or `No parent`. This page only
  * filters it (`laneViews`) and hands the same views to `JiraLaneBoard` and to the List; it never walks a parent chain itself. The walk is memoised on the
- * list, so the minute tick re-renders the cards without re-walking up to 500 issues. The band's `M parents` counts the same lanes (`laneParents`).
+ * list, so the minute tick re-renders the cards without re-walking up to 500 issues. The band's `M parents` counts the same filtered lanes (`viewParents`).
  *
- * **The band's numbers are the LOADED list's**, unfiltered: its length and its parent lanes at every depth (`laneParents`, `No parent` not counted —
- * parent-lanes spec §6.1), so `16 issues · 8 parents` counts one list — not the status poll's `board.count`, a different poller one interval apart — and
- * describes the board, not the view, so a filter never moves it. They are passed only once the list has loaded, which is exactly the condition under which the
- * lanes are drawn (not loading, and not a failed first read with nothing in hand); before that the band reads today's line from `board.count`, so it can never
- * claim parents the lanes are not drawing.
+ * **The band's numbers are what the filters keep** of the LOADED list: the matching issues (`matching`, every card and on-board lane header a filter leaves)
+ * and the parent lanes drawn at every depth (`viewParents` over `views`, `No parent` not counted — parent-lanes spec §6.1), so `16 issues · 8 parents` counts
+ * one list — not the status poll's `board.count`, a different poller one interval apart — and narrows with a filter or the search, as GitLab's half beside it
+ * always did (2026-12-03: a band that never moved under a filter read as a filter that did nothing). With nothing filtered they are the list's length and
+ * `laneParents`. They are passed only once the list has loaded, which is exactly the condition under which the lanes are drawn (not loading, and not a failed
+ * first read with nothing in hand); before that the band reads today's line from `board.count`, so it can never claim parents the lanes are not drawing.
  *
  * Clicking a card calls `onOpenIssue(issue, childrenOf)` — the slot the issue modal fills, plus the lanes' parent → children index as a snapshot, so the
  * modal's Children tree can reach the grandchildren the detail read does not return without a Jira call of its own (grouped-board spec §6).
@@ -257,7 +258,7 @@ export function JiraBoardView({
         title={board.name}
         sub={
           <>
-            <JiraBandSub board={shown} site={data?.site ?? ''} counts={loaded ? { issues: list.issues.length, parents: laneParents(lanes) } : null} />
+            <JiraBandSub board={shown} site={data?.site ?? ''} counts={loaded ? { issues: matching.length, parents: viewParents(views) } : null} />
             {/* GitLab's line counts the issues the filters keep — every matching issue, lane header or card — so a filter narrows it with the board
                 (spec §7.2). Drawn only once the list has loaded: before that nothing matches and the line would read `no merge requests`. */}
             {loaded && <GitlabBandLine issues={matching} />}

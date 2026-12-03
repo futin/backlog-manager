@@ -533,6 +533,14 @@ export function laneParents(board: JiraLanes): number {
   return walk(board.lanes);
 }
 
+/**
+ * The same count over the lanes a filter leaves (`laneViews`): every drawn lane but `No parent`, at every depth — the Board band's `M parents`, so the band
+ * counts the parents the page is drawing under its filters. With nothing filtered it equals `laneParents`, since every lane with an issue is drawn.
+ */
+export function viewParents(views: readonly JiraLaneView[]): number {
+  return views.reduce((n, v) => n + (v.lane.kind === 'none' ? 0 : 1) + viewParents(v.lanes), 0);
+}
+
 /** A cell shows this many cards before its `+ N more` chip (§3.3); one constant where the shelves had three. */
 export const LANE_CELL_LIMIT = 5;
 
@@ -661,12 +669,13 @@ export function failurePhrase(failures: readonly JiraBoardFailure[]): string | n
  * when there are several) — a partial list must never read as a whole one, and Jira's sentence ("Field 'foo' does not exist") is the one a person can act
  * on. A truncated list ends on the cap, always last, so it is never mistaken for the whole of the board either.
  *
- * `counts` is the loaded list's two numbers (parent-lanes spec §6.1): its length and `laneParents` — the lanes with a parent behind them, `No parent` not
- * counted — both UNFILTERED, since the band describes the board and not the view. With it, the issue count is the list's own rather than the status
+ * `counts` is the loaded list's two numbers (parent-lanes spec §6.1): its issues and its lanes with a parent behind them, `No parent` not counted — on the
+ * Board, what its filters keep (`matching`, `viewParents`), on the Sessions page, which filters sessions and not issues, the whole list (`laneParents`).
+ * With it, the issue count is the list's own rather than the status
  * poll's `board.count` — a different poller that can disagree with the list for one interval, and a line that says "16 issues · 8 parents" has to count
  * one list — and an `M parents` part follows the sources whenever there is a parent to count (`1 parent` in the singular). `null` means the list has not
  * loaded, and reads today's line from `board.count`, with no parents part. Required, with no default, for `now`'s reason: a default is how the next call
- * site forgets it. The Board and the Sessions page both read it, so the two bands cannot count one board two ways.
+ * site forgets it. The Board and the Sessions page both read it, so the two bands cannot word one count two ways.
  *
  * The band draws the line as pills (mock A, 2026-11-18; DESIGN.md §8.9.1), so the sentence also comes apart: `site`; `facts`, one pill each — the issue
  * count, the parents, each non-zero source, and the cap last; `failure`, the same phrase, drawn as its own red pill so a failed sweep reddens one pill and
