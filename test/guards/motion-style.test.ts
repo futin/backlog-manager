@@ -54,7 +54,7 @@ function reducedMotionBlocks(): string[] {
 const blocks = reducedMotionBlocks();
 
 /**
- * §8.8's four, as one table.
+ * §8.8's movers, as one table.
  *
  * `important` is a per-selector judgement and is recorded as such, because that
  * is the rule the design section states: the flag is needed only where the
@@ -89,10 +89,26 @@ const MOVERS = [
     selector: '.rail-cursor.blink',
     animation: /animation\s*:\s*cursor-blink\b/,
     important: false
+  },
+  /* The PR page's three (spec 2026-12-02-prs-track-redesign-design.md §4.9), as two selectors: the `run` cell's stripes, and `.prs-spin`, the one class that
+     turns both the merging spinner tile's arc and the refresh icon's arc. Each rests still under `animation: none` — the stripes drawn, the arc unrotated —
+     and the blanket rule would instead run them once, parking the stripes on their end offset and the arc on a full turn. Each shares its selector with the
+     rule it corrects and comes after it, so neither needs the flag. */
+  {
+    what: "the PR track's `run` cell stripes sliding",
+    selector: ".prs-track-cell[data-tone='run']",
+    animation: /animation\s*:\s*prs-slide\b/,
+    important: false
+  },
+  {
+    what: "the PR page's merging spinner tile and refresh icon turning",
+    selector: '.prs-spin',
+    animation: /animation\s*:\s*spin\b/,
+    important: false
   }
 ] as const;
 
-describe('§8.8 — the four moving elements', () => {
+describe('§8.8 — the moving elements', () => {
   it.each(MOVERS.map((m) => [m.what, m] as const))('%s declares an animation of its own', (_what, mover) => {
     const unconditional = ruleBlocks(css, mover.selector).filter((rule) => mover.animation.test(rule));
     expect(unconditional.length).toBeGreaterThan(0);
@@ -119,6 +135,24 @@ describe('§8.8 — the four moving elements', () => {
     const override = blocks.flatMap((block) => ruleBlocks(block, '.board-card-stage-glyph')).find((rule) => /animation\s*:\s*none/.test(rule));
     expect(override).toBeDefined();
     expect(override as string).toMatch(/animation\s*:\s*none\s*!important/);
+  });
+});
+
+/* Spec §4.9: the PR page adds ONE keyframe set of its own (`prs-slide`; the spinner and the refresh icon reuse the board's `spin`), and it is applied at
+   the three places the spec names. A fourth would be motion the spec ruled out ("no moving bars or hairlines"). */
+describe('the PR page adds no motion beyond the three', () => {
+  it("declares exactly one `@keyframes prs-*`, and no other keyframes named for the page", () => {
+    expect([...css.matchAll(/@keyframes\s+(prs-[\w-]+)/g)].map((m) => m[1])).toEqual(['prs-slide']);
+  });
+
+  it('applies `.prs-spin` once each in the merging tile and the three refresh icons, and nowhere else', () => {
+    const GITHUB = join(__dirname, '..', '..', 'client', 'src', 'components', 'github');
+    const uses: Record<string, number> = {};
+    for (const f of readdirSync(GITHUB).filter((name) => name.endsWith('.tsx'))) {
+      const n = (readFileSync(join(GITHUB, f), 'utf8').match(/['"]prs-spin['"]/g) ?? []).length;
+      if (n > 0) uses[f] = n;
+    }
+    expect(uses).toEqual({ 'PrCards.tsx': 1, 'PrList.tsx': 1, 'PrRow.tsx': 1, 'PullRequestsView.tsx': 1 });
   });
 });
 

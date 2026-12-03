@@ -4216,6 +4216,24 @@ button.rail-count { cursor: pointer }
   .prs-list-rows > .prs-row > .prs-keys-side { grid-column: 2 / -1; grid-row: 4; justify-self: start; align-items: flex-start }
   .prs-list-rows .prs-merged-line { grid-column: 2 / -1; grid-row: 2 }
 }
+/* Under 700 px (spec §4.9 edge 16): a further step on the collapse above, not a second one. Four cells in a row are about 60 px each at 375 px and only
+   ellipsize their words, so the track becomes two rows of two — in the List by moving the cells onto rows 3 and 4 and the keys to row 5, in Cards by giving
+   the row's own track two columns — and the keys take the line under the cells. The Cards column labels go: with two rows of two they no longer sit over
+   their cells, and each cell's word reads alone (the List drops its header the same way). Every box here is `minmax(0, …)` or wraps, so nothing sets a width
+   the pane cannot give and the page never scrolls sideways. The cell radius is the List's 7 px, since a 2 × 2 block has no "outer corners" to round. */
+@media (max-width: 700px) {
+  .prs-row .prs-track { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .prs-row .prs-track-cell, .prs-row .prs-track-cell:first-child, .prs-row .prs-track-cell:last-child { border-radius: 7px }
+  .prs-cards-colhead { display: none }
+  .prs-list-rows > .prs-row,
+  .prs-list-rows > .prs-row:first-child,
+  .prs-list-rows > .prs-row:last-child { grid-template-columns: 28px repeat(2, minmax(0, 1fr)) }
+  .prs-list-rows .prs-track-cell[data-cell='checks'] { grid-column: 2; grid-row: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='review'] { grid-column: 3; grid-row: 3 }
+  .prs-list-rows .prs-track-cell[data-cell='base'] { grid-column: 2; grid-row: 4 }
+  .prs-list-rows .prs-track-cell[data-cell='merge'] { grid-column: 3; grid-row: 4 }
+  .prs-list-rows > .prs-row > .prs-keys-side { grid-row: 5 }
+}
 
 /* ── ui primitives ────────────────────────────────────────────────────────────
    Every class family owned by a component in client/src/components/ui/, and
