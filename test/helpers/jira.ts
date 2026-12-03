@@ -340,7 +340,10 @@ export class FakeJira {
       if (issue === undefined) return this.refuse(404, 'Issue does not exist or you do not have permission to see it.');
       if (issuePath[2]) return this.json(200, { transitions: this.transitions.get(key) ?? [] });
       const asked = query.get('fields');
-      return this.json(200, this.subset(issue, asked === null ? null : asked.split(',')));
+      const out = this.subset(issue, asked === null ? null : asked.split(','));
+      // `expand=transitions` puts the same list `issue/{key}/transitions` answers beside `fields`, as a real Jira does (the board drag's one-call read).
+      if ((query.get('expand') ?? '').split(',').includes('transitions')) return this.json(200, { ...out, transitions: this.transitions.get(key) ?? [] });
+      return this.json(200, out);
     }
 
     const statusesPath = /^\/project\/([^/]+)\/statuses$/.exec(path);

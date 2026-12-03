@@ -107,6 +107,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira`                   | `JiraStatusPayload`, from memory, the env and `jira.json` — no outbound call; 200 with `configured: false` when unconfigured     |
 | `GET /api/jira/boards/:id/issues` | `{ issues, polledAt }` from the cache; 404 `unknown board` for an id that is not a `b_` id or not in `jira.json`                 |
 | `GET /api/jira/issue/:key`        | `JiraIssueDetail`, read fresh (issue, children, transitions); `?format=text` → the ticket block as `text/plain`; 400 bad key/format |
+| `GET /api/jira/issue/:key/transitions` | `JiraIssueTransitions` `{ key, status, transitions }`, read fresh in ONE Jira call (`issue/{key}?fields=status&expand=transitions`) — the board drag's read; 400 bad key, 503, then the detail's failure mapping |
 | `GET /api/jira/search?q=`         | ≤ 20 issues for the roots picker; `q` required (400), trimmed, blank → `[]` with no call, over 100 characters → 400            |
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
 | `GET /api/jira/statuses?board=`   | `{ statuses: { name, category }[] }` — the Status filter's catalogue: `project/{key}/statuses` for every project the board's cached issues and roots name (≤ 10), limited to the issue types on the board (all while it holds none), each project cached in memory for an hour (`JIRA_STATUSES_TTL_MS`), a project's 403/404 kept as empty; 404 `unknown board` for a missing, malformed or unknown id |
@@ -381,7 +382,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   List-only segmented control, stored with the board filters (`lib/jira.ts`'s `delivery`) — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
   **The drag** (`JiraLaneBoard`'s `DndContext`, `JiraDropZones`, `jira-drag-keys.ts`, `JiraDragEscape`, `hooks/useJiraMoves.ts`; DESIGN.md §8.9.1): a lane card lifts
   by pointer, touch (long press) or keyboard (Space lifts and drops, arrows walk the zones, Enter still opens the modal and is ignored mid-drag), and the lane's tiles
-  draw one zone per transition of that issue, read when the card lifts through the same detail read the modal uses. A drop posts `{ key, transitionId }` to
+  draw one zone per transition of that issue, read when the card lifts through `GET /api/jira/issue/:key/transitions` (`fetchJiraTransitions`) — the status
+  and transitions from one Jira call (`?fields=status&expand=transitions`), not the modal's three-call detail read. A drop posts `{ key, transitionId }` to
   `POST /api/jira/issue/transition` through `postJiraWrite` (`lib/jira.ts`, the one home of the issue write, shared with the Detail's Status chip), and that is the
   Board's only write path besides the modal's — no new route. The card is held in its landing status by `useJiraMoves` (applied before the filters and `laneViews`,
   so a filter that hides the landing status hides the card at once) until a poll shows it there, the write fails, or `MOVE_SETTLE_MS` (30 s) after the write landed;

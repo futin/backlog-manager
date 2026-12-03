@@ -36,6 +36,7 @@ import type {
   JiraStatusCategory,
   JiraSessionsPayload,
   JiraStatusPayload,
+  JiraIssueTransitions,
   JiraTransition,
   JiraWorktree,
   JiraWorktreesPayload,
@@ -1280,6 +1281,26 @@ export async function fetchJiraDetail(key: string): Promise<JiraIssueDetail> {
   const body: unknown = await res.json().catch(() => null);
   if (!isIssueDetail(body)) throw new Error('malformed response');
   return body;
+}
+
+/**
+ * `GET /api/jira/issue/:key/transitions`, fresh — the board's drag reads it on every lift: the issue's current status and the transitions it offers, one
+ * Jira call where `fetchJiraDetail` costs three. Rejects with `failureOf`'s sentence, or `malformed response` for a 200 whose body lacks a status name or a
+ * transitions array — the two fields `transitionZones` reads.
+ */
+export async function fetchJiraTransitions(key: string): Promise<JiraIssueTransitions> {
+  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}/transitions`);
+  if (!res.ok) throw new Error(await failureOf(res));
+  const body: unknown = await res.json().catch(() => null);
+  if (!isIssueTransitions(body)) throw new Error('malformed response');
+  return body;
+}
+
+function isIssueTransitions(value: unknown): value is JiraIssueTransitions {
+  if (typeof value !== 'object' || value === null) return false;
+  const d = value as Record<string, unknown>;
+  const status = d.status as Record<string, unknown> | null | undefined;
+  return typeof status === 'object' && status !== null && typeof status.name === 'string' && Array.isArray(d.transitions);
 }
 
 /**

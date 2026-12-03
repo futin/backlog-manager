@@ -1318,6 +1318,16 @@ export interface JiraSaveError {
   at: string;
 }
 
+/**
+ * `GET /api/jira/issue/:key/transitions`, read fresh from one Jira call: what the board's drag needs to place its drop zones and nothing more. `status` is
+ * Jira's current word on the issue, which `transitions` is relative to — the polled card's status may trail it.
+ */
+export interface JiraIssueTransitions {
+  key: string;
+  status: JiraIssue['status'];
+  transitions: JiraTransition[];
+}
+
 /** `GET /api/jira/issue/:key`, read fresh. `session` is the live Run on this key (memory only), or `null`. */
 export interface JiraIssueDetail extends JiraIssue {
   /** Markdown, converted from Jira's ADF (§8). */

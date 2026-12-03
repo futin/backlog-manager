@@ -951,6 +951,66 @@ describe('issueDetail', () => {
   });
 });
 
+describe('issueTransitions', () => {
+  beforeEach(() => {
+    seedTree();
+    fake.issues.set('PAY-131', makeRawIssue({ key: 'PAY-131', fields: { status: { name: 'In Review', statusCategory: { key: 'new' } } } }));
+    fake.transitions.set('PAY-131', [
+      { id: '21', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } },
+      { id: '31', name: 'Close', to: { name: 'Done', statusCategory: { key: 'done' } } }
+    ]);
+  });
+
+  it('reads the status and the transitions in ONE call: fields=status, expand=transitions', async () => {
+    await booted();
+    const r = await poller.issueTransitions('PAY-131');
+    expect(labels()).toEqual(['issue/PAY-131']);
+    const url = new URL(fake.calls[0].url);
+    expect(url.searchParams.get('fields')).toBe('status');
+    expect(url.searchParams.get('expand')).toBe('transitions');
+    expect(r).toEqual({
+      ok: true,
+      value: {
+        key: 'PAY-131',
+        status: { name: 'In Review', category: 'new' },
+        transitions: [
+          { id: '21', name: 'Start', to: { name: 'In Progress', category: 'indeterminate' } },
+          { id: '31', name: 'Close', to: { name: 'Done', category: 'done' } }
+        ]
+      }
+    });
+  });
+
+  it('an issue offering nothing answers transitions: []', async () => {
+    await booted();
+    const r = await poller.issueTransitions('PAY-132');
+    expect(r.ok && r.value.transitions).toEqual([]);
+  });
+
+  it('a 404 and a 403 are failures that leave access alone', async () => {
+    await booted();
+    expect(await poller.issueTransitions('PAY-999')).toMatchObject({ ok: false, response: { status: 404 } });
+    fake.failWith = 403;
+    expect(await poller.issueTransitions('PAY-131')).toMatchObject({ ok: false, response: { status: 403 } });
+    expect(poller.status().access).toBe('ok');
+  });
+
+  it('inside a 429 window it is refused with no call (P1)', async () => {
+    await booted();
+    fake.rateLimit = { retryAfter: 30 };
+    expect(await poller.issueTransitions('PAY-131')).toMatchObject({ ok: false, response: { status: 429 } });
+    fake.calls.length = 0;
+    now += 5_000;
+    expect(await poller.issueTransitions('PAY-131')).toMatchObject({ ok: false, response: { status: 429 }, retryAt: iso(T0 + 30_000) });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('before boot has a cloudId: no call (P3)', async () => {
+    expect(await poller.issueTransitions('PAY-131')).toMatchObject({ ok: false, response: { status: 0, message: 'connecting' } });
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe('issueSummary', () => {
   beforeEach(async () => {
     seedTree();

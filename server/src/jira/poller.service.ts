@@ -18,6 +18,7 @@ import {
   type JiraIssue,
   type JiraIssueStatus,
   type JiraIssueDetail,
+  type JiraIssueTransitions,
   type JiraIssueWriteResult,
   type JiraJqlCheckResult,
   type JiraMention,
@@ -36,7 +37,7 @@ import { jiraEnv } from './env.util';
 import { JIRA_RATE_LIMIT_DEFAULT_MS, accessOf } from './errors.util';
 import { JiraBootState } from './identity';
 import { JiraClient, jqlString, type JiraAuth, type JiraResponse } from './jira.client';
-import { JIRA_ISSUE_FIELDS, categoryOf, mapJiraIssue, pickSprintField, type MapContext } from './map-issue';
+import { JIRA_ISSUE_FIELDS, categoryOf, mapJiraIssue, mapStatus, mapTransitions, pickSprintField, type MapContext } from './map-issue';
 import { applyDismissals, rawComments, runMentionsCheck, type JiraMentionCacheIssue } from './mentions-check.util';
 import { JiraMentionsStore } from './mentions.store';
 import { authorOf, judgeComments, mentionsUser } from './mentions.util';
@@ -731,6 +732,20 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     return this.boot.me;
   }
 
+  /**
+   * `GET /api/jira/issue/:key/transitions`: the issue's current status and the transitions it offers, from ONE Jira call (`statusAndTransitions`) — the
+   * board's drag reads it on every lift, and the detail's three sequential calls held the drop zones on `loading…` for one to two seconds. Refusals and
+   * failures go through `gate()` and `routeFailed` exactly as the detail's do. A 2xx whose body carries no `transitions` array reads as none offered.
+   */
+  async issueTransitions(key: string): Promise<JiraResult<JiraIssueTransitions>> {
+    const gate = this.gate();
+    if ('refused' in gate) return gate.refused;
+    const res = await this.client.statusAndTransitions(gate.auth, key);
+    if (!ok(res)) return this.routeFailed(res);
+    const fields = isObj(res.data?.fields) ? res.data.fields : {};
+    return { ok: true, value: { key: str(res.data?.key) || key, status: mapStatus(fields.status), transitions: mapTransitions(res.data?.transitions) } };
+  }
+
   /** `GET /api/jira/issue/:key`: the issue, its children and its transitions, read fresh, the Done window off. Any of the three failing fails it (P4). */
   async issueDetail(key: string): Promise<JiraResult<JiraIssueDetail>> {
     const gate = this.gate();
@@ -751,14 +766,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     if (refused !== null) return refused;
     const offered = await this.client.transitions(auth, key);
     if (!ok(offered)) return this.routeFailed(offered);
-    const transitions: JiraTransition[] = (Array.isArray(offered.data?.transitions) ? offered.data.transitions : []).filter(isObj).map((t) => {
-      const to = isObj(t.to) ? t.to : {};
-      return {
-        id: str(t.id),
-        name: str(t.name),
-        to: { name: str(to.name), category: categoryOf(isObj(to.statusCategory) ? to.statusCategory.key : undefined) }
-      };
-    });
+    const transitions = mapTransitions(offered.data?.transitions);
 
     const fields = isObj(res.data?.fields) ? res.data.fields : {};
     return {

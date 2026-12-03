@@ -17,7 +17,7 @@ import {
   JIRA_COLUMNS,
   LANE_INDENT_CAP,
   columnOf,
-  fetchJiraDetail,
+  fetchJiraTransitions,
   laneCell,
   transitionZones,
   zoneOrder,
@@ -136,11 +136,11 @@ const markInert = (el: HTMLElement | null): void => el?.setAttribute('inert', ''
  * **Drag a card onto a transition** (Jira board drag-and-drop spec §4.2–§4.6; DESIGN.md §8.9.1; mock `drag-over-zones.jpg`). The board is one `DndContext`;
  * every drawn card is a draggable keyed by its issue key (cards past a cell's cut are not drawn, so they cannot be lifted until the cell is opened — §4.6),
  * disabled while the key is in `moving` (one write per card, §4.3.5). Lifting a card clears its old failure line (`onLift`) and reads its transitions
- * (`fetchJiraDetail`, on activation and not on press — a click must cost no request). Until the read answers, every tile of the card's OWN lane shows one
- * `loading…` zone; then each tile shows the zones `transitionZones` files under its column, computed against the status the DETAIL reports — Jira's current
- * word on the issue, which is what its transition list is relative to — or `No move here`, or, on a failed read, `transitions unavailable`. Every other lane
- * dims and registers nothing, so a cross-lane drop has nowhere to land. Each drag carries a sequence number and a read applies only while its drag is still the
- * live one, so an answer that lands after a cancel, or after the next card has lifted, is dropped (§4.4).
+ * (`fetchJiraTransitions`, one Jira call, on activation and not on press — a click must cost no request). Until the read answers, every tile of the card's
+ * OWN lane shows one `loading…` zone; then each tile shows the zones `transitionZones` files under its column, computed against the status that read
+ * reports — Jira's current word on the issue, which is what its transition list is relative to — or `No move here`, or, on a failed read, `transitions
+ * unavailable`. Every other lane dims and registers nothing, so a cross-lane drop has nowhere to land. Each drag carries a sequence number and a read
+ * applies only while its drag is still the live one, so an answer that lands after a cancel, or after the next card has lifted, is dropped (§4.4).
  *
  * The drop writes only when it lands on a zone of the card's own lane AND the card is still in that lane in the CURRENT `views` (§4.5: a poll mid-drag can
  * move or remove it); anything else — the lane head, a tile head, another lane, a loading or failed tile — is a cancel, and nothing is written. The write
@@ -246,8 +246,8 @@ export function JiraLaneBoard({
       if (seq.current !== mine || live === null || live.seq !== mine) return;
       commitLifted({ ...live, read });
     };
-    fetchJiraDetail(data.issue.key).then(
-      (detail) => answer({ state: 'ready', zones: transitionZones(detail.status, detail.transitions) }),
+    fetchJiraTransitions(data.issue.key).then(
+      (read) => answer({ state: 'ready', zones: transitionZones(read.status, read.transitions) }),
       (err: unknown) => answer({ state: 'failed', reason: err instanceof Error ? err.message : String(err) })
     );
   };

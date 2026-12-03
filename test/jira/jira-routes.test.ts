@@ -13,7 +13,7 @@ import { JiraLiveService } from '../../server/src/jira/live.service';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import * as refsUtil from '../../server/src/jira/refs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
-import type { JiraIssueDetail, JiraRepoRefs, JiraStatusPayload, JiraWorktree } from '../../shared/types';
+import type { JiraIssueDetail, JiraIssueTransitions, JiraRepoRefs, JiraStatusPayload, JiraWorktree } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -116,6 +116,7 @@ describe('unconfigured', () => {
     [`/boards/${B1}/issues`],
     ['/issue/PAY-131'],
     ['/issue/PAY-131?format=text'],
+    ['/issue/PAY-131/transitions'],
     ['/search?q=pay'],
     ['/search?q='],
     ['/projects'],
@@ -315,6 +316,32 @@ describe('configured, against a healthy Jira', () => {
       fake.failWith = 500;
       const res = await get('/issue/PAY-131').expect(502);
       expect(res.body).toEqual({ error: 'Jira answered 500', access: 'unreachable' });
+    });
+  });
+
+  describe('GET /api/jira/issue/:key/transitions', () => {
+    it('400 for a key that is not one', async () => {
+      expect((await get('/issue/pay-1/transitions').expect(400)).body).toEqual({ error: 'invalid issue key' });
+    });
+
+    it('404 issue not found for a key the fake does not hold', async () => {
+      expect((await get('/issue/PAY-999/transitions').expect(404)).body).toEqual({ error: 'issue not found' });
+    });
+
+    it('200 with the status and transitions, from one Jira call', async () => {
+      fake.calls.length = 0;
+      const body = (await get('/issue/PAY-131/transitions').expect(200)).body as JiraIssueTransitions;
+      expect(body).toEqual({
+        key: 'PAY-131',
+        status: expect.objectContaining({ name: expect.any(String) }),
+        transitions: [{ id: '31', name: 'Start', to: { name: 'In Progress', category: 'indeterminate' } }]
+      });
+      expect(fake.calls.map((c) => new URL(c.url).pathname.replace(/^.*\/rest\/api\/3/, ''))).toEqual(['/issue/PAY-131']);
+    });
+
+    it('a 500 → 502 Jira answered 500', async () => {
+      fake.failWith = 500;
+      expect((await get('/issue/PAY-131/transitions').expect(502)).body).toEqual({ error: 'Jira answered 500', access: 'unreachable' });
     });
   });
 
