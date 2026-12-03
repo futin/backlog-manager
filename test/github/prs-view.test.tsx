@@ -333,7 +333,7 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(tile).toHaveAttribute('data-tone', 'ink');
     expect(tile).toHaveAttribute('data-size', '28');
     expect(name).toHaveTextContent(/^x$/);
-    // The short name drops the owner, so the full `owner/name` is on hover, as Inbox's repo label has it.
+    // The short name drops the owner, so the full `owner/name` is on hover, as the List's repo label has it.
     expect(name).toHaveAttribute('title', 'futin/x');
     expect(pill).toHaveClass('ui-pill');
     expect(head.querySelectorAll('.ui-glyph-tile')).toHaveLength(1);
@@ -354,13 +354,13 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(screen.getByTestId('pr-head-futin/y').querySelector('.prs-repo-name')).toHaveTextContent(/^y$/);
   });
 
-  it('shortens against every shown repo, drawn or not, so Cards agrees with Inbox and Matrix', async () => {
+  it('shortens against every shown repo, drawn or not, so Cards agrees with the List', async () => {
     payload.repos.push(
       repo({ repo: 'acme/ui-kit', prs: [pr({ number: 41, headSha: 'c'.repeat(40) })], total: 1 }),
       repo({ repo: 'futin/ui-kit', prs: [], total: 0 })
     );
     await mount();
-    // `futin/ui-kit` has no card, but it is shown, so `acme/ui-kit` must keep its owner here just as it does in Inbox's meta line and Matrix's rows.
+    // `futin/ui-kit` has no card, but it is shown, so `acme/ui-kit` must keep its owner here just as it does on the List's rows.
     expect(screen.queryByTestId('pr-head-futin/ui-kit')).toBeNull();
     expect(screen.getByTestId('pr-head-acme/ui-kit').querySelector('.prs-repo-name')).toHaveTextContent(/^acme\/ui-kit$/);
   });
@@ -385,7 +385,7 @@ describe('PullRequestsView — grouping and the rows', () => {
     expect(r.querySelector('.ui-glyph-tile')).toHaveAttribute('data-size', '28');
     const line = r.querySelector('.prs-line') as HTMLElement;
     expect(line.querySelector('.prs-meta')).not.toBeNull();
-    expect(r.querySelector('.prs-inbox-repo')).toBeNull();
+    expect(r.querySelector('.prs-row-repo')).toBeNull();
   });
 
   it('draws each card row with its checks tile, the four-cell track and the split', async () => {
@@ -969,6 +969,56 @@ describe('PullRequestsView — the merge flow', () => {
     expect(mergedLine('futin/y#12')).not.toBeNull();
   });
 
+  it('layout switch keeps the flow (edge 22)', async () => {
+    stubMerges();
+    payload = flowPayload([A1, A3], [B2, B4]);
+    await mount();
+    await clickAndSettle(mainHalf('futin/a#1'));
+    // Cards → List mid-merge: the List mounts fresh, and the merge it did not start is still drawn as one.
+    await clickAndSettle(within(switcher()).getByRole('button', { name: 'List' }));
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
+    expect(mainHalf('futin/a#1')).toHaveAccessibleName('Merging… #1');
+
+    payload = flowPayload([A3], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(within(screen.getByTestId('pr-group-ready')).getByTestId('pr-row-futin/a#1')).toBeInTheDocument();
+    expect(mergedLine('futin/a#1')).toHaveTextContent(/^Merged into main · squash · just now$/);
+
+    // A focus read that no longer lists it: still held, still under Ready to merge.
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush();
+    expect(within(screen.getByTestId('pr-group-ready')).getByTestId('pr-row-futin/a#1')).toBeInTheDocument();
+
+    await advance(1_500);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(within(screen.getByTestId('pr-list-foot')).getByTestId('pr-receipt-futin/a#1')).toBeInTheDocument();
+  });
+
+  it('a merge landing under a filtered-out group folds on its own clock, and the held row shows when the filter clears (edge 3)', async () => {
+    storeLayout('list');
+    stubMerges();
+    const failing = { ...A3, checks: 'failure' as const };
+    payload = flowPayload([A1, failing], [B2, B4]);
+    await mount();
+    const segment = (name: RegExp): HTMLElement => within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name });
+    await clickAndSettle(mainHalf('futin/a#1'));
+    await clickAndSettle(segment(/^Needs you/));
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+
+    payload = flowPayload([failing], [B2, B4]);
+    await answer(1, 200, MERGED);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    await advance(1_499);
+    await clickAndSettle(segment(/^Needs you/));
+    expect(mergedLine('futin/a#1')).not.toBeNull();
+
+    await advance(1);
+    expect(screen.queryByTestId('pr-row-futin/a#1')).toBeNull();
+    expect(screen.getByTestId('pr-receipt-futin/a#1')).toBeInTheDocument();
+  });
+
   it('already-merged shows no method', async () => {
     answerPost = () => ({ status: 200, body: { ok: true, outcome: 'already-merged', pr: null, reread: true } });
     await mount();
@@ -1381,7 +1431,7 @@ afterEach(() => {
 describe('PullRequestsView — the layout switcher', () => {
   it('draws the List by default, with List and Cards on offer', async () => {
     await mount();
-    expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
     expect(document.querySelectorAll('[data-testid^="pr-repo-"]')).toHaveLength(0);
     expect(
       within(switcher())
@@ -1395,18 +1445,18 @@ describe('PullRequestsView — the layout switcher', () => {
     const { user, unmount } = await mount();
     await user.click(within(switcher()).getByRole('button', { name: 'Cards' }));
     expect(stored()).toBe('cards');
-    expect(screen.queryByTestId('pr-inbox')).toBeNull();
+    expect(screen.queryByTestId('pr-list')).toBeNull();
     unmount();
 
     await mount();
-    expect(screen.queryByTestId('pr-inbox')).toBeNull();
+    expect(screen.queryByTestId('pr-list')).toBeNull();
     expect(within(switcher()).getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each(['inbox', 'matrix', 'wall'])('reads a stored %s as the List', async (word) => {
     localStorage.setItem(PR_LAYOUT_KEY, JSON.stringify(word));
     await mount();
-    expect(screen.getByTestId('pr-inbox')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-list')).toBeInTheDocument();
     expect(within(switcher()).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -1463,6 +1513,86 @@ describe('PullRequestsView — the band', () => {
     await mount();
     expect(screen.getByRole('banner')).toHaveTextContent("open pull requests on this machine's GitHub repos");
     expect(screen.queryByRole('group', { name: 'Layout' })).toBeNull();
+  });
+});
+
+/* The band's `Refresh` chip (spec `2026-12-02-prs-track-redesign-design.md` §4.7; mock `B-Track.dc.html`): one unnamed press for every repo, drawn in both
+   layouts beside the switch. While it is out the chip, the sub-line and every repo control say so; a named press leaves the chip alone. */
+describe('PullRequestsView — the band Refresh chip', () => {
+  /** Each `POST /api/prs/refresh` waits here, in order, until a case answers it — with the current `payload` unless the case names another answer. */
+  let refreshes: { body: unknown; answer: (status: number, body: unknown) => void }[];
+
+  beforeEach(() => {
+    refreshes = [];
+    const stub = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/prs/refresh') return stub(input, init);
+      const body: unknown = JSON.parse(String(init?.body));
+      return new Promise<Response>((resolve) => {
+        refreshes.push({ body, answer: (status, answer) => void respond(status, answer).then(resolve) });
+      });
+    }) as unknown as typeof fetch;
+  });
+
+  async function answerRefresh(i: number, status = 200, body: unknown = payload): Promise<void> {
+    await act(async () => {
+      refreshes[i].answer(status, body);
+      await drain();
+    });
+  }
+
+  const bandChip = (): HTMLElement => screen.getByTestId('pr-band-refresh');
+  /** Every per-repo refresh control on the page: the List's repo chips or the Cards heads' icons. */
+  const repoControls = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[title^="Refresh futin/"]')];
+
+  it.each(['list', 'cards'] as const)('sits in the band before the layout switch, reading Refresh with its icon, in %s', async (layout) => {
+    storeLayout(layout);
+    await mount();
+    expect(screen.getByRole('banner')).toContainElement(bandChip());
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandChip().querySelector('.prs-refresh-glyph svg')).not.toBeNull();
+    expect(bandChip().compareDocumentPosition(switcher()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each(['list', 'cards'] as const)('presses every repo, says Refreshing… and refreshing…, and holds every repo control while out, in %s', async (layout) => {
+    storeLayout(layout);
+    await mount();
+    await clickAndSettle(bandChip());
+    expect(refreshes.map((r) => r.body)).toEqual([{}]);
+    expect(bandChip()).toHaveTextContent(/^Refreshing…$/);
+    expect(bandChip()).toBeDisabled();
+    expect(bandChip().querySelector('.prs-spin')).not.toBeNull();
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · refreshing…$/);
+    expect(repoControls()).toHaveLength(2);
+    for (const control of repoControls()) expect(control).toBeDisabled();
+
+    await answerRefresh(0);
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandChip()).toBeEnabled();
+    expect(bandChip().querySelector('.prs-spin')).toBeNull();
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
+    for (const control of repoControls()) expect(control).toBeEnabled();
+  });
+
+  it('leaves the band chip and the sub-line alone while a named press is out', async () => {
+    storeLayout('list');
+    await mount();
+    await clickAndSettle(screen.getByTestId('pr-chip-futin/x'));
+    expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }]);
+    expect(bandChip()).toBeEnabled();
+    expect(bandChip()).toHaveTextContent(/^Refresh$/);
+    expect(bandSub()).toHaveTextContent(/^3 open in 2 repos · polled 12 s ago$/);
+    expect(screen.getByTestId('pr-chip-futin/x')).toBeDisabled();
+    expect(screen.getByTestId('pr-chip-futin/y')).toBeEnabled();
+    await answerRefresh(0);
+  });
+
+  it("says refresh failed — <the server's error> when the press is refused", async () => {
+    await mount();
+    await clickAndSettle(bandChip());
+    await answerRefresh(0, 502, { error: 'GitHub did not answer' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/^refresh failed — GitHub did not answer$/);
+    expect(bandChip()).toBeEnabled();
   });
 });
 
@@ -1676,7 +1806,7 @@ describe('PullRequestsView — the page owns marks, outcomes and writes', () => 
     expect(chevron('futin/y#12')).toBeDisabled();
     expect(mainHalf('futin/x#9')).toBeEnabled();
 
-    // Inbox: a strip mounted fresh by the switch must not forget the write either.
+    // List: a strip mounted fresh by the switch must not forget the write either.
     await switchTo(user, 'List');
     expect(mainHalf('futin/y#12')).toBeDisabled();
     expect(chevron('futin/y#12')).toBeDisabled();
@@ -1776,7 +1906,7 @@ describe('PullRequestsView — Resolve conflicts', () => {
     payload.repos[1] = { ...payload.repos[1], prs: [PR3, PR12], total: 2 };
   });
 
-  it("Inbox: a run holding the PR's item is the Resolve row's reason", async () => {
+  it("List: a run holding the PR's item is the Resolve row's reason", async () => {
     storeLayout('list');
     holdRun();
     await mount();

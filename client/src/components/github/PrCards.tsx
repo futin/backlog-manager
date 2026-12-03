@@ -164,7 +164,7 @@ export function PrCards(props: PrLayoutProps) {
           <RepoSheet key={repo.repo} {...props} repo={repo} shown={shown} receipts={receipts.get(repo.repo) ?? []} />
         ))}
       </div>
-      <PrRepoNotes repos={props.repos} outcomes={props.outcomes} part="failures" />
+      <PrRepoNotes repos={props.repos} part="failures" />
     </>
   );
 }

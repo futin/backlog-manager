@@ -1,15 +1,15 @@
 import { elapsedSince } from './item-age';
 import { githubBlocked, TRACK_CELLS, trackCells, type TrackCell } from './pr-track';
-import { groupRepos, parsePrKey, checkTally, prKey, type PrOutcome } from './prs';
-import type { DotTone } from '../components/ui/Dot';
+import { groupRepos, parsePrKey, prKey, type PrOutcome } from './prs';
 import type { GlyphName } from '../components/ui/Glyphs';
 import type { PrRepoView, PullRequestRow, PullRequestsPayload } from '../../../shared/types';
 
 /**
- * What the GitHub › PRs layouts (Inbox, Matrix, Cards) say about a pull request, derived once (`.claude/DESIGN.md` §8.11; spec
- * `docs/superpowers/specs/2026-10-29-prs-layouts-design.md`: "Level of a PR", "Problems and the verdict", "Rank", "Layout key"). Pure and clock-free: the level
- * a row sits in, the sentence that says why, the order of the page and the layout a device draws all come from here, so the three layouts cannot triage one PR
- * three ways. `prChips` (`lib/prs.ts`) stays the one reading of a PR's facts for Cards and for a quiet line; nothing here re-describes them.
+ * What the GitHub › PRs layouts (List, Cards) say about a pull request, derived once (`.claude/DESIGN.md` §8.11; specs
+ * `docs/superpowers/specs/2026-10-29-prs-layouts-design.md`: "Level of a PR", "Rank", "Layout key", and `2026-12-02-prs-track-redesign-design.md` §4.5–§4.6:
+ * the List's groups, the oldest-first order and the header counts). Pure and clock-free: the group a row sits in, the order of the page and the layout a device
+ * draws all come from here, so the two layouts cannot triage one PR two ways. A PR's facts are read cell by cell by `trackCells` (`lib/pr-track.ts`); the
+ * level below is no longer drawn by any layout and survives for the rail's amber count alone (`needsYouCount`, spec §4.6: not derived from the List's groups).
  *
  * **One fact list drives everything.** `levelFacts` lists the facts that put a PR in Needs you or Worth a look, in the spec's severity order — checks failure,
  * conflicting, changes-requested, then behind, review-required, pending, unknown, and an unnamed block. The level is the first fact's level, the severity its
@@ -28,12 +28,6 @@ export type PrLevel = 'needs-you' | 'worth-a-look' | 'quiet';
 
 /** Every level, in the order a page lists them. */
 export const LEVELS: readonly PrLevel[] = ['needs-you', 'worth-a-look', 'quiet'];
-
-export const LEVEL_LABEL: Record<PrLevel, string> = {
-  'needs-you': 'Needs you',
-  'worth-a-look': 'Worth a look',
-  quiet: 'Quiet'
-};
 
 /**
  * A repo the token cannot read — its last read said `forbidden` or `not-found`. Every layout, the band's `N open in M repos` and the toolbar's hidden count read
@@ -63,15 +57,14 @@ interface LevelFact {
 }
 
 /**
- * The facts that put a PR above Quiet, in severity order, IGNORING `draft` — a Matrix cell reports its own fact whatever the row's level (spec, Matrix), and
- * `prLevel` is the one place that lets a draft override. Needs you's three facts come before Worth a look's five, so the first fact is always the one that
+ * The facts that put a PR above Quiet, in severity order, IGNORING `draft` — `prLevel` is the one place that lets a draft override. Needs you's three facts come before Worth a look's five, so the first fact is always the one that
  * decides the level.
  *
  * The unnamed block is only added when the list is otherwise empty AND the checks are not pending: running checks are a name for a `blocked` state even when
  * auto-merge being armed means they are not a fact of their own.
  *
  * `checks: 'unknown'` — the token may not read them (`PrRepoView.checksDetail`) — is no fact at all, like `none`: the page knows nothing about those checks
- * and claims nothing, so such a PR is Quiet on its other facts and its row says `checks unknown` (`prChips`). Not `pending`: that would put every PR of the
+ * and claims nothing, so such a PR is Quiet on its other facts and its Checks cell says `unknown` (`trackCells`). Not `pending`: that would put every PR of the
  * repo in Worth a look for as long as the token lacks the permission, which is a Settings problem, said once on GitHub › Settings' Access card.
  */
 function levelFacts(pr: PullRequestRow): LevelFact[] {
@@ -106,7 +99,6 @@ export function checksGlyph(checks: PullRequestRow['checks']): GlyphName {
   if (checks === 'success') return 'tick';
   return 'pull-request';
 }
-
 
 /** Which of the three levels a PR sits in: a draft is Quiet before anything else is read; otherwise the first level-driving fact decides. */
 export function prLevel(pr: PullRequestRow): PrLevel {
@@ -154,10 +146,10 @@ export function levelCounts(ranked: readonly RankedPr[]): Record<PrLevel, number
 }
 
 /**
- * The Inbox's `Needs you` number, which tones the rail's GitHub › PRs count amber (spec §4.9a): the exact pipeline `PullRequestsView` feeds the Inbox —
- * `groupRepos`, then only the
- * repos the token can read (`splitReach(...).shown`), then `rankPrs` and `levelCounts` — so the rail and the tile can never disagree. A repo the token cannot
- * read contributes nothing, as on the page. `null` (nothing has answered, or the shell does not read PRs) is 0.
+ * The `Needs you` number that tones the rail's GitHub › PRs count amber (spec `2026-11-16-rail-pending-counts-design.md` §4.9a): `groupRepos`, then only
+ * the repos the token can read (`splitReach(...).shown`), then `rankPrs` and `levelCounts`. Kept exactly as it was when the retired Inbox drew the same number
+ * as a tile (spec `2026-12-02-prs-track-redesign-design.md` §4.6): three facts, drafts never counted — NOT the List's `Needs you` group, whose classifier
+ * (`prGroup`) answers a different question, the next move. A repo the token cannot read contributes nothing, as on the page. `null` (nothing has answered, or the shell does not read PRs) is 0.
  */
 export function needsYouCount(data: PullRequestsPayload | null): number {
   if (data === null) return 0;
@@ -180,17 +172,15 @@ export type PrLayout = 'list' | 'cards';
 /** The persisted choice, under the board's `backlog-manager.` prefix like every other per-device setting (`usePersistedState`). */
 export const PR_LAYOUT_KEY = 'backlog-manager.prs-layout';
 
-/** A stored value read back as a layout: anything that is not one of the three — a hand edit, an older build's word, a non-string — is the default, Inbox. */
+/** A stored value read back as a layout: anything that is not `cards` — a hand edit, an older build's word, a non-string — is the default, the List. */
 export function parseLayout(v: unknown): PrLayout {
   // A stored `inbox` or `matrix` (the retired layouts) and anything unknown read as the default.
   return v === 'cards' ? v : 'list';
 }
 
 /**
- * The switcher's options: all three layouts, at every width. Matrix used to be wide-only — a narrow window drew a stored `matrix` as Inbox and the switcher
- * left it out — but Matrix now scrolls sideways inside its own box when the pane is narrower than its columns (spec, "Width"), and an option that vanished
- * with the window size made the stored choice and the drawn layout two different things. So there is no width rule left to derive: one constant list the
- * `Segmented` takes as is, in the order the toolbar reads, and a stored `matrix` draws Matrix wherever the window is.
+ * The switcher's options, at every width: the List (Inbox and Matrix folded into one table, spec `2026-12-02-prs-track-redesign-design.md` §4.6) and Cards.
+ * No width rule: the List stacks its table below a container width instead of leaving the switcher, so the stored choice and the drawn layout are always one.
  */
 export const PR_LAYOUT_OPTIONS: ReadonlyArray<{ value: PrLayout; label: string }> = [
   { value: 'list', label: 'List' },
@@ -214,7 +204,7 @@ export function openRepoCount(shown: readonly PrRepoView[]): number {
  * A repo's name as a row says it: the last `/` segment (`futin/backlog-manager` → `backlog-manager`), because the owner is the same on nearly every repo of a
  * machine and says nothing there. Two shown repos that share the last segment (`acme/ui-kit`, `futin/ui-kit`) would then read as one, so a repo whose segment
  * another shown repo also has keeps its full `owner/name`. `shown` is the full names on the page (a repo listed twice under one name is not a collision with
- * itself). The one home of the rule: Inbox's meta line, Cards' head and Matrix's rows all call this, so they cannot shorten one repo three ways.
+ * itself). The one home of the rule: the List's rows and Cards' heads both call this, so they cannot shorten one repo two ways.
  */
 export function repoShortName(repo: string, shown: readonly string[]): string {
   const segment = (name: string) => name.slice(name.lastIndexOf('/') + 1);
@@ -300,77 +290,6 @@ export function emptyRepoNote(repos: readonly PrRepoView[], outcomes: Record<str
   return empty.length === 0 ? null : `${empty.length} ${empty.length === 1 ? 'repo' : 'repos'} with no open PRs`;
 }
 
-
-/** How a Matrix cell is drawn: healthy, needs you, worth a look, in motion (pending / computing / updating), and not applicable. Colour is for failure only. */
-export type CellTone = 'ok' | 'bad' | 'meh' | 'live' | 'na';
-
-export interface MatrixCell {
-  text: string;
-  tone: CellTone;
-}
-
-export const MATRIX_COLUMNS = ['checks', 'review', 'mergeable', 'base', 'autoMerge'] as const;
-export type MatrixColumn = (typeof MATRIX_COLUMNS)[number];
-
-export const MATRIX_LABEL: Record<MatrixColumn, string> = {
-  checks: 'Checks',
-  review: 'Review',
-  mergeable: 'Mergeable',
-  base: 'Base',
-  autoMerge: 'Auto-merge'
-};
-
-const NA: MatrixCell = { text: '—', tone: 'na' };
-
-/**
- * A PR's five Matrix cells. Each cell reports ITS OWN fact and ignores `draft` and the row's level (spec, Matrix): a draft with failing checks has a red Checks
- * cell — the dot says Quiet, because the dot is the triage and the cells are the evidence. `updating` is the page's mark (present = updating), which Base shows in
- * place of `behind` because the update has been asked for.
- *
- * Mergeable carries the one fact no other column can: a `blocked` / `unstable` state nothing else names. That is `levelFacts`' own unnamed-block test, so the
- * cell and the level cannot disagree about whether a block has a name.
- */
-export function matrixCells(pr: PullRequestRow, updating: boolean): Record<MatrixColumn, MatrixCell> {
-  // `2 of 7 failing` when GitHub's tallies back the word (`checkTally`, the chips' own sizing), the bare word otherwise.
-  const tally = checkTally(pr);
-  const sized = (word: string) => (tally === null ? word : `${tally.count} ${word}`);
-  const checks: MatrixCell =
-    pr.checks === 'success'
-      ? { text: sized('passing'), tone: 'ok' }
-      : pr.checks === 'failure'
-        ? { text: sized('failing'), tone: 'bad' }
-        : pr.checks === 'pending'
-          ? { text: sized('running'), tone: 'live' }
-          : pr.checks === 'unknown'
-            ? // Said in words rather than `—`: the dash means "no checks", and here there may well be some this token cannot read.
-              { text: 'unknown', tone: 'na' }
-            : NA;
-  const review: MatrixCell =
-    pr.review === 'approved'
-      ? { text: 'approved', tone: 'ok' }
-      : pr.review === 'changes-requested'
-        ? { text: 'changes', tone: 'bad' }
-        : pr.review === 'review-required'
-          ? { text: 'required', tone: 'meh' }
-          : NA;
-  const unnamedBlock = levelFacts(pr).some((f) => f.kind === 'blocked');
-  const mergeable: MatrixCell =
-    pr.mergeable === 'conflicting'
-      ? { text: 'conflicts', tone: 'bad' }
-      : pr.mergeable === 'unknown'
-        ? { text: 'computing', tone: 'live' }
-        : unnamedBlock
-          ? { text: pr.mergeState, tone: 'meh' }
-          : { text: 'mergeable', tone: 'ok' };
-  const base: MatrixCell = updating
-    ? { text: 'updating…', tone: 'live' }
-    : pr.mergeState === 'behind'
-      ? { text: 'behind', tone: 'meh' }
-      : { text: 'up to date', tone: 'ok' };
-  const autoMerge: MatrixCell = pr.autoMerge === null ? NA : { text: pr.autoMerge.method, tone: 'live' };
-  return { checks, review, mergeable, base, autoMerge };
-}
-
 /** The List's five groups (spec §4.6), by next move rather than by severity. */
 export type PrGroup = 'ready' | 'needs-you' | 'update' | 'in-motion' | 'parked';
 
@@ -442,30 +361,8 @@ export function trackCounts(rows: ReadonlyArray<{ pr: PullRequestRow; repo: PrRe
 }
 
 /**
- * Per column, how many rows' cells are `bad` or `meh` — the number a Matrix header shows. It counts FACTS, not motion: the cells are read as they stand with no
- * update asked for (`matrixCells(pr, false)`), so a behind PR whose update is in flight still counts under Base and the header holds steady from the click to
- * the re-read that shows the branch moved. The row's own Base cell still says `updating…`; only the header ignores the mark, which is why it takes no
- * per-key callback any more.
- */
-export function columnCounts(ranked: readonly RankedPr[]): Record<MatrixColumn, number> {
-  const counts: Record<MatrixColumn, number> = { checks: 0, review: 0, mergeable: 0, base: 0, autoMerge: 0 };
-  for (const r of ranked) {
-    const cells = matrixCells(r.pr, false);
-    for (const column of MATRIX_COLUMNS) if (cells[column].tone === 'bad' || cells[column].tone === 'meh') counts[column] += 1;
-  }
-  return counts;
-}
-
-/** A level's `Dot` tone. Quiet is `undefined` on purpose: `Dot` draws no tone as a toneless grey, which is the level's own look. */
-export const LEVEL_DOT: Record<PrLevel, DotTone | undefined> = {
-  'needs-you': 'crashed',
-  'worth-a-look': 'warn',
-  quiet: undefined
-};
-
-/**
- * `3h ago`, `just now`; `null` when the timestamp cannot be aged, in which case the caller leaves the age out. Inbox's meta line and Matrix's Updated column
- * share it.
+ * `3h ago`, `just now`; `null` when the timestamp cannot be aged, in which case the caller leaves the age out. `PrRow`'s meta line prints it as
+ * `opened <age>`.
  */
 export function ageText(updatedAt: string, now: number): string | null {
   const age = elapsedSince(updatedAt, now);

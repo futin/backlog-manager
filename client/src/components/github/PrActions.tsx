@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { PrSubLines } from './PrSubLines';
 import { Chip } from '../ui/Chip';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
 import { GlyphTile, type GlyphTileTone } from '../ui/GlyphTile';
@@ -8,7 +7,7 @@ import { Popover } from '../ui/Popover';
 import { SplitChip } from '../ui/SplitChip';
 import { mergeMenuRows, nextMove, type MergeMenuRow, type NextMoveKind, type NextMoveState } from '../../lib/pr-track';
 import { resolveBlock } from '../../lib/pr-resolve';
-import { defaultMethod, prKey, type PrOutcome } from '../../lib/prs';
+import { defaultMethod, prKey } from '../../lib/prs';
 import { setAutoMerge, updateBranch } from '../../lib/prs-api';
 import type { DispatchGate } from '../../../../shared/agent';
 import type { MergeMethod, PrAutoMergeRequest, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../../../shared/types';
@@ -57,7 +56,6 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  * drawn dashed, and its reason is its `title` and the text of a visually hidden sibling span its `aria-describedby` points at (a tooltip cannot be read on a
  * phone or announced reliably; a child of the button would become part of its name). An armed PR on a sync-off repo is the one half whose NAME and look
  * disagree on purpose: it still reads `Auto-merge on`, because that is what it is, and is dashed, because `sync off` stops a disarm like every write.
- * `blockedText` (Matrix's, until Task 10 retires that layout) prints the reason in place of the word, for a layout with the room.
  *
  * **The chevron opens `Merge menu`, a `Popover` composer** — `mergeMenuRows`' rows, each a plain button with a tile: one row per allowed merge method (or one
  * `Merge` row), a rule, then `Enable` / `Disable auto-merge`, `Update branch` and — where a resolve session could ever start — `Resolve conflicts`. That last
@@ -72,8 +70,8 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  * update-branch is GitHub merging base into head, which the next push or merge simply includes. Arming uses the repo's default method, leaving `method` out of
  * the request entirely when the repo allows none.
  *
- * **The sub-lines are the row's.** `PrRow` draws the why-line, resolve line and outcome line under the whole row (`PrSubLines`) and passes `lines={false}`;
- * the default draws why and resolve under the strip for a layout with no row of its own (the Matrix expansion), whose foot draws the outcome.
+ * **The sub-lines are the row's.** `PrRow` draws the why-line, resolve line and outcome line under the whole row (`PrSubLines`); the strip draws none, so
+ * no layout can stack a reason twice.
  *
  * **In flight.** `busy` is the page's in-flight set (`PrLayoutProps.inFlight`) and nothing else: this component keeps no busy state of its own, because a strip
  * that unmounts (a filter, a collapse, a layout switch) would forget it. The write and its outcome are the page's too (`onWrite`), so an outcome outlives a row
@@ -83,7 +81,6 @@ export function PrActions({
   repo,
   pr,
   updating,
-  outcome,
   busy,
   onMerge,
   onWrite,
@@ -91,17 +88,12 @@ export function PrActions({
   gate,
   resolveState,
   onResolve,
-  merging = false,
-  lines = true,
-  omitUpdatingReason = false,
-  blockedText = false
+  merging = false
 }: {
   repo: PrRepoView;
   pr: PullRequestRow;
   /** The page's word that an update-branch of this PR is still landing — `nextMove` and `updateBlock` read it. */
   updating: boolean;
-  /** This PR's last outcome, for the why-line: an `updating` outcome already says `updating…`, so the why-line does not. */
-  outcome: PrOutcome | undefined;
   /** A write of this PR is in flight (the page's `inFlight`). */
   busy: boolean;
   /** A merge was picked, with the method it merges with: the page decides what happens next. */
@@ -118,12 +110,6 @@ export function PrActions({
   onResolve: () => void;
   /** A merge of this PR is in flight (the page's `merging` set): the split reads `Merging…`, disabled. */
   merging?: boolean;
-  /** Draw the why-line and resolve line under the strip. `PrRow` turns it off and draws the whole stack under the row instead. */
-  lines?: boolean;
-  /** Leave `updating…` off the why-line, for a layout that already prints it beside the row (Matrix's Base cell). */
-  omitUpdatingReason?: boolean;
-  /** A blocked main half reads its reason instead of its word, for a layout that has the room. */
-  blockedText?: boolean;
 }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -214,7 +200,7 @@ export function PrActions({
             open={open}
             moreRef={moreRef}
           >
-            {move.block !== null && blockedText ? move.block : move.label}
+            {move.label}
           </SplitChip>
           {open && !off && (
             <Popover label="Merge menu" width={280} anchor={moreRef} onClose={close}>
@@ -272,17 +258,6 @@ export function PrActions({
         <span id={mainId} className="sr-only">
           {move.block}
         </span>
-      )}
-      {lines && (
-        <PrSubLines
-          repo={repo}
-          pr={pr}
-          updating={updating}
-          outcome={outcome}
-          resolveState={resolveState}
-          withOutcome={false}
-          omitUpdatingReason={omitUpdatingReason}
-        />
       )}
     </div>
   );

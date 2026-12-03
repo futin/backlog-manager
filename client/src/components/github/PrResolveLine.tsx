@@ -6,7 +6,7 @@ import type { PrResolveState, PullRequestRow } from '../../../../shared/types';
 
 /**
  * The resolve status line under a pull request's key strip (.claude/DESIGN.md §8.11, "Actions and their reasons"; spec
- * 2026-11-17-pr-conflict-resolve-design.md, "The board"). `PrActions` draws it as a sibling of the why-line, so it reads the same in Inbox, Matrix and Cards
+ * 2026-11-17-pr-conflict-resolve-design.md, "The board"). `PrSubLines` draws it between the why-line and the outcome line, so it reads the same in the List and Cards
  * without a layout knowing it exists.
  *
  * It says the one thing a person cannot see on GitHub: what the last Resolve conflicts session did.

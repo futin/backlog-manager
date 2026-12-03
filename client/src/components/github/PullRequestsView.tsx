@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { PrBandSub } from './PrBandSub';
 import { PrCards } from './PrCards';
-import { PrInbox } from './PrInbox';
+import { PrList } from './PrList';
 import type { PrLayoutProps } from './pr-layout-props';
 import { Band } from '../ui/Band';
+import { Chip } from '../ui/Chip';
+import { Glyph } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { useAgents } from '../../hooks/useAgents';
 import { useBoard } from '../../hooks/useBoard';
@@ -33,7 +35,7 @@ const WARNING_CLOCK_MS = 15_000;
 
 /**
  * GitHub › PRs (.claude/DESIGN.md §8.11; source-sections spec, Goal 2 and "Left to the builder"): the open pull requests of every registered GitHub repo,
- * with merge, auto-merge and update branch — grouped by repo in Cards, ranked across repos in Inbox and Matrix.
+ * with merge, auto-merge and update branch — grouped by repo in Cards, grouped by next move across repos in the List.
  *
  * **Reads.** `usePullRequestsContext` is the shell's one read of `GET /api/prs` (spec §4.9a; `PullRequestsProvider`), shared with GitHub › Settings' `Access` card
  * — the shell reads while a GitHub project is registered, because the rail counts open PRs on every page. The run-in-progress warning (`prRunWarning`) is derived from
@@ -41,12 +43,12 @@ const WARNING_CLOCK_MS = 15_000;
  * launches — no request of its own.
  *
  * **Order.** Repos by full name (`byRepoName`), page-wide, so a repo whose last PR merged keeps its slot through the hold and the fold (spec
- * 2026-12-02-prs-track-redesign-design.md §4.5); Cards' rows oldest first (`byCreated`), so a PR that updates does not move. Inbox ranks across repos instead
- * (`rankPrs`). The payload's own order is never what is drawn.
+ * 2026-12-02-prs-track-redesign-design.md §4.5); every row oldest first (`byCreated`) — Cards' inside a repo, the List's inside a group — so a PR that
+ * updates does not move. The payload's own order is never what is drawn.
  *
- * **Layouts and reach.** Three layouts — Inbox (the default), Matrix and Cards — behind a `Segmented` in the band's trailing slot (`PR_LAYOUT_OPTIONS`, all three at every
- * width: Matrix scrolls sideways on a phone rather than vanishing), the choice stored per device (`PR_LAYOUT_KEY`, read through `parseLayout` so a hand-edited
- * value is Inbox). A repo the token cannot read (`splitReach`: `forbidden`, `not-found`) is never handed to a layout, never counted in `N open in M repos`, and is named
+ * **Layouts and reach.** Two layouts — the List (the default; `PrList`, which replaced Inbox and Matrix, spec 2026-12-02-prs-track-redesign-design.md §4.6)
+ * and Cards — behind a `Segmented` in the band's trailing slot (`PR_LAYOUT_OPTIONS`, both at every width), the choice stored per device (`PR_LAYOUT_KEY`, read
+ * through `parseLayout`, so a hand-edited value or a retired `inbox` / `matrix` is the List). A repo the token cannot read (`splitReach`: `forbidden`, `not-found`) is never handed to a layout, never counted in `N open in M repos`, and is named
  * only by the toolbar's `N repos hidden — no access · GitHub › Settings`, the link being `onOpenSettings` (threaded from `App` like the Sources card's, so the
  * rail's tree stays the only switch); the toolbar holds nothing but these notes and is not drawn without one. The band's sub-line is `PrBandSub`'s `N open in M
  * repos · polled <age>`. In Cards the toolbar also counts the repos it does not draw because they were read and hold nothing (`emptyRepoNote`).
@@ -55,7 +57,14 @@ const WARNING_CLOCK_MS = 15_000;
  *
  * **Repo heading (Cards).** The repo, `polled N s ago`, a `sync off` pill beside the server's full sentence (`repo.syncOff`, `syncOffBlock`'s one home — never
  * a client copy) when the repo's sync is off, and `showing <n> of <total>` when GitHub had more than one page. Each repo is a `Sheet`, Settings' card ground, so
- * two repos never read as one list. Inbox and Matrix say the same things once, in `PrRepoNotes`, and every layout says a repo it could not read there.
+ * two repos never read as one list. The List says the same things once — the sync-off sentences above its table, `showing n of total` below it, in
+ * `PrRepoNotes` — and carries the `sync off` pill on the repo's chip; every layout says a repo it could not read in `PrRepoNotes`.
+ *
+ * **Refresh** (spec §4.7). The band's `Refresh` chip, before the layout switch, presses the shell's one coalesced read with no repo named (`press(null)`,
+ * the server's forced re-read of every shown repo); each repo's own control — Cards' head icon, the List's repo chip — presses that repo. All of them read
+ * their spin, disabled state and words from the shell's one `pressing` slot and keep no busy flag of their own: the band chip says `Refreshing…` only for an
+ * unnamed press, and the band sub-line's age reads `refreshing…` for the same press (`PrBandSub`), while every repo control treats an unnamed press as its
+ * own. A refused press lands in the context's `error`, which is the page's existing `refresh failed — <error>` line — no second error surface.
  *
  * **Writes and their outcomes.** A row asks the page to run a write (`write`); the page records the one-line outcome under `<repo>#<number>` — the server's
  * own word through `outcomeLine`, or a refusal's sentence verbatim (`prs-api`'s `errorOf`) — then re-reads, after success AND failure, because a refusal
@@ -93,7 +102,7 @@ const WARNING_CLOCK_MS = 15_000;
  * owns it re-runs whenever `merging` or the held list changes, so the last answer (or a cap) starting the hold is what lets the fold run. After the fold a PR
  * the payload still lists — a re-read that has not caught up — draws as an open row again: the read is the truth.
  *
- * **In flight.** A strip's own busy state dies when the strip unmounts — an Inbox fold, a Matrix collapse, a layout switch — and a key that came back while its
+ * **In flight.** A strip's own busy state dies when the strip unmounts — a Show filter that hides its group, a layout switch — and a key that came back while its
  * write still ran would send a head SHA the write may already have moved. So `write` also holds `<repo>#<number>` in `inFlight` from before the call until the
  * re-read after it has settled (success AND failure), and every layout hands it to `PrActions` as `busy`.
  *
@@ -365,6 +374,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   const counted = data !== null && data.token && data.repos.length > 0;
   const toolbarNotes = hidden.length > 0 || emptyNote !== null;
   const held = useMemo(() => new Map(flow.held.map((r) => [r.key, r])), [flow.held]);
+  const bandBusy = pressing !== null && pressing.repo === null;
   const props: PrLayoutProps = {
     repos: shown,
     outcomes,
@@ -386,16 +396,31 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
 
   return (
     <div className="prs">
-      {/* One head for all three layouts (restyle fixes I5): the sub-line counts and dates the page, and the layout switch sits in the trailing slot — both only
-          once there is a repo to count, the state the toolbar's switch was drawn in. `prs-band` is this page's layout hook for the phone, where the slot wraps
-          under the title at full width. */}
+      {/* One head for both layouts (restyle fixes I5): the sub-line counts and dates the page, and the band's Refresh chip and the layout switch sit in the
+          trailing slot — all only once there is a repo to count, the state the toolbar's switch was drawn in. `prs-band` is this page's layout hook for the
+          phone, where the slot wraps under the title at full width. */}
       <Band
         className="prs-band"
         title="Pull requests"
-        sub={counted ? <PrBandSub shown={shown} open={open} /> : "open pull requests on this machine's GitHub repos"}
+        sub={counted ? <PrBandSub shown={shown} open={open} refreshing={bandBusy} /> : "open pull requests on this machine's GitHub repos"}
       >
         {counted && (
           <div className="prs-switch">
+            {/* The band's Refresh (spec §4.7, mock `B-Track.dc.html` `.ph` chips): busy only for its own, unnamed press — a repo's press re-reads one repo
+                and leaves this chip enabled. The arc turns in `.prs-spin`, which stops under reduced motion. */}
+            <Chip
+              size={28}
+              data-testid="pr-band-refresh"
+              disabled={bandBusy}
+              onClick={() => void press(null)}
+              icon={
+                <span className={bandBusy ? 'prs-spin' : 'prs-refresh-glyph'}>
+                  <Glyph name="refresh" />
+                </span>
+              }
+            >
+              {bandBusy ? 'Refreshing…' : 'Refresh'}
+            </Chip>
             <Segmented<PrLayout> label="Layout" value={layout} options={PR_LAYOUT_OPTIONS} onChange={setStored} track />
           </div>
         )}
@@ -440,8 +465,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
               {shown.length === 0 ? (
                 <p className="prs-status">no repo this token can read</p>
               ) : layout === 'list' ? (
-                // Interim: the old Inbox view until the List replaces it (Task 10).
-                <PrInbox {...props} />
+                <PrList {...props} />
               ) : (
                 <PrCards {...props} />
               )}

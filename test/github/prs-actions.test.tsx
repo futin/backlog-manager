@@ -7,9 +7,9 @@ import '@testing-library/jest-dom';
 
 import { Glyph, type GlyphName } from '../../client/src/components/ui/Glyphs';
 import { PrActions } from '../../client/src/components/github/PrActions';
-import { PrFoot } from '../../client/src/components/github/PrFoot';
 import { PrOutcomeLine } from '../../client/src/components/github/PrOutcomeLine';
 import { PrResolveLine } from '../../client/src/components/github/PrResolveLine';
+import { PrSubLines } from '../../client/src/components/github/PrSubLines';
 import type { PrOutcome } from '../../client/src/lib/prs';
 import { mainOf, moreOf, openOf, type MenuRowName } from '../helpers/pr-keys';
 import type { DispatchGate } from '../../shared/agent';
@@ -19,8 +19,8 @@ import type { MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullReques
 const glyphSvg = (name: GlyphName): string => render(<Glyph name={name} />, { container: document.createElement('div') }).container.innerHTML;
 
 /**
- * The one key strip and the foot under a PR row (`.claude/DESIGN.md` §8.11; spec `2026-10-30-prs-page-fixes-design.md`, "One key strip, one foot").
- * `PrActions` and `PrFoot` are drawn through a small harness standing in for the page: `onMerge` is recorded with its row and method (a merge is the page's
+ * The one key strip and the sub-lines under a PR row (`.claude/DESIGN.md` §8.11; spec `2026-12-02-prs-track-redesign-design.md` §4.4). `PrActions` and
+ * `PrSubLines` are drawn through a small harness standing in for `PrRow`: `onMerge` is recorded with its row and method (a merge is the page's
  * own call since the track redesign, spec 2026-12-02-prs-track-redesign-design.md §4.3, so the strip posts nothing for it), and every other write runs
  * through `onWrite`, which really POSTs through `prs-api` while the stub `fetch` records url and body — so a write that went to the wrong route or carried the
  * wrong PR's head fails on the body, not just on a count.
@@ -78,7 +78,6 @@ interface Row {
   pr: PullRequestRow;
   outcome?: PrOutcome;
   updating?: boolean;
-  omitUpdatingReason?: boolean;
   /** The Resolve conflicts row's inputs (spec 2026-11-17-pr-conflict-resolve-design.md, "The board"); `gate` defaults to `null`, the unread status. */
   gate?: DispatchGate | null;
   resolveState?: PrResolveState;
@@ -116,10 +115,10 @@ beforeEach(() => {
 });
 
 /** The page, reduced to what the strip and the foot need from it: a recorded `onMerge`, and a write that runs its call. */
-function Harness({ rows, busy = false, blockedText = false }: { rows: Row[]; busy?: boolean; blockedText?: boolean }) {
+function Harness({ rows, busy = false }: { rows: Row[]; busy?: boolean }) {
   return (
     <>
-      {rows.map(({ repo: r, pr: p, outcome, updating = false, omitUpdatingReason, gate = null, resolveState, warning = null }) => {
+      {rows.map(({ repo: r, pr: p, outcome, updating = false, gate = null, resolveState, warning = null }) => {
         const key = `${r.repo}#${p.number}`;
         const onWrite = async (call: () => Promise<PrWriteResult>): Promise<void> => {
           writes.push(key);
@@ -131,18 +130,15 @@ function Harness({ rows, busy = false, blockedText = false }: { rows: Row[]; bus
               repo={r}
               pr={p}
               updating={updating}
-              outcome={outcome}
               busy={busy}
               onMerge={(method) => merges.push({ key, method })}
               onWrite={onWrite}
-              omitUpdatingReason={omitUpdatingReason}
-              blockedText={blockedText}
               warning={warning}
               gate={gate}
               resolveState={resolveState}
               onResolve={() => resolves.push(key)}
             />
-            <PrFoot outcome={outcome} updating={updating} />
+            <PrSubLines repo={r} pr={p} updating={updating} outcome={outcome} resolveState={resolveState} />
           </div>
         );
       })}
@@ -431,15 +427,8 @@ describe('PrActions — blocked halves and the why-line', () => {
     }
   });
 
-  it('shows the reason in place of Blocked with blockedText', () => {
-    render(<Harness rows={[x5({ checks: 'failure' })]} blockedText />);
-    expect(main('futin/x#5')).toHaveTextContent(/^checks failing$/);
-    expect(main('futin/x#5')).toHaveAttribute('aria-disabled', 'true');
-  });
-
-  it('leaves updating… off the why-line with omitUpdatingReason, and says it without', () => {
-    render(<Harness rows={[{ ...x5(), updating: true, omitUpdatingReason: true }, { ...y6(), updating: true }]} />);
-    expect(why('futin/x#5')).toBeNull();
+  it('says updating… on the why-line while the PR is updating', () => {
+    render(<Harness rows={[{ ...y6(), updating: true }]} />);
     expect(why('futin/y#6')).toHaveTextContent(/^updating…$/);
   });
 });
@@ -534,21 +523,14 @@ describe('PrActions — a write in flight', () => {
   });
 });
 
-describe('PrFoot', () => {
-  it('draws the outcome line under the row', () => {
-    render(<Harness rows={[{ ...x5(), outcome: { kind: 'ok', text: 'auto-merge armed' } }]} />);
-    const foot = screen.getByTestId('row-futin/x#5').querySelector('.prs-foot');
-    expect(foot).not.toBeNull();
-    expect(within(foot as HTMLElement).getByTestId('pr-outcome')).toHaveTextContent('auto-merge armed');
+describe('PrSubLines', () => {
+  it('draws the outcome line last, after the why-line, and the strip draws neither', () => {
+    render(<Harness rows={[{ ...x5({}, { syncOff: 'sync is off' }), outcome: { kind: 'error', text: 'GitHub said no' } }]} />);
+    const r = screen.getByTestId('row-futin/x#5');
+    expect(r.lastElementChild).toHaveTextContent(/^GitHub said no$/);
+    expect(r.lastElementChild).toHaveAttribute('data-testid', 'pr-outcome');
+    expect(strip('futin/x#5').querySelector('.prs-why, [data-testid="pr-outcome"]')).toBeNull();
   });
-
-  it('renders nothing at all for an expired updating outcome, or for no outcome', () => {
-    const { container, rerender } = render(<PrFoot outcome={{ kind: 'updating', text: 'updating…' }} updating={false} />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<PrFoot outcome={undefined} updating={false} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
 });
 
 describe('PrOutcomeLine', () => {

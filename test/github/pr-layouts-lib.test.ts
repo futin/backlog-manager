@@ -4,17 +4,12 @@ import {
   cardRepos,
   checksGlyph,
   checksTone,
-  columnCounts,
   DEPARTED_KEEP,
   departedOutcomes,
   emptyRepoNote,
   isNoAccess,
-  LEVEL_DOT,
   needsYouCount,
   levelCounts,
-  MATRIX_COLUMNS,
-  MATRIX_LABEL,
-  matrixCells,
   newestPolledAt,
   openPrCount,
   openRepoCount,
@@ -32,7 +27,7 @@ import {
   splitReach,
   transientFailures
 } from '../../client/src/lib/pr-layouts';
-import { groupRepos, mergeBlock, prChips, updateBlock, type PrOutcome } from '../../client/src/lib/prs';
+import { groupRepos, mergeBlock, updateBlock, type PrOutcome } from '../../client/src/lib/prs';
 import { repo, row } from '../helpers/pr-fixtures';
 import type { PullRequestRow } from '../../shared/types';
 
@@ -435,83 +430,6 @@ describe('emptyRepoNote', () => {
   it('keeps the count when a failed repo is drawn beside the empty ok ones: the `Can\'t read` line is drawn, `no open pull requests` is not', () => {
     expect(emptyRepoNote([emptyOk, emptyLimited], {}, NONE)).toBe('1 repo with no open PRs');
     expect(emptyRepoNote([emptyOk, emptyOk2, emptyLimited], {}, NONE)).toBe('2 repos with no open PRs');
-  });
-});
-
-describe('matrixCells', () => {
-  it('names the columns and their labels', () => {
-    expect(MATRIX_COLUMNS).toEqual(['checks', 'review', 'mergeable', 'base', 'autoMerge']);
-    expect(MATRIX_LABEL).toEqual({ checks: 'Checks', review: 'Review', mergeable: 'Mergeable', base: 'Base', autoMerge: 'Auto-merge' });
-  });
-
-  it('reads checks and review from their own facts', () => {
-    expect(matrixCells(row({ checks: 'success' }), false).checks).toEqual({ text: 'passing', tone: 'ok' });
-    expect(matrixCells(row({ checks: 'pending' }), false).checks).toEqual({ text: 'running', tone: 'live' });
-    expect(matrixCells(row({ checks: 'none' }), false).checks).toEqual({ text: '—', tone: 'na' });
-    // Never `running` or `passing`: the token could not read them, and a cell that guessed would be a claim GitHub refused to make.
-    expect(matrixCells(row({ checks: 'unknown' }), false).checks).toEqual({ text: 'unknown', tone: 'na' });
-    // Sized by GitHub's tallies when they back the word; the tone is the word's either way.
-    const counted = (checks: PullRequestRow['checks'], total: number, failing: number, running: number) =>
-      matrixCells(row({ checks, checkCounts: { total, failing, running } }), false).checks;
-    expect(counted('failure', 7, 2, 3)).toEqual({ text: '2 of 7 failing', tone: 'bad' });
-    expect(counted('pending', 7, 0, 3)).toEqual({ text: '3 of 7 running', tone: 'live' });
-    expect(counted('success', 7, 0, 0)).toEqual({ text: '7 passing', tone: 'ok' });
-    expect(counted('pending', 3, 0, 0)).toEqual({ text: 'running', tone: 'live' });
-    expect(matrixCells(row({ review: 'approved' }), false).review).toEqual({ text: 'approved', tone: 'ok' });
-    expect(matrixCells(row({ review: 'changes-requested' }), false).review).toEqual({ text: 'changes', tone: 'bad' });
-    expect(matrixCells(row({ review: 'review-required' }), false).review).toEqual({ text: 'required', tone: 'meh' });
-    expect(matrixCells(row({ review: null }), false).review).toEqual({ text: '—', tone: 'na' });
-  });
-
-  it('a cell ignores draft: failing checks on a draft are a red Checks cell', () => {
-    expect(matrixCells(row({ draft: true, checks: 'failure' }), false).checks).toEqual({ text: 'failing', tone: 'bad' });
-  });
-
-  it('mergeable: conflicts, computing, an unnamed block, and otherwise mergeable', () => {
-    expect(matrixCells(row({ mergeable: 'conflicting' }), false).mergeable).toEqual({ text: 'conflicts', tone: 'bad' });
-    expect(matrixCells(row({ mergeable: 'unknown' }), false).mergeable).toEqual({ text: 'computing', tone: 'live' });
-    expect(matrixCells(row({ mergeState: 'blocked' }), false).mergeable).toEqual({ text: 'blocked', tone: 'meh' });
-    expect(matrixCells(row({ mergeState: 'unstable' }), false).mergeable).toEqual({ text: 'unstable', tone: 'meh' });
-    expect(matrixCells(row(), false).mergeable).toEqual({ text: 'mergeable', tone: 'ok' });
-  });
-
-  it('a block with a name (a review is required) is not shown as blocked in Mergeable', () => {
-    expect(matrixCells(row({ mergeState: 'blocked', review: 'review-required' }), false).mergeable).toEqual({ text: 'mergeable', tone: 'ok' });
-  });
-
-  it('base: updating wins over behind, behind is meh, otherwise up to date', () => {
-    expect(matrixCells(row({ mergeState: 'behind' }), true).base).toEqual({ text: 'updating…', tone: 'live' });
-    expect(matrixCells(row({ mergeState: 'behind' }), false).base).toEqual({ text: 'behind', tone: 'meh' });
-    expect(matrixCells(row(), false).base).toEqual({ text: 'up to date', tone: 'ok' });
-  });
-
-  it('autoMerge: the armed method, else not applicable', () => {
-    expect(matrixCells(row({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } }), false).autoMerge).toEqual({ text: 'squash', tone: 'live' });
-    expect(matrixCells(row(), false).autoMerge).toEqual({ text: '—', tone: 'na' });
-  });
-});
-
-describe('columnCounts', () => {
-  it('counts the rows whose cell is bad or meh, per column', () => {
-    const r = repo({ prs: [row({ number: 1, checks: 'failure' }), row({ number: 2, review: 'review-required' }), row({ number: 3, review: 'approved', checks: 'success' })] });
-    expect(columnCounts(rankPrs([r]))).toEqual({ checks: 1, review: 1, mergeable: 0, base: 0, autoMerge: 0 });
-  });
-
-  it('counts a behind row in Base whether or not its update was asked for: the header says how many are behind, the cell says what is happening to one', () => {
-    // Two behind rows. One of them is being updated — the page knows that, `columnCounts` no longer asks — and both still count.
-    const r = repo({
-      prs: [row({ number: 1, mergeState: 'behind', headSha: 'd'.repeat(40) }), row({ number: 2, mergeState: 'behind', headSha: 'e'.repeat(40) })]
-    });
-    const ranked = rankPrs([r]);
-    expect(matrixCells(ranked[0].pr, true).base).toEqual({ text: 'updating…', tone: 'live' });
-    expect(matrixCells(ranked[1].pr, false).base).toEqual({ text: 'behind', tone: 'meh' });
-    expect(columnCounts(ranked).base).toBe(2);
-  });
-});
-
-describe('LEVEL_DOT', () => {
-  it('maps the two loud levels to Dot tones and leaves Quiet toneless', () => {
-    expect(LEVEL_DOT).toEqual({ 'needs-you': 'crashed', 'worth-a-look': 'warn', quiet: undefined });
   });
 });
 

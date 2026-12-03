@@ -196,14 +196,14 @@ describe('PrRow — the meta line and no pills', () => {
     const row = draw();
     const meta = row.querySelector('.prs-meta') as HTMLElement;
     expect([...meta.querySelectorAll('.prs-meta-item')].map((el) => el.textContent)).toEqual(['Aana·', 'feature/5 → main·', 'opened 3h ago']);
-    expect(row.querySelector('.prs-inbox-repo')).toBeNull();
+    expect(row.querySelector('.prs-row-repo')).toBeNull();
   });
 
   it('opens the meta line with the repo label when showRepo, its full name on hover', () => {
     const row = draw({ showRepo: true });
     const items = [...row.querySelectorAll('.prs-meta-item')];
     expect(items[0]).toHaveTextContent('x·');
-    expect(items[0].querySelector('.prs-inbox-repo')).toHaveAttribute('title', 'futin/x');
+    expect(items[0].querySelector('.prs-row-repo')).toHaveAttribute('title', 'futin/x');
   });
 
   it('drops the opened part when createdAt cannot be read', () => {

@@ -7,7 +7,7 @@ import type { MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullReques
 
 /**
  * What every GitHub › PRs layout is handed by the page (`.claude/DESIGN.md` §8.11; spec `2026-10-29-prs-layouts-design.md`, "What every layout carries"). One
- * type, so Inbox and Matrix cannot drift into asking the page for different things — the page owns the writes, their outcomes, the update marks and the clock,
+ * type, so the List and Cards cannot drift into asking the page for different things — the page owns the writes, their outcomes, the update marks and the clock,
  * and a layout only places them.
  *
  * `repos` are the SHOWN repos only (`splitReach`): the page never hands a no-access repo down, so no layout re-tests reach. `write` is the page's `write`: the
@@ -25,7 +25,7 @@ export interface PrLayoutProps {
   write: (key: string, repo: string, sha: string, call: () => Promise<PrWriteResult>) => Promise<void>;
   /**
    * The `<repo>#<number>` of every PR with a write still running. The page adds a key before the call and removes it once the re-read after the outcome has
-   * settled, so a strip a layout draws LATER (an unfolded Inbox line, a re-opened Matrix row, a switched layout) is disabled from its first paint — a strip's
+   * settled, so a strip a layout draws LATER (a group the Show filter brings back, a switched layout) is disabled from its first paint — a strip's
    * own busy state dies with the strip.
    */
   inFlight: ReadonlySet<string>;

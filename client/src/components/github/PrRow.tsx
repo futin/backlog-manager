@@ -35,8 +35,8 @@ import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../
  * **What the layout hands in.** `tileSize` is 40 or 28 (the mocks' `.tile.lg` and `.tile`): the row does not guess which layout drew it. `repoLabel` is the
  * short name the layout computed from the shown set. `onMerge` is the row's own, carrying the method, so a menu's method row merges with what it says.
  *
- * **Where the keys sit** (`actions`, spec §4.4: same parts, layout-specific placement). `side` puts the split and the GitHub link in a column beside the
- * row's text. `title` puts them at the end of the title line (Cards, mock `B-Track.dc.html` `.pr-top > .acts`), so the track spans the whole text column under
+ * **Where the keys sit** (`actions`, spec §4.4: same parts, layout-specific placement). `side` puts the split and the GitHub link last in the row, after the
+ * text (the List's table gives them its last column, mock `E-List.dc.html`). `title` puts them at the end of the title line (Cards, mock `B-Track.dc.html` `.pr-top > .acts`), so the track spans the whole text column under
  * the title, every row's track is the same width as its card's column labels, and none shifts with the width of its own next move. It is the same
  * `PrActions` either way: only its parent changes, so no layout forks the split, its menu or its busy state.
  *
@@ -107,7 +107,7 @@ export function PrRow({
       key: 'repo',
       // The full name on hover: the short form drops the owner, which is the one thing two same-named repos would differ by.
       node: (
-        <span className="prs-inbox-repo" title={repo.repo}>
+        <span className="prs-row-repo" title={repo.repo}>
           {repoLabel}
         </span>
       )
@@ -142,10 +142,8 @@ export function PrRow({
       repo={repo}
       pr={pr}
       updating={updating}
-      outcome={outcome}
       busy={props.inFlight.has(key)}
       merging={merging}
-      lines={false}
       onMerge={(method) => onMerge(repo, pr, method)}
       onWrite={write}
       warning={warning}
@@ -194,7 +192,7 @@ export function PrRow({
           </div>
         </div>
         <div className="prs-subs">
-          <PrSubLines repo={repo} pr={pr} updating={updating} outcome={outcome} resolveState={resolveState} withOutcome />
+          <PrSubLines repo={repo} pr={pr} updating={updating} outcome={outcome} resolveState={resolveState} />
         </div>
       </div>
       {actions === 'side' && keys}
