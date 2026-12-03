@@ -4190,9 +4190,19 @@ button.rail-count { cursor: pointer }
 .prs-list-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
 .prs-list-legend > .prs-track-cell { height: 18px; padding: 0 7px; border-radius: 5px; font-size: 11px }
 /* Below the mock's width the seven columns cannot hold: the header goes (each cell already says its name to a screen reader, and its word reads alone),
-   the track takes its own line under the text as four equal cells, and the keys follow, left-aligned. The seven columns want about 860 px of table; a
-   window of 1180 px leaves that after the 240 px rail and the well's padding, so the window is the measure (see `.prs-list-table` for why not the box). */
-@media (max-width: 1180px) {
+   the track takes its own line under the text as four equal cells, and the keys follow, left-aligned. The number is derived from the grid above, with a
+   200 px floor for the title column (about 30 characters of the 13 px title a line, so a typical title takes two lines, not five):
+     fixed columns  28 + 4 × 128 + 190 = 730
+     column gaps    6 × 8              =  48
+     row padding    2 × 14             =  28
+     table border   2 × 1              =   2   → 808 px of row that never gives way, 1008 px of table with the floor
+     outside        240 px rail + 2 × 24 px `--body-pad` = 288   (the 1440 → 1152 well `.jira-issues-frame` measures)
+   so 1008 + 288 = 1296 px of window. Above it the title column is never under 200 px; the mock's 1040 px frame gives it 232.
+   The floor lives in this arithmetic, NOT in the track (`minmax(0, 1fr)` stays): a window media query reads unzoomed pixels, and `.shell`'s
+   `zoom: var(--font-scale)` (up to 130 %) shrinks the well in CSS px, so at 130 % text a 1300 px window leaves a 712 px well — a `minmax(200px, 1fr)` track
+   would push 1008 px of row into it and scroll the page sideways, where `0` only narrows the title until the collapse. At 100 % text the two are the same
+   above 1296; below it the collapse takes over. The window is the measure because the table cannot be a container (see `.prs-list-table`). */
+@media (max-width: 1296px) {
   .prs-list-head { display: none }
   .prs-list-rows > .prs-row,
   .prs-list-rows > .prs-row:first-child,
