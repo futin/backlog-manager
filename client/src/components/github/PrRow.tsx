@@ -83,7 +83,9 @@ export function PrRow({
             <a className="prs-num" href={pr.url} target="_blank" rel="noreferrer noopener">
               #{pr.number}
             </a>
-            <span className="prs-title">{held.title}</span>
+            <span className="prs-title" title={held.title}>
+              {held.title}
+            </span>
           </div>
           {/* `role="status"`: the sentence appears in place of the controls a keyboard reader may have just pressed, so it is announced, not found. */}
           <p className="prs-merged-line" role="status">
@@ -174,7 +176,10 @@ export function PrRow({
           <a className="prs-num" href={pr.url} target="_blank" rel="noreferrer noopener">
             #{pr.number}
           </a>
-          <span className="prs-title">{pr.title}</span>
+          {/* The full title on hover: the line ellipsises (`.prs-title`, both mocks' `.ttl`), and this is where the cut-off end can still be read. */}
+          <span className="prs-title" title={pr.title}>
+            {pr.title}
+          </span>
           {actions === 'title' && keys}
         </div>
         <PrTrack cells={trackCells(pr, repo, { merging, updating })} />

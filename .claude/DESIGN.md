@@ -1252,12 +1252,15 @@ card is where that boundary reads.
 (a `GlyphTile`, 28 px in both layouts: `tileSize` is the layout's to pass), the text column, and the keys wherever `actions` puts them. The tile
 is in the `checks` tone (`checksTone`, `checksGlyph`: `failure` a red cross, `pending` an amber clock, `success` a green tick, `none` and `unknown` the grey
 pull-request mark) — the track says the rest, so the tile only gives the glance. The text, top to bottom: `#<n>` in `--ink2` (a link to the PR on github.com, in
-a new tab with no referrer, underlined on hover) beside the title at 15/500 `--ink`; the **track** (above); the meta line (`.prs-line`) at 13 px `--ink2`,
+a new tab with no referrer, underlined on hover) beside the title at 15/500 `--ink` — one line, ellipsised, the full title on its `title` (both mocks' `.ttl`; a
+wrapped title made a Cards row three times its neighbours' height), wrapping again only under 700 px where the row stacks; the **track** (above); the meta line
+(`.prs-line`) at 13 px `--ink2`,
 `[repo ·] author · head → base · opened <age>` — the repo only in the List (`showRepo`, `repoShortName`: the last `/` segment, the full `owner/name` only where
 two shown repos share it), the author (`ghost` for a deleted account) led by a 16 px initials disc (`.prs-av`: one uppercase letter, computed in JS because
 guard 4 allows one `text-transform` rule; the Jira card's magenta tint on `--strip`, 11 px at 600; `aria-hidden`), the branches led by the `branch` glyph
 (`aria-hidden`), the age from `createdAt` to match the sort, each `·` trailing inside the item before it so a wrap never strands one — with the run warning as a
-warn `Pill` at its end; then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
+warn `Pill` at its end (in the List the meta line is one line too, ellipsised, as `E-List.dc.html` draws it, so every List row is two lines tall; it wraps
+again under 700 px); then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
 and the one pill left, the run warning, is not a fact about the PR.
 **Where the keys sit** (`PrRow`'s `actions`, required so no layout inherits the other's): `title` — Cards — puts the actions at the end of the title line
 (`.prs-row-top`), the next-move split and the GitHub chip pushed to the trailing edge, so the 4-cell track spans the whole text column under the title at full

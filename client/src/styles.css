@@ -3853,7 +3853,7 @@ button.rail-count { cursor: pointer }
   .run-track-val { font-size: 11px }
   /* Seven equal columns still (§8.4.3), but each at least as wide as the longest stage word plus its gutter: at 390 px a `minmax(0, 1fr)` column is about
      39 px and `dispatched` alone is 54 px at the 11 px floor, so the words clipped (#474). The track scrolls sideways inside itself instead, the way the
-     PRs Matrix did (§8.11). `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
+     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
      `margin-top: 12px` moves into `padding-top`: the pill stays inside the scroll box and the spacing is unchanged. */
   .run-track {
     grid-template-columns: repeat(7, minmax(64px, 1fr)); overflow-x: auto; overscroll-behavior-x: contain;
@@ -4007,7 +4007,13 @@ button.rail-count { cursor: pointer }
 .prs-row-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 15px; font-weight: 500; color: var(--ink) }
 .prs-num { color: var(--ink2); text-decoration: none; flex: none }
 .prs-num:hover { text-decoration: underline }
-.prs-title { min-width: 0; overflow-wrap: anywhere }
+/* One line, ellipsised, the full title on the span's `title` (`PrRow`) — both mocks draw it so (`B-Track.dc.html` and `E-List.dc.html` `.ttl`), and a title
+   that wrapped to three lines made a Cards row three times the height of its neighbours (ui-verify D1, 2026-12-03). Under 700 px it wraps again: a phone's
+   column holds a dozen characters, and an ellipsis there would leave nothing of the title to read. */
+.prs-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+@media (max-width: 700px) {
+  .prs-title { white-space: normal; overflow-wrap: anywhere }
+}
 .prs-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 13px; color: var(--ink2) }
 .prs-branches { overflow-wrap: anywhere }
 /* The meta line's two lead-ins, from the mock's row (`PRs.dc.html`: `<span class="av">F</span>futin · <branch glyph> head → base`). Each pair is one flex item of
@@ -4046,7 +4052,7 @@ button.rail-count { cursor: pointer }
 .prs-cards-colhead::before { content: ''; flex: none; width: 28px }
 .prs-cards-colhead > .prs-track { flex: 1 1 0 }
 /* Cards' title line (`PrRow` `actions="title"`, mock `.pr-top`): `#n`, the title, then the split and the GitHub link at the end. Centred, as the mock's,
-   because the 28 px split is taller than the title's line. The title keeps a 160 px basis and wraps rather than ellipsizing, so nothing of it is lost; when
+   because the 28 px split is taller than the title's line. The title keeps a 160 px basis and ellipsises past it (`.prs-title`, the full text on hover); when
    a narrow card cannot hold that beside the keys, the keys wrap to their own line, still at the trailing edge (`margin-left: auto`). `flex: none` beats the
    700 px block's full-width keys, which is for the side column, not this line. */
 .prs-row-top { flex-wrap: wrap; align-items: center; row-gap: 6px }
@@ -4154,6 +4160,12 @@ button.rail-count { cursor: pointer }
 .prs-list-layout { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
 .prs-list-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0 }
 .prs-list-lbl { font-size: 11px; font-weight: 600; color: var(--ink3) }
+/* The `Show` track at phone width: five segments with counts are about 470 px, and squeezed into 327 each label wrapped to three lines inside the track's
+   fixed 30 px and was clipped (ui-verify D5, 2026-12-03). The group is held at its own width and this box scrolls it sideways instead, the way `.run-track`
+   does. The group is reached by its role, not its class, because design guard 7 keeps the primitive's classes out of page rules — width is layout, which a
+   page may set. */
+.prs-list-show { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain }
+.prs-list-show > [role='group'] { width: max-content }
 .prs-list-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0 }
 .prs-list-chip-name { color: var(--ink2) }
 /* The card ground. NOT a size container, though the collapse below would read best off its own width: `container-type` makes the box the containing block
@@ -4177,6 +4189,20 @@ button.rail-count { cursor: pointer }
 .prs-list-rows .prs-row-title { grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 600 }
 .prs-list-rows .prs-line { grid-column: 2; grid-row: 2; font-size: 11px }
 .prs-list-rows .prs-line .prs-meta { font-size: 11px; color: var(--ink3) }
+/* A List row is two lines, title and meta (mock `E-List.dc.html` `.pr-meta`: nowrap, ellipsis), so its meta does not wrap: as a flex line it dropped
+   `opened 5d ago` onto a third (ui-verify D2, 2026-12-03). Block flow with inline items lets one ellipsis cut the line's end, which a flex line cannot do. The
+   700 px block gives the wrap back, where the row is stacked anyway. */
+.prs-list-rows .prs-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.prs-list-rows .prs-line .prs-meta-item,
+.prs-list-rows .prs-line .prs-author,
+.prs-list-rows .prs-line .prs-branch-pair { display: inline }
+.prs-list-rows .prs-line .prs-branch-pair > svg { vertical-align: -2px; margin-right: 4px }
+.prs-list-rows .prs-line .prs-av { margin-right: 4px; vertical-align: middle }
+/* The keys column is the mock's 190 px (`.acts`: one line), and `Auto-merge on ▾` (157 px, the longest next move) plus the 8 px gap and the 28 px GitHub
+   chip measured 193, so the chip fell to a second line (ui-verify D4). The mock fits because its split is smaller, but the split's padding is the primitive's
+   to set (design guard 7), so the List takes the slack from its own gap instead: 4 px makes 189. `nowrap` keeps the pair one line even where a font renders
+   wider — the overflow then runs into the row's 8 px column gap, toward the title, since the column is end-justified. */
+.prs-list-rows .prs-keys { flex-wrap: nowrap; gap: 4px }
 .prs-list-rows .prs-track-cell { grid-row: 1 / span 2; height: 26px; border-radius: 7px }
 .prs-list-rows .prs-track-cell[data-cell='checks'] { grid-column: 3 }
 .prs-list-rows .prs-track-cell[data-cell='review'] { grid-column: 4 }
@@ -4241,6 +4267,13 @@ button.rail-count { cursor: pointer }
   .prs-list-rows .prs-track-cell[data-cell='base'] { grid-column: 2; grid-row: 4 }
   .prs-list-rows .prs-track-cell[data-cell='merge'] { grid-column: 3; grid-row: 4 }
   .prs-list-rows > .prs-row > .prs-keys-side { grid-row: 5 }
+  /* The stacked row gets the wrapping meta line back (`.prs-line`'s own flex shape): a phone-wide ellipsis would cut the age and the branches. */
+  .prs-list-rows .prs-line { display: flex; white-space: normal }
+  .prs-list-rows .prs-line .prs-meta-item,
+  .prs-list-rows .prs-line .prs-author,
+  .prs-list-rows .prs-line .prs-branch-pair { display: inline-flex }
+  .prs-list-rows .prs-line .prs-branch-pair > svg,
+  .prs-list-rows .prs-line .prs-av { margin-right: 0 }
 }
 
 /* ── ui primitives ────────────────────────────────────────────────────────────

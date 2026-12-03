@@ -150,13 +150,16 @@ export function PrList(props: PrLayoutProps) {
         <span className="prs-list-lbl" aria-hidden="true">
           Show
         </span>
-        <Segmented<PrGroup | 'all'>
-          label="Show"
-          track
-          value={filter ?? 'all'}
-          options={PR_GROUPS.map((g) => ({ value: g, label: PR_GROUP_LABEL[g], count: byGroup.get(g)?.length ?? 0 }))}
-          onChange={(v) => setFilter((current) => (v === 'all' || current === v ? null : v))}
-        />
+        {/* The page's box around the primitive, so a phone scrolls the five segments sideways instead of wrapping each label (`.prs-list-show`). */}
+        <div className="prs-list-show">
+          <Segmented<PrGroup | 'all'>
+            label="Show"
+            track
+            value={filter ?? 'all'}
+            options={PR_GROUPS.map((g) => ({ value: g, label: PR_GROUP_LABEL[g], count: byGroup.get(g)?.length ?? 0 }))}
+            onChange={(v) => setFilter((current) => (v === 'all' || current === v ? null : v))}
+          />
+        </div>
         {chipRepos.length > 0 && (
           <div className="prs-list-chips">
             {chipRepos.map((repo) => (
