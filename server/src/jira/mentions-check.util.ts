@@ -40,6 +40,15 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const ok = (res: JiraResponse<unknown>): boolean => res.status >= 200 && res.status < 300;
 
 /**
+ * Jira's `parentId` on a threaded reply — a number on the wire (`"parentId": 117265`), though the v3 reference lists no such field — as the string every
+ * other comment id is here. A numeric string passes too; anything else (absent, null, a fraction, a negative) is no parent.
+ */
+function parentIdOf(v: unknown): string | undefined {
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v > 0 ? String(v) : undefined;
+  return typeof v === 'string' && /^[1-9]\d*$/.test(v) ? v : undefined;
+}
+
+/**
  * Jira's comment objects, kept to what `judgeComments` reads; a comment with no string id or `created` is not one it can judge, so it is skipped. Exported
  * for the thread route, which must read a comment page exactly as the check does or its `open` would disagree with the list's.
  */
@@ -49,10 +58,12 @@ export function rawComments(list: unknown): RawComment[] {
   for (const c of list) {
     if (!isObj(c) || typeof c.id !== 'string' || typeof c.created !== 'string') continue;
     const a = isObj(c.author) ? c.author : null;
+    const parentId = parentIdOf(c.parentId);
     out.push({
       id: c.id,
       created: c.created,
       body: c.body,
+      ...(parentId === undefined ? {} : { parentId }),
       author:
         a === null
           ? undefined

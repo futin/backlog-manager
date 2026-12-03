@@ -151,6 +151,16 @@ describe('what each method puts on the wire', () => {
     expect(fake.calls[1].url).toBe(`${GATEWAY}/issue/A%2FB%201/comment`);
   });
 
+  it('addComment with a parent id sends it as Jira\'s numeric parentId, so the reply threads under that comment; a non-numeric one is left off', async () => {
+    const { fake, client } = build();
+    fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1' }));
+    const doc = replyDoc({ accountId: 'acc-m', name: 'Mara Ilić' }, 'Hi');
+    expect((await client.addComment(auth, 'PAY-1', doc, '117265')).status).toBe(201);
+    expect(fake.calls[0].body).toEqual({ body: doc, parentId: 117265 });
+    await client.addComment(auth, 'PAY-1', doc, 'abc');
+    expect(fake.calls[1].body).toEqual({ body: doc });
+  });
+
   it('a 400 on either write reads Jira\'s own sentence as message', async () => {
     const { fake, client } = build();
     fake.failNext = () => ({ status: 400, body: { errorMessages: ['User cannot be assigned'], errors: {} } });

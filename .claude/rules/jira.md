@@ -90,8 +90,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   key is not an open, undismissed ticket in the mentions cache) and `posting` (single-flight per key: a `replying` set checked and set synchronously, cleared in
   `finally`) — then `gate()` and `unauthorizedRefusal()` with no Jira call, then `POST issue/{key}/comment` with `replyDoc`'s ADF: one mention node whose
   account is the newest undismissed mention's author read FROM THE CACHE, never from the request (no node when that author's account id is `''`), then the
-  text read as GFM Markdown and mapped to ADF (`adf-write.ts`), whatever a container does not allow degraded to text there. A failure maps through
-  `unwrapJira`, and the post's own 401/403 gains ` — the token needs write:comment:jira`; a definite 4xx frees the key as it is. A status 0 or ≥ 500 on the
+  text read as GFM Markdown and mapped to ADF (`adf-write.ts`), whatever a container does not allow degraded to text there. The POST carries `parentId`
+  (a number) — the answered mention's thread root, `mention.parentId ?? mention.commentId` (`rawComments` reads Jira's undocumented `parentId` onto every
+  comment) — so the reply threads under the mention; a 400 on it is retried once with no `parentId`, and only a 400 is, since a 5xx may have landed. A
+  failure maps through `unwrapJira`, and the post's own 401/403 gains ` — the token needs write:comment:jira`; a definite 4xx frees the key as it is. A status 0 or ≥ 500 on the
   POST is `unconfirmed` instead: the key goes into `uncertain` with the attempt's start and the route answers 502 `replyUnconfirmed(key)` (`Jira did not
   confirm the reply to <KEY> — it may have posted; …`), the draft kept. The next `postReply` on that key, after the same checks and gates, reads `GET
   issue/{key}/comment` (the newest `JIRA_THREAD_MAX`) and ADOPTS a comment by `me` created at or after the attempt's start less `JIRA_REPLY_CLOCK_SLACK_MS`

@@ -519,6 +519,59 @@ describe('a posted reply (R7: answeredAt, applied on read)', () => {
  * that in with a sweep (`tick`) or a check (`checkMentions`) that settles only when released. Fake timers (Date left to the suite's own mock) step the bound
  * without waiting it out, and a route that still awaited the sweep bare would never answer.
  */
+/**
+ * The reply threads under the mention it answers (Jira Cloud's "Reply" on a comment): `parentId` on the POST, the mention's own thread root — its `parentId`
+ * when it is itself a reply, else its id. Jira's v3 docs do not list the field, so a 400 on the threaded POST is retried once as a plain comment.
+ */
+describe('a threaded reply', () => {
+  const commentPosts = () => fake.calls.filter((c) => c.method === 'POST' && /\/issue\/[^/]+\/comment$/.test(c.url));
+  const threaded = (call: { method: string; url: string; body: unknown }) =>
+    call.method === 'POST' && /\/comment$/.test(call.url) && (call.body as { parentId?: unknown }).parentId !== undefined;
+
+  it('posts under a top-level mention: its id is the parent', async () => {
+    const m = comment(MARA, 30, ME);
+    mentionIssue('SUP-208', [m]);
+    await poller.tick();
+    expect((await poller.postReply('SUP-208', 'done')).ok).toBe(true);
+    expect(commentPosts().map((c) => (c.body as { parentId?: unknown }).parentId)).toEqual([Number(m.id)]);
+  });
+
+  it('posts a reply to a mention that is itself a reply under that thread\'s root', async () => {
+    mentionIssue('SUP-208', [{ ...comment(MARA, 30, ME), parentId: '777' }]);
+    await poller.tick();
+    expect((await poller.postReply('SUP-208', 'done')).ok).toBe(true);
+    expect(commentPosts().map((c) => (c.body as { parentId?: unknown }).parentId)).toEqual([777]);
+  });
+
+  it('a 400 on the threaded POST retries once without parentId and answers the plain comment', async () => {
+    mentionIssue('SUP-208', [comment(MARA, 30, ME)]);
+    await poller.tick();
+    fake.failNext = (call) => (threaded(call) ? { status: 400, body: { errorMessages: ['Invalid parentId'], errors: {} } } : null);
+    const out = await poller.postReply('SUP-208', 'done');
+    expect(out).toMatchObject({ ok: true, value: { id: fake.posted[0].id } });
+    expect(commentPosts().map((c) => (c.body as { parentId?: unknown }).parentId)).toEqual([expect.any(Number), undefined]);
+    expect(fake.posted).toHaveLength(1);
+  });
+
+  it('a 400 on both POSTs answers the failure as sent, after exactly two POSTs, and the mention stays open', async () => {
+    mentionIssue('SUP-208', [comment(MARA, 30, ME)]);
+    await poller.tick();
+    fake.failNext = (call) => (call.method === 'POST' && /\/comment$/.test(call.url) ? { status: 400, body: { errorMessages: ['Bad body'], errors: {} } } : null);
+    expect(await poller.postReply('SUP-208', 'done')).toMatchObject({ ok: false, sent: true });
+    expect(commentPosts()).toHaveLength(2);
+    const p = poller.mentionsPayload();
+    expect(p.configured ? p.issues.map((i) => i.key) : null).toEqual(['SUP-208']);
+  });
+
+  it('a 5xx on the threaded POST is unconfirmed and is never retried unthreaded', async () => {
+    mentionIssue('SUP-208', [comment(MARA, 30, ME)]);
+    await poller.tick();
+    fake.failNext = (call) => (threaded(call) ? { status: 503 } : null);
+    expect(await poller.postReply('SUP-208', 'done')).toEqual({ ok: false, refusal: 'unconfirmed' });
+    expect(commentPosts()).toHaveLength(1);
+  });
+});
+
 describe('the site-wide sweeps are bounded (#586)', () => {
   beforeEach(() => jest.useFakeTimers({ doNotFake: ['Date'] }));
   afterEach(() => jest.useRealTimers());

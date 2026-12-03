@@ -981,8 +981,13 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       }
 
       const to = answered.author;
+      const doc = replyDoc({ accountId: to.accountId, name: to.name }, text);
       const startedAt = Date.now();
-      const res = await this.client.addComment(gate.auth, key, replyDoc({ accountId: to.accountId, name: to.name }, text));
+      // Threaded under the answered mention's thread root — its own parent when it is itself a reply, else itself — so the answer sits beside the mention
+      // as Jira's "Reply" would put it. The field is undocumented (`addComment`), so a 400 on it — a definite refusal, nothing posted — is retried once as
+      // a plain comment rather than costing the reply; any other failure, a 5xx above all, is not, because that one may have landed.
+      let res = await this.client.addComment(gate.auth, key, doc, answered.parentId ?? answered.commentId);
+      if (res.status === 400) res = await this.client.addComment(gate.auth, key, doc);
       if (!ok(res)) {
         const failed = this.routeFailed(res);
         if (res.status === 0 || res.status >= 500) {

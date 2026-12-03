@@ -292,6 +292,9 @@ phase-1 code ignores the key — pruned on save by the dismissals' clock. `/ment
 `{ key, text }` is the one route that posts (`poller.postReply`): the open-mention check with dismissals and `answeredAt` applied (409 `<KEY> has no open mention — it was
 answered or dismissed`, the draft kept), single-flight per key (409 `a reply to <KEY> is already being posted`), then `POST issue/{key}/comment` with an ADF body that
 opens with an @-mention of the comment's author.
+The reply threads under the mention it answers, as Jira's own "Reply" on a comment does: the POST carries `parentId`, the mention's thread root (its own
+parent when the mention is itself a reply, else the mention). Jira's v3 reference lists no such field, but Jira Cloud takes it and echoes it on every read,
+so a 400 on the threaded POST is retried once as a plain comment rather than costing the reply.
 The draft is Markdown (the reply prompt asks for it) and `replyDoc` (`adf-write.ts`) converts it, so headings, lists, tables, code and quotes reach Jira as
 formatting (#571). A 401 or 403 from Jira gains ` — the token needs write:comment:jira`. A POST Jira never answered — a transport failure,
 the 10 s deadline or a 5xx — may still have landed, so it is not a failure but 502 `Jira did not confirm the reply to <KEY> — it may have posted; …`, the draft kept and
