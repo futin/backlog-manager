@@ -36,6 +36,9 @@ import { groupRepos, mergeBlock, prChips, updateBlock, type PrOutcome } from '..
 import { repo, row } from '../helpers/pr-fixtures';
 import type { PullRequestRow } from '../../shared/types';
 
+/** No repo holds a held row or a receipt: `cardRepos` / `emptyRepoNote`'s third argument for every case that is not about them. */
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * The PRs layouts' triage derivations (`docs/superpowers/specs/2026-10-29-prs-layouts-design.md`: Level of a PR, Rank, Layout key). Fixtures set every field
  * and discriminate (distinct repos, numbers, timestamps), so a reading that crossed a field or a row would not pass by coincidence.
@@ -350,23 +353,29 @@ describe('cardRepos', () => {
   const outcomes: Record<string, PrOutcome> = { 'a/z#4': { text: 'merged', kind: 'ok' } };
 
   it('keeps a repo with a row and a repo with a departed outcome, drops an empty one, and keeps the order it was given', () => {
-    expect(cardRepos([populated, emptyOk, emptyDeparted], outcomes).map((r) => r.repo)).toEqual(['a/x', 'a/z']);
-    // The order is the caller's (`groupRepos`'), not a sort: the same three, reversed, come back reversed.
-    expect(cardRepos([emptyDeparted, emptyOk, populated], outcomes).map((r) => r.repo)).toEqual(['a/z', 'a/x']);
+    expect(cardRepos([populated, emptyOk, emptyDeparted], outcomes, NONE).map((r) => r.repo)).toEqual(['a/x', 'a/z']);
+    // The order is the caller's (the page's by-name `byRepoName`), not a sort: the same three, reversed, come back reversed.
+    expect(cardRepos([emptyDeparted, emptyOk, populated], outcomes, NONE).map((r) => r.repo)).toEqual(['a/z', 'a/x']);
   });
 
   it('returns the repo objects themselves, so a card reads the same fields the page does', () => {
-    const [first, second] = cardRepos([populated, emptyOk, emptyDeparted], outcomes);
+    const [first, second] = cardRepos([populated, emptyOk, emptyDeparted], outcomes, NONE);
     expect(first).toBe(populated);
     expect(second).toBe(emptyDeparted);
   });
 
   it('an updating outcome is not a departed line, so an empty repo that only has one is not a card', () => {
-    expect(cardRepos([emptyOk], { 'a/y#9': { text: 'updating…', kind: 'updating' } })).toEqual([]);
+    expect(cardRepos([emptyOk], { 'a/y#9': { text: 'updating…', kind: 'updating' } }, NONE)).toEqual([]);
   });
 
   it('no repos and no outcomes draw no card', () => {
-    expect(cardRepos([], {})).toEqual([]);
+    expect(cardRepos([], {}, NONE)).toEqual([]);
+  });
+
+  it('keeps an empty repo that holds a held row or a receipt (spec 2026-12-02 §4.5, edge 23), and only that repo', () => {
+    // `a/y` lists nothing and owes no outcome line, but a merge of its PR is held or folded: its card stays. `a/z` holds nothing and stays out.
+    const emptyOther = repo({ repo: 'a/w', polledAt: '2026-10-29T10:40:00Z' });
+    expect(cardRepos([populated, emptyOk, emptyOther], {}, new Set(['a/y'])).map((r) => r.repo)).toEqual(['a/x', 'a/y']);
   });
 });
 
@@ -382,43 +391,50 @@ describe('emptyRepoNote', () => {
   const departed: Record<string, PrOutcome> = { 'a/e4#9': { text: 'merged', kind: 'ok' } };
 
   it('says nothing when no repo is empty', () => {
-    expect(emptyRepoNote([populated], {})).toBeNull();
-    expect(emptyRepoNote([], {})).toBeNull();
+    expect(emptyRepoNote([populated], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([], {}, NONE)).toBeNull();
   });
 
   it('counts one empty ok repo beside a card: `1 repo with no open PRs`', () => {
-    expect(emptyRepoNote([populated, emptyOk], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('counts a sync-off empty repo — it was read, and it has nothing open: `2 repos with no open PRs`', () => {
-    expect(emptyRepoNote([populated, emptyOk, emptySyncOff], {})).toBe('2 repos with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk, emptySyncOff], {}, NONE)).toBe('2 repos with no open PRs');
   });
 
   it('does not count an empty repo that has not been read yet: it may have PRs this page has not seen', () => {
-    expect(emptyRepoNote([populated, emptyUnread], {})).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyUnread], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyUnread], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyUnread], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('does not count an empty repo that has a departed outcome: it is a card, with its line', () => {
-    expect(emptyRepoNote([populated, emptyDeparted], departed)).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyDeparted], departed)).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyDeparted], departed, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyDeparted], departed, NONE)).toBe('1 repo with no open PRs');
+  });
+
+  it('does not count an empty repo that holds a held row or a receipt: it is a card (edge 23)', () => {
+    expect(emptyRepoNote([populated, emptyOk, emptyOk2], {}, new Set(['a/e1']))).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyOk], {}, new Set(['a/e1']))).toBeNull();
+    // Nothing else drawn, but the held repo's card is: the count still has a card to sit beside, so it is not swallowed by `no open pull requests`.
+    expect(emptyRepoNote([emptyOk, emptyOk2], {}, new Set(['a/e1']))).toBe('1 repo with no open PRs');
   });
 
   it('does not count a repo whose last read failed: it is not known to be empty, it has its own `Can\'t read` line', () => {
-    expect(emptyRepoNote([populated, emptyLimited], {})).toBeNull();
-    expect(emptyRepoNote([populated, emptyOk, emptyLimited], {})).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([populated, emptyLimited], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([populated, emptyOk, emptyLimited], {}, NONE)).toBe('1 repo with no open PRs');
   });
 
   it('is null when nothing is drawn at all: two empty ok repos and nothing else is `no open pull requests`, not a count of two', () => {
-    expect(cardRepos([emptyOk, emptyOk2], {})).toEqual([]);
+    expect(cardRepos([emptyOk, emptyOk2], {}, NONE)).toEqual([]);
     expect(transientFailures([emptyOk, emptyOk2])).toEqual([]);
-    expect(emptyRepoNote([emptyOk, emptyOk2], {})).toBeNull();
-    expect(emptyRepoNote([emptyOk], {})).toBeNull();
+    expect(emptyRepoNote([emptyOk, emptyOk2], {}, NONE)).toBeNull();
+    expect(emptyRepoNote([emptyOk], {}, NONE)).toBeNull();
   });
 
   it('keeps the count when a failed repo is drawn beside the empty ok ones: the `Can\'t read` line is drawn, `no open pull requests` is not', () => {
-    expect(emptyRepoNote([emptyOk, emptyLimited], {})).toBe('1 repo with no open PRs');
-    expect(emptyRepoNote([emptyOk, emptyOk2, emptyLimited], {})).toBe('2 repos with no open PRs');
+    expect(emptyRepoNote([emptyOk, emptyLimited], {}, NONE)).toBe('1 repo with no open PRs');
+    expect(emptyRepoNote([emptyOk, emptyOk2, emptyLimited], {}, NONE)).toBe('2 repos with no open PRs');
   });
 });
 

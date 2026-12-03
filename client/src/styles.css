@@ -3945,11 +3945,16 @@ button.rail-count { cursor: pointer }
 .prs-status-error { color: var(--red) }
 .prs-repo-inner { display: flex; flex-direction: column; min-width: 0 }
 /* A card's head (mock `PRsLayouts.dc.html`, Cards): the dark repo tile, the short name and the `N open` pill (with `sync off`) lead as one group in the title, and the
-   poll age is the only thing in the head's right slot, so it sits at the trailing edge. `nowrap` on the trail keeps `polled 12 s ago` one line; the title group
+   poll age and the refresh icon are the head's right slot, so they sit at the trailing edge. `nowrap` on the trail keeps `polled 12 s ago` one line; the title group
    wraps its pill under the name instead when a narrow card cannot hold both. */
 .prs-repo-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; overflow-wrap: anywhere }
 .prs-repo-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px }
-.prs-repo-trail { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; font-size: 13px; font-weight: 400; color: var(--ink2); white-space: nowrap }
+.prs-repo-trail { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; font-size: 13px; font-weight: 400; color: var(--ink2); white-space: nowrap }
+/* The head's refresh icon (spec 2026-12-02-prs-track-redesign-design.md §4.7, mock `B-Track.dc.html` `.chip.ic.ghost`): a square 28 px flat chip after the age.
+   A structural selector, as `.prs-keys > a` is, because a `ui-*` class outside the primitives block fails design-guards guard 7. Its arc turns in `.prs-spin`
+   while the page's `pressing` slot names this repo or none — the one motion this page adds, frozen under reduced motion by `.prs-spin`'s own guard. */
+.prs-repo-trail > button { width: 28px; padding: 0; justify-content: center }
+.prs-refresh-glyph { display: inline-flex }
 /* Cards flow two-up where the pane has room for two 520 px cards and one column below that; `min(520px, 100%)` lets a pane narrower than 520 px still take one
    column without sideways scroll. Top-aligned, because a repo with two PRs beside one with six should not stretch to its neighbour's height. */
 .prs-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr)); gap: 16px; align-items: start; min-width: 0 }
@@ -4033,6 +4038,23 @@ button.rail-count { cursor: pointer }
 .prs-outcome { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 .prs-outcome-error { color: var(--red) }
 .prs-repo-inner > .prs-outcome { margin-top: 12px }
+.prs-repo-inner > .prs-outcome + .prs-outcome { margin-top: 4px }
+/* A card's receipt (spec §4.5, mock `B-Track.dc.html`'s card foot): `✓ #12 <title> · Merged into main · squash · 2m ago`, the mark in `--merged` — the token
+   the merged row draws in — so the receipt reads as that row folded down to one line. */
+.prs-receipt-mark { color: var(--merged); font-weight: 600 }
+/* Cards' column labels (`PrTrackHeader`, mock `B-Track.dc.html`'s per-card header): a row shaped like `.prs-row` — an empty 28 px tile column, the track on
+   the row text's 240 px basis, an empty keys column — so each label sits over its cell. The keys column is a floor, not a measure: Cards' keys get the same
+   170 px minimum below, so a row whose split is narrower still lines its track up with the labels; a wider split (a long next move) shifts its own track by
+   the difference. Below 700 px the keys drop under the text in the rows, and the header's keys column drops with them, so the track spans the same width. */
+.prs-cards-colhead { display: flex; flex-wrap: wrap; column-gap: 16px; min-width: 0; margin-top: 4px }
+.prs-cards-colhead::before { content: ''; flex: none; width: 28px }
+.prs-cards-colhead > .prs-track { flex: 1 1 240px }
+.prs-cards-colhead::after { content: ''; flex: 0 0 170px }
+.prs-list .prs-keys-side { min-width: 170px }
+@media (max-width: 700px) {
+  .prs-cards-colhead::after { flex: 1 0 100% }
+  .prs-list .prs-keys-side { min-width: 0 }
+}
 /* The sub-line stack under a row (`PrSubLines` in `PrRow`, spec `2026-12-02-prs-track-redesign-design.md` §4.4): why, resolve, outcome, in that order, under
    the text column. `:empty` hides the box when no line has anything to say, so a quiet row carries no gap for it. */
 .prs-subs { display: flex; flex-direction: column; gap: 4px; min-width: 0 }

@@ -5,6 +5,7 @@ import {
   mergedLine,
   receiptsBlock,
   receiptsByRepo,
+  recordRepos,
   shouldFold,
   type MergeRecord,
 } from '../../client/src/lib/pr-merge-flow';
@@ -78,5 +79,14 @@ describe('receipts', () => {
     const at = (repo: string, t: number) => rec({ repo, key: `${repo}@${t}`, at: T0 + t });
     const out = receiptsBlock([at('futin/a', 1), at('futin/a', 3), at('futin/a', 5), at('futin/a', 6), at('futin/b', 2), at('futin/b', 4)]);
     expect(out.map((r) => `${r.repo.slice(-1)}${r.landedAt - T0}`)).toEqual(['b2', 'a3', 'b4', 'a5', 'a6']);
+  });
+});
+
+describe('recordRepos', () => {
+  it('names every repo a held record or a receipt belongs to, once', () => {
+    const held = [rec({ repo: 'futin/a', key: 'futin/a#1' }), rec({ repo: 'futin/b', key: 'futin/b#2' })];
+    const receipts = [rec({ repo: 'futin/b', key: 'futin/b#3' }), rec({ repo: 'zeta/c', key: 'zeta/c#4' })];
+    expect([...recordRepos(held, receipts)].sort()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(recordRepos([], []).size).toBe(0);
   });
 });

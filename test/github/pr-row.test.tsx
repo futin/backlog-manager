@@ -83,6 +83,8 @@ function props(over: Partial<PrLayoutProps> = {}): PrLayoutProps {
     merging: new Set(),
     held: new Map(),
     receipts: [],
+    pressing: null,
+    press: () => Promise.resolve(null),
     onMerge: () => {},
     resolves: new Map(),
     gateFor: () => null,

@@ -261,24 +261,28 @@ export function departedOutcomes(outcomes: Record<string, PrOutcome>, shown: rea
 }
 
 /**
- * The repos Cards draws a sheet for, in the order given (`groupRepos`'): a repo that lists at least one PR, or that has no PR left but still owes a departed
- * outcome line (`departedOutcomes(outcomes, [repo])`, which is asked per repo so the repo match and the `DEPARTED_KEEP` cut stay its own). A repo whose
- * last PR has just merged keeps its card for as long as that outcome lives, so `#12 merged` stays where the row was instead of the whole sheet vanishing under
- * the person who clicked Merge; an empty repo with nothing to say is not drawn, and `emptyRepoNote` counts it instead.
+ * The repos Cards draws a sheet for, in the order given (the page's by-name order, `byRepoName`): a repo that lists at least one PR, that holds a merge still
+ * held or folded into a receipt (`kept`; spec 2026-12-02-prs-track-redesign-design.md §4.5, edge 23), or that has no PR left but still owes a departed
+ * outcome line (`departedOutcomes(outcomes, [repo])`, which is asked per repo so the repo match and the `DEPARTED_KEEP` cut stay its own). A repo whose last
+ * PR has just merged keeps its card — the held row, then its receipt — so nothing vanishes under the person who clicked Merge and no card after it moves up;
+ * an empty repo with nothing to say is not drawn, and `emptyRepoNote` counts it instead.
+ *
+ * `kept` is the full names of the repos with a held row or a receipt (`recordRepos`), never the records: `pr-merge-flow.ts` imports this file, so this file
+ * cannot import its `MergeRecord` (`test/guards/lib-import-cycles.test.ts`). It is required, so no caller can forget the held rows and drop a card mid-merge.
  *
  * It does not look at `access`: a failed repo with rows from an earlier read keeps its card (the last answer is still shown, beside the `Can't read` line),
  * and a failed repo with none is a line, not a sheet — which falls out of "no rows, no departed outcome" without a rule of its own.
  */
-export function cardRepos(repos: readonly PrRepoView[], outcomes: Record<string, PrOutcome>): PrRepoView[] {
-  return repos.filter((repo) => repo.prs.length > 0 || departedOutcomes(outcomes, [repo]).length > 0);
+export function cardRepos(repos: readonly PrRepoView[], outcomes: Record<string, PrOutcome>, kept: ReadonlySet<string>): PrRepoView[] {
+  return repos.filter((repo) => repo.prs.length > 0 || kept.has(repo.repo) || departedOutcomes(outcomes, [repo]).length > 0);
 }
 
 /**
  * Cards' toolbar note, `N repos with no open PRs` (`1 repo with no open PRs`): how many repos were read cleanly, hold nothing and are therefore not drawn.
  * `null` when that count is 0, and `null` when nothing is drawn at all.
  *
- * **The count.** A repo counts when `access` is `ok`, it has been read (`polledAt` is not `null`), it lists no PR and owes no departed outcome — exactly a repo
- * `cardRepos` leaves out whose emptiness is a fact. A repo not read yet is NOT counted: unknown is not empty, and the first poll may still list PRs for it. A
+ * **The count.** A repo counts when `access` is `ok`, it has been read (`polledAt` is not `null`), it lists no PR, holds no held row or receipt (`kept`) and
+ * owes no departed outcome — exactly a repo `cardRepos` leaves out whose emptiness is a fact. A repo not read yet is NOT counted: unknown is not empty, and the first poll may still list PRs for it. A
  * failed repo (`rate-limited`, `error`) is not counted either — it may well have PRs this page cannot see, and it has its own `Can't read` line. A sync-off
  * repo that lists none IS counted: it was read, it is empty, and "sync is off" is not a reason to say it has PRs.
  *
@@ -287,10 +291,11 @@ export function cardRepos(repos: readonly PrRepoView[], outcomes: Record<string,
  * so the note and the sentence cannot both draw or both stay away. A failed repo beside the empty ok ones changes it: Cards draws the `Can't read` line, not
  * `no open pull requests`, so the count is the only place the empty ones are accounted for.
  */
-export function emptyRepoNote(repos: readonly PrRepoView[], outcomes: Record<string, PrOutcome>): string | null {
-  if (cardRepos(repos, outcomes).length === 0 && transientFailures(repos).length === 0) return null;
+export function emptyRepoNote(repos: readonly PrRepoView[], outcomes: Record<string, PrOutcome>, kept: ReadonlySet<string>): string | null {
+  if (cardRepos(repos, outcomes, kept).length === 0 && transientFailures(repos).length === 0) return null;
   const empty = repos.filter(
-    (repo) => repo.access === 'ok' && repo.polledAt !== null && repo.prs.length === 0 && departedOutcomes(outcomes, [repo]).length === 0
+    (repo) =>
+      repo.access === 'ok' && repo.polledAt !== null && repo.prs.length === 0 && !kept.has(repo.repo) && departedOutcomes(outcomes, [repo]).length === 0
   );
   return empty.length === 0 ? null : `${empty.length} ${empty.length === 1 ? 'repo' : 'repos'} with no open PRs`;
 }

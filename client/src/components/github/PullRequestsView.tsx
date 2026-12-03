@@ -13,11 +13,11 @@ import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext'
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { usePullRequestsContext } from '../../hooks/PullRequestsContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
-import { emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
-import { FOLD_MIN_HOLD_MS, MERGE_ANSWER_CAP_MS, receiptsBlock, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
+import { byRepoName, emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
+import { FOLD_MIN_HOLD_MS, MERGE_ANSWER_CAP_MS, receiptsBlock, recordRepos, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
 import { resolveGateFor, resolveIndex } from '../../lib/pr-resolve';
 import type { PrRunContext } from '../../lib/pr-run';
-import { applyUpdateOutcome, groupRepos, outcomeLine, prKey, updateTransition, UPDATING_MS, type PrOutcome, type UpdateMark } from '../../lib/prs';
+import { applyUpdateOutcome, outcomeLine, prKey, updateTransition, UPDATING_MS, type PrOutcome, type UpdateMark } from '../../lib/prs';
 import { dispatchPrResolve, mergePr } from '../../lib/prs-api';
 import { postSweep } from '../../lib/sweep';
 import type { MergeMethod, PrRepoView, PrWriteResult, PullRequestRow } from '../../../../shared/types';
@@ -40,8 +40,9 @@ const WARNING_CLOCK_MS = 15_000;
  * what the Board already polls: `useBoard`'s items and projects and the shell's one runs poll (`useOrchestratorRunsContext`): runs, remote runs and remote
  * launches — no request of its own.
  *
- * **Order.** Cards draws `groupRepos`' order: repos with open PRs first, most recently touched on top, then the empty ones by name; each repo's PRs newest
- * update first. Inbox and Matrix rank across repos instead (`rankPrs`). The payload's own order is never what is drawn.
+ * **Order.** Repos by full name (`byRepoName`), page-wide, so a repo whose last PR merged keeps its slot through the hold and the fold (spec
+ * 2026-12-02-prs-track-redesign-design.md §4.5); Cards' rows oldest first (`byCreated`), so a PR that updates does not move. Inbox ranks across repos instead
+ * (`rankPrs`). The payload's own order is never what is drawn.
  *
  * **Layouts and reach.** Three layouts — Inbox (the default), Matrix and Cards — behind a `Segmented` in the band's trailing slot (`PR_LAYOUT_OPTIONS`, all three at every
  * width: Matrix scrolls sideways on a phone rather than vanishing), the choice stored per device (`PR_LAYOUT_KEY`, read through `parseLayout` so a hand-edited
@@ -109,7 +110,7 @@ const WARNING_CLOCK_MS = 15_000;
  * Default export, because `App` loads it lazily like every other page.
  */
 export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: () => void }) {
-  const { data, error, refresh, resolves } = usePullRequestsContext();
+  const { data, error, refresh, resolves, press, pressing } = usePullRequestsContext();
   const { status } = useAgents();
   const { reload: reloadTrackers } = useTrackersContext();
   const { items, projects } = useBoard();
@@ -350,12 +351,16 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
     () => ({ projects: projects ?? [], items: items?.items ?? [], runs, remote, remoteStarting }),
     [projects, items, runs, remote, remoteStarting]
   );
-  const { shown, hidden } = useMemo(() => splitReach(data === null ? [] : groupRepos(data.repos)), [data]);
+  // By full name, page-wide (spec §4.5): Cards' cards, the per-repo notes and every later layout's repo chips all read this one order, so no card or chip
+  // jumps when a PR updates or a held row's PR leaves the payload. The PRs inside a repo keep the payload's order here; each layout sorts its own rows.
+  const { shown, hidden } = useMemo(() => splitReach(data === null ? [] : [...data.repos].sort(byRepoName)), [data]);
   const open = openPrCount(data);
 
   const [stored, setStored] = usePersistedState<PrLayout>(PR_LAYOUT_KEY, 'list');
   const layout = parseLayout(stored);
-  const emptyNote = layout === 'cards' ? emptyRepoNote(shown, outcomes) : null;
+  // A repo with a held row or a receipt is a card, not an empty repo (edge 23), so the count never names a repo the cards still draw.
+  const kept = useMemo(() => recordRepos(flow.held, flow.receipts), [flow]);
+  const emptyNote = layout === 'cards' ? emptyRepoNote(shown, outcomes, kept) : null;
   // The band draws the switch and the count whenever the payload names a repo; the toolbar is only what is left over — the notes — and is not drawn without one.
   const counted = data !== null && data.token && data.repos.length > 0;
   const toolbarNotes = hidden.length > 0 || emptyNote !== null;
@@ -371,6 +376,8 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
     merging,
     held,
     receipts: flow.receipts,
+    pressing,
+    press,
     onMerge,
     resolves: resolveMap,
     gateFor,

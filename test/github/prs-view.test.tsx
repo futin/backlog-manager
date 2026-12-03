@@ -290,11 +290,14 @@ const keysIn = (root: ParentNode = document): string[] =>
 describe('PullRequestsView — grouping and the rows', () => {
   beforeEach(() => storeLayout('cards'));
 
-  it('orders repos and PRs by groupRepos, not by the payload', async () => {
+  it('orders repos by name and PRs oldest first, not by the payload', async () => {
+    // `futin/y` holds the most recently updated PR and `#9` was updated after `#7`: neither moves anything. `#7` and `#9` share a `createdAt`, so the tie
+    // goes to the lower number.
+    payload.repos.reverse();
     await mount();
     const repos = [...document.querySelectorAll('[data-testid^="pr-repo-"]')].map((el) => el.getAttribute('data-testid'));
-    expect(repos).toEqual(['pr-repo-futin/y', 'pr-repo-futin/x']);
-    expect(keysIn()).toEqual(['pr-row-futin/y#12', 'pr-row-futin/x#9', 'pr-row-futin/x#7']);
+    expect(repos).toEqual(['pr-repo-futin/x', 'pr-repo-futin/y']);
+    expect(keysIn()).toEqual(['pr-row-futin/x#7', 'pr-row-futin/x#9', 'pr-row-futin/y#12']);
   });
 
   it("draws each PR's own title, author, link and head → base on its own row", async () => {
@@ -472,6 +475,226 @@ describe('PullRequestsView — grouping and the rows', () => {
   });
 });
 
+/**
+ * Cards (spec 2026-12-02-prs-track-redesign-design.md §4.5, §4.3 step 3, §4.7; edges 14, 19, 23): the cards keep one order by repo name and the rows one order
+ * by `createdAt`, whatever updates; a repo whose only PR merged keeps its card and its slot through the hold and the fold; each head carries a refresh icon
+ * driven by the shell's one `pressing` slot; the folded merges are receipts at the card's foot.
+ */
+describe('PullRequestsView — Cards order, refresh and receipts', () => {
+  beforeEach(() => storeLayout('cards'));
+
+  const DAY = 24 * 3_600_000;
+  const cardOrder = (): string[] =>
+    [...document.querySelectorAll('[data-testid^="pr-repo-"]')].map((el) => (el.getAttribute('data-testid') ?? '').slice('pr-repo-'.length));
+  const head = (name: string): HTMLElement => screen.getByTestId(`pr-head-${name}`);
+  const refreshIcon = (name: string): HTMLElement => within(head(name)).getByRole('button', { name: `Refresh ${name}` });
+
+  /** One PR of `name`, every drawn field its own, opened `created` ms ago and updated `updated` ms ago. */
+  function cardPr(name: string, number: number, created: number, updated: number): PullRequestRow {
+    return pr({
+      number,
+      title: `${name} change ${number}`,
+      url: `https://github.com/${name}/pull/${number}`,
+      author: `dev${number}`,
+      head: `feature/${name.split('/')[1]}-${number}`,
+      headSha: number.toString(16).padStart(40, '0'),
+      createdAt: ago(created),
+      updatedAt: ago(updated)
+    });
+  }
+
+  async function advance(ms: number): Promise<void> {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      await drain();
+    });
+  }
+
+  async function reread(): Promise<void> {
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await flush();
+  }
+
+  it('orders the cards by repo name, and an update in another repo moves none', async () => {
+    // The payload's order is neither, and `zeta/c` holds the newest update — `groupRepos` would have put it first.
+    payload = {
+      token: true,
+      repos: [
+        repo({ repo: 'zeta/c', prs: [cardPr('zeta/c', 31, 5 * DAY, 30_000)], total: 1 }),
+        repo({ repo: 'futin/b', prs: [cardPr('futin/b', 21, 4 * DAY, 20 * 60_000)], total: 1 }),
+        repo({ repo: 'futin/a', prs: [cardPr('futin/a', 11, 6 * DAY, 40 * 60_000)], total: 1 })
+      ]
+    };
+    await mount();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+
+    payload.repos[1] = { ...payload.repos[1], prs: [cardPr('futin/b', 21, 4 * DAY, 0)] };
+    await reread();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+  });
+
+  it('orders the rows inside a card oldest first, and an update to the oldest keeps it first', async () => {
+    const make = (updated10: number) =>
+      repo({
+        repo: 'futin/a',
+        prs: [cardPr('futin/a', 10, 3 * DAY, updated10), cardPr('futin/a', 12, 3_600_000, 2 * 60_000), cardPr('futin/a', 11, 2 * DAY, 3 * 60_000)],
+        total: 3
+      });
+    payload = { token: true, repos: [make(50 * 60_000), repo({ repo: 'futin/b', prs: [cardPr('futin/b', 20, DAY, 4 * 60_000)], total: 1 })] };
+    await mount();
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(['pr-row-futin/a#10', 'pr-row-futin/a#11', 'pr-row-futin/a#12']);
+
+    payload.repos[0] = make(0);
+    await reread();
+    expect(keysIn(screen.getByTestId('pr-repo-futin/a'))).toEqual(['pr-row-futin/a#10', 'pr-row-futin/a#11', 'pr-row-futin/a#12']);
+  });
+
+  it('repo with only a held row keeps its card and slot', async () => {
+    const B21 = cardPr('futin/b', 21, 4 * DAY, 20 * 60_000);
+    // `futin/e` is read and empty, so the toolbar counts exactly one repo — `futin/b`, once its PR is gone, must never be counted beside it.
+    const withB = (prs: PullRequestRow[]): PullRequestsPayload => ({
+      token: true,
+      repos: [
+        repo({ repo: 'zeta/c', prs: [cardPr('zeta/c', 31, 5 * DAY, 30_000)], total: 1 }),
+        repo({ repo: 'futin/e', prs: [], total: 0 }),
+        repo({ repo: 'futin/b', prs, total: prs.length }),
+        repo({ repo: 'futin/a', prs: [cardPr('futin/a', 11, 6 * DAY, 40 * 60_000)], total: 1 })
+      ]
+    });
+    payload = withB([B21]);
+    await mount();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+
+    // The merge's own re-read no longer lists #21: the held row is all `futin/b` has.
+    payload = withB([]);
+    await clickAndSettle(mainHalf('futin/b#21'));
+    expect(row('futin/b#21').querySelector('.prs-merged-line')).not.toBeNull();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+
+    // The fold: the row becomes a receipt, and the receipt keeps the card where it was.
+    await advance(1_500);
+    expect(screen.queryByTestId('pr-row-futin/b#21')).toBeNull();
+    expect(within(screen.getByTestId('pr-repo-futin/b')).getByTestId('pr-receipt-futin/b#21')).toBeInTheDocument();
+    expect(cardOrder()).toEqual(['futin/a', 'futin/b', 'zeta/c']);
+    expect(screen.getByTestId('pr-toolbar')).toHaveTextContent(/^1 repo with no open PRs$/);
+  });
+
+  it('heads every card with the four column names', async () => {
+    await mount();
+    for (const name of ['futin/x', 'futin/y']) {
+      const header = screen.getByTestId(`pr-repo-${name}`).querySelector('.prs-track-head') as HTMLElement;
+      expect([...header.children].map((el) => el.textContent)).toEqual(['Checks', 'Review', 'Base', 'Merge']);
+      expect(header).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it("draws the folded merges as receipts at the card's foot, and a departed refusal as its plain line", async () => {
+    // #12 merges; #9's merge is refused and its re-read no longer lists it (closed elsewhere meanwhile), so it departs with its sentence.
+    answerPost = (_url, body) =>
+      (body as { number: number }).number === 9
+        ? { status: 409, body: { error: 'Pull Request is not mergeable' } }
+        : { status: 200, body: { ok: true, outcome: 'merged', pr: null, reread: true } };
+    await mount();
+    payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
+    await clickAndSettle(mainHalf('futin/y#12'));
+    payload = { ...basePayload(), repos: [{ ...basePayload().repos[0], prs: [PR7], total: 1 }, repo({ repo: 'futin/y', prs: [], total: 0 })] };
+    await clickAndSettle(mainHalf('futin/x#9'));
+    await advance(1_500);
+    // Two minutes after the merge landed, by the page's own clock.
+    await advance(120_000);
+    const receipt = within(screen.getByTestId('pr-repo-futin/y')).getByTestId('pr-receipt-futin/y#12');
+    expect(receipt).toHaveTextContent(/^✓ #12 Ship the queue · Merged into main · squash · 2m ago$/);
+    expect(within(screen.getByTestId('pr-repo-futin/x')).getByText('#9 Pull Request is not mergeable')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-repo-futin/x').querySelector('[data-testid^="pr-receipt-"]')).toBeNull();
+  });
+
+  describe('the head refresh icon', () => {
+    /** Each `POST /api/prs/refresh` waits here, in order, until a case answers it with the current `payload`. */
+    let refreshes: { body: unknown; answer: () => void }[];
+
+    beforeEach(() => {
+      refreshes = [];
+      const stub = global.fetch;
+      global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/api/prs/refresh') return stub(input, init);
+        const body: unknown = JSON.parse(String(init?.body));
+        return new Promise<Response>((resolve) => {
+          refreshes.push({ body, answer: () => void respond(200, payload).then(resolve) });
+        });
+      }) as unknown as typeof fetch;
+    });
+
+    async function answerRefresh(i: number): Promise<void> {
+      await act(async () => {
+        refreshes[i].answer();
+        await drain();
+      });
+    }
+
+    const spinning = (name: string): boolean => refreshIcon(name).querySelector('.prs-spin') !== null;
+
+    it('names the repo, presses it, and spins, disables and says refreshing… only on its own card while its press is out', async () => {
+      await mount();
+      expect(refreshIcon('futin/x')).toHaveAttribute('title', 'Refresh futin/x');
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      expect(spinning('futin/x')).toBe(false);
+
+      await clickAndSettle(refreshIcon('futin/x'));
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }]);
+      expect(refreshIcon('futin/x')).toBeDisabled();
+      expect(spinning('futin/x')).toBe(true);
+      expect(head('futin/x')).toHaveTextContent('refreshing…');
+      expect(head('futin/x')).not.toHaveTextContent('polled');
+      // A named press on another repo leaves this one alone.
+      expect(refreshIcon('futin/y')).toBeEnabled();
+      expect(spinning('futin/y')).toBe(false);
+      expect(head('futin/y')).toHaveTextContent('polled 40 s ago');
+
+      await answerRefresh(0);
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      expect(spinning('futin/x')).toBe(false);
+      expect(head('futin/x')).not.toHaveTextContent('refreshing…');
+    });
+
+    it('spins and disables every card while an unnamed press is out', async () => {
+      await mount();
+      // x goes out; y parks behind it; x again while y is parked is a second repo, so the two merge into one unnamed press.
+      await clickAndSettle(refreshIcon('futin/x'));
+      await clickAndSettle(refreshIcon('futin/y'));
+      expect(refreshIcon('futin/x')).toBeEnabled();
+      await clickAndSettle(refreshIcon('futin/x'));
+      for (const name of ['futin/x', 'futin/y']) {
+        expect(refreshIcon(name)).toBeDisabled();
+        expect(spinning(name)).toBe(true);
+        expect(head(name)).toHaveTextContent('refreshing…');
+      }
+
+      await answerRefresh(0);
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/x' }, {}]);
+      expect(refreshIcon('futin/y')).toBeDisabled();
+      await answerRefresh(1);
+      for (const name of ['futin/x', 'futin/y']) {
+        expect(refreshIcon(name)).toBeEnabled();
+        expect(head(name)).not.toHaveTextContent('refreshing…');
+      }
+    });
+
+    it('says not read yet for a repo never polled, and its icon still works', async () => {
+      payload.repos[1] = { ...payload.repos[1], polledAt: null };
+      await mount();
+      expect(head('futin/y')).toHaveTextContent('not read yet');
+      expect(head('futin/y')).not.toHaveTextContent('polled');
+      await clickAndSettle(refreshIcon('futin/y'));
+      expect(refreshes.map((r) => r.body)).toEqual([{ repo: 'futin/y' }]);
+      await answerRefresh(0);
+    });
+  });
+});
+
 describe('PullRequestsView — merge', () => {
   beforeEach(() => storeLayout('cards'));
 
@@ -595,7 +818,10 @@ describe('PullRequestsView — the merge flow', () => {
   const mergedLine = (key: string): HTMLElement | null => row(key).querySelector('.prs-merged-line');
   const mergeCell = (key: string): HTMLElement => row(key).querySelector('[data-cell="merge"]') as HTMLElement;
 
-  /** `futin/a` and `futin/b`, two open PRs each, every PR distinct in number, title, head, SHA and both stamps. */
+  /**
+   * `futin/a` and `futin/b`, two open PRs each, every PR distinct in number, title, head, SHA and both stamps. The lower number is the older PR, so Cards'
+   * oldest-first order (`byCreated`) is number order.
+   */
   function flowPr(name: string, number: number): PullRequestRow {
     return pr({
       number,
@@ -604,7 +830,7 @@ describe('PullRequestsView — the merge flow', () => {
       author: `dev${number}`,
       head: `feature/${name.split('/')[1]}-${number}`,
       headSha: String(number).repeat(40),
-      createdAt: ago((10 + number) * 3_600_000),
+      createdAt: ago((20 - number) * 3_600_000),
       updatedAt: ago(number * 60_000)
     });
   }

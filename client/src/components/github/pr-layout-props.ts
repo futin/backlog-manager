@@ -1,3 +1,4 @@
+import type { PullRequestsContextValue } from '../../hooks/PullRequestsContext';
 import type { MergeRecord } from '../../lib/pr-merge-flow';
 import type { PrRunContext } from '../../lib/pr-run';
 import type { PrOutcome, UpdateMark } from '../../lib/prs';
@@ -41,6 +42,14 @@ export interface PrLayoutProps {
   held: ReadonlyMap<string, MergeRecord>;
   /** The merges that have folded (`shouldFold`), at most `DEPARTED_KEEP` per repo, oldest first: what a layout draws as receipts. */
   receipts: readonly MergeRecord[];
+  /**
+   * The shell's one press slot (`usePullRequestsContext().pressing`, spec §4.7), handed down as it is: `repo: null` is an unnamed press, which every repo
+   * control draws as its own. One slot, not a set — only the last press shows as pressing, and two named presses merge into one unnamed one. A layout reads
+   * its controls' spin, disabled and `refreshing…` from this alone and keeps no busy state of its own, so a control drawn mid-press is busy from its first paint.
+   */
+  pressing: PullRequestsContextValue['pressing'];
+  /** Force a read of this repo (`usePullRequestsContext().press`): one coalesced request with the page's poll, never a fetcher of the layout's own. */
+  press: PullRequestsContextValue['press'];
   /** Merge this PR now with this method — the page's own call, which runs the write and keeps the merging set, the hold and the fold (spec §4.3). */
   onMerge: (repo: PrRepoView, pr: PullRequestRow, method: MergeMethod) => void;
   /** Every PR's resolve state by `<repo>#<number>` (`resolveIndex`), for the Resolve conflicts row's reason and the status line under the PR. */

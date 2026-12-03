@@ -86,6 +86,8 @@ function props(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}): PrLayout
     merging: new Set(),
     held: new Map(),
     receipts: [],
+    pressing: null,
+    press: () => Promise.resolve(null),
     onMerge: jest.fn(),
     // The Resolve conflicts inputs: no state, the agents status unread (no row), and a resolve that never runs — the page's suite covers those.
     resolves: new Map(),

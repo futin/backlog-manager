@@ -56,6 +56,17 @@ export function receiptsByRepo(records: readonly MergeRecord[], keep = DEPARTED_
   return byRepo;
 }
 
+/**
+ * The repos that hold a held row or a receipt — content a card must be drawn for even with no open PR left (spec §4.5, edge 23). A set of full names rather
+ * than the records, because its readers (`cardRepos`, `emptyRepoNote`) live in `pr-layouts.ts`, which may not import this file.
+ */
+export function recordRepos(held: Iterable<MergeRecord>, receipts: Iterable<MergeRecord>): Set<string> {
+  const repos = new Set<string>();
+  for (const r of held) repos.add(r.repo);
+  for (const r of receipts) repos.add(r.repo);
+  return repos;
+}
+
 /** List: one block — each repo cut on its own, then flattened and ordered by `landedAt` across repos, newest last. */
 export function receiptsBlock(records: readonly MergeRecord[], keep = DEPARTED_KEEP): MergeRecord[] {
   return [...receiptsByRepo(records, keep).values()].flat().sort((a, b) => a.landedAt - b.landedAt);
