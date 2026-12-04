@@ -10,15 +10,7 @@ import { useNow } from '../../hooks/useNow';
 import { useParentRead } from '../../hooks/useParentRead';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
-import {
-  fetchJiraWorktrees,
-  modalTree,
-  postJiraWrite,
-  stopJira,
-  ticketWorktrees,
-  unlinkJira,
-  type JiraChildrenIndex
-} from '../../lib/jira';
+import { fetchJiraWorktrees, modalTree, postJiraWrite, stopJira, ticketWorktrees, unlinkJira, type JiraChildrenIndex } from '../../lib/jira';
 import { childSessions } from '../../lib/jira-deck';
 import { ticketSessions } from '../../lib/jira-sessions';
 import { stripAgent, stripDelivery } from '../../lib/jira-strip';

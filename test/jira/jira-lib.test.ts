@@ -96,7 +96,17 @@ import {
 } from '../../client/src/lib/jira';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
-import { NO_JIRA_FILTERS, NO_JIRA_PANEL_FILTERS, boardFilterCount, boardFilterOptions, clampJiraPanelFilters, effectiveBoardFilters, launchFootLine, matchesBoardFilters, statusChips } from '../../client/src/lib/jira';
+import {
+  NO_JIRA_FILTERS,
+  NO_JIRA_PANEL_FILTERS,
+  boardFilterCount,
+  boardFilterOptions,
+  clampJiraPanelFilters,
+  effectiveBoardFilters,
+  matchesBoardFilters,
+  statusChips
+} from '../../client/src/lib/jira-filters';
+import { launchFootLine } from '../../client/src/lib/jira';
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';

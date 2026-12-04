@@ -17,19 +17,14 @@ import {
   boardFilterCount,
   clampJiraPanelFilters,
   boardFilterOptions,
-  fetchJiraBoardStatuses,
   statusChips,
   effectiveBoardFilters,
-  fetchJiraWorktrees,
-  viewParents,
-  laneViews,
   matchesBoardFilters,
-  ticketWorktrees,
   type JiraAssigneeFilter,
   type JiraBoardFilters,
-  type JiraChildrenIndex,
   type JiraPanelFilters
-} from '../../lib/jira';
+} from '../../lib/jira-filters';
+import { fetchJiraBoardStatuses, fetchJiraWorktrees, viewParents, laneViews, ticketWorktrees, type JiraChildrenIndex } from '../../lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
 import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';
