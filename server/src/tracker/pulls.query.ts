@@ -21,9 +21,12 @@ import { GithubClient, refuseRepo, type GithubResponse, type GraphqlError } from
  */
 
 /** The fields of one PR every query here selects, shared so the list and the single read can never disagree about what a row is. `commits(last: 1)` is
- *  the head commit — the one whose rollup is the PR's checks. `contexts(first: 0)` asks for no check at all, only GitHub's per-state tallies of them: the
- *  Checks cell says `2 of 7 failing`, and the tallies are what that needs — the names of a hundred checks per PR would be a hundred times the payload for a
- *  sentence nobody asked for. */
+ *  the head commit — the one whose rollup is the PR's checks. `contexts(first: 100)` asks for the checks themselves beside GitHub's per-state tallies,
+ *  because the tallies alone are wrong whenever a workflow ran twice on one commit: GitHub's rollup keeps EVERY check run of the commit, so a first run a
+ *  `concurrency: cancel-in-progress` group cancelled stays in it beside the rerun that passed, and the rollup reads `FAILURE` with `8` checks where the PR
+ *  page shows `4` green ones (audit-manager#92, 2026-12-04). The nodes let `latestChecks` keep only each check's newest run, as GitHub's own PR page does.
+ *  It costs nothing in rate: measured 2026-12-04 with `rateLimit(dryRun: true)`, the list query costs 2 points with `first: 0` and with `first: 100` alike.
+ *  The tallies stay for the commit with more than 100 checks, or a node this file does not know — there the row says GitHub's own verdict, as it did. */
 const PR_FIELDS = `
   number
   title
@@ -47,7 +50,16 @@ const PR_FIELDS = `
       commit {
         statusCheckRollup {
           state
-          contexts(first: 0) { totalCount checkRunCountsByState { state count } statusContextCountsByState { state count } }
+          contexts(first: 100) {
+            totalCount
+            checkRunCountsByState { state count }
+            statusContextCountsByState { state count }
+            nodes {
+              __typename
+              ... on CheckRun { databaseId name status conclusion checkSuite { app { databaseId } workflowRun { workflow { databaseId } } } }
+              ... on StatusContext { context state }
+            }
+          }
         }
       }
     }
@@ -124,14 +136,31 @@ interface GqlStateCount {
   count: number;
 }
 
+/** One check of the rollup, as `PR_FIELDS` selects it. `databaseId` grows with every run GitHub creates, so the larger of two runs of one check is the newer.
+ *  `workflowRun` is `null` for a check run no Actions workflow made (another app's), and `checkSuite` is typed nullable because GraphQL says it is. A
+ *  `__typename` this file does not name is a context kind GitHub added later; `latestChecks` gives up on the whole list rather than guess at it. */
+export type GqlCheckNode =
+  | {
+      __typename: 'CheckRun';
+      databaseId: number;
+      name: string;
+      status: string;
+      conclusion: string | null;
+      checkSuite: { app: { databaseId: number } | null; workflowRun: { workflow: { databaseId: number } } | null } | null;
+    }
+  | { __typename: 'StatusContext'; context: string; state: string }
+  | { __typename: string };
+
 /** The head commit's rollup. `contexts` is optional because a fixture, or a token refused the tallies but not the state, may answer without it — the row
- *  then has no counts and the page says the bare word, as it did before counts existed. */
+ *  then has no counts and the page says the bare word, as it did before counts existed. `nodes` is optional for the same reason, and without it the row reads
+ *  GitHub's own state and tallies. */
 export interface GqlRollup {
   state: string;
   contexts?: {
     totalCount: number;
     checkRunCountsByState: GqlStateCount[] | null;
     statusContextCountsByState: GqlStateCount[] | null;
+    nodes?: (GqlCheckNode | null)[] | null;
   } | null;
 }
 
@@ -308,6 +337,55 @@ function checkCounts(rollup: GqlRollup): PullRequestRow['checkCounts'] {
   };
 }
 
+const isCheckRun = (n: GqlCheckNode): n is Extract<GqlCheckNode, { __typename: 'CheckRun' }> => n.__typename === 'CheckRun';
+const isStatus = (n: GqlCheckNode): n is Extract<GqlCheckNode, { __typename: 'StatusContext' }> => n.__typename === 'StatusContext';
+
+/**
+ * The rollup's checks with every superseded run dropped → counts in `checkCounts`' shape, or `null` to fall back on GitHub's tallies. A check is one
+ * (app, workflow, name): two workflows may each have a job called `test`, and those are two checks, while a rerun of one workflow — a new check suite on the
+ * same commit — is the same check again, and only its largest `databaseId` counts. A check run reads running on any `RUN_RUNNING` status (its conclusion is
+ * not in yet) and failing on a `RUN_FAILING` conclusion; a status context reads by its state, as the tallies do — GitHub already keeps one per context.
+ *
+ * `null` whenever the list cannot be the whole truth: no nodes, fewer nodes than `totalCount` (more than one page of checks), a null node, a node kind this
+ * file does not know, or `refused` — a FORBIDDEN beneath the rollup (`checksRefusal` tolerates one) can blank `workflowRun` alone, which would merge two
+ * workflows' same-named jobs into one check. Falling back is the old behaviour, never a worse one.
+ */
+function latestChecks(rollup: GqlRollup, refused: boolean): NonNullable<PullRequestRow['checkCounts']> | null {
+  const c = rollup.contexts;
+  const nodes = c?.nodes;
+  if (refused || c == null || nodes == null || nodes.length !== c.totalCount) return null;
+  const newest = new Map<string, Extract<GqlCheckNode, { __typename: 'CheckRun' }>>();
+  const statuses: string[] = [];
+  for (const n of nodes) {
+    if (n === null) return null;
+    if (isStatus(n)) statuses.push(n.state);
+    else if (isCheckRun(n)) {
+      const key = JSON.stringify([n.checkSuite?.app?.databaseId ?? null, n.checkSuite?.workflowRun?.workflow.databaseId ?? null, n.name]);
+      const seen = newest.get(key);
+      if (seen === undefined || n.databaseId > seen.databaseId) newest.set(key, n);
+    } else return null;
+  }
+  const runs = [...newest.values()];
+  const runRunning = runs.filter((r) => RUN_RUNNING.has(r.status)).length;
+  const runFailing = runs.filter((r) => !RUN_RUNNING.has(r.status) && r.conclusion !== null && RUN_FAILING.has(r.conclusion)).length;
+  return {
+    total: runs.length + statuses.length,
+    failing: runFailing + statuses.filter((s) => STATUS_FAILING.has(s)).length,
+    running: runRunning + statuses.filter((s) => STATUS_RUNNING.has(s)).length
+  };
+}
+
+/**
+ * The `checks` word from the newest runs: failing if any is, else running if any is — else GitHub's own `pending` stands, because a required check that has
+ * not reported yet is in no list and only the rollup's state knows it is owed — else `success`. Only ever called with `latestChecks`' answer, so a failure
+ * GitHub's rollup read off a superseded run is the one verdict this can turn round.
+ */
+function latestState(counts: NonNullable<PullRequestRow['checkCounts']>, githubState: string): PullRequestRow['checks'] {
+  if (counts.failing > 0) return 'failure';
+  if (counts.running > 0) return 'pending';
+  return (CHECKS[githubState] ?? 'pending') === 'pending' ? 'pending' : 'success';
+}
+
 /**
  * A GraphQL PR node → the row the page draws. Each field is one of GitHub's, renamed or narrowed — nothing combines two, so a row can always be read back
  * against GitHub's own view of the PR. An enum value this file does not know falls back to the reading that claims least: `unknown` mergeability, no review
@@ -319,6 +397,8 @@ function checkCounts(rollup: GqlRollup): PullRequestRow['checkCounts'] {
  */
 export function toRow(node: GqlPullRequest, checksRefused = false): PullRequestRow {
   const rollup = node.commits?.nodes?.[0]?.commit?.statusCheckRollup ?? null;
+  // The newest run of each check when the whole list arrived, else `null` and GitHub's own state and tallies (`latestChecks`).
+  const latest = rollup === null ? null : latestChecks(rollup, checksRefused);
   const auto = node.autoMergeRequest;
   const method = auto === null ? null : (MERGE_METHODS.find((m) => m === auto.mergeMethod.toLowerCase()) ?? 'merge');
   return {
@@ -337,8 +417,8 @@ export function toRow(node: GqlPullRequest, checksRefused = false): PullRequestR
     mergeable: MERGEABLE[node.mergeable] ?? 'unknown',
     mergeState: node.mergeStateStatus.toLowerCase(),
     review: node.reviewDecision === null ? null : (REVIEW[node.reviewDecision] ?? null),
-    checks: rollup !== null ? (CHECKS[rollup.state] ?? 'pending') : checksRefused ? 'unknown' : 'none',
-    checkCounts: rollup === null ? null : checkCounts(rollup),
+    checks: rollup === null ? (checksRefused ? 'unknown' : 'none') : latest !== null ? latestState(latest, rollup.state) : (CHECKS[rollup.state] ?? 'pending'),
+    checkCounts: rollup === null ? null : (latest ?? checkCounts(rollup)),
     autoMerge: auto === null || method === null ? null : { method, enabledAt: auto.enabledAt ?? '' },
     // GitHub's own answer (verified against the public schema, 2026-10-29): false when the head is already up to date OR this token cannot update it.
     canUpdateBranch: node.viewerCanUpdateBranch
