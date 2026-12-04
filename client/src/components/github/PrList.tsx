@@ -153,7 +153,7 @@ export function PrList(props: PrLayoutProps) {
         <div className="prs-list-show">
           <Segmented<PrGroup | 'all'>
             label="Show"
-            track
+            skin="track"
             value={filter ?? 'all'}
             options={PR_GROUPS.map((g) => ({ value: g, label: PR_GROUP_LABEL[g], count: byGroup.get(g)?.length ?? 0 }))}
             onChange={(v) => setFilter((current) => (v === 'all' || current === v ? null : v))}

@@ -17,6 +17,14 @@
  * The timer re-arms from the LAST request of a chain — the follow-up if there is one — never from the one it queued behind, so a focus storm cannot make
  * the poll tick sooner than `intervalMs` after the answer the screen is actually showing.
  *
+ * Why a hidden tab parks the timer. A tab nobody can see has no screen to keep current, and a board left open in a background tab all afternoon would
+ * otherwise keep every armed poll ticking — a tracker board's 15 s re-read, a live run's poll — each one a request the server answers for nobody. So when
+ * the timer fires while `hidden()` says the page is hidden, it starts nothing and the poller is PARKED: no request and no re-arm, because there is no answer
+ * to re-arm from. `wake()` — the shell calls it on `visibilitychange` back to visible — runs the skipped tick at once, so the screen a person returns to
+ * is asked about after they returned, and the chain re-arms from that answer as usual. Only the TIMER parks: a mount, a focus or an explicit trigger is
+ * someone asking right now and always runs, and any request that starts clears the park, its own settle re-arming the chain. `hidden` is injected rather
+ * than read from `document` so this module stays pure of the DOM and its suite runs without one; the default is "never hidden".
+ *
  * Pure of React on purpose: it is tested directly (`test/board/coalesced-poll.test.ts`) with fake timers and a promise the test resolves by hand.
  */
 export interface CoalescedPoll<T> {
@@ -31,13 +39,26 @@ export interface CoalescedPoll<T> {
   start: () => void;
   /** Unmounted: clears the timer and drops the queued follow-up. A task already in flight is left alone; its owner guards the state it would set. */
   stop: () => void;
+  /**
+   * The page is visible again: if a timer tick was skipped while it was hidden (see the header), run it now. Anything else — nothing skipped, a request
+   * already started since, the poll disarmed or unmounted — is a no-op, so calling it on every `visibilitychange` costs nothing.
+   */
+  wake: () => void;
 }
 
-export function createCoalescedPoll<T>(task: () => Promise<T>): CoalescedPoll<T> {
+export interface CoalescedPollOptions {
+  /** Whether the page is hidden right now, asked when the timer fires. Absent: never hidden, the behaviour before the park existed. */
+  hidden?: () => boolean;
+}
+
+export function createCoalescedPoll<T>(task: () => Promise<T>, opts: CoalescedPollOptions = {}): CoalescedPoll<T> {
+  const hidden = opts.hidden ?? ((): boolean => false);
   let active = false;
   let armed = false;
   let intervalMs = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // A timer tick that fired while the page was hidden and so started nothing; `wake` owes it. Cleared by any request starting, by disarming and by stop.
+  let parked = false;
   // The task currently running, and the one follow-up queued behind it. `pending` stays set across the microtask gap between the flight settling and the
   // follow-up starting, so a trigger landing in that gap joins the follow-up instead of starting a third request.
   let flight: Promise<T> | null = null;
@@ -57,12 +78,19 @@ export function createCoalescedPoll<T>(task: () => Promise<T>): CoalescedPoll<T>
     timer = setTimeout(() => {
       timer = null;
       // Re-checked at fire time: the condition that armed this may have flipped between the settle that set the timer and now.
-      if (active && armed) trigger().catch(() => {});
+      if (!active || !armed) return;
+      // Nobody can see the answer: owe the tick to `wake` instead of asking (see the header). No re-arm — nothing settled.
+      if (hidden()) {
+        parked = true;
+        return;
+      }
+      trigger().catch(() => {});
     }, intervalMs);
   };
 
   const begin = (): Promise<T> => {
     clearTimer();
+    parked = false;
     let p: Promise<T>;
     try {
       p = task();
@@ -98,16 +126,24 @@ export function createCoalescedPoll<T>(task: () => Promise<T>): CoalescedPoll<T>
     schedule(nextArmed, nextIntervalMs) {
       armed = nextArmed;
       intervalMs = nextIntervalMs;
-      if (!armed) clearTimer();
-      else if (idle()) arm();
+      if (!armed) {
+        clearTimer();
+        parked = false;
+      } else if (idle() && !parked) arm();
     },
     start() {
       active = true;
-      if (idle()) arm();
+      if (idle() && !parked) arm();
     },
     stop() {
       active = false;
       clearTimer();
+      parked = false;
+    },
+    wake() {
+      if (!parked) return;
+      parked = false;
+      if (active && armed && idle()) trigger().catch(() => {});
     }
   };
 }

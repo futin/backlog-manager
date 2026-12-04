@@ -5264,6 +5264,14 @@ anything. The watchdog's is the one condition that is not "something is moving":
 alone and the sweeper's phase picks only the period — `WATCHDOG_POLL_MS` while armed, `WATCHDOG_IDLE_POLL_MS` otherwise — because the phase change it
 waits for has no event on the page.
 
+**A hidden tab parks the timer; it never parks a trigger.** When the timer fires while `document.visibilityState` is `hidden`, the poller starts
+nothing and does not re-arm: nobody can see the answer, and a board left in a background tab all afternoon would otherwise keep every armed poll ticking
+for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no poller that checked visibility). The skipped tick is owed, not lost:
+`useCoalescedFetch` listens for `visibilitychange` and calls `wake()`, which runs it at once on the way back to visible, so the screen a person returns
+to is asked about after they returned and the chain re-arms from that answer. A mount, a focus or an explicit refresh is someone asking right now and
+always runs, hidden or not, and any request that starts clears the park. `coalesced-poll.ts` takes `hidden` as an injected predicate so it stays pure of
+the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`) schedule their own timers and are not parked.
+
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a
 request is in the air must not start another one, but it must not be swallowed either: the request already in flight was issued before whatever the trigger is
 about (the Resume click's spawn, the tab just returned to) and may answer the old state. So the trigger marks the poller dirty, and when the flight settles

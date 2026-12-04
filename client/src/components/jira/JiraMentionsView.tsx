@@ -134,7 +134,7 @@ export function JiraMentionsView({ onOpenJiraPage, onOpenPage }: { onOpenJiraPag
           </span>
         }
       >
-        <Segmented<ViewMode> track label="View" value={view} options={JIRA_MENTIONS_VIEWS.map((v) => ({ value: v, label: VIEW_LABELS[v] }))} onChange={setView} />
+        <Segmented<ViewMode> skin="track" label="View" value={view} options={JIRA_MENTIONS_VIEWS.map((v) => ({ value: v, label: VIEW_LABELS[v] }))} onChange={setView} />
         <input
           type="search"
           className="board-band-search"

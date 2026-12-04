@@ -496,7 +496,7 @@ export function JiraLaunchSheet({
           {offersDesktop && pickedSurface !== null && (
             <div className="sheet-field">
               <span className="set-name">Open in</span>
-              <Segmented<LaunchSurface> pill label="Open in" value={pickedSurface} options={LAUNCH_SURFACE_OPTIONS} onChange={setSurface} />
+              <Segmented<LaunchSurface> skin="pill" label="Open in" value={pickedSurface} options={LAUNCH_SURFACE_OPTIONS} onChange={setSurface} />
             </div>
           )}
 

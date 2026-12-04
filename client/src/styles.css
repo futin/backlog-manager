@@ -4615,7 +4615,7 @@ button.rail-count { cursor: pointer }
    jiggle the segment. */
 .ui-seg-count { font-size: 11px; font-weight: 600; color: var(--ink3); font-variant-numeric: tabular-nums }
 .ui-seg button.on .ui-seg-count { color: var(--ink2) }
-/* The pill variant (§8.6) — `Segmented`'s `pill` prop, a variant on the
+/* The pill variant (§8.6) — `Segmented`'s `skin="pill"`, a variant on the
    primitive rather than a second family a page declares (§12.1). A recessed
    `--steel` track under a raised `--strip` option: "on" is legible from the
    geometry before any colour is read, which matters on the amber theme, the one
@@ -4633,7 +4633,7 @@ button.rail-count { cursor: pointer }
 .ui-seg-pill button { height: 28px; border-radius: 999px; background: none; border-color: transparent }
 .ui-seg-pill button:hover:not(:disabled) { background: none }
 .ui-seg-pill button.on { background: var(--strip); border-color: transparent; box-shadow: 0 1px 2px var(--shadow) }
-/* The track variant (§8.11) — `Segmented`'s `track` prop, the dashboard's `.seg` at its own figures: a recessed `--hairline2` ground at 12 px radius and 3 px
+/* The track variant (§8.11) — `Segmented`'s `skin="track"`, the dashboard's `.seg` at its own figures: a recessed `--hairline2` ground at 12 px radius and 3 px
    padding under options at 9 px radius, the chosen one raised on `--strip`. The same ground `.filter-bar` draws on the Board's band, so the two read as one
    kind of control. 3 + 30 + 3 is the 36 px the control family stands at; there is no stroke, so the option is the full 30. */
 .ui-seg-track { gap: 0; padding: 3px; border-radius: 12px; background: var(--hairline2) }

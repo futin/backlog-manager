@@ -266,7 +266,7 @@ export function JiraBoardSheet({
           <input className="set-text jira-sheet-name" type="text" aria-label="Board name" value={name} onChange={(e) => setName(e.target.value)} />
         </SettingsRow>
         <SettingsRow name="Sync interval" hint="how often this machine asks Jira for this board">
-          <Segmented pill label="Sync interval" value={interval} options={INTERVAL_OPTIONS} onChange={setSyncInterval} />
+          <Segmented skin="pill" label="Sync interval" value={interval} options={INTERVAL_OPTIONS} onChange={setSyncInterval} />
         </SettingsRow>
       </section>
 

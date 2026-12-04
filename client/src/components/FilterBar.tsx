@@ -181,7 +181,7 @@ export function FilterBar<K extends string = string>({
           })}
           <div className="filter-bar-rule" />
           <Segmented<SortDir>
-            pill
+            skin="pill"
             label="Direction"
             value={sort.dir}
             options={[

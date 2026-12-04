@@ -220,7 +220,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   mount + window-focus triggers once; no board poller is a `setInterval` (`useNow`'s clock tick is a display, not a request). `trigger()` while idle starts the task; while one is in flight it starts nothing and returns ONE queued follow-up's promise, shared
   by every trigger that arrived meanwhile and run when the flight settles, so its answer was requested after the caller asked. The timer is a `setTimeout`
   re-armed `intervalMs` after the LAST request of a chain settles, at most one pending, cleared the moment `armed` goes false (an in-flight request finishes;
-  nothing re-arms after it) and on unmount, which also drops a queued follow-up. `armed`
+  nothing re-arms after it) and on unmount, which also drops a queued follow-up. A timer that fires while `document.visibilityState` is `hidden` starts
+  nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
+  the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. `armed`
   stays each hook's OWN condition for "something is moving" — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
   watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents` passes none (mount, focus and the
   explicit `reload`, coalesced). A hook still guards the state its settled request

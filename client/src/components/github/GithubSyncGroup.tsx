@@ -60,7 +60,7 @@ export function GithubSyncGroup() {
                   }}
                   disabled={saving.has(repo)}
                   label="Sync interval"
-                  pill
+                  skin="pill"
                 />
               </SettingsRow>
             );
