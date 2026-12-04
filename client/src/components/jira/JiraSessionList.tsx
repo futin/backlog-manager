@@ -122,7 +122,7 @@ export function JiraSessionList({
     <section className="jira-list" aria-label="Sessions">
       <div className="jira-list-bar">
         <Segmented<ListChip>
-          track
+          skin="track"
           label="Show"
           value={filters.chip}
           options={LIST_CHIPS.map((c) => ({ value: c, label: CHIP_LABEL[c], count: view.counts[c] }))}

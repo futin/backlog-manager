@@ -16,7 +16,7 @@ export function JiraViewSwitch() {
   const [view, setView] = useJiraView();
   return (
     <Segmented<JiraViewMode>
-      track
+      skin="track"
       label="View"
       value={view}
       options={JIRA_VIEWS.map((v) => ({ value: v, label: LABELS[v] }))}

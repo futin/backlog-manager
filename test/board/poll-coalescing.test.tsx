@@ -260,6 +260,53 @@ describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (s
   });
 });
 
+/** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event the shell listens for. */
+function setVisibility(state: 'hidden' | 'visible'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+describe.each(POLLERS)('$name — a hidden tab parks the clock', (subject) => {
+  const period = subject.periodMs as number;
+
+  afterEach(() => {
+    // Back to jsdom's own getter, so no later case inherits a hidden page.
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  it('asks nothing while hidden however far the clock runs, then exactly once the moment the tab is visible again', async () => {
+    const f = controlledFetch(subject);
+    subject.mount();
+    await f.answer('live');
+    expect(f.fn).toHaveBeenCalledTimes(subject.perRequest);
+
+    setVisibility('hidden');
+    await advance(10 * period);
+    expect(f.fn).toHaveBeenCalledTimes(subject.perRequest);
+
+    setVisibility('visible');
+    await flush();
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+    // And the chain runs on from that answer, a whole period later.
+    await f.answer('live');
+    await advance(period);
+    expect(f.fn).toHaveBeenCalledTimes(3 * subject.perRequest);
+  });
+
+  it('a visibility flip with no tick skipped asks nothing extra', async () => {
+    const f = controlledFetch(subject);
+    subject.mount();
+    await f.answer('live');
+
+    setVisibility('hidden');
+    setVisibility('visible');
+    await flush();
+    expect(f.fn).toHaveBeenCalledTimes(subject.perRequest);
+  });
+});
+
 describe.each(SUBJECTS)('$name — focus coalesces (#277 case 8)', (subject) => {
   it('starts nothing for three focuses mid-flight, then exactly one follow-up the moment the flight settles', async () => {
     const f = controlledFetch(subject);

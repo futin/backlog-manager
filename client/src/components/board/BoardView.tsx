@@ -650,7 +650,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
             onPick={setProject}
           />
           <FilterSection title="Status" fill>
-            <Segmented<StatusFilter> pill label="Status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+            <Segmented<StatusFilter> skin="pill" label="Status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
           </FilterSection>
           <FilterSection title="Plan review">
             <div className="filter-bar-picks" role="group" aria-label="Plan review">

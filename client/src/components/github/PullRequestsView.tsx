@@ -423,7 +423,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
             >
               {bandBusy ? 'Refreshing…' : 'Refresh'}
             </Chip>
-            <Segmented<PrLayout> label="Layout" value={layout} options={PR_LAYOUT_OPTIONS} onChange={setStored} track />
+            <Segmented<PrLayout> label="Layout" value={layout} options={PR_LAYOUT_OPTIONS} onChange={setStored} skin="track" />
           </div>
         )}
       </Band>

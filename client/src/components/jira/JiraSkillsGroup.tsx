@@ -359,7 +359,7 @@ export function JiraSkillsGroup() {
     <SettingsGroup title="Skills" scope="this machine · the prompts a card's Run menu and an MR's Review menu can start a session with">
       <div className="set-row">
         <Segmented
-          pill
+          skin="pill"
           label="Skill group"
           value={shown}
           options={GROUP_OPTIONS.map((o) => ({ value: o.value, label: o.label, count: counts[o.value] }))}
@@ -509,7 +509,7 @@ function SkillEditor({
       />
       <div className="jira-skill-edit-group">
         <span className="jira-setup-field-name">Group</span>
-        <Segmented pill label="Group" value={group} options={GROUP_OPTIONS} disabled={busy} onChange={setGroup} />
+        <Segmented skin="pill" label="Group" value={group} options={GROUP_OPTIONS} disabled={busy} onChange={setGroup} />
         {group === 'review' && <span className="set-hint">Review: shows on an open MR, works on its source branch</span>}
       </div>
       <div className="jira-skill-edit-actions">

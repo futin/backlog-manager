@@ -22,8 +22,7 @@ export function Segmented<T extends string | number>({
   onChange,
   disabled,
   label,
-  pill,
-  track
+  skin = 'chips'
 }: {
   value: T;
   /** `readonly`: the component only maps it, so a module-level constant list (GitHub › PRs' `PR_LAYOUT_OPTIONS`) can be handed in as is. */
@@ -48,31 +47,23 @@ export function Segmented<T extends string | number>({
   disabled?: boolean;
   label?: string;
   /**
-   * The pill skin (DESIGN.md §8.6): a recessed `--steel` track under a raised
-   * `--strip` option — the same shape `Switch` draws — instead of the row of
-   * stroked chips this renders by default.
+   * Which skin draws the control — one prop with three values, not one boolean per look. It used to be `pill` and `track` booleans, which let a caller pass
+   * both and get a silent tie-break (`pill` won); a union makes "exactly one skin" something the type checker holds instead of a doc comment.
    *
-   * A variant PROP rather than a restyle of the one class family, which is the
-   * design spec's §12.1 ("a surface that needs a variant adds a prop, never a
-   * second class family") and is load-bearing here rather than ceremonial: §8.6
-   * asks Settings' pickers for the pill shape while §8.4.1 asks the Runs band's
-   * range control, the same component, for a stroked chip. Two surfaces
-   * disagreeing about a look is precisely what a prop settles and what a second
-   * family would let drift.
+   * - `chips` (the default): the row of stroked chips — §8.4.1's Runs-band range control.
+   * - `pill` (DESIGN.md §8.6): a recessed `--steel` track under a raised `--strip` option, the same shape `Switch` draws — Settings' pickers, which must
+   *   read like `Switch`.
+   * - `track` (DESIGN.md §8.11): the dashboard's own `.seg` — a recessed `--hairline2` ground at 12 px radius under a raised `--strip` option at 9, the
+   *   shape `FilterBar` already draws on the Board's band — for GitHub › PRs' layout switch, which must read like the dashboard page it was ported from.
+   *   Pill and track are different radii on purpose.
+   *
+   * A variant PROP rather than a restyle of the one class family, which is the design spec's §12.1 ("a surface that needs a variant adds a prop, never a
+   * second class family") and is load-bearing here rather than ceremonial: two surfaces disagreeing about a look is precisely what a prop settles and what
+   * a second family would let drift.
    */
-  pill?: boolean;
-  /**
-   * The track skin (DESIGN.md §8.11): the dashboard's own `.seg` — a recessed
-   * `--hairline2` ground at 12 px radius under a raised `--strip` option at 9 —
-   * the shape `FilterBar` already draws on the Board's band. A third value of
-   * the same prop question rather than a restyle of `pill`: §8.6 asks Settings
-   * for the pill because it must read like `Switch`, while GitHub › PRs' layout
-   * switch must read like the dashboard page it was ported from, and those two
-   * looks are different radii on purpose. `pill` wins if both are passed.
-   */
-  track?: boolean;
+  skin?: 'chips' | 'pill' | 'track';
 }) {
-  const cls = pill ? 'ui-seg ui-seg-pill' : track ? 'ui-seg ui-seg-track' : 'ui-seg';
+  const cls = skin === 'chips' ? 'ui-seg' : `ui-seg ui-seg-${skin}`;
   return (
     <div className={cls} role="group" aria-label={label}>
       {options.map((o) => (

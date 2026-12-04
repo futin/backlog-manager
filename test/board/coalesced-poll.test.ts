@@ -258,4 +258,89 @@ describe('createCoalescedPoll', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     expect(t.calls).toBe(1);
   });
+
+  describe('a hidden page parks the timer', () => {
+    /** A poller with one settled answer behind it and its timer armed at 1 s, plus the switch the test flips for "the page is hidden". */
+    async function armedPoll(): Promise<{ t: Task; poll: ReturnType<typeof createCoalescedPoll<string>>; page: { hidden: boolean } }> {
+      const t = controlledTask();
+      const page = { hidden: false };
+      const poll = createCoalescedPoll(t.fn, { hidden: () => page.hidden });
+      poll.start();
+      poll.schedule(true, 1_000);
+      poll.trigger();
+      t.resolve(0, 'a');
+      await settle();
+      return { t, poll, page };
+    }
+
+    it('starts nothing when the timer fires while hidden, and never re-arms on its own', async () => {
+      const { t, page } = await armedPoll();
+      page.hidden = true;
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(t.calls).toBe(1);
+      // Visible again, but nothing woke it: a parked poller does not tick by itself.
+      page.hidden = false;
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(t.calls).toBe(1);
+    });
+
+    it('wake() runs the skipped tick at once, and the chain re-arms from that answer', async () => {
+      const { t, poll, page } = await armedPoll();
+      page.hidden = true;
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      page.hidden = false;
+      poll.wake();
+      expect(t.calls).toBe(2);
+      t.resolve(1, 'b');
+      await settle();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(t.calls).toBe(3);
+    });
+
+    it('wake() with nothing skipped is a no-op', async () => {
+      const { t, poll } = await armedPoll();
+      poll.wake();
+      expect(t.calls).toBe(1);
+      // And the timer it found pending is untouched.
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(t.calls).toBe(2);
+    });
+
+    it('an explicit trigger while parked runs and clears the park, so a later wake() starts nothing more', async () => {
+      const { t, poll, page } = await armedPoll();
+      page.hidden = true;
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      // A focus or a click is someone asking right now — hidden or not, it runs.
+      poll.trigger();
+      expect(t.calls).toBe(2);
+      t.resolve(1, 'b');
+      await settle();
+
+      page.hidden = false;
+      poll.wake();
+      expect(t.calls).toBe(2);
+    });
+
+    it('disarming or stopping drops the owed tick', async () => {
+      const { t, poll, page } = await armedPoll();
+      page.hidden = true;
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      poll.schedule(false, 1_000);
+      page.hidden = false;
+      poll.wake();
+      expect(t.calls).toBe(1);
+
+      const second = await armedPoll();
+      second.page.hidden = true;
+      await jest.advanceTimersByTimeAsync(1_000);
+      second.poll.stop();
+      second.page.hidden = false;
+      second.poll.wake();
+      expect(second.t.calls).toBe(1);
+    });
+  });
 });

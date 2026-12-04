@@ -2,6 +2,11 @@ import { useEffect, useRef } from 'react';
 
 import { createCoalescedPoll, type CoalescedPoll } from '../lib/coalesced-poll';
 
+/** The page is in a background tab or a minimised window — the `hidden` the pure poller is handed, since it may not read `document` itself. */
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
 /**
  * The React shell around `lib/coalesced-poll.ts` (#277): the stable `trigger` a hook calls for its mount, its focus and its explicit refresh — one
  * request in flight, every trigger that lands during it folded into one follow-up — plus, when `armed`, the timer chain that re-asks `intervalMs` after
@@ -19,6 +24,10 @@ import { createCoalescedPoll, type CoalescedPoll } from '../lib/coalesced-poll';
  * flushes before any fetch can settle, and a request that settles after the lifecycle effect has run finds the poller active either way.
  *
  * `task` is read through a ref, so a caller may pass a fresh closure on every render without re-arming anything; the returned `trigger` is stable.
+ *
+ * A hidden tab parks the timer chain (`lib/coalesced-poll.ts`'s header has the why): this shell supplies the `document.visibilityState` read the pure
+ * module is not allowed to make, and wakes the poller on `visibilitychange` back to visible, so a tick skipped in the background runs the moment the tab is
+ * looked at again. The listener lives in the same effect as `start`/`stop`, so it is subscribed exactly while the poller is active.
  */
 export function useCoalescedFetch<T>(task: () => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
   const { armed = false, intervalMs = 0 } = opts;
@@ -27,12 +36,19 @@ export function useCoalescedFetch<T>(task: () => Promise<T>, opts: { armed?: boo
   taskRef.current = task;
 
   const pollRef = useRef<CoalescedPoll<T> | null>(null);
-  if (pollRef.current === null) pollRef.current = createCoalescedPoll(() => taskRef.current());
+  if (pollRef.current === null) pollRef.current = createCoalescedPoll(() => taskRef.current(), { hidden: pageHidden });
   const poll = pollRef.current;
 
   useEffect(() => {
     poll.start();
-    return () => poll.stop();
+    const onVisibility = (): void => {
+      if (!pageHidden()) poll.wake();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      poll.stop();
+    };
   }, [poll]);
 
   useEffect(() => {

@@ -61,7 +61,7 @@ export function GitlabSyncGroup() {
           }}
           disabled={saving}
           label="Sync interval"
-          pill
+          skin="pill"
         />
       </SettingsRow>
     </SettingsGroup>

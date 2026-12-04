@@ -61,7 +61,7 @@ export function ReviewerFields({
     <LimitField value={value.smallMaxLines} onCommit={(n) => onChange({ ...value, smallMaxLines: n })} onValidChange={onLimitValidChange} />
   );
   const modes = (
-    <Segmented<ReviewConfig['mode']> label="Models" pill value={value.mode} options={REVIEW_MODE_OPTIONS} onChange={(mode) => onChange({ ...value, mode })} />
+    <Segmented<ReviewConfig['mode']> label="Models" skin="pill" value={value.mode} options={REVIEW_MODE_OPTIONS} onChange={(mode) => onChange({ ...value, mode })} />
   );
 
   // Each entry is one labelled control; the two layouts differ only in the frame they put around it, so the order and the words are written once.

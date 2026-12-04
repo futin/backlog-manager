@@ -124,7 +124,7 @@ export default function SettingsView({
           The sub-line says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote
           somewhere else would say so. */}
       <Band title="Settings" sub={BAND_SUB[scope]}>
-        <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" pill />
+        <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" skin="pill" />
       </Band>
 
       {/* One of three pages, never a mix — the page IS the scope, so a card that mixed backends would make its pill a lie. */}
@@ -234,7 +234,7 @@ function LocalPage() {
         </div>
 
         <SettingsRow name="Density" hint="tighter padding, more cards per screen">
-          <Segmented value={settings.density} options={DENSITIES} onChange={(density) => update({ density })} label="Density" pill />
+          <Segmented value={settings.density} options={DENSITIES} onChange={(density) => update({ density })} label="Density" skin="pill" />
         </SettingsRow>
 
         <SettingsRow
@@ -247,7 +247,7 @@ function LocalPage() {
             options={stopsWith(FONT_SCALES, settings.fontScale).map((v) => ({ value: v, label: `${v}%` }))}
             onChange={(fontScale) => update({ fontScale })}
             label="Text size"
-            pill
+            skin="pill"
           />
         </SettingsRow>
 
@@ -257,7 +257,7 @@ function LocalPage() {
           hint="fixed keeps the measure the board was drawn at"
           more="Fixed keeps the measure this board was drawn at, which is what every screenshot and every column width was tuned against. Full drops the cap so every section — the board, Runs, Archive and this page — spans the window."
         >
-          <Segmented value={settings.contentWidth} options={CONTENT_WIDTH_OPTIONS} onChange={(contentWidth) => update({ contentWidth })} label="Content width" pill />
+          <Segmented value={settings.contentWidth} options={CONTENT_WIDTH_OPTIONS} onChange={(contentWidth) => update({ contentWidth })} label="Content width" skin="pill" />
         </SettingsRow>
 
         <SettingsRow name="Opens on" hint="the section this browser lands on">
@@ -266,7 +266,7 @@ function LocalPage() {
             options={landingOptions(jiraConfigured, sources, settings.landing)}
             onChange={(landing) => update({ landing })}
             label="Opens on"
-            pill
+            skin="pill"
           />
         </SettingsRow>
       </SettingsGroup>
@@ -282,7 +282,7 @@ function LocalPage() {
             options={stopsWith(STALE_WINDOWS, settings.staleDays).map((v) => ({ value: v, label: `${v}d` }))}
             onChange={(staleDays) => update({ staleDays })}
             label="Archive after"
-            pill
+            skin="pill"
           />
         </SettingsRow>
       </SettingsGroup>
