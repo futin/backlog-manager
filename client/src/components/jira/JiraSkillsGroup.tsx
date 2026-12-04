@@ -5,7 +5,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useSettings } from '../../hooks/useSettings';
-import { jiraSettingOf, resolveJiraAction, skillCommand } from '../../lib/jira';
+import { jiraSettingOf, resolveJiraAction, skillCommand } from '../../lib/jira-actions';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type { JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';

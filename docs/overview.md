@@ -232,7 +232,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   Shared Settings (token, reach, connect commands, the Jira row). Jira is drawn only
   while `GET /api/jira` says configured: a second shell chip beside the tracker's, and four pages under its rail entry — Board, Sessions, Mentions and Setup,
   switched by the tree alone — plus one ticket's page, which has no rail row: its key lives in the address bar (`?section=jira&ticket=<KEY>`), so the page
-  reloads, pastes and shares, and Back returns to the page it was opened from — all derived in `lib/jira.ts`. → [docs/subsystems/board.md](subsystems/board.md)
+  reloads, pastes and shares, and Back returns to the page it was opened from — all derived in the `lib/jira*.ts` modules. → [docs/subsystems/board.md](subsystems/board.md)
 - [`.claude/DESIGN.md`](../.claude/DESIGN.md) — the client's visual language: §1–7 copied from the dashboard, §8 how this board applies it; every component must
   cite its subsection in a header comment. Not a `.claude/rules/` file — those hold the mechanism tier for a path scope, every bullet anchored into
   `invariants.md`.

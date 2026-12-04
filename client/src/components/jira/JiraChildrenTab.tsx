@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 
-import type { JiraChildrenIndex, modalTree } from '../../lib/jira';
+import type { JiraChildrenIndex, modalTree } from '../../lib/jira-lanes';
 import type { DeckEntry } from '../../lib/jira-deck';
 import type { JiraIssue, JiraIssueDetail } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';

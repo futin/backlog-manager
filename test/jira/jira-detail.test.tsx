@@ -16,7 +16,7 @@ import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { formatCreated } from '../../client/src/lib/item-age';
 import { pollAge } from '../../client/src/lib/tracker';
-import type { JiraChildrenIndex } from '../../client/src/lib/jira';
+import type { JiraChildrenIndex } from '../../client/src/lib/jira-lanes';
 import { daysAgoStamp } from '../helpers/dates';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { resolveFixture, ticketBodyCases, type BodyFixture, type ResolvedFixture } from '../helpers/ticket-body-cases';

@@ -1,6 +1,6 @@
 import { STATE_LABEL } from '../../../shared/jira-sessions';
 import type { JiraIssue, JiraSessionsPayload } from '../../../shared/types';
-import { fetchJiraDetail } from './jira';
+import { fetchJiraDetail } from './jira-api';
 import { projectLabel } from './project-label';
 import { ticketSessions, type SessionLink } from './jira-sessions';
 

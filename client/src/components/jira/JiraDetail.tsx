@@ -1,7 +1,7 @@
 import { useId } from 'react';
 
 import { useTicketDetail } from '../../hooks/useTicketDetail';
-import type { JiraChildrenIndex } from '../../lib/jira';
+import type { JiraChildrenIndex } from '../../lib/jira-lanes';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { IssueTypeTile } from '../ui/IssueTypeTile';

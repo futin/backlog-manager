@@ -7,15 +7,9 @@ import { STATE_LABEL } from '../../../../shared/jira-sessions';
 import type { JiraAction, JiraIssue } from '../../../../shared/types';
 import { deliveryLook, ticketDelivery, type DeliveryIndex } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
-import {
-  LANE_INDENT_CAP,
-  browseUrl,
-  laneCountText,
-  priorityTone,
-  statusTone,
-  type JiraLaneView,
-  type JiraLanes
-} from '../../lib/jira';
+import { LANE_INDENT_CAP, type JiraLaneView, type JiraLanes } from '../../lib/jira-lanes';
+import { browseUrl, priorityTone, statusTone } from '../../lib/jira';
+import { laneCountText } from '../../lib/jira-copy';
 import type { SessionCell } from '../../lib/jira-deck';
 import { rowOpens } from '../../lib/jira-list';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';

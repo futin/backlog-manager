@@ -10,7 +10,9 @@ import { JiraConnectionGroup } from '../../client/src/components/jira/JiraConnec
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
-import { JIRA_BOARD_KEY, JIRA_QUERY_PRESETS, accessPhrase, boardRowLine } from '../../client/src/lib/jira';
+import { JIRA_BOARD_KEY, accessPhrase } from '../../client/src/lib/jira-boards';
+import { JIRA_QUERY_PRESETS } from '../../client/src/lib/jira';
+import { boardRowLine } from '../../client/src/lib/jira-copy';
 import { JIRA_PAGE_KEY } from '../../client/src/lib/jira-page';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { GitlabContext, type GitlabContextValue } from '../../client/src/hooks/GitlabContext';

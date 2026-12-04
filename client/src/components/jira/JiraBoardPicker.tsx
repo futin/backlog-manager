@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-import { boardsByName } from '../../lib/jira';
+import { boardsByName } from '../../lib/jira-boards';
 import type { JiraBoardStatus } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';

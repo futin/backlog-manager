@@ -1,5 +1,5 @@
 import { useNow } from '../../hooks/useNow';
-import { bandSub } from '../../lib/jira';
+import { bandSub } from '../../lib/jira-copy';
 import { Pill } from '../ui/Pill';
 import { PollAge } from '../ui/PollAge';
 import type { JiraBoardStatus } from '../../../../shared/types';

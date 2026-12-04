@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { fetchJiraDetail } from '../lib/jira';
+import { fetchJiraDetail } from '../lib/jira-api';
 import type { JiraIssueDetail } from '../../../shared/types';
 import { useFetched } from './useFetched';
 

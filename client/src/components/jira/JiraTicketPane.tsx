@@ -1,6 +1,7 @@
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
-import { displayPath, issueDatesLine, priorityTone } from '../../lib/jira';
+import { displayPath } from '../../lib/jira-branch-choice';
+import { issueDatesLine, priorityTone } from '../../lib/jira';
 import { formatCreated } from '../../lib/item-age';
 import type { JiraIssue, JiraIssueDetail } from '../../../../shared/types';
 import { Fact } from '../ui/Fact';

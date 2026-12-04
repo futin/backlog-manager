@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { accessPhrase } from '../../client/src/lib/jira';
+import { accessPhrase } from '../../client/src/lib/jira-boards';
 import {
   askedAge,
   checkedAge,
@@ -14,11 +14,11 @@ import {
   mentionRows,
   mentionsBand,
   mentionsCheckGate,
-  postJiraReply,
   replyMarkdown,
   replyTo,
   type JiraMentionsFailure
 } from '../../client/src/lib/jira-mentions';
+import { postJiraReply } from '../../client/src/lib/jira-api';
 import { renderMarkdown } from '../../client/src/lib/markdown';
 import { JIRA_MENTIONS_ISSUE_CAP, type JiraMentionDraft, type JiraMentionReplySession, type JiraMention, type JiraMentionIssue, type JiraMentionsConfigured } from '../../shared/types';
 

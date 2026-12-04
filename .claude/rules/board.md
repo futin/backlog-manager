@@ -139,7 +139,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   (#367) — never while the unvetted rung speaks, since approving a plan does not vet it. Why:
   [invariants.md](docs/subsystems/invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it)
 - **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** `JiraRunMenu`
-  (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail frame's head (and, for a failed pipeline, the Delivery tab's next row), and it reads `runChipState` (`lib/jira.ts`)
+  (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail frame's head (and, for a failed pipeline, the Delivery tab's next row), and it reads `runChipState` (`lib/jira-actions.ts`)
   alone: `no-repo` draws a dashed chip that opens nothing, a `live` key (a `starting` reservation, or a live `run` link on it that does not yield — `runYields`, `shared/jira-sessions.ts`) a disabled one titled by `runBlockTitle`, anything else a `Popover` — and with agents off it still draws and still
   opens, because the launch sheet's `Copy prompt` needs no dashboard. `JiraLaunchSheet` asks `projectDispatchGate` and draws `Start` only on a `disabled` or
   `enabled` answer, never on `hidden`, and draws none before the agents status has landed; `Copy prompt` waits on the preview and a clipboard and on nothing

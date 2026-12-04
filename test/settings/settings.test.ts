@@ -77,7 +77,7 @@ describe('clampSettings', () => {
     expect(clampSettings({ jiraDefaultPermission: 3 }).jiraDefaultPermission).toBe('');
   });
 
-  // Spec §2: the clamp is pure and cannot know which skill ids exist (that is `resolveJiraAction`'s job in lib/jira.ts), so it keeps any non-empty string of
+  // Spec §2: the clamp is pure and cannot know which skill ids exist (that is `resolveJiraAction`'s job in lib/jira-actions.ts), so it keeps any non-empty string of
   // at most 64 characters and falls back to `execute` for everything else.
   it('keeps jiraDefaultAction a non-empty string of at most 64 characters, and falls back to execute otherwise', () => {
     expect(DEFAULT_SETTINGS.jiraDefaultAction).toBe('execute');

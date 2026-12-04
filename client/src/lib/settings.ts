@@ -188,7 +188,7 @@ export interface Settings {
    *
    * Per device because the laptop that works tickets end to end and the phone that opens one to read are two different defaults, but a plain string
    * rather than a union: which skill ids exist is a fact about the MACHINE (`jira.json`) and is known only where `GET /api/jira` has been read, so this
-   * clamp cannot validate membership. `resolveJiraAction(setting, skills)` in `lib/jira.ts` is what reads a stale id as `execute`, at the place that holds
+   * clamp cannot validate membership. `resolveJiraAction(setting, skills)` in `lib/jira-actions.ts` is what reads a stale id as `execute`, at the place that holds
    * the list — and it reads it without rewriting this value, so a skill that comes back (a re-add cannot, ids are minted, but a second tab's
    * `jira.json` can) is still the default.
    */

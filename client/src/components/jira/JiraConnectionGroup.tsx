@@ -1,6 +1,7 @@
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useNow } from '../../hooks/useNow';
-import { accessPhrase, initialsOf, sweepLine } from '../../lib/jira';
+import { accessPhrase, sweepLine } from '../../lib/jira-boards';
+import { initialsOf } from '../../lib/jira';
 import { pollAge } from '../../lib/tracker';
 import type { PillTone } from '../../lib/tones';
 import { Pill } from '../ui/Pill';

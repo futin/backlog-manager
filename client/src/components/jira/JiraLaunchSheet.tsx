@@ -9,22 +9,18 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { EFFORT_OPTIONS, LAUNCH_SURFACE_OPTIONS, MODEL_OPTIONS, modelEffortFlags, sessionUrl } from '../../lib/agents';
+import { AgentsRefusal, dispatchJira, fetchJiraDetail, fetchJiraPrompt } from '../../lib/jira-api';
 import {
-  AgentsRefusal,
   branchDispatchFields,
-  defaultModeFor,
   displayPath,
-  dispatchJira,
   editedPromptProblem,
-  fetchJiraDetail,
-  fetchJiraPrompt,
-  jiraWritesStand,
   lastJiraLink,
   launchFootLine,
   preferredBranchApplies,
-  prefilledLine,
-  transitionOptions
-} from '../../lib/jira';
+  prefilledLine
+} from '../../lib/jira-branch-choice';
+import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
+import { transitionOptions } from '../../lib/jira-moves';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
 import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';

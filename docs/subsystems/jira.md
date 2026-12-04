@@ -350,17 +350,22 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   ([invariants.md](invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)). `useJiraBoard(id, interval, nudge)`
   (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, once and then only on
   `reload` for an `off` one, and only an answer for the current id may write. It and `JiraBoardSheet`'s roots read that route through one parser,
-  `parseJiraBoardIssues` (`lib/jira.ts`): a body with no `issues` array is `null`, a failed poll to the hook and a silent no-op to the sheet, and a row without a
+  `parseJiraBoardIssues` (`lib/jira-api.ts`): a body with no `issues` array is `null`, a failed poll to the hook and a silent no-op to the sheet, and a row without a
   string `key` and `summary` is dropped rather than blanking the board. A CHANGE of `nudge` — a counter `JiraView` owns and bumps when the Detail dialog
   reports a landed write — asks at once through the same coalesced request, whatever the interval, `off` included (spec §6.1).
-- **`lib/jira.ts`** is the one home of every derivation the five surfaces print — the columns (`JIRA_COLUMNS`, `columnOf`, `sortForBoard`), the card's crumb
-  (`crumbOf`/`crumbText`), initials, age (`cardAgeStamp`), the lanes (`laneBoard` — the one walk of the parent chain, into the lanes in drawing order, the `childrenOf` index and each issue's kept parent,
-  `parentOf` — then `laneViews` for the filtered reading, `laneCell` and `LANE_CELL_LIMIT`, `foldProgress` and the modal's `modalTree`), the
-  lane folds' storage (`JIRA_LANE_FOLDS_KEY`, `clampLaneFolds`, `setLaneFold`) and their sentences (`progressLine`, `laneCountText`), the band line (`bandSub`,
-  whose issue and `M parents` counts, `laneParents`, come from the lanes once the list has loaded), a Setup row's sentence (`boardRowLine`), the
-  failure phrase, the chip's CALLS reading (`callsReading`, against `JIRA_SWEEP_CALL_CEILING` = 100, red inside `JIRA_429_RED_MS` = 15 min of the last 429),
-  the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`, `boardsByName`), the filters, `JIRA_QUERY_PRESETS`,
-  `unmappedProjects` and `displayPath`. Nothing in it reads a clock: `now` is a required parameter, and every poll or check age goes through `pollAge` (a card's age is `elapsedSince`'s own reading).
+- **The `lib/jira*.ts` modules** are the one home of every derivation the five surfaces print, split by job since #696 — flat, no barrel, no import cycle,
+  and only `jira-api.ts` calls the network. **`lib/jira.ts`** keeps the core: the constants (`JIRA_SWEEP_CALL_CEILING` = 100, `JIRA_429_RED_MS` = 15 min,
+  `JIRA_QUERY_PRESETS`), the columns (`JIRA_COLUMNS`, `columnOf`, `sortForBoard`), the card's crumb (`crumbOf`/`crumbText`), initials, age (`cardAgeStamp`) and
+  `browseUrl`. **`jira-lanes.ts`** holds the lanes (`laneBoard` — the one walk of the parent chain, into the lanes in drawing order, the `childrenOf` index and
+  each issue's kept parent, `parentOf` — then `laneViews` for the filtered reading, `laneCell` and `LANE_CELL_LIMIT`, `foldProgress` and the modal's
+  `modalTree`) and the lane folds' storage (`JIRA_LANE_FOLDS_KEY`, `clampLaneFolds`, `setLaneFold`). **`jira-copy.ts`** holds their sentences (`progressLine`,
+  `laneCountText`), the band line (`bandSub`, whose issue and `M parents` counts, `laneParents`, come from the lanes once the list has loaded), a Setup row's
+  sentence (`boardRowLine`) and the failure phrase. **`jira-boards.ts`** holds the chip's CALLS reading (`callsReading`, against `JIRA_SWEEP_CALL_CEILING`,
+  red inside `JIRA_429_RED_MS` of the last 429), the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`,
+  `boardsByName`) and `unmappedProjects`; **`jira-filters.ts`** the filters; **`jira-moves.ts`** the transitions a drag or a sheet offers; **`jira-actions.ts`**
+  the Run chip's state and the launch sheet's action and mode; **`jira-branch-choice.ts`** the branch choice and `displayPath`; **`jira-api.ts`** every
+  HTTP call and its response guard. Nothing in any of them reads a clock: `now` is a required parameter, and every poll or check age goes through `pollAge` (a
+  card's age is `elapsedSince`'s own reading).
 - **Jira › Board** (`components/jira/JiraBoardView.tsx`, `JiraCard.tsx`). The board pick and its load are shared with Jira › Sessions: `usePickedJiraBoard(nudge)`
   (`hooks/usePickedJiraBoard.ts`) and the `JiraBoardPicker` chip, one stored pick for both pages. The stored pick is a preference: `pickBoard` resolves it against the status's live
   list on every render, and `useJiraBoard` is handed only the id that resolution returns — a deleted or hand-edited pick falls to the first board by name and
@@ -382,12 +387,12 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   (`sessionCells` in `lib/jira-deck.ts`, keyed by the row's own issue key) and its own `updated`; a row opens Detail through `rowOpens` (`lib/jira-list.ts`).
   Since the GitLab connection, while `useDeliveryIndex` answers an index: `MrChip` on each card (`components/jira/MrChip.tsx`), `GitlabBandLine` on
   `JiraBandSub`'s row, the List's Delivery column after Status (`DeliveryTrack`'s compact shape), and a `Delivery` section in the Filters popover beside a
-  List-only segmented control, stored with the board filters (`lib/jira.ts`'s `delivery`) — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
+  List-only segmented control, stored with the board filters (`lib/jira-filters.ts`'s `delivery`) — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
   **The drag** (`JiraLaneBoard`'s `DndContext`, `JiraDropZones`, `jira-drag-keys.ts`, `JiraDragEscape`, `hooks/useJiraMoves.ts`; DESIGN.md §8.9.1): a lane card lifts
   by pointer, touch (long press) or keyboard (Space lifts and drops, arrows walk the zones, Enter still opens the modal and is ignored mid-drag), and the lane's tiles
   draw one zone per transition of that issue, read when the card lifts through `GET /api/jira/issue/:key/transitions` (`fetchJiraTransitions`) — the status
   and transitions from one Jira call (`?fields=status&expand=transitions`), not the modal's three-call detail read. A drop posts `{ key, transitionId }` to
-  `POST /api/jira/issue/transition` through `postJiraWrite` (`lib/jira.ts`, the one home of the issue write, shared with the Detail's Status chip), and that is the
+  `POST /api/jira/issue/transition` through `postJiraWrite` (`lib/jira-api.ts`, the one home of the issue write, shared with the Detail's Status chip), and that is the
   Board's only write path besides the modal's — no new route. The card is held in its landing status by `useJiraMoves` (applied before the filters and `laneViews`,
   so a filter that hides the landing status hides the card at once) until a poll shows it there, the write fails, or `MOVE_SETTLE_MS` (30 s) after the write landed;
   a refusal restores the card and keeps the server's sentence under it for `MOVE_FAILURE_MS`. One write per card: a card still moving is not draggable. Escape
@@ -691,7 +696,7 @@ The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's ro
 section (nine dialogs). The browser still never talks to Jira or the dashboard: every request below is to this server.
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
-  `runChipState(issue, status, sessions)` (`lib/jira.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
+  `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
   Repositories`), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled by `runBlockTitle` as
   `a Run on <KEY> is <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run
   on the key quiet: a `Popover` of the two built-ins, the skills with `skillCommand`'s slash command as a hint,
@@ -805,7 +810,7 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
 
 jest, in `test/jira/`, none reaching a real Jira: `jira-env`, `jira-config`, `jira-client`, `jira-adf`, `jira-map-issue`, `jira-block`, `jira-poller` and
 `jira-routes` (supertest through `listenLoopback`); phase 2 adds `jira-config-write` (the writers), `jira-write-routes` (the config POSTs, supertest; three in phase 2, five since 5a), the pure
-`jira-lib` (`lib/jira.ts`), and the jsdom suites `use-jira`, `jira-sections`, `jira-board`, `jira-detail`, `jira-setup` and `jira-chip`, which mock `fetch`. Phase 3 adds `jira-issue-writes` (the two routes, supertest: the guard, validation, the refusals, the 429 window, a 401 on the
+`jira-lib` (the `lib/jira*.ts` modules), and the jsdom suites `use-jira`, `jira-sections`, `jira-board`, `jira-detail`, `jira-setup` and `jira-chip`, which mock `fetch`. Phase 3 adds `jira-issue-writes` (the two routes, supertest: the guard, validation, the refusals, the 429 window, a 401 on the
 write, the identity gate) and widens `jira-client` (the two calls), `jira-poller` (the splice, in-place-never-add, newest-wins) and `jira-detail` (the controls row, the
 in-flight guard, the key stamp, the held detail).
 Phase 5a adds `jira-prompt` (the composer and `GET /prompt`), `jira-live` (the map), and — under `agents-` because the route lives there — `agents-dispatch-jira`,

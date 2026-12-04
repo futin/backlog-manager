@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 
-import { JIRA_LANE_FOLDS_KEY, clampLaneFolds, laneOpen, laneOverrides, setLaneFold, type JiraLane, type JiraLanes } from '../lib/jira';
+import { JIRA_LANE_FOLDS_KEY, clampLaneFolds, laneOpen, laneOverrides, setLaneFold, type JiraLane, type JiraLanes } from '../lib/jira-lanes';
 import { usePersistedState } from './usePersistedState';
 
 /** Which Board lanes are open, and the one way to change it. */

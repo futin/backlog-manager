@@ -4,7 +4,8 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useAction } from '../../hooks/useAction';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNow } from '../../hooks/useNow';
-import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, parseJiraBoardIssues, type JiraQueryPreset } from '../../lib/jira';
+import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, type JiraQueryPreset } from '../../lib/jira';
+import { parseJiraBoardIssues } from '../../lib/jira-api';
 import { errorOf, postJson } from '../../lib/http';
 import { pollAge } from '../../lib/tracker';
 import {

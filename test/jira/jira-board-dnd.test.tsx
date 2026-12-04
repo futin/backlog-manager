@@ -13,7 +13,7 @@ import { JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext
 import { useDialogEscape } from '../../client/src/hooks/useDialogEscape';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
-import { JIRA_BOARD_KEY } from '../../client/src/lib/jira';
+import { JIRA_BOARD_KEY } from '../../client/src/lib/jira-boards';
 import type { JiraBoardStatus, JiraIssue, JiraStatusPayload, JiraTransition } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
 import { NoGitlab } from '../helpers/no-gitlab';

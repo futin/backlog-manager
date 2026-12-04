@@ -4,7 +4,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useSettings } from '../../hooks/useSettings';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
-import { resolveJiraAction, runChipState } from '../../lib/jira';
+import { resolveJiraAction, runChipState } from '../../lib/jira-actions';
 import type { DeckEntry } from '../../lib/jira-deck';
 import { parentLiveLine } from '../../lib/jira-parent';
 import { historySummary, type SessionLink } from '../../lib/jira-sessions';

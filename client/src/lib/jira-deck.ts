@@ -1,6 +1,6 @@
 import { needsYou, type JiraSessionState } from '../../../shared/jira-sessions';
 import type { JiraIssue, JiraLiveSession, JiraParentRef, JiraSessionsPayload, JiraSkillGroup } from '../../../shared/types';
-import type { JiraLanes } from './jira';
+import type { JiraLanes } from './jira-lanes';
 import { projectLabel } from './project-label';
 import { runLabel, surfaceWord, type SessionLink } from './jira-sessions';
 import { pollAge } from './tracker';

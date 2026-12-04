@@ -5,7 +5,7 @@ import { useJiraMentionsContext, useMentionIndex } from '../../hooks/JiraMention
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { setJiraPage, useJiraPage } from '../../hooks/useJiraPage';
 import { setJiraTicketKey, useJiraTicketKey, useJiraTicketOrigin } from '../../hooks/useJiraTicketKey';
-import type { JiraChildrenIndex } from '../../lib/jira';
+import type { JiraChildrenIndex } from '../../lib/jira-lanes';
 import type { JiraPage, TicketOrigin } from '../../lib/jira-page';
 import type { GitlabMr, JiraAction, JiraIssue, JiraMention, JiraMentionIssue, ReviewHalf } from '../../../../shared/types';
 

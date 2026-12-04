@@ -8,7 +8,7 @@ import { JiraContext, JiraProvider, useJiraContext } from '../../client/src/hook
 import { BOARD_TRACKER_POLL_MS } from '../../client/src/hooks/useBoard';
 import { JIRA_STATUS_FLOOR_MS, useJira } from '../../client/src/hooks/useJira';
 import { useJiraBoard } from '../../client/src/hooks/useJiraBoard';
-import { dispatchJira, stopJira } from '../../client/src/lib/jira';
+import { dispatchJira, stopJira } from '../../client/src/lib/jira-api';
 import { TRACKER_FETCH_SLACK_MS } from '../../client/src/hooks/useTrackers';
 import type { JiraBoardStatus, JiraIssue, JiraLiveSession, JiraStatusPayload, SyncInterval } from '../../shared/types';
 

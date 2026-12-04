@@ -14,7 +14,7 @@ import { TimeZoneContext } from '../../client/src/hooks/TimeZoneContext';
 import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { getJiraTicket, syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
-import { JIRA_BOARD_KEY } from '../../client/src/lib/jira';
+import { JIRA_BOARD_KEY } from '../../client/src/lib/jira-boards';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { daysAgoStamp } from '../helpers/dates';
 import { mention, mentionIssue, mentionsPayload } from '../helpers/mention-stub';

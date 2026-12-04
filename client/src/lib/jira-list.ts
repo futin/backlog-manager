@@ -1,6 +1,6 @@
 import { needsYou } from '../../../shared/jira-sessions';
 import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type JiraIssue, type JiraLiveSession, type JiraParentRef, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
-import type { JiraLanes } from './jira';
+import type { JiraLanes } from './jira-lanes';
 import { projectLabel } from './project-label';
 import { deckGroup, deckOrder, type DeckGroup } from './jira-deck';
 import { MONTHS, elapsedSince } from './item-age';

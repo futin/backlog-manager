@@ -1,5 +1,5 @@
 import { useCopy } from '../../hooks/useCopy';
-import { displayPath, removeCommand } from '../../lib/jira';
+import { displayPath, removeCommand } from '../../lib/jira-branch-choice';
 import type { JiraWorktree } from '../../../../shared/types';
 import { keysInBranch } from '../../../../shared/jira-branch';
 import { Chip } from '../ui/Chip';

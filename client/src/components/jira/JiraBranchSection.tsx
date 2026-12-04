@@ -9,9 +9,9 @@ import {
   displayPath,
   draftRefusal,
   fetchAgeLine,
-  fetchJiraRefs,
   type BranchDraft
-} from '../../lib/jira';
+} from '../../lib/jira-branch-choice';
+import { fetchJiraRefs } from '../../lib/jira-api';
 import { jiraActionParam } from '../../../../shared/types';
 import type { JiraAction, JiraBranchChoice, JiraRefBranch, JiraRepoDefaults, JiraRepoRefs } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';

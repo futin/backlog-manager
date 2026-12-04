@@ -223,7 +223,7 @@ export type PollReading = { value: string; fraction: number | null; tone: 'green
  * two silent cycles (`pollProgress`' own threshold); otherwise the seconds left with the fraction, green. `pending` is the one word the callers differ on —
  * `…` for a chip, `connecting…` for one repo's popover row.
  *
- * Shared by `sweepReading` and `rowReading` here and `jiraPollReading` (lib/jira.ts), which each spelled these three rungs out by hand (#376).
+ * Shared by `sweepReading` and `rowReading` here and `jiraPollReading` (lib/jira-boards.ts), which each spelled these three rungs out by hand (#376).
  */
 export function countdownReading(progress: PollProgress | null, pending: string): PollReading {
   if (progress === null) return { value: pending, fraction: null, tone: 'green' };

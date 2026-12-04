@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { parseJiraBoardIssues } from '../lib/jira';
+import { parseJiraBoardIssues } from '../lib/jira-api';
 import type { JiraBoardIssuesPayload, JiraIssue, SyncInterval } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { BOARD_TRACKER_POLL_MS } from './useBoard';

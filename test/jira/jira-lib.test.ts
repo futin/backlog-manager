@@ -9,13 +9,24 @@ import { act, renderHook } from '@testing-library/react';
 import { setJiraPage, useJiraPage } from '../../client/src/hooks/useJiraPage';
 import {
   JIRA_429_RED_MS,
-  failureOf,
-  jiraPollReading,
-  boardPollReading,
   JIRA_BOARD_FILTER_FROM,
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
   JIRA_QUERY_PRESETS,
+  JIRA_SWEEP_CALL_CEILING,
+  cardAgeStamp,
+  columnOf,
+  crumbOf,
+  crumbText,
+  initialsOf,
+  issueDatesLine,
+  sortForBoard,
+  priorityTone,
+  typeTone,
+  statusTone
+} from '../../client/src/lib/jira';
+import {
+  failureOf,
   dispatchJira,
   fetchJiraDetail,
   fetchJiraTransitions,
@@ -25,6 +36,23 @@ import {
   fetchJiraSessions,
   fetchJiraWorktrees,
   saveRepoDefaults,
+  stopJira,
+  postJiraWrite,
+  isJiraStatusPayload,
+  parseJiraBoardIssues,
+  dispatchReply
+} from '../../client/src/lib/jira-api';
+import {
+  jiraPollReading,
+  boardPollReading,
+  boardsForSetup,
+  callsReading,
+  sweepLine,
+  pickBoard,
+  soonestBoard,
+  unmappedProjects
+} from '../../client/src/lib/jira-boards';
+import {
   fetchAgeLine,
   branchPickerOptions,
   branchSheetDefaults,
@@ -41,15 +69,12 @@ import {
   repoWorktrees,
   treeLiveKey,
   continueOffTicket,
-  stopJira,
-  transitionOptions,
-  transitionZones,
-  zoneOrder,
-  withMoves,
-  postJiraWrite,
-  MOVE_SETTLE_MS,
-  JIRA_SWEEP_CALL_CEILING,
-  bandSub,
+  displayPath,
+  replyRepos
+} from '../../client/src/lib/jira-branch-choice';
+import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
+import { bandSub, progressLine, boardRowLine, failurePhrase } from '../../client/src/lib/jira-copy';
+import {
   laneBoard,
   NO_PARENT_LANE,
   laneViews,
@@ -62,41 +87,22 @@ import {
   laneOpen,
   setLaneFold,
   foldProgress,
-  modalTree,
-  progressLine,
-  boardRowLine,
-  boardsForSetup,
-  callsReading,
-  sweepLine,
-  cardAgeStamp,
-  columnOf,
-  crumbOf,
-  crumbText,
-  failurePhrase,
-  displayPath,
-  initialsOf,
-  issueDatesLine,
-  isJiraStatusPayload,
-  parseJiraBoardIssues,
-  defaultModeFor,
-  dispatchReply,
-  replyRepos,
-  jiraSettingOf,
-  jiraWritesStand,
-  resolveJiraAction,
-  runChipState,
-  runBlockTitle,
-  pickBoard,
-  soonestBoard,
-  sortForBoard,
-  unmappedProjects,
-  priorityTone,
-  typeTone,
-  statusTone
-} from '../../client/src/lib/jira';
-import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
+  modalTree
+} from '../../client/src/lib/jira-lanes';
+import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
+import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira-lanes';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
-import { NO_JIRA_FILTERS, NO_JIRA_PANEL_FILTERS, boardFilterCount, boardFilterOptions, clampJiraPanelFilters, effectiveBoardFilters, launchFootLine, matchesBoardFilters, statusChips } from '../../client/src/lib/jira';
+import {
+  NO_JIRA_FILTERS,
+  NO_JIRA_PANEL_FILTERS,
+  boardFilterCount,
+  boardFilterOptions,
+  clampJiraPanelFilters,
+  effectiveBoardFilters,
+  matchesBoardFilters,
+  statusChips
+} from '../../client/src/lib/jira-filters';
+import { launchFootLine } from '../../client/src/lib/jira-branch-choice';
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';

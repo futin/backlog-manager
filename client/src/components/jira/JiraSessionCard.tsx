@@ -6,7 +6,7 @@ import { useAction } from '../../hooks/useAction';
 import { useAgents } from '../../hooks/useAgents';
 import { useNarrow } from '../../hooks/useNarrow';
 import { elapsedSince } from '../../lib/item-age';
-import { openDesktopJira } from '../../lib/jira';
+import { openDesktopJira } from '../../lib/jira-api';
 import {
   linkedHow,
   openButtons,
