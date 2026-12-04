@@ -42,12 +42,7 @@ import {
   treeLiveKey,
   continueOffTicket,
   stopJira,
-  transitionOptions,
-  transitionZones,
-  zoneOrder,
-  withMoves,
   postJiraWrite,
-  MOVE_SETTLE_MS,
   JIRA_SWEEP_CALL_CEILING,
   bandSub,
   laneBoard,
@@ -94,6 +89,7 @@ import {
   typeTone,
   statusTone
 } from '../../client/src/lib/jira';
+import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
-import { JIRA_BOARD_KEY, laneBoard, pickBoard, withMoves, type JiraLanes, type JiraMove } from '../lib/jira';
+import { JIRA_BOARD_KEY, laneBoard, pickBoard, type JiraLanes } from '../lib/jira';
+import { withMoves, type JiraMove } from '../lib/jira-moves';
 import type { JiraBoardStatus, JiraIssue } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { useJiraBoard, type JiraBoardState } from './useJiraBoard';

@@ -7,7 +7,8 @@ import type { ReactNode } from 'react';
 import { JiraContext, type JiraContextValue } from '../../client/src/hooks/JiraContext';
 import { useJiraMoves } from '../../client/src/hooks/useJiraMoves';
 import { usePickedJiraBoard } from '../../client/src/hooks/usePickedJiraBoard';
-import { JIRA_BOARD_KEY, MOVE_SETTLE_MS, type JiraMove } from '../../client/src/lib/jira';
+import { JIRA_BOARD_KEY } from '../../client/src/lib/jira';
+import { MOVE_SETTLE_MS, type JiraMove } from '../../client/src/lib/jira-moves';
 import type { JiraBoardStatus, JiraIssue, JiraStatusPayload, JiraTransition } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
 

@@ -1,6 +1,6 @@
 import { useDroppable } from '@dnd-kit/core';
 
-import type { JiraZones } from '../../lib/jira';
+import type { JiraZones } from '../../lib/jira-moves';
 import type { JiraTransition } from '../../../../shared/types';
 
 /** What the lifted card's transitions read has said so far — `JiraLaneBoard` owns it, one value for every tile of the lane; `ready` carries

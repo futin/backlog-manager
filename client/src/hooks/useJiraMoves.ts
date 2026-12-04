@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { MOVE_SETTLE_MS, postJiraWrite, type JiraMove } from '../lib/jira';
+import { MOVE_SETTLE_MS, type JiraMove } from '../lib/jira-moves';
+import { postJiraWrite } from '../lib/jira';
 import type { JiraIssue, JiraTransition } from '../../../shared/types';
 
 /** How long a refused drop's sentence stays under its card before it clears itself (DESIGN.md §8.9.1 — the card's own failure line). */

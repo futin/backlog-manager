@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
-import { statusTone, transitionOptions } from '../../lib/jira';
+import { statusTone } from '../../lib/jira';
+import { transitionOptions } from '../../lib/jira-moves';
 import type { JiraTransition } from '../../../../shared/types';
 import { Glyph } from '../ui/Glyphs';
 

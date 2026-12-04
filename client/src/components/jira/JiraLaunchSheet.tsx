@@ -22,9 +22,9 @@ import {
   lastJiraLink,
   launchFootLine,
   preferredBranchApplies,
-  prefilledLine,
-  transitionOptions
+  prefilledLine
 } from '../../lib/jira';
+import { transitionOptions } from '../../lib/jira-moves';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
 import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
