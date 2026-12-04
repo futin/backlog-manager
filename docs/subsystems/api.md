@@ -218,10 +218,14 @@ successful read clears only a `graphql` sleep that has run out. `pulls.controlle
   and exposes the raw `errors`; `pulls.query.ts`'s `checksRefusal` accepts the answer only when the repository was delivered and EVERY error is a `FORBIDDEN`
   whose path ends at that field — then each refused row's `checks` is `unknown` (never `none`: the commit may well have checks) and GitHub's sentence is
   `checksDetail`, set or cleared by every successful list read; any other error, or that one beside another, fails the read as before. Until 2026-11-02 the
-  client blanked `data` on any error, so three readable repos were hidden as `forbidden`. Each row's `checkCounts` (`{ total, failing, running }`) comes from
-  the same rollup's `contexts(first: 0)` — GitHub's per-state tallies of check runs and status contexts, summed in `pulls.query.ts`'s `checkCounts`, never a
-  list of checks — and is `null` without a rollup or without tallies. A refusal whose path passes through `statusCheckRollup` (the tallies beneath it) is
-  the same tolerated refusal: the delivered state stands and that row has no counts.
+  client blanked `data` on any error, so three readable repos were hidden as `forbidden`. Each row's `checks` and `checkCounts` (`{ total, failing,
+  running }`) come from the same rollup's `contexts(first: 100)` nodes with every superseded run dropped (`latestChecks`): GitHub's rollup keeps every check
+  run of the commit, so a run a `cancel-in-progress` group cancelled, beside the rerun that passed, read `FAILURE` and `4 of 8 failing` on a PR with four
+  green checks (audit-manager#92). One check is one (app, workflow, name), and only its largest `databaseId` counts; GitHub's `pending` still stands when
+  nothing listed is running, since a required check not reported yet is in no list. With more checks than one page, an unknown node kind, or a refusal
+  beneath the rollup, the row falls back to GitHub's own state and its per-state tallies (`checkCounts`); `checkCounts` is `null` without a rollup or
+  without tallies. A refusal whose path passes through `statusCheckRollup` (the tallies beneath it) is the same tolerated refusal: the delivered state stands
+  and that row has no counts.
 - `POST /api/prs/refresh` `{ repo? }` → the same `PullRequestsPayload`, with the named repo (or, unnamed, every repo the list reads, sync-off ones included)
   read regardless of its TTL (`PullRequestsService.forceRefresh`). A READ, not a write — GitHub is asked and nothing changes — but guarded like the writes.
   Order: `400` malformed `repo` · `404` a repo the PR list does not read (registry only, no GitHub call) · no token is `{ token: false, repos: [] }` · the

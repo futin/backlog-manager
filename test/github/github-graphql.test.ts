@@ -1,6 +1,6 @@
 import { API, GithubClient } from '../../server/src/tracker/github.client';
 import { failureVerdict } from '../../server/src/tracker/poller.service';
-import { PR_LIST_QUERY, readPull, readPullList, setAutoMerge, toRow, type GqlPullRequest } from '../../server/src/tracker/pulls.query';
+import { PR_LIST_QUERY, readPull, readPullList, setAutoMerge, toRow, type GqlPullRequest, type GqlRollup } from '../../server/src/tracker/pulls.query';
 import { CHECKS_REFUSED, FAKE_REPO, FakeGithub } from '../helpers/github';
 
 /**
@@ -354,6 +354,100 @@ describe('toRow', () => {
     );
     expect(toRow(node).checkCounts).toEqual({ total: 19, failing: 4, running: 5 });
     expect(toRow(tallies([], [], 0)).checkCounts).toEqual({ total: 0, failing: 0, running: 0 });
+  });
+
+  describe('superseded runs (audit-manager#92: a cancelled first run beside its green rerun read "4 of 8 failing")', () => {
+    type Node = NonNullable<NonNullable<GqlRollup['contexts']>['nodes']>[number];
+    const run = (id: number, name: string, conclusion: string | null, opts: { status?: string; app?: number; workflow?: number | null } = {}): Node => ({
+      __typename: 'CheckRun',
+      databaseId: id,
+      name,
+      status: opts.status ?? 'COMPLETED',
+      conclusion,
+      checkSuite: { app: { databaseId: opts.app ?? 15368 }, workflowRun: opts.workflow === null ? null : { workflow: { databaseId: opts.workflow ?? 1 } } }
+    });
+    const status = (context: string, state: string): Node => ({ __typename: 'StatusContext', context, state });
+    const withNodes = (state: string, nodes: Node[], totalCount = nodes.length, tallies: [string, number][] = []) => ({
+      ...NODE_12,
+      commits: {
+        nodes: [
+          {
+            commit: {
+              statusCheckRollup: {
+                state,
+                contexts: {
+                  totalCount,
+                  checkRunCountsByState: tallies.map(([s, count]) => ({ state: s, count })),
+                  statusContextCountsByState: [],
+                  nodes
+                }
+              }
+            }
+          }
+        ]
+      }
+    });
+    const pr92 = withNodes(
+      'FAILURE',
+      [
+        run(10, 'ci / checks', 'CANCELLED'),
+        run(20, 'ci / checks', 'SUCCESS'),
+        run(11, 'ci / pr-title', 'CANCELLED'),
+        run(21, 'ci / pr-title', 'SUCCESS'),
+        run(12, 'ci / skills', 'CANCELLED'),
+        run(22, 'ci / skills', 'SUCCESS'),
+        run(13, 'tests-sync / check', 'CANCELLED', { workflow: 2 }),
+        run(23, 'tests-sync / check', 'SUCCESS', { workflow: 2 })
+      ],
+      8,
+      [['CANCELLED', 4], ['SUCCESS', 4]]
+    );
+
+    it('only the newest run of each check counts, so a cancelled run its rerun passed neither fails the PR nor doubles the total', () => {
+      const row = toRow(pr92);
+      expect(row.checks).toBe('success');
+      expect(row.checkCounts).toEqual({ total: 4, failing: 0, running: 0 });
+    });
+
+    it('newest is by run id, not by list order', () => {
+      const row = toRow(withNodes('FAILURE', [run(30, 'test', 'SUCCESS'), run(31, 'test', 'FAILURE'), run(29, 'test', 'SUCCESS')]));
+      expect(row.checks).toBe('failure');
+      expect(row.checkCounts).toEqual({ total: 1, failing: 1, running: 0 });
+    });
+
+    it('the same check name in two workflows, or from two apps, is two checks', () => {
+      const row = toRow(
+        withNodes('FAILURE', [run(1, 'test', 'SUCCESS', { workflow: 1 }), run(2, 'test', 'FAILURE', { workflow: 2 }), run(3, 'test', 'SUCCESS', { app: 9, workflow: null })])
+      );
+      expect(row.checks).toBe('failure');
+      expect(row.checkCounts).toEqual({ total: 3, failing: 1, running: 0 });
+    });
+
+    it('a rerun still in progress makes the PR pending, whatever the run it replaces concluded', () => {
+      const row = toRow(withNodes('FAILURE', [run(1, 'test', 'FAILURE'), run(2, 'test', null, { status: 'IN_PROGRESS' })]));
+      expect(row.checks).toBe('pending');
+      expect(row.checkCounts).toEqual({ total: 1, failing: 0, running: 1 });
+    });
+
+    it('status contexts count as delivered, beside the newest check runs', () => {
+      const row = toRow(withNodes('FAILURE', [run(1, 'test', 'CANCELLED'), run(2, 'test', 'SUCCESS'), status('ci/legacy', 'ERROR'), status('deploy', 'SUCCESS')]));
+      expect(row.checks).toBe('failure');
+      expect(row.checkCounts).toEqual({ total: 3, failing: 1, running: 0 });
+    });
+
+    it("GitHub's pending stands when nothing delivered is running — a required check not reported yet is in no list", () => {
+      const row = toRow(withNodes('PENDING', [run(1, 'test', 'SUCCESS')]));
+      expect(row.checks).toBe('pending');
+      expect(row.checkCounts).toEqual({ total: 1, failing: 0, running: 0 });
+    });
+
+    it("more checks than the page of nodes, an unknown node, or a refusal beneath the rollup falls back to GitHub's own state and tallies", () => {
+      const partial = withNodes('FAILURE', [run(1, 'test', 'SUCCESS')], 101, [['CANCELLED', 1], ['SUCCESS', 100]]);
+      expect([toRow(partial).checks, toRow(partial).checkCounts]).toEqual(['failure', { total: 101, failing: 1, running: 0 }]);
+      const odd = withNodes('FAILURE', [run(1, 'test', 'SUCCESS'), { __typename: 'SomethingNew' } as Node], 2, [['CANCELLED', 1], ['SUCCESS', 1]]);
+      expect([toRow(odd).checks, toRow(odd).checkCounts]).toEqual(['failure', { total: 2, failing: 1, running: 0 }]);
+      expect([toRow(pr92, true).checks, toRow(pr92, true).checkCounts]).toEqual(['failure', { total: 8, failing: 4, running: 0 }]);
+    });
   });
 
   it('no rollup, or a rollup without tallies, has no counts', () => {
