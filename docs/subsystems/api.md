@@ -198,7 +198,10 @@ inside its TTL, through the same `dueAt` an update-branch uses, unless a read ha
 `repo` that fails `isRepo`, 409 `{ message: 'GitHub is not being polled' }` with nothing armed, 404 for a repo no registered GitHub project is connected to,
 429 `{ message: 'rate limited', retryAt }` for a named repo still asleep (the later of its two sleeps); a 401, a 5xx or a transport failure inside the sweep is
 the poller's to record and is a 200 here. The poller waits on the sweep it joined or started for `GITHUB_SWEEP_WAIT_MS` (20 s, `shared/types.ts`) and no
-longer — the Jira and GitLab sweep routes' bound — and past it the route answers anyway while the sweep finishes behind it (#643).
+longer — the Jira and GitLab sweep routes' bound — and past it the route answers anyway while the sweep finishes behind it (#643). So that answer cannot
+read as the whole sweep, every `GET /api/trackers` row carries `syncing`: whether the sweep now running still owes that repo a sync (`TrackerPollerService.owed`,
+filled with the repos it judged due or was pressed for at its top, each dropped as its own sync settles, emptied when the sweep ends however it ends). A
+cold sweep after a restart reads repos one at a time for minutes; without it the popover drew a press that joined one as rows reading `not polled yet`.
 
 **The PRs page** ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2). `pulls.query.ts` holds the GraphQL — one list query per repo
 (open PRs and the repo's merge settings), the single-PR query, the two auto-merge mutations — sent through `GithubClient.graphql`, whose answers are recorded

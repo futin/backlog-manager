@@ -580,6 +580,11 @@ export interface TrackerProjectRow {
   connect: string | null;
   /** The repo's effective sync interval on this machine, as `ProjectSummary.interval` carries it — `null` for every non-`github` row. */
   interval: SyncInterval | null;
+  /**
+   * Whether the poller's sweep now running still owes this repo a sync (`TrackerPollerService.syncing`) — always `false` for a non-`github` row. The
+   * popover draws it as `syncing…`, and `useTrackers` re-reads at its floor while any row carries it, so a sweep's progress lands repo by repo.
+   */
+  syncing: boolean;
 }
 
 /**

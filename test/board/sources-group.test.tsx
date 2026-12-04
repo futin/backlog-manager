@@ -33,6 +33,7 @@ function row(over: Partial<TrackerProjectRow> = {}): TrackerProjectRow {
     detail: null,
     interval: '1m',
     connect: null,
+    syncing: false,
     ...over
   };
 }

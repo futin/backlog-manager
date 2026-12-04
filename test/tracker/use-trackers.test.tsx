@@ -17,7 +17,7 @@ import type { TrackerProjectRow, TrackersPayload } from '../../shared/types';
 const NOW = Date.parse('2026-09-18T12:00:00Z');
 
 function row(over: Partial<TrackerProjectRow> = {}): TrackerProjectRow {
-  return { name: 'x', path: '/abs/x', source: 'github', repo: 'futin/x', polledAt: null, access: 'ok', detail: null, interval: null, connect: null, ...over };
+  return { name: 'x', path: '/abs/x', source: 'github', repo: 'futin/x', polledAt: null, access: 'ok', detail: null, interval: null, connect: null, syncing: false, ...over };
 }
 
 function payload(rows: TrackerProjectRow[]): TrackersPayload {
@@ -165,6 +165,24 @@ describe('useTrackers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await advance(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // 2026-12-04: after a restart the boot sweep stamps repos one at a time over minutes; aiming at the stamped ones' next cycle left the rest unread.
+  it('refetches at the floor while the server says any repo is syncing, stamped or not', async () => {
+    const midSweep = () => payload([row({ interval: '5m', polledAt: new Date(Date.now() - 5_000).toISOString() }), row({ name: 'y', path: '/abs/y', repo: 'futin/y', interval: '5m', syncing: true })]);
+    fetchMock.mockImplementation(() => answer(midSweep()));
+    render(<Probe />);
+    await flush();
+    await advance(999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The sweep ends: the schedule goes back to the stamps, the earliest of which is a 5m cycle out.
+    fetchMock.mockImplementation(() => answer(payload([row({ interval: '5m', polledAt: new Date(Date.now()).toISOString() })])));
+    await advance(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await advance(60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   // #17: each repo's next stamp lands on its own interval, so the schedule aims at the earliest of them and never hurries for a slow one between polls.

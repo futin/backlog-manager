@@ -556,7 +556,8 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   age. Below 700 px the pill drops only the age. Clicking it opens `TrackerPopover` (`ui/Popover`, 330 px): a `ServiceHead` (initials disc, name, `connected`,
   and a `Sync now` chip that takes focus and posts `POST /api/github/sweep`), two figures (`Last sweep`, and `Rate limit`, built inline in `TrackerChip` with `resetClock`), one row per
   connected repo with its own `pollProgress` countdown and a sync icon (`POST /api/github/sweep { repo }`), a `GitHub page ↗` link, or the `BM_GITHUB_TOKEN`
-  note when no token is set. It replaces "no buttons and no links" (spec §3). Its dismissals are `Popover`'s — Escape through `useDialogEscape`, and a
+  note when no token is set. A row the server says its running sweep still owes (`row.syncing`) reads `syncing…`, and while any does `Sync now` and every
+  icon are disabled with the title `a sync is running` and `useTrackers` re-reads at its one-second floor, so the sweep lands row by row. It replaces "no buttons and no links" (spec §3). Its dismissals are `Popover`'s — Escape through `useDialogEscape`, and a
   pointerdown outside it and off the pill — beside the section change, the one close the pill keeps for itself.
   Since #17 each repo runs on its own clock, `syncCycleMs(interval)` — one `TRACKER_CYCLE_MS` per server tick the interval spans (`1m` is four, `5m`
   twenty), because the server restamps a slow repo on its n-th tick and every tick carries a sweep's length; `15s` is that constant exactly. POLL follows the newest stamp among the repos on the FASTEST interval present and skips `off` ones; it reads amber `sync off` when every

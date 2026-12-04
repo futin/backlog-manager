@@ -94,7 +94,19 @@ describe('polledPhrase', () => {
 
 /** A `/api/trackers` row — the shape the strip chip reads, as distinct from the board's `ProjectSummary`. */
 function row(over: Partial<TrackerProjectRow> = {}): TrackerProjectRow {
-  return { name: 'x', path: '/abs/x', source: 'github', repo: 'futin/x', polledAt: null, access: 'ok', detail: null, interval: null, connect: null, ...over };
+  return {
+    name: 'x',
+    path: '/abs/x',
+    source: 'github',
+    repo: 'futin/x',
+    polledAt: null,
+    access: 'ok',
+    detail: null,
+    interval: null,
+    connect: null,
+    syncing: false,
+    ...over
+  };
 }
 
 const stamp = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
@@ -519,6 +531,7 @@ describe('sync interval readings (#17)', () => {
       detail: null,
       interval: '15s',
       connect: null,
+      syncing: false,
       ...over
     });
     // An off repo's fresher stamp says nothing about the next sweep.

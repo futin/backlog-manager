@@ -91,12 +91,14 @@ export class TrackerController {
         access: null,
         detail: null,
         interval: null,
-        connect: null
+        connect: null,
+        syncing: false
       };
 
       if (resolved.kind === 'tracker' && isRepo(resolved.marker.repo)) {
         row.source = 'github';
         Object.assign(row, this.poller.summary(resolved.marker.repo));
+        row.syncing = this.poller.syncing(resolved.marker.repo);
       } else if (resolved.kind === 'tracker' || resolved.kind === 'unsupported') {
         // A marker that is present and cannot be honoured — malformed, or a
         // `github` marker with no usable `repo`. `unsupported` here matches
