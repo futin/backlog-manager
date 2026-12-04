@@ -3,9 +3,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { REVIEW_EFFORT_OPTIONS, REVIEW_MODE_OPTIONS, REVIEW_MODEL_OPTIONS, parseSmallMaxLines } from '../../lib/agents';
 import { REVIEW_SMALL_MAX_LINES_MAX, REVIEW_SMALL_MAX_LINES_MIN } from '../../../../shared/agent';
 import type { ReviewConfig, ReviewEffort, ReviewModel, ReviewPair } from '../../../../shared/types';
-import { Segmented } from '../ui/Segmented';
-import { Select } from '../ui/Select';
-import { SettingsRow } from '../ui/SettingsRow';
+import { Segmented } from './Segmented';
+import { Select } from './Select';
+import { SettingsRow } from './SettingsRow';
 
 const LIMIT_HINT = 'Groups with at most this many changed lines use the small pair. The first group always uses the big pair.';
 

@@ -2,7 +2,7 @@ import { mergeAllowRules } from '../../../../../shared/agent';
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
-import { ReviewerFields } from '../../settings/ReviewerFields';
+import { ReviewerFields } from '../../ui/ReviewerFields';
 import { RunOn } from '../../ui/RunOn';
 import { Select } from '../../ui/Select';
 import type { StepProps } from './types';

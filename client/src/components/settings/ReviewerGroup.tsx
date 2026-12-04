@@ -1,6 +1,6 @@
 import { useReviewSetting } from '../../hooks/useReviewSetting';
 import { SettingsGroup, SettingsLoadRow, SettingsNotSaved } from '../ui/SettingsRow';
-import { ReviewerFields } from './ReviewerFields';
+import { ReviewerFields } from '../ui/ReviewerFields';
 
 /**
  * The reviewer config's Settings card (reviewer coverage task 11, spec §7; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of `SettingsRow`s, the

@@ -1,6 +1,6 @@
 import { isOrphan, subagentState } from '../../../shared/agent';
 import type { SubagentDetail, SubagentJob, SubagentState } from '../../../shared/types';
-import type { PillTone } from '../components/ui/Pill';
+import type { PillTone } from './tones';
 import { errorOf } from './http';
 
 /**

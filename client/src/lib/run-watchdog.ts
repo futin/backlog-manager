@@ -1,4 +1,4 @@
-import type { PillTone } from '../components/ui/Pill';
+import type { PillTone } from './tones';
 import { formatClock } from './run-time';
 import type { OrchestratorRun, RunWatchdog, WatchdogConfig, WatchdogEventKind, WatchdogStatus } from '../../../shared/types';
 

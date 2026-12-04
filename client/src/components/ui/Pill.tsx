@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 
+import type { PillTone } from '../../lib/tones';
 import { Glyph, type GlyphName } from './Glyphs';
-
-export type PillTone = 'neutral' | 'live' | 'warn' | 'bad' | 'done';
 
 /**
  * Pill — §1's status micro-label: 11/500 at a 999 px radius
