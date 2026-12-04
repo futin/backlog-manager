@@ -5,7 +5,7 @@ import type { JiraMentionsWrite } from '../../hooks/useJiraMentions';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { dispatchReply, openDesktopJira, stopJira } from '../../lib/jira-api';
-import { replyRepos } from '../../lib/jira';
+import { replyRepos } from '../../lib/jira-branch-choice';
 import type { JiraMention, JiraMentionIssue } from '../../../../shared/types';
 import { JiraMentionModal, type MentionTicketState } from './JiraMentionModal';
 

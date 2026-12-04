@@ -10,7 +10,15 @@ import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { EFFORT_OPTIONS, LAUNCH_SURFACE_OPTIONS, MODEL_OPTIONS, modelEffortFlags, sessionUrl } from '../../lib/agents';
 import { AgentsRefusal, dispatchJira, fetchJiraDetail, fetchJiraPrompt } from '../../lib/jira-api';
-import { branchDispatchFields, displayPath, editedPromptProblem, lastJiraLink, launchFootLine, preferredBranchApplies, prefilledLine } from '../../lib/jira';
+import {
+  branchDispatchFields,
+  displayPath,
+  editedPromptProblem,
+  lastJiraLink,
+  launchFootLine,
+  preferredBranchApplies,
+  prefilledLine
+} from '../../lib/jira-branch-choice';
 import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
 import { transitionOptions } from '../../lib/jira-moves';
 import { reviewHalfLabel } from '../../lib/review-copy';

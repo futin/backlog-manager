@@ -13,31 +13,13 @@ import {
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
   JIRA_QUERY_PRESETS,
-  fetchAgeLine,
-  branchPickerOptions,
-  branchSheetDefaults,
-  branchRefusal,
-  branchDraft,
-  preferredBranchApplies,
-  lastJiraLink,
-  prefilledLine,
-  branchChoiceOf,
-  branchDispatchFields,
-  draftRefusal,
-  ticketWorktrees,
-  removeCommand,
-  repoWorktrees,
-  treeLiveKey,
-  continueOffTicket,
   JIRA_SWEEP_CALL_CEILING,
   cardAgeStamp,
   columnOf,
   crumbOf,
   crumbText,
-  displayPath,
   initialsOf,
   issueDatesLine,
-  replyRepos,
   sortForBoard,
   priorityTone,
   typeTone,
@@ -70,6 +52,26 @@ import {
   soonestBoard,
   unmappedProjects
 } from '../../client/src/lib/jira-boards';
+import {
+  fetchAgeLine,
+  branchPickerOptions,
+  branchSheetDefaults,
+  branchRefusal,
+  branchDraft,
+  preferredBranchApplies,
+  lastJiraLink,
+  prefilledLine,
+  branchChoiceOf,
+  branchDispatchFields,
+  draftRefusal,
+  ticketWorktrees,
+  removeCommand,
+  repoWorktrees,
+  treeLiveKey,
+  continueOffTicket,
+  displayPath,
+  replyRepos
+} from '../../client/src/lib/jira-branch-choice';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
 import { bandSub, progressLine, boardRowLine, failurePhrase } from '../../client/src/lib/jira-copy';
 import {
@@ -100,7 +102,7 @@ import {
   matchesBoardFilters,
   statusChips
 } from '../../client/src/lib/jira-filters';
-import { launchFootLine } from '../../client/src/lib/jira';
+import { launchFootLine } from '../../client/src/lib/jira-branch-choice';
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';

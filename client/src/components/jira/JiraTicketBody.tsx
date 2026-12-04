@@ -12,7 +12,7 @@ import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../.
 import { elapsedSince } from '../../lib/item-age';
 import { fetchJiraWorktrees, postJiraWrite, stopJira, unlinkJira } from '../../lib/jira-api';
 import { modalTree, type JiraChildrenIndex } from '../../lib/jira-lanes';
-import { ticketWorktrees } from '../../lib/jira';
+import { ticketWorktrees } from '../../lib/jira-branch-choice';
 import { childSessions } from '../../lib/jira-deck';
 import { ticketSessions } from '../../lib/jira-sessions';
 import { stripAgent, stripDelivery } from '../../lib/jira-strip';

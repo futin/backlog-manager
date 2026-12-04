@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useFetched } from '../../hooks/useFetched';
 import { useMountedRef } from '../../hooks/useMountedRef';
-import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira';
+import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
 import { fetchJiraRefs, fetchJiraWorktrees, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
