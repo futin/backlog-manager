@@ -12,18 +12,17 @@ import { EFFORT_OPTIONS, LAUNCH_SURFACE_OPTIONS, MODEL_OPTIONS, modelEffortFlags
 import {
   AgentsRefusal,
   branchDispatchFields,
-  defaultModeFor,
   displayPath,
   dispatchJira,
   editedPromptProblem,
   fetchJiraDetail,
   fetchJiraPrompt,
-  jiraWritesStand,
   lastJiraLink,
   launchFootLine,
   preferredBranchApplies,
   prefilledLine
 } from '../../lib/jira';
+import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
 import { transitionOptions } from '../../lib/jira-moves';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';

@@ -6,7 +6,8 @@ import { useJiraListFilters } from '../../hooks/useJiraListFilters';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useAction } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
-import { openDesktopJira, runChipState, type JiraChildrenIndex } from '../../lib/jira';
+import { openDesktopJira, type JiraChildrenIndex } from '../../lib/jira';
+import { runChipState } from '../../lib/jira-actions';
 import {
   LIST_CHIPS,
   DEFAULT_LIST_WINDOW,

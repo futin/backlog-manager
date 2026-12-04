@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-import { skillCommand } from '../../lib/jira';
+import { skillCommand } from '../../lib/jira-actions';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import type { GitlabMr, JiraSkill, ReviewHalf } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';

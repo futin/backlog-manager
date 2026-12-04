@@ -73,14 +73,8 @@ import {
   issueDatesLine,
   isJiraStatusPayload,
   parseJiraBoardIssues,
-  defaultModeFor,
   dispatchReply,
   replyRepos,
-  jiraSettingOf,
-  jiraWritesStand,
-  resolveJiraAction,
-  runChipState,
-  runBlockTitle,
   pickBoard,
   soonestBoard,
   sortForBoard,
@@ -90,6 +84,7 @@ import {
   statusTone
 } from '../../client/src/lib/jira';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
+import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {

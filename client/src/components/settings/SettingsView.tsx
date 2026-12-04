@@ -21,7 +21,7 @@ import type { GithubPage } from '../../lib/source-page';
 import type { JiraPage } from '../../lib/jira-page';
 import { useSettings } from '../../hooks/useSettings';
 import { EXECUTE_FINISH_OPTIONS } from '../../lib/agents';
-import { jiraSettingOf, resolveJiraAction } from '../../lib/jira';
+import { jiraSettingOf, resolveJiraAction } from '../../lib/jira-actions';
 import { mergeModeOptionLabels } from '../../lib/merge-mode';
 import { FONT_SCALES, JIRA_DEFAULT_PERMISSIONS, STALE_WINDOWS, THEMES, stopsWith, type ContentWidth, type JiraDefaultPermission, type Landing, type SettingsScope } from '../../lib/settings';
 import { EFFORTS, MODELS } from '../../../../shared/agent';

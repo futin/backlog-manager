@@ -4,7 +4,6 @@ import { elapsedSince, formatCreated } from './item-age';
 import { countdownReading, pollAge, pollProgress, polledPhrase, type PollReading } from './tracker';
 import { serviceTone } from './service-status';
 import type { StateTone } from './tones';
-import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import { DEFAULT_NAME_PATTERN, branchCarriesKey, branchNameProblem, renderBranchPattern, shellQuote, slugOf } from '../../../shared/jira-branch';
 import { JIRA_BOARD_CAP, JIRA_PROMPT_MAX, SYNC_INTERVALS, jiraActionParam } from '../../../shared/types';
 import type {
@@ -29,7 +28,6 @@ import type {
   JiraRepoDefaults,
   JiraRepoDefaultsWriteResult,
   JiraRepoRefs,
-  JiraSkill,
   ReviewSkillMr,
   JiraStatusCategory,
   JiraSessionsPayload,
@@ -37,9 +35,9 @@ import type {
   JiraIssueTransitions,
   JiraWorktree,
   JiraWorktreesPayload,
-  PermissionMode,
   Unchecked
 } from '../../../shared/types';
+import { defaultModeFor } from './jira-actions';
 
 /**
  * jira.ts — what the client says about Jira (Jira phase 2, spec §6). The one home of every derivation the Jira board, its modal, Setup and the rail chip
@@ -893,116 +891,6 @@ export function displayPath(path: string, home: string | null): string {
   if (root === '') return path;
   if (path === root) return '~';
   return path.startsWith(`${root}/`) ? `~${path.slice(root.length)}` : path;
-}
-
-/**
- * The Run chip's three states (spec §6.1, §7), for one issue against the status. Order is the spec's: a project with no mapped path is `no-repo` (dashed, the
- * title names Setup › Repositories) however the rest reads, so a `live` session on a project whose mapping was removed afterwards draws the dashed chip too —
- * the live STRIP beside it, which reads `status.live` alone, still carries the session and its Stop. Otherwise `ready`.
- *
- * **What `live` reads (Jira sessions §7.3; ruling 95; narrowed by the quiet-only Run gate, spec 2026-11-17-jira-quiet-run-gate-design.md, Design → Client).**
- * `live` means "the server would refuse a Run here", and it reads the same two sources ruling 95 unions — the sessions payload and `status.live` — because
- * each is ahead of the other in a window the chip must not offer a Start in. What changed is that a live `run` link no longer holds the key by being live:
- * the server lets a Run start beside live Runs that ALL yield (`runYields`, `shared/jira-sessions.ts` — quiet, and seen in the dashboard's latest good read),
- * so the chip does too. `live` is then any of:
- * - a `starting` reservation in `status.live` — the sessions payload cannot carry one, and the server refuses a second Start beside it;
- * - a confirmed `status.live` entry whose session the payload holds no live `run` link for — a Run the server has just confirmed and the 15 s sessions poll
- *   has not seen, which nobody can yet call quiet;
- * - a live `run` link on the key in the payload that does not yield — working, waiting on a person, not quiet yet, or unseen by the dashboard;
- * - no payload at all (not loaded yet, or a page mounted without the provider) and any `status.live` entry — so a first paint can never offer a Start the
- *   server would refuse.
- * What stays `ready` is a live `branch` or `manual` link (a session somebody started in a terminal, found by its branch), an ended link, and live Runs that
- * all yield. Reading a payload link's own `row` against the payload's own `reachable` is what keeps this the server's answer: the payload is the reconciler's
- * latest read, the same rows `reserve` reads.
- *
- * "Mapped" is the status' own `repos`: at least ONE path for the issue's project. An empty list (a hand-edited `jira.json` the server kept) is unmapped, which
- * `unmappedProjects` above does not say — it asks only whether the key is present, because the Repositories card's warning is about a key nobody has
- * touched, and the chip is about whether Start has a place to run.
- */
-export function runChipState(
-  issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
-  sessions: JiraSessionsPayload | null = null
-): 'no-repo' | 'live' | 'ready' {
-  const paths: unknown = status.repos[issue.project.key];
-  if (!Array.isArray(paths) || paths.length === 0) return 'no-repo';
-  return runHold(issue.key, status, sessions) === null ? 'ready' : 'live';
-}
-
-/**
- * The disabled chip's `title` for a `live` state — `a Run on <KEY> is <why>`, ending in the words the server's 409 (`<KEY> has a Run <why>`) ends with — or
- * `null` when the chip is not `live`. First match wins, in `runChipState`'s order: a reservation is `starting`; a confirmed entry the payload has no live link
- * for, or no payload at all, is `not quiet yet` (nothing current says otherwise); else the phrase of the NEWEST live `run` link on the key that does not
- * yield, which is the one the server's `runBlock` names too.
- */
-export function runBlockTitle(
-  issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
-  sessions: JiraSessionsPayload | null
-): string | null {
-  if (runChipState(issue, status, sessions) !== 'live') return null;
-  return `a Run on ${issue.key} is ${runHold(issue.key, status, sessions)}`;
-}
-
-/** Why a Run on `key` would be refused, in `runBlockTitle`'s words, or `null` when nothing holds it. The one body behind both exports above. */
-function runHold(key: string, status: Pick<JiraStatusPayload, 'live'>, sessions: JiraSessionsPayload | null): string | null {
-  const entry = status.live[key];
-  if (entry?.starting === true) return 'starting';
-  if (sessions === null) return entry === undefined ? null : 'not quiet yet';
-  const runs = sessions.links.filter((l) => l.key === key && l.how === 'run' && l.endedAt === null);
-  if (entry !== undefined && !runs.some((l) => l.sessionId === entry.sessionId)) return 'not quiet yet';
-  const newestFirst = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-  for (const l of newestFirst) {
-    if (!runYields(l, l.row, sessions.reachable)) return runBlockPhrase(l, l.row, sessions.reachable) ?? 'not quiet yet';
-  }
-  return null;
-}
-
-/** The slash command a skill's prompt opens with (`/jira-groom {key}` → `/jira-groom`) — the menu's quiet right-hand hint — or `null` for a prompt that is prose. */
-export function skillCommand(prompt: string): string | null {
-  const first = prompt.trimStart().split(/\s/, 1)[0];
-  return first.startsWith('/') && first.length > 1 ? first : null;
-}
-
-/**
- * The stored `jiraDefaultAction` as an action: `execute` and `context` as themselves, an id some skill on this machine holds as `{ skill }`, and anything
- * else — an id a deleted skill left behind, a hand-edited string, the empty list while the status is still loading — as `execute`. Never throws and never
- * rewrites the setting (spec §2): the clamp in `settings.ts` cannot know which ids exist, and this is the one place that can. A review skill is not a
- * default either — it needs an MR a ticket-level Run ▾ cannot name — so an id that now names one reads as `execute`, the same way a deleted skill does.
- */
-export function resolveJiraAction(setting: string, skills: readonly JiraSkill[]): JiraAction {
-  if (setting === 'execute' || setting === 'context') return setting;
-  return skills.some((k) => k.id === setting && k.group === 'run') ? { skill: setting } : 'execute';
-}
-
-/**
- * Whether a Start's refusal says a Jira write landed before it failed. The server does assign, then transition, THEN the spawn, and a failure after a landed
- * write ends its own sentence `— the assign stands` (a transition that failed after the assign) or `— the Jira writes stand` (the re-read, the re-composition
- * or the spawn) — `ASSIGN_STANDS` and `WRITES_STAND` in `jira-dispatch.service.ts`. A refusal before any write (400, 409, 503) carries neither, so the sentence
- * is the only signal the client has that the ticket has changed under a sheet that is still showing a refusal.
- */
-export function jiraWritesStand(message: string): boolean {
-  return /— the (?:assign stands|Jira writes stand)$/.test(message);
-}
-
-/** `resolveJiraAction`'s inverse: the string `Settings.jiraDefaultAction` stores for an action — a built-in's own name, or a skill's bare id. */
-export function jiraSettingOf(action: JiraAction): string {
-  return typeof action === 'string' ? action : action.skill;
-}
-
-/**
- * The permission mode the launch sheet's `Permissions` select opens on for an action (spec §7). `setting` is `Settings.jiraDefaultPermission`: a mode wins
- * for every action, `context` included; `''` (per action) gives `plan` for `context`, which opens a session to read and wait, and `acceptEdits` for `execute`
- * and for a skill, which are there to change things. NOT capped by the dashboard's ceiling — that is the sheet's job (`clampMode` over `modesUpTo`), because
- * the ceiling is a fact about the host and this is a pure function of the action and the setting. `setting` is required, so no caller can forget it and
- * quietly drop the reader's default.
- */
-export function defaultModeFor(action: JiraAction, setting: '' | PermissionMode): PermissionMode {
-  if (setting !== '') return setting;
-  // `review` edits code and pushes like `execute`, so it takes the same default (CodeRabbit spec §5.2); only `context` reads and plans. `reply` takes
-  // `acceptEdits` too, though its session writes nothing: it must run `jira.mjs` through Bash, which `plan` mode refuses, and read-only is the prompt's
-  // own rule (plan ruling R3), as `review` and `execute` rely on theirs.
-  return action === 'context' ? 'plan' : 'acceptEdits';
 }
 
 /**

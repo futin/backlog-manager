@@ -5,7 +5,7 @@ import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useParentRead } from '../../hooks/useParentRead';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
-import { jiraSettingOf, resolveJiraAction, runBlockTitle, runChipState, skillCommand } from '../../lib/jira';
+import { jiraSettingOf, resolveJiraAction, runBlockTitle, runChipState, skillCommand } from '../../lib/jira-actions';
 import { pollAge } from '../../lib/tracker';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
