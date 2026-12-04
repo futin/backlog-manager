@@ -74,6 +74,16 @@ export interface FakePr {
   state: 'OPEN' | 'CLOSED' | 'MERGED';
 }
 
+/** One workflow run on a commit, in REST's own field names, with the jobs `/actions/runs/<id>/jobs?filter=latest` answers for it. */
+export interface FakeWorkflowRun {
+  id: number;
+  workflow_id: number;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  jobs: { id: number; name: string; status: string; conclusion: string | null }[];
+}
+
 /** A repo's merge settings, as the list query reads them. Every one `true` until a case says otherwise (`setRepoSettings`). */
 export interface FakeRepoSettings {
   squashMergeAllowed: boolean;
@@ -220,12 +230,26 @@ export class FakeGithub {
   pageSize = 100;
 
   /**
-   * When set, the token this fake stands for may read pull requests but not check runs or commit statuses — a fine-grained PAT without `Checks` and
-   * `Commit statuses` on a private repo. GitHub then answers the list and the single-PR query with a `200` whose `data` is whole except for
+   * When set, the token this fake stands for may read pull requests but not check runs — any fine-grained PAT on a private repo, since none can be
+   * granted `Checks`. GitHub then answers the list and the single-PR query with a `200` whose `data` is whole except for
    * `statusCheckRollup`, `null` on every PR whose head has checks, and one `errors` entry per such PR: `type: 'FORBIDDEN'`, `CHECKS_REFUSED`, and the
    * `path` down to the refused field. The refusal is per field, so a PR without checks (`rollup: null`) draws no error — its `null` is the real answer.
    */
   refuseChecks = false;
+
+  /**
+   * Whether the token may read Actions and commit statuses beside `refuseChecks` — a fine-grained PAT can be granted `Actions: Read-only` and `Commit
+   * statuses: Read-only`, but no fine-grained PAT can be granted `Checks`, so this is the most such a token can see. Read only while `refuseChecks` is
+   * set: while it is unset the token stands for one that reads everything, and the REST endpoints answer. While `refuseChecks` is set and this is not,
+   * the workflow-run, job and commit-status reads answer GitHub's 403 with the permission it wanted — the token lookout had on 2026-12-04.
+   */
+  grantActions = false;
+
+  /** Workflow runs per `<repo>@<sha>`, each with its jobs (`addWorkflowRun`), answered by `GET /actions/runs?head_sha=` and `/actions/runs/<id>/jobs`. */
+  private readonly runs = new Map<string, FakeWorkflowRun[]>();
+  /** Commit status contexts per `<repo>@<sha>` (`setCommitStatuses`), answered by `GET /commits/<sha>/status`. */
+  private readonly statuses = new Map<string, { context: string; state: string }[]>();
+  private nextRunId = 9000;
   private listCount = 0;
 
   private nextIssue = 77;
@@ -303,6 +327,68 @@ export class FakeGithub {
     list.push(pr);
     this.pulls.set(repo, list);
     return pr;
+  }
+
+  /**
+   * Add a workflow run on `sha` — `workflow_id` 1, event `pull_request`, completed successfully, no jobs, unless `over` says otherwise. Ids grow with every
+   * run added, as GitHub's do, so a later run of the same workflow is the newer one. Each job given without an id gets the next one.
+   */
+  addWorkflowRun(
+    repo: string,
+    sha: string,
+    over: Partial<Omit<FakeWorkflowRun, 'jobs'>> & { jobs?: { name: string; status?: string; conclusion?: string | null; id?: number }[] } = {}
+  ): FakeWorkflowRun {
+    const { jobs = [], ...rest } = over;
+    const run: FakeWorkflowRun = {
+      id: this.nextRunId++,
+      workflow_id: 1,
+      event: 'pull_request',
+      status: 'completed',
+      conclusion: 'success',
+      ...rest,
+      jobs: jobs.map((j) => ({ id: j.id ?? this.nextRunId++, name: j.name, status: j.status ?? 'completed', conclusion: j.conclusion === undefined ? 'success' : j.conclusion }))
+    };
+    const key = `${repo}@${sha}`;
+    this.runs.set(key, [...(this.runs.get(key) ?? []), run]);
+    return run;
+  }
+
+  /** Set the commit status contexts `sha` carries, newest per context as GitHub's combined status keeps them. */
+  setCommitStatuses(repo: string, sha: string, statuses: { context: string; state: string }[]): void {
+    this.statuses.set(`${repo}@${sha}`, statuses);
+  }
+
+  /**
+   * The three REST reads a token without `Checks` falls back on: a commit's workflow runs, one run's jobs, a commit's combined status. `null` for any other
+   * path. A repo this fake does not know is GitHub's 404; while `refuseChecks` is set without `grantActions`, each answers the 403 GitHub sends a
+   * fine-grained token missing the permission. GitHub lists runs newest first, and so does this.
+   */
+  private actionsRoute(path: string, url: string): { status: number; payload: unknown } | null {
+    const runs = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs$/.exec(path);
+    const jobs = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
+    const status = /^\/repos\/([^/]+\/[^/]+)\/commits\/([0-9a-f]{40})\/status$/.exec(path);
+    const repo = (runs ?? jobs ?? status)?.[1];
+    if (repo === undefined) return null;
+    if (!this.knows(repo)) return { status: 404, payload: { message: 'Not Found' } };
+    if (this.refuseChecks && !this.grantActions) return { status: 403, payload: { message: CHECKS_REFUSED } };
+    if (runs !== null) {
+      const sha = new URL(url).searchParams.get('head_sha') ?? '';
+      const list = [...(this.runs.get(`${repo}@${sha}`) ?? [])].reverse();
+      return { status: 200, payload: { total_count: list.length, workflow_runs: list.map(({ jobs: _jobs, ...run }) => ({ ...run, head_sha: sha })) } };
+    }
+    if (jobs !== null) {
+      const id = Number(jobs[2]);
+      const run = [...this.runs.entries()].filter(([key]) => key.startsWith(`${repo}@`)).flatMap(([, list]) => list).find((r) => r.id === id);
+      if (run === undefined) return { status: 404, payload: { message: 'Not Found' } };
+      return { status: 200, payload: { total_count: run.jobs.length, jobs: run.jobs } };
+    }
+    const contexts = this.statuses.get(`${repo}@${status?.[2]}`) ?? [];
+    const state = contexts.some((s) => s.state === 'failure' || s.state === 'error')
+      ? 'failure'
+      : contexts.some((s) => s.state === 'pending') || contexts.length === 0
+        ? 'pending'
+        : 'success';
+    return { status: 200, payload: { state, total_count: contexts.length, statuses: contexts } };
   }
 
   /** Change some of a repo's merge settings; the rest keep their value (all `true` to begin with). */
@@ -632,6 +718,8 @@ export class FakeGithub {
     if (path === '/user') return { status: 200, payload: { login: 'futin' } };
     const pull = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/(merge|update-branch)$/.exec(path);
     if (pull !== null && method === 'PUT' && this.knows(pull[1])) return this.pullWrite(pull[1], Number(pull[2]), pull[3], body);
+    const actions = method === 'GET' ? this.actionsRoute(path, url) : null;
+    if (actions !== null) return actions;
     const extra = this.extraRepoRoute(method, path);
     if (extra !== null) return extra;
     if (path === `/repos/${FAKE_REPO}/labels`) return { status: 200, payload: TRACKER_LABELS.map((l) => ({ name: l.name })) };

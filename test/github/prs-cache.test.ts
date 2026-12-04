@@ -633,3 +633,111 @@ describe('PullRequestsService freshness around writes', () => {
     expect(gh.matching('/pulls/7/merge', 'PUT')).toHaveLength(1);
   });
 });
+
+describe('PullRequestsService — checks from Actions when the rollup is refused', () => {
+  // No fine-grained PAT can be granted `Checks` (GitHub lists the Checks API among those tokens' gaps), so a private repo's `statusCheckRollup` is refused
+  // to every one of them (lookout, 2026-12-04). `Actions: Read-only` and `Commit statuses: Read-only` CAN be granted, and the head's workflow runs, their
+  // jobs and its combined status are what the rollup would have counted for a repo whose CI is GitHub Actions.
+  function refusedRig(): Rig {
+    const r = rig();
+    r.gh.refuseChecks = true;
+    r.gh.grantActions = true;
+    return r;
+  }
+  const seven = (out: { repos: PrRepoView[] }) => view(out.repos, FAKE_REPO).prs.find((p) => p.number === 7);
+
+  it("reads a refused row's checks from its head's workflow jobs, and clears checksDetail when every refused row was answered", async () => {
+    const { gh, prs } = refusedRig();
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'pr-title' }, { name: 'checks' }, { name: 'skills' }] });
+    const out = await prs.list(NOW);
+    expect(seven(out)).toMatchObject({ checks: 'success', checkCounts: { total: 3, failing: 0, running: 0 } });
+    expect(view(out.repos, FAKE_REPO).checksDetail).toBeNull();
+  });
+
+  it('counts only the newest run of each workflow and event, so a passing rerun replaces the failed run before it', async () => {
+    const { gh, prs } = refusedRig();
+    const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+    gh.addWorkflowRun(FAKE_REPO, sha, { conclusion: 'failure', jobs: [{ name: 'test', conclusion: 'failure' }] });
+    gh.addWorkflowRun(FAKE_REPO, sha, { jobs: [{ name: 'test' }] });
+    // A second workflow, and the same workflow on another event, are checks of their own.
+    gh.addWorkflowRun(FAKE_REPO, sha, { workflow_id: 2, jobs: [{ name: 'lint' }] });
+    gh.addWorkflowRun(FAKE_REPO, sha, { event: 'push', jobs: [{ name: 'test' }] });
+    expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'success', checkCounts: { total: 3, failing: 0, running: 0 } });
+  });
+
+  it('a job not yet completed reads pending, and a failing one reads failure over it', async () => {
+    const { gh, prs } = refusedRig();
+    const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+    gh.addWorkflowRun(FAKE_REPO, sha, { status: 'in_progress', conclusion: null, jobs: [{ name: 'a' }, { name: 'b', status: 'in_progress', conclusion: null }] });
+    expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'pending', checkCounts: { total: 2, failing: 0, running: 1 } });
+    gh.addWorkflowRun(FAKE_REPO, sha, { workflow_id: 2, conclusion: 'failure', jobs: [{ name: 'c', conclusion: 'timed_out' }] });
+    clock = NOW + PR_TTL_MS;
+    expect(seven(await prs.list(clock))).toMatchObject({ checks: 'failure', checkCounts: { total: 3, failing: 1, running: 1 } });
+  });
+
+  it('a run with no jobs yet counts as one check of its own, running until it completes', async () => {
+    const { gh, prs } = refusedRig();
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { status: 'queued', conclusion: null });
+    expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'pending', checkCounts: { total: 1, failing: 0, running: 1 } });
+  });
+
+  it("counts the head's commit status contexts beside its jobs", async () => {
+    const { gh, prs } = refusedRig();
+    const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+    gh.addWorkflowRun(FAKE_REPO, sha, { jobs: [{ name: 'test' }] });
+    gh.setCommitStatuses(FAKE_REPO, sha, [
+      { context: 'deploy/preview', state: 'error' },
+      { context: 'ci/legacy', state: 'success' }
+    ]);
+    expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'failure', checkCounts: { total: 3, failing: 1, running: 0 } });
+  });
+
+  it('a head with no runs and no statuses stays unknown — another app may have checks this token cannot see — but checksDetail clears', async () => {
+    const { prs } = refusedRig();
+    const out = await prs.list(NOW);
+    expect(seven(out)).toMatchObject({ checks: 'unknown', checkCounts: null });
+    expect(view(out.repos, FAKE_REPO).checksDetail).toBeNull();
+  });
+
+  it('a token refused Actions too keeps every refused row unknown and the rollup refusal as checksDetail', async () => {
+    const { gh, prs } = refusedRig();
+    gh.grantActions = false;
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'test' }] });
+    const out = await prs.list(NOW);
+    expect(seven(out)?.checks).toBe('unknown');
+    expect(view(out.repos, FAKE_REPO).checksDetail).toBe(CHECKS_REFUSED);
+  });
+
+  it('a readable rollup sends no Actions or status request at all', async () => {
+    const { gh, prs } = rig();
+    await prs.list(NOW);
+    expect(gh.matching('/actions/runs')).toHaveLength(0);
+    expect(gh.matching('/status')).toHaveLength(0);
+  });
+
+  it('a REST limit met by the fallback sleeps the rest pool: the next read sends no Actions request until it ends, and its rows stay unknown', async () => {
+    const { gh, prs } = refusedRig();
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'test' }] });
+    const reset = Math.floor(NOW / 1000) + 3600;
+    gh.failNext = { fragment: '/actions/runs', repo: FAKE_REPO, status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }, message: 'API rate limit exceeded' };
+    const first = await prs.list(NOW);
+    expect(seven(first)?.checks).toBe('unknown');
+    expect(view(first.repos, FAKE_REPO).access).toBe('ok');
+    // Sleeps are per repo, as every PR-cache sleep is: futin/y's fallback still goes out, and only futin/x's is held.
+    const sent = gh.matching('/repos/futin/x/actions/runs').length;
+    expect(sent).toBe(1);
+    clock = NOW + PR_TTL_MS;
+    expect(seven(await prs.list(clock))?.checks).toBe('unknown');
+    expect(gh.matching('/repos/futin/x/actions/runs')).toHaveLength(sent);
+  });
+
+  it("a write's re-read and the one-PR read fill a refused row's checks the same way", async () => {
+    const { gh, prs } = refusedRig();
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'test' }] });
+    await prs.list(NOW);
+    const armed = await prs.autoMerge({ repo: FAKE_REPO, number: 7, enable: true, method: 'squash' });
+    expect(armed).toMatchObject({ ok: true, result: { pr: { checks: 'success' } } });
+    const one = await prs.readOne(FAKE_REPO, 7);
+    expect(one).toMatchObject({ ok: true, pr: { row: { checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } } } });
+  });
+});

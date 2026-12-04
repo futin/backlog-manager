@@ -2,7 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 
 import { GithubClient, isRepo, type GithubResponse } from './github.client';
 import { TrackerPollerService, failureVerdict, type Access, type FailureVerdict } from './poller.service';
-import { readPull, readPullList, setAutoMerge, type PullOne } from './pulls.query';
+import { actionsChecks, newestRuns, readPull, readPullList, setAutoMerge, type PullOne } from './pulls.query';
 import { githubToken } from './token.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
@@ -433,8 +433,9 @@ export class PullRequestsService {
       }
       return { ok: false, status: 502, error: `could not read ${repo}#${number} from GitHub` };
     }
-    this.splice(repo, openRow(res.data), number);
-    return { ok: true, pr: res.data };
+    const one = await this.oneWithChecks(repo, res.data, token, now);
+    this.splice(repo, openRow(one), number);
+    return { ok: true, pr: one };
   }
 
   /** Make `repo`'s entry due no later than `until`, whatever its TTL says — never later than a due time already set. An entry never read is due anyway. */
@@ -477,8 +478,80 @@ export class PullRequestsService {
       if (verdict !== null) this.noteSleep(repo, verdict, 'graphql');
       return null;
     }
-    this.splice(repo, openRow(res.data), number);
-    return res.data;
+    const one = await this.oneWithChecks(repo, res.data, token, now);
+    this.splice(repo, openRow(one), number);
+    return one;
+  }
+
+  /** `checksFromActions` for one PR's read — the resolve route's and a write's re-read — so a spliced row draws the checks the list read would have. */
+  private async oneWithChecks(repo: string, one: PullOne, token: string, now: number): Promise<PullOne> {
+    if (one.checksDetail === null || one.state !== 'OPEN') return one;
+    const { rows } = await this.checksFromActions(repo, [one.row], token, now);
+    return { ...one, row: rows[0] };
+  }
+
+  /**
+   * Fill each row whose `statusCheckRollup` GitHub refused (`checks: 'unknown'`) from the head commit's workflow runs, their jobs and its combined status
+   * (`actionsChecks`). The rollup is refused to EVERY fine-grained PAT on a private repo, because none can be granted `Checks`; `Actions: Read-only` and
+   * `Commit statuses: Read-only` can be, and are all these reads need (lookout, 2026-12-04). They spend the REST pool, so they keep its rules: none is sent
+   * while `rest` is asleep, and a limit one meets sleeps that pool through `noteSleep` and stops the rest of this read's fallback. A row the reads could
+   * not finish keeps `unknown`. `answered` is false when any refused row's reads failed or were not sent — the token may still lack those permissions —
+   * and true when each was answered, including an answer with nothing to count (the row then stays `unknown`, but there is no permission left to name).
+   * Sequential across rows, parallel within one: two or three requests per refused PR, and only on a read the TTL already allowed.
+   */
+  private async checksFromActions(repo: string, rows: PullRequestRow[], token: string, now: number): Promise<{ rows: PullRequestRow[]; answered: boolean }> {
+    let answered = true;
+    let stopped = false;
+    const out: PullRequestRow[] = [];
+    for (const row of rows) {
+      if (row.checks !== 'unknown') {
+        out.push(row);
+        continue;
+      }
+      if (stopped || this.sleepingUntil(repo, now, 'rest') !== null) {
+        stopped = true;
+        answered = false;
+        out.push(row);
+        continue;
+      }
+      const read = await this.readActions(repo, row.headSha, token, now);
+      if (read === 'limited') stopped = true;
+      if (read === 'limited' || read === 'failed') {
+        answered = false;
+        out.push(row);
+      } else out.push(read === null ? row : { ...row, ...read });
+    }
+    return { rows: out, answered };
+  }
+
+  /** One head's runs, status and newest runs' jobs → `actionsChecks`' answer; `'failed'` for a refused or failed read, `'limited'` for one that met a
+   *  REST limit (already slept on). */
+  private async readActions(
+    repo: string,
+    sha: string,
+    token: string,
+    now: number
+  ): Promise<Pick<PullRequestRow, 'checks' | 'checkCounts'> | null | 'failed' | 'limited'> {
+    let limited = false;
+    const ok = <T>(res: GithubResponse<T>): res is GithubResponse<T> & { data: T } => {
+      if (succeeded(res) && res.data !== null) return true;
+      const verdict = failureVerdict(res, now);
+      if (verdict !== null && verdict.sleepUntil !== null) {
+        this.noteSleep(repo, verdict, 'rest');
+        limited = true;
+      }
+      return false;
+    };
+    const [runs, status] = await Promise.all([this.client.workflowRuns(repo, sha, { token }), this.client.commitStatus(repo, sha, { token })]);
+    if (!ok(runs) || !ok(status)) return limited ? 'limited' : 'failed';
+    const newest = newestRuns(runs.data);
+    const answers = await Promise.all(newest.map((run) => this.client.runJobs(repo, run.id, { token })));
+    const jobs = new Map<number, NonNullable<(typeof answers)[number]['data']>>();
+    for (const [i, res] of answers.entries()) {
+      if (!ok(res)) return limited ? 'limited' : 'failed';
+      jobs.set(newest[i].id, res.data);
+    }
+    return actionsChecks(runs.data, jobs, status.data);
   }
 
   /**
@@ -573,15 +646,17 @@ export class PullRequestsService {
     const allowed: Record<MergeMethod, boolean> = { squash: list.squashMergeAllowed, merge: list.mergeCommitAllowed, rebase: list.rebaseMergeAllowed };
     entry.methods = MERGE_METHODS.filter((m) => allowed[m]);
     entry.autoMergeAllowed = list.autoMergeAllowed;
+    // Rows whose rollup was refused get their checks from Actions and commit statuses when the token may read those (`checksFromActions`).
+    const filled = list.checksDetail === null ? { rows: list.rows, answered: true } : await this.checksFromActions(repo, list.rows, token, now);
     // Neither is what the token may read: set or cleared by every successful list read, so granting the permission clears the Access card's row at the
-    // next poll without a restart.
-    entry.checksDetail = list.checksDetail;
+    // next poll without a restart. A refused rollup whose every row the fallback answered is not something the card needs to name: the checks are drawn.
+    entry.checksDetail = filled.answered ? null : list.checksDetail;
     // A write spliced this repo while the read was out: its rows predate that write, so they are dropped and `polledAt` — the age of the rows held —
     // stays where it was. The attempt above still counts, so the next read waits the TTL like any other.
     if (entry.splices !== splices) return;
     if (answersDue) entry.dueAt = null;
     entry.polledAt = now;
-    entry.prs = list.rows;
+    entry.prs = filled.rows;
     entry.total = list.totalCount;
   }
 

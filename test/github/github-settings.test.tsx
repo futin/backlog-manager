@@ -278,10 +278,11 @@ describe('GitHub › Settings: the Access card', () => {
     expect(text).toContain('BM_GITHUB_TOKEN');
     expect(text).toContain('Pull requests: Read and write');
     expect(text).toContain('Contents: Read and write');
-    // Check runs and commit statuses are their own permissions on a fine-grained token, and a private repo's rollup is unreadable without them (the
-    // lookout case, 2026-11-02). A note that named two of the four sent a person to fix the wrong thing.
-    expect(text).toContain('Checks: Read-only');
+    // A private repo's checks need their own permissions (the lookout case, 2026-11-02). A note that named two of the four sent a person to fix the wrong
+    // thing — and one that named `Checks` sent them looking for a permission no fine-grained token offers (2026-12-04): the board reads Actions instead.
+    expect(text).toContain('Actions: Read-only');
     expect(text).toContain('Commit statuses: Read-only');
+    expect(text).not.toContain('Checks: Read-only');
     expect(text).toMatch(/repository access/i);
     expect(text).not.toMatch(/gh[pousr]_[A-Za-z0-9]{10,}|github_pat_/);
   });
@@ -300,7 +301,7 @@ describe('GitHub › Settings: the Access card', () => {
     expect(within(c).queryByText('futin/x')).toBeNull();
     // Both repos read; a refused rollup does not make a repo unreadable.
     expect(within(c).getByText('2 repos readable.')).toBeInTheDocument();
-    expect(c.textContent).toContain('Checks: Read-only');
+    expect(c.textContent).toContain('Actions: Read-only');
   });
 
   it('a repo without access and one without checks each sit under their own row, with both pills', async () => {

@@ -216,11 +216,15 @@ successful read clears only a `graphql` sleep that has run out. `pulls.controlle
 
 - `GET /api/prs` → `PullRequestsPayload`, one view per distinct registered GitHub repo, `syncOff` a field and never a filter. Unguarded. No token is
   `{ token: false, repos: [] }`; an unreadable registry is the 503 `/api/trackers` answers. `checksDetail` is a field too, and the one partial GraphQL
-  answer the reads keep: a fine-grained token without `Checks: Read-only` and `Commit statuses: Read-only` reads a private repo's PRs in full and is refused
-  each head commit's `statusCheckRollup`, which GitHub reports as a `FORBIDDEN` on that field BESIDE the whole answer. `graphql()` keeps `data` as delivered
+  answer the reads keep: a fine-grained token reads a private repo's PRs in full and is refused
+  each head commit's `statusCheckRollup` — every one is, because no fine-grained token can be granted `Checks` — which GitHub reports as a `FORBIDDEN` on that field BESIDE the whole answer. `graphql()` keeps `data` as delivered
   and exposes the raw `errors`; `pulls.query.ts`'s `checksRefusal` accepts the answer only when the repository was delivered and EVERY error is a `FORBIDDEN`
   whose path ends at that field — then each refused row's `checks` is `unknown` (never `none`: the commit may well have checks) and GitHub's sentence is
-  `checksDetail`, set or cleared by every successful list read; any other error, or that one beside another, fails the read as before. Until 2026-11-02 the
+  `checksDetail`, set or cleared by every successful list read; any other error, or that one beside another, fails the read as before. A refused row's
+  checks are then read over REST from what a fine-grained token CAN be granted — `Actions: Read-only` and `Commit statuses: Read-only` — by
+  `PullRequestsService.checksFromActions`: the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
+  `actionsChecks` in `latestChecks`' terms; it spends the `rest` pool and keeps its sleeps, a head with nothing on it stays `unknown` (another app's checks
+  are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Until 2026-11-02 the
   client blanked `data` on any error, so three readable repos were hidden as `forbidden`. Each row's `checks` and `checkCounts` (`{ total, failing,
   running }`) come from the same rollup's `contexts(first: 100)` nodes with every superseded run dropped (`latestChecks`): GitHub's rollup keeps every check
   run of the commit, so a run a `cancel-in-progress` group cancelled, beside the rerun that passed, read `FAILURE` and `4 of 8 failing` on a PR with four
