@@ -60,7 +60,7 @@ export function GithubAccessGroup() {
       {unreadChecks.length > 0 && (
         <SettingsRow
           name="Checks not readable"
-          hint="The token reads these repos' pull requests but not their check runs or commit statuses, so every PR there shows checks unknown. Each clears on its own once it can."
+          hint="GitHub refuses these repos' check runs to the token, and it could not read their Actions workflow runs or commit statuses instead, so every PR there shows checks unknown. Each clears on its own once it can."
         />
       )}
       {unreadChecks.map((repo) => (
@@ -72,8 +72,9 @@ export function GithubAccessGroup() {
           <>
             <span className="set-hint-line">
               Give the fine-grained token repository access to these repos, with <strong>Pull requests: Read and write</strong> (list, update branch,
-              auto-merge), <strong>Contents: Read and write</strong> (merge), <strong>Checks: Read-only</strong> and{' '}
-              <strong>Commit statuses: Read-only</strong> (the checks of a private repo&apos;s PRs).
+              auto-merge), <strong>Contents: Read and write</strong> (merge), <strong>Actions: Read-only</strong> and{' '}
+              <strong>Commit statuses: Read-only</strong> (the checks of a private repo&apos;s PRs — a fine-grained token cannot be given Checks, so
+              they are read from the head commit&apos;s workflow runs and statuses).
             </span>
             <span className="set-hint-line">
               A permission or repository-access change on github.com applies to the same token with no restart. Only a new token value goes in{' '}

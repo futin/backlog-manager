@@ -1,5 +1,13 @@
 import { MERGE_METHODS, type MergeMethod, type PullRequestRow } from '../../../shared/types';
-import { GithubClient, refuseRepo, type GithubResponse, type GraphqlError } from './github.client';
+import {
+  GithubClient,
+  refuseRepo,
+  type GithubCombinedStatus,
+  type GithubResponse,
+  type GithubRunJobs,
+  type GithubWorkflowRuns,
+  type GraphqlError
+} from './github.client';
 
 /**
  * The PRs page's GraphQL (spec 2026-10-29-source-sections-design.md, "PR list freshness"): the list query, the single-PR query, the two auto-merge
@@ -13,10 +21,11 @@ import { GithubClient, refuseRepo, type GithubResponse, type GraphqlError } from
  * `repo` is checked with `isRepo` BEFORE the owner/name split, as the REST writes check theirs: a malformed one answers `status: 0` and makes no request.
  * The split values travel as GraphQL variables, never interpolated into query text.
  *
- * One partial answer is an answer here, and only one: a FORBIDDEN on `statusCheckRollup`. A fine-grained token without `Checks: Read-only` and
- * `Commit statuses: Read-only` reads a private repo's PRs in full and is refused that one field, per PR, with the rest of the answer whole — so the reads
- * below keep the list, mark each refused PR's checks `unknown` (never `none`: the commit may well have checks) and carry GitHub's sentence as
- * `checksDetail`, for the Access card to show beside the permissions that fix it. Any other error, or that one beside any other, fails the read as before:
+ * One partial answer is an answer here, and only one: a FORBIDDEN on `statusCheckRollup`. A fine-grained token reads a private repo's PRs in full and is
+ * refused that one field, per PR, with the rest of the answer whole — always, because no fine-grained token can be granted `Checks` (GitHub lists the
+ * Checks API among those tokens' gaps; 2026-12-04) — so the reads below keep the list, mark each refused PR's checks `unknown` (never `none`: the commit
+ * may well have checks) and carry GitHub's sentence as `checksDetail`. The PR cache then reads those rows' checks from Actions and commit statuses
+ * (`actionsChecks`, `PullRequestsService.checksFromActions`), and only a token refused those too leaves the sentence for the Access card. Any other error, or that one beside any other, fails the read as before:
  * the tolerance is `checksRefusal`'s, one function, and it is an error's path and type that qualify it, never its sentence.
  */
 
@@ -373,6 +382,55 @@ function latestChecks(rollup: GqlRollup, refused: boolean): NonNullable<PullRequ
     failing: runFailing + statuses.filter((s) => STATUS_FAILING.has(s)).length,
     running: runRunning + statuses.filter((s) => STATUS_RUNNING.has(s)).length
   };
+}
+
+/**
+ * A row's checks from the REST reads a token refused `statusCheckRollup` can still make (`GithubClient.workflowRuns`, `runJobs`, `commitStatus`) → the
+ * `checks` word and the counts, in `latestChecks`' terms, or `null` when they cannot be the whole truth: a page short of its `total_count` (runs, any run's
+ * jobs, or statuses), a run whose jobs were not read, or nothing at all on the commit — another app's check runs are invisible to these reads, so an
+ * empty answer says nothing, and the row stays `unknown` rather than `none`.
+ *
+ * A check is a job of the NEWEST run of each (workflow, event): a rerun is a new run of the same workflow, superseding the old one exactly as
+ * `latestChecks` drops a superseded check suite, while the same workflow fired by `push` and by `pull_request` is two suites GitHub's rollup counts apart.
+ * A run with no jobs yet (still queued) counts as one check of its own. REST spells states in lower case; they are read through the same sets as GraphQL's
+ * upper-case ones, and a status context through `STATUS_FAILING`/`STATUS_RUNNING`. The word is `latestState`'s rule minus GitHub's own state, which this
+ * path never has: failing if any check is, else pending if any is running, else success.
+ */
+export function actionsChecks(
+  runs: GithubWorkflowRuns,
+  jobs: ReadonlyMap<number, GithubRunJobs>,
+  status: GithubCombinedStatus
+): Pick<PullRequestRow, 'checks' | 'checkCounts'> | null {
+  if (runs.workflow_runs.length < runs.total_count || status.statuses.length < status.total_count) return null;
+  const counted: { running: boolean; failing: boolean }[] = [];
+  for (const run of newestRuns(runs)) {
+    const list = jobs.get(run.id);
+    if (list === undefined || list.jobs.length < list.total_count) return null;
+    const checks = list.jobs.length > 0 ? list.jobs : [run];
+    for (const c of checks) {
+      const running = RUN_RUNNING.has((c.status ?? '').toUpperCase());
+      counted.push({ running, failing: !running && c.conclusion !== null && RUN_FAILING.has(c.conclusion.toUpperCase()) });
+    }
+  }
+  for (const s of status.statuses) {
+    const state = s.state.toUpperCase();
+    counted.push({ running: STATUS_RUNNING.has(state), failing: STATUS_FAILING.has(state) });
+  }
+  if (counted.length === 0) return null;
+  const checkCounts = { total: counted.length, failing: counted.filter((c) => c.failing).length, running: counted.filter((c) => c.running).length };
+  return { checks: checkCounts.failing > 0 ? 'failure' : checkCounts.running > 0 ? 'pending' : 'success', checkCounts };
+}
+
+/** The newest run of each (workflow, event) — the runs whose jobs `actionsChecks` counts, and so the ones whose jobs the caller must read. Run ids grow
+ *  with every run GitHub creates, so the larger id of two is the newer run. */
+export function newestRuns(runs: GithubWorkflowRuns): GithubWorkflowRuns['workflow_runs'] {
+  const newest = new Map<string, GithubWorkflowRuns['workflow_runs'][number]>();
+  for (const run of runs.workflow_runs) {
+    const key = JSON.stringify([run.workflow_id, run.event]);
+    const seen = newest.get(key);
+    if (seen === undefined || run.id > seen.id) newest.set(key, run);
+  }
+  return [...newest.values()];
 }
 
 /**

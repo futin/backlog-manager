@@ -145,7 +145,7 @@ export class GithubClient {
    * `request()` exactly as REST's is, so `retryAfter` and `secondary` arrive as values. A 200 whose body carries `errors` sets `error` to their messages
    * joined, restates the first typed error `GRAPHQL_STATUS` knows as that status, and keeps `data` AS GITHUB DELIVERED IT — `null` when the whole answer
    * was refused, whole but for `null` at the refused field when one field was — with the raw `errors` beside it. GraphQL refuses per field: a fine-grained
-   * token without `Checks` and `Commit statuses` reads every PR of a private repo and is refused only its `statusCheckRollup`, and blanking `data` on that
+   * token — none can be granted `Checks` — reads every PR of a private repo and is refused only its `statusCheckRollup`, and blanking `data` on that
    * turned one unreadable field into a repo the PRs page hid (2026-11-02). The CALLER decides whether a partial answer is still an answer —
    * `pulls.query.ts`'s two reads do, for that one field and no other — and every other caller reads `error !== null` as the failure it is and never looks
    * at `data`. A 200 with neither `errors` nor `data` comes back as `status: 200, error: null, data: null` — a success with nothing in it, which every
@@ -295,6 +295,32 @@ export class GithubClient {
     const bad = refuseRepo<GithubPull>(repo, this.rate);
     if (bad !== null) return bad;
     return this.request<GithubPull>('GET', `${API}/repos/${repo}/pulls/${number}`, opts);
+  }
+
+  /**
+   * The workflow runs on one commit — `GET /actions/runs?head_sha=`, newest first, one page of 100 — and one run's jobs on its latest attempt —
+   * `/actions/runs/<id>/jobs?filter=latest` — and the commit's combined status (`/commits/<sha>/status`). The PR cache reads them only for a row whose
+   * `statusCheckRollup` GitHub refused (`checksFromActions`, `pulls.service.ts`): no fine-grained PAT can be granted `Checks`, while `Actions: Read-only` and
+   * `Commit statuses: Read-only` can, and these three need nothing else. `sha` arrives off GitHub's own answer, and is checked to be 40 lowercase hex before
+   * it is interpolated anyway, as `repo` is — a value that fails answers `status: 0` and makes no request.
+   */
+  async workflowRuns(repo: string, sha: string, opts: { token: string }): Promise<GithubResponse<GithubWorkflowRuns>> {
+    const bad = refuseRepo<GithubWorkflowRuns>(repo, this.rate) ?? refuseSha<GithubWorkflowRuns>(sha, this.rate);
+    if (bad !== null) return bad;
+    return this.request<GithubWorkflowRuns>('GET', `${API}/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`, opts);
+  }
+
+  async runJobs(repo: string, runId: number, opts: { token: string }): Promise<GithubResponse<GithubRunJobs>> {
+    const bad = refuseRepo<GithubRunJobs>(repo, this.rate);
+    if (bad !== null) return bad;
+    if (!Number.isSafeInteger(runId) || runId < 1) return refusal<GithubRunJobs>(`not a workflow run id: ${runId}`, this.rate);
+    return this.request<GithubRunJobs>('GET', `${API}/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`, opts);
+  }
+
+  async commitStatus(repo: string, sha: string, opts: { token: string }): Promise<GithubResponse<GithubCombinedStatus>> {
+    const bad = refuseRepo<GithubCombinedStatus>(repo, this.rate) ?? refuseSha<GithubCombinedStatus>(sha, this.rate);
+    if (bad !== null) return bad;
+    return this.request<GithubCombinedStatus>('GET', `${API}/repos/${repo}/commits/${sha}/status?per_page=100`, opts);
   }
 
   /** One account's permission on the repository (#595) — `GET /repos/{repo}/collaborators/{login}/permission`, whose `permission` is `admin`, `write`,
@@ -555,16 +581,17 @@ export class GithubClient {
  */
 export function refuseRepo<T>(repo: string, rate: RateLimit): GithubResponse<T> | null {
   if (isRepo(repo)) return null;
-  return {
-    status: 0,
-    data: null,
-    etag: null,
-    next: null,
-    retryAfter: null,
-    secondary: false,
-    error: `not an owner/name repository: ${JSON.stringify(repo)}`,
-    rate
-  };
+  return refusal<T>(`not an owner/name repository: ${JSON.stringify(repo)}`, rate);
+}
+
+/** `refuseRepo`'s sibling for a commit sha: `null` for 40 lowercase hex, else the same no-request refusal. */
+function refuseSha<T>(sha: string, rate: RateLimit): GithubResponse<T> | null {
+  return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? null : refusal<T>(`not a commit sha: ${JSON.stringify(sha)}`, rate);
+}
+
+/** A call refused before any request: `status: 0`, the transport failure's shape, with the reason as `error`. */
+function refusal<T>(error: string, rate: RateLimit): GithubResponse<T> {
+  return { status: 0, data: null, etag: null, next: null, retryAfter: null, secondary: false, error, rate };
 }
 
 /** `<https://api.github.com/...>; rel="next", <...>; rel="last"` → the next
@@ -611,6 +638,26 @@ export interface GithubIssue {
    *  outside `OWNER`, or a `MEMBER`/`COLLABORATOR` without a write permission read (#595) — is the one case whose body nobody trusted wrote. Optional,
    *  and absent read as "not stated", for the comment field's reason: only a hand-built issue carries none. */
   author_association?: string;
+}
+
+/** One page of a commit's workflow runs, newest first — only the fields `actionsChecks` (`pulls.query.ts`) reads. `total_count` is every run on the commit,
+ *  so a count above the page's length says the page is not the whole answer. */
+export interface GithubWorkflowRuns {
+  total_count: number;
+  workflow_runs: { id: number; workflow_id: number; event: string; status: string | null; conclusion: string | null }[];
+}
+
+/** One page of a run's jobs on its latest attempt; `total_count` as above. A job is what the Checks API calls a check run. */
+export interface GithubRunJobs {
+  total_count: number;
+  jobs: { id: number; name: string; status: string; conclusion: string | null }[];
+}
+
+/** A commit's combined status: GitHub keeps the newest status per context, and `total_count` counts the contexts. */
+export interface GithubCombinedStatus {
+  state: string;
+  total_count: number;
+  statuses: { context: string; state: string }[];
 }
 
 /** The pull-request fields the review lift reads (#411): where it merged, and what the repo's default branch is — both on `base`, so one GET answers both. */
