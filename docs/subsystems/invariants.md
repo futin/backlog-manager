@@ -2901,8 +2901,8 @@ changing the precedence has one function to change, not one function to find and
 `itemDurationMs` (`client/src/lib/run-time.ts`) is the one implementation of "how long did this item take." It measures from an item's first non-`pending`
 `stageAt` arrival — `preflight` counts, because the gate check is the orchestrator doing work on this item; only `pending`, the interval where nothing is
 happening to the item at all, is dropped — to its terminal stamp, or to `now` while the item is still moving. Every surface that prints that reading calls it
-rather than deriving its own: the run drawer's row and the Runs section's detail-pane row, through the shared `RowTime`
-(`client/src/components/board/RunRowTime.tsx`), and `aggregateRuns`' `avgItemWorkMs` (`client/src/lib/run-stats.ts`), which averages it over every merged item.
+rather than deriving its own: the Runs section's detail-pane row, through `RowTime`
+(`client/src/components/runs/RunRowTime.tsx`), and `aggregateRuns`' `avgItemWorkMs` (`client/src/lib/run-stats.ts`), which averages it over every merged item.
 Nothing else in this codebase reads it.
 
 `run-stats.ts` used to carry a second implementation of the same question, answering it by spanning an item's literal first recorded stamp to its last —

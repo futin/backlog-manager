@@ -19,7 +19,7 @@ import { prRequiredText } from '../../lib/dashboards';
 import { staleTakeover } from '../../lib/tracker';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
-import { ReviewerFields } from '../settings/ReviewerFields';
+import { ReviewerFields } from '../ui/ReviewerFields';
 import { RunOn } from '../ui/RunOn';
 import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';

@@ -8,6 +8,13 @@ import type { OrchestratorRun } from '../../../shared/types';
  */
 export type StateTone = 'amber' | 'green' | 'grey' | 'red';
 
+/**
+ * The five tones a `ui/Pill` can wear — each names a reading (`live`, `warn`, `bad`, `done`, `neutral`), never a colour. Declared here rather than in
+ * `Pill.tsx` so the derivations that pick a pill's tone (`run-stage`, `run-watchdog`, `subagents`) name it without importing from `components/`, the same
+ * direction `StateTone` already runs: `lib/` owns the vocabulary, the component draws it.
+ */
+export type PillTone = 'neutral' | 'live' | 'warn' | 'bad' | 'done';
+
 /** Exhaustive on purpose: a new `JiraSessionState` member is a type error here, not a silently grey row. */
 export function sessionTone(state: JiraSessionState): StateTone {
   switch (state) {

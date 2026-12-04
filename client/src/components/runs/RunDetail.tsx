@@ -18,7 +18,7 @@ import type { GlyphName } from '../ui/Glyphs';
 import { Pill } from '../ui/Pill';
 import { SheetHead } from '../ui/Sheet';
 import { SubagentDisclosure } from '../ui/SubagentList';
-import { RowTime } from '../board/RunRowTime';
+import { RowTime } from './RunRowTime';
 import { StageBars } from './StageBars';
 import { StageTrack } from './StageTrack';
 import type { OrchestratorArchiveRun, OrchestratorRun } from '../../../../shared/types';
@@ -36,7 +36,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * REUSE, not reinvention, is the organizing rule below: `.runs-status`
  * (RunsView's own run-level status chip), `.run-drawer-
  * item`/`.run-drawer-item-verify*` (RunDrawer's per-item chrome), and now
- * `RowTime` itself (`board/RunRowTime.tsx`) are all worn verbatim rather
+ * `RowTime` itself (`runs/RunRowTime.tsx`) are all worn verbatim rather
  * than reimplemented here. `RowTime` moved out of RunDrawer.tsx specifically
  * so this pane could stop growing its own second reading of "how long did
  * this item take": a real run (`run-20260901-112815`) once had bug-7 read a
@@ -544,7 +544,7 @@ export function RunDetail({
                 {/* The outcome pill (spec §4.6): the item's REAL stage word, toned by `stagePillTone` over the same `STAGE_TONE` the board cards read, so a
                     stage keeps one colour meaning everywhere. The old chip's glyph went with it — the word and the tone carry the reading. */}
                 <Pill tone={stagePillTone(row.stage)}>{row.stage}</Pill>
-                {/* The shared `RowTime` (board/RunRowTime.tsx), not a
+                {/* The shared `RowTime` (runs/RunRowTime.tsx), not a
                     second inline reading — see this file's own header for
                     why growing a second "how long" implementation here is
                     exactly the mistake this move exists to foreclose. */}
