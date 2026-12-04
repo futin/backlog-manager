@@ -24,7 +24,8 @@ import {
   type JiraBoardFilters,
   type JiraPanelFilters
 } from '../../lib/jira-filters';
-import { fetchJiraBoardStatuses, fetchJiraWorktrees, viewParents, laneViews, ticketWorktrees, type JiraChildrenIndex } from '../../lib/jira';
+import { fetchJiraBoardStatuses, fetchJiraWorktrees } from '../../lib/jira-api';
+import { viewParents, laneViews, ticketWorktrees, type JiraChildrenIndex } from '../../lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
 import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';

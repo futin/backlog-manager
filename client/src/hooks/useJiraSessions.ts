@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { fetchJiraSessions } from '../lib/jira';
+import { fetchJiraSessions } from '../lib/jira-api';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
 import type { JiraSessionsPayload } from '../../../shared/types';

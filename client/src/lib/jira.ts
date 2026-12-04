@@ -1,43 +1,29 @@
-import type { Settings } from './settings';
-import { errorOf, sendJson } from './http';
 import { elapsedSince, formatCreated } from './item-age';
 import { countdownReading, pollAge, pollProgress, polledPhrase, type PollReading } from './tracker';
 import { serviceTone } from './service-status';
 import type { StateTone } from './tones';
 import { DEFAULT_NAME_PATTERN, branchCarriesKey, branchNameProblem, renderBranchPattern, shellQuote, slugOf } from '../../../shared/jira-branch';
-import { JIRA_BOARD_CAP, JIRA_PROMPT_MAX, SYNC_INTERVALS, jiraActionParam } from '../../../shared/types';
+import { JIRA_BOARD_CAP, JIRA_PROMPT_MAX, SYNC_INTERVALS } from '../../../shared/types';
 import type {
-  ReviewHalf,
   JiraAccess,
   JiraAction,
   JiraBoard,
   JiraBoardFailure,
-  JiraBoardIssuesPayload,
   JiraBoardStatus,
-  JiraBoardStatusesPayload,
   JiraBranchChoice,
   JiraDispatchRequest,
-  JiraDispatchResult,
   JiraIssue,
-  JiraIssueDetail,
-  JiraIssueStatus,
   JiraLink,
   JiraParentRef,
   JiraProjectRef,
   JiraRefBranch,
   JiraRepoDefaults,
-  JiraRepoDefaultsWriteResult,
   JiraRepoRefs,
-  ReviewSkillMr,
   JiraStatusCategory,
-  JiraSessionsPayload,
   JiraStatusPayload,
-  JiraIssueTransitions,
   JiraWorktree,
-  JiraWorktreesPayload,
-  Unchecked
+  JiraWorktreesPayload
 } from '../../../shared/types';
-import { defaultModeFor } from './jira-actions';
 
 /**
  * jira.ts — what the client says about Jira (Jira phase 2, spec §6). The one home of every derivation the Jira board, its modal, Setup and the rail chip
@@ -893,259 +879,6 @@ export function displayPath(path: string, home: string | null): string {
   return path.startsWith(`${root}/`) ? `~${path.slice(root.length)}` : path;
 }
 
-/**
- * The shape guard `useJira` reads `GET /api/jira` through (`isTrackersPayload`'s role and reason). It checks what a render MAPS or READS without a
- * null-safe expression — the three collections and `armed`, the field phase 2 added (it proves a phase-2 server, so `home` is read null-safely after
- * it), and the two phase 5 added: `skills` (Settings' Dispatch row maps it, and `resolveJiraAction` reads it) and `live` (`runChipState` indexes it) —
- * because a body missing one throws a `TypeError` inside a render, and React unmounts the page when it does. A wrong-shaped ROW degrades to a
- * row that says less instead.
- *
- * Since Jira mentions it checks the `mentions` summary too, field by field: the pill popover's Mentions row prints `count` and `detail` as React children
- * (an object there throws), and `useJira`'s `nextDelay` and the row parse `polledAt` and `retryAt`. `null` (unconfigured, or the check not armed) passes, and
- * so does an ABSENT slice — a status body from before mentions, which every reader treats as `null` — but a present one of the wrong shape refuses the
- * answer.
- */
-export function isJiraStatusPayload(value: unknown): value is JiraStatusPayload {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const p = value as Record<string, unknown>;
-  const isRecord = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
-  return (
-    typeof p.configured === 'boolean' &&
-    typeof p.armed === 'boolean' &&
-    Array.isArray(p.boards) &&
-    Array.isArray(p.projects) &&
-    Array.isArray(p.skills) &&
-    isRecord(p.repos) &&
-    isRecord(p.live) &&
-    isRecord(p.calls) &&
-    (p.mentions === undefined || p.mentions === null || isMentionsSummary(p.mentions))
-  );
-}
-
-/** The status payload's `mentions` slice, every field a reader prints or parses (see `isJiraStatusPayload`). */
-function isMentionsSummary(v: unknown): boolean {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const m = v as Record<string, unknown>;
-  const stringOrNull = (x: unknown): boolean => x === null || typeof x === 'string';
-  return (
-    stringOrNull(m.polledAt) &&
-    (m.count === null || typeof m.count === 'number') &&
-    stringOrNull(m.detail) &&
-    stringOrNull(m.retryAt) &&
-    typeof m.truncated === 'boolean'
-  );
-}
-
-/**
- * The one reader of `GET /api/jira/boards/:id/issues`, for the Board page's poll (`useJiraBoard`) and the edit sheet's roots (`JiraBoardSheet`). A body with no
- * `issues` array is no answer at all, `null`, and each caller keeps its own meaning for that. A bad ROW is filtered rather than refusing the payload, because one
- * bad row must not blank a board: `key` and `summary` are the two fields both readers use without a null-safe expression. `polledAt` reads `null` unless it is a
- * string, the same "not swept yet" the server sends before the first sweep lands.
- */
-export function parseJiraBoardIssues(value: unknown): JiraBoardIssuesPayload | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const { issues, polledAt } = value as Unchecked<JiraBoardIssuesPayload>;
-  if (!Array.isArray(issues)) return null;
-  const isRow = (row: unknown): row is JiraIssue => {
-    if (typeof row !== 'object' || row === null) return false;
-    const { key, summary } = row as Unchecked<JiraIssue>;
-    return typeof key === 'string' && typeof summary === 'string';
-  };
-  // A parent sent before the server carried a type and status (a stale poll, an older server) reads as `null` for each, never `undefined`.
-  const object = (v: unknown): v is object => typeof v === 'object' && v !== null;
-  const rows = issues.filter(isRow).map((row) => {
-    if (!object(row.parent)) return row;
-    const { type, status } = row.parent as Unchecked<JiraParentRef>;
-    const parent: JiraParentRef = {
-      ...row.parent,
-      type: object(type) ? (type as JiraParentRef['type']) : null,
-      status: object(status) ? (status as JiraParentRef['status']) : null
-    };
-    return { ...row, parent };
-  });
-  return { issues: rows, polledAt: typeof polledAt === 'string' ? polledAt : null };
-}
-
-// ── The wire (Jira phase 5 — the launch sheet and the modal read one issue the same way) ────────────────────────────────────────────────────────────
-
-/**
- * The sentence a failed read or write carries: the server's `{ error }` when it sent one, else the HTTP status, else whatever the network said. The
- * reading itself is `errorOf` (lib/http.ts), the board's one reader of a refusal's sentence; a body that is not JSON reads as `null` and so falls to the status.
- */
-export async function failureOf(res: Response): Promise<string> {
-  const body: unknown = await res.json().catch(() => null);
-  return errorOf(body, `HTTP ${res.status}`);
-}
-
-/**
- * The shape guard the detail is read through (`isJiraStatusPayload`'s role and reason): the three fields a render MAPS or READS without a null-safe
- * expression. A body missing one would throw inside a render and React would unmount the whole page under the modal or sheet, so it is a failed read.
- */
-export function isIssueDetail(value: unknown): value is JiraIssueDetail {
-  if (typeof value !== 'object' || value === null) return false;
-  const d = value as Record<string, unknown>;
-  return typeof d.description === 'string' && Array.isArray(d.children) && Array.isArray(d.boards);
-}
-
-/**
- * `GET /api/jira/issue/:key`, fresh. Resolves to the detail, and rejects with `failureOf`'s sentence — or `malformed response` for a 200 whose body is not an
- * issue — so the modal and the launch sheet, which both read the same endpoint for the same transitions, word every failure identically.
- */
-export async function fetchJiraDetail(key: string): Promise<JiraIssueDetail> {
-  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  // A body that does not parse (a proxy's HTML page answering 200) reads as `null` and so falls to the guard's sentence, never the parser's own (#587).
-  const body: unknown = await res.json().catch(() => null);
-  if (!isIssueDetail(body)) throw new Error('malformed response');
-  return body;
-}
-
-/**
- * `GET /api/jira/issue/:key/transitions`, fresh — the board's drag reads it on every lift: the issue's current status and the transitions it offers, one
- * Jira call where `fetchJiraDetail` costs three. Rejects with `failureOf`'s sentence, or `malformed response` for a 200 whose body lacks a status name or a
- * transitions array — the two fields `transitionZones` reads.
- */
-export async function fetchJiraTransitions(key: string): Promise<JiraIssueTransitions> {
-  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}/transitions`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body: unknown = await res.json().catch(() => null);
-  if (!isIssueTransitions(body)) throw new Error('malformed response');
-  return body;
-}
-
-function isIssueTransitions(value: unknown): value is JiraIssueTransitions {
-  if (typeof value !== 'object' || value === null) return false;
-  const d = value as Record<string, unknown>;
-  const status = d.status as Record<string, unknown> | null | undefined;
-  return typeof status === 'object' && status !== null && typeof status.name === 'string' && Array.isArray(d.transitions);
-}
-
-/**
- * POSTs one issue write and resolves when it LANDED: a non-OK answer rejects with `failureOf`'s sentence, a dropped request with the network's own error.
- * The 200's body is not read — `reread: false` is the SERVER's re-read failing after the write stood, and must not turn a landed write into an error.
- * Lifted from the ticket body when the board's drag became its second caller.
- */
-export async function postJiraWrite(path: 'assign' | 'transition', body: Record<string, string>): Promise<void> {
-  const res = await sendJson(`/api/jira/issue/${path}`, body);
-  if (!res.ok) throw new Error(await failureOf(res));
-}
-
-/**
- * `GET /api/jira/prompt` — exactly what Copy prompt copies and Start sends, as text. `text/plain` on success, so this reads `.text()`, never `.json()`;
- * a refusal is the usual `{ error }` and rejects with its sentence (`unknown skill s_…`, `prompt too long`, `<branch> exists — switch to Continue`). The query
- * is built by `URLSearchParams`, so the repository's slashes and a skill's colon are escaped exactly once, here.
- *
- * `branch` is the sheet's choice and `mode` always rides (the route 400s without it). The other four go out only with the modes they belong to — `base` with
- * `new`, `target` with `continue` and only when set (the MR's target and the review's base), `openMr` and `review` only when true — because the server
- * refuses a field that does not belong (`base is only for a new branch`) rather than ignoring it, so a client that sent every field blank would be refused
- * for the ones it did not mean.
- */
-export async function fetchJiraPrompt(
-  key: string,
-  action: JiraAction,
-  repo: string,
-  branch: JiraBranchChoice,
-  review?: { half: ReviewHalf; mr: { project: string; iid: number } } | { skillMr: ReviewSkillMr }
-): Promise<string> {
-  const query = new URLSearchParams({ key, action: jiraActionParam(action), repo, mode: branch.mode });
-  // A review names its MR and half on the query (CodeRabbit spec §5.4, §6): the preview only shapes them, the dispatch route is what resolves the MR.
-  if (review !== undefined && 'skillMr' in review) {
-    // A review SKILL carries the MR's five values and no half (spec §5): the server composes `{mr.*}` from them and re-checks them against its cache.
-    query.set('mrProject', review.skillMr.project);
-    query.set('mrIid', String(review.skillMr.iid));
-    query.set('mrUrl', review.skillMr.url);
-    query.set('mrSource', review.skillMr.source);
-    query.set('mrTarget', review.skillMr.target);
-  } else if (review !== undefined) {
-    query.set('mrProject', review.mr.project);
-    query.set('mrIid', String(review.mr.iid));
-    query.set('half', review.half);
-  }
-  if (branch.mode !== 'none') {
-    query.set('branch', branch.branch);
-    if (branch.mode === 'new') query.set('base', branch.base);
-    if (branch.openMr) query.set('openMr', 'true');
-    if (branch.review) query.set('review', 'true');
-    if (branch.mode === 'continue' && branch.target !== null) query.set('target', branch.target);
-  }
-  const res = await fetch(`/api/jira/prompt?${query.toString()}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  return res.text();
-}
-
-/**
- * `GET /api/jira/refs` — one mapped repo's branches for the launch sheet's picker. `key` marks the ticket's own branches and is left off the query when `null`
- * (the route treats an EMPTY `key` as invalid, so absent and empty are not interchangeable). An unreadable repo is a 200 with `available: false`, not a
- * rejection; this rejects only on a refusal (`<repo> is not mapped`) or a body that is not refs at all.
- */
-export async function fetchJiraRefs(repo: string, key: string | null): Promise<JiraRepoRefs> {
-  const query = new URLSearchParams({ repo });
-  if (key !== null) query.set('key', key);
-  const res = await fetch(`/api/jira/refs?${query.toString()}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Partial<JiraRepoRefs> | null;
-  if (typeof body !== 'object' || body === null || typeof body.repo !== 'string' || typeof body.available !== 'boolean') throw new Error('malformed response');
-  return body as JiraRepoRefs;
-}
-
-/**
- * `GET /api/jira/statuses?board=<id>` — the board's workflow statuses for the Status filter. Rejects with the server's sentence, or `malformed response`
- * without a `statuses` array; an entry that is not a `{ name, category }` is dropped rather than failing the read, since the chips are only a convenience.
- */
-export async function fetchJiraBoardStatuses(board: string): Promise<JiraIssueStatus[]> {
-  const res = await fetch(`/api/jira/statuses?board=${encodeURIComponent(board)}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Unchecked<JiraBoardStatusesPayload> | null;
-  if (typeof body !== 'object' || body === null || !Array.isArray(body.statuses)) throw new Error('malformed response');
-  return body.statuses.filter(
-    (st): st is JiraIssueStatus =>
-      typeof st === 'object' && st !== null && typeof st.name === 'string' && st.name !== '' && ['new', 'indeterminate', 'done'].includes(st.category)
-  );
-}
-
-/** `GET /api/jira/worktrees` — every working tree of every mapped repo. Rejects with the server's sentence, or `malformed response` without both lists. */
-export async function fetchJiraWorktrees(): Promise<JiraWorktreesPayload> {
-  const res = await fetch('/api/jira/worktrees');
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Partial<JiraWorktreesPayload> | null;
-  if (typeof body !== 'object' || body === null || !Array.isArray(body.worktrees) || !Array.isArray(body.unavailable)) throw new Error('malformed response');
-  return body as JiraWorktreesPayload;
-}
-
-/**
- * `GET /api/jira/projects` — the Jira projects Setup's `Jira project` pickers offer. Rejects with the sentence the page shows under the empty picker: the
- * server's own `{ error }` when it sent one, else the HTTP status; `malformed response` when the body is not a list at all. A row without a string `key`
- * and `name` is dropped rather than failing the read — `parseJiraBoardIssues`'s rule for a list a person picks from, where one bad row must not blank the
- * picker.
- */
-export async function fetchJiraProjects(): Promise<JiraProjectRef[]> {
-  let res: Response;
-  try {
-    res = await fetch('/api/jira/projects');
-  } catch {
-    throw new Error('the project list could not be read — the server did not answer');
-  }
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorOf(body, `the project list could not be read (HTTP ${res.status})`));
-  if (!Array.isArray(body)) throw new Error('the project list could not be read — malformed response');
-  return body.filter((r): r is JiraProjectRef => r !== null && typeof r === 'object' && typeof r.key === 'string' && typeof r.name === 'string');
-}
-
-/**
- * `POST /api/jira/repo-defaults`. BOTH keys always go out, `null` for unset: the server treats the body as a full replace of the path's entry, so leaving a key
- * off would not mean "keep it" — and a client that sent only the one it edited would have no way to say the other was already empty. Resolves to the entry as
- * stored (the path normalised); rejects with the server's sentence.
- */
-export async function saveRepoDefaults(
-  path: string,
-  base: string | null,
-  namePattern: string | null
-): Promise<JiraRepoDefaultsWriteResult> {
-  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern });
-  if (!res.ok) throw new Error(await failureOf(res));
-  return (await res.json()) as JiraRepoDefaultsWriteResult;
-}
-
 // ── The branch choice (Jira repo/branch, spec §5) ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -1441,32 +1174,6 @@ export function removeCommand(t: JiraWorktree): string {
 }
 
 /**
- * A refusal from an agents route: the server's sentence as `message`, plus the `half` its 409 named when a review's dispatch finds a session live on the MR's
- * branch (`'trigger'` — the half the sheet should now offer). The sheet reads the field, never the sentence, to switch (spec §5, "409 switch"); every other
- * refusal leaves `half` undefined.
- */
-export class AgentsRefusal extends Error {
-  constructor(
-    message: string,
-    readonly half?: ReviewHalf
-  ) {
-    super(message);
-    this.name = 'AgentsRefusal';
-  }
-}
-
-/** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`) as an `AgentsRefusal`. */
-async function postAgents<T>(path: string, body: unknown): Promise<T> {
-  const res = await sendJson(path, body);
-  if (!res.ok) {
-    const refusal: unknown = await res.json().catch(() => null);
-    const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
-    throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
-  }
-  return (await res.json()) as T;
-}
-
-/**
  * Why the launch sheet's EDITED prompt cannot be sent, or `null` when it can — the dispatch route's own two refusals in its words, so Start is disabled with
  * the sentence the server would answer. Blank is whitespace only (the route trims before it checks); the cap counts UTF-16 units, as the route's `.length` does.
  */
@@ -1474,67 +1181,6 @@ export function editedPromptProblem(text: string): string | null {
   if (text.trim() === '') return 'the prompt is empty';
   if (text.length > JIRA_PROMPT_MAX) return 'prompt too long';
   return null;
-}
-
-/** `POST /api/agents/dispatch-jira` — the launch sheet's Start. Rejects with the server's sentence (a 409 for a key that already has a live session, say). */
-export function dispatchJira(req: JiraDispatchRequest): Promise<JiraDispatchResult> {
-  return postAgents<JiraDispatchResult>('/api/agents/dispatch-jira', req);
-}
-
-/**
- * `POST /api/agents/jira-stop` — Stop one named session: a ticket can hold several live ones, so the body names which. Resolves when the dashboard accepted it;
- * rejects with the server's sentence (a 409 for a session id that is not live on the key, say).
- */
-export async function stopJira(key: string, sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-stop', { key, sessionId });
-}
-
-/**
- * `GET /api/jira/sessions` — every link, live and ended. `open` adds `?open=1`, which is the Jira section saying a page is on screen (what quickens the
- * server's reconciler); the rail badge's own read leaves it off. Rejects with `failureOf`'s sentence, or `malformed response` for a body without `links`.
- */
-export async function fetchJiraSessions(open: boolean): Promise<JiraSessionsPayload> {
-  const res = await fetch(open ? '/api/jira/sessions?open=1' : '/api/jira/sessions');
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body: unknown = await res.json().catch(() => null);
-  if (typeof body !== 'object' || body === null || !Array.isArray((body as { links?: unknown }).links)) throw new Error('malformed response');
-  return body as JiraSessionsPayload;
-}
-
-/** `POST /api/agents/jira-unlink` — drop one `branch` link (C9). A `run` link is refused with a 409 and the server's sentence. */
-export async function unlinkJira(key: string, sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-unlink', { key, sessionId });
-}
-
-/** `POST /api/agents/jira-open-desktop` — the dashboard's own hand-over to the Desktop app, guarded there (C2). Rejects with the server's sentence. */
-export async function openDesktopJira(sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-open-desktop', { sessionId });
-}
-
-/**
- * The launch a mention's `Draft a reply` makes, with no sheet (plan ruling R3): the launch sheet's defaults for model, effort and permission, remote control
- * on, and no `surface` (a dashboard launch). `mode`, `assign` and `transitionId` are sent EXPLICITLY, as `'none'`, `false` and `null`: the server refuses a
- * `reply` body that omits them or carries anything else (ruling R2), so a read-only drafting session can never get a worktree, an assign, a transition or an
- * edited prompt — which could carry thread text — from this call.
- */
-export function dispatchReply(
-  key: string,
-  repo: string,
-  settings: Pick<Settings, 'dispatchDefaultModel' | 'dispatchDefaultEffort' | 'jiraDefaultPermission'>
-): Promise<JiraDispatchResult> {
-  const { dispatchDefaultModel: model, dispatchDefaultEffort: effort } = settings;
-  return dispatchJira({
-    key,
-    repo,
-    action: 'reply',
-    assign: false,
-    transitionId: null,
-    mode: 'none',
-    ...(model === '' ? {} : { model }),
-    ...(effort === '' ? {} : { effort }),
-    permissionMode: defaultModeFor('reply', settings.jiraDefaultPermission),
-    remoteControl: true
-  });
 }
 
 /**

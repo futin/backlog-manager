@@ -4,7 +4,8 @@ import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import type { JiraMentionsWrite } from '../../hooks/useJiraMentions';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
-import { dispatchReply, openDesktopJira, replyRepos, stopJira } from '../../lib/jira';
+import { dispatchReply, openDesktopJira, stopJira } from '../../lib/jira-api';
+import { replyRepos } from '../../lib/jira';
 import type { JiraMention, JiraMentionIssue } from '../../../../shared/types';
 import { JiraMentionModal, type MentionTicketState } from './JiraMentionModal';
 

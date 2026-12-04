@@ -1,17 +1,8 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 
 import { useFetched, type Fetched } from '../../hooks/useFetched';
-import {
-  branchChoiceOf,
-  branchDraft,
-  branchPickerOptions,
-  continueOffTicket,
-  displayPath,
-  draftRefusal,
-  fetchAgeLine,
-  fetchJiraRefs,
-  type BranchDraft
-} from '../../lib/jira';
+import { branchChoiceOf, branchDraft, branchPickerOptions, continueOffTicket, displayPath, draftRefusal, fetchAgeLine, type BranchDraft } from '../../lib/jira';
+import { fetchJiraRefs } from '../../lib/jira-api';
 import { jiraActionParam } from '../../../../shared/types';
 import type { JiraAction, JiraBranchChoice, JiraRefBranch, JiraRepoDefaults, JiraRepoRefs } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';

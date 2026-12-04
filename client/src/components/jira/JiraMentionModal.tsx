@@ -16,7 +16,8 @@ import type { JiraMentionsWrite, JiraReplyWrite } from '../../hooks/useJiraMenti
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNarrow } from '../../hooks/useNarrow';
 import { elapsedSince } from '../../lib/item-age';
-import { fetchJiraDetail, statusTone } from '../../lib/jira';
+import { fetchJiraDetail } from '../../lib/jira-api';
+import { statusTone } from '../../lib/jira';
 import { askedAge, chipMentions, draftState, fetchJiraThread, replyMarkdown, replyTo, threadFold } from '../../lib/jira-mentions';
 import { openButtons } from '../../lib/jira-sessions';
 import { renderMarkdown } from '../../lib/markdown';

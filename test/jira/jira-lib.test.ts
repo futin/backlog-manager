@@ -9,22 +9,12 @@ import { act, renderHook } from '@testing-library/react';
 import { setJiraPage, useJiraPage } from '../../client/src/hooks/useJiraPage';
 import {
   JIRA_429_RED_MS,
-  failureOf,
   jiraPollReading,
   boardPollReading,
   JIRA_BOARD_FILTER_FROM,
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
   JIRA_QUERY_PRESETS,
-  dispatchJira,
-  fetchJiraDetail,
-  fetchJiraTransitions,
-  fetchJiraProjects,
-  fetchJiraPrompt,
-  fetchJiraRefs,
-  fetchJiraSessions,
-  fetchJiraWorktrees,
-  saveRepoDefaults,
   fetchAgeLine,
   branchPickerOptions,
   branchSheetDefaults,
@@ -41,8 +31,6 @@ import {
   repoWorktrees,
   treeLiveKey,
   continueOffTicket,
-  stopJira,
-  postJiraWrite,
   JIRA_SWEEP_CALL_CEILING,
   bandSub,
   laneBoard,
@@ -71,9 +59,6 @@ import {
   displayPath,
   initialsOf,
   issueDatesLine,
-  isJiraStatusPayload,
-  parseJiraBoardIssues,
-  dispatchReply,
   replyRepos,
   pickBoard,
   soonestBoard,
@@ -83,6 +68,23 @@ import {
   typeTone,
   statusTone
 } from '../../client/src/lib/jira';
+import {
+  failureOf,
+  dispatchJira,
+  fetchJiraDetail,
+  fetchJiraTransitions,
+  fetchJiraProjects,
+  fetchJiraPrompt,
+  fetchJiraRefs,
+  fetchJiraSessions,
+  fetchJiraWorktrees,
+  saveRepoDefaults,
+  stopJira,
+  postJiraWrite,
+  isJiraStatusPayload,
+  parseJiraBoardIssues,
+  dispatchReply
+} from '../../client/src/lib/jira-api';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
 import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';

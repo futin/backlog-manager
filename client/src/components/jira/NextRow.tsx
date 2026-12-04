@@ -5,7 +5,7 @@ import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useAction } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
 import type { DeliveryNext } from '../../lib/delivery';
-import { openDesktopJira } from '../../lib/jira';
+import { openDesktopJira } from '../../lib/jira-api';
 import { openButtons, type SessionLink } from '../../lib/jira-sessions';
 import { reviewChangesBlock, reviewGateText, reviewHalfLabel, reviewRowText } from '../../lib/review-copy';
 import { reviewState } from '../../../../shared/review';

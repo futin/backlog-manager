@@ -3,7 +3,7 @@ import { useAction } from '../../hooks/useAction';
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useNarrow } from '../../hooks/useNarrow';
 import { ticketDelivery } from '../../lib/delivery';
-import { openDesktopJira } from '../../lib/jira';
+import { openDesktopJira } from '../../lib/jira-api';
 import { deckCrumb, deckTally, type DeckEntry } from '../../lib/jira-deck';
 import { openButtons, stripTitle } from '../../lib/jira-sessions';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
