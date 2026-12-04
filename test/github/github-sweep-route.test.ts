@@ -122,6 +122,37 @@ describe('POST /api/github/sweep', () => {
     expect(JSON.stringify(res.body)).not.toContain('tok"');
   });
 
+  // 2026-12-04: a press joining the boot sweep answered at the bound while that sweep still walked the rest; the payload must say which it still owes.
+  it('GET /api/trackers names the repos a running sweep still owes as syncing, and none once it ends', async () => {
+    await build([FAKE_REPO, OTHER, OFF_REPO], { intervals: { [FAKE_REPO]: '5m', [OTHER]: '5m', [OFF_REPO]: 'off' } });
+    const target = poller as unknown as { syncRepo(repo: string, token: string): Promise<void> };
+    const real = target.syncRepo.bind(poller);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    jest.spyOn(target, 'syncRepo').mockImplementation(async (repo, token) => {
+      if (repo === OTHER) await held;
+      return real(repo, token);
+    });
+    const press = poller.sweepNow();
+    await waitFor(() => poller.syncing(OTHER) && !poller.syncing(FAKE_REPO));
+    const syncingOf = (body: { projects: { repo: string | null; syncing: boolean }[] }) => Object.fromEntries(body.projects.map((p) => [p.repo, p.syncing]));
+    const mid = await request(app.getHttpServer()).get('/api/trackers').expect(200);
+    expect(syncingOf(mid.body)).toEqual({ [FAKE_REPO]: false, [OTHER]: true, [OFF_REPO]: false });
+    release();
+    await press;
+    const after = await request(app.getHttpServer()).get('/api/trackers').expect(200);
+    expect(syncingOf(after.body)).toEqual({ [FAKE_REPO]: false, [OTHER]: false, [OFF_REPO]: false });
+  });
+
+  it('a sync that throws ends the sweep owing nothing, so no repo after it reads syncing', async () => {
+    await build([FAKE_REPO, OTHER], { intervals: { [FAKE_REPO]: '5m', [OTHER]: '5m' } });
+    jest.spyOn(poller as unknown as { syncRepo(repo: string, token: string): Promise<void> }, 'syncRepo').mockRejectedValue(new Error('boom'));
+    (poller as unknown as { forceNow: Set<string> }).forceNow.add(FAKE_REPO).add(OTHER);
+    await expect((poller as unknown as { sweep(): Promise<void> }).sweep()).rejects.toThrow('boom');
+    expect(poller.syncing(FAKE_REPO)).toBe(false);
+    expect(poller.syncing(OTHER)).toBe(false);
+  });
+
   it('two concurrent presses make one call per repo', async () => {
     await build([FAKE_REPO, OTHER], { intervals: { [FAKE_REPO]: '5m', [OTHER]: '5m' } });
     await Promise.all([sweep().expect(200), sweep().expect(200)]);

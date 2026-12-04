@@ -32,7 +32,7 @@ function platform(over: Partial<TrackerPlatform> = {}): TrackerPlatform {
 }
 
 function row(over: Partial<TrackerProjectRow> = {}): TrackerProjectRow {
-  return { name: 'alpha', path: '/abs/alpha', source: 'github', repo: 'futin/alpha', polledAt: ago(5_000), access: 'ok', detail: null, interval: null, connect: null, ...over };
+  return { name: 'alpha', path: '/abs/alpha', source: 'github', repo: 'futin/alpha', polledAt: ago(5_000), access: 'ok', detail: null, interval: null, connect: null, syncing: false, ...over };
 }
 
 const beta = (over: Partial<TrackerProjectRow> = {}) => row({ name: 'beta', path: '/abs/beta', repo: 'futin/beta', ...over });
@@ -314,6 +314,23 @@ describe('Sync now and a row’s sync icon', () => {
     expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({ repo: 'futin/beta' });
     expect(within(screen.getAllByTestId('tracker-row')[1]!).getByText('syncing…')).toBeInTheDocument();
     await act(async () => answer({ ok: true, status: 200, body: {} }));
+  });
+
+  // 2026-12-04: a press after a restart joined the boot sweep, answered at the 20 s bound, and the popover re-enabled over rows reading `not polled yet`.
+  it('while the server still owes a repo its sync, that row reads syncing… and every button is down with the reason in its title', async () => {
+    const { update } = renderChip(payload([row({ polledAt: ago(1_000) }), beta({ polledAt: null, syncing: true })]));
+    await user.click(chip());
+    const rows = screen.getAllByTestId('tracker-row');
+    expect(within(rows[0]!).getByText('polled 1 s ago')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('syncing…')).toBeInTheDocument();
+    expect(syncNow()).toBeDisabled();
+    expect(syncNow()).toHaveAttribute('title', 'a sync is running');
+    expect(screen.getByRole('button', { name: 'Sync futin/alpha' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sync futin/alpha' })).toHaveAttribute('title', 'a sync is running');
+    update(payload([row({ polledAt: ago(1_000) }), beta({ polledAt: ago(500) })]));
+    expect(within(screen.getAllByTestId('tracker-row')[1]!).getByText('polled 0 s ago')).toBeInTheDocument();
+    expect(syncNow()).toBeEnabled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('an off repo’s icon is disabled with the title `sync is off`', async () => {

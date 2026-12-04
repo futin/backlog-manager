@@ -131,7 +131,11 @@ function TrackerPopover({
   onOpenSettings: (() => void) | undefined;
   onClose: () => void;
 }) {
-  const busy = sweep.pending !== null;
+  // A sweep the server is still walking (`row.syncing`) keeps the buttons down as a press does: pressing then would only join it (`sweepNow`), and the
+  // rows already say which repos it still owes. Without it a press after a restart joined the boot sweep, answered at the 20 s bound, and re-enabled
+  // everything over rows reading `not polled yet` — as though the press had skipped them (2026-12-04).
+  const sweeping = rows.some((r) => r.syncing);
+  const busy = sweep.pending !== null || sweeping;
   const interval = fastestInterval(rows);
   const last = newestAge(rows, now);
   const login = platform === undefined ? null : platform.login;
@@ -145,7 +149,7 @@ function TrackerPopover({
         tone={tone}
         status={tone === 'red' ? 'not connected · github.com' : 'connected · github.com'}
         busy={busy}
-        disabledReason={platform === undefined ? 'no token' : sweep.blocked}
+        disabledReason={platform === undefined ? 'no token' : (sweep.blocked ?? (sweeping ? 'a sync is running' : null))}
         notice={sweep.notice}
         onSync={() => sweep.run()}
         figures={[
@@ -170,7 +174,7 @@ function TrackerPopover({
           const reason = accessReason(row);
           const name = row.repo ?? row.name;
           const polled = pollAge(row.polledAt, now);
-          const mine = sweep.pending === name;
+          const mine = sweep.pending === name || row.syncing;
           return (
             <div className="tracker-row" data-testid="tracker-row" key={row.path}>
               <span className="tracker-row-text">
@@ -186,7 +190,7 @@ function TrackerPopover({
                 type="button"
                 className="tracker-sync"
                 aria-label={`Sync ${name}`}
-                title={off ? 'sync is off' : row.repo === null ? 'repo not resolved' : (sweep.blocked ?? `Sync ${name} now`)}
+                title={off ? 'sync is off' : row.repo === null ? 'repo not resolved' : (sweep.blocked ?? (sweeping ? 'a sync is running' : `Sync ${name} now`))}
                 disabled={off || row.repo === null || busy || sweep.blocked !== null}
                 onClick={() => sweep.run(name)}
               >

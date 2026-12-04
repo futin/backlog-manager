@@ -15,6 +15,10 @@ import { useWindowFocus } from './useWindowFocus';
  * shows a bar stuck full for up to a cycle. The slack covers the sweep's own two requests per repo.
  *
  * - **The floor while a sweep is still landing** — see `nextDelay`: the server stamps repos one at a time, so an answer can catch half a sweep.
+ * - **While the server says a repo is syncing** (`row.syncing`), the floor. The stamps cannot say it: after a restart the boot sweep reads repos one at a
+ *   time and a cold one costs seconds, so an answer early in it held two stamps a cycle away and seven `null`s, and the deadline from those two left the
+ *   popover reading `not polled yet` for five minutes after the sweep had finished them all (2026-12-04). The server knows which repos its running sweep
+ *   still owes; while any is owed, the next ask is one second out.
  * - **A one-second floor.** A stamp already older than a cycle (a background tab, a server restarting) would put the deadline in the past; firing at
  *   once and getting the same stale stamp back would loop. One second is the chip's own tick, so nothing faster could show.
  * - **One cycle** from now when no github row has polled yet, and after an error — there is no stamp to aim at, and a failed read retried faster than the
@@ -73,6 +77,8 @@ export interface TrackersState {
  */
 function nextDelay(data: TrackersPayload, now: number): number | null {
   if (!hasSyncingTracker(data.projects)) return null;
+  // A sweep the server is still walking: its next stamp lands within seconds, not a cycle — see "While the server says a repo is syncing" above.
+  if (data.projects.some((p) => p.syncing)) return MIN_DELAY_MS;
   let stamped = false;
   let deadline = Infinity;
   let due = false;

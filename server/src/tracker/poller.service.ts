@@ -427,6 +427,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private lastSweepEndAt: number | null = null;
   /** Repos a "Sync now" asked to have synced whether or not they are due. Taken (and emptied) by the next sweep before its first await. */
   private readonly forceNow = new Set<string>();
+  /**
+   * The repos the sweep now running will still sync: every repo it judged due (or was pressed for) at its top, each dropped the moment its own sync
+   * settles, and emptied when the sweep ends however it ends. Read by `syncing`, so a popover read mid-sweep can say `syncing…` on a repo the sweep has not
+   * reached yet instead of `not polled yet`. A sweep reads its repos one after another and a cold one costs seconds each (the 2026-12-04 restart took 2¾
+   * minutes over nine repos), and a press joining that sweep answers after `GITHUB_SWEEP_WAIT_MS` — so without this the popover drew a half-done sweep as if
+   * the press had skipped the rest.
+   */
+  private readonly owed = new Set<string>();
 
   private readonly repos = new Map<string, RepoState>();
 
@@ -554,6 +562,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   sweepTargets(repo?: string): string[] {
     const now = Date.now();
     return this.connectedRepos().filter((r) => (repo === undefined || r === repo) && intervalFor(r) !== 'off' && this.sleepEnd(r, now) === null);
+  }
+
+  /** Whether the sweep now running still owes `repo` a sync — queued behind another repo, or being read right now. See `owed`. */
+  syncing(repo: string): boolean {
+    return this.owed.has(repo);
   }
 
   /** The later of a repo's hourly and secondary sleep ends when either is still ahead of `now`, else `null`. */
@@ -964,16 +977,23 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Due-ness is judged once, up front, against the settings as they read at the top of the tick; a setting changed mid-tick is honoured from the NEXT
     // tick, and a sync already in flight for a repo just switched off finishes normally rather than being abandoned half-absorbed (Review Focus 2).
     const now = Date.now();
-    for (const repo of repos) {
-      if (!forced.has(repo) && !this.due(repo, intervalFor(repo), now)) continue;
-      const state = this.stateOf(repo);
-      // The asleep early return in `syncRepo` makes no request, so it must not count as an attempt — see `lastSyncAt`.
-      const asleep = this.asleep(state);
-      try {
-        await this.syncRepo(repo, token);
-      } finally {
-        if (!asleep) state.lastSyncAt = Date.now();
+    const run = repos.filter((repo) => forced.has(repo) || this.due(repo, intervalFor(repo), now));
+    for (const repo of run) this.owed.add(repo);
+    try {
+      for (const repo of run) {
+        const state = this.stateOf(repo);
+        // The asleep early return in `syncRepo` makes no request, so it must not count as an attempt — see `lastSyncAt`.
+        const asleep = this.asleep(state);
+        try {
+          await this.syncRepo(repo, token);
+        } finally {
+          if (!asleep) state.lastSyncAt = Date.now();
+          this.owed.delete(repo);
+        }
       }
+    } finally {
+      // A sync that threw ends the sweep; the repos after it are no longer owed by anything, and must not read `syncing…` until the next one.
+      this.owed.clear();
     }
 
     // No successor when nothing will ever be due again — every repo `off` and its cold attempt spent. That is the disarm; `arm()` restarts the chain the
