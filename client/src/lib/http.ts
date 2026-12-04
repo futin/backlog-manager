@@ -2,7 +2,7 @@
  * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, and how a JSON write goes out.
  *
  * Both used to live where they were first needed — `errorOf` and `postJson` were exported from `components/jira/JiraBoardSheet.tsx` and imported by three
- * sibling components, while `failureOf` (lib/jira.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
+ * sibling components, while `failureOf` (lib/jira-api.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
  * different rules for an empty sentence (#376). They live here now, and every reader of a refusal's sentence goes through `errorOf`.
  *
  * Imports nothing — not from `components/`, `hooks/` or another `lib/` file — so any of them can import it without growing an edge.

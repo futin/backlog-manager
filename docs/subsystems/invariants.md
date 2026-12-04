@@ -2060,7 +2060,7 @@ enabled a moment later is a worse thing to look at than none. The gate is asked 
 block is read before the path, so a `Start` is never drawn and then withdrawn the moment a repository is picked. `Copy prompt` is gated by nothing but the
 preview: it waits for the prompt to load, and is absent only where the browser has no clipboard API, in which case the preview stays a selectable text.
 
-Everything else about the chip is the per-item ladder in a smaller shape, decided in one place (`runChipState`, `lib/jira.ts`, read from the shell's status):
+Everything else about the chip is the per-item ladder in a smaller shape, decided in one place (`runChipState`, `lib/jira-actions.ts`, read from the shell's status):
 **no repository mapped** is a dashed chip that opens nothing and says where to fix it in its `title`; **a session already running on the key** is a disabled
 chip, the live strip beside it being the reading; anything else opens the panel. The same reason that keeps a per-item block's button on a Board card — a block
 you can fix is worth a control that says so — keeps these two on the card.

@@ -52,7 +52,7 @@ export function displayPath(path: string, home: string | null): string {
 /**
  * How stale the last `git fetch` is, as the picker prints it beside the branch list — the list is only as fresh as that fetch, and the sheet never fetches
  * (the server never writes git). `never fetched` for no stamp or one that does not parse. Floors, never rounds up: `59 min` must not read `1 h`. `now` is
- * required, as everywhere in this file. A stamp ahead of `now` (clock skew between the host and the browser) reads `just now`, never a negative age.
+ * required, as everywhere in `lib/jira*.ts`. A stamp ahead of `now` (clock skew between the host and the browser) reads `just now`, never a negative age.
  */
 export function fetchAgeLine(fetchedAt: string | null, now: number): string {
   if (fetchedAt === null) return 'never fetched';

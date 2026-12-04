@@ -13,7 +13,7 @@ import { JIRA_COLUMNS, type JiraColumnSlug } from './jira';
  * The `Move to…` options, each named by the STATUS it lands in — the word Jira's own status picker and columns show. A transition's own name is workflow
  * plumbing (`In Review (2)`, `In testing`), and printing both read `In Review (2) → In Review`. Only when two offered transitions land in one status do
  * those two fall back to their own names, because two options reading the same word would be a pick the reader cannot tell apart. Hoisted from the modal
- * when the launch sheet became its second reader: two sheets naming one transition two ways is the drift `lib/jira.ts` exists to prevent.
+ * when the launch sheet became its second reader: two sheets naming one transition two ways is the drift the `lib/jira*.ts` modules exist to prevent.
  */
 export function transitionOptions(transitions: readonly JiraTransition[]): { value: string; label: string }[] {
   const landings = new Map<string, number>();

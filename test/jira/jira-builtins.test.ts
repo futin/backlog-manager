@@ -45,7 +45,7 @@ describe('the Jira built-in actions are one tuple', () => {
             .split('\n')
             .forEach((line, i) => {
               // Three or more built-in words compared in one condition is the shape of a hand-kept copy of the list. Two is left alone on purpose:
-              // `resolveJiraAction` (`client/src/lib/jira.ts`) asks `execute || context` because those two are the only built-ins a default may be — a
+              // `resolveJiraAction` (`client/src/lib/jira-actions.ts`) asks `execute || context` because those two are the only built-ins a default may be — a
               // deliberate subset, not the list.
               const words = line.match(/===\s*'(execute|context|review|reply)'/g) ?? [];
               if (words.length >= 3 && /\|\|/.test(line)) hits.push(`${relative(root, path)}:${i + 1}`);

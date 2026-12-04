@@ -1411,7 +1411,7 @@ export const JIRA_MENTIONS_WINDOW_DAYS = 30;
 export const JIRA_MENTIONS_ISSUE_CAP = 100;
 /**
  * Issues kept per Jira board, after dedupe; the one cap `truncated` reports. The poller applies it and the board band renders it (`first <cap> shown`,
- * `bandSub` in `client/src/lib/jira.ts`), so it lives here rather than in the poller, where the client could only restate it.
+ * `bandSub` in `client/src/lib/jira-copy.ts`), so it lives here rather than in the poller, where the client could only restate it.
  */
 export const JIRA_BOARD_CAP = 500;
 /** The newest comments the thread route returns; `truncated` beyond. */

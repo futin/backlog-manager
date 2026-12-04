@@ -9,6 +9,11 @@ import type { JiraBoard, JiraIssue, JiraParentRef, JiraStatusCategory } from '..
  * its reason: a default is how the next call site reads its own clock without noticing, and then one surface ages two readings against two instants.
  * Every poll or check age goes through `pollAge`, so a Jira poll reads `12 s` and `4m` exactly as a GitHub one does (a card's age is `elapsedSince`'s own
  * reading), and a board not swept yet reads `not polled yet` wherever an age would be — never `NaN`, never `0 s`, which is the opposite claim.
+ *
+ * Since #696 "this file" is a family: this module keeps the constants, the columns and the card, and every other job lives in a flat `lib/jira-<job>.ts`
+ * beside it — `jira-lanes` (the parent walk, lanes and folds), `jira-copy` (sentences), `jira-boards` (meters and picks), `jira-filters`, `jira-moves`,
+ * `jira-actions` (the Run chip and the launch sheet's action), `jira-branch-choice` and `jira-api`, the one module that calls the network. The rules above
+ * hold for all of them. Callers import each name from its own home; nothing here re-exports.
  */
 
 // ── Constants ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

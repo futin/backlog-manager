@@ -23,7 +23,7 @@ import { SplitChip } from '../ui/SplitChip';
  * opens the launch sheet on that action and never the menu. The chevron half opens the `Run menu` for a person who wants a different action. The stored
  * setting goes through `resolveJiraAction` — the helper Settings' own select uses, so a deleted skill's id reads as `execute` here exactly as it does there.
  *
- * **It decides nothing itself.** `runChipState` (`lib/jira.ts`) is the one answer, read from the shell's status through `useJiraContext()` and the sessions
+ * **It decides nothing itself.** `runChipState` (`lib/jira-actions.ts`) is the one answer, read from the shell's status through `useJiraContext()` and the sessions
  * payload through `useJiraSessionsContext()` (the Run gate is a live `run` link that is not quiet, never any live session — that function's header says what
  * each source adds):
  * - `no-repo` — the primitive's `dashed` look and both halves disabled, titled `no repository mapped for <PROJECT> — Jira › Setup › Repositories`: there is
