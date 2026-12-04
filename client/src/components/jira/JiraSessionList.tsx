@@ -8,7 +8,7 @@ import { useAction } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
 import { openDesktopJira } from '../../lib/jira-api';
 import { runChipState } from '../../lib/jira-actions';
-import { type JiraChildrenIndex } from '../../lib/jira';
+import { type JiraChildrenIndex } from '../../lib/jira-lanes';
 import {
   LIST_CHIPS,
   DEFAULT_LIST_WINDOW,

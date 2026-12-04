@@ -1,5 +1,6 @@
-import { browseUrl, cardAgeStamp, crumbOf, crumbText, type JiraLaneView } from '../../lib/jira';
+import { browseUrl, cardAgeStamp, crumbOf, crumbText } from '../../lib/jira';
 import { laneCountText } from '../../lib/jira-copy';
+import { type JiraLaneView } from '../../lib/jira-lanes';
 import type { SessionCell } from '../../lib/jira-deck';
 import type { SessionLink } from '../../lib/jira-sessions';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';

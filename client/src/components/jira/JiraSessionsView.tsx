@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useNow } from '../../hooks/useNow';
 import { usePickedJiraBoard } from '../../hooks/usePickedJiraBoard';
-import { laneParents, type JiraChildrenIndex } from '../../lib/jira';
+import { laneParents, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import type { JiraPage } from '../../lib/jira-page';
 import type { JiraAction, JiraIssue } from '../../../../shared/types';
 import { Band } from '../ui/Band';

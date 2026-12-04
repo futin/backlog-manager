@@ -14,7 +14,7 @@ import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
-import { laneBoard, laneViews } from '../../client/src/lib/jira';
+import { laneBoard, laneViews } from '../../client/src/lib/jira-lanes';
 import type { DeckEntry } from '../../client/src/lib/jira-deck';
 import type { GitlabMr, GitlabReview, GitlabPayload, GitlabProjectView, GitlabStatus, JiraBoard, JiraIssue, JiraStatusPayload } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';

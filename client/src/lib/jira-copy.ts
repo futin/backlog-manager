@@ -3,7 +3,7 @@ import { serviceTone } from './service-status';
 import type { StateTone } from './tones';
 import { JIRA_BOARD_CAP } from '../../../shared/types';
 import type { JiraBoardFailure, JiraBoardStatus } from '../../../shared/types';
-import type { JiraProgress } from './jira';
+import type { JiraProgress } from './jira-lanes';
 
 /**
  * jira-copy.ts — the sentences the Jira surfaces print about a board and its lanes: progress, lane counts, failures and the band's sub-line.

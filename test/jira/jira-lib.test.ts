@@ -32,19 +32,6 @@ import {
   treeLiveKey,
   continueOffTicket,
   JIRA_SWEEP_CALL_CEILING,
-  laneBoard,
-  NO_PARENT_LANE,
-  laneViews,
-  laneParents,
-  viewParents,
-  laneCell,
-  LANE_CELL_LIMIT,
-  clampLaneFolds,
-  laneOverrides,
-  laneOpen,
-  setLaneFold,
-  foldProgress,
-  modalTree,
   boardsForSetup,
   callsReading,
   sweepLine,
@@ -83,8 +70,23 @@ import {
 } from '../../client/src/lib/jira-api';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
 import { bandSub, progressLine, boardRowLine, failurePhrase } from '../../client/src/lib/jira-copy';
+import {
+  laneBoard,
+  NO_PARENT_LANE,
+  laneViews,
+  laneParents,
+  viewParents,
+  laneCell,
+  LANE_CELL_LIMIT,
+  clampLaneFolds,
+  laneOverrides,
+  laneOpen,
+  setLaneFold,
+  foldProgress,
+  modalTree
+} from '../../client/src/lib/jira-lanes';
 import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
-import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
+import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira-lanes';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {
   NO_JIRA_FILTERS,

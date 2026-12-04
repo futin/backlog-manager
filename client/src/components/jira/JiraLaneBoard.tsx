@@ -15,7 +15,8 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProp
 
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
-import { JIRA_COLUMNS, LANE_INDENT_CAP, columnOf, laneCell, type JiraLaneView, type JiraLanes } from '../../lib/jira';
+import { JIRA_COLUMNS, columnOf } from '../../lib/jira';
+import { LANE_INDENT_CAP, laneCell, type JiraLaneView, type JiraLanes } from '../../lib/jira-lanes';
 import { fetchJiraTransitions } from '../../lib/jira-api';
 import { transitionZones, zoneOrder } from '../../lib/jira-moves';
 import type { SessionCell } from '../../lib/jira-deck';

@@ -1,5 +1,5 @@
 import { progressLine } from '../../lib/jira-copy';
-import { type JiraChildrenIndex, type modalTree } from '../../lib/jira';
+import { type JiraChildrenIndex, type modalTree } from '../../lib/jira-lanes';
 import type { DeckEntry } from '../../lib/jira-deck';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
