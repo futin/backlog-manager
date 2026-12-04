@@ -1,5 +1,5 @@
 import type { Settings } from './settings';
-import { errorOf, sendJson } from './http';
+import { errorOf, postJson, sendJson } from './http';
 import { jiraActionParam } from '../../../shared/types';
 import type {
   ReviewHalf,
@@ -20,10 +20,20 @@ import type {
   JiraSessionsPayload,
   JiraStatusPayload,
   JiraIssueTransitions,
+  JiraMentionsPayload,
+  JiraThreadPayload,
   JiraWorktreesPayload,
   Unchecked
 } from '../../../shared/types';
 import { defaultModeFor } from './jira-actions';
+import {
+  asMentionsFailure,
+  failureOfMentions,
+  isJiraMentionsPayload,
+  isJiraThreadPayload,
+  isRecord,
+  type JiraMentionsFailure
+} from './jira-mentions';
 
 /**
  * jira-api.ts — every HTTP call the Jira surfaces make, and the shape guards their answers are read through. The ONE `lib/jira*.ts` module
@@ -371,4 +381,68 @@ export function dispatchReply(
     permissionMode: defaultModeFor('reply', settings.jiraDefaultPermission),
     remoteControl: true
   });
+}
+
+// ── Mentions (moved here from `jira-mentions.ts`, #696, so this stays the one module that calls the network) ─────────────────────────────────────────────────
+
+/** `GET /api/jira/mentions`. Rejects with a `JiraMentionsFailure`. */
+export async function fetchJiraMentions(): Promise<JiraMentionsPayload> {
+  const res = await fetch('/api/jira/mentions');
+  if (!res.ok) throw failureOfMentions(res.status, await res.json().catch(() => null), `Jira answered ${res.status}`);
+  const body: unknown = await res.json().catch(() => null);
+  if (!isJiraMentionsPayload(body)) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+  return body;
+}
+
+/** A write to one of the mentions routes; resolves the new payload, rejects with a `JiraMentionsFailure`. */
+export async function postJiraMentions(path: 'sweep' | 'dismiss' | 'restore' | 'draft/discard', body: object): Promise<JiraMentionsPayload> {
+  const res = await postJson(`/api/jira/mentions/${path}`, body);
+  if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
+  if (!isJiraMentionsPayload(res.body)) throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+  return res.body;
+}
+
+/**
+ * `POST /api/jira/mentions/reply` — the one route that writes a Jira comment. Resolves the new payload and the posted comment; rejects with a
+ * `JiraMentionsFailure` whose message is the server's sentence (`text too long`, a 409, or the 503 rate-limit sentence with its `retryAt`).
+ */
+export async function postJiraReply(
+  key: string,
+  text: string
+): Promise<{ payload: JiraMentionsPayload; posted: { id: string; url: string } }> {
+  const res = await postJson('/api/jira/mentions/reply', { key, text });
+  if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
+  const body = res.body;
+  const posted = isRecord(body) && isRecord(body.posted) ? body.posted : null;
+  if (!isJiraMentionsPayload(body) || posted === null || typeof posted.id !== 'string' || typeof posted.url !== 'string') {
+    throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+  }
+  return { payload: body, posted: { id: posted.id, url: posted.url } };
+}
+
+/**
+ * `POST /api/jira/mentions/sweep` for a caller that has no `useJiraMentions` — the Jira pill's popover. That hook arms its own GET poller and the chip is
+ * mounted app-wide, so the chip posts the press itself and re-reads the shell's status for the row's age. Never rejects: a refusal (409 `Jira is not being
+ * polled`, 429 with the wait's end, a network failure) resolves as the `JiraMentionsFailure` the row words.
+ */
+export async function sweepJiraMentions(): Promise<{ ok: true } | { ok: false; failure: JiraMentionsFailure }> {
+  try {
+    await postJiraMentions('sweep', {});
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, failure: asMentionsFailure(e) };
+  }
+}
+
+/**
+ * `GET /api/jira/issue/:key/thread`, read fresh each time the modal lands on a ticket (spec: "the thread is the point and it must be current"). Rejects with
+ * an `Error` whose message is the server's own `{ error }` sentence — `SUP-208 is not readable` for a ticket Jira will not show this token — which the modal
+ * prints as it stands, so the reader learns why and not just that it failed.
+ */
+export async function fetchJiraThread(key: string): Promise<JiraThreadPayload> {
+  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}/thread`);
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
+  if (!isJiraThreadPayload(body)) throw new Error('malformed response');
+  return body;
 }

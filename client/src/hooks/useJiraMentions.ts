@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { asMentionsFailure, fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsFailure } from '../lib/jira-mentions';
+import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
+import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../lib/jira-api';
 import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from './useJira';
