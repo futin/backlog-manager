@@ -4,7 +4,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { setJiraTicketKey, useJiraTicketKey } from '../../hooks/useJiraTicketKey';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useTicketDetail } from '../../hooks/useTicketDetail';
-import { JIRA_BOARD_KEY, pickBoard } from '../../lib/jira';
+import { JIRA_BOARD_KEY, pickBoard } from '../../lib/jira-boards';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { JiraRunMenu } from './JiraRunMenu';

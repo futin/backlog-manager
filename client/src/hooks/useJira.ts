@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isJiraStatusPayload } from '../lib/jira-api';
-import { soonestBoard } from '../lib/jira';
+import { soonestBoard } from '../lib/jira-boards';
 import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, JIRA_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
 import { useWindowFocus } from './useWindowFocus';

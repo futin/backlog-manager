@@ -9,8 +9,6 @@ import { act, renderHook } from '@testing-library/react';
 import { setJiraPage, useJiraPage } from '../../client/src/hooks/useJiraPage';
 import {
   JIRA_429_RED_MS,
-  jiraPollReading,
-  boardPollReading,
   JIRA_BOARD_FILTER_FROM,
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
@@ -32,9 +30,6 @@ import {
   treeLiveKey,
   continueOffTicket,
   JIRA_SWEEP_CALL_CEILING,
-  boardsForSetup,
-  callsReading,
-  sweepLine,
   cardAgeStamp,
   columnOf,
   crumbOf,
@@ -43,10 +38,7 @@ import {
   initialsOf,
   issueDatesLine,
   replyRepos,
-  pickBoard,
-  soonestBoard,
   sortForBoard,
-  unmappedProjects,
   priorityTone,
   typeTone,
   statusTone
@@ -68,6 +60,16 @@ import {
   parseJiraBoardIssues,
   dispatchReply
 } from '../../client/src/lib/jira-api';
+import {
+  jiraPollReading,
+  boardPollReading,
+  boardsForSetup,
+  callsReading,
+  sweepLine,
+  pickBoard,
+  soonestBoard,
+  unmappedProjects
+} from '../../client/src/lib/jira-boards';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
 import { bandSub, progressLine, boardRowLine, failurePhrase } from '../../client/src/lib/jira-copy';
 import {

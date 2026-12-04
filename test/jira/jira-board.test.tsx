@@ -16,7 +16,7 @@ import { browserPlatform, fullPageTitle } from '../../client/src/lib/open-intent
 import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
 import { setJiraView } from '../../client/src/hooks/useJiraView';
 import { elapsedSince } from '../../client/src/lib/item-age';
-import { JIRA_BOARD_KEY } from '../../client/src/lib/jira';
+import { JIRA_BOARD_KEY } from '../../client/src/lib/jira-boards';
 import { JIRA_FILTERS_KEY } from '../../client/src/lib/jira-filters';
 import { JIRA_LANE_FOLDS_KEY, LANE_INDENT_CAP } from '../../client/src/lib/jira-lanes';
 import { bandSub } from '../../client/src/lib/jira-copy';

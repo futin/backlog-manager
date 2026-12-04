@@ -13,7 +13,7 @@ import { marked } from 'marked';
 
 import { errorOf, postJson } from './http';
 import { elapsedSince } from './item-age';
-import { accessPhrase } from './jira';
+import { accessPhrase } from './jira-boards';
 import { formatZonedClock } from './time-zone';
 import {
   JIRA_MENTIONS_ISSUE_CAP,

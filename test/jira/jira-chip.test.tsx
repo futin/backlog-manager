@@ -11,7 +11,7 @@ import { TimeZoneContext } from '../../client/src/hooks/TimeZoneContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import type { JiraState } from '../../client/src/hooks/useJira';
 import { NARROW_QUERY } from '../../client/src/hooks/useNarrow';
-import { accessPhrase } from '../../client/src/lib/jira';
+import { accessPhrase } from '../../client/src/lib/jira-boards';
 import type { Section } from '../../client/src/lib/sections';
 import type { JiraBoardStatus, JiraStatusPayload } from '../../shared/types';
 

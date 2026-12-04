@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { accessPhrase } from '../../client/src/lib/jira';
+import { accessPhrase } from '../../client/src/lib/jira-boards';
 import {
   askedAge,
   checkedAge,
