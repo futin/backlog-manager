@@ -1,4 +1,4 @@
-import { progressLine } from '../../lib/jira';
+import { progressLine } from '../../lib/jira-copy';
 
 /**
  * SpreadBar — the card-scale spread bar (.claude/DESIGN.md §3's spread-bar line, §8.9.1; grouped-board spec §4 and §6).

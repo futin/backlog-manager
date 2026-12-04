@@ -32,7 +32,6 @@ import {
   treeLiveKey,
   continueOffTicket,
   JIRA_SWEEP_CALL_CEILING,
-  bandSub,
   laneBoard,
   NO_PARENT_LANE,
   laneViews,
@@ -46,8 +45,6 @@ import {
   setLaneFold,
   foldProgress,
   modalTree,
-  progressLine,
-  boardRowLine,
   boardsForSetup,
   callsReading,
   sweepLine,
@@ -55,7 +52,6 @@ import {
   columnOf,
   crumbOf,
   crumbText,
-  failurePhrase,
   displayPath,
   initialsOf,
   issueDatesLine,
@@ -86,6 +82,7 @@ import {
   dispatchReply
 } from '../../client/src/lib/jira-api';
 import { transitionOptions, transitionZones, zoneOrder, withMoves, MOVE_SETTLE_MS } from '../../client/src/lib/jira-moves';
+import { bandSub, progressLine, boardRowLine, failurePhrase } from '../../client/src/lib/jira-copy';
 import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
