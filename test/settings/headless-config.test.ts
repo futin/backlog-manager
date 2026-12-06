@@ -7,6 +7,7 @@ import request from 'supertest';
 
 import { DEFAULT_HEADLESS_PLUGINS, HEADLESS_PLUGINS_MAX, parseHeadlessConfig } from '../../shared/agent';
 import { AppModule } from '../../server/src/app.module';
+import { addHeadlessPlugin, HEADLESS_LOCKED_PLUGIN } from '../../client/src/lib/headless-plugins';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
@@ -40,6 +41,27 @@ describe('parseHeadlessConfig', () => {
     ['null', null, 'headless']
   ])('refuses %s, naming the member', (_label, value, member) => {
     expect(parseHeadlessConfig(value)).toEqual({ ok: false, member });
+  });
+});
+
+describe('addHeadlessPlugin — the Settings card\'s add rule (client/src/lib/headless-plugins.ts)', () => {
+  const full = Array.from({ length: HEADLESS_PLUGINS_MAX }, (_, i) => `p${i}`);
+  it('refuses a new name once the list holds HEADLESS_PLUGINS_MAX, the cap the server enforces', () => {
+    expect(addHeadlessPlugin(full, 'one-more')).toEqual({ ok: false, error: `At most ${HEADLESS_PLUGINS_MAX} plugins.` });
+    expect(addHeadlessPlugin(full.slice(1), 'one-more')).toEqual({ ok: true, plugins: [...full.slice(1), 'one-more'] });
+  });
+  it('treats a name already on the list as a no-op, not an error — even on a full list, and trimmed first', () => {
+    expect(addHeadlessPlugin(['caveman', 'superpowers'], '  caveman ')).toEqual({ ok: true, plugins: ['caveman', 'superpowers'] });
+    expect(addHeadlessPlugin(full, 'p3')).toEqual({ ok: true, plugins: full });
+  });
+  it('treats the locked plugin as a no-op whether or not the list names it — it is never stored twice, and never trips the cap', () => {
+    expect(addHeadlessPlugin(['caveman'], HEADLESS_LOCKED_PLUGIN)).toEqual({ ok: true, plugins: ['caveman'] });
+    expect(addHeadlessPlugin(full, HEADLESS_LOCKED_PLUGIN)).toEqual({ ok: true, plugins: full });
+  });
+  it('hands back a copy, never the caller\'s array', () => {
+    const list = ['caveman'];
+    const r = addHeadlessPlugin(list, 'caveman');
+    expect(r.ok && r.plugins).not.toBe(list);
   });
 });
 

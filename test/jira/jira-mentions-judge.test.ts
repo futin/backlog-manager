@@ -57,6 +57,20 @@ describe('judgeComments', () => {
     expect(judge(comments)).toHaveLength(1);
     expect(judge(comments, { answeredAfter: '2026-11-16T10:30:00Z' })).toEqual([]);
   });
+  it('lets a later own comment win over an older answeredAfter — whichever is later, never answeredAfter alone', () => {
+    // Mirror of the case above: answeredAfter (09:00) is OLDER than my own comment (10:30), so the mention at 10:00 is answered in-thread. A change that let
+    // answeredAfter replace the own-comment stamp instead of folding in with Math.max would resurface it.
+    const comments = [c('1', MARA, '2026-11-16T10:00:00Z', atMe), c('2', ME_AUTHOR, '2026-11-16T10:30:00Z', doc(text('done')))];
+    expect(judge(comments, { answeredAfter: '2026-11-16T09:00:00Z' })).toEqual([]);
+    // And a mention after both stamps still surfaces.
+    expect(judge([...comments, c('3', IVO, '2026-11-16T11:00:00Z', atMe)], { answeredAfter: '2026-11-16T09:00:00Z' }).map((m) => m.commentId)).toEqual(['3']);
+  });
+  it('ignores an unparseable answeredAfter, judging by my own comments alone', () => {
+    const before = [c('1', MARA, '2026-11-16T10:00:00Z', atMe)];
+    expect(judge(before, { answeredAfter: 'not a date' })).toHaveLength(1);
+    const answered = [...before, c('2', ME_AUTHOR, '2026-11-16T10:30:00Z', doc(text('done')))];
+    expect(judge(answered, { answeredAfter: 'not a date' })).toEqual([]);
+  });
   it('ignores a mention of someone else', () => {
     expect(judge([c('1', MARA, '2026-11-16T10:00:00Z', doc(mention('acc-i')))])).toEqual([]);
   });
