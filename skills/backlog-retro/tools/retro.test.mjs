@@ -1017,6 +1017,61 @@ test('record refuses a missing input path', (t) => {
   assert.equal(runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--report', inputs.report).status, 1);
 });
 
+// #714: the record refusals the enum cases above leave unrun. Every one must exit 1 with its sentence and leave the retro home empty — a refusal that
+// wrote a half-record would be read as evidence by the next sweep's deltas.
+function assertRecordRefused(fx, r, needle, label) {
+  assert.equal(r.status, 1, `${label}: ${r.stderr}`);
+  assert.ok(r.stderr.includes(needle), `${label}: ${r.stderr}`);
+  assert.doesNotMatch(r.stderr, /TypeError|\n\s+at /, `${label}: a stack trace, not the exit-1 sentence`);
+  assert.deepEqual(fs.readdirSync(fx.retro), [], label);
+}
+
+test('record refuses a sweep with no generatedAt — null, an array and a missing key alike — and writes nothing', (t) => {
+  const fx = retroFixture(t);
+  const inputs = recordInputs(t);
+  // `null` and `[]` both parse, so they get past readJsonInput; `null` used to throw a TypeError on `.generatedAt`, which `main` rethrew as a stack trace.
+  for (const [label, sweep] of [['null', null], ['an array', []], ['no generatedAt', { totals: {} }], ['an empty generatedAt', { generatedAt: '' }]]) {
+    fs.writeFileSync(inputs.sweep, JSON.stringify(sweep));
+    const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+    assertRecordRefused(fx, r, 'the sweep file has no generatedAt', label);
+  }
+});
+
+test('record refuses an input that is not valid JSON, naming the flag and the file', (t) => {
+  const fx = retroFixture(t);
+  const inputs = recordInputs(t);
+  fs.writeFileSync(inputs.labels, '{not json');
+  const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+  assertRecordRefused(fx, r, `--labels ${inputs.labels} is not valid JSON`, '--labels');
+  fs.writeFileSync(inputs.sweep, '');
+  const s = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+  assertRecordRefused(fx, s, `--sweep ${inputs.sweep} is not valid JSON`, '--sweep');
+});
+
+test('record refuses a candidate with an empty or missing title or project', (t) => {
+  const fx = retroFixture(t);
+  const base = { kind: 'bug', status: 'filed' };
+  const cases = [
+    ['empty title', { ...base, title: '', project: 'P' }, 'labels.candidates[0].title must be a non-empty string'],
+    ['missing title', { ...base, project: 'P' }, 'labels.candidates[0].title must be a non-empty string'],
+    ['empty project', { ...base, title: 'x', project: '' }, 'labels.candidates[0].project must be a non-empty string'],
+    ['missing project', { ...base, title: 'x' }, 'labels.candidates[0].project must be a non-empty string'],
+  ];
+  for (const [label, candidate, needle] of cases) {
+    const inputs = recordInputs(t, { labels: { reviews: {}, candidates: [candidate] } });
+    const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+    assertRecordRefused(fx, r, needle, label);
+  }
+});
+
+test('sweep refuses --json together with --text', (t) => {
+  const fx = retroFixture(t);
+  const r = run(fx, 'sweep', '--json', '--text');
+  assert.equal(r.status, 1);
+  assert.ok(r.stderr.includes('--json and --text are exclusive'), r.stderr);
+  assert.equal(r.stdout, '');
+});
+
 test('last prints the newest record, and exits 3 when there is none', (t) => {
   const fx = retroFixture(t);
   const empty = run(fx, 'last');

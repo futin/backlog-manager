@@ -961,6 +961,21 @@ test('#322 stage 16: --plan-stale on any stage but ungroomed, with a --note, or 
   assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
 });
 
+// #714: `currentPlanHash`'s files refusal. An item renamed or archived mid-run has no file to hash, and that must stop the stage before run.json or the
+// stale-marks file is written — a mark keyed by nothing would refuse nothing, and a stage recorded without its mark loses the reason it was staged.
+test('#322 stage 16b: --plan-stale for an item with no file in the project is exit 1 and writes nothing (#714)', (t) => {
+  const fx = staleRun(t);
+  writeStaleOutcome(fx, 'Plan no longer holds: X');
+  fs.rmSync(path.join(fx.project, STALE_REL));
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  const out = markStale(fx);
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stderr, new RegExp(`--plan-stale: no item file for ${STALE_ID} under .* to hash the plan of`));
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+  assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
+});
+
 test('#322 stage 17 + plan 18: the mark is the plan hash AT BASE, and plan then reads the task ungroomed with the reason', (t) => {
   const plan = 'Edit the handler and add a case for it, in enough detail to count as groomed.\n';
   const fx = staleRun(t, plan);
@@ -1094,5 +1109,38 @@ test('#322 tracker: the mark is the API body\'s plan hash, a footer-only re-stam
 
     bodies[3] = GROOMED_TASK_BODY.replace('Do the real work', 'Do different real work');
     assert.equal(gateOf(await runApi(project, home, port, 'plan', '--project', project, '--json')).gate, 'ready');
+  });
+});
+
+// #714: `currentPlanHash`'s two tracker refusals — an issue closed mid-run is gone from the cache (exit 1), and a body read the API refuses is exit 9 —
+// each before `cmdStage` writes run.json or the stale-marks file.
+test('#322 tracker: --plan-stale for an item gone from the cache, or whose body read is refused, writes nothing (#714)', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const routes = claimRoutes(project, gateRoutes([apiItem(project, 3)], { 3: GROOMED_TASK_BODY }));
+
+  await withApi(routes, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    fs.mkdirSync(path.join(projStateDir(home, project), 'outcomes'), { recursive: true });
+    fs.writeFileSync(path.join(projStateDir(home, project), 'outcomes', '3.md'), '## Outcome\n\nPlan no longer holds: X\n');
+    const before = fs.readFileSync(runFile(home, project), 'utf8');
+    const unwritten = (label) => {
+      assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before, `${label}: run.json changed`);
+      assert.equal(fs.existsSync(staleMarks(home, project)), false, `${label}: a mark was filed`);
+    };
+    const live = routes['/api/items'];
+
+    // The issue was closed under the run: the cache holds no open item 3.
+    routes['/api/items'] = { body: { items: [apiItem(project, 3, { status: 'done' })], errors: [] } };
+    const gone = await runApi(project, home, port, 'stage', '3', 'ungroomed', '--plan-stale');
+    assert.equal(gone.status, 1, gone.stderr);
+    assert.match(gone.stderr, /--plan-stale: no open item 3 in the tracker cache to hash the plan of/);
+    unwritten('closed');
+
+    // The item is there, but the API refuses its body.
+    routes['/api/items'] = live;
+    routes['/api/items/body'] = { status: 500, body: { error: 'body read failed' } };
+    const refused = await runApi(project, home, port, 'stage', '3', 'ungroomed', '--plan-stale');
+    assert.equal(refused.status, 9, refused.stderr);
+    unwritten('refused');
   });
 });
