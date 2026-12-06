@@ -405,6 +405,53 @@ describe('GET /api/dashboards/offers', () => {
     expect(configs(proDash)).toBe(1);
   });
 
+  it('a matching board entry with a missing or empty path is skipped, never handed over as the working directory (remote-board.util.ts)', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    // Two half-shaped entries for this very repo: neither carries a path a session could start in, so the repo reads as not registered.
+    const board = await proBoard([boardEntry({ path: undefined }), boardEntry({ path: '' })]);
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, reason: 'futin/backlog-manager is not registered on Pro' });
+    const proM = app!.get(DashboardsService, { strict: false }).machines()[1];
+    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({
+      reason: 'futin/backlog-manager is not registered on Pro'
+    });
+  });
+
+  it('a half-shaped entry ahead of a whole one is skipped, and the whole one is the path', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard([boardEntry({ path: '' }), boardEntry()]);
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    expect(byId(await offers(tracker), 'Pro').offered).toBe(true);
+    const proM = app!.get(DashboardsService, { strict: false }).machines()[1];
+    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
+  });
+
+  it('a board whose /api/projects body is not an array → board unreachable, answered no project list', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard({ projects: [boardEntry()] });
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const pro = byId(await offers(tracker), 'Pro');
+    expect(pro.offered).toBe(false);
+    expect(pro.reason).toBe('board unreachable — GET /api/projects answered no project list');
+  });
+
+  it('a board answering a non-2xx → board unreachable, naming the status', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard(503);
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const pro = byId(await offers(tracker), 'Pro');
+    expect(pro.offered).toBe(false);
+    expect(pro.reason).toMatch(/^board unreachable — .*503/);
+  });
+
   it('a request with no project is a 400', async () => {
     const home = await homeDashboard(tracker);
     process.env.BM_AGENTS_URL = home.url;

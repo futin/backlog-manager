@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import { DashboardsPage } from '../../client/src/components/settings/DashboardsPage';
-import { resetClockText } from '../../client/src/lib/dashboards';
+import { resetClockText, usagePercent, usageTone } from '../../client/src/lib/dashboards';
 import { MODELS } from '../../shared/agent';
 import type { AgentsStatus, DashboardsView, MachinesStatus, MachineStatus, MachineUsage } from '../../shared/types';
 
@@ -1142,5 +1142,29 @@ describe('DashboardsPage', () => {
       await userEvent.tab();
       expect(posts(fn)).toHaveLength(0);
     });
+  });
+});
+
+describe('usageTone and usagePercent — the meter thresholds at their exact bounds', () => {
+  it('turns amber at exactly 75 % and red at exactly 90 %, one below each staying the calmer tone', () => {
+    expect(usageTone(74)).toBe('green');
+    expect(usageTone(75)).toBe('amber');
+    expect(usageTone(89)).toBe('amber');
+    expect(usageTone(90)).toBe('red');
+    expect(usageTone(100)).toBe('red');
+  });
+  it('judges the rounded percent: 74.6 rounds to 75 and is amber, 74.4 rounds to 74 and is green, 89.5 is red', () => {
+    expect(usagePercent(74.6)).toBe(75);
+    expect(usageTone(74.6)).toBe('amber');
+    expect(usagePercent(74.4)).toBe(74);
+    expect(usageTone(74.4)).toBe('green');
+    expect(usageTone(89.5)).toBe('red');
+  });
+  it('clamps to 0–100 and reads a non-finite percent as 0', () => {
+    expect(usagePercent(130)).toBe(100);
+    expect(usagePercent(-5)).toBe(0);
+    expect(usagePercent(Number.NaN)).toBe(0);
+    expect(usagePercent(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(usageTone(Number.NaN)).toBe('green');
   });
 });

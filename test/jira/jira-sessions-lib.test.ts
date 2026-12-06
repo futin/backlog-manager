@@ -1,4 +1,4 @@
-import type { JiraSessionState } from '../../shared/jira-sessions';
+import { QUIET_TITLE, type JiraSessionState } from '../../shared/jira-sessions';
 import type { DashboardRow, JiraLink, JiraSessionsPayload } from '../../shared/types';
 import {
   desktopButton,
@@ -10,6 +10,7 @@ import {
   runLabel,
   sessionDuration,
   shortSessionId,
+  stripTitle,
   surfaceWord,
   ticketSessions
 } from '../../client/src/lib/jira-sessions';
@@ -359,5 +360,18 @@ describe('runLabel names a skill by its group', () => {
     expect(runLabel(link({ action: { skill: 's_gone' }, skillAtSpawn: { name: 'Old check', group: 'review' } }), skills)).toBe('Review the MR · Old check');
     // Renamed since: what ran wins over today's Settings.
     expect(runLabel(link({ action: { skill: 's_run' }, skillAtSpawn: { name: 'Groom (v1)', group: 'run' } }), skills)).toBe('Groom (v1)');
+  });
+});
+
+describe('stripTitle — the hover title on every session state strip', () => {
+  it('names what Quiet cannot tell, where a permission dialog is answered, and that a lost dashboard shows its last word', () => {
+    expect(stripTitle('quiet')).toBe(QUIET_TITLE);
+    expect(stripTitle('permission')).toBe('A permission dialog is answered where the session runs — nothing can answer it remotely');
+    expect(stripTitle('lost')).toBe('The dashboard did not answer — what is shown is the last it said');
+  });
+  it('carries no title for any other state, whose words alone leave no question open', () => {
+    // Every other member of JiraSessionState (shared/jira-sessions.ts); typed as the union, so a renamed state fails to compile here.
+    const rest: JiraSessionState[] = ['starting', 'plan', 'reply', 'answer', 'working', 'ended'];
+    for (const s of rest) expect(stripTitle(s)).toBeUndefined();
   });
 });

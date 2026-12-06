@@ -113,6 +113,7 @@ let statusAnswer: JiraStatusPayload;
 let searchAnswer: (q: string) => Promise<Response>;
 let checkAnswer: (jql: string) => Promise<Response>;
 let saveAnswer: () => Promise<Response>;
+let deleteAnswer: () => Promise<Response>;
 /* `GET /api/jira/boards/:id/issues` — the board's cached list, which the edit sheet reads once for its roots' summaries. */
 let boardIssuesAnswer: (id: string) => Promise<Response>;
 /* `POST /api/jira/repos`. The default does what the server does — stores the project's list (an empty one removes the key) in the status the next
@@ -147,6 +148,7 @@ beforeEach(() => {
   searchAnswer = () => answer([]);
   checkAnswer = () => answer({ ok: true, count: 0 });
   saveAnswer = () => answer({ ...ALPHA });
+  deleteAnswer = () => answer({ ok: true });
   boardIssuesAnswer = () => answer({ issues: [], polledAt: null });
   reposAnswer = (body) => {
     const repos = { ...statusAnswer.repos };
@@ -213,7 +215,7 @@ beforeEach(() => {
     if (url.startsWith('/api/jira/search?q=')) return searchAnswer(new URLSearchParams(url.split('?')[1]).get('q') ?? '');
     if (url.startsWith('/api/jira/jql/check?jql=')) return checkAnswer(new URLSearchParams(url.split('?')[1]).get('jql') ?? '');
     if (url === '/api/jira/boards') return saveAnswer();
-    if (url === '/api/jira/boards/delete') return answer({ ok: true });
+    if (url === '/api/jira/boards/delete') return deleteAnswer();
     if (url === '/api/jira/repos') return reposAnswer(JSON.parse(String(init?.body)));
     if (url === '/api/jira/repo-defaults') return defaultsAnswer(JSON.parse(String(init?.body)));
     if (url === '/api/jira/worktrees') return worktreesAnswer();
@@ -669,6 +671,32 @@ describe('the board sheet — edit, save, delete', () => {
     await act(async () => {
       land({ ok: true, status: 200, json: () => Promise.resolve({ ...ALPHA }) } as Response);
     });
+  });
+
+  it('a refused delete keeps the sheet open, the server’s sentence under the footer, and `Delete board` ready again', async () => {
+    const sentence = 'settings/jira.json does not parse as JSON — fix or delete it by hand; nothing was written';
+    deleteAnswer = () => answer({ error: sentence }, 409);
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete board' }));
+    await userEvent.click(screen.getByTestId('jira-board-delete-accept'));
+
+    expect(await within(dialog).findByText(sentence)).toBeInTheDocument();
+    expect(posts('/api/jira/boards/delete')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Edit board Alpha board' })).toBe(dialog);
+    expect(within(dialog).getByRole('button', { name: 'Delete board' })).toBeEnabled();
+  });
+
+  it('a delete the server never answers keeps the sheet open and says the board was not deleted', async () => {
+    deleteAnswer = () => Promise.reject(new TypeError('Failed to fetch'));
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete board' }));
+    await userEvent.click(screen.getByTestId('jira-board-delete-accept'));
+
+    expect(await within(dialog).findByText('the board was not deleted — the server did not answer')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Edit board Alpha board' })).toBe(dialog);
+    expect(within(dialog).getByRole('button', { name: 'Delete board' })).toBeEnabled();
   });
 
   it('a new board has no `Delete board`', async () => {

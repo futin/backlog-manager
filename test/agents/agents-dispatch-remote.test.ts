@@ -307,6 +307,17 @@ describe('POST /api/agents/dispatch with a machine', () => {
       await execute({ base: 'main', machine: 'Pro' }).expect(201);
       expect((JSON.parse(spawnsOf(pro)[0].body) as { model: string }).model).toBe('sonnet');
     });
+
+    it("a model and an effort in Pro's lists reach Pro's /api/spawn body as picked — never dropped to the default, never swapped", async () => {
+      gitInit();
+      await start({ efforts: ['low', 'medium', 'high'] });
+      // 'sonnet' is not DEFAULT_MODEL ('opus', listed first), so a pick dropped to the default would be visible; 'medium' is neither end of the list.
+      await execute({ base: 'main', machine: 'Pro', model: 'sonnet', effort: 'medium' }).expect(201, { sessionId: 'sess-pro' });
+      const body = JSON.parse(spawnsOf(pro)[0].body) as { model: string; effort?: string };
+      expect(body.model).toBe('sonnet');
+      expect(body.effort).toBe('medium');
+      expect(spawnsOf(home)).toEqual([]);
+    });
   });
 
   it('409s a remote that is not offered (board down), and spawns nothing', async () => {
