@@ -333,7 +333,9 @@ function runRecord(flags) {
   }
   validateLabels(labels);
 
-  const stem = recordStem(sweep.generatedAt);
+  // `?.`, because `null` is valid JSON and gets past readJsonInput: a bare `.generatedAt` threw a TypeError there, which is not a RetroError, so `main`
+  // rethrew it as a stack trace instead of this exit-1 sentence (#714).
+  const stem = recordStem(sweep?.generatedAt);
   const jsonPath = path.join(home, `${stem}.json`);
   const mdPath = path.join(home, `${stem}.md`);
   // Refusal before creation, so a refused record leaves the home exactly as

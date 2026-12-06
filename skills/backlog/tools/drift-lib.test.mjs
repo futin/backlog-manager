@@ -165,6 +165,53 @@ for (const [name, lib] of COPIES) {
     assert.match(r.reason, /names no path/)
   })
 
+  // #714: three of planDrift's four `unknown` exits had no case — a wrong status or a crash on these inputs passed the suite. Each exit returns before any
+  // path is measured, so `paths` is empty and `anchor` null, and the reason is the sentence the drift line prints.
+  test(`[${name}] no plan to measure → unknown, for an absent, an empty and an "unknown" ## Plan, and a bug's absent ## Fix (#714)`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n' }, 'c1')
+    const bodies = [
+      ['absent', '## Goal\n\nEdit `src/a.ts`.\n'],
+      ['empty', '## Goal\n\nx\n\n## Plan\n\n## Done when\n\nEdit `src/a.ts`.\n'],
+      ['unknown', taskBody('unknown')],
+    ]
+    for (const [label, body] of bodies) {
+      const r = lib.planDrift({ projectRoot: dir, body, frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' })
+      assert.equal(r.status, 'unknown', label)
+      assert.equal(r.reason, 'no ## Plan to measure', label)
+      assert.equal(r.anchor, null, label)
+      assert.deepEqual(r.paths, [], label)
+    }
+    const bug = lib.planDrift({ projectRoot: dir, body: '## Cause\n\n`src/a.ts`\n', frontmatter: { 'groomed-at': c1 }, section: 'bugs', base: 'main' })
+    assert.equal(bug.status, 'unknown')
+    assert.equal(bug.reason, 'no ## Fix to measure')
+  })
+
+  test(`[${name}] a base that does not resolve → unknown, and the reason names it (#714)`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n' }, 'c1')
+
+    const r = lib.planDrift({ projectRoot: dir, body: taskBody('Edit `src/a.ts`.'), frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'no-such-branch' })
+
+    assert.equal(r.status, 'unknown')
+    assert.equal(r.reason, 'base no-such-branch does not resolve in this repository')
+    assert.equal(r.anchor, null)
+  })
+
+  test(`[${name}] no groomed-at and no commit before created: → unknown (#714)`, (t) => {
+    const dir = repo(t)
+    commit(dir, { 'src/a.ts': 'a\n' }, 'c1', '2026-05-10T12:00:00Z')
+
+    // Every commit postdates `created`, so the fallback finds nothing; and with no frontmatter at all the same sentence comes back.
+    for (const frontmatter of [{ created: '2026-05-01' }, {}]) {
+      const r = lib.planDrift({ projectRoot: dir, body: taskBody('Edit `src/a.ts`.'), frontmatter, section: 'tasks', base: 'main' })
+      assert.equal(r.status, 'unknown')
+      assert.equal(r.reason, 'no groomed-at and no commit before created:')
+      assert.equal(r.anchor, null)
+      assert.equal(r.anchorSource, null)
+    }
+  })
+
   test(`[${name}] case 14: groomed-at on a side branch → the anchor is its merge-base with base`, (t) => {
     const dir = repo(t)
     const fork = commit(dir, { 'src/a.ts': 'a\n' }, 'fork point')

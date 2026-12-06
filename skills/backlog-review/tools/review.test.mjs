@@ -1185,6 +1185,57 @@ test('merge exits 1 on bad arguments and an unreadable manifest', () => {
   assert.equal(merge(fx).status, 1);
 });
 
+// #714: merge's own input refusals. Each must stop the merge before it writes anything — a merged report, a findings file or a state file built from a
+// damaged round would read as a real review. `--manifest` of the wrong shape is the twin of #589's `--previous` case above.
+function assertMergeRefused(fx, r, needle, label) {
+  assert.equal(r.status, 1, `${label}: ${r.stderr}`);
+  assert.ok(r.stderr.includes(needle), `${label}: ${r.stderr}`);
+  assert.equal(r.stdout, '', label);
+  assert.ok(!fs.existsSync(fx.out), `${label}: wrote the merged report`);
+  assert.ok(!fs.existsSync(`${fx.manifestPath}.findings.json`), `${label}: wrote the findings file`);
+  assert.ok(!fs.existsSync(fx.state), `${label}: wrote the state file`);
+}
+
+test('a --manifest that parses but is not a scope manifest exits 1 and writes nothing', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const good = JSON.parse(fs.readFileSync(fx.manifestPath, 'utf8'));
+  const report = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  const shapes = [
+    ['an array', []],
+    ['null', null],
+    ['no files', (({ files: _, ...m }) => m)(good)],
+    ['groups not an array', { ...good, groups: {} }],
+    ['to not a string', { ...good, to: 7 }],
+    ['a group without an integer n', { ...good, groups: good.groups.map((grp) => ({ ...grp, n: '1' })) }],
+    ['a group without files', { ...good, groups: good.groups.map(({ files: _, ...grp }) => grp) }],
+  ];
+  for (const [label, manifest] of shapes) {
+    fs.writeFileSync(fx.manifestPath, JSON.stringify(manifest));
+    assertMergeRefused(fx, merge(fx, ['--reports', report]), 'is not a scope manifest', label);
+  }
+});
+
+test('a group report for a group the manifest does not have exits 1 and writes nothing', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  const g9 = reportFile(fx.dir, 'task-1-1.g9.md', { coverage: clean('a.mjs') });
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, g9]), 'the manifest has no group 9', '--reports');
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, '--carried', g9]), 'the manifest has no group 9', '--carried');
+});
+
+test('one finding checked twice exits 1 and writes nothing', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { verdict: 'fix', coverage: ['a.mjs — findings'], important: importantEntry('a.mjs', 1, 'one') });
+  // Two files whose suffixes both name F1: one beside the merged report, one in a sibling directory, so neither overwrites the other.
+  const first = fx.out.replace(/\.md$/, '.check-F1.md');
+  fs.writeFileSync(first, 'check: confirmed\nevidence: a.mjs:1\n');
+  const other = path.join(fx.dir, 'again');
+  fs.mkdirSync(other);
+  const second = path.join(other, path.basename(first));
+  fs.writeFileSync(second, 'check: refuted\nevidence: a.mjs:2\n');
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, '--checks', first, second]), 'F1 is checked twice', '--checks');
+});
+
 test('headings at any level or with trailing text still carry findings', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [finding('E1', 'a.mjs')] }] });
   const file = path.join(fx.dir, 'task-1-1.g1.md');
