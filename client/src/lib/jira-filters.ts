@@ -12,7 +12,7 @@ import type { JiraIssue, JiraIssueStatus, JiraStatusCategory } from '../../../sh
 // ── The Board page's filters ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * What the Board page's four filters and its search hold (spec §6.2). The four panel filters are persisted per browser (`JIRA_FILTERS_KEY`), the search is
+ * What the Board page's five filters and its search hold (spec §6.2). The five panel filters are persisted per browser (`JIRA_FILTERS_KEY`), the search is
  * not. The spec first kept all of them per mount, on the fear that a filter surviving a reload hides cards from a reader who forgot setting it; in use the
  * opposite cost won — re-picking the same statuses after every refresh — and the funnel's badge (`Filters, 1 set`) plus `Showing n of m` already say a
  * filter is in force. The search stays per mount: it is typed, in plain sight on the band, and a stale query is the one pick that empties a board silently.

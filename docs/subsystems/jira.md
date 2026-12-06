@@ -42,9 +42,11 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
   read-only mounts, `BM_PROJECT_ROOT` or `BM_JIRA_REPO_ROOT` (both passed to the server as `BM_REPO_ROOTS`), or its refs read as `not mounted into the board`.
   A root that does not exist on the host is created by Docker's bind mount, as an empty directory (root-owned on Linux), so set `BM_JIRA_REPO_ROOT` to a
   directory that already exists on a machine without `~/Documents/timify-projects`.
-- **Per browser**: `backlog-manager.jira-board` (the board pick, `usePersistedState`) and `backlog-manager.jira-page` (`board | sessions | setup`, a module store) since
+- **Per browser**: `backlog-manager.jira-board` (the board pick, `usePersistedState`) and `backlog-manager.jira-page` (`board | sessions | mentions | setup |
+  ticket` — `JIRA_PAGES`, `lib/jira-page.ts` — a module store) since
   phase 2; `jiraDefaultAction` (a `Settings` key, capped at 64 characters) since phase 5b, and `jiraDefaultPermission` (`''` per action, or one of the four
-  modes) beside it. The Board page's four panel filters persist under `backlog-manager.jira-filters` (one value for every board); its summary search is per
+  modes) beside it. The Board page's five panel filters (`JiraPanelFilters`: type, status, assignee, sprint and delivery) persist under
+  `backlog-manager.jira-filters` (one value for every board); its summary search is per
   mount.
 
 ## The module, file by file
@@ -112,7 +114,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
 | `GET /api/jira/statuses?board=`   | `{ statuses: { name, category }[] }` — the Status filter's catalogue: `project/{key}/statuses` for every project the board's cached issues and roots name (≤ 10), limited to the issue types on the board (all while it holds none), each project cached in memory for an hour (`JIRA_STATUSES_TTL_MS`), a project's 403/404 kept as empty; 404 `unknown board` for a missing, malformed or unknown id |
 | `GET /api/jira/jql/check?jql=`    | `{ ok: true, count }` or `{ ok: false, message }` (Jira rejected it — still a 200); `jql` required, over 2 000 characters → 400  |
-| `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` only for `action=review`, the iid a string here). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or { skill: <id> }`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503, 409 (`jira.json` unreadable), 400 `unknown skill <id>`, the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path), the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
+| `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half&mrUrl&mrSource&mrTarget` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` for `action=review`, the iid a string here; a skill takes the five `mrProject`, `mrIid`, `mrUrl`, `mrSource`, `mrTarget` and no `half`). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or skill:<id>`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, for a skill 400 `half is the review bot's only` and, when any `mr*` key is sent, 400 `mr must be { project, iid, url, source, target }`, for `action=reply` 400 `a reply takes mode none, no assign, no transition and no edited prompt` (`REPLY_SHAPE_ERROR`, when the branch fields are wider than mode `none`), the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503, 409 (`jira.json` unreadable), 400 `unknown skill <id>` and a skill's group/MR pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`), the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path) — for `action=reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`) — the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
 | `GET /api/jira/refs?repo&key`     | `JiraRepoRefs` for one mapped repo, as of its last fetch. 400 `repo is required`, 400 `invalid issue key` (`key` is optional), 503, 409, 400 `<repo> is not mapped`; an unreadable repo is a 200 with `available: false` and its reason |
 | `GET /api/jira/worktrees`         | `{ worktrees, unavailable }` — every working tree of every distinct mapped path, and each repo that could not be read with its reason; never an error for one repo |
 | `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list) and `stateSince`, plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); memory only, and answered while unconfigured (no 503). `?open=1` marks a Jira page open, which quickens the reconciler |
@@ -353,7 +355,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   `parseJiraBoardIssues` (`lib/jira-api.ts`): a body with no `issues` array is `null`, a failed poll to the hook and a silent no-op to the sheet, and a row without a
   string `key` and `summary` is dropped rather than blanking the board. A CHANGE of `nudge` — a counter `JiraView` owns and bumps when the Detail dialog
   reports a landed write — asks at once through the same coalesced request, whatever the interval, `off` included (spec §6.1).
-- **The `lib/jira*.ts` modules** are the one home of every derivation the five surfaces print, split by job since #696 — flat, no barrel, no import cycle,
+- **The `lib/jira*.ts` modules** are the one home of every derivation the five surfaces print, split by job since #699 — flat, no barrel, no import cycle,
   and only `jira-api.ts` calls the network. **`lib/jira.ts`** keeps the core: the constants (`JIRA_SWEEP_CALL_CEILING` = 100, `JIRA_429_RED_MS` = 15 min,
   `JIRA_QUERY_PRESETS`), the columns (`JIRA_COLUMNS`, `columnOf`, `sortForBoard`), the card's crumb (`crumbOf`/`crumbText`), initials, age (`cardAgeStamp`) and
   `browseUrl`. **`jira-lanes.ts`** holds the lanes (`laneBoard` — the one walk of the parent chain, into the lanes in drawing order, the `childrenOf` index and
@@ -369,7 +371,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
 - **Jira › Board** (`components/jira/JiraBoardView.tsx`, `JiraCard.tsx`). The board pick and its load are shared with Jira › Sessions: `usePickedJiraBoard(nudge)`
   (`hooks/usePickedJiraBoard.ts`) and the `JiraBoardPicker` chip, one stored pick for both pages. The stored pick is a preference: `pickBoard` resolves it against the status's live
   list on every render, and `useJiraBoard` is handed only the id that resolution returns — a deleted or hand-edited pick falls to the first board by name and
-  never becomes a request for `/boards/<that id>/issues`. Filters (type, status, assignee, sprint) are read off the loaded list and
+  never becomes a request for `/boards/<that id>/issues`. Filters (type, status, assignee, sprint, and delivery — GitLab's quick filter, in force only while
+  GitLab is shown, `effectiveDeliveryFilter`) are read off the loaded list and
   stored per browser — a stored pick the list does not offer reads as any; the summary search is per mount. Status is the exception both ways: its chips
   also take the board's workflow catalogue (`GET /api/jira/statuses`, re-read on a board switch and each new `polledAt`), so a status no loaded ticket sits in
   still gets a chip, and a picked status stays in force and drawn even when neither offers it (`statusChips`). A failed catalogue read leaves the loaded list's.
@@ -462,7 +465,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
 
 ## The skill (phase 4)
 
-`skills/jira/` is the plugin's seventh skill, and `skills/jira/tools/jira.mjs` its CLI. Every command but `worktree` is a request to the routes above, on
+`skills/jira/` is the plugin's seventh skill, and `skills/jira/tools/jira.mjs` its CLI, with the ten commands below. Every command but `worktree` is a
+request to the server's own routes (`link` and `unlink` to `/api/agents`, the rest to the `/api/jira` routes above), on
 `127.0.0.1:${BM_API_PORT || 4322}` — the CLI carries no Jira credential, reads no `BM_JIRA_*` and sends no `authorization` header, so the server stays Jira's
 one caller (spec §10), and a source guard in `jira.test.mjs` holds all three. The one `BM_JIRA_` name it may read is `BM_JIRA_FETCH_RETRY_MS`, `worktree`'s
 pause before its one fetch retry — a test knob, nothing of Jira's. Since the final review (M4) there is a second, `BM_JIRA_FETCH_TIMEOUT_MS`: each fetch is
@@ -475,6 +479,10 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
 | `transitions <KEY>`         | `GET /api/jira/issue/:key`                                                    | `<id>\t<label>\t<category>`, one per transition     |
 | `transition <KEY> <id\|name>` | `GET /api/jira/issue/:key`, then `POST /api/jira/issue/transition`            | `<KEY>: <label>`                                    |
 | `assign <KEY>`              | `POST /api/jira/issue/assign`                                                 | `<KEY> assigned to you`                             |
+| `link <KEY>`                | `POST /api/agents/jira-link` `{ key, sessionId }`, the id from `CLAUDE_CODE_SESSION_ID` (unset is exit `1`, nothing sent) | `<KEY> linked to this session`, or `<KEY> was already linked to this session` |
+| `unlink <KEY>`              | `POST /api/agents/jira-unlink` `{ key, sessionId }`, the id read as `link` reads it | `<KEY> unlinked from this session`                  |
+| `thread <KEY>`              | `GET /api/jira/issue/:key/thread`                                             | each comment, oldest first, as `<author> — <created>` then its markdown, a blank line between; `(<n> earlier not shown)` first when the server sent only the newest |
+| `draft <KEY>`               | `POST /api/jira/mentions/draft` `{ key, sessionId, text }`, the text read from stdin (blank is exit `1`, nothing sent) | `<KEY>: the draft is on the board for the person to edit and post — nothing was posted to Jira` |
 | `status`                    | `GET /api/jira`                                                               | `site:`, `signed in as:`, `access:`, `boards:` lines |
 | `worktree <KEY> --repo <path> --mode new\|continue --branch <name> [--base <name>]` | none — git only (`fetch`, the re-checks, `worktree add`, `merge --ff-only`) | one JSON line, `{ worktree, branch, created, notes }` |
 
@@ -533,11 +541,15 @@ repository's default branch", and only if the review approves apply the done-tra
 skill has no `references/review.md` (a server ahead of the plugin) the session stops: no transition, no push, no merge request. It adds at most 500 characters of
 fixed text; with `review` off the prompt is byte for byte what it was.
 
-`GET /api/jira/prompt?key=&action=&repo=` answers `text/plain`. Its refusals, in order: 400 `invalid issue key`; 400 `action must be execute, context, review, reply or
-{ skill: <id> }`; 400 `repo is required`; 503 not configured; 409 for an unreadable `jira.json`; 400 `unknown skill <id>`; the issue read through §8's mapping; 400
-`<repo> is not mapped to <PROJECT>`; the refs' 409s; 400 `prompt too long`. The branch choice's 400s come right after `repo is required` — after a review's
-`mr` and `half` 400s, which only shape the query and ask GitLab nothing (the dispatch is what checks the MR against the cache). The repo is normalised
-as `parseReposWrite` stored it (`~` expanded, one trailing slash dropped).
+`GET /api/jira/prompt?key=&action=&repo=` answers `text/plain`. Its refusals, in order: 400 `invalid issue key`; 400 `action must be execute, context, review,
+reply or skill:<id>` (the route's own spelling — `dispatch-jira` says `{ skill: <id> }`, its body's shape); 400 `repo is required`; the query-shape 400s — for
+`review` `mr must be { project, iid }` then `half must be request, fix or trigger`, for a skill `half is the review bot's only` then, once any `mr*` key is
+sent, `mr must be { project, iid, url, source, target }`, for `reply` `a reply takes mode none, no assign, no transition and no edited prompt`
+(`REPLY_SHAPE_ERROR`); the branch choice's 400s; 503 not configured; 409 for an unreadable `jira.json`; 400 `unknown skill <id>`, then a skill's group/MR
+pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`); the issue read through §8's mapping; 400 `<repo> is not
+mapped to <PROJECT>` — for `reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`); the refs' 409s; 400 `prompt too long`. The
+`mr` and `half` 400s only shape the query and ask GitLab nothing (the dispatch is what checks the MR against the cache). The repo is normalised as
+`parseReposWrite` stored it (`~` expanded, one trailing slash dropped).
 **The mapping check differs between the two routes by design:** `dispatch-jira` checks the repo against the KEY'S PREFIX, before any Jira read — a project key
 holds no `-`, so the prefix is the project — while `/prompt` checks the read detail's `project.key`, which it has anyway. They agree for every issue except one
 Jira has moved to another project, where the key keeps its old prefix and the detail names the new project.
@@ -842,5 +854,5 @@ another's links.
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: f73968e82cbfae9858012b3c3ee8204b46dce551
 -->

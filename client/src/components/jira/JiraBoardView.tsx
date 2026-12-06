@@ -155,7 +155,7 @@ export function JiraBoardView({
   // Card ages are relative (`now`, `4m`, `2h`, `6d`), so a minute's tick is plenty; the band's seconds have their own clock below.
   const now = useNow(true);
 
-  // The panel's four filters survive a reload (`JIRA_FILTERS_KEY`); the search does not (`JiraBoardFilters` says why). What comes back from storage is
+  // The panel's five filters survive a reload (`JIRA_FILTERS_KEY`); the search does not (`JiraBoardFilters` says why). What comes back from storage is
   // clamped on every read, so a hand-edited or older-build value can be a wrong shape and still never reach `effectiveBoardFilters` as one.
   const [stored, setStored] = usePersistedState<JiraPanelFilters>(JIRA_FILTERS_KEY, NO_JIRA_PANEL_FILTERS);
   const panel = useMemo(() => clampJiraPanelFilters(stored), [stored]);
