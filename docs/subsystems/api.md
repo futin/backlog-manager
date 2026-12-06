@@ -258,9 +258,11 @@ re-reads the PR. Each POST carries `SameOriginPostGuard`, and the Host allowlist
 
 The third outbound-calling module (Jira integration phase 1): a `fetch` client on Atlassian's API gateway, a poller armed while the three `BM_JIRA_*`
 keys are set and the site is not `unsupported` (mentions are owed with no board at all), the per-board issue caches it fills (the second cache in this server whose age is rendered, as `polledAt`; the Jira mentions cache is the fifth), the
-`jira.json` reader, the ADF converter and the ticket block. Twelve read routes under `/api/jira` — the status payload, a board's cached issues, one issue read
+`jira.json` reader, the ADF converter and the ticket block. Fourteen read routes under `/api/jira` — the status payload, a board's cached issues, one issue read
 fresh (`?format=text` for the ticket block), the roots search, the project list, the JQL check, (phase 5a) `/prompt`, the composed Run prompt as `text/plain`,
-and (Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one — and
+(Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one, `/statuses?board=<id>`, the Status
+filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
+the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
 seventeen guarded POSTs: seven config writes that touch only `jira.json` (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
 `/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
 `/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
