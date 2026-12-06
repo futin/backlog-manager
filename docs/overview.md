@@ -103,7 +103,7 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   environment and reaches no payload.
 - **`jira/`** — the third outbound-calling module, and only while `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` are all set: a Jira Cloud client on
   Atlassian's gateway, a poller that sweeps the boards in `~/.backlog-manager/settings/jira.json` into in-memory caches (the second cache whose age is
-  rendered), a mentions cache of the open comments that @-mention you (the fifth), and twelve read routes under `/api/jira` (`/prompt` composes a Run
+  rendered), a mentions cache of the open comments that @-mention you (the fifth), and fourteen read routes under `/api/jira` (`/prompt` composes a Run
   session's prompt; `/refs` and `/worktrees` read a mapped repo's git; `/sessions` lists the linked sessions; `/mentions` is the cached list and
   `/issue/:key/thread` a fresh read of one ticket's comments), plus seventeen guarded POSTs — seven config writes to `jira.json` (`/boards`,
   `/boards/delete`, `/repos`, since phase 5a
@@ -195,8 +195,8 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its in-memory cache, the label bootstrap,
   the read-only `trackers` route and `tracker-sync.json`'s reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
   guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
-  cache, the twelve read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions` and `/issue/:key/thread` among them —
-  `jira.json`'s seven guarded write routes, `POST /api/jira/boards`,
+  cache, the fourteen read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions`, `/issue/:key/thread`, `/statuses`
+  and `/issue/:key/transitions` among them — `jira.json`'s seven guarded write routes, `POST /api/jira/boards`,
   `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order`, in `jira-write.controller.ts`, the mentions POSTs `POST
   /api/jira/mentions/sweep` (which only checks now and writes nothing),
   `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard` (which write `settings/jira-mentions.json`), beside the writes to Jira itself,

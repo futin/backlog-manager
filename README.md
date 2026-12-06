@@ -539,7 +539,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 - [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail, with most of what you see derived in the browser from whole
   corpora.
 - [**The skills**](docs/subsystems/skills.md) — the ten published skills (`pr-resolve` among them), their CLIs, the reviewer agent every review dispatches per file group, and the finding checker.
-- [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration: a client, a board poller and its caches, twelve read routes under `/api/jira`, seven guarded
+- [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration: a client, a board poller and its caches, fourteen read routes under `/api/jira`, seven guarded
   config writes to `jira.json`, the three writes to Jira itself (`/issue/assign`, `/issue/transition` and the mention reply's `/mentions/reply`), the Run
   half in `agents/` (`POST
   /api/agents/dispatch-jira` and `/jira-stop`) with a persisted store of the sessions linked to each ticket, and the `jira` skill (`jira.mjs`) that reaches those routes from any
