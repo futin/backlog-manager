@@ -52,7 +52,9 @@ Each line's test sits in the owning task below.
 - Modify: `client/src/lib/settings.ts` (`SettingsScope` :53, `DEFAULT_SETTINGS.settingsScope` :228, `SETTINGS_SCOPES` :349, clamp :421)
 - Modify: `client/src/lib/deep-link.ts` (settings param :39-40)
 - Modify: `client/src/components/SideRail.tsx` (Settings tree labels :535-545)
-- Test: `test/settings/settings.test.ts`, `test/ui/deep-link.test.ts`, `test/ui/rail.test.tsx`
+- Test: `test/settings/settings.test.ts`, `test/ui/deep-link.test.ts`, `test/ui/rail.test.tsx`; update the stored-value pins in
+  `test/ui/deep-link-app.test.tsx:87,95` (`'shared'` → `'general'`, the `?? 'local'` fallback → `'general'`) and `test/board/source-sections.test.tsx:281`
+  (`'shared'` → `'general'`); run all `test/settings` suites in Steps 2 and 4.
 
 **Interfaces:**
 - Produces: `type SettingsScope = 'general' | 'dashboards'`; `SETTINGS_SCOPES = ['general', 'dashboards']`; `clampSettings` maps a stored `'local'` or
@@ -67,8 +69,9 @@ Each line's test sits in the owning task below.
 - [ ] **Step 2: Run** `pnpm exec jest test/settings/settings.test.ts test/ui/deep-link.test.ts test/ui/rail.test.tsx` — expect the new cases to FAIL.
 - [ ] **Step 3: Implement.** Change the union, list, default and labels; the clamp is a small alias step (`local`/`shared` → `general`) before
   `pickOne`. The deep-link parser applies the same alias. Update the comments that explain Local/Shared naming to the card-is-the-scope reason.
-  `SettingsView.tsx` will not typecheck until Task 3 — keep it compiling in this task by mapping its `scope === 'shared'` branch to `'general'` only as far
-  as `pnpm run typecheck` needs (Task 3 replaces it).
+  Interim `SettingsView.tsx`: `general` draws BOTH old pages' cards in one `.set-col`, Sources first, then the former Local cards, then the rest of the
+  former Shared cards — so nothing is drawn nowhere between Tasks 1 and 3. Existing `renderView('local' | 'shared')` cases in `settings-view`,
+  `settings-tick`, `settings-timezone` (and the other `test/settings` suites) switch to `'general'` in this task.
 - [ ] **Step 4: Run** the three suites plus `pnpm run typecheck` — PASS.
 - [ ] **Step 5: Commit** `refactor(settings): settings scope is general | dashboards`.
 
@@ -82,8 +85,9 @@ Each line's test sits in the owning task below.
 - Create: `client/src/components/runs/RunsSettings.tsx` — `export function RunsSettings({ onOpenWatchdog }: { onOpenWatchdog: () => void })`
 - Modify: `client/src/components/runs/RunsView.tsx` (mode branches :715-740)
 - Modify: `client/src/App.tsx` (`onOpenWatchdogSettings` :497-500)
-- Test: `test/runs/runs-view.test.tsx`, `test/ui/rail.test.tsx`, `test/ui/deep-link.test.ts`, `test/watchdog/watchdog-monitor.test.tsx` (or the app-level suite
-  that already drives the chip — grep `Policy in Settings` in `test/`)
+- Test: `test/runs/runs-view.test.tsx`, `test/ui/rail.test.tsx`, `test/ui/deep-link.test.ts`, `test/runs/runs-mode.test.ts:25` (`RUNS_MODES` →
+  `['runs', 'watchdog', 'ticks', 'settings']`), `test/ui/nav.test.tsx` (App-rendering, for Review Focus 4); the existing `OrchestratorGroup` cases in
+  `test/settings/settings-view.test.tsx` (~:870-930) MOVE to a new `test/runs/runs-settings.test.tsx` mounting `RunsSettings` — moved, none deleted
 
 **Interfaces:**
 - Consumes: `WatchdogGroup`, `TickGroup`, `HeadlessPluginsGroup` (existing, unchanged props), `setRunsMode` (`hooks/useRunsMode.ts`).
@@ -95,8 +99,8 @@ Each line's test sits in the owning task below.
   - `runs-view.test.tsx`: with runs mode `settings`, the page shows a band titled `Settings` with the sub-line above, cards `Orchestrator`
     (`this browser`), `Orchestrator watchdog`, `Backlog tick`, `Orchestrator plugins` (each `this machine`), and NO run count line or project/range filter.
   - `runs-view.test.tsx`: the watchdog card's `Live view in Runs` link switches runs mode to `watchdog`.
-  - Review Focus 4: clicking `Policy in Settings ›` on the Watchdog page leaves the section `runs` and runs mode `settings`, with the watchdog card on
-    screen.
+  - Review Focus 4, in `test/ui/nav.test.tsx` rendering `App` (a `jest.fn()` callback in runs-view cannot see App's wiring): clicking
+    `Policy in Settings ›` on the Watchdog page leaves the stored section `runs` and runs mode `settings`, and the `Orchestrator watchdog` card is drawn.
 - [ ] **Step 2: Run** those suites — FAIL.
 - [ ] **Step 3: Implement.** Extract `OrchestratorGroup` to its own file (header comment cites DESIGN.md §8.6). `RunsSettings` lays the four cards out in
   `.set-cols` (column split is yours: e.g. Orchestrator + Tick | Watchdog + Plugins), band per Global Constraints. `RunsView` returns `RunsSettings` for mode
@@ -124,7 +128,8 @@ Each line's test sits in the owning task below.
   - General's band sub-line is neither `saves in this browser only` nor `saved on this machine`;
   - the Dispatch card has a row named `Auto-merge if low-risk` with a switch labelled `auto-merge if low-risk` and hint `preselects Auto-merge if low-risk
     on an execute PR launch`, and no row named `Auto-merge low-risk PRs`;
-  - Review Focus 1: with localStorage `settingsScope: 'shared'`, Settings opens on General and draws its Sources card.
+  - Review Focus 1, two cases: localStorage `settingsScope: 'local'`, and `'shared'` — each opens on General and draws BOTH `Display` (former Local) and
+    `Sources` (former Shared).
 - [ ] **Step 2: Run** — FAIL.
 - [ ] **Step 3: Implement.** One `GeneralPage` in one `.set-col`: Sources, Display, Board, Dispatch, Time zone, Reviewer (order after Sources is yours).
   `BAND_SUB.general` is your wording within the constraint (suggested: `what applies everywhere · each card says where it saves`). Rename the low-risk row.
@@ -139,7 +144,8 @@ Each line's test sits in the owning task below.
 - Create: `client/src/components/jira/JiraLaunchDefaultsGroup.tsx` — `export function JiraLaunchDefaultsGroup()`
 - Modify: `client/src/components/jira/JiraSetupView.tsx` (band :66-71, card list :72-86)
 - Modify: `client/src/components/settings/SettingsView.tsx` (`DispatchGroup`: drop the two Jira rows and the `useJiraContext` read they need)
-- Test: `test/jira/jira-setup.test.tsx`, `test/settings/settings-view.test.tsx`
+- Test: `test/jira/jira-setup.test.tsx`, `test/settings/settings-view.test.tsx` — the existing `Jira default action` / `Jira default permission` cases
+  in `settings-view.test.tsx` (~:757-866) MOVE to `jira-setup.test.tsx`, re-pointed at the new card; moved, none deleted
 
 **Interfaces:**
 - Consumes: `useSettings`, `useJiraContext`, `resolveJiraAction`, `jiraSettingOf`, `JIRA_DEFAULT_PERMISSIONS`, `JIRA_BUILTIN_LABELS` (all existing, as
@@ -169,11 +175,15 @@ Each line's test sits in the owning task below.
 - Modify: `README.md:82,476,483,484,486`, `docs/subsystems/jira.md`, `docs/subsystems/skills.md`, `docs/subsystems/board.md`,
   `docs/subsystems/invariants.md` (the "settings is three pages" section), `.claude/DESIGN.md` §8.6, `.claude/rules/board.md`
 
+- The Step 2 grep is the authority, not this Files list: about thirty more comment hits exist in client, test and `.claude/DESIGN.md` (e.g.
+  `App.tsx:386,493`, `JiraSkillsGroup.tsx:96`, `DESIGN.md:780,853,884`). A comment-only edit to `server/src/gitlab/poller.service.ts:301` is allowed —
+  it changes no code. `audits/` are dated records: excluded from the grep and never rewritten.
+
 - [ ] **Step 1:** Apply the spec's mapping (Docs and rules section) to every hit. `.claude/rules/board.md`: rewrite the Settings bullet to "Settings is two
   pages and the card is the scope", Runs' four pages, the `.set-cols` clause gains Runs › Settings, and the Jira bullet's `SharedPage` threading names
   `GeneralPage`. Keep the invariants.md anchor slug working: if the heading text changes, update every link to it (grep the old anchor repo-wide,
   `CLAUDE.md` included).
-- [ ] **Step 2: Verify** `grep -rnE "Settings › (Shared|Local)|Local page|Shared page|SharedPage|LocalPage" --exclude-dir=node_modules --exclude-dir=docs/superpowers .`
+- [ ] **Step 2: Verify** `grep -rnE "Settings › (Shared|Local)|Local page|Shared page|SharedPage|LocalPage" --exclude-dir=node_modules --exclude-dir=superpowers --exclude-dir=audits --exclude-dir=.git .`
   returns nothing outside `docs/superpowers/`; run `pnpm exec jest test/guards` and the delivery suite, and `pnpm run test:skills` scoped to
   `skills/backlog-tick` — PASS.
 - [ ] **Step 3: Commit** `docs: name settings by their new pages`.
