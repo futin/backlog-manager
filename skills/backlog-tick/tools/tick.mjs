@@ -2,7 +2,7 @@
 // tick: pick at most ONE unit of backlog work per scheduled tick — an execute of a ready bug or task, or a groom of an ungroomed bug or a refactor —
 // when nothing else is in this project's pipeline, and remember what each tick did so a failure is not retried until the item changes.
 //
-//   tick.mjs decide [--max-prs M] [--max-plans N] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+//   tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
 //   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
 //   tick.mjs status [--json]
 //   tick.mjs forget <id>
@@ -13,7 +13,9 @@
 // prompt, or it answers a question the session will not ask. Exit 1 is a usage error; exit 2 is the tool itself failing (an unreadable `state.json`, say),
 // which the skill must stop on rather than read as "nothing to do"; exit 3 is `record` finding the lock held under another id — the outcome written, the lock
 // left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick), then to
-// 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). The design is
+// 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
+// the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d, `cmdDecide`;
+// docs/superpowers/specs/2026-12-07-tick-usage-cap-design.md). The design is
 // docs/superpowers/specs/2026-10-22-backlog-tick-design.md; this header keeps only what the code needs.
 //
 // What this file never does, each for a reason worth keeping:
@@ -32,7 +34,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, readTickSettings, streakOf } from './tick-breaker.mjs';
+import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, USAGE_MAX, USAGE_MIN, readTickSettings, streakOf } from './tick-breaker.mjs';
 import {
   CLAIM_STALE_MS,
   apiBase,
@@ -65,11 +67,12 @@ import {
 } from './tick-state.mjs';
 
 const USAGE = `usage:
-  tick.mjs decide [--max-prs M] [--max-plans N] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+  tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
   tick.mjs status [--json]
   tick.mjs forget <id>
-an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Settings › Shared › Backlog tick), else 2 / 3`;
+an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Settings › Shared › Backlog tick), else 2 / 3
+--max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off`;
 
 // Three hours: comfortably above any sane job `timeout:`, so a lock this old belongs to a tick the dashboard killed (spec, "A tick the dashboard killed").
 const DEFAULT_LOCK_TTL_MIN = 180;
@@ -81,6 +84,10 @@ const DEFAULT_BASE = 'main';
 // scheduled step. Every other request gets a longer one only so a wedged server cannot hold a tick forever.
 const HEALTH_TIMEOUT_MS = 2_000;
 const API_TIMEOUT_MS = 15_000;
+// The usage read (gate 3d). The route may have to wake its own cache cold — worst case 4 s for the health probe plus 5 s for the usage fetch — so 10 s is the
+// smallest budget that does not turn a slow-but-working first read into a fail-open pass. Past it the tick proceeds as if uncapped, which is the gate's
+// whole stance on a missing reading, so a longer budget would only delay that answer.
+const USAGE_TIMEOUT_MS = 10_000;
 
 // `gh pr list`'s ceiling, asked for explicitly because gh's default is 30. A result that REACHES it may have been cut, so it cannot be a count.
 const GH_PR_LIMIT = 500;
@@ -361,14 +368,22 @@ function intFlag(name, value, min) {
 
 // An unflagged cap is `null`, not a default: the default is `tick.json`'s, and that file is read only at step 3b, once the lock is settled (`cmdDecide`).
 function parseDecide(argv) {
-  const opts = { maxPrs: null, maxPlans: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
+  const opts = { maxPrs: null, maxPlans: null, maxUsage: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--peek') opts.peek = true;
     else if (a === '--max-prs') opts.maxPrs = intFlag(a, argv[++i], 0);
     else if (a === '--max-plans') opts.maxPlans = intFlag(a, argv[++i], 0);
-    else if (a === '--lock-ttl') opts.lockTtl = intFlag(a, argv[++i], 1);
+    else if (a === '--max-usage') {
+      // Range-checked here, at parse time, so `--peek --max-usage 0` is a usage error (exit 1) and never an `idle` (exit 10): a gate that misread its own flag
+      // must fail loudly rather than quietly skip the tick.
+      const v = argv[++i];
+      if (v === undefined || !/^\d+$/.test(v) || Number(v) < USAGE_MIN || Number(v) > USAGE_MAX) {
+        throw new UsageError(`--max-usage needs an integer ${USAGE_MIN}-${USAGE_MAX}, got ${shown(v)}`);
+      }
+      opts.maxUsage = Number(v);
+    } else if (a === '--lock-ttl') opts.lockTtl = intFlag(a, argv[++i], 1);
     else if (a === '--base') {
       const v = argv[++i];
       if (v === undefined || !REF_SHAPE.test(v)) throw new UsageError(`--base needs a ref, got ${shown(v)}`);
@@ -469,6 +484,21 @@ async function cmdDecide(argv) {
   // nothing, so the hold never counts against the breaker.
   const hold = readUsageHoldTwin(now);
   if (hold) return say('idle', `held: Claude usage limit until ${hold.until}`);
+
+  // 3d. The usage cap. After 3c, so a real limit already hit says so (its `until` is exact, this gate's is a percentage), and after the breaker for the reason 3c
+  // gives; before any read of the world, so a capped tick costs one request. `idle` for 3c's reason: nothing runs, no lock is written and `recent` is untouched,
+  // so being over the cap never counts toward the breaker. It runs only when a cap is in force (flag, else the setting), so an uncapped machine makes no extra
+  // request. It FAILS OPEN: the route is the sole judge of freshness and answers `usage: null` for anything it will not vouch for, and a stack that is down, a
+  // timeout, a non-200 or a body of the wrong shape are all "no reading" too — a gate that blocked on a missing reading would stop the machine's ticks whenever
+  // the board is off, which is the usual state of a files project. Gating on a stale percentage is the failure being avoided, not caused.
+  const usageCap = opts.maxUsage ?? settings.maxUsage;
+  if (usageCap !== null) {
+    const fiveHour = (await apiJson('/api/dashboards/usage', USAGE_TIMEOUT_MS))?.usage?.fiveHour;
+    if (fiveHour && typeof fiveHour.pct === 'number' && Number.isFinite(fiveHour.pct) && fiveHour.pct >= usageCap) {
+      const until = typeof fiveHour.resetsAt === 'string' ? ` until ${fiveHour.resetsAt}` : '';
+      return say('idle', `held: five-hour usage ${Math.floor(fiveHour.pct)}% ≥ ${usageCap}%${until}`);
+    }
+  }
 
   // The tracker's three reads, taken once: the runs (busy), the items (busy, execute, groom) and the poller's row for this project (#332). Any of them
   // failing after a healthy `/api/health` is the stack going away mid-tick, and reads the same as it being down. A files project asks for the runs only to

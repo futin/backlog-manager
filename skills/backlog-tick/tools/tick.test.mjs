@@ -1421,6 +1421,174 @@ test('usage hold: a held tick reads nothing from the API', async (t) => {
   assert.equal(calls, 0);
 });
 
+// --- usage cap (gate 3d) -------------------------------------------------
+// `--max-usage N` / `tick.json`'s `maxUsage` hold a tick while this machine's five-hour usage, read from the board's `/api/dashboards/usage`, is at or over
+// the cap. The route is the only freshness judge, so every non-reading — null, 500, a dead socket, a stack that is down — passes, and each fail-open case below
+// asserts the verdict the ladder gives WITHOUT a cap (an execute of the ready item) rather than merely "not held".
+
+const USAGE_ROUTE = '/api/dashboards/usage';
+const RESETS = '2026-12-07T14:05:00.000Z';
+const reading = (pct, resetsAt = RESETS) => ({ body: { usage: { fiveHour: { pct, resetsAt }, fetchedAt: new Date().toISOString() } } });
+/** A files project with one ready groomed bug, so "not held" is a positive `execute`. */
+function readyProject(t) {
+  const fx = project(t);
+  item(fx, 'bug-9', BUG_READY);
+  commitAll(fx.root);
+  return fx;
+}
+/** `decide <args>` against a fake API whose usage route answers `answer`; returns the verdict and the paths the fake saw. */
+async function decideUsage(fx, args, answer) {
+  const seen = [];
+  const routes = {
+    '/api/health': { body: { status: 'ok' } },
+    '/api/orchestrator/runs': { body: NO_RUNS },
+    [USAGE_ROUTE]: () => {
+      seen.push(USAGE_ROUTE);
+      return answer;
+    }
+  };
+  const v = await withApi(routes, (port) => decide(fx, args, { port }));
+  return { v, seen };
+}
+
+test('usage cap: at 87.4% over a cap of 80 the tick is idle, with the floored percent and the reset time', async (t) => {
+  const fx = readyProject(t);
+  const { v } = await decideUsage(fx, ['--max-usage', '80'], reading(87.4));
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, `held: five-hour usage 87% ≥ 80% until ${RESETS}`);
+});
+
+test('usage cap: the percent is floored, never rounded', async (t) => {
+  const fx = readyProject(t);
+  const { v } = await decideUsage(fx, ['--max-usage', '80'], reading(87.6));
+  assert.match(v.reason, /^held: five-hour usage 87% ≥ 80%/);
+});
+
+test('usage cap: exactly at the cap holds, a hair under it does not', async (t) => {
+  const fx = readyProject(t);
+  const at = await decideUsage(fx, ['--max-usage', '80', '--dry-run'], reading(80.0));
+  assert.equal(at.v.verdict, 'idle');
+  assert.equal(at.v.reason, `held: five-hour usage 80% ≥ 80% until ${RESETS}`);
+  const under = await decideUsage(fx, ['--max-usage', '80', '--dry-run'], reading(79.9));
+  assert.equal(under.v.verdict, 'execute');
+  assert.equal(under.v.id, 'bug-9');
+});
+
+test('usage cap: a reading with no resetsAt has no `until`', async (t) => {
+  const fx = readyProject(t);
+  const { v } = await decideUsage(fx, ['--max-usage', '80'], reading(90, null));
+  assert.equal(v.reason, 'held: five-hour usage 90% ≥ 80%');
+});
+
+test('usage cap: the cap is the flag, else tick.json — the flag wins in both directions', async (t) => {
+  const fx = readyProject(t);
+  writeTickFile(fx, { maxUsage: 60 });
+  const fromFile = await decideUsage(fx, ['--dry-run'], reading(65));
+  assert.equal(fromFile.v.verdict, 'idle');
+  assert.match(fromFile.v.reason, /^held: five-hour usage 65% ≥ 60%/);
+  const up = await decideUsage(fx, ['--max-usage', '90', '--dry-run'], reading(65));
+  assert.equal(up.v.verdict, 'execute');
+  writeTickFile(fx, { maxUsage: 90 });
+  const down = await decideUsage(fx, ['--max-usage', '50'], reading(65));
+  assert.equal(down.v.verdict, 'idle');
+  assert.match(down.v.reason, /^held: five-hour usage 65% ≥ 50%/);
+});
+
+test('usage cap: with no flag and no setting the usage route is never requested', async (t) => {
+  const fx = readyProject(t);
+  const { v, seen } = await decideUsage(fx, ['--dry-run'], reading(99));
+  assert.equal(v.verdict, 'execute');
+  assert.deepEqual(seen, []);
+});
+
+test('usage cap: no reading passes — null, a 500, a closed socket and a malformed body each give the uncapped verdict', async (t) => {
+  const fx = readyProject(t);
+  const answers = {
+    'usage: null': { body: { usage: null } },
+    '500': { status: 500, body: { error: 'x' } },
+    'no pct': { body: { usage: { fiveHour: { resetsAt: null } } } },
+    'not an object': { body: 'nope' }
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    const { v } = await decideUsage(fx, ['--max-usage', '50', '--dry-run'], answer);
+    assert.equal(v.verdict, 'execute', name);
+    assert.equal(v.id, 'bug-9', name);
+  }
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      const p = new URL(req.url, 'http://127.0.0.1').pathname;
+      if (p === USAGE_ROUTE) return req.socket.destroy();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(p === '/api/orchestrator/runs' ? NO_RUNS : { status: 'ok' }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const v = await decide(fx, ['--max-usage', '50', '--dry-run'], { port: server.address().port });
+    assert.equal(v.verdict, 'execute');
+    assert.equal(v.id, 'bug-9');
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('usage cap: a files project with the stack down is not held', async (t) => {
+  const fx = readyProject(t);
+  const v = await decide(fx, ['--max-usage', '50', '--dry-run'], { port: DEAD_PORT });
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, 'bug-9');
+});
+
+test('usage cap: the usage read has its own 10 s budget, not the health check\'s 2 s', () => {
+  const src = fs.readFileSync(SCRIPT, 'utf8');
+  assert.match(src, /const USAGE_TIMEOUT_MS = 10_000;/);
+  const call = src.split('\n').find((l) => l.includes('/api/dashboards/usage') && l.includes('apiJson'));
+  assert.ok(call, 'the usage call site is missing');
+  assert.match(call, /USAGE_TIMEOUT_MS/);
+  assert.doesNotMatch(call, /HEALTH_TIMEOUT_MS/);
+});
+
+test('usage cap: a held tick writes no lock and adds nothing to state.json\'s recent', async (t) => {
+  const fx = readyProject(t);
+  const recent = failures(fx, 1);
+  const { v } = await decideUsage(fx, ['--max-usage', '80'], reading(95));
+  assert.equal(v.verdict, 'idle');
+  assert.equal(fs.existsSync(fx.lockFile), false);
+  assert.deepEqual(readJson(fx.stateFile).recent, recent);
+});
+
+test('usage cap: peek exits 10 when held, with the same reason', async (t) => {
+  const fx = readyProject(t);
+  const r = await withApi({ '/api/health': { body: {} }, '/api/orchestrator/runs': { body: NO_RUNS }, [USAGE_ROUTE]: reading(90) }, (port) =>
+    peek(fx, ['--max-usage', '80'], { port })
+  );
+  assert.equal(r.status, 10);
+  assert.equal(r.v.reason, `held: five-hour usage 90% ≥ 80% until ${RESETS}`);
+});
+
+test('usage cap: the breaker (3b) and the Claude usage limit hold (3c) are both said before the cap', async (t) => {
+  const fx = readyProject(t);
+  failures(fx, 3);
+  assert.equal((await decideUsage(fx, ['--max-usage', '80'], reading(99))).v.reason, HALTED(3, 3));
+  fs.rmSync(fx.stateFile);
+  const until = inAnHour();
+  writeHold(fx, until);
+  assert.equal((await decideUsage(fx, ['--max-usage', '80'], reading(99))).v.reason, `held: Claude usage limit until ${until}`);
+});
+
+test('usage cap: --max-usage must be an integer 1–100, at parse time, peek included', async (t) => {
+  const fx = readyProject(t);
+  for (const bad of ['0', '101', 'abc', '79.5']) {
+    for (const extra of [[], ['--peek']]) {
+      const r = await tick(fx, ['decide', ...extra, '--max-usage', bad]);
+      assert.equal(r.status, 1, `${extra} ${bad}`);
+      assert.match(r.stderr.split('\n')[0], /--max-usage/, `${extra} ${bad}`);
+    }
+  }
+});
+
 // --- last-decide.json ----------------------------------------------------
 
 // The board's record of the caps the last counting decide saw (#367). Written by `execute`, `groom` and the final `idle` — never by a dry run, a `busy`, a
