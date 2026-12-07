@@ -19,8 +19,12 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
   (`TICK_HALT_LIMITS`), and so are `maxPlans` and `maxPrs` (`TICK_CAP_LIMITS`, the tool's `CAP_MIN`/`CAP_MAX` hand copy, pinned by twin `CAP_CLAMP` tables):
   a non-integer in the FILE reads as that key's default, in a POST body it is a `400` naming the key; a number outside the range clamps; `lowRiskAutoMerge`
   is a boolean read as `true` only for a literal `true` (`"true"`, `1`, absent are `false`), a POST body that carries a non-boolean is
-  `400 lowRiskAutoMerge must be a boolean`, and a write of `false` replaces a `true` on file; `POST /api/ticks/config` takes any non-empty subset of the four
-  keys — three integers and the boolean (`400 nothing to set` for none), and an omitted cap flag on `decide` falls back to the file before 3 / 2.
+  `400 lowRiskAutoMerge must be a boolean`, and a write of `false` replaces a `true` on file; `POST /api/ticks/config` takes any non-empty subset of the five
+  keys — three integers, the boolean and `maxUsage` (`400 nothing to set` for none), and an omitted cap flag on `decide` falls back to the file before 3 / 2.
+  `maxUsage` (`TICK_USAGE_LIMITS`, the tool's `USAGE_MIN`/`USAGE_MAX` hand copy) is the one key whose absence means OFF: the file reads an integer clamped into
+  1–100 and anything else (a float, a string, `true`, a missing key) as `null`, `writeTickFile` always writes the key (`null` when off) and keeps it when a
+  patch omits it, and a POST body is an integer 1–100 or `null` — anything else, an out-of-range integer included, is
+  `400 maxUsage must be an integer 1–100 or null`, never clamped.
   `POST /api/ticks/reset` stamps `max(now, the newest parseable at in that project's recent)`, allowed in every state, touches no lock and writes nothing
   under the tick home; it is `404` for a project with no tick directory and `400` for anything but an absolute string. The server only READS `$BM_TICK_HOME`
   (per call, cached nowhere), skips a directory name that does not decode, is relative, or does not re-encode to itself, and `tick/` is not an

@@ -64,7 +64,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   the health answer's `bootedAt`, and `record … failed` on a tracker project under its own lock stores `released` (no hash) when health is down or its
   `bootedAt` differs from the lock's, at most once in a row (`environment twice: ` → `failed`). `decide` answers `idle`, reason
   `held: Claude usage limit until <until>`, while `<orchHome>/usage-hold.json` holds a future `until` (step 3c, after the breaker, before any API read), through
-  `readUsageHoldTwin`, a twin of `orchestrate.mjs`'s `readUsageHold`. Why:
+  `readUsageHoldTwin`, a twin of `orchestrate.mjs`'s `readUsageHold`. Step 3d, right after it, holds the tick as `idle`, reason
+  `held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]`, while `GET /api/dashboards/usage` reports this machine's five-hour window at or over the cap
+  (`--max-usage P`, else `tick.json`'s `maxUsage`, else off and no request is made); it records nothing and FAILS OPEN — no reading, a down stack, a timeout or
+  a malformed body all pass the tick. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
 - **The only `started:` marker a tick clears is the one a killed tick left, identified by the verdict in its own stale lock.** A lock older than `--lock-ttl`
   (default 180 minutes) is a tick the dashboard killed; `decide` claims it (`claimStaleLock` renames it aside and owns it only if the bytes are the ones judged

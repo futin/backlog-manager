@@ -281,6 +281,15 @@ boolean `lowRiskAutoMerge`
 (default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's args and print a `lowRiskAutoMerge` field on
 every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 
+**Gate 3d, the five-hour usage cap.** `--max-usage P` (an integer 1–100, range-checked at parse time so `--peek --max-usage 0` is a usage error and never an
+`idle`), else `tick.json`'s `maxUsage` (Settings › Shared › Backlog tick), else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until
+<resetsAt>]` while this machine's five-hour Claude window is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact
+`until` — and before any other read of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is
+`GET /api/dashboards/usage` (`{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, a 10 s budget), asked only when a cap is in force. The gate FAILS
+OPEN: the route answers `null` for any reading it will not vouch for (BM_AGENTS off, unreachable, stale, a window already past its reset) and a down stack, a
+timeout, a non-200 or a malformed body count as no reading too, because blocking on a missing reading would stop a files project's ticks whenever the board is
+off. The peek gate must repeat `--max-usage` like every other `decide` flag.
+
 **A tracker project's index is believed only once the poller has read its repo.** The server's cache is in memory and per repo, so after every restart
 `/api/items` lists no rows for a project until that repo's first sync lands — and an empty list read as it stands is `nothing to do`. So `decide` also reads
 `GET /api/trackers` and finds the project's row by `path`: no row, or a `null` `polledAt`, is `idle: tracker not polled yet: <repo>`; an `access` other than

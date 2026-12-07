@@ -1584,7 +1584,7 @@ test('usage cap: --max-usage must be an integer 1–100, at parse time, peek inc
     for (const extra of [[], ['--peek']]) {
       const r = await tick(fx, ['decide', ...extra, '--max-usage', bad]);
       assert.equal(r.status, 1, `${extra} ${bad}`);
-      assert.match(r.stderr.split('\n')[0], /--max-usage/, `${extra} ${bad}`);
+      assert.match(r.stderr.split('\n')[0], /--max-usage needs an integer 1-100/, `${extra} ${bad}`);
     }
   }
 });
