@@ -357,7 +357,7 @@ unanswered question parks the whole tick), and never runs anything in the backgr
 recorded by content hash and skipped until it changes, so one impossible item cannot take every night's slot; the hash covers the body and the keys a person
 edits, never `updated:`, `started:`, `phase:`, `groomed-at:` or the counters, which every attempt rewrites.
 
-**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off) *
+**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
 answers `idle` and leaves everything else alone for the reason the usage-limit hold (3c) does: a window that is nearly spent is the account's state, not this
 project's failure, so it takes no lock, records nothing and never moves the breaker. It sits after 3c because a real limit already hit has an exact `until` and
 the cap only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET /api/dashboards/usage`), which
