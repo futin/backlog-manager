@@ -1,6 +1,8 @@
 # Settings by product — design
 
-Date: 2026-12-07. Branch: `feat/settings-by-product`. Client only — no server route, file or setting key changes.
+Date: 2026-12-07. Branch: `feat/settings-by-product`. Client code only — no server route, file or setting key changes. Text that names the old pages
+also changes in docs, README and two skill files (see "Docs and rules that must follow"); the skill text reaches installs only after
+`pnpm run plugin:sync`.
 
 ## Why
 
@@ -60,7 +62,8 @@ Success: a setting about product X is on X's own settings page; Settings itself 
 Why the PR rows stay in General's Dispatch: execute's PR finish is offered for Files projects too (any repo with a GitHub remote), and GitHub › Settings is
 drawn only while a GitHub-source project is registered. Moving them there would strand them for a Files-only user.
 
-The Jira rows can move: they are already drawn only while Jira is configured, and Jira › Setup exists exactly then.
+The Jira rows can move: they are already drawn only while Jira is configured. Jira › Setup can also render while the Jira status is still unknown
+(`data` null), so the whole new card is hidden until the status answers `configured: true` — the same condition the rows use today.
 
 ## Behaviour details (decided)
 
@@ -68,17 +71,35 @@ The Jira rows can move: they are already drawn only while Jira is configured, an
   lands on General. The default is `general`.
 - **Deep links.** `?section=settings&settings=local|shared` resolves to `general`; `general` and `dashboards` are accepted as-is.
 - **Runs › Settings.** `RunsMode` gains `settings`: a fourth rail row under Runs, labelled `Settings`, after Ticks. Deep link `?section=runs&runs=settings`
-  opens it. Layout is `.set-cols`, like GitHub › Settings and Jira › Setup.
+  opens it. Layout is `.set-cols`, like GitHub › Settings and Jira › Setup. Its band is title `Settings`, sub-line
+  `how runs start, and what the watchdog and the tick may do on this machine`, no pill (cards carry theirs), and none of the Runs band's run counts or
+  filters.
+- **General layout.** General stays one column (`.set-col`), Sources first, as Local and Shared each are today.
 - **Band sub-line.** General reads per-card scope now, so its band sub-line stops claiming one storage place (wording is the builder's; it must not say
   "saves in this browser only" or "saved on this machine" for the whole page).
-- **Cross-links.** The Sources card keeps its `GitHub page` / `Jira › Setup` links. The watchdog card keeps `Runs › Watchdog ↗`.
+- **Jira › Setup band.** Its band carries a page-wide `this machine` pill today. That pill is removed — each card already says its own scope — and the
+  sub-line gains ` · launch defaults in this browser` after the file names. The new card is titled `Launch defaults` with the `this browser` scope.
+- **Cross-links.** The Sources card keeps its `GitHub page` and `Jira setup` links unchanged. The watchdog card's `Live view` row keeps its
+  `Live view in Runs` link (it still opens Runs › Watchdog, now one rail row away).
+- **The Watchdog page's `Policy in Settings ›` chip** (`WatchdogMonitor`, wired in `App.tsx` through `onOpenWatchdogSettings`, which today writes
+  `settingsScope: 'shared'` and changes section to `settings`) now opens Runs › Settings: it sets the Runs mode to `settings` and stays in the `runs`
+  section. Its wording is unchanged.
 - **The duplicate name.** With the tick card on Runs › Settings the two "Auto-merge low-risk PRs" rows no longer share a page. The General row is renamed
-  `Auto-merge if low-risk` (matching the launch-sheet label it preselects) so the two still never read as one setting.
+  so the two still never read as one setting: name `Auto-merge if low-risk`, Switch label `auto-merge if low-risk` (the launch-sheet label it
+  preselects), hint unchanged (`preselects Auto-merge if low-risk on an execute PR launch`). The tick card's row keeps its name.
 
 ## Docs and rules that must follow
 
 - `.claude/rules/board.md` — the "Settings is three pages, the page is the scope" bullet is rewritten to "the card is the scope", the new page list, and
-  Runs' four pages.
+  Runs' four pages; its "`.set-cols` survives only on GitHub › Settings and Jira › Setup" clause gains Runs › Settings; and the Jira-section bullet's
+  `App` → `SettingsView` → `SharedPage` → `SourcesGroup` threading names the General page instead.
+- Every user-facing string or doc line naming the old pages gets its new home, mapped as: `Settings › Shared › Sources` → `Settings › General › Sources`;
+  `Settings › Shared › Reviewer` → `Settings › General › Reviewer`; `Settings › Shared` (time zone) → `Settings › General`; `Settings › Shared › Backlog
+  tick` → `Runs › Settings › Backlog tick`; `Settings › Shared › Orchestrator plugins` → `Runs › Settings › Orchestrator plugins`; `Settings › Local ›
+  Dispatch` (the Jira rows) → `Jira › Setup › Launch defaults`. Known sites: `client/src/lib/delivery.ts:64` (the `failed` line, user-facing),
+  `client/src/components/settings/WatchdogGroup.tsx` comments, `skills/backlog-tick/tools/tick.mjs:15,74`, `skills/backlog-tick/SKILL.md:34`,
+  `README.md:82,476,483,484,486`, `docs/subsystems/jira.md`, `docs/subsystems/skills.md`. The builder greps for `Settings › Shared`, `Settings › Local`,
+  `Local page` and `Shared page` and leaves no hit outside `docs/superpowers/`.
 - `docs/subsystems/invariants.md` — the matching section.
 - `.claude/DESIGN.md` §8.6, `docs/subsystems/board.md` — the Settings and Runs descriptions.
 
