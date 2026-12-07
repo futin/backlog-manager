@@ -590,10 +590,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       // sweep takes `forceNow` first, should the timer's next link beat this press to it. One budget for both waits, not one each: `boundedWait` swallows
       // the running sweep's rejection, and the press still answers `done` at `GITHUB_SWEEP_WAIT_MS` with the follow-up finishing behind it.
       this.forceNow.add(repo);
-      const after = running.then(
-        () => this.tick(),
-        () => this.tick()
-      );
+      // Re-checked after the wait: a shutdown while this press waited must not start one more sweep's worth of GitHub requests behind it.
+      const follow = (): Promise<void> | undefined => (this.stopped ? undefined : this.tick());
+      const after = running.then(follow, follow);
       await boundedWait(after, GITHUB_SWEEP_WAIT_MS);
       return { kind: 'done' };
     }
