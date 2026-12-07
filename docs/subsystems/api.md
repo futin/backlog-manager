@@ -191,14 +191,18 @@ the `error` verbatim and exits `1` through its generic non-2xx path — not `5`:
 
 `POST /api/github/sweep` (`tracker.controller.ts`, guarded like the agents POSTs) is the GitHub popover head's `Sync now`, every repo or one with `{ repo }`. It
 writes nothing: it asks `TrackerPollerService.sweepNow` for one sweep of `sweepTargets` — the named repo or every connected one, less any `off` or asleep —
-regardless of their intervals, joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one; then
+regardless of their intervals, joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one. A press naming
+its repo joins a running sweep only when that sweep syncs the repo (`sweepRun`), else forces the repo and sweeps again once the running one settles, and is
+floored on that repo's own last sync (`lastSyncAt`), never on the last sweep's end — a sweep that skipped the repo as not due used to answer it `done` with
+nothing read (#712); then
 `PullRequestsService.refreshNow` re-reads those repos' PR lists — an unnamed press each only past `PR_TTL_MS`, a press naming its repo that one at once,
 inside its TTL, through the same `dueAt` an update-branch uses, unless a read has started since the press (#505) — and the route answers the
 `GET /api/trackers` payload. 400 for a
 `repo` that fails `isRepo`, 409 `{ message: 'GitHub is not being polled' }` with nothing armed, 404 for a repo no registered GitHub project is connected to,
 429 `{ message: 'rate limited', retryAt }` for a named repo still asleep (the later of its two sleeps); a 401, a 5xx or a transport failure inside the sweep is
 the poller's to record and is a 200 here. The poller waits on the sweep it joined or started for `GITHUB_SWEEP_WAIT_MS` (20 s, `shared/types.ts`) and no
-longer — the Jira and GitLab sweep routes' bound — and past it the route answers anyway while the sweep finishes behind it (#643). So that answer cannot
+longer — the Jira and GitLab sweep routes' bound — and past it the route answers anyway while the sweep finishes behind it (#643). The PR refresh shares that
+one budget, counted from the press: it gets what the sweep left, and finishes behind the answer too (#712). So that answer cannot
 read as the whole sweep, every `GET /api/trackers` row carries `syncing`: whether the sweep now running still owes that repo a sync (`TrackerPollerService.owed`,
 filled with the repos it judged due or was pressed for at its top, each dropped as its own sync settles, emptied when the sweep ends however it ends). A
 cold sweep after a restart reads repos one at a time for minutes; without it the popover drew a press that joined one as rows reading `not polled yet`.

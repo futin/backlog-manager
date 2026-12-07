@@ -11,7 +11,8 @@ import { githubToken } from './token.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
-import { GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
+import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
+import { ATTENTION_PREFIX } from '../orchestrator/remote-runs.util';
 import { boundedWait } from '../outbound.util';
 
 /**
@@ -164,6 +165,24 @@ export function sinceFor(mark: string | null): string | null {
   if (mark === null) return null;
   const at = Date.parse(mark);
   return Number.isNaN(at) ? mark : new Date(at - SINCE_OVERLAP_MS).toISOString();
+}
+
+/**
+ * Whether a comment's body is worth holding in the cache (#712): a claim (`CLAIM_MARKER`, the test `claimsFor` and `parseClaim` apply) or an attention
+ * entry (`ATTENTION_PREFIX`, the start of the line `parseAttention` matches). Those are the only two readers of a cached comment's body — the claim protocol
+ * and the Runs page's remote runs — and every other comment on a busy tracker repo is a conversation nobody here reads, kept whole for the life of the
+ * process. Deliberately looser than either parser (anywhere in the body, any kind, any author): a body kept that need not be costs a few KB, while a body
+ * dropped that a parser wanted would silently unclaim an item or hide a parked run.
+ */
+export function keepsBody(body: string | null | undefined): boolean {
+  const text = body ?? '';
+  return text.includes(CLAIM_MARKER) || text.includes(ATTENTION_PREFIX);
+}
+
+/** The copy of a listed comment the cache holds: the comment itself when `keepsBody`, else the same comment with `body: ''`. Every other field stays —
+ *  `issue_url`, `created_at` and the id are what the per-issue reconcile and `commentsHwm` run on, and the login is what `writerLogins` reads. */
+function cachedComment(comment: GithubComment): GithubComment {
+  return keepsBody(comment.body) ? comment : { ...comment, body: '' };
 }
 
 /** How many stamps `RepoState.bodyStamps` keeps per issue (bug #234). A groom's read-to-write window spans its own claim writes plus whatever else touches
@@ -435,6 +454,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * the press had skipped the rest.
    */
   private readonly owed = new Set<string>();
+  /**
+   * The repos the sweep now running syncs, or `null` while none runs (#712). `owed` cannot answer "will the running sweep sync this repo?": it shrinks as
+   * each repo settles, so a repo the sweep already synced reads the same as one it skipped as not due. A press NAMING a repo reads this to decide whether
+   * joining the running sweep answers it — joining one that never touches the repo used to answer `done` after the sweep with the repo unread, and the
+   * floor behind it kept answering `done` for five seconds more. Set before the sweep's first await to the repos forced at its top (so a second press
+   * for the same repo in the same tick joins rather than queueing a second sweep), widened to every repo the sweep runs once due-ness is judged, and
+   * cleared with `inFlight`.
+   */
+  private sweepRun: ReadonlySet<string> | null = null;
 
   private readonly repos = new Map<string, RepoState>();
 
@@ -519,6 +547,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     if (this.inFlight !== null) return this.inFlight;
     const running = this.sweep().finally(() => {
       this.inFlight = null;
+      this.sweepRun = null;
       this.lastSweepEndAt = Date.now();
     });
     this.inFlight = running;
@@ -529,11 +558,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * `POST /api/github/sweep`, the popover head's `Sync now` (or one repo's, with `repo`). Everything is decided synchronously before the first await, so two
    * presses in one tick see the same `inFlight` and join it. Order: nothing armed and nothing running → `not-armed`; `repo` not a connected GitHub project →
    * `unknown`; `repo` asleep → `wait` with the LATER of its hourly and secondary ends, no call (without `repo`, an asleep repo is simply skipped, as a timed
-   * sweep skips it); a sweep running → join it; one finished under `SWEEP_FLOOR_MS` ago → `done`, no call; else mark the `sweepTargets` to be synced
-   * regardless of `due` and sweep once. `sweep()` stamps `lastSyncAt` as it always does, so a pressed repo's interval restarts from the press. The join and
-   * the fresh sweep are both bounded by `GITHUB_SWEEP_WAIT_MS`: past it the press answers `done` anyway and the sweep finishes behind it — still stamping
-   * `lastSweepEndAt`, clearing `forceNow` and recording `access`/`detail` — so a stalled GitHub holds one press for that long and no longer, where it used
-   * to hold the request for every connected repo times the client's deadline (#643, the Jira and GitLab routes' #586 bound).
+   * sweep skips it); a sweep running → join it — but for a named repo only when that sweep syncs it (`sweepRun`), else mark the repo forced and sweep again
+   * once the running one settles (#712); one finished under `SWEEP_FLOOR_MS` ago → `done`, no call — for a named repo, its own last sync under the floor
+   * (`lastSyncAt`), since the last sweep may have skipped it; else mark the `sweepTargets` to be synced regardless of `due` and sweep once. `sweep()`
+   * stamps `lastSyncAt` as it always does, so a pressed repo's interval restarts from the press. The join and the fresh sweep are both bounded by
+   * `GITHUB_SWEEP_WAIT_MS`: past it the press answers `done` anyway and the sweep finishes behind it — still stamping `lastSweepEndAt`, clearing `forceNow` and
+   * recording `access`/`detail` — so a stalled GitHub holds one press for that long and no longer, where it used to hold the request for every connected repo
+   * times the client's deadline (#643, the Jira and GitLab routes' #586 bound). A named press that waits out a running sweep and then its own spends one budget
+   * across both, never one each (#712).
    */
   async sweepNow(repo?: string): Promise<SweepNowResult> {
     const now = Date.now();
@@ -543,11 +575,29 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const until = this.sleepEnd(repo, now);
       if (until !== null) return { kind: 'wait', retryAt: until };
     }
-    if (this.inFlight !== null) {
-      await boundedWait(this.inFlight, GITHUB_SWEEP_WAIT_MS);
+    const running = this.inFlight;
+    if (running !== null) {
+      if (repo === undefined || this.sweepRun?.has(repo) === true) {
+        await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
+        return { kind: 'done' };
+      }
+      // The running sweep will not sync the named repo (#712). Marked before the first await, so the sweep that follows forces it — and so does whichever
+      // sweep takes `forceNow` first, should the timer's next link beat this press to it. One budget for both waits, not one each: `boundedWait` swallows
+      // the running sweep's rejection, and the press still answers `done` at `GITHUB_SWEEP_WAIT_MS` with the follow-up finishing behind it.
+      this.forceNow.add(repo);
+      const after = running.then(
+        () => this.tick(),
+        () => this.tick()
+      );
+      await boundedWait(after, GITHUB_SWEEP_WAIT_MS);
       return { kind: 'done' };
     }
-    if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
+    if (repo !== undefined) {
+      // A named press is floored on its OWN repo's last sync (#712): the last sweep may have skipped it as not due, and `lastSweepEndAt` would then answer
+      // `done` for a repo nothing read. `lastSyncAt` is stamped by every sync but an asleep one, which never reaches here (`wait` above).
+      const last = this.repos.get(repo)?.lastSyncAt ?? null;
+      if (last !== null && now - last < SWEEP_FLOOR_MS) return { kind: 'done' };
+    } else if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
     const targets = this.sweepTargets(repo);
     if (targets.length === 0) return { kind: 'done' };
     for (const target of targets) this.forceNow.add(target);
@@ -807,7 +857,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *  next board read maps the item as claimed. Keyed by comment id, so an edit
    *  replaces rather than duplicates — the same upsert `syncRepo` does. */
   absorbComment(repo: string, comment: GithubComment): void {
-    this.stateOf(repo).comments.set(comment.id, comment);
+    this.stateOf(repo).comments.set(comment.id, cachedComment(comment));
   }
 
   /**
@@ -963,6 +1013,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Taken before any await: a press that lands while this sweep is out joins it instead (`sweepNow`), so nothing can add to the set mid-sweep.
     const forced = new Set(this.forceNow);
     this.forceNow.clear();
+    this.sweepRun = forced;
 
     // Once per token per process — see `identity` above. A failed read is not
     // stored (#270), but nor is it retried every tick: the sweep waits
@@ -978,6 +1029,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // tick, and a sync already in flight for a repo just switched off finishes normally rather than being abandoned half-absorbed (Review Focus 2).
     const now = Date.now();
     const run = repos.filter((repo) => forced.has(repo) || this.due(repo, intervalFor(repo), now));
+    this.sweepRun = new Set(run);
     for (const repo of run) this.owed.add(repo);
     try {
       for (const repo of run) {
@@ -1048,6 +1100,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     const cold = state.polledAt === null;
     let pages = 0;
 
+    // Unbounded on purpose, cold or not (#712): the Done column and the claim counters are read from what this returns, so a cold read capped at N pages
+    // would show a short Done column and seed a new claim's counters from the wrong prior claim. The memory #712 weighed is in the comment bodies instead,
+    // which `cachedComment` drops for every comment no reader here parses.
     const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 
@@ -1242,7 +1297,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (Date.parse(comment.created_at) > young) continue;
         state.comments.delete(comment.id);
       }
-      for (const comment of listed) state.comments.set(comment.id, comment);
+      for (const comment of listed) state.comments.set(comment.id, cachedComment(comment));
       state.issueChecks.set(number, check);
     }
     return true;
@@ -1325,7 +1380,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private absorbComments(state: RepoState, comments: GithubComment[]): void {
     if (!Array.isArray(comments)) return;
     for (const comment of comments) {
-      state.comments.set(comment.id, comment);
+      state.comments.set(comment.id, cachedComment(comment));
       if (typeof comment.updated_at === 'string' && (state.commentsHwm === null || comment.updated_at > state.commentsHwm)) {
         state.commentsHwm = comment.updated_at;
       }

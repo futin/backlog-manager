@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
-import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
+import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
+import { CLAIM_MARKER } from '../../shared/types';
+import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/orchestrator/remote-runs.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
 import type { RegistryService } from '../../server/src/registry/registry.service';
@@ -663,5 +668,158 @@ describe('the viewer login (#270)', () => {
       now.mockRestore();
       p.disarm();
     }
+  });
+});
+
+/**
+ * #712 cause 1: the cold read keeps every comment the repo ever had, and only the claim and attention markers are ever read out of a body — so every other
+ * body is blanked as it is cached. The row stays: its id drives the per-issue reconcile and its author feeds `writerLogins`.
+ */
+describe('comment bodies in the cache (#712)', () => {
+  const comment = (id: number, body: string): Record<string, unknown> => ({
+    id,
+    body,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    issue_url: 'https://api.github.com/repos/futin/x/issues/1',
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  });
+  const claimBody = (): string =>
+    renderClaim({
+      v: 1,
+      session: 'mac-1',
+      phase: 'execute',
+      at: '2026-12-01T10:00:00.000Z',
+      heartbeat: new Date().toISOString(),
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 }
+    });
+
+  it('blanks a plain comment’s body and keeps a claim’s, so the claim still maps the item’s started', async () => {
+    const both = (): Canned => ({ status: 200, body: [comment(10, 'a plain conversation comment'), comment(11, claimBody())] });
+    const { poller: p } = poller(registryOf(githubProject()), [
+      ['/issues/1/comments', both],
+      ['/issues/comments', both],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    const cached = new Map([...p.comments('futin/x')].map((c) => [c.id, c]));
+    expect([...cached.keys()].sort()).toEqual([10, 11]);
+    expect(cached.get(10)?.body).toBe('');
+    expect(cached.get(10)?.user?.login).toBe('futin');
+    expect(cached.get(11)?.body).toContain(CLAIM_MARKER);
+    const claims = claimsFor(1, p.comments('futin/x'), p.writerLookup('futin/x'));
+    expect(claims.map((c) => c.record.at)).toEqual(['2026-12-01T10:00:00.000Z']);
+    p.disarm();
+  });
+
+  it('keeps a body exactly when a parser here could read it, and the attention prefix is where parseAttention’s line starts', () => {
+    // `keepsBody` tests a plain prefix; `parseAttention` a regex. Were the regex to change its start, attention bodies would be blanked unseen.
+    expect(ATTENTION_LINE.source.startsWith(`^${ATTENTION_PREFIX}`)).toBe(true);
+    expect(keepsBody('<!-- bm:attention kind=parked run=run-20261201-100000 -->\nparked')).toBe(true);
+    expect(keepsBody(`${CLAIM_MARKER}\n{}`)).toBe(true);
+    expect(keepsBody('LGTM, merging')).toBe(false);
+    expect(keepsBody(null)).toBe(false);
+    expect(keepsBody(undefined)).toBe(false);
+  });
+
+  it('keeps an attention comment’s body', async () => {
+    const attention = '<!-- bm:attention kind=parked run=run-20261201-100000 -->\n@futin parked';
+    const { poller: p } = poller(registryOf(githubProject()), [
+      ['/issues/comments', { status: 200, body: [comment(12, attention)] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    expect([...p.comments('futin/x')].map((c) => c.body)).toEqual([attention]);
+    p.disarm();
+  });
+});
+
+/**
+ * #712 cause 4: a press naming a repo used to answer `done` without syncing it whenever a timer sweep was in flight or had ended under `SWEEP_FLOOR_MS` ago
+ * — and that sweep chose its repos by `due`, so a `5m` repo inside its interval was never in it. A named press now joins only a sweep that holds its repo,
+ * and floors on that repo's own `lastSyncAt`.
+ */
+describe('a press naming a repo the sweep skipped (#712)', () => {
+  const A = 'futin/a';
+  const B = 'futin/b';
+  const realNow = Date.now.bind(Date);
+  let skew = 0;
+  let syncDir: string;
+  let held: Promise<void> | null = null;
+
+  beforeEach(() => {
+    skew = 0;
+    held = null;
+    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+    syncDir = mkdtempSync(join(tmpdir(), 'bm-poll-712-'));
+    process.env.BM_TRACKER_SYNC_FILE = join(syncDir, 'tracker-sync.json');
+    writeFileSync(process.env.BM_TRACKER_SYNC_FILE, JSON.stringify({ [A]: '15s', [B]: '5m' }));
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete process.env.BM_TRACKER_SYNC_FILE;
+    rmSync(syncDir, { recursive: true, force: true });
+  });
+
+  /** Two repos over the shared fake; while `held` is set, A's issues read waits on it — the timer sweep this describe presses into. */
+  function two(): { p: TrackerPollerService; issuesOf: (repo: string) => number } {
+    const { fetch: inner, calls } = fakeFetch([
+      ['/issues?', { status: 200, body: [] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    const gated = (async (url: string, init?: RequestInit) => {
+      if (held !== null && url.includes(`/repos/${A}/issues?`)) await held;
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+    const p = new TrackerPollerService(registryOf(githubProject(A), githubProject(B)), new GithubClient(gated));
+    return { p, issuesOf: (repo) => calls.filter((c) => c.url.includes(`/repos/${repo}/issues?`)).length };
+  }
+
+  it('pressed while a timer sweep of only A is in flight, answers done only after B was requested, and B’s polledAt moved', async () => {
+    const { p, issuesOf } = two();
+    await p.tick();
+    expect(issuesOf(B)).toBe(1);
+    skew += 10_000;
+    const stamp = (p as unknown as { stateOf(r: string): { polledAt: string | null } }).stateOf(B);
+    stamp.polledAt = '2000-01-01T00:00:00.000Z';
+
+    let release!: () => void;
+    held = new Promise<void>((r) => (release = r));
+    const timer = p.tick();
+    let answered = false;
+    const press = p.sweepNow(B).then((r) => {
+      answered = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(answered).toBe(false);
+    expect(issuesOf(B)).toBe(1);
+    release();
+    expect(await press).toEqual({ kind: 'done' });
+    await timer;
+    expect(issuesOf(B)).toBe(2);
+    expect(p.summary(B).polledAt).not.toBe('2000-01-01T00:00:00.000Z');
+    p.disarm();
+  });
+
+  it('pressed 2 s after a sweep that did not include B requests B; pressed 2 s after B itself synced, it makes no request', async () => {
+    const { p, issuesOf } = two();
+    await p.tick();
+    skew += 10_000;
+    await p.tick();
+    expect(issuesOf(A)).toBe(2);
+    expect(issuesOf(B)).toBe(1);
+
+    skew += 2_000;
+    expect(await p.sweepNow(B)).toEqual({ kind: 'done' });
+    expect(issuesOf(B)).toBe(2);
+
+    skew += 2_000;
+    expect(await p.sweepNow(B)).toEqual({ kind: 'done' });
+    expect(issuesOf(B)).toBe(2);
+    p.disarm();
   });
 });

@@ -357,6 +357,36 @@ describe('sweepNow under a GitHub that never answers', () => {
     }
   });
 
+  // #712 cause 2: the route bounded the sweep but then awaited the PR refresh with no bound, so a stalled GitHub held the press past the 20 s it promises.
+  // The sweep and the refresh now share one budget from the press.
+  it('POST /api/github/sweep answers 200 once GITHUB_SWEEP_WAIT_MS has elapsed since the press, with the PR refresh never settling', async () => {
+    await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    // One frozen instant, so the budget left after the sweep is exactly the whole bound and only the faked timer can move the answer.
+    const frozen = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => frozen);
+    let unstick!: () => void;
+    const stuck = new Promise<void>((r) => (unstick = r));
+    const refresh = jest.spyOn(app.get(PullRequestsService), 'refreshNow').mockImplementation(() => stuck);
+    fake();
+    try {
+      let status: number | null = null;
+      const pressing = sweep().then((r) => (status = r.status));
+      for (let i = 0; i < 400 && refresh.mock.calls.length === 0; i += 1) await new Promise((r) => setImmediate(r));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(GITHUB_SWEEP_WAIT_MS - 1);
+      for (let i = 0; i < 50; i += 1) await new Promise((r) => setImmediate(r));
+      expect(status).toBeNull();
+      await jest.advanceTimersByTimeAsync(1);
+      for (let i = 0; i < 400 && status === null; i += 1) await new Promise((r) => setImmediate(r));
+      expect(status).toBe(200);
+      await pressing;
+    } finally {
+      // Released either way, so a red run cannot leave the request open and hang `app.close()`.
+      unstick();
+      jest.useRealTimers();
+    }
+  });
+
   it('two presses in one tick still join one sweep', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
     const sweepSpy = stall();
