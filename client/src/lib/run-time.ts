@@ -190,7 +190,7 @@ function pad2(n: number): string {
  * browser's own and not UTC: "bug-14 merged at 09:59" is a fact about the
  * work, so two devices looking at the same run must print the same clock —
  * the zone is a fact about the work, not the screen. While nobody has chosen
- * a zone on Settings › Shared, `zone` IS the browser's own, which is what
+ * a zone on Settings › General, `zone` IS the browser's own, which is what
  * this function read before the setting existed.
  *
  * Hand-formatted rather than a locale's time string (`formatZonedClock`),

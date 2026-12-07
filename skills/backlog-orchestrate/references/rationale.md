@@ -127,7 +127,7 @@ What the probes settled, and why the launch lines have the shape they do:
   nothing, and the line falls back to `settings.local.json` alone, which is the session it launched before. A misread allowlist trims nothing rather than
   falling back to the default list: guessing which plugins a person meant to keep is how a run loses one it needed. The verb's stderr goes to
   `logs/<id>.headless.err`.
-- **The allowlist is `~/.backlog-manager/settings/headless.json`, written only by the server** (`POST /api/settings/headless`, Settings › Shared) and only read
+- **The allowlist is `~/.backlog-manager/settings/headless.json`, written only by the server** (`POST /api/settings/headless`, Runs › Settings) and only read
   by the tool, the relationship `review.json` has. A tool's `tools/` imports nothing from `shared/`, so the default list, the name shape and the cap are a hand
   twin, pinned by `test/guards/headless-twin.test.ts`.
 - **Orchestrator per-item sessions only, for now.** Sessions spawned through the dashboard's `/api/spawn` — board dispatch, Jira runs, ticks, `pr-resolve`

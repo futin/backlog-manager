@@ -6,7 +6,7 @@ import { ReviewerFields } from '../ui/ReviewerFields';
  * The reviewer config's Settings card (reviewer coverage task 11, spec §7; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of `SettingsRow`s, the
  * composition `TimeZoneGroup` and `TickGroup` make). Which model and effort review a change, once per group or split by group size.
  *
- * On the SHARED page with the `this machine` pill: the value is `~/.backlog-manager/settings/review.json` on the API host, which `backlog-execute`'s and
+ * On the General page with the `this machine` pill: the value is `~/.backlog-manager/settings/review.json` on the API host, which `backlog-execute`'s and
  * `backlog-orchestrate`'s review read when no `--review-*` flag overrides it — so it is one setting per machine, not per browser.
  *
  * Saves on every change, `TimeZoneGroup`'s pattern (`useReviewSetting.save`): the edit shows at once and the POST's answer redraws the card, a refusal puts the

@@ -36,6 +36,7 @@ import { Sheet, SheetHead } from '../ui/Sheet';
 import { RunDetail } from './RunDetail';
 import { StageBars } from './StageBars';
 import { TickMonitor } from './TickMonitor';
+import { RunsSettings } from './RunsSettings';
 import { WatchdogMonitor } from './WatchdogMonitor';
 import type { RunRange } from '../../lib/run-range';
 import { resumeGate } from '../../../../shared/agent';
@@ -494,7 +495,7 @@ interface Selection {
 export const RUNS_PAGE_SIZE = 25;
 
 /**
- * `onOpenWatchdogSettings` is App's "open Settings › Shared" pair, handed to the Watchdog page's `Policy in Settings ›` chip — the reverse of the `Live view`
+ * `onOpenWatchdogSettings` is App's "open Runs › Settings" pair, handed to the Watchdog page's `Policy in Settings ›` chip — the reverse of the `Live view`
  * link Settings' watchdog card carries into this page (#588). Optional so a bare render (a test) draws no chip rather than an inert one.
  */
 export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSettings?: () => void } = {}) {
@@ -718,6 +719,18 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
     return (
       <div className="board runs-board">
         <TickMonitor />
+      </div>
+    );
+  }
+
+  if (mode === 'settings') {
+    // The fourth page: the cards that decide how runs start and what the watchdog and the tick may do. Like Ticks it needs nothing from this component's
+    // run lists; the one thing it asks for is the `Live view in Runs` link's destination, which is this page's own mode store. Plain `.board`, not
+    // `.runs-board`: that one is bounded to one viewport for History's inner scroll boxes, and this column of cards is taller than a 1000 px screen,
+    // so inside it the last card would overflow the box and lose its bottom gap. The page scrolls instead, as Settings › General does.
+    return (
+      <div className="board">
+        <RunsSettings onOpenWatchdog={() => setStoredMode('watchdog')} />
       </div>
     );
   }

@@ -206,7 +206,7 @@ function AppShell() {
   const [filesPage] = useFilesPage();
   const [githubPage] = useGithubPage();
   /*
-    A deep link's Settings page (`&settings=shared`) goes through `update({ settingsScope })`, the setter the rail's scope switch calls — never an in-page control.
+    A deep link's Settings page (`&settings=dashboards`) goes through `update({ settingsScope })`, the setter the rail's scope switch calls — never an in-page control.
     It cannot sit in the initializer above as the Runs page does: `update` is a state setter on the provider, and calling one while this component renders is a
     React error. A layout effect is the nearest point that is still before first paint, and the Settings view is lazy, so it mounts after this has landed.
     Mount only, like the effect below: `link` never changes.
@@ -383,7 +383,7 @@ function AppShell() {
   };
 
   /*
-    The GitHub section's pair, the same shape for the same reason: the Sources card's `GitHub › Settings` link (Settings › Shared) is this, never a
+    The GitHub section's pair, the same shape for the same reason: the Sources card's `GitHub › Settings` link (Settings › General) is this, never a
     `change('github')` of its own — a section set without its page would open whichever GitHub page was last stored, not the one the link names.
   */
   const onOpenGithubPage = (p: GithubPage): void => {
@@ -460,11 +460,10 @@ function AppShell() {
             <main className="main">
               {/* One measure for every section since task-42. Settings used to be the
               exception — a narrow `wrap`, on the grounds that a column of
-              label-and-control rows reads better that way — and the Local/Shared
-              split took the exception away: both of its pages are two
-              hand-balanced columns of cards now, the same shape every other
-              section draws, and the narrow wrap folded them to one at every
-              width. The cap itself is released entirely under
+              label-and-control rows reads better that way — and a Settings page
+              that holds a column of cards draws the same shape every other
+              section does, so the narrow wrap only folded it to one column at
+              every width. The cap itself is released entirely under
               `contentWidth: 'full'`, which is a stylesheet rule keyed off
               `<html>` and nothing this expression has to know about. */}
               <div className="wrap wide">
@@ -489,33 +488,16 @@ function AppShell() {
                         {section === 'github' && githubPage === 'settings' && <GithubSettingsView />}
                       </>
                     )}
-                    {/* The Watchdog page's `Policy in Settings ›` chip is the reverse of Settings' `Live view` link below (#588): the policy card,
-                      `WatchdogGroup`, is on Settings' Shared page, so it is the same `update({ settingsScope })` the deep link above uses, then this
-                      shell's `change` — the scope first, so the lazy Settings view mounts on the page it was sent to. */}
+                    {/* The Watchdog page's `Policy in Settings ›` chip opens Runs › Settings (settings-by-product task 2): the policy card, `WatchdogGroup`, lives
+                      on that page now, so it is the runs mode alone — the section stays `runs` and no settings scope is written. */}
                     {section === 'runs' && (
                       <RunsView
-                        onOpenWatchdogSettings={() => {
-                          update({ settingsScope: 'shared' });
-                          change('settings');
-                        }}
+                        onOpenWatchdogSettings={() => setRunsMode('settings')}
                       />
                     )}
                     {section === 'jira' && <JiraView onOpenJiraPage={onOpenJiraPage} />}
-                    {/* Settings' watchdog card carries a `Live view` link to Runs ›
-                    Watchdog (DESIGN.md §8.6), and this is what it opens with — the
-                    same PAIR the rail's own Watchdog sub-nav entry calls, in the
-                    same order: `setRunsMode` (the module-level store every mounted
-                    reader subscribes to, `hooks/useRunsMode.ts`) and then this
-                    shell's own `change`. Handed down rather than reimplemented in
-                    Settings, for the reason the board's chip is handed `change`:
-                    two expressions of "open Runs › Watchdog" would be two things
-                    free to disagree, and the section key is recorded here. */}
                     {section === 'settings' && (
                       <SettingsView
-                        onOpenWatchdog={() => {
-                          setRunsMode('watchdog');
-                          change('runs');
-                        }}
                         onOpenFilesPage={onOpenFilesPage}
                         onOpenGithubPage={onOpenGithubPage}
                         onOpenJiraPage={onOpenJiraPage}

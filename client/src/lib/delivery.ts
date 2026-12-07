@@ -61,7 +61,7 @@ export function deliveryShown(payload: GitlabPayload | null): boolean {
  */
 export const UNKNOWN_LINE = {
   'not-read': 'GitLab not read yet',
-  failed: 'GitLab could not be read — Settings › Shared › Sources',
+  failed: 'GitLab could not be read — Settings › General › Sources',
   capped: 'more merge requests than were read — some may be missing'
 } as const;
 

@@ -21,7 +21,7 @@ describe('clampSettings', () => {
       groomDefaultFinish: 'pr',
       prAutoMergeDefault: true,
       prFixDefault: true,
-      settingsScope: 'shared',
+      settingsScope: 'dashboards',
       contentWidth: 'full',
       jiraDefaultAction: 's_0123abcd',
       jiraDefaultPermission: 'auto'
@@ -42,7 +42,7 @@ describe('clampSettings', () => {
       prAutoMergeDefault: true,
       prFixDefault: true,
       prLowRiskAutoMergeDefault: false,
-      settingsScope: 'shared',
+      settingsScope: 'dashboards',
       contentWidth: 'full',
       jiraDefaultAction: 's_0123abcd',
       jiraDefaultPermission: 'auto'
@@ -332,13 +332,14 @@ describe('orchestrateDefaultQuestionMode', () => {
  * either existed, since every install already has one.
  */
 describe('settingsScope', () => {
-  it('defaults to local — the page an install that has never opened Settings shows', () => {
-    expect(DEFAULT_SETTINGS.settingsScope).toBe('local');
-    expect(clampSettings({}).settingsScope).toBe('local');
+  it('defaults to general — the page an install that has never opened Settings shows', () => {
+    expect(DEFAULT_SETTINGS.settingsScope).toBe('general');
+    expect(clampSettings({}).settingsScope).toBe('general');
   });
 
-  it('keeps the shared page when it is the stored one', () => {
-    expect(clampSettings({ settingsScope: 'shared' }).settingsScope).toBe('shared');
+  it('maps a stored local or shared page to general, the page the two merged into', () => {
+    expect(clampSettings({ settingsScope: 'shared' }).settingsScope).toBe('general');
+    expect(clampSettings({ settingsScope: 'local' }).settingsScope).toBe('general');
   });
 
   it('keeps the dashboards page when it is the stored one', () => {
@@ -350,11 +351,11 @@ describe('settingsScope', () => {
     sets renders, so an unrecognised one would render neither and leave the
     page blank under its own band with nothing on screen saying why.
   */
-  it('clamps an unrecognised value, a number and a null to local', () => {
-    expect(clampSettings({ settingsScope: 'nonsense' }).settingsScope).toBe('local');
-    expect(clampSettings({ settingsScope: 'bogus' }).settingsScope).toBe('local');
-    expect(clampSettings({ settingsScope: 7 }).settingsScope).toBe('local');
-    expect(clampSettings({ settingsScope: null }).settingsScope).toBe('local');
+  it('clamps an unrecognised value, a number and a null to general', () => {
+    expect(clampSettings({ settingsScope: 'nonsense' }).settingsScope).toBe('general');
+    expect(clampSettings({ settingsScope: 'bogus' }).settingsScope).toBe('general');
+    expect(clampSettings({ settingsScope: 7 }).settingsScope).toBe('general');
+    expect(clampSettings({ settingsScope: null }).settingsScope).toBe('general');
   });
 });
 
@@ -382,9 +383,9 @@ describe('contentWidth', () => {
  * would go on passing if a new key were dropped outright rather than clamped.
  */
 it('keeps both new keys when a sibling is bad', () => {
-  const s = clampSettings({ theme: 'chartreuse', settingsScope: 'shared', contentWidth: 'full' });
+  const s = clampSettings({ theme: 'chartreuse', settingsScope: 'dashboards', contentWidth: 'full' });
   expect(s.theme).toBe(DEFAULT_SETTINGS.theme);
-  expect(s.settingsScope).toBe('shared');
+  expect(s.settingsScope).toBe('dashboards');
   expect(s.contentWidth).toBe('full');
 });
 
@@ -396,8 +397,8 @@ it('keeps both new keys when a sibling is bad', () => {
  * place only — the failure that leaves a picker offering an option the
  * validator throws away on the next load.
  */
-it('holds exactly three settings scopes and two content widths', () => {
-  expect(SETTINGS_SCOPES).toEqual(['local', 'shared', 'dashboards']);
+it('holds exactly two settings scopes and two content widths', () => {
+  expect(SETTINGS_SCOPES).toEqual(['general', 'dashboards']);
   expect(CONTENT_WIDTHS).toEqual(['fixed', 'full']);
 });
 

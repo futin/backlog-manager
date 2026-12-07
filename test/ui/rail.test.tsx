@@ -119,14 +119,14 @@ describe('SideRail · the sub-nav tree', () => {
     `MODE_BUTTON` pair with the in-page control it named, so there is no second
     wording to keep this one in agreement with.
   */
-  it('names the three views History, Watchdog and Ticks', () => {
+  it('names the four views History, Watchdog, Ticks and Settings', () => {
     renderRail('runs');
 
     expect(
       within(tree() as HTMLElement)
         .getAllByRole('button')
         .map((b) => b.textContent)
-    ).toEqual(['History', 'Watchdog', 'Ticks']);
+    ).toEqual(['History', 'Watchdog', 'Ticks', 'Settings']);
   });
 
   /*
@@ -236,55 +236,55 @@ describe('SideRail · the Settings tree', () => {
   });
 
   /*
-    Local, Shared and Dashboards, and these are the ONLY labels these three pages have —
+    General and Dashboards, and these are the ONLY labels these two pages have —
     Settings draws no in-page switch at any width (§8.6), the same rule Runs'
     pages follow since task-38. A second control would be a second wording
     free to disagree with this one.
   */
-  it('names the three pages Local, Shared and Dashboards, in that order', () => {
+  it('names the two pages General and Dashboards, in that order', () => {
     renderRail('settings');
 
     expect(
       within(settingsTree() as HTMLElement)
         .getAllByRole('button')
         .map((b) => b.textContent)
-    ).toEqual(['Local', 'Shared', 'Dashboards']);
+    ).toEqual(['General', 'Dashboards']);
   });
 
-  it('marks Local by default and moves the mark on a pick', async () => {
+  it('marks General by default and moves the mark on a pick', async () => {
     renderRail('settings');
 
-    expect(screen.getByRole('button', { name: 'Local' })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: 'Shared' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: 'Dashboards' })).not.toHaveAttribute('aria-current');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Shared' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Dashboards' }));
 
-    expect(screen.getByRole('button', { name: 'Shared' })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: 'Local' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: 'Dashboards' })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: 'General' })).not.toHaveAttribute('aria-current');
   });
 
-  it('persists Dashboards as the third page and marks it', async () => {
+  it('persists Dashboards as the second page and marks it', async () => {
     renderRail('settings');
 
     await userEvent.click(screen.getByRole('button', { name: 'Dashboards' }));
 
     expect(storedScope()).toBe('dashboards');
     expect(screen.getByRole('button', { name: 'Dashboards' })).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: 'Local' })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: 'General' })).not.toHaveAttribute('aria-current');
   });
 
   /*
     Both halves of a tree entry's click, in one case because they are one
     action: a tree entry is a destination as well as a choice, so clicking
-    Shared from the Board has to switch the section too — otherwise it would
+    Dashboards from the Board has to switch the section too — otherwise it would
     persist a page nobody can see.
   */
   it('persists the picked page and opens the Settings section', async () => {
     const { onChange } = renderRail('settings');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Shared' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Dashboards' }));
 
-    expect(storedScope()).toBe('shared');
+    expect(storedScope()).toBe('dashboards');
     expect(onChange).toHaveBeenCalledWith('settings');
   });
 

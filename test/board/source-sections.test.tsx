@@ -278,7 +278,7 @@ describe('settling a provisional landing', () => {
     projectsAnswer = held.promise;
     render(<App />);
     await flush();
-    expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: unknown }).settingsScope).toBe('shared');
+    expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: unknown }).settingsScope).toBe('general');
     expect(landing()).toBe('board');
 
     await act(async () => held.resolve(FILES));

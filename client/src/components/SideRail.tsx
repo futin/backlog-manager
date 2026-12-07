@@ -524,24 +524,23 @@ const RAIL_GLYPH: Record<Section, GlyphName> = {
 const RAIL_SUB_LABEL: Record<RunsMode, string> = {
   runs: 'History',
   watchdog: 'Watchdog',
-  ticks: 'Ticks'
+  ticks: 'Ticks',
+  settings: 'Settings'
 };
 
 /**
  * The Settings tree's labels, and — exactly like `RAIL_SUB_LABEL` above — the
- * only labels these three pages have: Settings draws no in-page switch at any
+ * only labels these two pages have: Settings draws no in-page switch at any
  * width, so there is no second wording for this one to fall out of step with.
  *
- * `Local` and `Shared` name the SCOPE rather than the contents, because that is
- * the question a reader is answering when they pick one: whether what they are
- * about to change affects anybody but themselves. `Dashboards` is the one label
+ * Two pages, not three: the card is the scope now. Whether a change affects
+ * anybody but yourself is answered by the card's own pill (`this browser` /
+ * `this machine`), so `General` needs no scope word. `Dashboards` is the label
  * that names contents — the page is the machines list, and what it writes is the
- * host's like Shared's. The page's own scope pill
- * spells the same distinction out in words (`this browser` / `this machine`).
+ * host's.
  */
 const RAIL_SCOPE_LABEL: Record<SettingsScope, string> = {
-  local: 'Local',
-  shared: 'Shared',
+  general: 'General',
   dashboards: 'Dashboards'
 };
 
@@ -568,7 +567,7 @@ const RAIL_JIRA_LABEL: Record<JiraPage, string> = {
 
 /**
  * Both source trees' labels (source-sections spec), one map because the two trees name the same pages the same way — Board and Archive are the views the
- * root rows of those names used to open, now one per source, GitHub's Settings is the tracker settings that lived on Shared Settings, and GitHub's PRs is
+ * root rows of those names used to open, now one per source, GitHub's Settings is the tracker settings that lived on the old Shared Settings page, and GitHub's PRs is
  * its open pull requests (§8.11) — `PRs`, the word GitHub's own tabs use, not `Pull requests`, which would be the tree's one two-word label. `RAIL_SUB_LABEL`'s
  * rule: these are the only labels the pages have, because no source page draws a switch of its own.
  */

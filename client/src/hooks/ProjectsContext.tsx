@@ -27,7 +27,7 @@ export interface ProjectsState {
   data: ProjectSummary[] | null;
   drawn: DrawnSources | null;
   reload: () => void;
-  /** When `data` last landed (`useAnsweredAt`, #588) — Settings › Shared's `Last read` foot. Optional: a hand-built value may leave it out. */
+  /** When `data` last landed (`useAnsweredAt`, #588) — Settings › General's `Last read` foot. Optional: a hand-built value may leave it out. */
   answeredAt?: number | null;
 }
 

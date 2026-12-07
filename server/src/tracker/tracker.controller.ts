@@ -11,7 +11,7 @@ import { RegistryService, registryProjectsOr503 } from '../registry/registry.ser
 import type { TrackerProjectRow, TrackersPayload } from '../../../shared/types';
 
 /**
- * `GET /api/trackers` — the Shared Settings page's Sources card and GitHub ›
+ * `GET /api/trackers` — Settings › General's Sources card and GitHub ›
  * Settings' Sync card (task-45, spec §5.6; split by the source-sections change). Read-only: there is no connections file, and connecting a
  * project is `backlog.mjs connect` writing a marker someone then commits. The
  * card's one write — a repo's sync interval (#17) — is `POST /api/trackers/sync`,

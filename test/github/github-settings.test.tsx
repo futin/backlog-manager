@@ -12,7 +12,7 @@ import { SYNC_INTERVALS } from '../../shared/types';
 import type { PrRepoView, PullRequestsPayload, SyncInterval, TrackerProjectRow, TrackersPayload } from '../../shared/types';
 
 /**
- * GitHub › Settings (source-sections spec, "Parts of the how"): each registered github project's sync picker, moved here off Settings › Shared's old
+ * GitHub › Settings (source-sections spec, "Parts of the how"): each registered github project's sync picker, moved here off Settings' old
  * Trackers card (#17, spec §9 of the sync-interval design). What it must never do is show a value the server did not answer — the pill follows the
  * refetch, a refusal leaves the old value selected and says why in the row — and two checkouts of one repo are one setting.
  *

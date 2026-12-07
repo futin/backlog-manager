@@ -109,7 +109,11 @@ const mockDashboardsView: { current: DashboardsView | null } = { current: null }
 jest.mock('../../client/src/lib/settings-api', () => ({
   __esModule: true,
   fetchTimeZone: jest.fn(),
-  updateTimeZone: jest.fn()
+  updateTimeZone: jest.fn(),
+  // Runs › Settings (settings-by-product task 2) mounts the plugins card, whose hook reads this on mount; a read that never answers leaves the card in its
+  // loading row, which is all the cases below need of it.
+  fetchHeadlessSetting: jest.fn(() => new Promise(() => {})),
+  updateHeadlessSetting: jest.fn()
 }));
 
 jest.mock('../../client/src/hooks/useDashboards', () => ({
@@ -1903,7 +1907,7 @@ describe('RunsView history paging (task-16)', () => {
     expect(screen.queryByTestId('runs-list')).not.toBeInTheDocument();
   });
 
-  // #588: RunsView threads App's "open Settings › Shared" callback to the Watchdog page's policy chip — the chip is drawn only when it arrives.
+  // #588: RunsView threads App's "open Runs › Settings" callback to the Watchdog page's policy chip — the chip is drawn only when it arrives.
   it('threads onOpenWatchdogSettings to the Watchdog page’s policy chip', async () => {
     localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('watchdog'));
     mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
@@ -1914,6 +1918,47 @@ describe('RunsView history paging (task-16)', () => {
     await screen.findByTestId('watchdog-phase');
     await userEvent.click(screen.getByTestId('watchdog-policy-link'));
     expect(onOpenWatchdogSettings).toHaveBeenCalledTimes(1);
+  });
+
+  // settings-by-product task 2: the fourth page. A band titled Settings, four cards each naming its own scope, and nothing of the run list on it.
+  it('draws Runs › Settings: the band, the four cards and no run count or filter', async () => {
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('settings'));
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+    render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
+
+    const page = await screen.findByTestId('runs-settings');
+    expect(page.querySelector('.ui-band-title')).toHaveTextContent('Settings');
+    expect(page.querySelector('.ui-band-sub')).toHaveTextContent('how runs start, and what the watchdog and the tick may do on this machine');
+    expect(page.querySelector('.ui-band .ui-pill')).toBeNull();
+    const cards = [...page.querySelectorAll('.set-group')].map((g) => [
+      g.querySelector('.ui-sheet-title')?.textContent,
+      g.querySelector('.ui-sheet-head-right .ui-pill')?.textContent
+    ]);
+    expect(cards).toEqual(
+      expect.arrayContaining([
+        ['Orchestrator', 'this browser'],
+        ['Orchestrator watchdog', 'this machine'],
+        ['Backlog tick', 'this machine'],
+        ['Orchestrator plugins', 'this machine']
+      ])
+    );
+    expect(cards).toHaveLength(4);
+    expect(screen.queryByTestId('runs-list')).toBeNull();
+    expect(page).not.toHaveTextContent(/\d+ (live|past)/);
+    expect(screen.queryByLabelText('Project')).toBeNull();
+    expect(screen.queryByRole('button', { name: RANGE_BUTTON[RUN_RANGES[0]] })).toBeNull();
+  });
+
+  it('switches to the Watchdog page from the watchdog card’s Live view link', async () => {
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('settings'));
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+    render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Live view in Runs' }));
+    await screen.findByTestId('watchdog-phase');
+    expect(JSON.parse(localStorage.getItem(RUNS_MODE_KEY) ?? 'null')).toBe('watchdog');
   });
 
   // The guard is on the READ, so what this pins is the rendered page — not

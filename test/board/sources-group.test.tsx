@@ -15,7 +15,7 @@ import { TrackersProvider, useTrackersContext } from '../../client/src/hooks/Tra
 import type { GitlabPayload, GitlabStatus, JiraBoardStatus, JiraStatusPayload, TrackerPlatform, TrackerProjectRow, TrackersPayload } from '../../shared/types';
 
 /**
- * Settings › Shared's `Sources · this machine` card (source-sections spec): one read-only row per source — Files, GitHub, Jira, GitLab — saying
+ * Settings › General's `Sources · this machine` card (source-sections spec): one read-only row per source — Files, GitHub, Jira, GitLab — saying
  * what is connected on this machine and whether it works. It took the old Trackers card's reports (the token / login / rate-limit line, each github repo's
  * reach, each files project's `backlog.mjs connect` command, the Jira row); the sync pickers went to GitHub › Settings (`github-settings.test.tsx`).
  *
@@ -410,7 +410,7 @@ describe('the foot: Last read and Read again', () => {
   });
 
   /*
-    #588 — the card stamped each answer itself, in an effect that ran on ITS mount, so opening Settings › Shared five minutes after the shell's providers had
+    #588 — the card stamped each answer itself, in an effect that ran on ITS mount, so opening Settings › General five minutes after the shell's providers had
     answered read `Last read 0 s ago`: the age of the card, not of the answer. The stamp is the provider's now, taken when the answer lands, so a card mounted
     later reads the old one. The clock is shifted by an offset rather than faked, so `waitFor`'s own timers keep running.
   */

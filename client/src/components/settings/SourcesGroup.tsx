@@ -17,16 +17,16 @@ import { platformLine, pollAge, reachLines } from '../../lib/tracker';
 import type { TrackerProjectRow } from '../../../../shared/types';
 
 /**
- * Settings › Shared's `Sources · this machine` card (.claude/DESIGN.md §8.6's settings card, applied; source-sections spec, "Parts of the how") — what is
+ * Settings › General's `Sources · this machine` card (.claude/DESIGN.md §8.6's settings card, applied; source-sections spec, "Parts of the how") — what is
  * connected on this machine, and whether it works, in one card: one row per source in rail order, Files, GitHub, Jira. Adding a source later is adding a
- * row of this shape. First on the page because it is the page's answer to "what does this machine have", which every other card on Shared presumes.
+ * row of this shape. First on the page because it is the page's answer to "what does this machine have", which every other card on General presumes.
  *
  * **Read-only, by the same design decision the Trackers card it replaces made.** There is no connections file: a project is connected by committing
  * `backlog/source.json`, which `backlog.mjs connect` writes, so the marker travels with the repo instead of being re-entered on each machine. A "Connect"
  * button here would be a second writer of that decision — the exact shape the registry's single-writer rule refuses — so the Files row offers the COMMAND,
  * as text to copy. The one setting that card did carry, each repo's sync interval, is GitHub › Settings' now (`GithubSyncGroup`).
  *
- * Shared rather than Local because everything here is the host's: the token is in the server's environment, the poll state in its memory, each marker on
+ * A machine card, not a browser one, because everything here is the host's: the token is in the server's environment, the poll state in its memory, each marker on
  * its disk, and Jira's configuration in its settings file. The token itself is never here — `hasToken` and `login` are what the payload carries.
  *
  * **The links are the shell's pair, never a switch of this card's own.** `onOpenGithubPage` and `onOpenJiraPage` are built once in `App` (page store first,

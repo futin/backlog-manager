@@ -6,8 +6,8 @@ import type { SyncInterval, TrackersPayload } from '../../../shared/types';
 import { useWindowFocus } from './useWindowFocus';
 
 /**
- * `GET /api/trackers` — the shell's one instance (the tracker strip spec, §4), provided through `TrackersContext` to the strip chip and to Shared
- * Settings' Sources card and GitHub › Settings' Sync card. Nothing else calls this hook directly: two instances would be two clocks.
+ * `GET /api/trackers` — the shell's one instance (the tracker strip spec, §4), provided through `TrackersContext` to the strip chip and to Settings ›
+ * General's Sources card and GitHub › Settings' Sync card. Nothing else calls this hook directly: two instances would be two clocks.
  *
  * **On the server's poll clock.** After every answer there is exactly one pending timer, aimed at `newest polledAt + TRACKER_CYCLE_MS +
  * TRACKER_FETCH_SLACK_MS` — just after the server's next sweep should have stamped a fresh `polledAt`. That is what makes the chip's POLL bar reach its

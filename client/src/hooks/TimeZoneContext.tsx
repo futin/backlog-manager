@@ -8,7 +8,7 @@ import { useRefreshing } from './useRefreshing';
 /**
  * The board's one shared time zone (#241), read once in the shell and handed to every surface that draws a clock, a day or a week.
  *
- * `zone` is what every reading uses: the zone stored on the API host (`stored`) when somebody chose one on Settings › Shared, else this browser's own
+ * `zone` is what every reading uses: the zone stored on the API host (`stored`) when somebody chose one on Settings › General, else this browser's own
  * (`browser`) — so with nothing on disk every surface draws exactly what it drew before the setting existed. A stored id this browser's engine rejects
  * reads as `browser` too (`readableZone`), because a formatter built on it would throw mid-render.
  *

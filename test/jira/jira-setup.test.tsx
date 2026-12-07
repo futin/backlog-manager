@@ -1,13 +1,14 @@
 /**
  * @jest-environment jsdom
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import JiraView from '../../client/src/components/jira/JiraView';
+import { JiraSetupView } from '../../client/src/components/jira/JiraSetupView';
 import { JiraConnectionGroup } from '../../client/src/components/jira/JiraConnectionGroup';
-import { JiraProvider } from '../../client/src/hooks/JiraContext';
+import { JiraContext, JiraProvider } from '../../client/src/hooks/JiraContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { JIRA_BOARD_KEY, accessPhrase } from '../../client/src/lib/jira-boards';
@@ -2078,5 +2079,115 @@ describe('the GitLab card', () => {
     const sub = screen.getByText(/the boards this machine follows/);
     expect(sub.textContent).toContain('jira.json');
     expect(sub.textContent).toContain('gitlab-sync.json');
+  });
+});
+
+describe('the Launch defaults card', () => {
+  const SKILL: JiraSkill = { id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' };
+  const card = (): HTMLElement | null => screen.queryByRole('heading', { name: 'Launch defaults' })?.closest('section') ?? null;
+  const stored = (): Record<string, unknown> => JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
+
+  it('draws for a configured Jira, marked `this browser`, with the two launch-default rows', async () => {
+    statusAnswer = status({ skills: [SKILL] });
+    await renderSetup();
+    const c = (await waitFor(() => {
+      const found = card();
+      expect(found).not.toBeNull();
+      return found;
+    })) as HTMLElement;
+    expect(within(c).getByText('this browser')).toBeInTheDocument();
+    expect(Array.from(c.querySelectorAll('.set-name')).map((n) => n.textContent)).toEqual(['Jira default action', 'Jira default permission']);
+  });
+
+  it('offers the two built-ins by label and then each run skill, starting on Work it end to end', async () => {
+    const review: JiraSkill = { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' };
+    statusAnswer = status({ skills: [SKILL, review] });
+    await renderSetup();
+    const select = (await screen.findByLabelText('Jira default action')) as HTMLSelectElement;
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['execute', 'Work it end to end'],
+      ['context', 'Open with the ticket loaded'],
+      ['s_0123abcd', 'Groom ticket']
+    ]);
+    expect(select.value).toBe('execute');
+  });
+
+  it('persists a pick of the action as the setting string', async () => {
+    statusAnswer = status({ skills: [SKILL] });
+    await renderSetup();
+    await userEvent.selectOptions(await screen.findByLabelText('Jira default action'), 's_0123abcd');
+    expect(stored().jiraDefaultAction).toBe('s_0123abcd');
+    await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 'context');
+    expect(stored().jiraDefaultAction).toBe('context');
+  });
+
+  it('offers Per action and the four modes, starts on Per action, and persists a pick', async () => {
+    statusAnswer = status({ skills: [SKILL] });
+    await renderSetup();
+    const select = (await screen.findByLabelText('Jira default permission')) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+    expect(select.value).toBe('');
+    await userEvent.selectOptions(select, 'auto');
+    expect(stored().jiraDefaultPermission).toBe('auto');
+  });
+
+  it('ends the action row’s long text with `Saved in this browser.`', async () => {
+    statusAnswer = status({ skills: [SKILL] });
+    await renderSetup();
+    const c = (await screen.findByRole('heading', { name: 'Launch defaults' })).closest('section') as HTMLElement;
+    const row = within(c).getByText('Jira default action', { selector: '.set-name' }).closest('.set-row') as HTMLElement;
+    await userEvent.click(within(row).getByRole('button', { name: 'ⓘ more' }));
+    expect((screen.getByText(/^Marked default\./).textContent ?? '').endsWith(' Saved in this browser.')).toBe(true);
+  });
+
+  it('reads a stored, since-deleted skill as Work it end to end without rewriting the stored value', async () => {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ jiraDefaultAction: 'deleted-skill' }));
+    statusAnswer = status({ skills: [] });
+    await renderSetup();
+    const select = (await screen.findByLabelText('Jira default action')) as HTMLSelectElement;
+    expect(select.options[select.selectedIndex].textContent).toBe('Work it end to end');
+    expect(stored().jiraDefaultAction).toBe('deleted-skill');
+  });
+
+  /* The page itself under a hand-made Jira context: through `JiraView` an unconfigured or unanswered status draws a different page, so these two cases mount
+     `JiraSetupView` directly, as `settings-view.test.tsx` mounts its view under `JiraContext.Provider`. */
+  function mountWith(data: JiraStatusPayload | null, error = false): void {
+    render(
+      <main>
+        <SettingsProvider>
+          <JiraContext.Provider value={{ data, loading: false, error, reload: () => {} }}>
+            <NoGitlab>
+              <JiraSetupView onOpenJiraPage={jest.fn()} />
+            </NoGitlab>
+          </JiraContext.Provider>
+        </SettingsProvider>
+      </main>
+    );
+  }
+
+  it('draws no card while Jira is unconfigured', async () => {
+    mountWith(status({ configured: false }));
+    await screen.findByText(/the boards this machine follows/);
+    expect(card()).toBeNull();
+    expect(screen.queryByLabelText('Jira default action')).toBeNull();
+  });
+
+  it('draws no card before the status has answered, or when it failed', async () => {
+    mountWith(null);
+    await screen.findByText(/the boards this machine follows/);
+    expect(card()).toBeNull();
+    cleanup();
+    mountWith(null, true);
+    await screen.findByText(/the boards this machine follows/);
+    expect(card()).toBeNull();
+  });
+
+  it('leaves the band with no `this machine` pill and a sub-line that ends with the browser note', async () => {
+    await renderSetup();
+    const sub = screen.getByText(/the boards this machine follows/);
+    expect(sub.textContent?.endsWith(' · launch defaults in this browser')).toBe(true);
+    const band = sub.closest('.ui-band') ?? sub.parentElement?.parentElement;
+    expect(band?.textContent ?? '').not.toContain('this machine ·');
+    expect(within(band as HTMLElement).queryByText('this machine')).toBeNull();
   });
 });

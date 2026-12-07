@@ -276,13 +276,13 @@ open), `groom <id>` (an ungroomed bug's fix, or a refactor promoted to a task, w
 older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — a `running` or `paused` run, a board-started run with no run file, a
 `started:` marker anywhere in the main checkout or a linked worktree, a live claim or a fresh remote run) or `idle` (nothing worth starting, or a tracker
 project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An omitted `--max-prs` / `--max-plans` is
-`tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378). `tick.json`'s
+`tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378). `tick.json`'s
 boolean `lowRiskAutoMerge`
 (default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's args and print a `lowRiskAutoMerge` field on
 every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 
 **Gate 3d, the five-hour usage cap.** `--max-usage P` (an integer 1–100, range-checked at parse time so `--peek --max-usage 0` is a usage error and never an
-`idle`), else `tick.json`'s `maxUsage` (Settings › Shared › Backlog tick), else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until
+`idle`), else `tick.json`'s `maxUsage` (Runs › Settings › Backlog tick), else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until
 <resetsAt>]` while this machine's five-hour Claude window is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact
 `until` — and before any other read of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is
 `GET /api/dashboards/usage` (`{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, a 10 s budget), asked only when a cap is in force. The gate FAILS

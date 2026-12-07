@@ -124,8 +124,8 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   run widget opens `/?section=runs&runs=history` and the PRs widget `/?section=github&github=prs`, read by the client's one deep-link reader
   (`client/src/lib/deep-link.ts`); the other two open `/`. The PRs widget reads through the PR cache's `list()`, so a hub poll can re-read GitHub.
   That reader has two more parameters:
-  `settings=shared|local|dashboards`, honoured only beside `section=settings`: the launch sheets' "Run on" card links to the Dashboards page with it, because
-  the viewer's stored scope defaults to `local`; and `ticket=<KEY>`, honoured only beside `section=jira`, the Jira ticket page's own address, which the client
+  `settings=general|dashboards` (`shared` and `local` still read as `general`), honoured only beside `section=settings`: the launch sheets' "Run on" card links to the Dashboards page with it, because
+  the viewer's stored scope defaults to `general`; and `ticket=<KEY>`, honoured only beside `section=jira`, the Jira ticket page's own address, which the client
   keeps in the bar while that page is on screen (`client/src/lib/ticket-url.ts`).
 - **`tick/`** — the tick breaker's three routes under `/api/ticks`: a `GET` that reads the tick home `tick.mjs` writes (one directory per project, holding
   `state.json`, `lock` and `last-decide.json`) and never writes under it, and the two guarded POSTs that write `tick.json`. Not an outbound-calling module.
@@ -223,13 +223,13 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   project has that source, with Board and Archive under each; GitHub's tree is Board, PRs, Archive, Settings — PRs being the open pull requests of the
   registered GitHub repos, drawn as a List or Cards, with merge, auto-merge and update branch) that ends in a version chip opening the What's new
   drawer ([releases](subsystems/releases.md)), and the three-step Orchestrate sheet.
-  Runs is THREE pages under one rail entry — History (a figure strip, a 420 px Live+History list column, one always-visible detail sheet — and,
+  Runs is FOUR pages under one rail entry — History (a figure strip, a 420 px Live+History list column, one always-visible detail sheet — and,
   on a board 1400 px or wider, that strip standing as a 320 px right rail instead) and
-  Watchdog, Ticks — switched by the rail's sub-nav tree alone, never by an in-page control. Every derivation has one home in `lib/`, and every look more than one
+  Watchdog, Ticks and Settings (the orchestrator, watchdog, tick and plugin cards) — switched by the rail's sub-nav tree alone, never by an in-page control. Every derivation has one home in `lib/`, and every look more than one
   surface draws has one home in `components/ui/`. A connected tracker adds one shell-level status pill — a dot, the name and an age in the strip above the well, or in
   the rail bar below 700 px — and two item readings: the card's `untyped`/assignee/link-out/`queued` badge, and the item modal's age beside the cached body —
   all derived in `lib/tracker.ts`, plus GitHub › Settings' `Sync` card, whose one control is each repo's sync interval, and the read-only `Sources` card on
-  Shared Settings (token, reach, connect commands, the Jira row). Jira is drawn only
+  Settings › General (token, reach, connect commands, the Jira row). Jira is drawn only
   while `GET /api/jira` says configured: a second shell chip beside the tracker's, and four pages under its rail entry — Board, Sessions, Mentions and Setup,
   switched by the tree alone — plus one ticket's page, which has no rail row: its key lives in the address bar (`?section=jira&ticket=<KEY>`), so the page
   reloads, pastes and shares, and Back returns to the page it was opened from — all derived in the `lib/jira*.ts` modules. → [docs/subsystems/board.md](subsystems/board.md)

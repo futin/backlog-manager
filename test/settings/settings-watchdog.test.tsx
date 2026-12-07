@@ -5,7 +5,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
-import SettingsView from '../../client/src/components/settings/SettingsView';
+import { RunsSettings } from '../../client/src/components/runs/RunsSettings';
 import { ATTEMPT_LADDER, GRACE_LADDER, TICK_LADDER, WatchdogGroup, saveErrorSlot } from '../../client/src/components/settings/WatchdogGroup';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
@@ -107,22 +107,14 @@ function stubFetch(opts: { watchdog: WatchdogStatus | 'reject' | 'pending'; onCo
 }
 
 /**
- * The watchdog card is on Settings' SHARED page since task-42 — it is the one
- * card here that writes to the server, so it sits with the other host-backed
- * card rather than among this browser's preferences. Every render through
- * `SettingsView` therefore has to say so first: `settingsScope` is read out of
- * localStorage once, when the provider mounts, and the page offers no control
- * that changes it (the rail's tree is the only one).
+ * The watchdog card lives on Runs › Settings (settings-by-product task 2), beside the orchestrator, tick and plugin cards, so a render of "the card in its
+ * page" mounts `RunsSettings`. It is rendered bare of a router: the `Live view` destination is a prop, and a no-op one is enough for the cases that do not
+ * click it (the one that does renders `WatchdogGroup` directly).
  */
-function storeSharedPage(): void {
-  localStorage.setItem('backlog-manager.settings', JSON.stringify({ settingsScope: 'shared' }));
-}
-
 function renderView(): void {
-  storeSharedPage();
   render(
     <SettingsProvider>
-      <NoGitlab><SettingsView /></NoGitlab>
+      <NoGitlab><RunsSettings onOpenWatchdog={() => undefined} /></NoGitlab>
     </SettingsProvider>
   );
 }
@@ -464,7 +456,7 @@ describe('WatchdogGroup', () => {
   });
 
   // #644: before the first GET settles there is no status AND no error — loading, not a failure. The card used to read "Could not reach the watchdog"
-  // on every open of Settings › Shared until the answer landed.
+  // on every open of Runs › Settings until the answer landed.
   it('says Loading, with no "Could not reach" and no control, while the first GET is still out', async () => {
     stubFetch({ watchdog: 'pending' });
     renderView();
@@ -526,15 +518,14 @@ describe('WatchdogGroup', () => {
 
   it('opens with the four knobs and ends on the Live view pointer, in that order', async () => {
     stubFetch({ watchdog: watchdogStatus({ phase: 'idle' }) });
-    storeSharedPage();
     const { container } = render(
       <SettingsProvider>
-        <NoGitlab><SettingsView /></NoGitlab>
+        <NoGitlab><RunsSettings onOpenWatchdog={() => undefined} /></NoGitlab>
       </SettingsProvider>
     );
     await screen.findByLabelText('Enabled');
 
-    // Scoped to this card alone: the Shared page renders `Claude Agents`
+    // Scoped to this card alone: Runs › Settings renders three other cards
     // beside it, using the same `.set-name` class. Matched on the card's own
     // `SheetHead` title rather than on its text CONTENT, which would also
     // match a neighbour whose hints mention the watchdog — `Orchestrator ·

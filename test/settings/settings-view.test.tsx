@@ -103,8 +103,8 @@ describe('SettingsView', () => {
    * parameter. The band's switch (spec §3) writes the same field, and the cases
    * that exercise it click it directly.
    */
-  async function renderView(scope: SettingsScope = 'local') {
-    if (scope !== 'local') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: scope }));
+  async function renderView(scope: SettingsScope = 'general') {
+    if (scope !== 'general') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: scope }));
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -165,7 +165,7 @@ describe('SettingsView', () => {
     expect(within(row).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  // No `findByText(/connected/)` wait here since task-42: the Local page mounts no `useAgents`. `TrackersProvider` still fetches on mount, and that is
+  // No `findByText(/connected/)` wait here since task-42: the General page mounts no `useAgents`. `TrackersProvider` still fetches on mount, and that is
   // what `renderView`'s `settle()` lands inside act() (#668) — this test is not about it, so there is nothing of its to await.
   it('has no bionic reading rows', async () => {
     await renderView();
@@ -292,44 +292,38 @@ describe('SettingsView', () => {
   });
 
   /*
-   * task-42 — the split itself (Local and Shared; Dashboards joined later as a third page). What these cases pin is the claim the whole feature rests on:
-   * the PAGE is the scope, so no card can mix backends and no card appears on both pages.
+   * Two pages: General holds every card that is not the machines list (task 1 of settings-by-product draws the old Local and Shared cards in one column,
+   * each card's own pill saying where it saves), and Dashboards is the machines list. What these cases pin is that no card appears on both.
    *
    * Asserted both ways round on purpose. A presence check alone would pass on
    * a build that rendered every card on every page and merely added a band
    * pill — which is precisely the shape a half-done version of this change
    * takes, and precisely the shape that would make the pill a lie.
    */
-  describe('the three pages (task-42)', () => {
-    it('renders only the per-device cards on Local', async () => {
+  describe('the two pages (settings-by-product task 1)', () => {
+    it('renders every General card — and not the Dashboards card, which is a page of its own', async () => {
       await renderView();
 
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch']) expect(groupTitles()).toContain(title);
-      expect(groupTitles()).not.toContain('Orchestrator watchdog');
+      for (const title of ['Sources', 'Display', 'Board', 'Dispatch', 'Time zone', 'Reviewer']) expect(groupTitles()).toContain(title);
+      // The run cards moved to Runs › Settings (task 3).
+      for (const title of ['Orchestrator', 'Orchestrator watchdog', 'Backlog tick', 'Orchestrator plugins']) expect(groupTitles()).not.toContain(title);
+      // The Trackers card was split by subject (source-sections spec): its sync pickers live on GitHub › Settings, the rest on the Sources card.
+      expect(groupTitles()).not.toContain('Trackers');
       expect(groupTitles()).not.toContain('Dashboards');
     });
 
-    it('renders only the host-backed cards on Shared — and not the Dashboards card, which is a page of its own', async () => {
-      await renderView('shared');
-
-      for (const title of ['Sources', 'Orchestrator watchdog', 'Backlog tick']) expect(groupTitles()).toContain(title);
-      // The Trackers card was split by subject (source-sections spec): its sync pickers live on GitHub › Settings, the rest on the Sources card.
-      expect(groupTitles()).not.toContain('Trackers');
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch', 'Dashboards']) expect(groupTitles()).not.toContain(title);
-    });
-
     /*
-      The third page draws the machines list's own sheets (`.dash-page-*`), never a `SettingsGroup`: a card from Local or Shared on it would make the
-      band's pill a lie, and a `Dashboards` card on Shared would be the page twice. Asserted by what is absent as well as by what is present, for the
+      The third page draws the machines list's own sheets (`.dash-page-*`), never a `SettingsGroup`: a General card on it would make the
+      band's pill a lie, and a `Dashboards` card on General would be the page twice. Asserted by what is absent as well as by what is present, for the
       reason the two cases above give.
     */
-    it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of Local’s or Shared’s cards', async () => {
+    it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of General’s cards', async () => {
       answerDashboards();
       await renderView('dashboards');
       await waitFor(() => expect(document.querySelectorAll('.dash-page-row').length).toBeGreaterThan(0));
 
       expect(groupTitles()).toContain('Suggest');
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch', 'Orchestrator watchdog', 'Backlog tick', 'Sources'])
+      for (const title of ['Display', 'Board', 'Dispatch', 'Time zone', 'Reviewer', 'Sources'])
         expect(groupTitles()).not.toContain(title);
     });
 
@@ -342,20 +336,30 @@ describe('SettingsView', () => {
       exists to refuse.
     */
     /*
-      Spec §3's override of the old "the rail is the only switch" rule: the band carries a `Local | Shared | Dashboards` switch, and its sub-line says where
+      Spec §3's override of the old "the rail is the only switch" rule: the band carries a `General | Dashboards` switch, and its sub-line says where
       the page saves. The old band pill moved onto each card (`groupPills`).
     */
     const subLine = (): string => document.querySelector('.ui-band-sub')?.textContent ?? '';
 
-    it('says where Local saves in the band sub-line', async () => {
+    it('says on General that each card says where it saves', async () => {
       await renderView();
-      expect(subLine()).toBe('saves in this browser only');
+      expect(subLine()).toBe('each card says where it saves');
     });
 
-    it('says Shared and Dashboards save on this machine', async () => {
-      await renderView('shared');
-      expect(subLine()).toBe('saved on this machine');
-      cleanup();
+    it.each(['local', 'shared'])('opens a stored settingsScope of %s on General, drawing both Display and Sources', async (legacy) => {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: legacy }));
+      await renderView();
+      expect(groupTitles()).toEqual(expect.arrayContaining(['Display', 'Sources']));
+      expect(within(screen.getByRole('group', { name: 'Settings page' })).getByRole('button', { name: 'General' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('says on General neither a browser-only nor a machine-only place', async () => {
+      await renderView();
+      expect(subLine()).not.toBe('saves in this browser only');
+      expect(subLine()).not.toBe('saved on this machine');
+    });
+
+    it('says Dashboards saves on this machine', async () => {
       answerDashboards();
       await renderView('dashboards');
       expect(subLine()).toBe('saved on this machine');
@@ -364,46 +368,48 @@ describe('SettingsView', () => {
     it('switches page from the band and the sub-line follows', async () => {
       await renderView();
       const sw = screen.getByRole('group', { name: 'Settings page' });
-      expect(within(sw).getByRole('button', { name: 'Local' })).toHaveAttribute('aria-pressed', 'true');
-      await userEvent.click(within(sw).getByRole('button', { name: 'Shared' }));
-      expect(groupTitles()).toContain('Sources');
+      expect(within(sw).getByRole('button', { name: 'General' })).toHaveAttribute('aria-pressed', 'true');
+      answerDashboards();
+      await userEvent.click(within(sw).getByRole('button', { name: 'Dashboards' }));
+      expect(groupTitles()).not.toContain('Sources');
       expect(subLine()).toBe('saved on this machine');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').settingsScope).toBe('shared');
-      await userEvent.click(within(sw).getByRole('button', { name: 'Local' }));
+      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').settingsScope).toBe('dashboards');
+      await userEvent.click(within(sw).getByRole('button', { name: 'General' }));
       expect(groupTitles()).toContain('Display');
-      expect(subLine()).toBe('saves in this browser only');
+      expect(subLine()).toBe('each card says where it saves');
     });
 
     // The title is the page's own name and does not change with the scope; the subtitle is the sentence that says what is on the page, so it must differ.
     it('titles every page Settings and gives each its own subtitle', async () => {
       const sub = (): string | null => document.querySelector('.ui-band-sub')?.textContent ?? null;
       const subs: Array<string | null> = [];
-      for (const scope of ['local', 'shared', 'dashboards'] as const) {
+      for (const scope of ['general', 'dashboards'] as const) {
+        if (scope === 'dashboards') answerDashboards();
         await renderView(scope);
         expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('ui-band-title');
         subs.push(sub());
         cleanup();
         localStorage.clear();
       }
-      // Local says browser, the other two say machine: two distinct sentences, and the title never moves.
-      expect(subs).toEqual(['saves in this browser only', 'saved on this machine', 'saved on this machine']);
+      // Two distinct sentences, and the title never moves.
+      expect(subs).toEqual(['each card says where it saves', 'saved on this machine']);
     });
 
     /*
       Inverted by spec §3: this case used to assert the page offers NO control that changes the page (the rail's tree was the only switch). The band now has
-      one, on every page, and it is the same control on all three.
+      one, on every page, and it is the same control on both.
     */
     it('offers the page switch on every page', async () => {
       await renderView();
-      for (const scope of ['local', 'shared', 'dashboards'] as const) {
-        if (scope !== 'local') {
+      for (const scope of ['general', 'dashboards'] as const) {
+        if (scope !== 'general') {
           cleanup();
           if (scope === 'dashboards') answerDashboards();
           await renderView(scope);
         }
         const sw = screen.getByRole('group', { name: 'Settings page' });
-        expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['Local', 'Shared', 'Dashboards']);
-        expect(within(sw).getByRole('button', { name: scope === 'local' ? 'Local' : scope === 'shared' ? 'Shared' : 'Dashboards' })).toHaveAttribute('aria-pressed', 'true');
+        expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['General', 'Dashboards']);
+        expect(within(sw).getByRole('button', { name: scope === 'general' ? 'General' : 'Dashboards' })).toHaveAttribute('aria-pressed', 'true');
       }
     });
 
@@ -424,7 +430,7 @@ describe('SettingsView', () => {
       everything on it is the host's, and beside the field that sets it the
       link also becomes self-explaining.
     */
-    it('keeps the dashboard link and its open control together on Local', async () => {
+    it('keeps the dashboard link and its open control together on General', async () => {
       await renderView();
 
       const dispatch = [...document.querySelectorAll('.set-group')].find((el) => el.querySelector('.ui-sheet-title')?.textContent === 'Dispatch');
@@ -432,11 +438,8 @@ describe('SettingsView', () => {
       expect(within(dispatch as HTMLElement).getByRole('link', { name: /open dashboard/ })).toHaveAttribute('href', 'http://127.0.0.1:5174');
     });
 
-    it('leaves the Shared and Dashboards pages with no dashboard-link control', async () => {
-      await renderView('shared');
-      expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
-
-      cleanup();
+    it('leaves the Dashboards page with no dashboard-link control', async () => {
+      answerDashboards();
       await renderView('dashboards');
       await screen.findByText(/connected/);
       expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
@@ -554,12 +557,12 @@ describe('SettingsView', () => {
 
   /*
    * task-42: the per-device half of what `Claude Agents` used to hold, in a
-   * Local card of its own.
+   * `this browser` card of its own.
    *
    * That card mixed backends — its status lines report the HOST's environment
    * while the model, effort and link rows are this browser's localStorage —
-   * and the whole promise of the Local/Shared split is that the page IS the
-   * scope, so it had to divide. The cases below are the old ones MOVED, not
+   * and the whole promise of the old Local/Shared split was that the page IS the
+   * scope (today the card is, with the same no-mixing rule), so it had to divide. The cases below are the old ones MOVED, not
    * rewritten: what they assert about each control is unchanged, and only the
    * page they are rendered on is new.
    */
@@ -706,10 +709,16 @@ describe('SettingsView', () => {
     });
 
     // The alternative to Auto-merge, so its row is never disabled — whatever `prAutoMergeDefault` holds.
+    it('names the low-risk row Auto-merge if low-risk, not the tick card’s wording', async () => {
+      await renderView();
+      expect(rowNamesIn('Dispatch')).toContain('Auto-merge if low-risk');
+      expect(rowNamesIn('Dispatch')).not.toContain('Auto-merge low-risk PRs');
+    });
+
     it('offers the low-risk auto-merge default, never disabled', async () => {
       await renderView();
-      const low = await screen.findByRole('switch', { name: 'auto-merge low-risk PRs' });
-      await openMore('Auto-merge low-risk PRs');
+      const low = await screen.findByRole('switch', { name: 'auto-merge if low-risk' });
+      await openMore('Auto-merge if low-risk');
       expect(screen.getByText('preselects Auto-merge if low-risk on an execute PR launch')).toBeInTheDocument();
       expect(
         screen.getByText(
@@ -721,25 +730,7 @@ describe('SettingsView', () => {
       await userEvent.click(low);
       expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').prLowRiskAutoMergeDefault).toBe(true);
       await userEvent.click(screen.getByRole('switch', { name: 'auto-merge PRs' }));
-      expect(screen.getByRole('switch', { name: 'auto-merge low-risk PRs' })).toBeEnabled();
-    });
-
-    // Task 7: the orchestrator's own default, seeding the sheet Task 8 adds —
-    // not the per-item launch sheet the two rows above feed. Asserted the
-    // same way as those: the row offers both real options (never a blank
-    // "CLI default" — absent means 'merge' server-side too, there is no third
-    // state to represent) and starts on 'merge', since that is the default
-    // this whole feature must not silently change for a board that has never
-    // touched the setting.
-    // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row picks a
-    // default BEFORE any run exists — and the stale "every run does today" claim stays gone. The picks themselves are the Orchestrator group's card cases.
-    it('words its merge-mode text without a base and without the stale claim', async () => {
-      await renderView();
-      await openMore('Default merge mode');
-      const text = (screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement).textContent ?? '';
-      expect(text).toContain('Merge into the base branch');
-      expect(text).toContain('Open a PR into the base branch');
-      expect(text).not.toContain('every run does today');
+      expect(screen.getByRole('switch', { name: 'auto-merge if low-risk' })).toBeEnabled();
     });
   });
 
@@ -752,9 +743,9 @@ describe('SettingsView', () => {
    * effort stay: they genuinely are dispatch defaults, and the orchestrate
    * sheet borrowing them is not a reason to move them.
    */
-  // Jira phase 5 (spec §2): `Jira default action` is the row Run ▾ lists first, marked `default` — never the last launch. Drawn only while the status says
-  // configured, like every Jira surface; the options are the two built-ins by label and then the machine's skills.
-  describe('the Jira default action row', () => {
+  // The two Jira launch defaults moved to Jira › Setup › Launch defaults (settings-by-product, task 4); their cases moved to `jira-setup.test.tsx`. What stays
+  // here is the claim that Dispatch no longer draws them, even with Jira configured.
+  describe('Dispatch and the Jira launch defaults', () => {
     const SKILL: JiraSkill = { id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' };
 
     function jiraData(over: Partial<JiraStatusPayload> = {}): JiraStatusPayload {
@@ -780,8 +771,8 @@ describe('SettingsView', () => {
       };
     }
 
-    async function renderWithJira(data: JiraStatusPayload | null) {
-      const jira: JiraState = { data, loading: false, error: false, reload: () => {} };
+    it('has no Jira default action or Jira default permission row even with Jira configured', async () => {
+      const jira: JiraState = { data: jiraData(), loading: false, error: false, reload: () => {} };
       render(
         <JiraContext.Provider value={jira}>
           <SettingsProvider>
@@ -792,26 +783,8 @@ describe('SettingsView', () => {
         </JiraContext.Provider>
       );
       await settle();
-    }
-
-    it('is absent while Jira is unconfigured and before the status has answered', async () => {
-      await renderWithJira(jiraData({ configured: false }));
       expect(screen.queryByLabelText('Jira default action')).toBeNull();
-      expect(rowNamesIn('Dispatch')).not.toContain('Jira default action');
-      cleanup();
-      await renderWithJira(null);
-      expect(screen.queryByLabelText('Jira default action')).toBeNull();
-    });
-
-    it('offers the two built-ins by label and then each skill, starting on Work it end to end', async () => {
-      await renderWithJira(jiraData());
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-        ['execute', 'Work it end to end'],
-        ['context', 'Open with the ticket loaded'],
-        ['s_0123abcd', 'Groom ticket']
-      ]);
-      expect(select.value).toBe('execute');
+      expect(screen.queryByLabelText('Jira default permission')).toBeNull();
       expect(rowNamesIn('Dispatch')).toEqual([
         'Default model',
         'Default effort',
@@ -819,75 +792,13 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
-        'Auto-merge low-risk PRs',
-        'Jira default action',
-        'Jira default permission',
+        'Auto-merge if low-risk',
         'Dashboard link'
       ]);
     });
-
-    it('lists run skills only: a review skill is a button on an MR, never a default', async () => {
-      const review: JiraSkill = { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' };
-      await renderWithJira(jiraData({ skills: [SKILL, review] }));
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect([...select.options].map((o) => o.value)).toEqual(['execute', 'context', 's_0123abcd']);
-    });
-
-    it('offers Per action and the four modes, starts on Per action, and persists a pick', async () => {
-      await renderWithJira(jiraData());
-      const select = screen.getByLabelText('Jira default permission') as HTMLSelectElement;
-      expect([...select.options].map((o) => o.value)).toEqual(['', 'plan', 'acceptEdits', 'auto', 'bypassPermissions']);
-      expect(select.value).toBe('');
-      await userEvent.selectOptions(select, 'auto');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultPermission).toBe('auto');
-    });
-
-    it('ends its long text with `Saved in this browser.`, because the choice is per browser', async () => {
-      await renderWithJira(jiraData());
-      // The sentence moved behind `ⓘ more` with the one-line hint in front of it; the claim that matters is that the long text still ends on the scope.
-      await openMore('Jira default action');
-      const text = screen.getByText(/^Marked default\./).textContent ?? '';
-      expect(text.endsWith(' Saved in this browser.')).toBe(true);
-    });
-
-    it('persists a pick as the setting string', async () => {
-      await renderWithJira(jiraData());
-      await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 's_0123abcd');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('s_0123abcd');
-      await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 'context');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('context');
-    });
-
-    it('reads a stored skill that has since been deleted as Work it end to end, without rewriting the stored value', async () => {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ jiraDefaultAction: 's_gone0000' }));
-      await renderWithJira(jiraData({ skills: [] }));
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect(select.value).toBe('execute');
-      expect(select.options[select.selectedIndex].textContent).toBe('Work it end to end');
-    });
   });
 
-  describe('the Orchestrator group', () => {
-    /*
-      This case used to read `renders above the watchdog group`, and task-42
-      had to restate it rather than keep it: `Orchestrator` is Local and
-      `Orchestrator watchdog` is Shared, so "renders above" is no longer a
-      question either page can be asked. The adjacency it protected — the same
-      subject read at two scopes, met in that order — is gone BY DESIGN, since
-      the scopes are now the pages themselves, and a test asserting a layout
-      the design deliberately dropped is worse than no test at all.
-
-      What survives is the half that is still true and still worth pinning:
-      the card exists on Local and holds its own two rows rather than having
-      shed them into the Dispatch card beside it.
-    */
-    it('holds its own two rows on the Local page', async () => {
-      await renderView();
-
-      expect(groupTitles()).toContain('Orchestrator');
-      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode']);
-    });
-
+  describe('the Dispatch card on General', () => {
     /*
       The other half of the old `holds both orchestrate defaults, and the Agents
       group holds neither`, which could no longer be asked in one render: the
@@ -900,57 +811,6 @@ describe('SettingsView', () => {
       const dispatch = rowNamesIn('Dispatch');
       expect(dispatch).not.toContain('Default merge mode');
       expect(dispatch).toEqual(expect.arrayContaining(['Default model', 'Default effort']));
-    });
-
-    // Starts on `park` — what every run did before the mode existed — and
-    // offers both real members with no blank "CLI default" third state, for
-    // the same reason the merge-mode row above has none: the union is closed
-    // and absent already means one of the two server-side.
-    it('offers a default question mode, starting on park, and persists a pick', async () => {
-      await renderView();
-      const select = (await screen.findByLabelText('Default question mode')) as HTMLSelectElement;
-      expect(select.value).toBe('park');
-      expect([...select.options].map((o) => o.value)).toEqual(['decide', 'park']);
-
-      await userEvent.selectOptions(select, 'decide');
-      const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
-      expect(stored.orchestrateDefaultQuestionMode).toBe('decide');
-    });
-
-    const pressedMode = (): string[] =>
-      within(screen.getByRole('group', { name: 'Default merge mode' }))
-        .getAllByRole('button')
-        .filter((b) => b.getAttribute('aria-pressed') === 'true')
-        .map((b) => b.getAttribute('aria-label') ?? '');
-
-    it('offers the three modes as icon cards, each with its one line, starting on Merge into base', async () => {
-      await renderView();
-      const group = screen.getByRole('group', { name: 'Default merge mode' });
-      expect(within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Merge into base', 'Leave branches', 'Open a PR']);
-      expect(group).toHaveTextContent("each item lands on the run's base");
-      expect(group).toHaveTextContent('stop at a reviewed branch per item');
-      expect(group).toHaveTextContent('one PR per run, tracker projects');
-      expect(pressedMode()).toEqual(['Merge into base']);
-    });
-
-    it('keeps a stored pr default and falls back to merge for a value outside the vocabulary', async () => {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
-      await renderView();
-      expect(pressedMode()).toEqual(['Open a PR']);
-      cleanup();
-
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pull' }));
-      await renderView();
-      expect(pressedMode()).toEqual(['Merge into base']);
-    });
-
-    it('persists a merge-mode pick from its card', async () => {
-      await renderView();
-      await userEvent.click(screen.getByRole('button', { name: 'Open a PR' }));
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultMergeMode).toBe('pr');
-      expect(pressedMode()).toEqual(['Open a PR']);
-      await userEvent.click(screen.getByRole('button', { name: 'Leave branches' }));
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultMergeMode).toBe('branch');
     });
   });
   /*
@@ -982,46 +842,27 @@ describe('SettingsView', () => {
      * and the scope is the half that says whether changing a setting affects
      * anybody else.
      */
-    it("renders the Local page's four cards, each with its own scope", async () => {
+    it("renders General's cards in order, each with its own scope", async () => {
       await renderView();
-      expect(groupTitles()).toEqual(['Display', 'Board', 'Orchestrator', 'Dispatch']);
-      // The scope moved from the sub-line to a pill beside the title (spec §4.10), so Local cards draw no sub-line and every one carries `this browser`.
+      // Sources first, then this browser's cards, then the machine's Time zone and Reviewer (settings-by-product task 3).
+      expect(groupTitles()).toEqual([
+        'Sources',
+        'Display',
+        'Board',
+        'Dispatch',
+        'Time zone',
+        'Reviewer'
+      ]);
+      // The scope is a pill beside the title (spec §4.10), so no card draws a sub-line.
       expect(groupScopes()).toEqual([]);
-      expect(groupPills()).toEqual(['this browser', 'this browser', 'this browser', 'this browser']);
-    });
-
-    /*
-      Both pages asserted, because the five cards that used to sit on one page
-      are now two sets and an exact list of one set alone would pass on a build
-      that had lost the other outright. The scopes are asserted beside the
-      titles for the reason task-39 gave: a list of titles alone would pass on
-      a page that had dropped every scope, and the scope is the half that says
-      whether changing a setting affects anybody else.
-
-      On Local every scope is the same three words, which looks redundant and
-      is not: the PAGE says `this browser` in its pill and each card says
-      `this device`, and the day a card on this page says anything else it is a
-      card on the wrong page.
-    */
-    it("renders the Shared page's four cards, each with its own scope", async () => {
-      await renderView('shared');
-      // `Trackers` joined the pair in task-45: a third host-backed report, in
-      // the same column as `Claude Agents` because both report and neither
-      // sets. An exact list rather than a `toContain` for the reason the
-      // comment above gives — a build that lost one card outright would pass
-      // the looser check.
-      // `Backlog tick` joined in the tick breaker, under the watchdog in the left column (the two controls), so it renders second.
-      // `Dashboards` joined in multi-dashboard task 11, absorbed `Claude Agents` (whose dispatch report became its Home row) and then left for a
-      // Settings page of its own, which is why Shared draws no dispatch line at all.
-      // `Time zone` joined in #241, under the tick breaker in the same column — the third host control.
-      // `Sources` replaced `Trackers` in the source-sections change and comes FIRST: the spec puts it at the page's top, so the one host report now
-      // opens the left column and the three controls moved to the right. `Trackers` is gone from this page — its pickers are GitHub › Settings'.
-      // `Reviewer` joined in reviewer coverage task 11, under the time zone — a fourth host control, its file `review.json` on the API host.
-      // `Orchestrator plugins` joined in #625, last — a fifth host control, its file `headless.json` on the API host.
-      expect(groupTitles()).toEqual(['Sources', 'Orchestrator watchdog', 'Backlog tick', 'Time zone', 'Reviewer', 'Orchestrator plugins']);
-      // Task 9 of the app restyle: Shared's cards state their scope with the `this machine` pill, as Local's say `this browser`, and draw no sub-line.
-      expect(groupScopes()).toEqual([]);
-      expect(groupPills()).toEqual(['this machine', 'this machine', 'this machine', 'this machine', 'this machine', 'this machine']);
+      expect(groupPills()).toEqual([
+        'this machine',
+        'this browser',
+        'this browser',
+        'this browser',
+        'this machine',
+        'this machine'
+      ]);
     });
 
     /** And the same rows inside them — the three cards this file owns outright.
@@ -1030,10 +871,10 @@ describe('SettingsView', () => {
     /*
       The rows inside each card. `Claude Agents` used to hold all four of
       `Dispatch`, `Default model`, `Default effort` and `Dashboard link`; the
-      three per-device ones moved to the new `Dispatch` card on Local and the
+      three per-device ones moved to the new `Dispatch` card (a `this browser` one) and the
       status row stayed behind, which is exactly what these two cases now say.
     */
-    it('groups the same rows it grouped before, on the Local page', async () => {
+    it('groups the same rows it grouped before, on the General page', async () => {
       await renderView();
       expect(rowNamesIn('Display')).toEqual(['Theme', 'Density', 'Text size', 'Content width', 'Opens on']);
       expect(rowNamesIn('Board')).toEqual(['Archive after']);
@@ -1044,12 +885,12 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
-        'Auto-merge low-risk PRs',
+        'Auto-merge if low-risk',
         'Dashboard link'
       ]);
     });
 
-    it('puts the dispatch status line in Home’s detail on the Dashboards page, and none on Shared', async () => {
+    it('puts the dispatch status line in Home’s detail on the Dashboards page, and none on General', async () => {
       answerDashboards();
       await renderView('dashboards');
       await waitFor(() => expect(document.querySelector('.dash-page-detail')).not.toBeNull());
@@ -1057,7 +898,7 @@ describe('SettingsView', () => {
       expect(within(detail).getByText(/^dispatch/, { selector: '.dash-page-status' })).toBeInTheDocument();
 
       cleanup();
-      await renderView('shared');
+      await renderView();
       expect(screen.queryByText('Dispatch', { selector: '.set-name' })).toBeNull();
     });
 

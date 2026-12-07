@@ -2,18 +2,13 @@ import { useState } from 'react';
 
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { Band } from '../ui/Band';
-import { GlyphTile } from '../ui/GlyphTile';
-import { Glyph, type GlyphName } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { Switch } from '../ui/Switch';
 import { DashboardsPage } from './DashboardsPage';
-import { TickGroup } from './TickGroup';
 import { TimeZoneGroup } from './TimeZoneGroup';
 import { ReviewerGroup } from './ReviewerGroup';
-import { HeadlessPluginsGroup } from './HeadlessPluginsGroup';
 import { SourcesGroup } from './SourcesGroup';
-import { WatchdogGroup } from './WatchdogGroup';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useProjectsContext } from '../../hooks/ProjectsContext';
 import type { DrawnSources } from '../../lib/sources';
@@ -21,12 +16,8 @@ import type { GithubPage } from '../../lib/source-page';
 import type { JiraPage } from '../../lib/jira-page';
 import { useSettings } from '../../hooks/useSettings';
 import { EXECUTE_FINISH_OPTIONS } from '../../lib/agents';
-import { jiraSettingOf, resolveJiraAction } from '../../lib/jira-actions';
-import { mergeModeOptionLabels } from '../../lib/merge-mode';
-import { FONT_SCALES, JIRA_DEFAULT_PERMISSIONS, STALE_WINDOWS, THEMES, stopsWith, type ContentWidth, type JiraDefaultPermission, type Landing, type SettingsScope } from '../../lib/settings';
+import { FONT_SCALES, STALE_WINDOWS, THEMES, stopsWith, type ContentWidth, type Landing, type SettingsScope } from '../../lib/settings';
 import { EFFORTS, MODELS } from '../../../../shared/agent';
-import { JIRA_BUILTIN_LABELS, MERGE_MODES } from '../../../../shared/types';
-import type { MergeMode, QuestionMode } from '../../../../shared/types';
 
 const DENSITIES = [
   { value: 'comfortable' as const, label: 'Comfortable' },
@@ -88,28 +79,20 @@ function landingOptions(jiraConfigured: boolean, drawn: DrawnSources | null, cur
 }
 
 /**
- * The Settings section (`.claude/DESIGN.md` §8.6): three pages, and the page is the scope. Local is this device only (localStorage); Shared is what the API
- * reads off the host (the sources this machine has connected, the watchdog file, the tick breaker, the time zone); Dashboards is the machines a launch can
- * run on, also the host's.
+ * The Settings section (`.claude/DESIGN.md` §8.6): two pages. General is every card that is not the machines list — each card's own pill says whether it
+ * saves in this browser (localStorage) or on the host (the API reads the sources and the time zone off it); the run cards (orchestrator, watchdog, tick,
+ * plugins) live on Runs › Settings, beside the pages that show their effect. Dashboards is the machines a launch can run on, also the host's.
  *
- * `onOpenWatchdog` is the rail's own navigation, threaded down for the watchdog
- * group's `Live view` link (DESIGN.md §8.6): the link and the rail's Watchdog
- * sub-nav entry have to mean the same thing by construction, and the section
- * lives in `App`'s shell. Optional, because every suite that
- * renders this view bare predates the link and none of them needs a
- * destination for it.
- *
- * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the same kind of pair, for the Sources card's three links (Files › Open, GitHub page, Jira setup): built once in
- * `App` as page store first, then `change`, and threaded through Shared to the card rather than rebuilt here — the source-sections rule that a source's
- * pages are switched by the rail's tree or by that pair, never by an in-page control. Optional for the same reason.
+ * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the pair for the Sources card's three links (Files › Open, GitHub page, Jira setup): built
+ * once in `App` as page store first, then `change`, and threaded through General to the card rather than rebuilt here — the source-sections rule that a
+ * source's pages are switched by the rail's tree or by that pair, never by an in-page control. Optional, because every suite that renders this view bare
+ * predates the links and none of them needs a destination for them.
  */
 export default function SettingsView({
-  onOpenWatchdog,
   onOpenFilesPage,
   onOpenGithubPage,
   onOpenJiraPage
 }: {
-  onOpenWatchdog?: () => void;
   onOpenFilesPage?: () => void;
   onOpenGithubPage?: (p: GithubPage) => void;
   onOpenJiraPage?: (p: JiraPage) => void;
@@ -119,7 +102,7 @@ export default function SettingsView({
 
   return (
     <div className="set">
-      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: Local | Shared | Dashboards writes
+      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: General | Dashboards writes
           `settingsScope` through `update`, the same field the rail's Settings tree writes, so the two can never disagree — both read the one stored value.
           The sub-line says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote
           somewhere else would say so. */}
@@ -127,80 +110,51 @@ export default function SettingsView({
         <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" skin="pill" />
       </Band>
 
-      {/* One of three pages, never a mix — the page IS the scope, so a card that mixed backends would make its pill a lie. */}
-      {scope === 'shared' ? (
-        <SharedPage onOpenWatchdog={onOpenWatchdog} onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
-      ) : scope === 'dashboards' ? (
+      {/* One of two pages. The CARD is the scope now (its pill says where it saves), so General may hold cards of both backends. */}
+      {scope === 'dashboards' ? (
         <DashboardsPage />
       ) : (
-        <LocalPage />
+        <GeneralPage onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
       )}
     </div>
   );
 }
 
 const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
-  { value: 'local', label: 'Local' },
-  { value: 'shared', label: 'Shared' },
+  { value: 'general', label: 'General' },
   { value: 'dashboards', label: 'Dashboards' }
 ];
 
 /**
- * The band's sub-line per page: where the page saves. Local lives in this browser's localStorage; Shared and Dashboards are the API host's files, so a change
- * there is a change for everyone who opens this board.
+ * The band's sub-line per page. General mixes browser cards with machine cards, so its line cannot name one place and points at the pills instead;
+ * Dashboards is the API host's files, so a change there is a change for everyone who opens this board.
  */
 const BAND_SUB: Record<SettingsScope, string> = {
-  local: 'saves in this browser only',
-  shared: 'saved on this machine',
+  general: 'each card says where it saves',
   dashboards: 'saved on this machine'
 };
 
 /**
- * The Shared page: what this machine has connected — the Sources card, since the source-sections change, which took the old Trackers card's reports — the
- * watchdog's file beside the registry, since the tick breaker the tick halt threshold under the watchdog, and, since #241, the shared time zone under that.
- *
- * Four cards, and the hand-balanced columns hold up for a different reason than on Local: one column is the one host REPORT, `Sources`, the other the three
- * machine-wide CONTROLS (the watchdog's long card over the tick breaker's and the shared time zone's one-row cards). The report is the LEFT column now: the
- * spec puts `Sources` at the page's top, and a report that says what the machine has is what a reader of the controls beside it presumes — so it comes
- * first in reading order, and first when the columns fold under 1100 px. The old Trackers card's one control, each repo's sync interval, is GitHub ›
- * Settings' now. The machines a launch can run on were a fourth card here
- * (`Dashboards`, which had absorbed the old `Claude Agents` dispatch report as its Home row) until its list, its selection and its per-machine detail outgrew
- * a card: they are the Dashboards page now, so Shared draws no dispatch line at all and a reader looking for one is one rail entry away.
+ * The General page: one readable column (spec §4.10) — Sources first (the machine's project list), then this browser's Display, Board and Dispatch cards,
+ * then the machine's Time zone and Reviewer. The run cards are on Runs › Settings. A fragment-free column so the order above is the order drawn.
  */
-function SharedPage({
-  onOpenWatchdog,
+function GeneralPage({
   onOpenFilesPage,
   onOpenGithubPage,
   onOpenJiraPage
 }: {
-  onOpenWatchdog?: () => void;
   onOpenFilesPage?: () => void;
   onOpenGithubPage?: (p: GithubPage) => void;
   onOpenJiraPage?: (p: JiraPage) => void;
 }) {
-  return (
-    <div className="set-col">
-      {/* The Shared page: one column, the old reading order, report first. */}
-      <SourcesGroup onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
-      <WatchdogGroup onOpenWatchdog={onOpenWatchdog} />
-      <TickGroup />
-      <TimeZoneGroup />
-      <ReviewerGroup />
-      <HeadlessPluginsGroup />
-    </div>
-  );
-}
-
-/** The Local page: everything in this browser's localStorage, and nothing else. */
-function LocalPage() {
   const { settings, update } = useSettings();
   const jiraConfigured = useJiraContext().data?.configured === true;
   const sources = useProjectsContext().drawn;
 
   return (
-    /* One readable column (spec §4.10). The old two hand-balanced columns and their 1100 px fold are gone: a row is a label, a one-line description and a
-       control, and a single column of those reads top to bottom at every width. */
     <div className="set-col">
+      <SourcesGroup onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
+
       <SettingsGroup title="Display" pill="this browser">
         {/* Not a `SettingsRow`: the theme picker's control is a full-width track of picture cards under its own label, because five previews cannot fit a
             row's right-hand slot at any width this page has. The hint is the SELECTED theme's own line. */}
@@ -287,140 +241,34 @@ function LocalPage() {
         </SettingsRow>
       </SettingsGroup>
 
-      <OrchestratorGroup />
-
       <DispatchGroup />
+
+      <TimeZoneGroup />
+      <ReviewerGroup />
     </div>
   );
 }
 
 /**
- * The three merge modes as icon cards: the title, the glyph and the one line are the brief's own words, in `MERGE_MODES` order, so a mode added to the union
- * without a card here is a type error rather than a silent gap.
- */
-const MERGE_CARDS: Record<MergeMode, { title: string; line: string; glyph: GlyphName }> = {
-  merge: { title: 'Merge into base', line: "each item lands on the run's base", glyph: 'merge' },
-  branch: { title: 'Leave branches', line: 'stop at a reviewed branch per item', glyph: 'branch' },
-  pr: { title: 'Open a PR', line: 'one PR per run, tracker projects', glyph: 'pull-request' }
-};
-
-/**
- * The two run-scoped defaults the Orchestrate sheet seeds its own pickers
- * from. A group of its own rather than more rows on `AgentsGroup` below: that
- * group answers "how does dispatch behave on this device", and neither of
- * these is a dispatch default. `Default model` and `Default effort` stayed
- * there for exactly that reason — they genuinely are dispatch defaults, and
- * the orchestrate sheet borrowing them is not a reason to move them.
+ * `Dispatch`, this browser — the per-device half of what `Claude Agents` used to hold.
  *
- * Placed above `WatchdogGroup` because the two are the same subject read at
- * two scopes and in the order a person meets them: this one is what a run is
- * started with, per device; the watchdog's is what happens to a run that has
- * already crashed, per server. Both say which in their titles, because the
- * distinction decides whether changing it here affects anyone else.
- */
-function OrchestratorGroup() {
-  const { settings, update } = useSettings();
-
-  /*
-   * bug-36. `null`, and emphatically not `'main'`: this row picks a DEFAULT,
-   * at a moment when no run and therefore no base exists, so there is no
-   * destination for the label to name and the base-less wording is the honest
-   * one. The same function serves the Orchestrate sheet, where a base IS
-   * known and the label names it — which is the whole reason the words live
-   * in one place now. The hint interpolates these same two values rather than
-   * quoting them by hand; the hand-typed quote below is how the stale string
-   * came to exist in four independent copies, one of which task-44 could not
-   * have found by searching for the other.
-   */
-  const labels = mergeModeOptionLabels(null);
-
-  return (
-    <SettingsGroup title="Orchestrator" pill="this browser">
-      {/* Three icon cards in place of the old select (spec §4.10): a choice that changes what a run DOES is worth seeing whole before it is made. The long
-          doctrine moved behind `ⓘ more`; the labels in it still come from `mergeModeOptionLabels`, so the sheet's picker and this text cannot disagree. */}
-      <SettingsRow
-        stacked
-        name="Default merge mode"
-        hint="preselected in the Orchestrate sheet · overridable per launch"
-        more={`“${labels.merge}” merges each item into the branch the run was started on, which is main unless the launch picked another; “${labels.branch}” stops at a reviewed git branch per item instead; “${labels.pr}” drains the run onto a branch of its own and opens one pull request for the lot (tracker projects only).`}
-      >
-        <div className="set-merge-cards" role="group" aria-label="Default merge mode">
-          {MERGE_MODES.map((m) => {
-            const on = settings.orchestrateDefaultMergeMode === m;
-            const card = MERGE_CARDS[m];
-            return (
-              <button
-                key={m}
-                type="button"
-                className={on ? 'set-merge-card on' : 'set-merge-card'}
-                aria-pressed={on}
-                // The name is the title alone; the one-liner is the description, so a reader's tool says "Open a PR, button, pressed" and then the line.
-                aria-label={card.title}
-                aria-describedby={`set-merge-${m}`}
-                onClick={() => update({ orchestrateDefaultMergeMode: m })}
-              >
-                <span className="set-merge-card-top">
-                  <GlyphTile glyph={card.glyph} tone={on ? 'green' : 'neutral'} />
-                  {on && <Glyph name="tick" size={16} />}
-                </span>
-                <span className="set-merge-card-title">{card.title}</span>
-                <span className="set-merge-card-line" id={`set-merge-${m}`}>
-                  {card.line}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </SettingsRow>
-
-      {/* The doctrine lives behind `more`, because this is one of the four places a reader can arrive at this feature first (the others are the sheet's
-          own picker, SKILL.md §3 and CLAUDE.md's invariants). The two modes are IDENTICAL whenever `AskUserQuestion` is reachable, so this setting only
-          ever takes effect in a headless run, which is the only kind the board can start. */}
-      <SettingsRow
-        name="Default question mode"
-        hint="what a run does with a question nobody can answer · headless runs only"
-        more="Want control over a question, start the run from a harness that has AskUserQuestion; start it from the board and you are choosing between skipping the item and letting the runner answer. Overridable per launch."
-      >
-        <Select
-          label="Default question mode"
-          value={settings.orchestrateDefaultQuestionMode}
-          options={[
-            { value: 'decide' as QuestionMode, label: 'Decide and continue' },
-            { value: 'park' as QuestionMode, label: 'Skip the item for me' }
-          ]}
-          onChange={(orchestrateDefaultQuestionMode) => update({ orchestrateDefaultQuestionMode })}
-        />
-      </SettingsRow>
-    </SettingsGroup>
-  );
-}
-
-/**
- * `Dispatch`, Local — the per-device half of what `Claude Agents` used to hold.
- *
- * A card of its own rather than three rows appended to `Orchestrator` above it:
+ * A card of its own rather than three rows appended to `Orchestrator` (now on Runs › Settings):
  * that group answers "what is a RUN started with" and none of these is a run
  * default. This one answers "how does dispatch behave on this device", which is
  * the question the Agents card's own comment always said a reader arrives with
  * — the question just turned out to have a per-device answer and a per-machine
- * one, and only the page split forced them apart.
+ * one, and only the page split (now the card scope pills) forced them apart.
  *
  * Deliberately NOT gated on the integration being healthy: a default is worth
  * setting before dispatch works at all, and hiding the rows while it is down
  * would read as the setting having been lost. It also cannot be gated here even
- * in principle any more — health is the Shared page's reading, and this card
+ * in principle any more — health is the Dashboards page's reading, and this card
  * does not mount `useAgents`.
  */
 function DispatchGroup() {
   const { settings, update } = useSettings();
   /* Bumped on a Dashboard link commit of new text, so the input's key moves even when the commit clamps back to the value already stored (#350). */
   const [linkCommits, setLinkCommits] = useState(0);
-  const jira = useJiraContext().data;
-  /* The row exists only while Jira does (§8.9.2's rule for the rail entry): a default for a menu nobody can open is a setting with no reader. `jira` is
-     null until the status answers, and that is not "configured" either. The shown value goes through `resolveJiraAction` so a stored skill id that has
-     since been deleted reads as `Work it end to end` — the same fall-back the card's own menu applies — while the stored string is left alone: a skill
-     re-added under the same id (a hand-restored `jira.json`) takes the setting back without anyone re-picking it. */
-  const jiraSkills = jira?.configured === true ? jira.skills : null;
 
   return (
     <SettingsGroup title="Dispatch" pill="this browser">
@@ -498,53 +346,16 @@ function DispatchGroup() {
 
       {/* Never disabled by the Auto-merge row above: it is the alternative to Auto-merge, not something that needs it. */}
       <SettingsRow
-        name="Auto-merge low-risk PRs"
+        name="Auto-merge if low-risk"
         hint="preselects Auto-merge if low-risk on an execute PR launch"
         more="Only when the PR is docs-only, tests-only or a patch of at most 3 files and 40 lines — then the session arms auto-merge and fixes failures."
       >
         <Switch
-          label="auto-merge low-risk PRs"
+          label="auto-merge if low-risk"
           checked={settings.prLowRiskAutoMergeDefault}
           onChange={(prLowRiskAutoMergeDefault) => update({ prLowRiskAutoMergeDefault })}
         />
       </SettingsRow>
-
-      {jiraSkills !== null && (
-        <SettingsRow
-          name="Jira default action"
-          hint="listed first in a Jira card's Run menu"
-          more="Marked default. A skill that has since been deleted reads as Work it end to end. Saved in this browser."
-        >
-          <Select
-            label="Jira default action"
-            value={jiraSettingOf(resolveJiraAction(settings.jiraDefaultAction, jiraSkills))}
-            options={[
-              { value: 'execute', label: JIRA_BUILTIN_LABELS.execute },
-              { value: 'context', label: JIRA_BUILTIN_LABELS.context },
-              ...jiraSkills.filter((k) => k.group === 'run').map((k) => ({ value: k.id, label: k.name }))
-            ]}
-            onChange={(jiraDefaultAction) => update({ jiraDefaultAction })}
-          />
-        </SettingsRow>
-      )}
-
-      {/* Beside the action it seeds alongside, and drawn on the same condition: both are Jira launch-sheet defaults, and neither means anything while Jira
-          is not configured. Not clamped to the ceiling here — this page is per device and the ceiling is the host's; the sheet clamps at render, so the
-          hint says so rather than this select hiding modes a raised ceiling would give back. */}
-      {jiraSkills !== null && (
-        <SettingsRow
-          name="Jira default permission"
-          hint="what a Jira launch's Permissions starts on"
-          more="Per action is plan for Open with the ticket loaded, acceptEdits for the rest; a mode applies to every action. Capped by the host's ceiling at launch."
-        >
-          <Select<JiraDefaultPermission>
-            label="Jira default permission"
-            value={settings.jiraDefaultPermission}
-            options={JIRA_DEFAULT_PERMISSIONS.map((m) => ({ value: m, label: m === '' ? 'Per action' : m }))}
-            onChange={(jiraDefaultPermission) => update({ jiraDefaultPermission })}
-          />
-        </SettingsRow>
-      )}
 
       {/* The link RIDES this row since task-42, rather than sitting on the
           status row a card away. A link driven by a per-device value had no

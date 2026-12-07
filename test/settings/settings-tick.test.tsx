@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import SettingsView from '../../client/src/components/settings/SettingsView';
+import { RunsSettings } from '../../client/src/components/runs/RunsSettings';
 import { TickGroup } from '../../client/src/components/settings/TickGroup';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { TrackersProvider } from '../../client/src/hooks/TrackersContext';
@@ -15,9 +16,10 @@ import { NoGitlab } from '../helpers/no-gitlab';
 import { settle } from '../helpers/settle';
 
 /**
- * Task 7 of the tick breaker: the `Backlog tick` card on Settings' Shared page — `haltAfter` 1–10, and since #378 the two tick caps `maxPlans` and `maxPrs`,
- * each its own 1–10 Select, over `useTicks({ live: false })`. The card is rendered bare for everything about the controls, and through `SettingsView` only for
- * the one question that is about the page (Shared and not Local).
+ * Task 7 of the tick breaker: the `Backlog tick` card on Runs › Settings (it left Settings › General in settings-by-product task 3) — `haltAfter` 1–10, and
+ * since #378 the two tick caps `maxPlans` and `maxPrs`, each its own 1–10 Select, over `useTicks({ live: false })`. The card is rendered bare for everything
+ * about the controls, and through `RunsSettings` / `SettingsView` only for the question that is about the page (on Runs › Settings, and on neither Settings
+ * page).
  */
 
 const AGENTS_STATUS: AgentsStatus = {
@@ -200,7 +202,7 @@ describe('TickGroup', () => {
     expect(screen.queryByRole('combobox')).toBeNull();
   });
 
-  // #644: before the first GET settles the card has no answer AND no error, and that is loading, not a failure — every open of Settings › Shared on a slow
+  // #644: before the first GET settles the card has no answer AND no error, and that is loading, not a failure — every open of Runs › Settings on a slow
   // API used to read "Could not reach" until the answer landed.
   it('says Loading, with no "Could not reach" and no stepper, while the first GET is still out', async () => {
     stubFetch({ get: 'pending' });
@@ -306,8 +308,8 @@ describe('the Backlog tick card, by page', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => cleanup());
 
-  async function renderView(scope: 'local' | 'shared') {
-    if (scope === 'shared') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'shared' }));
+  async function renderView(scope: 'general' | 'dashboards') {
+    if (scope === 'dashboards') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'dashboards' }));
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -320,18 +322,34 @@ describe('the Backlog tick card, by page', () => {
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
-  it('is on Shared, under the watchdog', async () => {
+  it('is on Runs › Settings, under the orchestrator card in the left column', async () => {
     stubFetch({ get: payload(3) });
-    await renderView('shared');
+    render(
+      <SettingsProvider>
+        <TrackersProvider>
+          <NoGitlab><RunsSettings onOpenWatchdog={() => undefined} /></NoGitlab>
+        </TrackersProvider>
+      </SettingsProvider>
+    );
+    await settle();
     await screen.findByLabelText('Halt after');
 
     expect(titles()).toContain('Backlog tick');
-    expect(titles().indexOf('Backlog tick')).toBe(titles().indexOf('Orchestrator watchdog') + 1);
+    expect(titles().indexOf('Backlog tick')).toBe(titles().indexOf('Orchestrator') + 1);
   });
 
-  it('is not on Local, and Local never asks for ticks', async () => {
+  it('is not on General, and General never asks for ticks', async () => {
     const fn = stubFetch({ get: payload(3) });
-    await renderView('local');
+    await renderView('general');
+
+    expect(titles()).not.toContain('Backlog tick');
+    expect(screen.queryByRole('combobox', { name: 'Halt after' })).toBeNull();
+    expect(fn.mock.calls.some(([url]) => String(url).endsWith('/api/ticks'))).toBe(false);
+  });
+
+  it('is not on Dashboards, and Dashboards never asks for ticks', async () => {
+    const fn = stubFetch({ get: payload(3) });
+    await renderView('dashboards');
 
     expect(titles()).not.toContain('Backlog tick');
     expect(screen.queryByRole('combobox', { name: 'Halt after' })).toBeNull();

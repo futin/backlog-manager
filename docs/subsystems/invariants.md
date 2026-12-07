@@ -310,7 +310,7 @@ one tool call and one line. Three properties make that safe, and each is a refus
 **At most one unit.** `tick.mjs decide` prints ONE verdict: `execute <id>`, `groom <id>`, `recover`, `busy` or `idle`. Execute wins over groom, because a ready
 item is worth more than a plan for another; a groom runs only while fewer than N items carry `plan-review`, and an execute only while fewer than M `execute/*`
 pull requests are open. The caps are what stop the morning stack — twenty plans to read, a dozen PRs that conflict with each other — and they are settings,
-not code. Each resolves in one order: the trigger flag (`--max-plans`, `--max-prs`), else `tick.json`'s `maxPlans` / `maxPrs` (Settings › Shared › Backlog
+not code. Each resolves in one order: the trigger flag (`--max-plans`, `--max-prs`), else `tick.json`'s `maxPlans` / `maxPrs` (Runs › Settings › Backlog
 tick, an integer 1–10), else 3 and 2 (#378). The flag wins because a number written into one schedule's prompt is a fact about that schedule; the setting exists
 because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. The setting's floor is 1, not
 0 — "never groom" is a schedule that should not exist, not a cap — while the flag still accepts 0 for the one job that wants it. The open-PR count is the one read that can fail
@@ -3483,14 +3483,23 @@ mechanism is missing", and the subset guard says so, naming each CLAUDE.md headl
 lists that is gone. Those are the two cases that go red on an empty `.claude/rules/`; the others still pass on it, and `ruleFilesIn` still answers `[]` for an
 absent directory, pinned by one case, so an absent directory fails at the guard that has something to say and not at a crash in the ones that do not.
 
-## Settings is three pages, the page is the scope
+## Settings is two pages, the card is the scope
 
-`settingsScope` (`client/src/lib/settings.ts`) is `local | shared | dashboards`, per device, defaulting to `local`. **Local is everything in this browser's
-`localStorage`; Shared and Dashboards are what the API reads off the host** — the watchdog's settings file beside the registry, `dashboards.json`, and the
-environment the server was started with. No card mixes local and host. The rail's sub-nav tree switches the pages, and so does the `Local | Shared | Dashboards` `Segmented` in the band (spec §3 of the
-app restyle) — two writers of the one stored `settingsScope`, so they cannot disagree.
+`settingsScope` (`client/src/lib/settings.ts`) is `general | dashboards`, per device, defaulting to `general`; a stored `local` or `shared` (the two pages
+General replaced) reads as `general`. **A card's scope is its own pill, not its page's**: `this browser` cards write this browser's `localStorage`, `this
+machine` cards write what the API reads off the host — the watchdog's settings file beside the registry, `dashboards.json`, and the environment the server was
+started with. No card mixes browser and host. A setting about one product lives on that product's own page — Runs › Settings (orchestrator defaults, watchdog,
+Backlog tick, Orchestrator plugins), Jira › Setup (Launch defaults), GitHub › Settings — and Settings itself holds only what is about no one product: General
+(Sources, Display, Board, Dispatch, Time zone, Reviewer) and Dashboards. The rail's sub-nav tree switches the two pages, and so does the `General | Dashboards`
+`Segmented` in the band (spec §3 of the app restyle) — two writers of the one stored `settingsScope`, so they cannot disagree.
 
-### The rule is "the page is the scope", and one card had to split to satisfy it
+### How "the page is the scope" got here, and why the card replaced it
+
+Until `settings-by-product` the rule was "the page is the scope": Local (this browser) and Shared (this machine) were separate pages, so finding a GitHub, Jira
+or orchestrator setting meant first guessing which storage it lived in. The reasoning below is the history that made the rule true without exceptions; the
+merge into General and the move of the product cards kept its one load-bearing half — no card mixes backends — and dropped the page-level claim.
+
+### One card had to split to satisfy the page-is-the-scope rule
 
 Settings has carried a scope subtitle per card since task-39 — `this device`, `this machine`, `this server` — because the scope answers a different question
 from the name: whether changing a setting affects anybody but the person changing it. Pages are that same answer moved up a level, and the move is worth
@@ -3501,12 +3510,12 @@ remote-answer pill — while `Default model`, `Default effort` and `Dashboard li
 said `this machine`. That was tolerable on one page, where the subtitle was the only claim being made. It is not tolerable when the PAGE makes the claim too: a
 card that mixes backends makes the band's scope pill a lie about half its own contents.
 
-So the card divides. `Dispatch · this device` is the Local card holding the three per-device rows; `Claude Agents · this machine` stays on Shared carrying the
+So the card divides. `Dispatch · this device` is the browser card holding the three per-device rows; `Claude Agents · this machine` stayed a machine card carrying the
 status row and the conditional setup block, and its status row has **no control in its right slot at all** — which is why `SettingsRow`'s `children` is
-optional, and why the empty `.set-control` is not rendered rather than rendered hollow. Since multi-dashboard the Shared half is no longer a card of its own:
+optional, and why the empty `.set-control` is not rendered rather than rendered hollow. Since multi-dashboard the host half is no longer a card of its own:
 its status line and setup block are the Home row of `Dashboards · this machine` (`client/src/components/settings/DispatchStatus.tsx`), the card that already
 listed this machine's dashboard as Home — the same subject, still the host's, so the split above is unchanged. When that card outgrew a card and became the
-Dashboards page, the status line moved with it, into Home's detail, and Shared stopped drawing a dispatch line at all.
+Dashboards page, the status line moved with it, into Home's detail, and General stopped drawing a dispatch line at all.
 
 `open dashboard ↗` moved with the value that supplies its href, onto the `Dashboard link` row itself. A link driven by a per-device field has no business on the
 page that promises everything on it is the host's; and beside the field that sets it, the link stops needing an explanation.
@@ -3519,15 +3528,15 @@ different pages, and that is the cost paid for a page that is honestly one backe
 
 It is recorded here because a test used to protect it. `test/settings/settings-view.test.tsx`'s `renders above the watchdog group` asserted the DOM order of those two
 cards, and after the split neither page can be asked the question. It was restated rather than deleted outright — the half that survives is that `Orchestrator`
-is on Local and still holds its own two rows — because the adjacency is gone by design, and a test asserting a layout the design deliberately dropped is worse
+is on Runs › Settings and still holds its own two rows — because the adjacency is gone by design, and a test asserting a layout the design deliberately dropped is worse
 than no test at all.
 
-### Dashboards is the third page, and it is the host's scope like Shared
+### Dashboards is its own page, and it is the host's scope like General's machine cards
 
-The machine list started as a Shared card, grew a per-machine detail (URLs, the claim `host`, models, efforts, a token fact), then a health dot and two usage
+The machine list started as a card on the old Shared page, grew a per-machine detail (URLs, the claim `host`, models, efforts, a token fact), then a health dot and two usage
 meters per machine, and a card holding a list beside a detail beside a Suggest control stopped being a card. It is a page of its own, so the pair the first
 split argued from — local against host — is unchanged: Dashboards writes `dashboards.json` on the API host, so its pill reads `this machine` and nothing on it
-is per device. Not a sub-section of Shared, because the rail's tree is the first switch and a second in-page level would be a second wording free to disagree
+is per device. Not a sub-section of General, because the rail's tree is the first switch and a second in-page level would be a second wording free to disagree
 with it — which spec §3 of the app restyle answered by drawing the band's `Segmented` as a second writer of the same `settingsScope`, not a second state.
 
 What the page reads is two requests that never wait on each other. `GET /api/dashboards` is the file (cheap, no outbound call) and draws the list and the detail
@@ -3539,15 +3548,15 @@ apart is why a slow machine can only ever leave a dot quiet.
 
 Until the app restyle this board drew no switch in the Settings band, on the argument that the rail's trees stand open at every width and a second control is a
 second wording free to disagree with the tree's. Spec §3 of `docs/superpowers/specs/2026-11-05-app-restyle-design.md` overrides that for this page: the band
-carries a `Segmented` `Local | Shared | Dashboards`, because the page is the one place a reader changes where a setting saves and the switch belongs where the
+carries a `Segmented` `General | Dashboards` (it was `Local | Shared | Dashboards` then), because the page is the one place a reader changes where a setting saves and the switch belongs where the
 question is asked. It is not a second wording — both controls write `settingsScope` through the same `update({ settingsScope })` — and
-the override does not travel: Runs' three pages (task-38 deleted `runs-mode.ts`'s `MODE_BUTTON` pair) and Jira's are still switched by the rail's tree or a link
+the override does not travel: Runs' four pages (task-38 deleted `runs-mode.ts`'s `MODE_BUTTON` pair) and Jira's are still switched by the rail's tree or a link
 threaded down from it. `test/settings/settings-view.test.tsx` pins the switch (it used to pin the absence), so "remove the duplicate control" is as much a decision as
 "add one" was.
 
 ### The scope pill is the existing primitive, at `neutral`, on every page
 
-Each card's title row holds one `Pill` (`SettingsGroup`'s `pill`) — `this browser` on Local's cards, `this machine` on Shared's and on the Dashboards page, which saves `on this machine` in the band's sub-line — and the WORD carries the distinction, not a tone. `PillTone`'s five
+Each card's title row holds one `Pill` (`SettingsGroup`'s `pill`) — `this browser` on the browser cards, `this machine` on the host cards and on the Dashboards page, which saves `on this machine` in the band's sub-line — and the WORD carries the distinction, not a tone. `PillTone`'s five
 members each name a *reading* (`live`, `warn`, `bad`, `done`, `neutral`); none of them means "shared", and minting a sixth look inside the settings block would
 be a second home for a primitive, which `test/guards/design-guards.test.ts`'s guard 7 exists to refuse.
 
@@ -3582,11 +3591,10 @@ The source-sections change made it five — Files, GitHub, Jira, Runs, Settings 
 
 ### A source's own settings page may hold a host card
 
-No card mixes local and host, and the page is the scope — but the scope rule is about Settings' three pages, not a ban on host cards anywhere else. GitHub ›
+No card mixes local and host, and the page is the scope — but the scope rule is about Settings' own cards, not a ban on host cards anywhere else. GitHub ›
 Settings holds one, `Sync` (each repo's sync interval, a host write through `POST /api/trackers/sync`), with a `this machine` pill in its band, for the reason
-Jira › Setup holds `jira.json`'s writes: the control governs one source, and its home is that source's section, one tree entry from the board it changes. Shared
-keeps the read-only report of every source this machine reaches, the `Sources` card, alone in its left column, against Watchdog, Tick and Time zone in its
-right; its two links (`GitHub › Settings ↗`, `Jira › Setup ↗`) are the shell's pairs threaded down, and each is drawn only while the section it opens is drawn.
+Jira › Setup holds `jira.json`'s writes: the control governs one source, and its home is that source's section, one tree entry from the board it changes.
+General keeps the read-only report of every source this machine reaches, the `Sources` card, first in its one column; its two links (`GitHub › Settings ↗`, `Jira › Setup ↗`) are the shell's pairs threaded down, and each is drawn only while the section it opens is drawn.
 
 ## The Jira section's five pages are switched by the rail's tree, and the section is drawn only when configured
 
@@ -3595,7 +3603,7 @@ The Jira section's five pages are switched by the rail's tree, or a link threade
 
 ### The tree rule is Runs' and Settings', applied a third time
 
-Board, Sessions, Mentions and Setup are four pages under one rail entry — five with the ticket page, whose row the tree draws only while a key is held — which is the shape Runs (History, Watchdog, Ticks) and Settings (Local, Shared, Dashboards) already have, and the rule those
+Board, Sessions, Mentions and Setup are four pages under one rail entry — five with the ticket page, whose row the tree draws only while a key is held — which is the shape Runs (History, Watchdog, Ticks, Settings) and Settings (General, Dashboards) already have, and the rule those
 two settled is that the tree is the switch at every width: the rail's trees stand open below 700 px, so a segmented control on the page would be a second
 wording of the same choice, free to drift from the tree's and reached in the same number of taps. Task-38 deleted Runs' in-page pair for that reason and task-42
 never gave Settings one; a Jira page switch would have been the first thing a later reader removed, so it was never drawn.
@@ -3620,7 +3628,7 @@ know the address exists.
 The chip's popover was once a reading with no link at all, for the rule's other face: a `Setup ›` link there would be an in-page switch on a surface that is not
 even in the section. Spec §3 of the app restyle overrode that: the popover now carries `Sync now`, per-board sync icons and a `Jira setup ↗` link, and the link is
 not a switch of its own for the reason that follows — it is the shell's pair, not a control that navigates by itself. The Sources card's Jira row is the one surface outside the section that links in, and its `Jira › Setup ↗` is not a switch of its own
-either: it is `onOpenJiraPage`, the shell's pair, threaded down through `SettingsView` and `SharedPage` (the Trackers row before it wrote `Jira › Setup` as
+either: it is `onOpenJiraPage`, the shell's pair, threaded down through `SettingsView` and `GeneralPage` (the Trackers row before it wrote `Jira › Setup` as
 text), and it is drawn only while configured, since a link into a section the rail does not draw would open a page that falls on arrival.
 
 ### An unconfigured machine must not show an entry it cannot fill
@@ -3654,8 +3662,8 @@ status.
 
 One Board mixed two write paths. A files project's items are files the skills write and git carries; a GitHub project's are issues this server writes through
 the guarded item routes, with a claim, a sync interval and a cache age no file item has. In one well every reading had to say which of the two it was about, and
-GitHub's one control — the sync interval — sat on Shared Settings, a section away from the board it governs. A row per source puts each write path under its own
-entry, gives GitHub a Settings page beside its Board and Archive, and leaves Shared a read-only report of what this machine reaches.
+GitHub's one control — the sync interval — sat on the old Shared Settings page, a section away from the board it governs. A row per source puts each write path under its own
+entry, gives GitHub a Settings page beside its Board and Archive, and leaves Settings › General a read-only report of what this machine reaches.
 
 ### The tree rule, applied to two more sections
 

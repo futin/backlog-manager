@@ -53,16 +53,18 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   or rejected is never stale; unparseable or absent stamps read as fresh; a task never leaves the Board, it gains a `stale` marker. `staleDays` (default 30)
   clamps to the DEFAULT below `min`, never to the bound. Why:
   [invariants.md](docs/subsystems/invariants.md#board-versus-archive-is-derived-and-last-touched-has-three-rungs)
-- **Settings is three pages, the page is the scope, and it is the one page with an in-page switch beside the rail's tree.** `settingsScope` (`client/src/lib/settings.ts`) is
-  `local | shared | dashboards`: Local is this browser's `localStorage`, Shared and Dashboards are what the API reads off the host (Dashboards is the machine
-  list and each machine's health and usage, its own page since they outgrew a card; it saves `on this machine`, as Shared does). Each card carries its own scope pill, `this browser` or `this machine`. No card mixes local
-  and host — which is why `Claude Agents` was two cards and why `open dashboard ↗` sits beside the per-device field supplying its href. The `Local | Shared |
-  Dashboards` `Segmented` in the band writes the same `settingsScope` as the rail's tree (spec §3 overrides "the rail is the only switch" for this page, and
-  only this one; Runs' three pages and Jira's are still the rail's alone). `Opens on` is a `Segmented`, not a select (decision 64). A host card may also sit on a source's own settings page — GitHub ›
-  Settings' `Sync` (each repo's sync interval), as Jira › Setup holds `jira.json`'s — and each of Local and Shared is ONE column (`.set-col`; `Sources`
-  first on Shared) — `.set-cols` survives only on GitHub › Settings and Jira › Setup. One `RailTree` renders every tree — Files, GitHub, Jira, Runs and Settings, five call sites; `SECTIONS`/`Section`
+- **Settings is two pages, the card is the scope, and it is the one page with an in-page switch beside the rail's tree.** `settingsScope` (`client/src/lib/settings.ts`) is
+  `general | dashboards` (a stored `local` or `shared` reads as `general`): General holds what is about no one product — `Sources` first, then Display, Board,
+  Dispatch, Time zone and Reviewer, in ONE column (`.set-col`) — and Dashboards is the machine list and each machine's health and usage, its own page since they
+  outgrew a card. A setting about one product lives on that product's page: Runs › Settings (Orchestrator defaults, Orchestrator watchdog, Backlog tick, Orchestrator
+  plugins), Jira › Setup (`Launch defaults`, `JiraLaunchDefaultsGroup`, hidden until Jira is configured) and GitHub › Settings. Each card carries its own scope pill, `this browser` or `this
+  machine`. No card mixes browser and host — which is why `Claude Agents` was two cards and why `open dashboard ↗` sits beside the per-device field supplying its
+  href. The `General | Dashboards` `Segmented` in the band writes the same `settingsScope` as the rail's tree (spec §3 overrides "the rail is the only switch" for
+  this page, and only this one; Runs' four pages — History, Watchdog, Ticks, Settings — and Jira's are still the rail's alone). `Opens on` is a `Segmented`, not a select (decision 64). A host
+  card may also sit on a source's own settings page — GitHub › Settings' `Sync` (each repo's sync interval), as Jira › Setup holds `jira.json`'s — and `.set-cols`
+  survives only on GitHub › Settings, Jira › Setup and Runs › Settings. One `RailTree` renders every tree — Files, GitHub, Jira, Runs and Settings, five call sites; `SECTIONS`/`Section`
   live in `client/src/lib/sections.ts` because the rail reading `useSettings` closed a cycle with `lib/settings.ts`. Why:
-  [invariants.md](docs/subsystems/invariants.md#settings-is-three-pages-the-page-is-the-scope)
+  [invariants.md](docs/subsystems/invariants.md#settings-is-two-pages-the-card-is-the-scope)
 - **The Jira section's five pages are switched by the rail's tree, a link threaded down from it, or the address's `ticket` pair, never by an in-page control;
   the section is drawn only when
   `GET /api/jira` says configured.** `jira` sits in `SECTIONS` (`lib/sections.ts`) between `github` and `runs` UNCONDITIONALLY — `resolveLegacySection`
@@ -86,7 +88,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   turns into a key-store write (with the origin), and the Mentions page's `Open ticket page` (a chip on every List row and Card, a Cmd-, Ctrl- or middle-click
   on a row's key, and the mention modal head's `Open full page ↗`, which closes first and does nothing more on that ticket's own page) — and then
   `onOpenJiraPage('ticket')`) are `onOpenJiraPage`, built once in `App` as `setJiraPage(p)` then
-  `change('jira')` and handed down through `JiraView`; the Sources card's `Jira › Setup ↗` link is the same pair, threaded `App` → `SettingsView` → `SharedPage`
+  `change('jira')` and handed down through `JiraView`; the Sources card's `Jira › Setup ↗` link is the same pair, threaded `App` → `SettingsView` → `GeneralPage`
   → `SourcesGroup` and drawn only while configured; no page or the chip's popover draws a page switch of its own (its `Sync now` and per-board icons sweep, they do not navigate). Settings' `Opens on` offers `Jira` only while
   configured (`landingOptions`), keeping a stored `jira` pin's option; a `landing: 'jira'` takes the same fall. Why:
   [invariants.md](docs/subsystems/invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured)

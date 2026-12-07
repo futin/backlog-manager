@@ -87,7 +87,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * of the 409-is-success rule. The second addition is the `Policy in Settings
  * ›` chip in the band, flat because the policy is read here and
  * edited there, and a second editor for the same three numbers is a second
- * thing to keep in agreement. It was inert until #588; it now opens Settings › Shared through `onOpenWatchdogSettings`, and is not drawn without it.
+ * thing to keep in agreement. It was inert until #588; it now opens Runs › Settings through `onOpenWatchdogSettings`, and is not drawn without it.
  *
  * task-26 (spec §3) kept every one of those joins and rerendered them.
  * The first shape of this surface was deliberately plain — "a monitor read
@@ -129,7 +129,7 @@ export function WatchdogMonitor({
    *  the union out again here is a second copy of a vocabulary that has now
    *  grown twice. */
   onChanged: (project: string, kind: RunControlsChange) => void;
-  /** Opens Settings › Shared, where the watchdog policy card (`WatchdogGroup`) lives — App's pair, threaded through `RunsView` (#588). Absent, the
+  /** Opens Runs › Settings, where the watchdog policy card (`WatchdogGroup`) lives — App's pair, threaded through `RunsView` (#588). Absent, the
    *  `Policy in Settings ›` chip is not drawn: the `›` promises navigation (PlanReviewChip), and a chip that cannot go anywhere was a focusable
    *  button that did nothing. The Sources card's gated links are the precedent. */
   onOpenWatchdogSettings?: () => void;
@@ -241,7 +241,7 @@ export function WatchdogMonitor({
             )}
           </div>
           {onOpenWatchdogSettings && (
-            <Chip variant="flat" data-testid="watchdog-policy-link" title="Settings › Orchestrator watchdog" onClick={onOpenWatchdogSettings}>
+            <Chip variant="flat" data-testid="watchdog-policy-link" title="Runs › Settings › Orchestrator watchdog" onClick={onOpenWatchdogSettings}>
               Policy in Settings ›
             </Chip>
           )}

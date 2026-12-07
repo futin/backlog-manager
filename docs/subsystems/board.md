@@ -20,8 +20,8 @@ maps a stored value that names no section — the root `board` and `archive` fro
 PROVISIONAL GitHub, remembering the page a `board`/`archive` meant, and the shell settles it on the first projects answer (below), so an upgrade never opens on
 a blank main area.
 
-One URL beats both the stored section and `landing` (#328): `readDeepLink` (`client/src/lib/deep-link.ts`) reads `section`, `runs=history|watchdog` only beside
-`section=runs`, `settings=local|shared|dashboards` only beside `section=settings`, and `github=board|prs|archive|settings` only beside `section=github`, and
+One URL beats both the stored section and `landing` (#328): `readDeepLink` (`client/src/lib/deep-link.ts`) reads `section`, `runs=history|watchdog|settings` only beside
+`section=runs`, `settings=general|dashboards` (`local`/`shared` read as `general`) only beside `section=settings`, and `github=board|prs|archive|settings` only beside `section=github`, and
 ignores anything it does not recognise, so a bad link opens the app as a plain load does — an old `?section=board` included, since it names no section.
 Lookout's Orchestrator tile opens `/?section=runs&runs=history` and its Open PRs tile `/?section=github&github=prs`. `App` reads it once, in a `useState`
 initializer for the no-flash reason — the Runs page through the same `setRunsMode` the tree calls, the GitHub page through `setGithubPage`, the Settings page
@@ -65,8 +65,8 @@ called by `OrchestratorRunsProvider` (`hooks/OrchestratorRunsContext.tsx`, mount
 payload (Board, Archive, GitHub › PRs, Runs) take it through `useOrchestratorRunsContext()`. The provider's `working` is `undefined` until the first answer
 (`answered`), so the cursor is solid then and on a crashed run, and a view switch — Settings included — loses nothing. Its `liveCount` (`liveRunCount`) is the Live sheet's row count.
 
-Every section has a sub-nav tree under its row: Files (Board, Archive), GitHub (Board, PRs, Archive, Settings), Jira (Board, Sessions, Mentions, Setup), Runs (History, Watchdog, Ticks)
-and Settings (Local, Shared, Dashboards). All five are drawn by one component, `RailTree`, because the markup carries three details that must not drift — the
+Every section has a sub-nav tree under its row: Files (Board, Archive), GitHub (Board, PRs, Archive, Settings), Jira (Board, Sessions, Mentions, Setup), Runs (History, Watchdog, Ticks, Settings)
+and Settings (General, Dashboards). All five are drawn by one component, `RailTree`, because the markup carries three details that must not drift — the
 `rail-sub`/`rail-sublink` classes, `aria-current="true"` rather than `"page"`, and closing the phone menu on a pick. What each call site supplies is only what
 legitimately differs: the item list, which of them is current, and what a pick writes. In every case the tree is the **only** control that switches between the
 two views — there is no in-page switch at any width (`.claude/DESIGN.md` §8.0); Settings' band switch is the one exception (spec §3, below).
@@ -283,7 +283,7 @@ owns the key and not the pointer — and the Jira Skills card's inline skill edi
 
 ### What leaves the Board
 
-An open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings → Local → Board → Archive after`) leaves it for Archive on
+An open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings → General → Board → Archive after`) leaves it for Archive on
 its own. "Touched" is the `updated:` stamp every `start`/`stop` writes, falling back to the last commit that touched the item file, and to `created` only when
 git can answer neither — that middle rung is there because a groom session which edits an item through the editor rather than through the CLI leaves the
 frontmatter silent.
@@ -314,8 +314,8 @@ spawned session does.
 
 ### Runs
 
-Three pages under one rail entry. History and Watchdog read the one `useOrchestratorRuns` payload, so moving between them adds no request and neither owns a
-second copy of the run list; Ticks reads its own `/api/ticks` through `useTicks` and joins nothing.
+Four pages under one rail entry (History, Watchdog, Ticks, Settings). History and Watchdog read the one `useOrchestratorRuns` payload, so moving between them adds no request and neither owns a
+second copy of the run list; Ticks reads its own `/api/ticks` through `useTicks` and joins nothing; Settings (`RunsSettings`) holds the Orchestrator, Orchestrator watchdog, Backlog tick and Orchestrator plugins cards and polls nothing of its own.
 
 **History** — the section's default, and named for what a reader arrives looking for rather than for its contents, which are three parts present and one part
 past. Its band counts all three states at once (`3 live · 1 starting · 28 past`) and carries the project select and the four-step range control (`RUN_RANGES`,
@@ -383,7 +383,7 @@ second.
 **Watchdog** — the sweeper's own page (`WatchdogMonitor`), the only surface that additionally mounts `useWatchdog()`. It opens on a `Runs · Watchdog` band, then
 the STATUS BAND — one `Sheet` row (`watchdog-state`): a ring `GlyphTile`, the phase as a word (`stateWord` beside a `Dot`: `Off · <reason>`,
 `Idle · nothing to watch`, `Watching N`), `stateLine`'s own sentence under it (`watchdog-state-line`, the only place the `next check in 42s` countdown is drawn),
-the sweep meter while armed, and a flat `Policy in Settings ›` chip, because the policy is read here and edited there — it opens Settings › Shared, where
+the sweep meter while armed, and a flat `Policy in Settings ›` chip, because the policy is read here and edited there — it opens Runs › Settings, where
 `WatchdogGroup` is, through `onOpenWatchdogSettings` (built in `App`, threaded through `RunsView`), and is not drawn without it (#588: it was an inert
 button). The policy is its own `FigureStrip`
 BELOW the band — `Check every`, `Leave a resumed run alone`, `Give up after` (`N resumes`) — with the enabled switch's state as a line under it. Then the
@@ -409,32 +409,34 @@ so a page that could not reach the server never says the breaker is quiet.
 
 ### Settings
 
-THREE pages, picked from the rail's tree and from the band's `Local | Shared | Dashboards` `Segmented` (spec §3 of the app restyle; both write the one setting) — `settingsScope` (`local | shared | dashboards`) is the setting, `local` the default. **The page
-is the scope**: Local is everything in this browser's `localStorage`, Shared and Dashboards are what the API reads off the host. The band's sub-line says which
-(`saves in this browser only` / `saved on this machine`) and each card carries a `Pill` at `neutral` (`this browser` / `this machine`, the latter on both host pages).
+TWO pages, picked from the rail's tree and from the band's `General | Dashboards` `Segmented` (spec §3 of the app restyle; both write the one setting) — `settingsScope` (`general | dashboards`) is the setting, `general` the default, and a stored `local` or `shared` reads as `general`. **The card is the
+scope**: each card carries a `Pill` at `neutral` (`this browser` for what is in this browser's `localStorage`, `this machine` for what the API reads off the host), and no card mixes the two. The band's sub-line says
+where each page saves only where it can say it truthfully — Dashboards `saved on this machine`, General names no single place, because it holds both kinds of card. A setting about one product lives on that
+product's own page, not here: Runs › Settings, Jira › Setup › Launch defaults and GitHub › Settings.
 
-| Page           | One column, top to bottom                                          |
-| -------------- | ------------------------------------------------------------------ |
-| **Local**      | Display, Board, Orchestrator, Dispatch                             |
-| **Shared**     | Sources, Orchestrator watchdog, Backlog tick, Time zone            |
+| Page           | One column, top to bottom                                                 |
+| -------------- | ------------------------------------------------------------------------- |
+| **General**    | Sources, Display, Board, Dispatch, Time zone, Reviewer                    |
+| **Runs › Settings** | Orchestrator (merge and question mode), Orchestrator watchdog, Backlog tick, Orchestrator plugins |
+| **Jira › Setup** | …, Launch defaults (Jira default action and permission; this browser)  |
 
 **Dashboards** is not a column of cards; it is described below.
 
-Each card on Local and Shared is still a title plus a scope (`this device`, `this machine`, `this server`) answering a different question from the name: whether
-changing this affects anybody but the person changing it. Both draw one readable `.set-col` at every width (spec §4.10; the two hand-balanced columns and their 1100 px fold are gone — `.set-cols` survives
-on GitHub › Settings and Jira › Setup). Shared once held `Dashboards` in that column too (task-45 added `Trackers` under `Claude Agents`, multi-dashboard put `Dashboards` between them, and
-`Dashboards` absorbed `Claude Agents`) until the machine list outgrew a card and became its own page; Shared draws no dispatch line now.
+Each card on General is still a title plus a scope (`this browser`, `this machine`) answering a different question from the name: whether
+changing this affects anybody but the person changing it. General draws one readable `.set-col` at every width (spec §4.10; the two hand-balanced columns and their 1100 px fold are gone — `.set-cols` survives
+on GitHub › Settings, Jira › Setup and Runs › Settings). The old Local and Shared pages merged into it, and the old Shared held `Dashboards` in its column too (task-45 added `Trackers` under `Claude Agents`, multi-dashboard put `Dashboards` between them, and
+`Dashboards` absorbed `Claude Agents`) until the machine list outgrew a card and became its own page; General draws no dispatch line now. Runs › Settings is the Runs section's fourth page (`RunsSettings`, runs mode `settings`) and draws the cards that govern what a run or the tick may do.
 
-Local holds themes, density, text scale, content width, landing section, the staleness window, the two orchestrator run defaults, and `Dispatch` — the default
+General's browser cards hold themes, density, text scale, content width, landing section, the staleness window, and `Dispatch` — the default
 model and effort every launch sheet seeds from, the dashboard link base, and the `open dashboard ↗` link, which rides the `Dashboard link` row it reads its href
 from. `Dispatch` also carries `Execute finish` (`executeDefaultFinish`, the execute sheet's Finish seed), `Groom finish` (`groomDefaultFinish`, a home groom's),
 `Auto-merge PRs` (`prAutoMergeDefault`) and `Fix if it fails` (`prFixDefault`, disabled while the row above it is off, its stored value left alone), `Auto-merge
-low-risk PRs` (`prLowRiskAutoMergeDefault`, the execute sheet's `auto-merge if low-risk` seed, never disabled by Auto-merge, since it is the
+if low-risk` (`prLowRiskAutoMergeDefault`, the execute sheet's `auto-merge if low-risk` seed, never disabled by Auto-merge, since it is the
 alternative to it) and, only while Jira is configured, `Jira default action` — the action a Jira card's `Run ▾` lists first, offered from the two built-ins
 and the `run`-group skills only (a `review` skill runs from an MR's `Review ▾`), read through `resolveJiraAction` so a deleted skill's id reads
 as `Work it end to end` while the stored value is left alone, and `Jira default permission` (`jiraDefaultPermission`, the Jira launch sheet's Permissions
 seed — `Per action` or one mode for every action, capped by the host's ceiling at launch, not here). That card is what the old `Claude Agents` card's per-device half became: that card mixed backends,
-and a page that promises a scope cannot carry one that does. `Sources · this machine` (`SourcesGroup`) is the Shared report and is read-only by design, not by
+and a page that promises a scope cannot carry one that does. `Sources · this machine` (`SourcesGroup`) is the General report and is read-only by design, not by
 phase: one row per source — Files (its project count, any unsupported or missing project, and the connect commands), GitHub (`as <login> · N of M left · resets
 HH:MM`, `token set` or the no-token sentence, its project count, and one `repo · state` line per repo, sync off included) and Jira (`configured · <site> · N
 boards`, `not configured`, `checking…` or `unavailable`) — plus a `Last read` row when a read failed and an earlier answer is shown.
@@ -443,7 +445,7 @@ Jira, GitLab — each stamped by its provider as it lands (`useAnsweredAt`, #588
 five-minute-old answer `0 s ago`; its `Read again` runs the three sweeps and re-reads every context. A project is connected by
 committing `backlog/source.json`, so what the card offers instead of a button is the `backlog.mjs connect github <owner>/<repo>` command as copyable text, with
 the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its two links, `GitHub ›
-Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`) threaded down through `SettingsView` and `SharedPage`, and each
+Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`) threaded down through `SettingsView` and `GeneralPage`, and each
 is drawn only while the section it opens is drawn — GitHub's while the rail's projects answer draws its row (`useProjectsContext().drawn`, not the tracker
 counts, a separate fetch that can be out of step with it), Jira's while configured. The sync interval the old `Trackers`
 card carried (#17) is GitHub › Settings' now (below).
@@ -465,7 +467,7 @@ type one into, because the env var is the only place the server reads it from. A
 form in place; Remove stays an inline `Confirm`. A same-name Add is held at the sheet (the server treats it as an update), every box ticked is sent as no list,
 and an unreadable `dashboards.json` answers 409 on every write with the file left byte-identical — the page then disables every control and says so in a banner
 ([invariants.md](invariants.md#dashboardsjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced)). The RunOn group's Settings
-link and the deep link `/?section=settings&settings=dashboards` land on this page: `settings=local|shared|dashboards` is read only beside `section=settings`.
+link and the deep link `/?section=settings&settings=dashboards` land on this page: `settings=general|dashboards` (`local` and `shared` read as `general`) is read only beside `section=settings`.
 
 Daylight is the default theme and the first one listed (`THEMES` and `DEFAULT_SETTINGS.theme` in `lib/settings.ts`); Midnight, the default until 2026-10-14,
 is second. The default only reaches a browser that has no valid stored theme: `clampSettings` keeps any theme it recognises, so anyone who had already picked
@@ -873,7 +875,7 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the six per-item dispatch blocks
 (the unvetted rung, `filed from outside the repo — groom it to vet the plan`, the newest, one above `this plan awaits review`) and which one lets a
 click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
-[Settings being three pages whose page IS the scope](invariants.md#settings-is-three-pages-the-page-is-the-scope),
+[Settings being two pages whose card IS the scope](invariants.md#settings-is-two-pages-the-card-is-the-scope),
 [the Jira section's tree and its configured-only
 row](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured), [the source rows' tree and
 their registered-only rows](invariants.md#a-source-row-is-drawn-only-while-a-registered-project-has-that-source-and-its-pages-are-switched-by-the-rails-tree), and [the content-width stamp that

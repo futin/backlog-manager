@@ -24,7 +24,7 @@ export function drawnSources(projects: readonly ProjectSummary[]): DrawnSources 
 }
 
 /**
- * How many registered projects each source row owns — the Sources card's `n projects` (Settings › Shared). The same `sourceSectionOf` grouping the rail
+ * How many registered projects each source row owns — the Sources card's `n projects` (Settings › General). The same `sourceSectionOf` grouping the rail
  * draws its rows by, so the card never counts a project under one source while the rail shows it under the other. Typed on `source` alone because the card
  * counts the tracker payload's rows (`TrackerProjectRow`), which carry the same field as `ProjectSummary` over the same registry.
  */

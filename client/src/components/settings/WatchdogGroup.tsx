@@ -29,7 +29,7 @@ import type { WatchdogConfig } from '../../../../shared/types';
  * `useWatchdog({ live: false })` below: this group renders no text that
  * changes on a clock, so a poll here would redraw identical output forever.
  *
- * The card's pill says `this machine`, like every card on Settings' Shared page: `WatchdogConfig` is not per-device the way the Local page's settings are
+ * The card's pill says `this machine`, like every machine card (it lives on Runs › Settings): `WatchdogConfig` is not per-device the way the `this browser` cards' settings are
  * (`useSettings` writes those to THIS browser's `localStorage`, so a phone shows different values than the laptop that set them). The sweeper it configures
  * runs once, on the API host, with no browser open at all (design §5.1), so `~/.backlog-manager/settings/watchdog.json` is the only copy that exists, read
  * fresh on every tick and every GET. A phone opening this same board reads and writes the identical file the laptop just touched.
@@ -281,7 +281,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
         more={
           <>
             These values live on the API host, in <code>~/.backlog-manager/settings/watchdog.json</code> — not this browser's storage. Every device that opens
-            this board reads and writes that same one file, unlike the per-device settings on the Local page. The sweeper's state, the runs it is watching and
+            this board reads and writes that same one file, unlike the per-device `this browser` settings. The sweeper's state, the runs it is watching and
             its activity are on Runs › Watchdog.
           </>
         }

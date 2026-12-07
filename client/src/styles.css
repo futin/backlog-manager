@@ -2373,7 +2373,7 @@ button.rail-count { cursor: pointer }
 
 /* The dashboards add/edit form (multi-dashboard, §8.6) is `DashboardSheet` (§8.7), whose body is labelled 36 px fields (`.set-text`, `.ui-number`'s family)
    and whose footer is a note, Cancel and Save over the server's refusal — the Jira board sheet's footer shape. The per-machine rows that used to precede these
-   rules (`.dash-machine`, `.dash-line`, `.dash-strategies`) went with the Shared card when Settings › Dashboards became a page; its own rules are `.dash-page*`
+   rules (`.dash-machine`, `.dash-line`, `.dash-strategies`) went with the old Shared page's card when Settings › Dashboards became a page; its own rules are `.dash-page*`
    below. Checkboxes are the platform's own, in the sheet's accent — a model list is four short words, which a pill track per word would only make taller. */
 .dash-field { display: flex; flex-direction: column; gap: 4px }
 .dash-text { width: 100%; max-width: 420px }

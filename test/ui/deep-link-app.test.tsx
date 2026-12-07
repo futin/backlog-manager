@@ -84,7 +84,7 @@ describe('a deep link', () => {
   it('applies a Settings scope through the settings the rail writes, and only beside the Settings section', async () => {
     window.history.replaceState(null, '', '/?section=settings&settings=shared');
     const first = render(<App />);
-    await waitFor(() => expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: string } | null)?.settingsScope).toBe('shared'));
+    await waitFor(() => expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: string } | null)?.settingsScope).toBe('general'));
     expect(window.location.search).toBe('');
     first.unmount();
 
@@ -92,7 +92,7 @@ describe('a deep link', () => {
     window.history.replaceState(null, '', '/?section=runs&settings=shared');
     render(<App />);
     expect(await screen.findByText('runs stub: runs')).toBeInTheDocument();
-    expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: string } | null)?.settingsScope ?? 'local').toBe('local');
+    expect((stored(SETTINGS_STORAGE_KEY) as { settingsScope?: string } | null)?.settingsScope ?? 'general').toBe('general');
   });
 
   it('applies the Dashboards scope the same way, so the Run on card’s Settings link lands on the machines page', async () => {
