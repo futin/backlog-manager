@@ -7,7 +7,9 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
-import { GithubClient } from '../../server/src/tracker/github.client';
+import { GithubClient, GITHUB_TIMEOUT_MS } from '../../server/src/tracker/github.client';
+import { AgentsService } from '../../server/src/agents/agents.service';
+import { UNQUEUE_BUDGET_MS } from '../../server/src/agents/unqueue-budget.util';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
@@ -548,6 +550,81 @@ describe('POST /api/agents/stop', () => {
         { stopOnFile: true, spawnsBefore: 0 }
       ]);
       expect(spawns()).toHaveLength(1);
+    });
+
+    /** Rebuild the app around a `gh.fetch` wrapper — the client captured the
+     *  fetch at construction, so mutating the field alone reaches nothing. */
+    async function wrapDeletes(onDelete: (url: string, init: RequestInit, inner: typeof fetch) => Promise<Response> | undefined): Promise<void> {
+      const inner = gh.fetch;
+      gh.fetch = (async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE' && url.includes('orchestrator%3Aqueued')) {
+          const held = onDelete(url, init, inner);
+          if (held !== undefined) return held;
+        }
+        return inner(url, init);
+      }) as typeof fetch;
+      await app.close();
+      await createApp(gh);
+      app.get(TrackerPollerService).disarm();
+    }
+
+    it('holds the whole sweep to a budget below the GitHub client’s per-call deadline', () => {
+      // Below, so one hung call cannot by itself hold the Stop for the full
+      // per-call deadline before the abort spawns.
+      expect(UNQUEUE_BUDGET_MS).toBe(5_000);
+      expect(UNQUEUE_BUDGET_MS).toBeLessThan(GITHUB_TIMEOUT_MS);
+    });
+
+    it('abandons a hung removal at the budget, reports it and every entry after it, and still spawns the abort', async () => {
+      writeRun(trackerRun());
+      // The DELETE on 32 never answers until the test lets it go, so only the
+      // budget can end the sweep; released at the end so no call outlives
+      // the case.
+      let release: () => void = () => undefined;
+      let landed: Promise<unknown> = Promise.resolve();
+      await wrapDeletes((url, init, inner) => {
+        if (!url.includes('/issues/32/')) return undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const call = gate.then(() => inner(url, init));
+        landed = call;
+        return call;
+      });
+      app.get(AgentsService).unqueueBudgetMs = 50;
+
+      const started = Date.now();
+      const res = await post({ project: projectPath }).expect(200);
+      const took = Date.now() - started;
+
+      expect(took).toBeLessThan(1_000);
+      expect(res.body.unqueueFailed).toEqual(['32', '33']);
+      // 33 was never asked: the budget was spent by the time its turn came.
+      expect(removals()).not.toContain(33);
+      expect(res.body.stopRequested).toBe(true);
+      expect(spawns()).toHaveLength(1);
+
+      release();
+      await landed;
+    });
+
+    it('leaves no time for the rest after a slow first removal, and still spawns the abort', async () => {
+      writeRun(trackerRun());
+      let landed: Promise<unknown> = Promise.resolve();
+      await wrapDeletes((url, init, inner) => {
+        if (!url.includes('/issues/32/')) return undefined;
+        const call = new Promise((resolve) => setTimeout(resolve, 30)).then(() => inner(url, init));
+        landed = call;
+        return call;
+      });
+      app.get(AgentsService).unqueueBudgetMs = 20;
+
+      const res = await post({ project: projectPath }).expect(200);
+
+      expect(res.body.unqueueFailed).toEqual(['32', '33']);
+      expect(spawns()).toHaveLength(1);
+
+      // The abandoned call is not cancelled and may still land — a removal is
+      // idempotent, so that is harmless; waited for only so it ends in-case.
+      await landed;
     });
 
     // A paused run keeps `orchestrator:queued` on its never-claimed entries on purpose (finish `paused` leaves them), so its stop sweeps them the same way.
