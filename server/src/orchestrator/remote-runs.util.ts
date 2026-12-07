@@ -145,6 +145,12 @@ export function readClaimState(raw: unknown): ClaimState {
  * ========================================================================= */
 
 /**
+ * The start of `ATTENTION_LINE`, as a plain string: what the tracker poller keeps a cached comment's body for (`keepsBody`, #712), so an attention entry's
+ * text survives the cache dropping every other conversation comment's. A test pins `ATTENTION_LINE` to begin with it.
+ */
+export const ATTENTION_PREFIX = '<!-- bm:attention';
+
+/**
  * The attention marker, line 1 of an attention comment:
  * `<!-- bm:attention kind=<kind> run=<runId> -->`.
  *

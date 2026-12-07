@@ -1141,11 +1141,16 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.pressCalls = 0;
     try {
       await this.run(env, config, seen);
+    } catch (e) {
+      // Nothing above throws by design (every failure is a value), so this is a bug; keep the chain alive and let the next sweep re-decide — the GitLab
+      // poller's catch, word for word. Without it a throw skipped the `schedule()` below, so the chain stopped until restart, and the rejection escaped
+      // through `void this.tick()` as an unhandled one (#712).
+      console.warn(`jira sweep failed: ${(e as Error).message}`);
     } finally {
       // Nor are a mentions press's made WHILE it ran (header): the client's counter cannot tell them apart, so the press counted its own.
       this.sweepCalls = Math.max(0, this.client.takeCalls() - this.pressCalls);
     }
-    // Judged after the awaits — see the header: a boot that turned out `unsupported` mid-sweep stops the chain here.
+    // Judged after the awaits — see the header: a boot that turned out `unsupported` mid-sweep stops the chain here. Reached after a throw too (above).
     if (this.owed()) this.schedule();
   }
 

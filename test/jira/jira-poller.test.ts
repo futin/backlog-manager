@@ -2082,3 +2082,27 @@ describe('the token', () => {
     expect(carried).toBeGreaterThan(0);
   });
 });
+
+/**
+ * #712 cause 3: `sweep()` ran `run()` inside a `try/finally` with no `catch`, so a throw skipped `if (this.owed()) this.schedule()` — the chain stopped until
+ * restart and the rejection escaped through `void this.tick()`. Nothing in `run` throws by design; this pins the defence the GitLab poller already has.
+ */
+describe('a sweep that throws (#712)', () => {
+  it('logs jira sweep failed:, does not reject, and the next timer tick sweeps again', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const target = poller as unknown as { run(...args: unknown[]): Promise<void> };
+    const real = target.run.bind(poller);
+    const run = jest.spyOn(target, 'run').mockImplementationOnce(() => Promise.reject(new Error('boom'))).mockImplementation((...a) => real(...a));
+    jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      await expect(poller.tick()).resolves.toBeUndefined();
+      expect(warn.mock.calls.map((c) => String(c[0]))).toContain('jira sweep failed: boom');
+      expect(poller.armed).toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(JIRA_POLL_MS);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
