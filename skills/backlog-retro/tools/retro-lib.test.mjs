@@ -19,6 +19,10 @@ test('claudeProjectKey mirrors Claude Code’s own project directory key', () =>
   // not a `split('/').join('-')`.
   assert.equal(claudeProjectKey('/Users/a/Documents/custom-projects/backlog-manager'), '-Users-a-Documents-custom-projects-backlog-manager');
   assert.equal(claudeProjectKey('/Users/a/x/.worktrees/bug-26'), '-Users-a-x--worktrees-bug-26');
+  // #707: every character outside [A-Za-z0-9-] becomes a dash, `_` included — the slug Claude Code writes for a checkout under
+  // /home/futin_ubuntu/ has no underscore in it, and the old `/`-and-`.` rule produced a directory that never exists.
+  assert.equal(claudeProjectKey('/home/futin_ubuntu/custom-projects/backlog-manager'), '-home-futin-ubuntu-custom-projects-backlog-manager');
+  assert.equal(claudeProjectKey('/home/a_b/x/.worktrees/bug-26'), '-home-a-b-x--worktrees-bug-26');
 });
 
 test('projectDir and decodeProjectDir round-trip a project path', () => {
@@ -54,12 +58,39 @@ test('every home honours its own env override, and falls back under the home dir
     BM_REGISTRY_FILE: path.join(os.homedir(), '.backlog-manager', 'registry.json'),
     BM_CLAUDE_PROJECTS: path.join(os.homedir(), '.claude', 'projects')
   };
+  // CLAUDE_CONFIG_DIR moves `claudeProjectsRoot()`'s default (#707), so it is unset around the defaults and restored after.
+  const configDir = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (configDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = configDir;
+  });
+  delete process.env.CLAUDE_CONFIG_DIR;
   for (const [key, fn] of Object.entries(keys)) {
     process.env[key] = `/tmp/pinned-${key}`;
     assert.equal(fn(), `/tmp/pinned-${key}`);
     delete process.env[key];
     assert.equal(fn(), defaults[key]);
   }
+});
+
+test('claudeProjectsRoot follows CLAUDE_CONFIG_DIR, and BM_CLAUDE_PROJECTS still wins over it', (t) => {
+  // The same precedence as backlog.mjs's `claudeConfigDir` (#707): a machine with CLAUDE_CONFIG_DIR set keeps its transcripts there, and a retro that
+  // looked under ~/.claude/projects instead would read every driver as `not-found`. The retro's own override stays on top, for tests.
+  const before = { BM_CLAUDE_PROJECTS: process.env.BM_CLAUDE_PROJECTS, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  t.after(() => {
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  delete process.env.BM_CLAUDE_PROJECTS;
+  process.env.CLAUDE_CONFIG_DIR = '/tmp/cc';
+  assert.equal(claudeProjectsRoot(), '/tmp/cc/projects');
+  process.env.CLAUDE_CONFIG_DIR = '';
+  assert.equal(claudeProjectsRoot(), path.join(os.homedir(), '.claude', 'projects'));
+  process.env.CLAUDE_CONFIG_DIR = '/tmp/cc';
+  process.env.BM_CLAUDE_PROJECTS = '/tmp/pinned';
+  assert.equal(claudeProjectsRoot(), '/tmp/pinned');
 });
 
 test('readRegistryNames maps every registered path to its name, and never throws', (t) => {
@@ -608,6 +639,39 @@ test('readDriver reports each way a transcript is missing with its own reason', 
   const dir = path.join(root, claudeProjectKey(project));
   fs.mkdirSync(path.join(dir, 'dir.jsonl'), { recursive: true });
   assert.equal(readDriver({ runId: 'R2', project, driverSessionId: 'dir' }, root, TEST_RATES).reason, 'unreadable');
+
+  // A projects root that does not exist at all is `not-found` too, never a throw.
+  assert.equal(readDriver({ runId: 'R3', project, driverSessionId: 'gone' }, path.join(root, 'no-such-root'), TEST_RATES).reason, 'not-found');
+});
+
+// #707. The directory is written under the REAL slug, spelled literally rather than through claudeProjectKey, so the fixture cannot agree with a wrong
+// key: on a checkout whose path holds `_`, Claude Code writes `-home-u-v-p`, and the old `/`-and-`.` rule looked in `-home-u_v-p`, which never exists.
+test('readDriver finds the transcript of a project whose path holds an underscore', async (t) => {
+  const { readDriver } = await import('./lib/driver.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-cc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, '-home-u-v-p'), { recursive: true });
+  fs.writeFileSync(path.join(root, '-home-u-v-p', 'd8.jsonl'), `${JSON.stringify({ type: 'assistant', message: { usage: usage(1, 1, 1, 1) } })}\n`);
+  const d = readDriver({ runId: 'R1', project: '/home/u_v/p', driverSessionId: 'd8' }, root, TEST_RATES);
+  assert.equal(d.reason, undefined);
+  assert.notEqual(d.driver, null);
+  assert.equal(d.turns, 1);
+});
+
+// A driver run from a linked worktree, or a future change to Claude Code's slug rule, puts the transcript under a directory no key derives. The scan by
+// session id — backlog.mjs's `transcriptFiles` reasoning — still finds it.
+test('readDriver finds a transcript under a directory no slug rule derives, by scanning for the session id', async (t) => {
+  const { readDriver } = await import('./lib/driver.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-cc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'aaa-unrelated'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'some-other-slug'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'some-other-slug', 'd9.jsonl'), `${JSON.stringify({ type: 'assistant', message: { usage: usage(2, 0, 0, 0) } })}\n`);
+  const d = readDriver({ runId: 'R1', project: '/Users/a/p', driverSessionId: 'd9' }, root, TEST_RATES);
+  assert.equal(d.reason, undefined);
+  assert.equal(d.turns, 1);
+  assert.equal(d.tokens.input, 2);
+  assert.equal(d.transcript, path.join(root, 'some-other-slug', 'd9.jsonl'));
 });
 
 test('readDriver leaves the cost unpriced when there is no fit', async (t) => {

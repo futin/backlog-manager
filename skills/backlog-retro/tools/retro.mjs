@@ -72,7 +72,7 @@ Homes, each overridable so a test never touches real state:
   $BM_ORCH_HOME        run state   (default ~/.backlog-manager/orchestrator)
   $BM_RETRO_HOME       records     (default ~/.backlog-manager/retro)
   $BM_REGISTRY_FILE    project names (default ~/.backlog-manager/registry.json)
-  $BM_CLAUDE_PROJECTS  driver transcripts (default ~/.claude/projects)`;
+  $BM_CLAUDE_PROJECTS  driver transcripts (default $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)`;
 
 // --- flag parsing --------------------------------------------------------
 // One tiny parser for all three commands: `--flag value` pairs plus bare

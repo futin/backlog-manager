@@ -8,10 +8,13 @@
 // sweep it came to roughly a third of the bill.
 //
 // It is opened by RECORDED SESSION ID (bug-19's driver lease) and never by
-// a search, which is what keeps this within the spec's "no walk over
-// transcripts" non-goal: one file, named by the run file itself. Every run
-// from before the lease landed reads `no-lease`, and the report says that
-// once rather than per run.
+// a search over transcript CONTENT, which is what keeps this within the
+// spec's "no walk over transcripts" non-goal: one file, named by the run
+// file itself. Finding WHICH project directory holds `<sessionId>.jsonl`
+// may stat one candidate per directory (`findDriverTranscript`, below), but
+// it opens nothing but that one file. Every run from before the lease
+// landed reads `no-lease`, and the report says that once rather than per
+// run.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -38,20 +41,62 @@ function countAgentBlocks(message) {
   return content.filter((b) => b && b.type === 'tool_use' && b.name === 'Agent').length;
 }
 
+// Where `<sessionId>.jsonl` lives under the projects root, or `null`.
+//
+// Twin: `transcriptFiles` in skills/backlog/tools/backlog.mjs, which finds a
+// session's transcript by TESTING EACH PROJECT DIRECTORY rather than by
+// deriving the directory name, for the reasons its comment gives: the slug
+// rule is undocumented and Claude Code owns it, and a session run with its
+// cwd in a linked worktree has a slug that is not the main tree's — so a
+// driver started from one is filed under a directory `run.project` never
+// names. This retro derived the name alone, and on a checkout whose path
+// held `_` the derived directory never existed, so every driver read
+// `not-found` (#707). It is a twin, not an import — the retro depends on no
+// other skill's tool (the `sumFreshTokens` note below gives the same rule).
+//
+// Probe first, then scan: the derived key is right almost every time and
+// costs one stat, and the scan — sorted, directories only, one stat each —
+// is what makes a miss impossible whatever the slug rule turns out to be.
+// The probe accepts anything at that path, a directory included, so a
+// transcript path that exists but cannot be read is still reported as
+// `unreadable` by the caller rather than scanned past. A missing or
+// unreadable root is `null`, never a throw: a sweep must not die on a
+// directory nobody here owns. The driver's `<sessionId>/subagents/` files
+// are out of scope — its subagents are counted from `<subagent_tokens>`.
+export function findDriverTranscript(projectsRoot, project, sessionId) {
+  const name = `${sessionId}.jsonl`;
+  const probe = path.join(projectsRoot, claudeProjectKey(project), name);
+  if (fs.existsSync(probe)) return probe;
+
+  let entries;
+  try {
+    entries = fs.readdirSync(projectsRoot, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (!entry.isDirectory()) continue;
+    const candidate = path.join(projectsRoot, entry.name, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function readDriver(run, projectsRoot, rates) {
   const base = { runId: run.runId, project: run.project };
   if (!run.driverSessionId) return { ...base, driver: null, reason: 'no-lease' };
 
-  const file = path.join(projectsRoot, claudeProjectKey(run.project), `${run.driverSessionId}.jsonl`);
+  // Two different facts, kept apart: a transcript that is under no project
+  // directory at all (a run driven from another machine, or one Claude Code
+  // has pruned) versus one that is there and cannot be read. Only the second
+  // is a problem somebody can fix.
+  const file = findDriverTranscript(projectsRoot, run.project, run.driverSessionId);
+  if (file === null) return { ...base, driver: null, reason: 'not-found' };
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    // Two different facts, kept apart: a transcript that was never there
-    // (a run driven from another machine, or one Claude Code has pruned)
-    // versus one that is there and cannot be read. Only the second is a
-    // problem somebody can fix.
-    return { ...base, driver: null, reason: e && e.code === 'ENOENT' ? 'not-found' : 'unreadable' };
+  } catch {
+    return { ...base, driver: null, reason: 'unreadable' };
   }
 
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
