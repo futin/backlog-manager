@@ -199,11 +199,18 @@ means "fix this call and retry", and this call must never be retried.
 rather than the live reader `server/src/orchestrator/` is. The sidecar directories, the reviews and the verify statuses are read the same way, fresh per call
 and never cached.
 
-**One transcript, by recorded id, and never a search.** The execute sessions each end their `logs/<id>.jsonl` with a `result` event carrying the cost the CLI
-actually billed, so there is nothing to gain by opening their Claude Code transcripts and a spec-level non-goal against doing it. The orchestrating session is
-the exception: nothing records its spend at all, and on the 2026-09-06 hand sweep it came to roughly a third of the bill. So the tool opens exactly one file per
-run — `~/.claude/projects/<key>/<driver session id>.jsonl`, where the id comes from bug-19's driver lease on the run file itself. Every run from before that
-lease reads `no-lease` and its driver is reported as **unmeasured, never as free**; the report says that once, with a count, rather than once per run.
+**One transcript, by recorded id, and never a search over transcript content.** The execute sessions each end their `logs/<id>.jsonl` with a `result` event
+carrying the cost the CLI actually billed, so there is nothing to gain by opening their Claude Code transcripts and a spec-level non-goal against doing it. The
+orchestrating session is the exception: nothing records its spend at all, and on the 2026-09-06 hand sweep it came to roughly a third of the bill. So the tool
+opens exactly one file per run — `<projects root>/<project dir>/<driver session id>.jsonl`, where the id comes from bug-19's driver lease on the run file itself
+and the root is `$BM_CLAUDE_PROJECTS`, else `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. Every run from before that lease reads `no-lease` and its
+driver is reported as **unmeasured, never as free**; the report says that once, with a count, rather than once per run.
+
+WHICH project directory holds that file is found, not derived (#707): `findDriverTranscript` probes the directory `claudeProjectKey(run.project)` names, then
+stats `<dir>/<session id>.jsonl` in every project directory — the same scan `backlog.mjs`'s `transcriptFiles` makes, for its reasons. Claude Code's slug rule is
+undocumented and its own, and a driver started from a linked worktree is filed under that worktree's slug, not `run.project`'s. The retro once derived the
+directory alone, from a rule that replaced only `/` and `.`; on a checkout whose path held `_` that directory never existed and every driver read `not-found`.
+The scan opens nothing but the one file it finds, so it stays inside the non-goal above — removing it brings that bug back.
 
 **Dollars the tool did not observe are marked, every time they are printed.** Only a `total_cost_usd` on a `result` event is measured. The driver's spend is
 priced from four per-token rates fitted by ordinary least squares over the sessions that did report one, requiring at least eight of them, shipping
