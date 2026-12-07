@@ -31,7 +31,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** One `archiveStem` names both
   `runs/<stem>.json` and `runs/<stem>/`; there is no `sidecarDir` field. The mover is a denylist of three (`run.json`, `runs/`, `stale-plans.json` —
   project-level state, not a sidecar), never an allowlist; sidecars move first, `run.json` renames last; nothing already present is overwritten; the move
-  never fails an `init`; orphaned sidecars are a non-goal. `archivedRunFiles`
+  never fails an `init`; orphaned sidecars are a non-goal. Right after the rename, the same `init` runs `pruneArchivedSidecars`, which keeps the newest
+  `ARCHIVED_SIDECARS_KEPT` (20) stem-shaped DIRECTORIES — timestamp, then the suffix as a number — and removes the rest, best effort; it never touches a
+  run file or any other name, and an `init` that archived nothing prunes nothing. `archivedRunFiles`
   (`orchestrator.service.ts`) is the ONE implementation of "which entries are run files", read by both `countPastRuns` and `archive()`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-runs-sidecars-are-archived-beside-its-run-file-task-31)
 - **A stale-plan mark is keyed by the plan's hash, so a re-groom clears it and nothing else does.** `inspect` reports an Outcome whose first non-empty line

@@ -582,7 +582,9 @@ test('the body keeps the rules whose stories moved to references/', () => {
       '**exit `12`** — the session hit the Claude usage limit',
       "watch's exit 12 is the usage limit: a future until stages nothing, records no attention entry and ends the turn; a past one continues per usage-limit.md"
     ],
-    ['non-null `limit` exactly as to', "a non-null limit from inspect gets exit 12's reaction, never a failure shape"]
+    ['non-null `limit` exactly as to', "a non-null limit from inspect gets exit 12's reaction, never a failure shape"],
+    // The archive retention: one statement; why 20, why a count and why run files are kept live beside pruneArchivedSidecars in orchestrate.mjs.
+    ['keeps the newest 20 archived sidecar directories', "init prunes archived sidecars past the newest 20, so a driver never relies on an older run's logs/"]
   ];
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `SKILL.md lost the rule: ${rule} (${needle})`);

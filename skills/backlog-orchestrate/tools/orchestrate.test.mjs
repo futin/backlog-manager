@@ -10,12 +10,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ARCHIVED_SIDECARS_KEPT,
   RUN_STALE_MS,
   UNKNOWN,
   archiveStem,
   gateBug,
   gateTask,
-  isZombieStatState
+  isZombieStatState,
+  pruneArchivedSidecars
 } from './orchestrate.mjs';
 import {
   TASK_9_BODY,
@@ -438,6 +440,133 @@ test('a sidecar name already present in the archive is skipped with a warning, n
   assert.equal(fs.readFileSync(path.join(partial, 'logs', 'a.jsonl'), 'utf8'), 'original');
   assert.match(out.stderr, /logs/);
   assert.equal(fs.existsSync(path.join(runsDir(home, project), `${firstRunId}.json`)), true);
+});
+
+// --- #710: init keeps the newest ARCHIVED_SIDECARS_KEPT sidecar directories --
+//
+// The archive above was built as a mover only, so `runs/` grew with every run (143 MB for 20 runs on one machine, 111 MB of it a single driver's `tmp/`).
+// `init` now prunes archived SIDECAR directories past the newest twenty, right after it archives, and keeps every run file — the server's history and
+// `pastRuns` read only `runs/*.json`. The seeded stems below are all dated January 2026, so a run `init` mints today is always newer than every one of them.
+
+// Seeds `count` archived runs, oldest first: `runs/run-202601DD-000000.json` plus a non-empty sidecar directory of the same stem.
+function seedArchivedRuns(home, project, count) {
+  const stems = [];
+  for (let day = 1; day <= count; day++) {
+    const stem = `run-202601${String(day).padStart(2, '0')}-000000`;
+    seedSidecar(home, project, `runs/${stem}.json`, '{}');
+    seedSidecar(home, project, `runs/${stem}/logs/a.jsonl`, stem);
+    stems.push(stem);
+  }
+  return stems;
+}
+
+function stemDirs(home, project) {
+  return fs
+    .readdirSync(runsDir(home, project), { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort();
+}
+
+test('ARCHIVED_SIDECARS_KEPT is 20', () => {
+  assert.equal(ARCHIVED_SIDECARS_KEPT, 20);
+});
+
+test('init over 22 archived runs keeps every run file and only the newest 20 sidecar directories', (t) => {
+  const { home, project } = orchFixture(t);
+  const first = run(project, home, 'init', '--project', project);
+  assert.equal(first.status, 0, first.stderr);
+  const firstRunId = JSON.parse(first.stdout).runId;
+  const seeded = seedArchivedRuns(home, project, 22);
+  seedSidecar(home, project, 'logs/bug-1.jsonl', 'just archived');
+  assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
+
+  const second = run(project, home, 'init', '--project', project);
+  assert.equal(second.status, 0, second.stderr);
+
+  const listing = fs.readdirSync(runsDir(home, project));
+  assert.equal(listing.filter((n) => n.endsWith('.json')).length, 23, 'a run file was pruned');
+  const dirs = stemDirs(home, project);
+  assert.equal(dirs.length, 20);
+  for (const gone of seeded.slice(0, 3)) assert.equal(dirs.includes(gone), false, `${gone}/ should have been pruned`);
+  for (const kept of seeded.slice(3)) assert.equal(dirs.includes(kept), true, `${kept}/ should have been kept`);
+  assert.equal(fs.readFileSync(path.join(runsDir(home, project), firstRunId, 'logs', 'bug-1.jsonl'), 'utf8'), 'just archived');
+});
+
+test('init over fewer than 20 archived sidecar directories deletes nothing', (t) => {
+  const { home, project } = orchFixture(t);
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const seeded = seedArchivedRuns(home, project, 5);
+  seedSidecar(home, project, 'logs/bug-1.jsonl', 'x');
+  assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
+
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+
+  const dirs = stemDirs(home, project);
+  assert.equal(dirs.length, 6);
+  for (const kept of seeded) assert.equal(dirs.includes(kept), true);
+});
+
+test('init with no existing run leaves a pre-seeded runs/ untouched, however many sidecar directories it holds', (t) => {
+  const { home, project } = orchFixture(t);
+  const seeded = seedArchivedRuns(home, project, 22);
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(stemDirs(home, project), seeded);
+});
+
+test('pruneArchivedSidecars orders a numeric suffix as a number: -10 is newer than -2, the bare stem is oldest', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-prune-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const stem of ['run-20260101-000000', 'run-20260101-000000-2', 'run-20260101-000000-10']) fs.mkdirSync(path.join(dir, stem));
+
+  pruneArchivedSidecars(dir, 2);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['run-20260101-000000-10', 'run-20260101-000000-2']);
+
+  pruneArchivedSidecars(dir, 1);
+  assert.deepEqual(fs.readdirSync(dir), ['run-20260101-000000-10']);
+});
+
+test('pruneArchivedSidecars orders by timestamp before suffix', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-prune-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const stem of ['run-20260101-000000-9', 'run-20260102-000000', 'run-20251231-235959-3']) fs.mkdirSync(path.join(dir, stem));
+
+  pruneArchivedSidecars(dir, 2);
+
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['run-20260101-000000-9', 'run-20260102-000000']);
+});
+
+test('pruneArchivedSidecars never touches a run file, a stray file or a directory with another name', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-prune-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'run-20260101-000000'));
+  fs.writeFileSync(path.join(dir, 'run-20260101-000000.json'), '{}');
+  fs.mkdirSync(path.join(dir, 'keep-me'));
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'scratch');
+  // Stem-shaped, but a file rather than a directory: not a sidecar directory, so not the prune's to remove.
+  fs.writeFileSync(path.join(dir, 'run-20250101-000000'), 'a file');
+
+  pruneArchivedSidecars(dir, 0);
+
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['keep-me', 'notes.txt', 'run-20250101-000000', 'run-20260101-000000.json']);
+});
+
+test('pruneArchivedSidecars on a missing directory warns and does not throw', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-prune-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const writes = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => (writes.push(String(chunk)), true);
+  try {
+    pruneArchivedSidecars(path.join(dir, 'absent'), 0);
+  } finally {
+    process.stderr.write = original;
+  }
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /^warning: /);
 });
 
 // --- Fix round 1 (Critical + Important #2): the validate-before-mutate

@@ -501,6 +501,10 @@ export function archiveStem(archiveDir, runId) {
 // call writes nothing and a good call ends with a valid run.json; failing a
 // real run over evidence bookkeeping would trade the run for a filing
 // error. Every failure warns to stderr naming the entry and continues.
+//
+// A mover only: what it moves is kept, but not forever — `init` follows it
+// with `pruneArchivedSidecars` below, which keeps the newest
+// ARCHIVED_SIDECARS_KEPT (20) sidecar directories and every run file.
 function archiveSidecars(dir, destDir) {
   let entries;
   try {
@@ -538,6 +542,74 @@ function archiveSidecars(dir, destDir) {
       fs.renameSync(path.join(dir, entry.name), target);
     } catch (err) {
       process.stderr.write(`warning: could not archive ${entry.name} into ${destDir}: ${err.message}\n`);
+    }
+  }
+}
+
+// How many archived SIDECAR directories (`runs/<stem>/`) `init` keeps per
+// project, newest first. Run files (`runs/<stem>.json`) are never counted
+// and never pruned.
+export const ARCHIVED_SIDECARS_KEPT = 20;
+
+// The archive-stem shape: `makeRunId`'s `run-YYYYMMDD-HHMMSS` plus the
+// optional `-<n>` collision suffix `archiveStem` mints. Capture 1 is the
+// timestamp part, capture 2 the suffix.
+const ARCHIVE_STEM_DIR = /^(run-\d{8}-\d{6})(?:-(\d+))?$/;
+
+// Bounds the archive. `archiveSidecars` above was built as a mover and the
+// pruning half was never written (#710), while three places — SKILL.md's
+// usage note, references/recovery.md and a test comment in
+// orchestrate-usage.test.mjs — already said "the logs are pruned long
+// before the run history is". Measured on one machine on 2026-12-07:
+// backlog-manager's `runs/` was 143 MB for 20 archived runs, the run files
+// 400 KB of it and `logs/` 25 MB, and one sidecar directory alone 111 MB —
+// a driver had used `<dir>/tmp` as scratch, and the denylist mover
+// (correctly, by its own design) carried it into `runs/` where nothing ever
+// removed it. Left alone the home grows until the disk is full, and then
+// `init`'s own run-file write and the server's settings writes fail.
+//
+// What is bounded is the SIDECAR directories, never the run files. A run
+// file is about 20 KB, and it is what the server reads — `archivedRunFiles`
+// lists only `runs/*.json` for `pastRuns`, the run history and
+// `archive/run` — so the board's history outlives the evidence, which is
+// what those three comments promised. Sidecars are the bulk, and their one
+// other reader, backlog-retro's `sidecarRoots`, already catches a missing
+// root and only totals less for an old run.
+//
+// A COUNT rather than an age: a project that runs rarely keeps its last
+// runs' evidence however old it is, and a count is the simplest bound to
+// state and test. Only directories whose name is stem-shaped are considered
+// — a run file, a stray file, or a directory a person put there under
+// another name is never touched. Newest first is the timestamp part
+// compared as a string (fixed width, so lexicographic is chronological),
+// then the suffix compared as a NUMBER, the bare stem being suffix 1:
+// `-10` is newer than `-9`, which a string compare would get backwards.
+//
+// Best effort and never fatal, in `archiveSidecars`' posture: a failed read
+// or removal is one `warning:` line naming the entry, and `init` still ends
+// with a valid run.json.
+export function pruneArchivedSidecars(archiveDir, keep) {
+  let entries;
+  try {
+    entries = fs.readdirSync(archiveDir, { withFileTypes: true });
+  } catch (err) {
+    process.stderr.write(`warning: could not read ${archiveDir} to prune archived sidecars: ${err.message}\n`);
+    return;
+  }
+
+  const stems = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const m = ARCHIVE_STEM_DIR.exec(entry.name);
+    if (m) stems.push({ name: entry.name, stamp: m[1], suffix: m[2] === undefined ? 1 : Number(m[2]) });
+  }
+  stems.sort((a, b) => (a.stamp === b.stamp ? b.suffix - a.suffix : a.stamp < b.stamp ? 1 : -1));
+
+  for (const { name } of stems.slice(Math.max(0, keep))) {
+    try {
+      fs.rmSync(path.join(archiveDir, name), { recursive: true, force: true });
+    } catch (err) {
+      process.stderr.write(`warning: could not prune archived sidecars ${path.join(archiveDir, name)}: ${err.message}\n`);
     }
   }
 }
@@ -3667,7 +3739,9 @@ function cmdInit(argv) {
   // than discarded: `runs/<stem>.json` is the only place a finished run's
   // full history survives once run.json itself is about to be replaced, and
   // `runs/<stem>/` beside it is the only place that run's SIDECARS survive
-  // once the next run starts writing to the same flat paths. `pastRuns`
+  // once the next run starts writing to the same flat paths — for the
+  // newest ARCHIVED_SIDECARS_KEPT (20) runs: older sidecar directories are
+  // pruned at the end of this block, while every run file is kept. `pastRuns`
   // (the server payload, Task 8) is a listing of this folder filtered to
   // `.json` — the directory entries are one run's evidence, not runs of
   // their own. By the time execution reaches here, `queue` above has
@@ -3689,6 +3763,12 @@ function cmdInit(argv) {
     // overwritten by the very run that was supposed to preserve them.
     archiveSidecars(dir, path.join(archiveDir, stem));
     fs.renameSync(file, path.join(archiveDir, `${stem}.json`));
+    // AFTER the rename, never between the two moves: an interrupted archive
+    // (sidecars moved, run.json still flat) is repaired by the next init
+    // reusing the same stem, and a prune run mid-repair could remove the
+    // very directory that repair is about to complete. Only an init that
+    // archived something prunes — the one place a new entry appears.
+    pruneArchivedSidecars(archiveDir, ARCHIVED_SIDECARS_KEPT);
   }
 
   const runId = makeRunId(stamp);
