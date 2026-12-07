@@ -81,6 +81,11 @@ function SubagentBody({ detail, error }: { detail: SubagentDetail; error: string
 /**
  * SubagentDisclosure — the `Subagents` button (same DESIGN.md subsection), collapsed by default and with no count: nothing is fetched while it is closed,
  * so a closed one has nothing to count. Open, it mounts `SubagentList` and with it the poll; closed again, it unmounts both.
+ *
+ * The list is keyed by `sessionId` (#718): a resumed row hands this disclosure a NEW id while keeping it mounted (`RunDetail`'s row, the Jira session card),
+ * and `useSubagents`' poll reads its task through a ref behind a stable trigger, so a changed id alone starts no fetch — the old session's rows would stay
+ * drawn as current until the 10 s timer. The key remounts the list instead: the new instance starts from `loading subagents…` and fetches the new id at once,
+ * and the old instance's `mountedRef` goes false, so an answer still in flight for the old id is dropped. `open` lives above the key, so it stays open.
  */
 export function SubagentDisclosure({ sessionId }: { sessionId: string }) {
   const [open, setOpen] = useState(false);
@@ -92,7 +97,7 @@ export function SubagentDisclosure({ sessionId }: { sessionId: string }) {
       </button>
       {open && (
         <div className="ui-subagents-body">
-          <SubagentList sessionId={sessionId} />
+          <SubagentList key={sessionId} sessionId={sessionId} />
         </div>
       )}
     </div>

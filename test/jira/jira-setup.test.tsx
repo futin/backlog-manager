@@ -1627,6 +1627,77 @@ describe('the Skills card', () => {
       expect(skillNames().slice(2)).toEqual(['Groom ticket', 'Summarise changes', 'Review MR']);
     });
 
+    it('a status that was ALREADY unreadable when the move landed does not end the hold: the arrows wait for a read that succeeds (#718)', async () => {
+      statusAnswer = status({ skills: [GROOM, SUMMARISE, REVIEW] });
+      await renderSetup();
+      // One status read fails before any move — `useJira` keeps the old `data` and sets `error` until a read succeeds.
+      const before = statusReads();
+      nextStatusRead = () => answer({ error: 'boom' }, 500);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(statusReads()).toBeGreaterThan(before));
+
+      // The move's own reload fails too: the error predates the move, so it is not the reload failing, and every arrow stays held on the pre-move list.
+      nextStatusRead = () => answer({ error: 'boom' }, 500);
+      const beforeMove = statusReads();
+      await userEvent.click(moveButton('Move Groom ticket down'));
+      await waitFor(() => expect(orderPosts()).toHaveLength(1));
+      await waitFor(() => expect(statusReads()).toBeGreaterThan(beforeMove));
+      await waitFor(() => expect(skillName()).toBeEnabled());
+      expect(skillNames().slice(2)).toEqual(['Groom ticket', 'Summarise changes', 'Review MR']);
+      for (const b of moveButtons()) expect(b).toBeDisabled();
+      // A second click on the arrow drawn from the pre-move list cannot post it.
+      await userEvent.click(moveButton('Move Summarise changes up'));
+      expect(orderPosts()).toHaveLength(1);
+
+      // A read that succeeds ends the hold, and the card draws the stored order.
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(skillNames().slice(2)).toEqual(['Summarise changes', 'Groom ticket', 'Review MR']));
+      expect(moveButton('Move Summarise changes down')).toBeEnabled();
+      expect(moveButton('Move Groom ticket up')).toBeEnabled();
+      expect(orderPosts()).toEqual([{ ids: ['s_0123abce', 's_0123abcd', 's_0123abcf'] }]);
+    });
+
+    it('a status poll that lands while the order POST is in flight does not end the hold before the move’s reload answers (#718)', async () => {
+      statusAnswer = status({ skills: [GROOM, SUMMARISE, REVIEW] });
+      await renderSetup();
+      const stored = skillsOrderAnswer;
+      let releasePost: () => void = () => {};
+      skillsOrderAnswer = (body) =>
+        new Promise<Response>((resolve) => {
+          releasePost = () => resolve(stored(body));
+        });
+      await userEvent.click(moveButton('Move Groom ticket down'));
+      await waitFor(() => expect(orderPosts()).toHaveLength(1));
+
+      // A poll lands mid-POST with a NEW object holding the pre-move order — the object on screen is no longer the one the click was made against.
+      const before = statusReads();
+      nextStatusRead = () => answer({ ...statusAnswer });
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(statusReads()).toBeGreaterThan(before));
+
+      // The POST answers and the move's reload is held open: the list drawn is still the pre-move one, so every arrow waits.
+      let releaseRead: () => void = () => {};
+      nextStatusRead = () =>
+        new Promise<Response>((resolve) => {
+          releaseRead = () => resolve({ ok: true, status: 200, json: () => Promise.resolve(statusAnswer) } as Response);
+        });
+      await act(async () => releasePost());
+      await waitFor(() => expect(skillName()).toBeEnabled());
+      expect(skillNames().slice(2)).toEqual(['Groom ticket', 'Summarise changes', 'Review MR']);
+      for (const b of moveButtons()) expect(b).toBeDisabled();
+
+      await act(async () => releaseRead());
+      await waitFor(() => expect(skillNames().slice(2)).toEqual(['Summarise changes', 'Groom ticket', 'Review MR']));
+      expect(moveButton('Move Summarise changes down')).toBeEnabled();
+      expect(orderPosts()).toHaveLength(1);
+    });
+
     it('a refused move shows the server’s sentence and leaves the drawn order alone', async () => {
       statusAnswer = status({ skills: [GROOM, SUMMARISE, REVIEW] });
       skillsOrderAnswer = () => answer({ error: STALE }, 409);
