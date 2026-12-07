@@ -743,9 +743,9 @@ describe('SettingsView', () => {
    * effort stay: they genuinely are dispatch defaults, and the orchestrate
    * sheet borrowing them is not a reason to move them.
    */
-  // Jira phase 5 (spec §2): `Jira default action` is the row Run ▾ lists first, marked `default` — never the last launch. Drawn only while the status says
-  // configured, like every Jira surface; the options are the two built-ins by label and then the machine's skills.
-  describe('the Jira default action row', () => {
+  // The two Jira launch defaults moved to Jira › Setup › Launch defaults (settings-by-product, task 4); their cases moved to `jira-setup.test.tsx`. What stays
+  // here is the claim that Dispatch no longer draws them, even with Jira configured.
+  describe('Dispatch and the Jira launch defaults', () => {
     const SKILL: JiraSkill = { id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' };
 
     function jiraData(over: Partial<JiraStatusPayload> = {}): JiraStatusPayload {
@@ -771,8 +771,8 @@ describe('SettingsView', () => {
       };
     }
 
-    async function renderWithJira(data: JiraStatusPayload | null) {
-      const jira: JiraState = { data, loading: false, error: false, reload: () => {} };
+    it('has no Jira default action or Jira default permission row even with Jira configured', async () => {
+      const jira: JiraState = { data: jiraData(), loading: false, error: false, reload: () => {} };
       render(
         <JiraContext.Provider value={jira}>
           <SettingsProvider>
@@ -783,26 +783,8 @@ describe('SettingsView', () => {
         </JiraContext.Provider>
       );
       await settle();
-    }
-
-    it('is absent while Jira is unconfigured and before the status has answered', async () => {
-      await renderWithJira(jiraData({ configured: false }));
       expect(screen.queryByLabelText('Jira default action')).toBeNull();
-      expect(rowNamesIn('Dispatch')).not.toContain('Jira default action');
-      cleanup();
-      await renderWithJira(null);
-      expect(screen.queryByLabelText('Jira default action')).toBeNull();
-    });
-
-    it('offers the two built-ins by label and then each skill, starting on Work it end to end', async () => {
-      await renderWithJira(jiraData());
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-        ['execute', 'Work it end to end'],
-        ['context', 'Open with the ticket loaded'],
-        ['s_0123abcd', 'Groom ticket']
-      ]);
-      expect(select.value).toBe('execute');
+      expect(screen.queryByLabelText('Jira default permission')).toBeNull();
       expect(rowNamesIn('Dispatch')).toEqual([
         'Default model',
         'Default effort',
@@ -811,50 +793,8 @@ describe('SettingsView', () => {
         'Auto-merge PRs',
         'Fix if it fails',
         'Auto-merge if low-risk',
-        'Jira default action',
-        'Jira default permission',
         'Dashboard link'
       ]);
-    });
-
-    it('lists run skills only: a review skill is a button on an MR, never a default', async () => {
-      const review: JiraSkill = { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' };
-      await renderWithJira(jiraData({ skills: [SKILL, review] }));
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect([...select.options].map((o) => o.value)).toEqual(['execute', 'context', 's_0123abcd']);
-    });
-
-    it('offers Per action and the four modes, starts on Per action, and persists a pick', async () => {
-      await renderWithJira(jiraData());
-      const select = screen.getByLabelText('Jira default permission') as HTMLSelectElement;
-      expect([...select.options].map((o) => o.value)).toEqual(['', 'plan', 'acceptEdits', 'auto', 'bypassPermissions']);
-      expect(select.value).toBe('');
-      await userEvent.selectOptions(select, 'auto');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultPermission).toBe('auto');
-    });
-
-    it('ends its long text with `Saved in this browser.`, because the choice is per browser', async () => {
-      await renderWithJira(jiraData());
-      // The sentence moved behind `ⓘ more` with the one-line hint in front of it; the claim that matters is that the long text still ends on the scope.
-      await openMore('Jira default action');
-      const text = screen.getByText(/^Marked default\./).textContent ?? '';
-      expect(text.endsWith(' Saved in this browser.')).toBe(true);
-    });
-
-    it('persists a pick as the setting string', async () => {
-      await renderWithJira(jiraData());
-      await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 's_0123abcd');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('s_0123abcd');
-      await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 'context');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('context');
-    });
-
-    it('reads a stored skill that has since been deleted as Work it end to end, without rewriting the stored value', async () => {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ jiraDefaultAction: 's_gone0000' }));
-      await renderWithJira(jiraData({ skills: [] }));
-      const select = screen.getByLabelText('Jira default action') as HTMLSelectElement;
-      expect(select.value).toBe('execute');
-      expect(select.options[select.selectedIndex].textContent).toBe('Work it end to end');
     });
   });
 

@@ -16,10 +16,8 @@ import type { GithubPage } from '../../lib/source-page';
 import type { JiraPage } from '../../lib/jira-page';
 import { useSettings } from '../../hooks/useSettings';
 import { EXECUTE_FINISH_OPTIONS } from '../../lib/agents';
-import { jiraSettingOf, resolveJiraAction } from '../../lib/jira-actions';
-import { FONT_SCALES, JIRA_DEFAULT_PERMISSIONS, STALE_WINDOWS, THEMES, stopsWith, type ContentWidth, type JiraDefaultPermission, type Landing, type SettingsScope } from '../../lib/settings';
+import { FONT_SCALES, STALE_WINDOWS, THEMES, stopsWith, type ContentWidth, type Landing, type SettingsScope } from '../../lib/settings';
 import { EFFORTS, MODELS } from '../../../../shared/agent';
-import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 
 const DENSITIES = [
   { value: 'comfortable' as const, label: 'Comfortable' },
@@ -271,12 +269,6 @@ function DispatchGroup() {
   const { settings, update } = useSettings();
   /* Bumped on a Dashboard link commit of new text, so the input's key moves even when the commit clamps back to the value already stored (#350). */
   const [linkCommits, setLinkCommits] = useState(0);
-  const jira = useJiraContext().data;
-  /* The row exists only while Jira does (§8.9.2's rule for the rail entry): a default for a menu nobody can open is a setting with no reader. `jira` is
-     null until the status answers, and that is not "configured" either. The shown value goes through `resolveJiraAction` so a stored skill id that has
-     since been deleted reads as `Work it end to end` — the same fall-back the card's own menu applies — while the stored string is left alone: a skill
-     re-added under the same id (a hand-restored `jira.json`) takes the setting back without anyone re-picking it. */
-  const jiraSkills = jira?.configured === true ? jira.skills : null;
 
   return (
     <SettingsGroup title="Dispatch" pill="this browser">
@@ -364,43 +356,6 @@ function DispatchGroup() {
           onChange={(prLowRiskAutoMergeDefault) => update({ prLowRiskAutoMergeDefault })}
         />
       </SettingsRow>
-
-      {jiraSkills !== null && (
-        <SettingsRow
-          name="Jira default action"
-          hint="listed first in a Jira card's Run menu"
-          more="Marked default. A skill that has since been deleted reads as Work it end to end. Saved in this browser."
-        >
-          <Select
-            label="Jira default action"
-            value={jiraSettingOf(resolveJiraAction(settings.jiraDefaultAction, jiraSkills))}
-            options={[
-              { value: 'execute', label: JIRA_BUILTIN_LABELS.execute },
-              { value: 'context', label: JIRA_BUILTIN_LABELS.context },
-              ...jiraSkills.filter((k) => k.group === 'run').map((k) => ({ value: k.id, label: k.name }))
-            ]}
-            onChange={(jiraDefaultAction) => update({ jiraDefaultAction })}
-          />
-        </SettingsRow>
-      )}
-
-      {/* Beside the action it seeds alongside, and drawn on the same condition: both are Jira launch-sheet defaults, and neither means anything while Jira
-          is not configured. Not clamped to the ceiling here — this page is per device and the ceiling is the host's; the sheet clamps at render, so the
-          hint says so rather than this select hiding modes a raised ceiling would give back. */}
-      {jiraSkills !== null && (
-        <SettingsRow
-          name="Jira default permission"
-          hint="what a Jira launch's Permissions starts on"
-          more="Per action is plan for Open with the ticket loaded, acceptEdits for the rest; a mode applies to every action. Capped by the host's ceiling at launch."
-        >
-          <Select<JiraDefaultPermission>
-            label="Jira default permission"
-            value={settings.jiraDefaultPermission}
-            options={JIRA_DEFAULT_PERMISSIONS.map((m) => ({ value: m, label: m === '' ? 'Per action' : m }))}
-            onChange={(jiraDefaultPermission) => update({ jiraDefaultPermission })}
-          />
-        </SettingsRow>
-      )}
 
       {/* The link RIDES this row since task-42, rather than sitting on the
           status row a card away. A link driven by a per-device value had no
