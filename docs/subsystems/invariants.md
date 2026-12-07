@@ -109,6 +109,15 @@ do to archived evidence.
 **Best-effort, never fatal.** Each move is its own `try`; a failure warns and the archive continues. `init`'s contract is that a bad call writes nothing and a
 good call ends with a valid `run.json`, and failing a real run over evidence bookkeeping would trade the run for a filing error.
 
+**The newest 20 sidecar directories are kept; every run file is kept** (#710). The mover was built without its pruning half, while SKILL.md, `recovery.md`
+and a test comment all said the logs are pruned long before the run history is — so `runs/` grew until the disk filled: 143 MB for 20 runs on one machine
+on 2026-12-07, 111 MB of it a single driver's `<dir>/tmp` scratch the denylist carried along. `init` now calls `pruneArchivedSidecars` right after the run
+file's rename, never between the two moves, so the interrupted-archive repair above is never pruned mid-repair. It considers only directories named like a
+stem (`run-YYYYMMDD-HHMMSS[-n]`), orders them by timestamp and then by the suffix as a number (`-10` after `-9`), and removes everything past the newest
+`ARCHIVED_SIDECARS_KEPT`, warning and continuing on any failure. Run files stay because they are what the server reads (`archivedRunFiles`) and about 20 KB
+each; sidecars are the bulk, and backlog-retro's `sidecarRoots` already tolerates a missing root. A count, not an age, so a rarely run project keeps its last
+runs' evidence however old.
+
 **Why moving a live child's pid file is safe.** `logs/<id>.pid` and `verify/<id>.pid` can name a process that is still running when a run dies. They are safe to
 move for one reason only: `init` refuses any run whose status still reads `running` — fresh or stale — with exit `4`, and `init` is the only command that
 archives anything. A crashed run stays `running` until a `--resume` or `--abort` deals with it, so no later run can sweep a resume's paths out from under it.
