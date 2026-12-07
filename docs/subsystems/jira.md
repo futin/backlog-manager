@@ -7,7 +7,7 @@ client, the config reader, the poller and its caches, the issue mapping, the ADF
 5a's `/prompt`, nine with the repo/branch work's `/refs` and `/worktrees`, ten with the sessions page's `/sessions`). Phase 2 adds `jira.json`'s writers behind
 three guarded write routes (five since
 5a's skills, six with `/repo-defaults`) and the whole client section: a rail entry with three pages (Board, Sessions and Setup; Jira mentions added a fourth, Mentions, between Sessions and Setup), the Detail dialog, the shell chip and
-a read-only Jira row on Settings › Shared (the Trackers card's then, the Sources card's since the source-sections change). Phase 3 adds the first two writes to
+a read-only Jira row on Settings › General (the Trackers card's then, the Sources card's since the source-sections change). Phase 3 adds the first two writes to
 Jira itself — assign the issue to me and transition it — behind two more guarded routes, each followed
 by a re-read of the issue that is spliced into the board caches, and the modal's two controls that call them. Phase 4 adds the `jira` skill and its CLI,
 `jira.mjs`, which reach those same routes from any Claude session on this machine — and changes nothing in the server. Phase 5a is the server half of Run: the
@@ -457,7 +457,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   the strip at desktop width, the rail bar's `chipSlot` below 700 px — and wears its `.tracker-chip*` classes; it draws only while configured. Its popover is a
   330 px `Popover` with a `Sync now` head button (`POST /api/jira/sweep`, site-wide — a spec §5 deviation from the per-board sweep), a `Jira setup ↗` link and a
   `Calls` figure; each board's row carries its `polled … · every …` line (`boardPollReading`) and a sync icon that posts `POST /api/jira/boards/sweep` — the chip holds the in-flight set, so `syncing…` survives a close and reopen, and re-reads the
-  status when the answer lands, which `useJiraBoard`'s `polledAt` watch turns into a fresh read of the cards on screen. With both pills in the rail bar each drops its age (a CSS rule in the 700 px block). The Settings › Shared ›
+  status when the answer lands, which `useJiraBoard`'s `polledAt` watch turns into a fresh read of the cards on screen. With both pills in the rail bar each drops its age (a CSS rule in the 700 px block). The Settings › General ›
   Sources card (`components/settings/SourcesGroup.tsx`) carries one Jira row from the same `useJira`, drawn whatever Jira's state — `configured · <site> · N
   boards`, `not configured`, or `checking…`/`unavailable` before Jira has answered — with no control, because a board's interval is set on Setup. While
   configured it carries one link, `Jira › Setup ↗`, which is `onOpenJiraPage('setup')` threaded down from `App` through `SettingsView`: the tree's own pair,
@@ -754,7 +754,7 @@ section (nine dialogs). The browser still never talks to Jira or the dashboard: 
 - **Skills and the default action.** `JiraSkillsGroup` (Jira › Setup, under Connection) draws one group at a time behind a `Run | Review` switch — the locked
   built-ins and one row per stored skill of that group, an add row that adds to it, `↑`/`↓` inside the group, an inline `Edit` (Group toggle; Escape through
   `useDialogEscape`) and a `×` that asks through `ui/Confirm`; every write is one of the seven config routes and reloads the shell's
-  status. Settings › Local › Dispatch
+  status. Jira › Setup › Launch defaults
   gains `Jira default action`, drawn only while Jira is configured. It is read by `Run ▾`, not by the sheet — every way into the sheet passes the clicked
   row — which lists the resolved default first, marked `default`; `resolveJiraAction(setting, skills)` reads a deleted skill's id as `execute` in the select
   and in the menu alike, without rewriting the stored value. `Jira default permission` sits under it on the same condition and is read by the sheet, not the

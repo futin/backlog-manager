@@ -10,7 +10,7 @@ import { defaultHeadlessConfig } from '../../shared/agent';
 import type { HeadlessConfig, HeadlessSetting } from '../../shared/types';
 
 /**
- * #625 — Settings › Shared's `Orchestrator plugins` card, rendered bare. It reads and writes `/api/settings/headless` through `useHeadlessSetting`; the
+ * #625 — Runs › Settings' `Orchestrator plugins` card, rendered bare. It reads and writes `/api/settings/headless` through `useHeadlessSetting`; the
  * server half (validation, the 409 over an unreadable file) is `test/settings/headless-config.test.ts`, and the tool that reads the file at each launch is
  * `skills/backlog-orchestrate/tools/orchestrate-headless.test.mjs`.
  */

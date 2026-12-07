@@ -729,7 +729,7 @@ describe('JiraDeliveryTab — no rows', () => {
 
   it.each<[string, GitlabProjectView, string]>([
     ['never read', { ...PAY_API, polledAt: null }, 'GitLab not read yet'],
-    ['never read and failed', { ...PAY_API, polledAt: null, failed: true }, 'GitLab could not be read — Settings › Shared › Sources'],
+    ['never read and failed', { ...PAY_API, polledAt: null, failed: true }, 'GitLab could not be read — Settings › General › Sources'],
     ['capped', { ...PAY_API, capped: true }, 'more merge requests than were read — some may be missing']
   ])('an unknown ticket (%s) reads its unknown line, not the no-MR one', (_name, v, line) => {
     mount({ gitlab: gitlab([], [v]) });

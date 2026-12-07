@@ -495,7 +495,7 @@ interface Selection {
 export const RUNS_PAGE_SIZE = 25;
 
 /**
- * `onOpenWatchdogSettings` is App's "open Settings › Shared" pair, handed to the Watchdog page's `Policy in Settings ›` chip — the reverse of the `Live view`
+ * `onOpenWatchdogSettings` is App's "open Runs › Settings" pair, handed to the Watchdog page's `Policy in Settings ›` chip — the reverse of the `Live view`
  * link Settings' watchdog card carries into this page (#588). Optional so a bare render (a test) draws no chip rather than an inert one.
  */
 export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSettings?: () => void } = {}) {

@@ -83,10 +83,10 @@ function landingOptions(jiraConfigured: boolean, drawn: DrawnSources | null, cur
  * saves in this browser (localStorage) or on the host (the API reads the sources and the time zone off it); the run cards (orchestrator, watchdog, tick,
  * plugins) live on Runs › Settings, beside the pages that show their effect. Dashboards is the machines a launch can run on, also the host's.
  *
- * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the pair for the Sources card's three links (Files › Open, GitHub page, Jira setup): built once in
- * `App` as page store first, then `change`, and threaded through General to the card rather than rebuilt here — the source-sections rule that a source's
- * pages are switched by the rail's tree or by that pair, never by an in-page control. Optional, because every suite that renders this view bare predates
- * the links and none of them needs a destination for them.
+ * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the pair for the Sources card's three links (Files › Open, GitHub page, Jira setup): built
+ * once in `App` as page store first, then `change`, and threaded through General to the card rather than rebuilt here — the source-sections rule that a
+ * source's pages are switched by the rail's tree or by that pair, never by an in-page control. Optional, because every suite that renders this view bare
+ * predates the links and none of them needs a destination for them.
  */
 export default function SettingsView({
   onOpenFilesPage,
@@ -102,10 +102,10 @@ export default function SettingsView({
 
   return (
     <div className="set">
-      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: General | Dashboards writes `settingsScope`
-          through `update`, the same field the rail's Settings tree writes, so the two can never disagree — both read the one stored value. The sub-line
-          says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote somewhere
-          else would say so. */}
+      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: General | Dashboards writes
+          `settingsScope` through `update`, the same field the rail's Settings tree writes, so the two can never disagree — both read the one stored value.
+          The sub-line says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote
+          somewhere else would say so. */}
       <Band title="Settings" sub={BAND_SUB[scope]}>
         <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" skin="pill" />
       </Band>
@@ -257,12 +257,12 @@ function GeneralPage({
  * default. This one answers "how does dispatch behave on this device", which is
  * the question the Agents card's own comment always said a reader arrives with
  * — the question just turned out to have a per-device answer and a per-machine
- * one, and only the page split forced them apart.
+ * one, and only the page split (now the card scope pills) forced them apart.
  *
  * Deliberately NOT gated on the integration being healthy: a default is worth
  * setting before dispatch works at all, and hiding the rows while it is down
  * would read as the setting having been lost. It also cannot be gated here even
- * in principle any more — health is the Shared page's reading, and this card
+ * in principle any more — health is the Dashboards page's reading, and this card
  * does not mount `useAgents`.
  */
 function DispatchGroup() {

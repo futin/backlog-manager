@@ -93,7 +93,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   Dispatch row's options and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
  *   built-in is `Review bot`, the split's left half on an MR, with no default slot — the bot is always that half; no review skill draws one either, because
  *   the default is what a card's split `Run` starts and a review needs an MR.
- *   `Make default` writes `jiraDefaultAction` — the per-BROWSER Local setting Settings › Local shows as `Jira default action` — through `useSettings`; this
+ *   `Make default` writes `jiraDefaultAction` — the per-BROWSER setting Jira › Setup › Launch defaults shows as `Jira default action` — through `useSettings`; this
  *   card's server scope does not change that, and the stored `jira.json` is never touched by it.
  * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus and a stored default
  *   may already point at, and the confirmation says what is lost — which menu stops offering it, per group — rather than "are you sure". Only one row

@@ -9,9 +9,9 @@ import { isJiraKey } from '../../../shared/types';
  * (`server/src/hub/hub-widgets.ts`) opens `/?section=runs&runs=history` and its Open PRs tile `/?section=github&github=prs`, and before this the viewer always
  * landed on whatever section was stored.
  *
- * `section` names a section by its id. `runs` names a Runs page by its rail label, `history` or `watchdog`, never by the stored `'runs'` that means
- * History, and only next to `section=runs`. `settings` names a Settings page by its scope, `local`, `shared` or `dashboards`, and only next to `section=settings`: the viewer's
- * stored scope defaults to `local`, so a link that means another page (the Run on card's Settings link, which points at the Dashboards page) has to say so.
+ * `section` names a section by its id. `runs` names a Runs page by its rail label, `history`, `watchdog` or `settings`, never by the stored `'runs'` that means
+ * History, and only next to `section=runs`. `settings` names a Settings page by its scope, `general` or `dashboards` (the retired `local` and `shared` still read as `general`), and only next to
+ * `section=settings`: the viewer's stored scope defaults to `general`, so a link that means another page (the Run on card's Settings link, which points at the Dashboards page) has to say so.
  * `ticket` names one Jira ticket by key, and only next to `section=jira`: the pair is the one address of the ticket page, which `App` keeps in the address
  * while that page is on screen (so a reload, a bookmark or a pasted link reopens it). A key is valid only as that pair AND `isJiraKey`, decided here and nowhere else.
  * `github` names a GitHub page, `board`, `prs`, `archive` or `settings`, and only next to `section=github`: the stored page is whichever the reader left open,

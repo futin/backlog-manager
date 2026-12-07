@@ -11,7 +11,7 @@ import { useJira, type JiraState } from './useJira';
  * The default value is the hook's own loading state, not `null`-and-throw: a component rendered without the provider (a test mounting a page alone)
  * draws its loading branch rather than taking the page down. It never fetches; only the provider does.
  *
- * `answeredAt` is when the current answer landed (`useAnsweredAt`, #588), for Settings › Shared's `Last read` foot; optional so a test's hand-built value
+ * `answeredAt` is when the current answer landed (`useAnsweredAt`, #588), for Settings › General's `Last read` foot; optional so a test's hand-built value
  * may leave it out, which reads as "no stamp".
  */
 export type JiraContextValue = JiraState & { answeredAt?: number | null };

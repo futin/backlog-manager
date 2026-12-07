@@ -12,7 +12,7 @@ const LIMIT_HINT = 'Groups with at most this many changed lines use the small pa
 type PairName = 'same' | 'big' | 'small';
 
 /**
- * ReviewerFields — the reviewer config's pickers (reviewer coverage task 11, spec §7), one component for the three surfaces that set it: Settings › Shared's
+ * ReviewerFields — the reviewer config's pickers (reviewer coverage task 11, spec §7), one component for the three surfaces that set it: Settings › General's
  * `Reviewer` card (`layout="rows"`, `.claude/DESIGN.md` §8.6 — `SettingsRow`s holding a pill `Segmented` and 36 px `Select`s) and the two launch sheets
  * (`layout="sheet"`, §8.7 Overlays — `.sheet-field` labels in a wrapping `.sheet-row`, the shape their own Model and Effort already take). One component so the
  * words, the option lists and the limit's validation cannot drift between the place a person saves the setting and the places they override it per launch.
@@ -26,7 +26,7 @@ type PairName = 'same' | 'big' | 'small';
  *
  * The draft stays local, but whether it parses is reported upward through `onLimitValidChange` (#509): the two launch sheets pass it so Launch / Start wait
  * on a red field instead of sending the last valid pick, which the person is no longer looking at — the screen and the request would disagree. Settings ›
- * Shared's card passes nothing: it saves on commit and has no launch to block.
+ * General's card passes nothing: it saves on commit and has no launch to block.
  */
 export function ReviewerFields({
   value,

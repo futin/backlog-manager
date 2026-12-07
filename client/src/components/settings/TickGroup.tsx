@@ -14,8 +14,8 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS } from '../../../.
  * wins over either cap: a number written into one schedule's prompt is a fact about that schedule, and this card sets the default for every job on this machine
  * that does not say.
  *
- * It sits on the SHARED page, under the watchdog, for the reason the watchdog does: `tick.json` is a file on the API host, read by the server and by `tick.mjs`
- * alike, so a phone and a laptop that open this board are editing the same settings. The card's pill says `this machine`, as the Shared page's other host cards
+ * It sits on Runs › Settings, under the watchdog, for the reason the watchdog does: `tick.json` is a file on the API host, read by the server and by `tick.mjs`
+ * alike, so a phone and a laptop that open this board are editing the same settings. The card's pill says `this machine`, as the page's other host cards
  * do: the setting binds every tick job that runs on this machine, whichever process is asking.
  *
  * Ladder steppers over 1–10 (`NumberField` ladder mode, `−` / `+`, no textbox), not free number fields — except the usage row, whose exception DESIGN.md §8.6

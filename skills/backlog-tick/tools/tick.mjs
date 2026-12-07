@@ -12,7 +12,7 @@
 // dry run that still records its caps, and it exits 10 for `idle` / `busy` so a shell can test it — the gate must carry the same decide flags as the job's
 // prompt, or it answers a question the session will not ask. Exit 1 is a usage error; exit 2 is the tool itself failing (an unreadable `state.json`, say),
 // which the skill must stop on rather than read as "nothing to do"; exit 3 is `record` finding the lock held under another id — the outcome written, the lock
-// left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick), then to
+// left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick), then to
 // 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
 // the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d,
 // `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). The design is
@@ -71,7 +71,7 @@ const USAGE = `usage:
   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
   tick.mjs status [--json]
   tick.mjs forget <id>
-an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Settings › Shared › Backlog tick), else 2 / 3
+an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Runs › Settings › Backlog tick), else 2 / 3
 --max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off`;
 
 // Three hours: comfortably above any sane job `timeout:`, so a lock this old belongs to a tick the dashboard killed (spec, "A tick the dashboard killed").

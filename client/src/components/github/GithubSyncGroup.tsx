@@ -11,8 +11,8 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
 
 /**
  * GitHub › Settings' `Sync` card (.claude/DESIGN.md §8.6's settings card, applied; source-sections spec, "Parts of the how") — each registered github
- * project's sync interval, moved here from Settings › Shared's old Trackers card when that card was split by subject. The card's reports (token, login,
- * rate limit, each repo's reach, the connect commands, the Jira row) went to the Sources card on Shared; only the one control came here, because it is a
+ * project's sync interval, moved here from Settings › General's old Trackers card when that card was split by subject. The card's reports (token, login,
+ * rate limit, each repo's reach, the connect commands, the Jira row) went to the Sources card on General; only the one control came here, because it is a
  * GitHub setting and a person looking at GitHub's items is where it is looked for.
  *
  * **The one control is each repo's sync interval** (#17; §8.6's pill, as the Display rows draw it). It is how often THIS machine asks GitHub, so it

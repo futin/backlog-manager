@@ -456,7 +456,7 @@ describe('WatchdogGroup', () => {
   });
 
   // #644: before the first GET settles there is no status AND no error — loading, not a failure. The card used to read "Could not reach the watchdog"
-  // on every open of Settings › Shared until the answer landed.
+  // on every open of Runs › Settings until the answer landed.
   it('says Loading, with no "Could not reach" and no control, while the first GET is still out', async () => {
     stubFetch({ watchdog: 'pending' });
     renderView();

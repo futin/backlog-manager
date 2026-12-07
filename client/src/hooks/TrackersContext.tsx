@@ -4,7 +4,7 @@ import { useAnsweredAt } from './useAnsweredAt';
 import { useTrackers, type TrackersState } from './useTrackers';
 
 /**
- * The shell's one `useTrackers` instance (the tracker strip spec, §4), handed to every reader — the strip chip, Shared Settings' Sources card and
+ * The shell's one `useTrackers` instance (the tracker strip spec, §4), handed to every reader — the strip chip, General's Sources card and
  * GitHub › Settings.
  *
  * One instance because two would be two clocks: each hook schedules its own fetch off the answer it got, so two callers would fetch twice per cycle and,
@@ -14,7 +14,7 @@ import { useTrackers, type TrackersState } from './useTrackers';
  * The default value is the hook's own loading state, not `null`-and-throw: a component rendered without the provider (a test mounting `SettingsView`
  * alone, or a future surface) draws its loading branch — "checking…" — rather than taking the page down. It never fetches; only the provider does.
  *
- * `answeredAt` is when the current answer landed (`useAnsweredAt`, #588), for Settings › Shared's `Last read` foot; optional so a test's hand-built value
+ * `answeredAt` is when the current answer landed (`useAnsweredAt`, #588), for Settings › General's `Last read` foot; optional so a test's hand-built value
  * may leave it out, which reads as "no stamp".
  */
 export type TrackersContextValue = TrackersState & { answeredAt?: number | null };

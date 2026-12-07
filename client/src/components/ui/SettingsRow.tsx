@@ -85,7 +85,7 @@ export function SettingsRow({
  * `Unavailable` plus the card's own hint (`children`: what it could not reach and which route will fill it in) once that read failed.
  *
  * #644: four cards drew this block by hand, and the fix that taught two of them (`ReviewerGroup`, `HeadlessPluginsGroup`) to tell loading from failed never
- * reached the other two (`TickGroup`, `WatchdogGroup`), so every open of Settings › Shared on a slow API read "Could not reach …" until the first GET landed.
+ * reached the other two (`TickGroup`, `WatchdogGroup`), so every open of Runs › Settings on a slow API read "Could not reach …" until the first GET landed.
  * One row, one place for the next fix. The hint goes with the failed state alone: "could not reach" is a claim about a read that has not finished yet.
  */
 export function SettingsLoadRow({ failed, children }: { failed: boolean; children: ReactNode }) {

@@ -12,7 +12,7 @@ import type { HeadlessConfig } from '../../../../shared/types';
  * plugins a per-item session an orchestrator run launches still loads; every other enabled plugin is switched off for that one session, because each one's
  * skills, hooks and agents ride in a preamble a headless execute pays on every turn and never uses.
  *
- * On the SHARED page with the `this machine` pill: the value is `~/.backlog-manager/settings/headless.json` on the API host, which `orchestrate.mjs
+ * On Runs › Settings with the `this machine` pill: the value is `~/.backlog-manager/settings/headless.json` on the API host, which `orchestrate.mjs
  * headless-settings` reads at each launch — one setting per machine, not per browser. `backlog-manager` is drawn first and locked, because the tool keeps it
  * whatever the list says (the session's own `/backlog-execute` lives in it); a desktop app's `@builtin` plugins are never switched off either, and the note says
  * so rather than listing them, since `claude plugin list` does not report them.

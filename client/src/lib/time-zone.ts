@@ -4,7 +4,7 @@
  * Every reading the board draws that depends on WHERE the reader is — a run's `HH:MM`, the Runs list's day groups and day headings, the today/week/month
  * windows, the tracker's rate-limit reset, a machine's usage reset, a card's created date for a full stamp, Archive's month groups — goes through a function
  * in this file, and every function here takes the zone as an explicit argument. The zone is a fact about the work, not about the screen: two devices looking at
- * the same run must read the same clock, the same day and the same week, so the board reads ONE zone, chosen on Settings › Shared and stored on the API host
+ * the same run must read the same clock, the same day and the same week, so the board reads ONE zone, chosen on Settings › General and stored on the API host
  * (`~/.backlog-manager/settings/timezone.json`), and falls back to each browser's own zone only while nobody has chosen one. `useTimeZone` hands it out.
  *
  * Why one file, guarded by `test/guards/time-zone-guard.test.ts`: a `Date`'s local getters (`getHours`, `getDay`, `setHours` …) and the locale formatters

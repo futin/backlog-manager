@@ -32,7 +32,7 @@ import { JiraTicketPage } from './JiraTicketPage';
  * so a machine that never configures Jira never fetches this chunk.
  *
  * It decides one thing: which of the section's four pages (Board, Sessions, Mentions, Setup) is drawn, read from `useJiraPage` — the module store the rail's
- * tree writes. It draws NO control that switches them, at any width (the Runs/Settings rule, CLAUDE.md "Settings is three pages…"): the tree is the switch, and
+ * tree writes. It draws NO control that switches them, at any width (the Runs/Settings rule, `.claude/rules/board.md` "Settings is two pages…"): the tree is the switch, and
  * the in-page links that also land on a page (`Open board` and Sessions' `Open Setup`, the empty board's chip to Setup) are `onOpenJiraPage`, the rail's own
  * navigation threaded down from `App`, handed to the pages as given. The Mentions page's `Open ticket page` chips and the mention modal's are the ticket link
  * instead: `openPage(key)` from wherever the dialog was opened (origin `mentions` from the page, `board` or `sessions` from a mark), or just a close when the

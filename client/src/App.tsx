@@ -206,7 +206,7 @@ function AppShell() {
   const [filesPage] = useFilesPage();
   const [githubPage] = useGithubPage();
   /*
-    A deep link's Settings page (`&settings=shared`) goes through `update({ settingsScope })`, the setter the rail's scope switch calls — never an in-page control.
+    A deep link's Settings page (`&settings=dashboards`) goes through `update({ settingsScope })`, the setter the rail's scope switch calls — never an in-page control.
     It cannot sit in the initializer above as the Runs page does: `update` is a state setter on the provider, and calling one while this component renders is a
     React error. A layout effect is the nearest point that is still before first paint, and the Settings view is lazy, so it mounts after this has landed.
     Mount only, like the effect below: `link` never changes.
@@ -383,7 +383,7 @@ function AppShell() {
   };
 
   /*
-    The GitHub section's pair, the same shape for the same reason: the Sources card's `GitHub › Settings` link (Settings › Shared) is this, never a
+    The GitHub section's pair, the same shape for the same reason: the Sources card's `GitHub › Settings` link (Settings › General) is this, never a
     `change('github')` of its own — a section set without its page would open whichever GitHub page was last stored, not the one the link names.
   */
   const onOpenGithubPage = (p: GithubPage): void => {
@@ -460,11 +460,10 @@ function AppShell() {
             <main className="main">
               {/* One measure for every section since task-42. Settings used to be the
               exception — a narrow `wrap`, on the grounds that a column of
-              label-and-control rows reads better that way — and the Local/Shared
-              split took the exception away: both of its pages are two
-              hand-balanced columns of cards now, the same shape every other
-              section draws, and the narrow wrap folded them to one at every
-              width. The cap itself is released entirely under
+              label-and-control rows reads better that way — and a Settings page
+              that holds a column of cards draws the same shape every other
+              section does, so the narrow wrap only folded it to one column at
+              every width. The cap itself is released entirely under
               `contentWidth: 'full'`, which is a stylesheet rule keyed off
               `<html>` and nothing this expression has to know about. */}
               <div className="wrap wide">

@@ -9,7 +9,7 @@ import { Select } from '../ui/Select';
  * The shared time zone's Settings card (#241; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of one `SettingsRow` and its 36 px `Select`, the
  * composition `TickGroup` makes of its one knob). One knob: which zone every clock, day group, week window and created date on the board is read in.
  *
- * It sits on the SHARED page because the value is a file on the API host (`~/.backlog-manager/settings/timezone.json`), so a phone, a laptop and a tailnet
+ * It sits on the General page with the `this machine` pill because the value is a file on the API host (`~/.backlog-manager/settings/timezone.json`), so a phone, a laptop and a tailnet
  * browser that open this board read — and edit — the same one zone. That is the whole point of the setting: a per-browser zone was what let two devices
  * disagree about when a run started and which day it belongs to. The scope pill reads `this machine` (it said `this server` before the app restyle): the file
  * is the API host's, and every browser that host answers reads it. Option labels carry the UTC offset, `Europe/Belgrade · UTC+1`.

@@ -12,8 +12,8 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  * card's Run menu belongs with the rest of Jira's setup, and Dispatch's other rows are not Jira's. Moved verbatim — the same two settings keys, the same
  * options, the same hints; only the page changed.
  *
- * Its scope is `this browser`, unlike every other card on this page (`this machine`): both values live in `localStorage` through `useSettings`, not in a file
- * under `~/.backlog-manager/settings/`. The scope line says so, and the band's sub-line names it too, so the page never reads as one storage place.
+ * Its scope is `this browser` while the Connection, Boards, Repositories, GitLab and Skills cards here are `this machine`: both values live in `localStorage`
+ * through `useSettings`, not in a file under `~/.backlog-manager/settings/`. The scope line says so, and the band's sub-line names it too, so the page never reads as one storage place.
  *
  * **It renders nothing until Jira is configured.** `data` null (the status has not answered), `configured: false` and an error each draw no card: a default
  * for a menu nobody can open is a setting with no reader (§8.9.2's rule for the rail entry). The shown action goes through `resolveJiraAction`, so a stored

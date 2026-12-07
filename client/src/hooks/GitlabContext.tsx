@@ -8,7 +8,7 @@ export interface GitlabContextValue {
   data: GitlabPayload | null;
   error: string | null;
   refresh: () => Promise<GitlabPayload | null>;
-  /** When `data` last landed (`useAnsweredAt`, #588) — Settings › Shared's `Last read` foot. Optional: a hand-built value may leave it out. */
+  /** When `data` last landed (`useAnsweredAt`, #588) — Settings › General's `Last read` foot. Optional: a hand-built value may leave it out. */
   answeredAt?: number | null;
 }
 

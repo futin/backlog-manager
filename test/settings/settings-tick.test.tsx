@@ -16,9 +16,10 @@ import { NoGitlab } from '../helpers/no-gitlab';
 import { settle } from '../helpers/settle';
 
 /**
- * Task 7 of the tick breaker: the `Backlog tick` card on Runs › Settings (it left Settings › General in settings-by-product task 3) — `haltAfter` 1–10, and since #378 the two tick caps `maxPlans` and `maxPrs`,
- * each its own 1–10 Select, over `useTicks({ live: false })`. The card is rendered bare for everything about the controls, and through `RunsSettings` / `SettingsView` only for
- * the question that is about the page (on Runs › Settings, and on neither Settings page).
+ * Task 7 of the tick breaker: the `Backlog tick` card on Runs › Settings (it left Settings › General in settings-by-product task 3) — `haltAfter` 1–10, and
+ * since #378 the two tick caps `maxPlans` and `maxPrs`, each its own 1–10 Select, over `useTicks({ live: false })`. The card is rendered bare for everything
+ * about the controls, and through `RunsSettings` / `SettingsView` only for the question that is about the page (on Runs › Settings, and on neither Settings
+ * page).
  */
 
 const AGENTS_STATUS: AgentsStatus = {
@@ -201,7 +202,7 @@ describe('TickGroup', () => {
     expect(screen.queryByRole('combobox')).toBeNull();
   });
 
-  // #644: before the first GET settles the card has no answer AND no error, and that is loading, not a failure — every open of Settings › Shared on a slow
+  // #644: before the first GET settles the card has no answer AND no error, and that is loading, not a failure — every open of Runs › Settings on a slow
   // API used to read "Could not reach" until the answer landed.
   it('says Loading, with no "Could not reach" and no stepper, while the first GET is still out', async () => {
     stubFetch({ get: 'pending' });

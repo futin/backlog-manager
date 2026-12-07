@@ -1907,7 +1907,7 @@ describe('RunsView history paging (task-16)', () => {
     expect(screen.queryByTestId('runs-list')).not.toBeInTheDocument();
   });
 
-  // #588: RunsView threads App's "open Settings › Shared" callback to the Watchdog page's policy chip — the chip is drawn only when it arrives.
+  // #588: RunsView threads App's "open Runs › Settings" callback to the Watchdog page's policy chip — the chip is drawn only when it arrives.
   it('threads onOpenWatchdogSettings to the Watchdog page’s policy chip', async () => {
     localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('watchdog'));
     mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);

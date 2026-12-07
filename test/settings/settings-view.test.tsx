@@ -165,7 +165,7 @@ describe('SettingsView', () => {
     expect(within(row).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  // No `findByText(/connected/)` wait here since task-42: the Local page mounts no `useAgents`. `TrackersProvider` still fetches on mount, and that is
+  // No `findByText(/connected/)` wait here since task-42: the General page mounts no `useAgents`. `TrackersProvider` still fetches on mount, and that is
   // what `renderView`'s `settle()` lands inside act() (#668) — this test is not about it, so there is nothing of its to await.
   it('has no bionic reading rows', async () => {
     await renderView();
@@ -313,8 +313,8 @@ describe('SettingsView', () => {
     });
 
     /*
-      The third page draws the machines list's own sheets (`.dash-page-*`), never a `SettingsGroup`: a card from Local or Shared on it would make the
-      band's pill a lie, and a `Dashboards` card on Shared would be the page twice. Asserted by what is absent as well as by what is present, for the
+      The third page draws the machines list's own sheets (`.dash-page-*`), never a `SettingsGroup`: a General card on it would make the
+      band's pill a lie, and a `Dashboards` card on General would be the page twice. Asserted by what is absent as well as by what is present, for the
       reason the two cases above give.
     */
     it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of General’s cards', async () => {
@@ -557,12 +557,12 @@ describe('SettingsView', () => {
 
   /*
    * task-42: the per-device half of what `Claude Agents` used to hold, in a
-   * Local card of its own.
+   * `this browser` card of its own.
    *
    * That card mixed backends — its status lines report the HOST's environment
    * while the model, effort and link rows are this browser's localStorage —
-   * and the whole promise of the Local/Shared split is that the page IS the
-   * scope, so it had to divide. The cases below are the old ones MOVED, not
+   * and the whole promise of the old Local/Shared split was that the page IS the
+   * scope (today the card is, with the same no-mixing rule), so it had to divide. The cases below are the old ones MOVED, not
    * rewritten: what they assert about each control is unchanged, and only the
    * page they are rendered on is new.
    */
@@ -871,7 +871,7 @@ describe('SettingsView', () => {
     /*
       The rows inside each card. `Claude Agents` used to hold all four of
       `Dispatch`, `Default model`, `Default effort` and `Dashboard link`; the
-      three per-device ones moved to the new `Dispatch` card on Local and the
+      three per-device ones moved to the new `Dispatch` card (a `this browser` one) and the
       status row stayed behind, which is exactly what these two cases now say.
     */
     it('groups the same rows it grouped before, on the General page', async () => {
