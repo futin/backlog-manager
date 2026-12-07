@@ -11,6 +11,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { claudeProjectKey } from './lib/paths.mjs';
+
 const SCRIPT = fileURLToPath(new URL('./retro.mjs', import.meta.url));
 
 // The jest-side fixture is the authority for the run/queue-item key set
@@ -648,7 +650,7 @@ test('with enough measured sessions the sweep fits rates and prices the driver',
     });
   }
   // A driver lease pointing at a transcript under Claude Code's own key.
-  const key = PROJECT_A.replace(/[/.]/g, '-');
+  const key = claudeProjectKey(PROJECT_A);
   const ccDir = path.join(fx.projects, key);
   fs.mkdirSync(ccDir, { recursive: true });
   fs.writeFileSync(
@@ -748,7 +750,7 @@ test('--text marks the driver figure as estimated once there is a fit', (t) => {
       })
     });
   }
-  const key = PROJECT_A.replace(/[/.]/g, '-');
+  const key = claudeProjectKey(PROJECT_A);
   fs.mkdirSync(path.join(fx.projects, key), { recursive: true });
   fs.writeFileSync(
     path.join(fx.projects, key, 'drv.jsonl'),

@@ -46,8 +46,18 @@ export function registryFile() {
 // a run's driver, by the session id the run file recorded (spec §3.6);
 // execute transcripts are a non-goal — their headless logs already carry
 // cost.
+//
+// Twin: backlog.mjs's `claudeConfigDir`/`claudeProjectsRoot` — the same
+// precedence, `CLAUDE_CONFIG_DIR` before `~/.claude`, which is the rule
+// Claude Code itself follows — with the retro's own `BM_CLAUDE_PROJECTS`
+// override on top, for the reason every home here has one. Without the
+// middle step a machine with `CLAUDE_CONFIG_DIR` set had the retro looking
+// in a tree Claude Code never writes, and every driver read `not-found`
+// (#707). An empty `CLAUDE_CONFIG_DIR` counts as unset, as it does there.
 export function claudeProjectsRoot() {
-  return process.env.BM_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects');
+  if (process.env.BM_CLAUDE_PROJECTS) return process.env.BM_CLAUDE_PROJECTS;
+  if (process.env.CLAUDE_CONFIG_DIR) return path.join(process.env.CLAUDE_CONFIG_DIR, 'projects');
+  return path.join(os.homedir(), '.claude', 'projects');
 }
 
 // Twin: orchestrate.mjs's `projectDir()`, and the same keying the server
@@ -72,14 +82,22 @@ export function decodeProjectDir(name) {
   }
 }
 
-// Claude Code's own key for a project's transcript directory: the absolute
-// path with every `/` and `.` replaced by `-`. Both replacements matter —
-// a linked worktree lives under `.worktrees/`, whose leading dot becomes
-// the second dash in `…--worktrees-bug-26`. Derived from the two spellings
-// observed on this machine rather than from documentation, so if Claude
-// Code's own scheme ever changes this is the one line to correct.
+// Claude Code's own key for a project's transcript directory, as best it
+// can be guessed: the absolute path with every character outside
+// `[A-Za-z0-9-]` replaced by `-`. A linked worktree lives under
+// `.worktrees/`, whose leading dot becomes the second dash in
+// `…--worktrees-bug-26`; a home like `/home/futin_ubuntu` becomes
+// `-home-futin-ubuntu`. The rule used to replace only `/` and `.`, read off
+// the two spellings one machine showed, and on a path holding `_` it named
+// a directory that never exists (#707).
+//
+// It is the FIRST PROBE, never the authority. The slug rule is undocumented
+// and Claude Code owns it, so `findDriverTranscript` (driver.mjs) tries this
+// key once — one stat, right almost every time — and on a miss scans every
+// project directory for the session id, which no slug rule can make it
+// miss. Exported for that probe and for test fixtures.
 export function claudeProjectKey(absPath) {
-  return absPath.replace(/[/.]/g, '-');
+  return absPath.replace(/[^A-Za-z0-9-]/g, '-');
 }
 
 // path -> name, for every registered project. A missing, unreadable or
