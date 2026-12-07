@@ -740,4 +740,117 @@ describe('PullRequestsService — checks from Actions when the rollup is refused
     const one = await prs.readOne(FAKE_REPO, 7);
     expect(one).toMatchObject({ ok: true, pr: { row: { checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } } } });
   });
+
+  // #709: the fallback remembers each refused head's last answer. The runs and status reads go out with that answer's ETags, a `304` reuses it, and a
+  // completed run's jobs are reused for the same attempt — so a settled head costs two `304`s a minute instead of 2 + N full requests.
+  describe('the per-head memo', () => {
+    const runsOf = (gh: FakeGithub, sha: string) => gh.matching(`/repos/${FAKE_REPO}/actions/runs?head_sha=${sha}`);
+    const statusOf = (gh: FakeGithub, sha: string) => gh.matching(`/repos/${FAKE_REPO}/commits/${sha}/status`);
+    const jobsOf = (gh: FakeGithub, id: number) => gh.matching(`/repos/${FAKE_REPO}/actions/runs/${id}/jobs`);
+    /** The HTTP status each call of `method` on the client answered, in order — how a case tells a `304` from a `200` the fake sent with the same body. */
+    async function answered(spy: jest.SpyInstance, sha: string): Promise<number[]> {
+      const out: number[] = [];
+      for (const [i, args] of spy.mock.calls.entries()) {
+        if (args[0] !== FAKE_REPO || args[1] !== sha) continue;
+        out.push(((await spy.mock.results[i].value) as { status: number }).status);
+      }
+      return out;
+    }
+
+    it('an unchanged settled head answers 304 to both conditional reads, sends no jobs request, and keeps its checks', async () => {
+      const runsSpy = jest.spyOn(GithubClient.prototype, 'workflowRuns');
+      const statusSpy = jest.spyOn(GithubClient.prototype, 'commitStatus');
+      const { gh, prs } = refusedRig();
+      const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+      const run = gh.addWorkflowRun(FAKE_REPO, sha, { jobs: [{ name: 'test' }, { name: 'lint' }] });
+      gh.setCommitStatuses(FAKE_REPO, sha, [{ context: 'ci/legacy', state: 'success' }]);
+      const first = seven(await prs.list(NOW));
+      expect(first).toMatchObject({ checks: 'success', checkCounts: { total: 3, failing: 0, running: 0 } });
+      clock = NOW + PR_TTL_MS;
+      const second = seven(await prs.list(clock));
+      expect(runsOf(gh, sha).map((c) => c.ifNoneMatch)).toEqual([undefined, expect.stringMatching(/^".+"$/)]);
+      expect(statusOf(gh, sha).map((c) => c.ifNoneMatch)).toEqual([undefined, expect.stringMatching(/^".+"$/)]);
+      expect(await answered(runsSpy, sha)).toEqual([200, 304]);
+      expect(await answered(statusSpy, sha)).toEqual([200, 304]);
+      expect(jobsOf(gh, run.id)).toHaveLength(1);
+      expect(second).toEqual(first);
+    });
+
+    it('a run still in progress has its jobs re-read on every read, so the row moves from pending to success', async () => {
+      const { gh, prs } = refusedRig();
+      const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+      const run = gh.addWorkflowRun(FAKE_REPO, sha, { status: 'in_progress', conclusion: null, jobs: [{ name: 'test', status: 'in_progress', conclusion: null }] });
+      expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'pending', checkCounts: { total: 1, failing: 0, running: 1 } });
+      // Only the job finishes: the run's own fields are unchanged, so its read answers `304` and only the jobs read can see the change.
+      run.jobs[0].status = 'completed';
+      run.jobs[0].conclusion = 'success';
+      clock = NOW + PR_TTL_MS;
+      expect(seven(await prs.list(clock))).toMatchObject({ checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } });
+      expect(jobsOf(gh, run.id)).toHaveLength(2);
+    });
+
+    it("a re-run under the same run id is a new attempt: its jobs are re-read and the row reads the new attempt's verdict", async () => {
+      const { gh, prs } = refusedRig();
+      const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+      const run = gh.addWorkflowRun(FAKE_REPO, sha, { jobs: [{ name: 'test' }] });
+      expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'success' });
+      // Completed both times, so only `run_attempt` tells the memoised jobs from the ones GitHub now holds.
+      run.run_attempt = 2;
+      run.conclusion = 'failure';
+      run.jobs[0].conclusion = 'failure';
+      clock = NOW + PR_TTL_MS;
+      expect(seven(await prs.list(clock))).toMatchObject({ checks: 'failure', checkCounts: { total: 1, failing: 1, running: 0 } });
+      expect(jobsOf(gh, run.id)).toHaveLength(2);
+    });
+
+    it('a new head sha on the same PR is read in full, with no if-none-match', async () => {
+      const { gh, prs } = refusedRig();
+      const pr = fakePr(gh, FAKE_REPO, 7);
+      gh.addWorkflowRun(FAKE_REPO, pr.headRefOid, { jobs: [{ name: 'test' }] });
+      await prs.list(NOW);
+      pr.headRefOid = C;
+      const run = gh.addWorkflowRun(FAKE_REPO, C, { conclusion: 'failure', jobs: [{ name: 'test', conclusion: 'failure' }] });
+      clock = NOW + PR_TTL_MS;
+      expect(seven(await prs.list(clock))).toMatchObject({ checks: 'failure' });
+      expect(runsOf(gh, C).map((c) => c.ifNoneMatch)).toEqual([undefined]);
+      expect(statusOf(gh, C).map((c) => c.ifNoneMatch)).toEqual([undefined]);
+      expect(jobsOf(gh, run.id)).toHaveLength(1);
+    });
+
+    it("a head gone from the list loses its memo: when the same sha comes back, its reads carry no if-none-match", async () => {
+      const { gh, prs } = refusedRig();
+      const pr = fakePr(gh, FAKE_REPO, 7);
+      gh.addWorkflowRun(FAKE_REPO, pr.headRefOid, { jobs: [{ name: 'test' }] });
+      await prs.list(NOW);
+      pr.state = 'CLOSED';
+      clock = NOW + PR_TTL_MS;
+      expect(seven(await prs.list(clock))).toBeUndefined();
+      pr.state = 'OPEN';
+      clock = NOW + 2 * PR_TTL_MS;
+      expect(seven(await prs.list(clock))).toMatchObject({ checks: 'success' });
+      expect(runsOf(gh, pr.headRefOid).map((c) => c.ifNoneMatch)).toEqual([undefined, undefined]);
+      expect(statusOf(gh, pr.headRefOid).map((c) => c.ifNoneMatch)).toEqual([undefined, undefined]);
+    });
+
+    it('a REST limit met by the fallback leaves the memo: the read after the limit ends sends the old ETags and gets 304', async () => {
+      const runsSpy = jest.spyOn(GithubClient.prototype, 'workflowRuns');
+      const { gh, prs } = refusedRig();
+      const sha = fakePr(gh, FAKE_REPO, 7).headRefOid;
+      const run = gh.addWorkflowRun(FAKE_REPO, sha, { jobs: [{ name: 'test' }] });
+      expect(seven(await prs.list(NOW))).toMatchObject({ checks: 'success' });
+      clock = NOW + PR_TTL_MS;
+      const reset = Math.floor(clock / 1000) + 600;
+      gh.failNext = { fragment: `head_sha=${sha}`, status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }, message: 'API rate limit exceeded' };
+      expect(seven(await prs.list(clock))?.checks).toBe('unknown');
+      clock = reset * 1000 + 1;
+      expect(seven(await prs.list(clock))).toMatchObject({ checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } });
+      const tags = runsOf(gh, sha).map((c) => c.ifNoneMatch);
+      expect(tags).toHaveLength(3);
+      expect(tags[0]).toBeUndefined();
+      expect(tags[2]).toBe(tags[1]);
+      expect(tags[2]).toEqual(expect.stringMatching(/^".+"$/));
+      expect((await answered(runsSpy, sha)).at(-1)).toBe(304);
+      expect(jobsOf(gh, run.id)).toHaveLength(1);
+    });
+  });
 });

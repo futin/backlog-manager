@@ -303,8 +303,12 @@ export class GithubClient {
    * `statusCheckRollup` GitHub refused (`checksFromActions`, `pulls.service.ts`): no fine-grained PAT can be granted `Checks`, while `Actions: Read-only` and
    * `Commit statuses: Read-only` can, and these three need nothing else. `sha` arrives off GitHub's own answer, and is checked to be 40 lowercase hex before
    * it is interpolated anyway, as `repo` is — a value that fails answers `status: 0` and makes no request.
+   *
+   * `workflowRuns` and `commitStatus` take the optional `etag` `issueComments` takes (#709): the PR cache re-reads a refused head every TTL, and sends the
+   * ETag of its last answer so a head nothing has happened to answers `304`, which GitHub does not count against the primary REST budget. `runJobs` takes
+   * none — the cache reuses a completed run's jobs outright instead of asking (`readActions`, `pulls.service.ts`).
    */
-  async workflowRuns(repo: string, sha: string, opts: { token: string }): Promise<GithubResponse<GithubWorkflowRuns>> {
+  async workflowRuns(repo: string, sha: string, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubWorkflowRuns>> {
     const bad = refuseRepo<GithubWorkflowRuns>(repo, this.rate) ?? refuseSha<GithubWorkflowRuns>(sha, this.rate);
     if (bad !== null) return bad;
     return this.request<GithubWorkflowRuns>('GET', `${API}/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`, opts);
@@ -317,7 +321,7 @@ export class GithubClient {
     return this.request<GithubRunJobs>('GET', `${API}/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`, opts);
   }
 
-  async commitStatus(repo: string, sha: string, opts: { token: string }): Promise<GithubResponse<GithubCombinedStatus>> {
+  async commitStatus(repo: string, sha: string, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubCombinedStatus>> {
     const bad = refuseRepo<GithubCombinedStatus>(repo, this.rate) ?? refuseSha<GithubCombinedStatus>(sha, this.rate);
     if (bad !== null) return bad;
     return this.request<GithubCombinedStatus>('GET', `${API}/repos/${repo}/commits/${sha}/status?per_page=100`, opts);
@@ -641,10 +645,11 @@ export interface GithubIssue {
 }
 
 /** One page of a commit's workflow runs, newest first — only the fields `actionsChecks` (`pulls.query.ts`) reads. `total_count` is every run on the commit,
- *  so a count above the page's length says the page is not the whole answer. */
+ *  so a count above the page's length says the page is not the whole answer. `run_attempt` is what tells a re-run's jobs from the first attempt's under the
+ *  same run id; GitHub sends it on every run, and it is optional only because this type is a reading — a run without one never has its jobs reused (#709). */
 export interface GithubWorkflowRuns {
   total_count: number;
-  workflow_runs: { id: number; workflow_id: number; event: string; status: string | null; conclusion: string | null }[];
+  workflow_runs: { id: number; workflow_id: number; event: string; status: string | null; conclusion: string | null; run_attempt?: number }[];
 }
 
 /** One page of a run's jobs on its latest attempt; `total_count` as above. A job is what the Checks API calls a check run. */
