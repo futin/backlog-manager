@@ -122,7 +122,9 @@ paths: ["server/src/tracker/**"]
   write's verdict reaches too, creating an empty entry; the list read, a re-read and auto-merge check `graphql`, merge and update-branch `rest` plus the
   poller's own REST sleep (`poller.restSleep`), and only a `graphql` sleep is the list's `access`/`detail`. A row whose `statusCheckRollup` was refused
   (no fine-grained PAT can be granted `Checks`) is filled by `checksFromActions` over `rest` — workflow runs, newest runs' jobs, combined status — sent
-  only while `rest` is awake, a limit sleeping `rest` and stopping that read's fallback. A secondary one also calls
+  only while `rest` is awake, a limit sleeping `rest` and stopping that read's fallback; a per-head memo (`PullRequestsService.actions`, #709) makes the runs and
+  status reads ETag-conditional and reuses jobs only for a run `completed` on the same `run_attempt`, a failed read keeping it, and each successful list
+  read prunes it to the list's heads. A secondary one also calls
   `poller.noteSecondary`, and the poller's `secondaryUntil` sleeps both pools in turn — `noteSecondary` also sets the poller's repo `access: 'rate-limited'`
   and the secondary detail, as its own verdict does. A typed GraphQL `RATE_LIMITED` is a limit whatever `remaining` says (`GithubResponse.rateLimited`).
   `splice` puts a write's re-read row in place without moving `polledAt`, counts down `total` on a removal and up only on a complete list, and bumps the

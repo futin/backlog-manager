@@ -81,6 +81,8 @@ export interface FakeWorkflowRun {
   event: string;
   status: string;
   conclusion: string | null;
+  /** GitHub's attempt number, `1` until a case re-runs the run under the same id (#709). */
+  run_attempt: number;
   jobs: { id: number; name: string; status: string; conclusion: string | null }[];
 }
 
@@ -345,6 +347,7 @@ export class FakeGithub {
       event: 'pull_request',
       status: 'completed',
       conclusion: 'success',
+      run_attempt: 1,
       ...rest,
       jobs: jobs.map((j) => ({ id: j.id ?? this.nextRunId++, name: j.name, status: j.status ?? 'completed', conclusion: j.conclusion === undefined ? 'success' : j.conclusion }))
     };
@@ -362,8 +365,12 @@ export class FakeGithub {
    * The three REST reads a token without `Checks` falls back on: a commit's workflow runs, one run's jobs, a commit's combined status. `null` for any other
    * path. A repo this fake does not know is GitHub's 404; while `refuseChecks` is set without `grantActions`, each answers the 403 GitHub sends a
    * fine-grained token missing the permission. GitHub lists runs newest first, and so does this.
+   *
+   * The runs and status reads carry an ETag over what they answer, and answer `304` to an `if-none-match` that equals it (#709) — the per-issue comments
+   * route's digest idea: every field the answer carries goes into the tag, so a run that moved on (status, conclusion, a new attempt) or a new status
+   * context is a new tag, and a `304` really means "nothing here changed". The jobs read carries none: the PR cache never sends it a condition.
    */
-  private actionsRoute(path: string, url: string): { status: number; payload: unknown } | null {
+  private actionsRoute(path: string, url: string, ifNoneMatch?: string): { status: number; payload?: unknown; etag?: string } | null {
     const runs = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs$/.exec(path);
     const jobs = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
     const status = /^\/repos\/([^/]+\/[^/]+)\/commits\/([0-9a-f]{40})\/status$/.exec(path);
@@ -374,7 +381,8 @@ export class FakeGithub {
     if (runs !== null) {
       const sha = new URL(url).searchParams.get('head_sha') ?? '';
       const list = [...(this.runs.get(`${repo}@${sha}`) ?? [])].reverse();
-      return { status: 200, payload: { total_count: list.length, workflow_runs: list.map(({ jobs: _jobs, ...run }) => ({ ...run, head_sha: sha })) } };
+      const payload = { total_count: list.length, workflow_runs: list.map(({ jobs: _jobs, ...run }) => ({ ...run, head_sha: sha })) };
+      return this.tagged(payload, ifNoneMatch);
     }
     if (jobs !== null) {
       const id = Number(jobs[2]);
@@ -388,7 +396,13 @@ export class FakeGithub {
       : contexts.some((s) => s.state === 'pending') || contexts.length === 0
         ? 'pending'
         : 'success';
-    return { status: 200, payload: { state, total_count: contexts.length, statuses: contexts } };
+    return this.tagged({ state, total_count: contexts.length, statuses: contexts }, ifNoneMatch);
+  }
+
+  /** A `200` with an ETag that digests `payload`, or a `304` when `ifNoneMatch` is that ETag already. */
+  private tagged(payload: unknown, ifNoneMatch?: string): { status: number; payload?: unknown; etag: string } {
+    const etag = `"${createHash('sha1').update(JSON.stringify(payload)).digest('hex')}"`;
+    return ifNoneMatch === etag ? { status: 304, etag } : { status: 200, payload, etag };
   }
 
   /** Change some of a repo's merge settings; the rest keep their value (all `true` to begin with). */
@@ -718,7 +732,7 @@ export class FakeGithub {
     if (path === '/user') return { status: 200, payload: { login: 'futin' } };
     const pull = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/(merge|update-branch)$/.exec(path);
     if (pull !== null && method === 'PUT' && this.knows(pull[1])) return this.pullWrite(pull[1], Number(pull[2]), pull[3], body);
-    const actions = method === 'GET' ? this.actionsRoute(path, url) : null;
+    const actions = method === 'GET' ? this.actionsRoute(path, url, ifNoneMatch) : null;
     if (actions !== null) return actions;
     const extra = this.extraRepoRoute(method, path);
     if (extra !== null) return extra;

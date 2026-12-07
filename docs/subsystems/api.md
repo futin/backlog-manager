@@ -224,7 +224,9 @@ successful read clears only a `graphql` sleep that has run out. `pulls.controlle
   checks are then read over REST from what a fine-grained token CAN be granted — `Actions: Read-only` and `Commit statuses: Read-only` — by
   `PullRequestsService.checksFromActions`: the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
   `actionsChecks` in `latestChecks`' terms; it spends the `rest` pool and keeps its sleeps, a head with nothing on it stays `unknown` (another app's checks
-  are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Until 2026-11-02 the
+  are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Each head's last answer is memoised per repo
+  (#709): the runs and status reads go out with its ETags, so a head nothing happened to answers two `304`s, and a newest run's jobs are re-read only while
+  it is not `completed` on the attempt last read; a failed read keeps the memo, and each successful list read prunes it to the list's heads. Until 2026-11-02 the
   client blanked `data` on any error, so three readable repos were hidden as `forbidden`. Each row's `checks` and `checkCounts` (`{ total, failing,
   running }`) come from the same rollup's `contexts(first: 100)` nodes with every superseded run dropped (`latestChecks`): GitHub's rollup keeps every check
   run of the commit, so a run a `cancel-in-progress` group cancelled, beside the rerun that passed, read `FAILURE` and `4 of 8 failing` on a PR with four

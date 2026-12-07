@@ -1,6 +1,6 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
-import { GithubClient, isRepo, type GithubResponse } from './github.client';
+import { GithubClient, isRepo, type GithubCombinedStatus, type GithubResponse, type GithubRunJobs, type GithubWorkflowRuns } from './github.client';
 import { TrackerPollerService, failureVerdict, type Access, type FailureVerdict } from './poller.service';
 import { actionsChecks, newestRuns, readPull, readPullList, setAutoMerge, type PullOne } from './pulls.query';
 import { githubToken } from './token.util';
@@ -121,6 +121,24 @@ interface PrEntry {
   checksDetail: string | null;
 }
 
+/**
+ * One refused head's last Actions answer (#709), so the next TTL's read of a head nothing has happened to costs two `304`s and no jobs request. `runs` and
+ * `status` are the last successful bodies with the ETags they came with — sent back as `if-none-match`, a `304` reuses the body. `jobs` is keyed
+ * `<run id>:<run_attempt>` and holds only the jobs read while that run was `completed`: a completed attempt's jobs never change, while a run still queued or
+ * in progress is re-read every time so pending checks keep advancing, and a re-run is a new attempt under the same id, so it misses the key.
+ */
+interface ActionsMemo {
+  runs: { etag: string | null; data: GithubWorkflowRuns };
+  status: { etag: string | null; data: GithubCombinedStatus };
+  jobs: Map<string, GithubRunJobs>;
+}
+
+/** `ActionsMemo.jobs`' key for a run, or `null` for one whose jobs may not be reused: not `completed`, or with no numeric `run_attempt` to tell a re-run by. */
+function settledJobsKey(run: GithubWorkflowRuns['workflow_runs'][number]): string | null {
+  if (run.status !== 'completed' || typeof run.run_attempt !== 'number') return null;
+  return `${run.id}:${run.run_attempt}`;
+}
+
 /** A PR write's refusal: the HTTP status the route answers and the sentence it carries as `{ error }`. */
 export interface PrWriteRefusal {
   ok: false;
@@ -160,6 +178,10 @@ export class PullRequestsService {
   private readonly reading = new Map<string, Promise<void>>();
   /** The write chain per `<repo>#<number>` (`serialise`). */
   private readonly chains = new Map<string, Promise<unknown>>();
+  /** Per repo, per refused head SHA, that head's last Actions answer (`ActionsMemo`, #709). A map of its own, never a field of `PrEntry`: the one-PR read and
+   *  a write's re-read use it too, and must not create a list entry for a repo nobody listed (`view` would then report an entry with `polledAt: null`).
+   *  Pruned to the list's heads on each successful list read (`pruneActions`); a repo's map goes with its last key. */
+  private readonly actions = new Map<string, Map<string, ActionsMemo>>();
 
   constructor(
     private readonly registry: RegistryService,
@@ -497,7 +519,9 @@ export class PullRequestsService {
    * while `rest` is asleep, and a limit one meets sleeps that pool through `noteSleep` and stops the rest of this read's fallback. A row the reads could
    * not finish keeps `unknown`. `answered` is false when any refused row's reads failed or were not sent — the token may still lack those permissions —
    * and true when each was answered, including an answer with nothing to count (the row then stays `unknown`, but there is no permission left to name).
-   * Sequential across rows, parallel within one: two or three requests per refused PR, and only on a read the TTL already allowed.
+   * Sequential across rows, parallel within one, and only on a read the TTL already allowed. Conditional per head (#709, `readActions`): two requests per
+   * refused head carrying the ETags of its last answer — a head nothing has happened to answers two `304`s — plus a jobs read only for each newest run that
+   * was not `completed` on the same attempt when last read.
    */
   private async checksFromActions(repo: string, rows: PullRequestRow[], token: string, now: number): Promise<{ rows: PullRequestRow[]; answered: boolean }> {
     let answered = true;
@@ -525,13 +549,17 @@ export class PullRequestsService {
   }
 
   /** One head's runs, status and newest runs' jobs → `actionsChecks`' answer; `'failed'` for a refused or failed read, `'limited'` for one that met a
-   *  REST limit (already slept on). */
+   *  REST limit (already slept on). Uses and refreshes the head's `ActionsMemo`: the runs and status reads carry its ETags, a `304` reuses its body, and a
+   *  newest run `completed` on an attempt whose jobs it holds is not re-read. A `'failed'` or `'limited'` answer leaves the memo as it was, so the next read
+   *  retries with the old ETags; a success replaces it, keeping only the jobs this answer used, so it never outgrows the current newest runs. The counts are
+   *  `actionsChecks` over whichever bodies were used, so they come out the same whether each part came from GitHub or the memo. */
   private async readActions(
     repo: string,
     sha: string,
     token: string,
     now: number
   ): Promise<Pick<PullRequestRow, 'checks' | 'checkCounts'> | null | 'failed' | 'limited'> {
+    const memo = this.actions.get(repo)?.get(sha);
     let limited = false;
     const ok = <T>(res: GithubResponse<T>): res is GithubResponse<T> & { data: T } => {
       if (succeeded(res) && res.data !== null) return true;
@@ -542,16 +570,51 @@ export class PullRequestsService {
       }
       return false;
     };
-    const [runs, status] = await Promise.all([this.client.workflowRuns(repo, sha, { token }), this.client.commitStatus(repo, sha, { token })]);
-    if (!ok(runs) || !ok(status)) return limited ? 'limited' : 'failed';
+    // A `304` is the memo's body; one with no memo cannot happen (no ETag is sent without one) and is a failure rather than trusted.
+    const take = <T>(res: GithubResponse<T>, held: { etag: string | null; data: T } | undefined): { etag: string | null; data: T } | null => {
+      if (res.status === 304) return held ?? null;
+      return ok(res) ? { etag: res.etag, data: res.data } : null;
+    };
+    const [runsRes, statusRes] = await Promise.all([
+      this.client.workflowRuns(repo, sha, { token, etag: memo?.runs.etag ?? null }),
+      this.client.commitStatus(repo, sha, { token, etag: memo?.status.etag ?? null })
+    ]);
+    const runs = take(runsRes, memo?.runs);
+    const status = take(statusRes, memo?.status);
+    if (runs === null || status === null) return limited ? 'limited' : 'failed';
     const newest = newestRuns(runs.data);
-    const answers = await Promise.all(newest.map((run) => this.client.runJobs(repo, run.id, { token })));
-    const jobs = new Map<number, NonNullable<(typeof answers)[number]['data']>>();
-    for (const [i, res] of answers.entries()) {
-      if (!ok(res)) return limited ? 'limited' : 'failed';
-      jobs.set(newest[i].id, res.data);
+    const kept = new Map<string, GithubRunJobs>();
+    const answers = await Promise.all(
+      newest.map(async (run) => {
+        const key = settledJobsKey(run);
+        const held = key === null ? undefined : memo?.jobs.get(key);
+        if (held !== undefined) return { key, data: held };
+        const res = await this.client.runJobs(repo, run.id, { token });
+        return { key, data: ok(res) ? res.data : null };
+      })
+    );
+    const jobs = new Map<number, GithubRunJobs>();
+    for (const [i, answer] of answers.entries()) {
+      if (answer.data === null) return limited ? 'limited' : 'failed';
+      jobs.set(newest[i].id, answer.data);
+      if (answer.key !== null) kept.set(answer.key, answer.data);
     }
+    let repoMemo = this.actions.get(repo);
+    if (repoMemo === undefined) {
+      repoMemo = new Map();
+      this.actions.set(repo, repoMemo);
+    }
+    repoMemo.set(sha, { runs, status, jobs: kept });
     return actionsChecks(runs.data, jobs, status.data);
+  }
+
+  /** Drop every `ActionsMemo` of `repo` whose head is not one of `heads` — the heads a successful list read just saw. Only the list read prunes: a one-PR
+   *  read sees one head and cannot say the others are gone. */
+  private pruneActions(repo: string, heads: ReadonlySet<string>): void {
+    const repoMemo = this.actions.get(repo);
+    if (repoMemo === undefined) return;
+    for (const sha of repoMemo.keys()) if (!heads.has(sha)) repoMemo.delete(sha);
+    if (repoMemo.size === 0) this.actions.delete(repo);
   }
 
   /**
@@ -651,6 +714,8 @@ export class PullRequestsService {
     // Neither is what the token may read: set or cleared by every successful list read, so granting the permission clears the Access card's row at the
     // next poll without a restart. A refused rollup whose every row the fallback answered is not something the card needs to name: the checks are drawn.
     entry.checksDetail = filled.answered ? null : list.checksDetail;
+    // Before the splice check, as `checksDetail` is: the list's heads are true as of GitHub's answer, and a memo for a head that is gone is never right to keep.
+    this.pruneActions(repo, new Set(list.rows.map((r) => r.headSha)));
     // A write spliced this repo while the read was out: its rows predate that write, so they are dropped and `polledAt` — the age of the rows held —
     // stays where it was. The attempt above still counts, so the next read waits the TTL like any other.
     if (entry.splices !== splices) return;
