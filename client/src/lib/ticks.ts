@@ -12,7 +12,7 @@ import type { TickConfig, TickProject, TickRecentEntry, TicksPayload } from '../
 const DAY_MS = 24 * 3_600_000;
 
 /** The values the Settings card can set — any subset of them in one write. */
-export type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge'>>;
+export type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge' | 'maxUsage'>>;
 
 /**
  * `unwrap`'s `as T` only promises a shape; this makes it true for the fields the Ticks page and the Settings card dereference — the same posture

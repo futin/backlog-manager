@@ -206,6 +206,63 @@ describe('UsageHoldService.current', () => {
   });
 });
 
+describe('UsageHoldService.homeFiveHour', () => {
+  const HOME = (enabled: boolean): Machine => ({
+    id: 'home',
+    label: 'Home',
+    home: true,
+    host: null,
+    account: null,
+    models: [],
+    efforts: [],
+    cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
+    bmUrl: null
+  });
+  const HEALTHY: MachineHealth = { enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' };
+  const FETCHED = new Date(NOW - 45_000).toISOString();
+  const RESETS = new Date(NOW + 3_600_000).toISOString();
+
+  function service(opts: { enabled?: boolean; health?: MachineHealth; read?: jest.Mock }) {
+    const read =
+      opts.read ??
+      jest.fn().mockResolvedValue({ usage: { ...usage({ five: { pct: 87.4, resetsAt: RESETS } }), fetchedAt: FETCHED }, ageMs: 30_000 });
+    const healthOf = jest.fn().mockResolvedValue(opts.health ?? HEALTHY);
+    const dashboards = { machine: () => HOME(opts.enabled ?? true) } as unknown as DashboardsService;
+    const status = { healthOf } as unknown as DashboardStatusService;
+    const usageService = { read } as unknown as UsageService;
+    return { svc: new UsageHoldService(dashboards, status, usageService), read, healthOf };
+  }
+  const readOf = (resetsAt: string | null) =>
+    jest.fn().mockResolvedValue({ usage: { ...usage({ five: { pct: 50, resetsAt } }), fetchedAt: FETCHED }, ageMs: 1_000 });
+
+  it("answers the five-hour window with the reading's own fetchedAt, not one derived from ageMs", async () => {
+    expect(await service({}).svc.homeFiveHour(NOW)).toEqual({ fiveHour: { pct: 87.4, resetsAt: RESETS }, fetchedAt: FETCHED });
+  });
+
+  it('a resetsAt in the past, or exactly now, is no reading', async () => {
+    expect(await service({ read: readOf(new Date(NOW - 1_000).toISOString()) }).svc.homeFiveHour(NOW)).toBeNull();
+    expect(await service({ read: readOf(new Date(NOW).toISOString()) }).svc.homeFiveHour(NOW)).toBeNull();
+  });
+
+  it('a null resetsAt passes through as a reading', async () => {
+    expect(await service({ read: readOf(null) }).svc.homeFiveHour(NOW)).toEqual({ fiveHour: { pct: 50, resetsAt: null }, fetchedAt: FETCHED });
+  });
+
+  it('home switched off is null and asks no dashboard; an unreachable home never reads usage', async () => {
+    const off = service({ enabled: false });
+    expect(await off.svc.homeFiveHour(NOW)).toBeNull();
+    expect(off.healthOf).not.toHaveBeenCalled();
+    const down = service({ health: { ...HEALTHY, reachable: false } });
+    expect(await down.svc.homeFiveHour(NOW)).toBeNull();
+    expect(down.read).not.toHaveBeenCalled();
+  });
+
+  it('a stale answer is null, and a throwing read is null', async () => {
+    expect(await service({ read: jest.fn().mockResolvedValue({ usage: null, ageMs: 700_000 }) }).svc.homeFiveHour(NOW)).toBeNull();
+    expect(await service({ read: jest.fn().mockRejectedValue(new Error('boom')) }).svc.homeFiveHour(NOW)).toBeNull();
+  });
+});
+
 describe('WatchdogStateService meter hold', () => {
   const H: UsageHold = {
     until: '2027-01-15T08:00:00.000Z',

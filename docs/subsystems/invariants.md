@@ -364,6 +364,14 @@ unanswered question parks the whole tick), and never runs anything in the backgr
 recorded by content hash and skipped until it changes, so one impossible item cannot take every night's slot; the hash covers the body and the keys a person
 edits, never `updated:`, `started:`, `phase:`, `groomed-at:` or the counters, which every attempt rewrites.
 
+**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
+answers `idle` and leaves everything else alone for the reason the usage-limit hold (3c) does: a window that is nearly spent is the account's state, not this
+project's failure, so it takes no lock, records nothing and never moves the breaker. It sits after 3c because a real limit already hit has an exact `until` and
+the cap only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET /api/dashboards/usage`), which
+is the sole judge of freshness — it answers `null` for a stale reading and for a window past its reset, whose percentage describes a window that no longer
+exists — and the gate FAILS OPEN on `null`, a down stack, a timeout or a malformed body, because a gate that blocked on a missing reading would stop a files
+project's ticks whenever the board is off, which is its usual state. A stale percentage held against a fresh window is the failure being avoided.
+
 ## The only `started:` marker a tick clears is the one a killed tick left
 
 **backlog-tick.** A dashboard job's `timeout:` kills the step mid-work, and a step that runs out of turns ends the same way: the lock stays, and the item may
@@ -393,15 +401,17 @@ recovers nothing it cannot prove.
 
 **The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
-`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }` — how many failed
-ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick launches in `pr` mode may arm
-auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), and when a person last Reset each one. It is the fourth file the server owns under
-`settings/` and it keeps the
-relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind `POST /api/ticks/config` and `/reset`),
-and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer `GET /api/ticks` and to merge its own write. It
-lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory is the one read-write mount the container has,
-and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets because they have the same writer and the
-same reader; `orchestrator-control/` is split per project only because its reader is per run.
+`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>, "resetAt": { "<abs main-checkout path>":
+"<ISO>" } }` — how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
+launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no
+work (`maxUsage`, `null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an
+integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
+clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. It is the fourth file the server owns under
+`settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
+`POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
+`GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory
+is the one read-write mount the container has, and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets
+because they have the same writer and the same reader; `orchestrator-control/` is split per project only because its reader is per run.
 
 **A file that cannot be read is never replaced, and it is a stricter reading than `jira.json`'s.** `jira.json` reads a parsed non-object as empty, because there
 is nothing in it to lose. Here a person who has hand-edited their way to `[]` or `null` is an edit in flight, and reading it as "3, no resets" would silently

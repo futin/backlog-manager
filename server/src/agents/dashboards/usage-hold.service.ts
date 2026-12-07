@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import type { UsageHold } from '../../../../shared/types';
+import type { HomeUsageReading, MachineUsage, UsageHold } from '../../../../shared/types';
 import { combineHolds, meterHold, readHoldFile, usageHoldFile } from '../../orchestrator/usage-hold.util';
 import { DashboardStatusService, HOME_BUDGET } from '../dashboard-status.service';
 import { DashboardsService } from './dashboards.service';
@@ -34,18 +34,43 @@ export class UsageHoldService {
     return { hold: combineHolds(readHoldFile(usageHoldFile(), nowMs), meter.hold), meter };
   }
 
-  private async readMeter(nowMs: number): Promise<MeterReading> {
-    const none: MeterReading = { hold: null, fetchedAtMs: null };
+  /**
+   * The home dashboard's five-hour window for the tick's usage cap (`GET /api/dashboards/usage`). The same home read as the meter, so a dashboard that is down
+   * costs one health budget and never a usage timeout. `null` for every way there is no trustworthy figure: BM_AGENTS off, unreachable, a stale answer
+   * (`UsageService.read` already nulls past `USAGE_FRESH_MS`), a thrown read, and a window whose `resetsAt` is at or before now — that window has rolled over
+   * and its percent describes a window that no longer exists, so the cap must not hold the tick on it. A `resetsAt` of `null` passes through as a reading.
+   * `fetchedAt` is the reading's own, never derived from `ageMs`, which only judges staleness. Never throws.
+   */
+  async homeFiveHour(nowMs: number): Promise<HomeUsageReading | null> {
+    const read = await this.readHome(nowMs);
+    const usage = read?.usage ?? null;
+    if (usage === null) return null;
+    const { pct, resetsAt } = usage.fiveHour;
+    if (resetsAt !== null && Date.parse(resetsAt) <= nowMs) return null;
+    return { fiveHour: { pct, resetsAt }, fetchedAt: usage.fetchedAt };
+  }
+
+  /** Home's health, then its usage — the one read `readMeter` and `homeFiveHour` share. `null` when home is off, down, or the read threw. */
+  private async readHome(nowMs: number): Promise<{ usage: MachineUsage | null; ageMs: number | null } | null> {
     try {
       const home = this.dashboards.machine(undefined);
-      if (home === null || !home.cfg.enabled) return none;
+      if (home === null || !home.cfg.enabled) return null;
       const health = await this.status.healthOf(home.cfg, HOME_BUDGET.healthMs);
-      if (!health.enabled || !health.reachable) return none;
-      const read = await this.usage.read(home, nowMs);
+      if (!health.enabled || !health.reachable) return null;
+      return await this.usage.read(home, nowMs);
+    } catch {
+      return null;
+    }
+  }
+
+  private async readMeter(nowMs: number): Promise<MeterReading> {
+    const read = await this.readHome(nowMs);
+    if (read === null) return { hold: null, fetchedAtMs: null };
+    try {
       const fetchedAtMs = read.ageMs === null ? null : nowMs - read.ageMs;
       return { hold: meterHold(read.usage, fetchedAtMs, nowMs), fetchedAtMs };
     } catch {
-      return none;
+      return { hold: null, fetchedAtMs: null };
     }
   }
 }

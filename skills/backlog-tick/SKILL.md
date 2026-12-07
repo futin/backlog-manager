@@ -28,10 +28,10 @@ which, and keeps the lock and the memory of what failed; this session only carri
 
 ## 1. Decide
 
-Pass the trigger's flags through unchanged — `--max-prs M`, `--max-plans N`, `--base <ref>`, `--lock-ttl <minutes>`, `--dry-run` — and none it did not carry
-(the trigger never carries `--peek`: that flag is the scheduler's gate, never the session's, and a scheduler's gate must repeat every `decide` flag the job's
-prompt carries, in the same values, or it would skip or cap a tick differently from the session; an omitted cap is the board's Settings › Shared › Backlog tick
-value, else 2 PRs and 3 plans — never invent one):
+Pass the trigger's flags through unchanged — `--max-prs M`, `--max-plans N`, `--max-usage P`, `--base <ref>`, `--lock-ttl <minutes>`, `--dry-run` — and none
+it did not carry (the trigger never carries `--peek`: that flag is the scheduler's gate, never the session's, and a scheduler's gate must repeat every
+`decide` flag the job's prompt carries, in the same values, or it would skip or cap a tick differently from the session; an omitted cap is the board's
+Settings › Shared › Backlog tick value, else 2 PRs and 3 plans, and an omitted usage cap is the board's Settings value, else off — never invent one):
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-tick/tools/tick.mjs" decide <the trigger's flags>
@@ -51,12 +51,12 @@ On `execute` and `groom` it has taken the lock; from here to step 3 the lock is 
 ## 2. Act on the verdict
 
 - **`idle` or `busy`** — nothing was taken. The final message is the `reason`. Done; do not `record`. The one thing a final `idle` leaves behind is
-  `last-decide.json`, the caps `decide` saw, which the board reads to say why grooming waits — it is not a lock and needs no release. `idle` covers `halted` — the breaker has stopped this
-  project after N failures in a row — an unreadable `tick.json`, and `held: Claude usage limit until <time>`, the machine's Claude usage limit not yet
-  reset; each is the `reason` as printed, with nothing to run. On a tracker project it also
-  covers a cache the server has not filled yet — `tracker not polled yet: <repo>`, `tracker <access>: <detail>`, or
-  `tracker cache holds no items for <repo> (polled <time>)` — which is what a server restart looks like for a minute or so; the next scheduled tick is the
-  retry, and nothing here waits for it.
+  `last-decide.json`, the caps `decide` saw, which the board reads to say why grooming waits — it is not a lock and needs no release. `idle` covers `halted` —
+  the breaker has stopped this project after N failures in a row — an unreadable `tick.json`, and `held: Claude usage limit until <time>`, the machine's
+  Claude usage limit not yet reset, and `held: five-hour usage <n>% ≥ <cap>%[ until <time>]`, this machine's five-hour window at or over the usage cap (no
+  fresh reading never holds); each is the `reason` as printed, with nothing to run. On a tracker project it also covers a cache the server has not filled yet
+  — `tracker not polled yet: <repo>`, `tracker <access>: <detail>`, or `tracker cache holds no items for <repo> (polled <time>)` — which is what a server
+  restart looks like for a minute or so; the next scheduled tick is the retry, and nothing here waits for it.
 - **`recover`** — a killed tick's lock was cleared and its failure recorded. When `stop` is `true`, run
   `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop '<id>' --abandon` to clear the dead groom's `started:` marker. The final message is the
   `reason` plus one line saying whether the marker was cleared. Done; do not `record`.

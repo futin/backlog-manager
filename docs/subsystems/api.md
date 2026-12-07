@@ -447,6 +447,10 @@ once, and a remote is offered only if its dashboard answers, its board (`GET <bm
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
 `usage/profile` routes, cached 60 s per dashboard and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
 
+`GET /api/dashboards/usage` answers `{ usage: HomeUsageReading | null }` — home's five-hour window (`{ fiveHour: { pct, resetsAt }, fetchedAt }`) for
+`tick.mjs`'s usage cap (gate 3d, [skills.md](skills.md)). Read-only, unguarded and always a `200`; `usage` is `null` for BM_AGENTS off, an unreachable home, a
+stale reading and a `resetsAt` at or before now, and the body is wrapped because Nest sends a bare `null` as an empty body.
+
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
 to ask the offers about. Home first, then the remotes in FILE order (an unreadable file is home alone); read-only, unguarded and always a `200`, because an
@@ -568,12 +572,14 @@ first; `lastDecide` (#367) is `last-decide.json`'s `{ at, verdict, caps: { openP
 the file is missing or any field is the wrong shape — it rides on an errored row too, since it is a separate file; `error` is set, with `recent` empty, when
 `state.json` exists and cannot be read. `streak`, `halted` and `haltedSince` come from `streakOf` in
 `tick-breaker.util.ts`, the server's copy of the rule `tick.mjs decide` applies, and `config` is
-`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, source: 'file' | 'default' | 'unreadable', error? }` — `unreadable` reports `haltAfter` 3, the caps 3 and 2
-and `lowRiskAutoMerge` false for display only. `tick/` is not an outbound-calling module: files only, no network.
+`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, source: 'file' | 'default' | 'unreadable', error? }` — `maxUsage` is an integer 1–100 or `null`
+(off); `unreadable` reports `haltAfter` 3, the caps 3 and 2, `lowRiskAutoMerge` false and `maxUsage` `null` for display only. `tick/` is not an
+outbound-calling module: files only, no network.
 
 Two POSTs, both behind `SameOriginPostGuard` (content-type and origin, like every agents POST) and the only writes this module makes. `POST /api/ticks/config`
-takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge }` — a present integer key that is not an integer, or `lowRiskAutoMerge` that is
-not a boolean, is a `400` naming it, a body naming none of them is `400 nothing to set`, unknown keys are ignored — clamps each of the three integers to
+takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage }` — a present integer key that is not an integer, `lowRiskAutoMerge`
+that is not a boolean, or `maxUsage` that is neither `null` nor an integer 1–100 (never clamped) is a `400` naming it, a body naming none of them is `400
+nothing to set`, unknown keys are ignored — clamps each of the three integers to
 `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10), leaves the keys it was not sent as they are on
 file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{
 project }` is a `400` for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] =

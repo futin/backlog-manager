@@ -143,6 +143,11 @@ describe('the tick breaker routes', () => {
       expect(body.projects).toEqual([]);
     });
 
+    it('reports maxUsage null with no file', async () => {
+      const body = (await request((await createApp()).getHttpServer()).get('/api/ticks').expect(200)).body as TicksPayload;
+      expect(body.config.maxUsage).toBeNull();
+    });
+
     it('reports config.source default / file / unreadable, and reads a file edit on the next request', async () => {
       const server = (await createApp()).getHttpServer();
       expect(((await request(server).get('/api/ticks').expect(200)).body as TicksPayload).config).toEqual({
@@ -150,6 +155,7 @@ describe('the tick breaker routes', () => {
         maxPlans: 3,
         maxPrs: 2,
         lowRiskAutoMerge: false,
+        maxUsage: null,
         source: 'default'
       });
       writeFixture({ haltAfter: 5 });
@@ -158,6 +164,7 @@ describe('the tick breaker routes', () => {
         maxPlans: 3,
         maxPrs: 2,
         lowRiskAutoMerge: false,
+        maxUsage: null,
         source: 'file'
       });
       writeFileSync(file, '{ not json');
@@ -233,7 +240,7 @@ describe('the tick breaker routes', () => {
     it('writes haltAfter, keeps both resetAt keys byte-equal, and answers the fresh payload', async () => {
       const before = readFile().resetAt;
       const res = await post((await createApp()).getHttpServer(), { haltAfter: 7 }).expect(200);
-      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, source: 'file' });
+      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'file' });
       const after = readFile();
       expect(after.haltAfter).toBe(7);
       expect(JSON.stringify(after.resetAt)).toBe(JSON.stringify(before));
@@ -275,10 +282,35 @@ describe('the tick breaker routes', () => {
       expect(readFile()).toMatchObject({ haltAfter: 5, lowRiskAutoMerge: false });
     });
 
+    it('sets maxUsage to 85, then back to null', async () => {
+      const server = (await createApp()).getHttpServer();
+      const on = await post(server, { maxUsage: 85 }).expect(200);
+      expect((on.body as TicksPayload).config.maxUsage).toBe(85);
+      expect(readFile()).toMatchObject({ haltAfter: 5, maxUsage: 85 });
+      const off = await post(server, { maxUsage: null }).expect(200);
+      expect((off.body as TicksPayload).config.maxUsage).toBeNull();
+    });
+
+    it.each([0, 101, 79.5, '80'])('refuses maxUsage %p with a 400 and leaves the file alone', async (bad) => {
+      const bytes = readFileSync(file, 'utf8');
+      const res = await post((await createApp()).getHttpServer(), { maxUsage: bad }).expect(400);
+      expect(res.body).toMatchObject({ error: 'maxUsage must be an integer 1–100 or null' });
+      expect(readFileSync(file, 'utf8')).toBe(bytes);
+    });
+
+    it('answers 409 and leaves the file byte-identical for a maxUsage post over an unreadable file; GET reads it as null', async () => {
+      writeFileSync(file, '{ half');
+      const server = (await createApp()).getHttpServer();
+      await post(server, { maxUsage: 85 }).expect(409);
+      expect(readFileSync(file, 'utf8')).toBe('{ half');
+      const got = (await request(server).get('/api/ticks').expect(200)).body as TicksPayload;
+      expect(got.config).toMatchObject({ source: 'unreadable', maxUsage: null });
+    });
+
     it('sets maxPlans alone, keeping haltAfter and resetAt on file', async () => {
       const before = readFile();
       const res = await post((await createApp()).getHttpServer(), { maxPlans: 5 }).expect(200);
-      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 5, maxPlans: 5, maxPrs: 2, lowRiskAutoMerge: false, source: 'file' });
+      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 5, maxPlans: 5, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'file' });
       const after = readFile();
       expect(after).toMatchObject({ haltAfter: 5, maxPlans: 5 });
       expect(JSON.stringify(after.resetAt)).toBe(JSON.stringify(before.resetAt));
@@ -286,7 +318,7 @@ describe('the tick breaker routes', () => {
 
     it('sets all three in one body, ignoring an unknown key beside them', async () => {
       const res = await post((await createApp()).getHttpServer(), { maxPlans: 5, maxPrs: 4, haltAfter: 2, foo: 'x' }).expect(200);
-      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 2, maxPlans: 5, maxPrs: 4, lowRiskAutoMerge: false, source: 'file' });
+      expect((res.body as TicksPayload).config).toEqual({ haltAfter: 2, maxPlans: 5, maxPrs: 4, lowRiskAutoMerge: false, maxUsage: null, source: 'file' });
       expect(readFile()).not.toHaveProperty('foo');
     });
 

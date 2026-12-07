@@ -2385,6 +2385,7 @@ button.rail-count { cursor: pointer }
 .dash-sheet-foot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px }
 .dash-sheet-note { margin-right: auto; font-size: 12px; color: var(--ink3) }
 .dash-threshold { display: inline-flex; align-items: center; gap: 8px }
+.tick-usage-cap { display: inline-flex; align-items: center; gap: 12px }
 /* Settings › Dashboards as a page (spec 2026-10-23 "The page" and "Widths"; DESIGN.md §8.6). The Suggest card spans the well; under it the list (360 px)
    beside the selected machine's detail, stacking at the 1100 px fold the other Settings columns share; the footer carries the file and the lead line.
    Own classes only — design guard 7 forbids restyling a `.ui-*` primitive from here, so a meter or pill inside is drawn exactly as everywhere else. */
