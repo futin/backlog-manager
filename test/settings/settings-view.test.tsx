@@ -855,27 +855,7 @@ describe('SettingsView', () => {
     });
   });
 
-  describe('the Orchestrator group', () => {
-    /*
-      This case used to read `renders above the watchdog group`, and task-42
-      had to restate it rather than keep it: `Orchestrator` is Local and
-      `Orchestrator watchdog` is Shared, so "renders above" is no longer a
-      question either page can be asked. The adjacency it protected — the same
-      subject read at two scopes, met in that order — is gone BY DESIGN, since
-      the scopes are now the pages themselves, and a test asserting a layout
-      the design deliberately dropped is worse than no test at all.
-
-      What survives is the half that is still true and still worth pinning:
-      the card exists on Local and holds its own two rows rather than having
-      shed them into the Dispatch card beside it.
-    */
-    it('holds its own two rows on the General page', async () => {
-      await renderView();
-
-      expect(groupTitles()).toContain('Orchestrator');
-      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode']);
-    });
-
+  describe('the Dispatch card beside Orchestrator', () => {
     /*
       The other half of the old `holds both orchestrate defaults, and the Agents
       group holds neither`, which could no longer be asked in one render: the
@@ -888,57 +868,6 @@ describe('SettingsView', () => {
       const dispatch = rowNamesIn('Dispatch');
       expect(dispatch).not.toContain('Default merge mode');
       expect(dispatch).toEqual(expect.arrayContaining(['Default model', 'Default effort']));
-    });
-
-    // Starts on `park` — what every run did before the mode existed — and
-    // offers both real members with no blank "CLI default" third state, for
-    // the same reason the merge-mode row above has none: the union is closed
-    // and absent already means one of the two server-side.
-    it('offers a default question mode, starting on park, and persists a pick', async () => {
-      await renderView();
-      const select = (await screen.findByLabelText('Default question mode')) as HTMLSelectElement;
-      expect(select.value).toBe('park');
-      expect([...select.options].map((o) => o.value)).toEqual(['decide', 'park']);
-
-      await userEvent.selectOptions(select, 'decide');
-      const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
-      expect(stored.orchestrateDefaultQuestionMode).toBe('decide');
-    });
-
-    const pressedMode = (): string[] =>
-      within(screen.getByRole('group', { name: 'Default merge mode' }))
-        .getAllByRole('button')
-        .filter((b) => b.getAttribute('aria-pressed') === 'true')
-        .map((b) => b.getAttribute('aria-label') ?? '');
-
-    it('offers the three modes as icon cards, each with its one line, starting on Merge into base', async () => {
-      await renderView();
-      const group = screen.getByRole('group', { name: 'Default merge mode' });
-      expect(within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Merge into base', 'Leave branches', 'Open a PR']);
-      expect(group).toHaveTextContent("each item lands on the run's base");
-      expect(group).toHaveTextContent('stop at a reviewed branch per item');
-      expect(group).toHaveTextContent('one PR per run, tracker projects');
-      expect(pressedMode()).toEqual(['Merge into base']);
-    });
-
-    it('keeps a stored pr default and falls back to merge for a value outside the vocabulary', async () => {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
-      await renderView();
-      expect(pressedMode()).toEqual(['Open a PR']);
-      cleanup();
-
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultMergeMode: 'pull' }));
-      await renderView();
-      expect(pressedMode()).toEqual(['Merge into base']);
-    });
-
-    it('persists a merge-mode pick from its card', async () => {
-      await renderView();
-      await userEvent.click(screen.getByRole('button', { name: 'Open a PR' }));
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultMergeMode).toBe('pr');
-      expect(pressedMode()).toEqual(['Open a PR']);
-      await userEvent.click(screen.getByRole('button', { name: 'Leave branches' }));
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultMergeMode).toBe('branch');
     });
   });
   /*

@@ -9,6 +9,7 @@ describe('readDeepLink', () => {
   it('reads a section and the Runs page', () => {
     expect(readDeepLink('?section=runs&runs=history')).toEqual({ section: 'runs', runsMode: 'runs', settingsScope: null, ticket: null, githubPage: null });
     expect(readDeepLink('?section=runs&runs=watchdog')).toEqual({ section: 'runs', runsMode: 'watchdog', settingsScope: null, ticket: null, githubPage: null });
+    expect(readDeepLink('?section=runs&runs=settings')).toEqual({ section: 'runs', runsMode: 'settings', settingsScope: null, ticket: null, githubPage: null });
   });
 
   it('reads a section alone', () => {

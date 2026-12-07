@@ -524,7 +524,8 @@ const RAIL_GLYPH: Record<Section, GlyphName> = {
 const RAIL_SUB_LABEL: Record<RunsMode, string> = {
   runs: 'History',
   watchdog: 'Watchdog',
-  ticks: 'Ticks'
+  ticks: 'Ticks',
+  settings: 'Settings'
 };
 
 /**

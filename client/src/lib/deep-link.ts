@@ -26,7 +26,7 @@ export interface DeepLink {
   githubPage: GithubPage | null;
 }
 
-const RUNS_PAGES: Record<string, RunsMode> = { history: 'runs', watchdog: 'watchdog' };
+const RUNS_PAGES: Record<string, RunsMode> = { history: 'runs', watchdog: 'watchdog', settings: 'settings' };
 
 const PARAMS = ['section', 'runs', 'settings', 'ticket', 'github'] as const;
 

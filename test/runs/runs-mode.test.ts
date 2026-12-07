@@ -22,7 +22,7 @@ describe('isRunsMode', () => {
   });
 
   it('states the union and the storage key once', () => {
-    expect(RUNS_MODES).toEqual(['runs', 'watchdog', 'ticks']);
+    expect(RUNS_MODES).toEqual(['runs', 'watchdog', 'ticks', 'settings']);
     expect(RUNS_MODE_KEY).toBe('backlog-manager.runs-mode');
   });
 });

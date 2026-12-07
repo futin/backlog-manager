@@ -10,6 +10,7 @@ import runFixture from '../fixtures/orchestrator-run.json';
 import { daysAgoDate } from '../helpers/dates';
 import { SECTIONS } from '../../client/src/lib/sections';
 import { GITHUB_PAGE_KEY, resolveLegacySection } from '../../client/src/lib/source-page';
+import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import { RUNS_MODE_KEY } from '../../client/src/lib/runs-mode';
 import { SETTINGS_STORAGE_KEY, clampSettings } from '../../client/src/lib/settings';
 
@@ -352,6 +353,35 @@ describe('the section rail', () => {
       .getAllByRole('button')
       .filter((b) => b.getAttribute('aria-current') === 'true');
     expect(current.map((b) => b.textContent)).toEqual(['Watchdog']);
+  });
+});
+
+describe('the Watchdog page’s policy chip (settings-by-product task 2)', () => {
+  // Rendered through `App`, not `RunsView` with a `jest.fn()`: the wiring under test is what the SHELL hands the page, and a callback spy cannot see it.
+  it('opens Runs › Settings and leaves the stored section on runs', async () => {
+    localStorage.clear();
+    storeSection('runs');
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('watchdog'));
+    global.fetch = jest.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const payload = url.includes('/api/agents/watchdog')
+        ? { phase: 'idle', nextTickAt: null, config: DEFAULT_WATCHDOG_CONFIG, watching: [], events: [] }
+        : url.includes('/api/orchestrator/runs')
+          ? { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null }
+          : url.includes('/api/orchestrator/archive')
+            ? { runs: [] }
+            : url.includes('/api/projects')
+              ? []
+              : {};
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload) } as Response);
+    }) as jest.Mock;
+    render(<App />);
+
+    await userEvent.click(await screen.findByTestId('watchdog-policy-link'));
+
+    expect(storedSection()).toBe('runs');
+    expect(JSON.parse(localStorage.getItem(RUNS_MODE_KEY) ?? 'null')).toBe('settings');
+    expect(await screen.findByText('Orchestrator watchdog', { selector: '.ui-sheet-title' })).toBeInTheDocument();
   });
 });
 

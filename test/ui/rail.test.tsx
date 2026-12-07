@@ -119,14 +119,14 @@ describe('SideRail · the sub-nav tree', () => {
     `MODE_BUTTON` pair with the in-page control it named, so there is no second
     wording to keep this one in agreement with.
   */
-  it('names the three views History, Watchdog and Ticks', () => {
+  it('names the four views History, Watchdog, Ticks and Settings', () => {
     renderRail('runs');
 
     expect(
       within(tree() as HTMLElement)
         .getAllByRole('button')
         .map((b) => b.textContent)
-    ).toEqual(['History', 'Watchdog', 'Ticks']);
+    ).toEqual(['History', 'Watchdog', 'Ticks', 'Settings']);
   });
 
   /*

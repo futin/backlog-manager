@@ -18,7 +18,7 @@ import { runTone } from '../../lib/tones';
 import type { StateTone } from '../../lib/tones';
 import { RANGE_BUTTON, RANGE_SCOPE, RUN_RANGES } from '../../lib/run-range';
 import { RUN_STATUS_GLYPH, runDotTone, runStatusChip } from '../../lib/run-stage';
-import { useRunsMode } from '../../hooks/useRunsMode';
+import { setRunsMode, useRunsMode } from '../../hooks/useRunsMode';
 import { aggregateRuns, formatUsd, runStageTotals, runUsageTotals, runWallMs, sumStageTotals } from '../../lib/run-stats';
 import { formatSpanCompact, lastReportedEntry } from '../../lib/run-time';
 import { isCrashed, watchdogClause } from '../../lib/run-watchdog';
@@ -36,6 +36,7 @@ import { Sheet, SheetHead } from '../ui/Sheet';
 import { RunDetail } from './RunDetail';
 import { StageBars } from './StageBars';
 import { TickMonitor } from './TickMonitor';
+import { RunsSettings } from './RunsSettings';
 import { WatchdogMonitor } from './WatchdogMonitor';
 import type { RunRange } from '../../lib/run-range';
 import { resumeGate } from '../../../../shared/agent';
@@ -718,6 +719,16 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
     return (
       <div className="board runs-board">
         <TickMonitor />
+      </div>
+    );
+  }
+
+  if (mode === 'settings') {
+    // The fourth page: the cards that decide how runs start and what the watchdog and the tick may do. Like Ticks it needs nothing from this component's
+    // run lists; the one thing it asks for is the `Live view in Runs` link's destination, which is this page's own mode store.
+    return (
+      <div className="board runs-board">
+        <RunsSettings onOpenWatchdog={() => setRunsMode('watchdog')} />
       </div>
     );
   }

@@ -489,15 +489,11 @@ function AppShell() {
                         {section === 'github' && githubPage === 'settings' && <GithubSettingsView />}
                       </>
                     )}
-                    {/* The Watchdog page's `Policy in Settings ›` chip is the reverse of Settings' `Live view` link below (#588): the policy card,
-                      `WatchdogGroup`, is on Settings' General page, so it is the same `update({ settingsScope })` the deep link above uses, then this
-                      shell's `change` — the scope first, so the lazy Settings view mounts on the page it was sent to. */}
+                    {/* The Watchdog page's `Policy in Settings ›` chip opens Runs › Settings (settings-by-product task 2): the policy card, `WatchdogGroup`, lives
+                      on that page now, so it is the runs mode alone — the section stays `runs` and no settings scope is written. */}
                     {section === 'runs' && (
                       <RunsView
-                        onOpenWatchdogSettings={() => {
-                          update({ settingsScope: 'general' });
-                          change('settings');
-                        }}
+                        onOpenWatchdogSettings={() => setRunsMode('settings')}
                       />
                     )}
                     {section === 'jira' && <JiraView onOpenJiraPage={onOpenJiraPage} />}
