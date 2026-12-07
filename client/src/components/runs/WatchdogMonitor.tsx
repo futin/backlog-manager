@@ -241,7 +241,7 @@ export function WatchdogMonitor({
             )}
           </div>
           {onOpenWatchdogSettings && (
-            <Chip variant="flat" data-testid="watchdog-policy-link" title="Settings › Orchestrator watchdog" onClick={onOpenWatchdogSettings}>
+            <Chip variant="flat" data-testid="watchdog-policy-link" title="Runs › Settings › Orchestrator watchdog" onClick={onOpenWatchdogSettings}>
               Policy in Settings ›
             </Chip>
           )}

@@ -194,6 +194,8 @@ describe('WatchdogMonitor', () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     await user.click(screen.getByTestId('watchdog-policy-link'));
     expect(onOpenWatchdogSettings).toHaveBeenCalledTimes(1);
+    // The card moved to Runs › Settings (settings-by-product task 2); the tooltip names its new home.
+    expect(screen.getByTestId('watchdog-policy-link')).toHaveAttribute('title', 'Runs › Settings › Orchestrator watchdog');
   });
 
   it('draws no policy chip when no settings callback is threaded', async () => {
