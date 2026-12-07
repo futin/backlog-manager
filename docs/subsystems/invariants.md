@@ -399,13 +399,12 @@ recovers nothing it cannot prove.
 launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no
 work (`maxUsage`, `null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an
 integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
-clamping, because a cap silently bent to 100 is a cap that never holds. It is the fourth file the server owns under
-`settings/` and it keeps the
-relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind `POST /api/ticks/config` and `/reset`),
-and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer `GET /api/ticks` and to merge its own write. It
-lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory is the one read-write mount the container has,
-and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets because they have the same writer and the
-same reader; `orchestrator-control/` is split per project only because its reader is per run.
+clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. It is the fourth file the server owns under
+`settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
+`POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
+`GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory
+is the one read-write mount the container has, and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets
+because they have the same writer and the same reader; `orchestrator-control/` is split per project only because its reader is per run.
 
 **A file that cannot be read is never replaced, and it is a stricter reading than `jira.json`'s.** `jira.json` reads a parsed non-object as empty, because there
 is nothing in it to lose. Here a person who has hand-edited their way to `[]` or `null` is an edit in flight, and reading it as "3, no resets" would silently

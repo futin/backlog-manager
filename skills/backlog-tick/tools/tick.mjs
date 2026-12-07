@@ -14,8 +14,8 @@
 // which the skill must stop on rather than read as "nothing to do"; exit 3 is `record` finding the lock held under another id — the outcome written, the lock
 // left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Settings › Shared › Backlog tick), then to
 // 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
-// the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d, `cmdDecide`;
-// docs/subsystems/skills.md, "Gate 3d"). The design is
+// the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d,
+// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). The design is
 // docs/superpowers/specs/2026-10-22-backlog-tick-design.md; this header keeps only what the code needs.
 //
 // What this file never does, each for a reason worth keeping:
@@ -485,12 +485,13 @@ async function cmdDecide(argv) {
   const hold = readUsageHoldTwin(now);
   if (hold) return say('idle', `held: Claude usage limit until ${hold.until}`);
 
-  // 3d. The usage cap. After 3c, so a real limit already hit says so (its `until` is exact, this gate's is a percentage), and after the breaker for the reason 3c
-  // gives; before any read of the world, so a capped tick costs one request. `idle` for 3c's reason: nothing runs, no lock is written and `recent` is untouched,
-  // so being over the cap never counts toward the breaker. It runs only when a cap is in force (flag, else the setting), so an uncapped machine makes no extra
-  // request. It FAILS OPEN: the route is the sole judge of freshness and answers `usage: null` for anything it will not vouch for, and a stack that is down, a
-  // timeout, a non-200 or a body of the wrong shape are all "no reading" too — a gate that blocked on a missing reading would stop the machine's ticks whenever
-  // the board is off, which is the usual state of a files project. Gating on a stale percentage is the failure being avoided, not caused.
+  // 3d. The usage cap. After 3c, so a real limit already hit says so (its `until` is exact, this gate's is a percentage), and after the breaker for the reason
+  // 3c gives; before any read of the world, so a capped tick costs one request. `idle` for 3c's reason: nothing runs, no lock is written and `recent` is
+  // untouched, so being over the cap never counts toward the breaker. It runs only when a cap is in force (flag, else the setting), so an uncapped machine
+  // makes no extra request. It FAILS OPEN: the route is the sole judge of freshness and answers `usage: null` for anything it will not vouch for, and a stack
+  // that is down, a timeout, a non-200 or a body of the wrong shape are all "no reading" too — a gate that blocked on a missing reading would stop the
+  // machine's ticks whenever the board is off, which is the usual state of a files project. Gating on a stale percentage is the failure being avoided, not
+  // caused.
   const usageCap = opts.maxUsage ?? settings.maxUsage;
   if (usageCap !== null) {
     const fiveHour = (await apiJson('/api/dashboards/usage', USAGE_TIMEOUT_MS))?.usage?.fiveHour;

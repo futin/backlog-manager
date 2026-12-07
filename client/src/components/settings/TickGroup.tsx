@@ -6,12 +6,13 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS } from '../../../.
 
 /**
  * The tick breaker's Settings card (tick-breaker spec, "Settings"; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of five `SettingsRow`s, three ladder
- * steppers, one switch, and one switch + free field, the composition `WatchdogGroup` makes of its ladders). Five knobs: how many failed ticks in a row halt a project, the two caps a
- * tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (#378) — how many plans may wait in `plan-review` before a tick stops grooming,
- * and how many `execute/*` PRs may be open before it stops executing — and, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. The fifth
- * is the five-hour usage cap (tick-usage-cap spec, Design 2), the one row that is not a ladder: a switch beside a FREE 1–100 `NumberField`, the shape of the
- * Dashboards `Threshold` row, because 1–100 does not fit a stepper (§8.6's exception to "a number is a stepper"). A job's flag still wins over either cap: a
- * number written into one schedule's prompt is a fact about that schedule, and this card sets the default for every job on this machine that does not say.
+ * steppers, one switch, and one switch + free field, the composition `WatchdogGroup` makes of its ladders). Five knobs: how many failed ticks in a row halt a
+ * project, the two caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (#378) — how many plans may wait in `plan-review` before
+ * a tick stops grooming, and how many `execute/*` PRs may be open before it stops executing — then the five-hour usage cap (tick-usage-cap spec, Design 2), the
+ * one row that is not a ladder: a switch beside a FREE 1–100 `NumberField`, the shape of the Dashboards `Threshold` row, because 1–100 does not fit a stepper
+ * (§8.6's exception to "a number is a stepper") — and, last, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. A job's flag still
+ * wins over either cap: a number written into one schedule's prompt is a fact about that schedule, and this card sets the default for every job on this machine
+ * that does not say.
  *
  * It sits on the SHARED page, under the watchdog, for the reason the watchdog does: `tick.json` is a file on the API host, read by the server and by `tick.mjs`
  * alike, so a phone and a laptop that open this board are editing the same settings. The card's pill says `this machine`, as the Shared page's other host cards

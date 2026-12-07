@@ -8,8 +8,8 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEn
 /**
  * tick-breaker.util.ts — the tick breaker's streak rule, and `~/.backlog-manager/settings/tick.json`, which says how many failures in a row halt a project,
  * when each project was last Reset, the machine's two caps — `maxPlans` and `maxPrs` — a job without `--max-plans` / `--max-prs` applies (#378), and
- * `maxUsage`, the five-hour usage percentage at or over which a tick does no work (null = off). The
- * clamp rule for all three numbers is twinned the same way as the streak rule: `tick-breaker.test.mjs`'s cap clamp table is carried row for row by
+ * `maxUsage`, the five-hour usage percentage at or over which a tick does no work (null = off). The clamp rule for the three integer numbers and for
+ * `maxUsage` is twinned the same way as the streak rule: `tick-breaker.test.mjs`'s `CAP_CLAMP` and `USAGE_CLAMP` tables are each carried row for row by
  * `test/tick/tick-breaker.test.ts`.
  *
  * This is the SECOND COPY of the streak rule; the first is `skills/backlog-tick/tools/tick-breaker.mjs`, and each header points at the other. They are two
@@ -106,7 +106,7 @@ export type TickFileRead =
  * The three shapes of answer, never a throw:
  *   - no file                              → `{ ok: true, source: 'default' }` — never configured, the common case;
  *   - a file that parses to a plain object → `{ ok: true, source: 'file' }`, `haltAfter`, `maxPlans` and `maxPrs` clamped, `lowRiskAutoMerge` true only for a
- *     literal `true`, and `resetAt` reduced to its usable entries;
+ *     literal `true`, `maxUsage` an integer clamped into 1-100 or `null`, and `resetAt` reduced to its usable entries;
  *   - ANYTHING else (an I/O error that is not ENOENT — EISDIR, EACCES —, text that is not JSON, JSON that is an array or `null`) → `{ ok: false, file, error }`.
  * The last is never read as the default: see the header — `decide` answers `idle` naming the file, and the board shows `source: 'unreadable'`.
  */
@@ -172,8 +172,9 @@ export class TickFileUnreadable extends Error {
 /**
  * The one write path for `tick.json`. Reads the current file first and refuses (`TickFileUnreadable`, file untouched) if it is unreadable: rewriting from
  * defaults would turn a stray comma into "3, no resets" with nothing on disk left to recover the old values from. Otherwise each of `haltAfter`, `maxPlans` and
- * `maxPrs` (clamped), `lowRiskAutoMerge` and `maxUsage` (null switches the cap off) replaces the current one only when the patch carries it and is carried through from the current file when it does
- * not, and `resetAt` merges KEY-WISE over the current map — resetting one project must not forget another's Reset, nor setting one value forget the others.
+ * `maxPrs` (clamped), `lowRiskAutoMerge` and `maxUsage` (null switches the cap off) replaces the current one only when the patch carries it and is carried
+ * through from the current file when it does not, and `resetAt` merges KEY-WISE over the current map — resetting one project must not forget another's Reset,
+ * nor setting one value forget the others.
  *
  * Written through `writeJsonAtomic`: a `tick.mjs` reading concurrently sees the old complete file or the new complete one and never half of one, and a write
  * that fails leaves the old file as it was with no temp file beside it.

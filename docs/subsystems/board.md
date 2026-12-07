@@ -495,10 +495,11 @@ status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` t
 The `Backlog tick` card (`TickGroup`) sits under the watchdog in the same column, because both are machine-wide controls — a value written to a file on the host
 — where the left column is the host report. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
 the two caps a tick job applies when its prompt carries no flag (#378) — **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`,
-default 2) — and a fourth row, a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint
-naming the `--max-plans` / `--max-prs` flag that still wins. A fifth row, **Five-hour usage cap** (`maxUsage`, off by default), is the one that is not a ladder:
-a Switch beside a free 1–100 `NumberField` (switching on posts `TICK_USAGE_LIMITS.default`, 80; off posts `null`), which rounds and clamps what it posts because
-the server answers a `maxUsage` outside the range with a 400; its hint names the `--max-usage` flag that still wins (DESIGN.md §8.6 states the exception). Each
+default 2) — then a row, **Five-hour usage cap** (`maxUsage`, off by default), the one that is not a ladder, and a last row, a Switch, **Auto-merge low-risk
+PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint naming the `--max-plans` / `--max-prs` flag that still wins. The
+usage cap is a Switch beside a free 1–100 `NumberField` (switching on posts `TICK_USAGE_LIMITS.default`, 80; off posts `null`), which rounds and clamps what it
+posts because the server answers a `maxUsage` outside the range with a 400; its hint names the `--max-usage` flag that still wins (DESIGN.md §8.6 states the
+exception). Each
 pick posts only its own key to `settings/tick.json` through `POST
 /api/ticks/config`, and the card is drawn from the POST's own answer; it mounts `useTicks({ live: false })`, so it never polls. When the server reports `source:
 "unreadable"` all five are disabled and the first hint names the file, because every write would be a 409; a refused save renders one red line under the
