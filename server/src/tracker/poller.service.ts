@@ -581,6 +581,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
         return { kind: 'done' };
       }
+      // An `off` repo is not polled (`sweepTargets` drops it), and forcing it here would sync it behind the off switch: join, as before #712.
+      if (this.sweepTargets(repo).length === 0) {
+        await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
+        return { kind: 'done' };
+      }
       // The running sweep will not sync the named repo (#712). Marked before the first await, so the sweep that follows forces it — and so does whichever
       // sweep takes `forceNow` first, should the timer's next link beat this press to it. One budget for both waits, not one each: `boundedWait` swallows
       // the running sweep's rejection, and the press still answers `done` at `GITHUB_SWEEP_WAIT_MS` with the follow-up finishing behind it.
@@ -1010,7 +1015,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       this.forceNow.clear();
       return;
     }
-    // Taken before any await: a press that lands while this sweep is out joins it instead (`sweepNow`), so nothing can add to the set mid-sweep.
+    // Taken before any await, so a press that lands while this sweep is out never reaches THIS sweep's set: it joins the sweep when `sweepRun` holds its
+    // repo, and otherwise (a named press for a repo outside `sweepRun`, #712) adds to `forceNow` mid-sweep for the NEXT sweep to take. So nothing here may
+    // clear `forceNow` after this point — that would drop the press the follow-up sweep exists to honour.
     const forced = new Set(this.forceNow);
     this.forceNow.clear();
     this.sweepRun = forced;

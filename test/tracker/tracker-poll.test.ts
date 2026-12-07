@@ -822,4 +822,24 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
     expect(issuesOf(B)).toBe(2);
     p.disarm();
   });
+
+  it('pressed for an `off` repo while a sweep of A is in flight, joins it and never requests the off repo', async () => {
+    const { p, issuesOf } = two();
+    await p.tick();
+    expect(issuesOf(B)).toBe(1);
+    // Off after its cold attempt: `sweepTargets` drops it, so a press must not force it in through the in-flight branch either.
+    writeFileSync(process.env.BM_TRACKER_SYNC_FILE as string, JSON.stringify({ [A]: '15s', [B]: 'off' }));
+    skew += 10_000;
+
+    let release!: () => void;
+    held = new Promise<void>((r) => (release = r));
+    const timer = p.tick();
+    const press = p.sweepNow(B);
+    release();
+    expect(await press).toEqual({ kind: 'done' });
+    await timer;
+    await p.tick();
+    expect(issuesOf(B)).toBe(1);
+    p.disarm();
+  });
 });
