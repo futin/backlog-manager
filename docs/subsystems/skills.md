@@ -173,7 +173,7 @@ The stack has to be running: there is no offline queue, because a write parked o
 A refused connection is **exit `5`**, a new code, naming the port and both ways to start the stack. A request the API takes and never answers is **exit `6`**,
 after 90 s (`BM_API_TIMEOUT_MS`): a read says `nothing was written`, a write says it may have landed and names the `show <id> --json` to run before retrying.
 
-What each verb does differently, and the five that exist only here:
+What each verb does differently, and the six that exist only here:
 
 | Verb             | API mode                                                                                                                                           |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -376,8 +376,9 @@ groom's `pr` modes, that writes git outside an orchestrator run — into a PR's 
 `skills/backlog-orchestrate/references/` holds the parts its `SKILL.md` deliberately does **not** carry inline, because a run re-reads its whole body on
 every one of its several hundred turns: `recovery.md` (all of `--resume`/`--abort`, read in full before either), `rationale.md` (the measurements and the
 incident stories behind the rules), `tracker.md` (the github-source path, read only when the committed `backlog/source.json` says `github`, on a fresh and on a
-resumed run), and four failure paths a clean run never takes, each read on an observable trigger: `questions.md`, `stopping.md` (pause and stop),
-`merge-failures.md` and `check-failures.md`. The convention that keeps the body that way — a rule enters it as one statement, its story and its rare branches
+resumed run), and five failure paths a clean run never takes, each read on an observable trigger: `questions.md`, `stopping.md` (pause and stop),
+`merge-failures.md`, `check-failures.md` and `usage-limit.md` (the Claude usage limit: `watch` exits `12`, `inspect` prints a `limit`, or `reconcile`
+suggests `resume-after-limit`). The convention that keeps the body that way — a rule enters it as one statement, its story and its rare branches
 go here — is [invariants.md](invariants.md#a-new-orchestrate-rule-enters-skillmd-as-one-statement-its-story-and-its-rare-branches-go-to-references); the body's
 size is printed as a `t.diagnostic` line by every `pnpm run test:skills` run, as information and never as a budget.
 

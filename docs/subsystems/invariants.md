@@ -4228,7 +4228,7 @@ same ticket was the wait the person asked to lose. So a Run passes beside live R
 reconciler AND reading Quiet in its latest good read), and every unknown still blocks — no row since a restart, a row past a full list, an unreachable
 dashboard — because a session the server knows nothing current about may be mid-turn, and two sessions working in one checkout is the failure the gate exists
 to prevent. A review does not use the quiet check: it is judged by where the key's sessions are (amended 2026-11-30,
-[review-gate-mr-changes](superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
+[review-gate-mr-changes](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
 is no reason to hold a review. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until the 8-hour
 backstop; `release` touches a `starting` entry and nothing else, so a late failure path can never drop a session that did start, and a Start whose own `reserve`
 was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`, never deleted
