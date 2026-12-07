@@ -2,13 +2,15 @@ import { useTicks } from '../../hooks/useTicks';
 import { SettingsGroup, SettingsLoadRow, SettingsNotSaved, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
-import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../../../shared/types';
+import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS } from '../../../../shared/types';
 
 /**
- * The tick breaker's Settings card (tick-breaker spec, "Settings"; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of four `SettingsRow`s, three ladder
- * steppers and one switch, the composition `WatchdogGroup` makes of its ladders). Four knobs: how many failed ticks in a row halt a project, the two caps a
+ * The tick breaker's Settings card (tick-breaker spec, "Settings"; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of five `SettingsRow`s, three ladder
+ * steppers, one switch, and one switch + free field, the composition `WatchdogGroup` makes of its ladders). Five knobs: how many failed ticks in a row halt a project, the two caps a
  * tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (#378) — how many plans may wait in `plan-review` before a tick stops grooming,
- * and how many `execute/*` PRs may be open before it stops executing — and, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. A job's
+ * and how many `execute/*` PRs may be open before it stops executing — and, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. The fifth
+ * is the five-hour usage cap (tick-usage-cap spec, Design 2), the one row that is not a ladder: a switch beside a FREE 1–100 `NumberField`, the shape of the
+ * Dashboards `Threshold` row, because 1–100 does not fit a stepper (§8.6's exception to "a number is a stepper"). A job's
  * flag still wins over either cap: a number written into one schedule's prompt is a fact about that schedule, and this card sets the default for every job on
  * this machine that does not say.
  *
@@ -44,6 +46,15 @@ function ladder(limits: { min: number; max: number }): number[] {
 const HALT_OPTIONS = ladder(TICK_HALT_LIMITS);
 const PLANS_OPTIONS = ladder(TICK_CAP_LIMITS.maxPlans);
 const PRS_OPTIONS = ladder(TICK_CAP_LIMITS.maxPrs);
+
+/**
+ * What the usage-cap field commits. A free field can be typed past the bound, and `POST /api/ticks/config` answers a `maxUsage` outside an integer 1–100 with
+ * a 400 rather than clamping it (the spec's line wins over the integer keys' quiet clamp), so the row rounds and clamps BEFORE it posts and the card never
+ * draws that refusal: `150` → 100, `0` → 1, `79.5` → 80.
+ */
+function normaliseUsageCap(v: number): number {
+  return Math.min(TICK_USAGE_LIMITS.max, Math.max(TICK_USAGE_LIMITS.min, Math.round(v)));
+}
 
 export function TickGroup() {
   const { data, error, saveError, save } = useTicks({ live: false });
@@ -120,6 +131,38 @@ export function TickGroup() {
           disabled={unreadable}
           onCommit={(v) => void save({ maxPrs: v })}
         />
+      </SettingsRow>
+      <SettingsRow
+        name="Five-hour usage cap"
+        hint={
+          <>
+            A tick does no work while this machine’s five-hour window is at or over this much. Off, or no fresh reading, and ticks run. A job’s{' '}
+            <code>--max-usage</code> overrides it.
+          </>
+        }
+      >
+        <span className="tick-usage-cap">
+          <Switch
+            label="Five-hour usage cap"
+            checked={config.maxUsage !== null}
+            disabled={unreadable}
+            // On starts at the Dashboards threshold's default rather than the last typed value: `null` carries none, and 80 is a figure the user already knows.
+            onChange={(on) => void save({ maxUsage: on ? TICK_USAGE_LIMITS.default : null })}
+          />
+          {/* While off the field shows the default, disabled, so the switch's first press has an obvious number to land on. */}
+          <NumberField
+            label="Five-hour usage cap value"
+            value={config.maxUsage ?? TICK_USAGE_LIMITS.default}
+            min={TICK_USAGE_LIMITS.min}
+            max={TICK_USAGE_LIMITS.max}
+            unit="% used"
+            disabled={unreadable || config.maxUsage === null}
+            onCommit={(v) => {
+              const next = normaliseUsageCap(v);
+              if (next !== config.maxUsage) void save({ maxUsage: next });
+            }}
+          />
+        </span>
       </SettingsRow>
       <SettingsRow
         name="Auto-merge low-risk PRs"

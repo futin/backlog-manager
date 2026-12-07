@@ -39,7 +39,7 @@ function respond(status: number, body: unknown): Promise<Response> {
 
 /** `GET /api/ticks` answers `get`; `POST /api/ticks/config` answers `post(body)`. Anything else is the agents status, which is all `SettingsView`'s other
  *  cards need to mount quietly. */
-function stubFetch(opts: { get: TicksPayload | 'reject' | 'pending'; post?: (body: { haltAfter?: number }) => { status: number; body: unknown } }): jest.Mock {
+function stubFetch(opts: { get: TicksPayload | 'reject' | 'pending'; post?: (body: { haltAfter?: number; maxUsage?: number | null }) => { status: number; body: unknown } }): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/ticks/config')) {
@@ -73,7 +73,8 @@ describe('TickGroup', () => {
     expect(screen.getByText('failures in a row')).toBeInTheDocument();
     expect(screen.getByText('A halted project stops ticking until reset on Runs › Ticks.')).toBeInTheDocument();
     // 1 through 10, nothing else: the bounds the server clamps to, so no press can be quietly corrected — the stepper stops at both ends.
-    expect(screen.queryByRole('spinbutton')).toBeNull();
+    // The one textbox on the card is the usage cap's free field; the three ladders have none.
+    expect(screen.getAllByRole('spinbutton').map((el) => el.getAttribute('aria-label'))).toEqual(['Five-hour usage cap value']);
     expect(screen.getByRole('button', { name: 'Increase Halt after' })).toBeEnabled();
   });
 
@@ -209,6 +210,95 @@ describe('TickGroup', () => {
     expect(screen.queryByText('Unavailable')).toBeNull();
     expect(screen.queryByText(/Could not reach/)).toBeNull();
     expect(screen.queryByRole('button', { name: /Increase/ })).toBeNull();
+  });
+});
+
+describe('TickGroup — Five-hour usage cap', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => cleanup());
+
+  /** The server's own rule for this key: an integer 1–100 or null, else a 400 — so a row that forgot to round or clamp draws the not-saved alert. */
+  const strictPost = (b: { maxUsage?: number | null }) => {
+    const v = b.maxUsage;
+    if (v !== null && v !== undefined && (!Number.isInteger(v) || v < 1 || v > 100)) {
+      return { status: 400, body: { error: 'maxUsage must be an integer 1–100 or null' } };
+    }
+    return { status: 200, body: payload(3, { maxUsage: v ?? null }) };
+  };
+  const body = (fn: jest.Mock, i = 0) => JSON.parse(String((posts(fn)[i][1] as RequestInit).body));
+  const typeAndBlur = async (text: string) => {
+    const field = await screen.findByLabelText('Five-hour usage cap value');
+    await userEvent.clear(field);
+    await userEvent.type(field, text);
+    await userEvent.tab();
+  };
+
+  it('draws the row after Open execute PRs: switch off, field disabled showing 80, the exact hint', async () => {
+    stubFetch({ get: payload(3) });
+    render(<TickGroup />);
+
+    await screen.findByRole('switch', { name: 'Five-hour usage cap' });
+    const names = [...document.querySelectorAll('.set-name')].map((el) => el.textContent);
+    expect(names.indexOf('Five-hour usage cap')).toBe(names.indexOf('Open execute PRs') + 1);
+    expect(screen.getByRole('switch', { name: 'Five-hour usage cap' })).not.toBeChecked();
+    const field = screen.getByLabelText('Five-hour usage cap value');
+    expect(field).toBeDisabled();
+    expect(field).toHaveValue(80);
+    expect(screen.getByText('% used')).toBeInTheDocument();
+    expect(screen.getByText('--max-usage').parentElement?.textContent).toBe(
+      'A tick does no work while this machine’s five-hour window is at or over this much. Off, or no fresh reading, and ticks run. A job’s --max-usage overrides it.'
+    );
+  });
+
+  it('posts {maxUsage: 80} when switched on, and {maxUsage: null} when switched off', async () => {
+    const on = stubFetch({ get: payload(3), post: strictPost });
+    render(<TickGroup />);
+    await userEvent.click(await screen.findByRole('switch', { name: 'Five-hour usage cap' }));
+    await waitFor(() => expect(posts(on)).toHaveLength(1));
+    expect(body(on)).toEqual({ maxUsage: 80 });
+    cleanup();
+
+    const off = stubFetch({ get: payload(3, { maxUsage: 70 }), post: strictPost });
+    render(<TickGroup />);
+    const sw = await screen.findByRole('switch', { name: 'Five-hour usage cap' });
+    expect(sw).toBeChecked();
+    expect(screen.getByLabelText('Five-hour usage cap value')).toHaveValue(70);
+    await userEvent.click(sw);
+    await waitFor(() => expect(posts(off)).toHaveLength(1));
+    expect(body(off)).toEqual({ maxUsage: null });
+  });
+
+  it.each([
+    ['85', 85],
+    ['150', 100],
+    ['0', 1],
+    ['79.5', 80]
+  ])('typing %s posts {maxUsage: %d} and draws no not-saved alert', async (text, expected) => {
+    const fn = stubFetch({ get: payload(3, { maxUsage: 70 }), post: strictPost });
+    render(<TickGroup />);
+    await typeAndBlur(text);
+
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    expect(body(fn)).toEqual({ maxUsage: expected });
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('posts nothing when the typed value is the one already held', async () => {
+    const fn = stubFetch({ get: payload(3, { maxUsage: 70 }), post: strictPost });
+    render(<TickGroup />);
+    await typeAndBlur('70');
+    await settle();
+
+    expect(posts(fn)).toHaveLength(0);
+  });
+
+  it('disables the switch and the field when tick.json is unreadable', async () => {
+    stubFetch({ get: payload(3, { source: 'unreadable', error: 'tick.json: bad' }) });
+    render(<TickGroup />);
+
+    expect(await screen.findByRole('switch', { name: 'Five-hour usage cap' })).toBeDisabled();
+    expect(screen.getByLabelText('Five-hour usage cap value')).toBeDisabled();
   });
 });
 
