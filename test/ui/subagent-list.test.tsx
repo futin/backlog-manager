@@ -182,4 +182,48 @@ describe('SubagentDisclosure', () => {
     await advance(10_000);
     expect(urls).toHaveLength(2);
   });
+
+  it('9: a new sessionId on an open disclosure fetches the new session at once, drops the old rows, and never draws a late answer for the old id (#718)', async () => {
+    // Every request is held until the case answers it by URL, so the old id's second answer can be made to land AFTER the switch.
+    const urls: string[] = [];
+    const held = new Map<string, ((r: Response) => void)[]>();
+    global.fetch = jest.fn((url: string) => {
+      urls.push(url);
+      return new Promise<Response>((r) => held.set(url, [...(held.get(url) ?? []), r]));
+    }) as unknown as typeof fetch;
+    const reply = async (session: string, description: string): Promise<void> => {
+      const url = `/api/agents/sessions/${session}/subagents`;
+      const resolve = (held.get(url) ?? []).shift();
+      if (resolve === undefined) throw new Error(`no request for ${url} is waiting`);
+      await act(async () => {
+        resolve({ ok: true, status: 200, json: () => Promise.resolve(detail([job({ description })])) } as Response);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    };
+
+    const view = render(<SubagentDisclosure sessionId="s-1" />);
+    await open();
+    await reply('s-1', 'old session row');
+    expect(screen.getByText('old session row')).toBeInTheDocument();
+    // The 10 s poll asks for s-1 again; that request is still in flight when the row's session changes.
+    await advance(10_000);
+    expect(urls).toEqual(['/api/agents/sessions/s-1/subagents', '/api/agents/sessions/s-1/subagents']);
+
+    view.rerender(<SubagentDisclosure sessionId="s-2" />);
+    await advance(0);
+    // No timer advanced: the new id was asked for on the change itself, the old rows are gone, and the disclosure stayed open.
+    expect(urls[urls.length - 1]).toBe('/api/agents/sessions/s-2/subagents');
+    expect(screen.queryByText('old session row')).toBeNull();
+    expect(screen.getByText('loading subagents…')).toBeInTheDocument();
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+
+    // The old id's in-flight answer lands after the switch and is not drawn.
+    await reply('s-1', 'late old row');
+    expect(screen.queryByText('late old row')).toBeNull();
+    expect(screen.getByText('loading subagents…')).toBeInTheDocument();
+
+    await reply('s-2', 'new session row');
+    expect(screen.getByText('new session row')).toBeInTheDocument();
+    expect(screen.queryByText('late old row')).toBeNull();
+  });
 });

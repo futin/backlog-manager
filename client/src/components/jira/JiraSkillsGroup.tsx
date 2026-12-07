@@ -107,7 +107,9 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   on its last, both while a write is in flight, while
  *   that row's remove `Confirm` is open, and after a landed move until `GET /api/jira` answers anew: `reload()` is not awaited and `busy` clears first, so
  *   without that wait a second click would act on the list drawn BEFORE the move — posting the stored order again or undoing it. The wait is on the `data`
- *   object the move was made against; a new object ends it, and so does `error`, so a failed reload cannot lock the arrows for good.
+ *   object on screen when the move's POST answered (not when it was sent, so a poll that landed mid-POST cannot end it early); a new object ends it, and so
+ *   does a failed status read, so a failed reload cannot lock the arrows for good — unless the status was ALREADY unreadable when the move landed, in which
+ *   case the error is not the reload's and the hold lasts until a read succeeds (`useJira`'s floor retry or a focus). `JiraReposGroup`'s #587 rule.
  * - **The add row**: a name field, a template textarea and `Add`, which stays disabled until both hold something after trim. The template is sent trimmed
  *   and otherwise as typed — placeholders are the SERVER's to expand, so this card holds no second parser to drift from it. It adds to the segment
  *   on screen (`group` in the body), and its placeholders are that group's example.
@@ -141,9 +143,14 @@ export function JiraSkillsGroup() {
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The `data` object the last LANDED move was made against. While the context still holds that very object the reload has not answered, and the list
-  // drawn is the pre-move one — see the header's ↑/↓ bullet.
-  const [movedAgainst, setMovedAgainst] = useState<JiraStatusPayload | null>(null);
+  // The `data` object on screen when the last move LANDED, and whether the status was readable then. While the context still holds that very object the
+  // reload has not answered, and the list drawn is the pre-move one — see the header's ↑/↓ bullet. `latest` is the latest render's, read when the order POST
+  // answers rather than when it was sent, so a `useJira` poll that landed mid-POST does not end the hold before the reload the move triggers has answered.
+  // A failed read ends the hold only when the status was readable at landing: `useJira` keeps `error` set until a read succeeds, so an error that PREDATES
+  // the move is not the reload failing, and letting it through would reopen the race exactly while the status is flaky. `JiraReposGroup`'s #587 shape.
+  const [movedAgainst, setMovedAgainst] = useState<{ data: JiraStatusPayload | null; readable: boolean } | null>(null);
+  const latest = useRef({ data, readable: !unreadable });
+  latest.current = { data, readable: !unreadable };
 
   const skills: JiraSkill[] = data?.skills ?? [];
   const { settings, update } = useSettings();
@@ -156,16 +163,21 @@ export function JiraSkillsGroup() {
   const slice = order.filter((id) => groupOf.get(id) === shown);
   const counts = { run: skills.filter((k) => k.group !== 'review').length, review: skills.filter((k) => k.group === 'review').length };
   const copy = GROUP_COPY[shown];
-  const stale = movedAgainst !== null && data === movedAgainst && !unreadable;
+  const stale = movedAgainst !== null && data === movedAgainst.data && !(unreadable && movedAgainst.readable);
 
-  /** POST one write. Resolves `true` when the server stored it; the sentence for a refusal goes in the card's alert row. */
-  async function write(url: string, body: unknown, fallback: string): Promise<boolean> {
+  /**
+   * POST one write. Resolves `true` when the server stored it; the sentence for a refusal goes in the card's alert row. `onLanded` runs when the server stored
+   * it and the card is still mounted, in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the
+   * arrows enabled and unheld. Only `move()` passes one: Add, Save and `×` never post a list derived from what is drawn, so they have nothing stale to send.
+   */
+  async function write(url: string, body: unknown, fallback: string, onLanded?: () => void): Promise<boolean> {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const answer = await postJson(url, body);
+      if (answer.ok && mounted.current) onLanded?.();
       if (answer.ok) reload();
       if (!mounted.current) return answer.ok;
       if (!answer.ok) setError(errorOf(answer.body, `${fallback} (HTTP ${answer.status})`));
@@ -213,8 +225,8 @@ export function JiraSkillsGroup() {
     [permuted[at], permuted[to]] = [permuted[to], permuted[at]];
     let next = 0;
     const ids = order.map((x) => (groupOf.get(x) === shown ? permuted[next++] : x));
-    const against = data;
-    if ((await write('/api/jira/skills/order', { ids }, 'the order was not saved')) && mounted.current) setMovedAgainst(against);
+    // The hold is recorded from `latest` when the POST ANSWERS, not from the `data` this render captured when it was sent — see `movedAgainst`.
+    await write('/api/jira/skills/order', { ids }, 'the order was not saved', () => setMovedAgainst(latest.current));
   }
 
   /** The ↑/↓ pair for one skill row; a repeated id gets its first row's pair, since both act on the same place in the group's slice. */

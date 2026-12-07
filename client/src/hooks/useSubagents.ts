@@ -28,6 +28,7 @@ export interface SubagentsState {
  * It enters through `useRefreshing` (mount + window focus + the coalesced timer), never a `setInterval`, so a focus that lands mid-flight folds into one
  * follow-up. A failed read keeps the last good `data` (as `useJiraSessions` does) but, unlike that hook, says so: `error` is set, and the list draws
  * `couldn't refresh — <error>` under the header, because a frozen list of `working` rows would otherwise read as live. State is set only while mounted.
+ * A changed `sessionId` starts no fetch here (`useRefreshing`'s trigger is stable), so the caller keys the list by session (`SubagentDisclosure`, #718).
  */
 export function useSubagents(sessionId: string): SubagentsState {
   const [state, setState] = useState<SubagentsState>({ data: null, error: null, loading: true });
