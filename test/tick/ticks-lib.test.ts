@@ -133,7 +133,7 @@ describe('fetchers', () => {
     global.fetch = realFetch;
   });
 
-  const payload: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, source: 'default' }, projects: [proj('a')] };
+  const payload: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' }, projects: [proj('a')] };
   function stub(body: unknown, ok = true, status = 200): jest.Mock {
     const fn = jest.fn(() => Promise.resolve({ ok, status, json: () => Promise.resolve(body) } as Response));
     global.fetch = fn as unknown as typeof fetch;

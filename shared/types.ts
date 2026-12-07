@@ -3378,6 +3378,13 @@ export const TICK_CAP_LIMITS = {
   maxPrs: { min: 1, max: 10, default: 2 }
 } as const;
 
+/**
+ * The bounds on `maxUsage`, the percentage of this machine's Claude five-hour usage window at or over which a tick refuses to do work. A whole number 1-100;
+ * an integer outside the range clamps, and a non-integer in the FILE reads as `null` (the cap is off) — `default` is NOT a read fallback, it is only the
+ * value the Settings card writes when a person switches the cap on. The skill's `tick-breaker.mjs` holds a hand copy of `min`/`max`.
+ */
+export const TICK_USAGE_LIMITS = { min: 1, max: 100, default: 80 } as const;
+
 /** One finished tick, as `state.json`'s `recent` records it. Strings, not unions: the rule must survive a value a future `tick.mjs` writes that this build
  *  has never heard of (an unknown `outcome` neither counts nor stops a streak). */
 export interface TickRecentEntry {
@@ -3400,13 +3407,15 @@ export interface TickLock {
  * `tick.json`, as the board shows it. `source: 'unreadable'` carries all three numbers — `haltAfter`, `maxPlans`, `maxPrs` — at their defaults for display only
  * and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a person
  * has fixed the file by hand. `lowRiskAutoMerge` is the one boolean beside them: whether an execute a tick launches in `pr` mode arms auto-merge when the diff
- * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default.
+ * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default. `maxUsage` is the five-hour usage cap in percent
+ * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`.
  */
 export interface TickConfig {
   haltAfter: number;
   maxPlans: number;
   maxPrs: number;
   lowRiskAutoMerge: boolean;
+  maxUsage: number | null;
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }

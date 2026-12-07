@@ -112,6 +112,7 @@ describe('readTickFile / writeTickFile', () => {
         maxPlans: 3,
         maxPrs: 2,
         lowRiskAutoMerge: false,
+        maxUsage: null,
         resetAt: {},
         source: 'default',
       });
@@ -124,6 +125,7 @@ describe('readTickFile / writeTickFile', () => {
         maxPlans: 3,
         maxPrs: 2,
         lowRiskAutoMerge: false,
+        maxUsage: null,
         resetAt: {},
         source: 'file',
       });
@@ -132,7 +134,30 @@ describe('readTickFile / writeTickFile', () => {
       expect(readTickFile(withFile({ haltAfter: '7' }))).toMatchObject({ haltAfter: 3 });
       expect(readTickFile(withFile({ haltAfter: 2.5 }))).toMatchObject({ haltAfter: 3 });
       // a file with no haltAfter at all is still a file
-      expect(readTickFile(withFile({}))).toEqual({ ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: {}, source: 'file' });
+      expect(readTickFile(withFile({}))).toEqual({ ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'file' });
+    });
+
+    // PINNED: the same rows as `USAGE_CLAMP` in `tick-breaker.test.mjs` (Task 2). An integer clamps into 1-100; anything else in the FILE reads as null (the cap
+    // is off) — never as `TICK_USAGE_LIMITS.default`, which is only the Settings card's switch-on value.
+    const USAGE_CLAMP: Array<[unknown, number | null]> = [
+      [80, 80],
+      [1, 1],
+      [100, 100],
+      [0, 1],
+      [-5, 1],
+      [150, 100],
+      [79.5, null],
+      ['80', null],
+      [null, null],
+      [true, null],
+      [undefined, null]
+    ];
+    it.each(USAGE_CLAMP)('reads maxUsage %p as %p', (raw, expected) => {
+      const body = raw === undefined ? {} : { maxUsage: raw };
+      expect(readTickFile(withFile(body))).toMatchObject({ maxUsage: expected });
+    });
+    it('reads maxUsage null from a missing file', () => {
+      expect(readTickFile(join(dir, 'nope.json'))).toMatchObject({ maxUsage: null });
     });
 
     // PINNED: the same rows as `CAP_CLAMP` in `tick-breaker.test.mjs`, so the board and `tick.mjs decide` read a hand-edited cap the same way.
@@ -202,36 +227,48 @@ describe('readTickFile / writeTickFile', () => {
       writeTickFile({ lowRiskAutoMerge: false }, file);
       expect(onDisk(file)).toMatchObject({ maxPrs: 4, lowRiskAutoMerge: false });
     });
+    it('carries maxUsage through other patches, and stores null or a new value when the patch says so', () => {
+      const file = withFile({ maxUsage: 70, haltAfter: 4 });
+      writeTickFile({ resetAt: { '/p': T(1) } }, file);
+      expect(onDisk(file)).toMatchObject({ maxUsage: 70 });
+      writeTickFile({ maxPrs: 3 }, file);
+      expect(onDisk(file)).toMatchObject({ maxUsage: 70 });
+      writeTickFile({ maxUsage: null }, file);
+      expect(readFileSync(file, 'utf8')).toContain('"maxUsage": null');
+      expect(readTickFile(file)).toMatchObject({ maxUsage: null });
+      writeTickFile({ maxUsage: 90 }, file);
+      expect(readTickFile(file)).toMatchObject({ maxUsage: 90 });
+    });
     it('from absent, a resetAt-only patch creates the file with haltAfter 3', () => {
       const file = join(dir, 'settings', 'tick.json');
       writeTickFile({ resetAt: { '/p': T(1) } }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
     });
 
     it('from absent, a haltAfter-only patch writes an empty resetAt', () => {
       const file = join(dir, 'tick.json');
       writeTickFile({ haltAfter: 5 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 5, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: {} });
+      expect(onDisk(file)).toEqual({ haltAfter: 5, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {} });
     });
 
     it('patching haltAfter keeps an existing resetAt', () => {
       const file = withFile({ haltAfter: 3, resetAt: { '/p': T(1), '/q': T(2) } });
       writeTickFile({ haltAfter: 7 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: { '/p': T(1), '/q': T(2) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1), '/q': T(2) } });
     });
 
     it('patching one resetAt key keeps the others, and the file’s haltAfter', () => {
       const file = withFile({ haltAfter: 6, resetAt: { '/p': T(1), '/q': T(2) } });
       writeTickFile({ resetAt: { '/p': T(9) } }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: { '/p': T(9), '/q': T(2) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(9), '/q': T(2) } });
     });
 
     it('patching one cap keeps haltAfter, resetAt and the other cap', () => {
       const file = withFile({ haltAfter: 6, maxPrs: 4, resetAt: { '/p': T(1) } });
       writeTickFile({ maxPlans: 4 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 4, lowRiskAutoMerge: false, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 4, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
       writeTickFile({ maxPrs: 1 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 1, lowRiskAutoMerge: false, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 1, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
     });
 
     it('clamps an out-of-range cap to the nearest bound', () => {
@@ -283,7 +320,7 @@ describe('readTickFile / writeTickFile', () => {
     it('writes a trailing newline and 2-space JSON, like the other settings files', () => {
       const file = join(dir, 'tick.json');
       writeTickFile({ haltAfter: 4 }, file);
-      expect(readFileSync(file, 'utf8')).toBe('{\n  "haltAfter": 4,\n  "maxPlans": 3,\n  "maxPrs": 2,\n  "lowRiskAutoMerge": false,\n  "resetAt": {}\n}\n');
+      expect(readFileSync(file, 'utf8')).toBe('{\n  "haltAfter": 4,\n  "maxPlans": 3,\n  "maxPrs": 2,\n  "lowRiskAutoMerge": false,\n  "maxUsage": null,\n  "resetAt": {}\n}\n');
     });
   });
 });
