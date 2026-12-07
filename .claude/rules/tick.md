@@ -17,9 +17,8 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
   UNREADABLE is an
   I/O error that is not ENOENT, text that is not JSON, or JSON that is not a plain object (stricter than `jira.json`, which reads a non-object as empty: a
   hand-edit in flight is not "3, no resets"). An unreadable file is never replaced — both POSTs throw `TickFileUnreadable` BEFORE any write and answer `409`,
-  leaving the file byte-identical; `GET /api/ticks` answers `config.source: "unreadable"` with `haltAfter` 3 and the caps 3 and 2, `lowRiskAutoMerge`
-  false and `maxUsage` null (off) for display only; and `tick.mjs decide` answers `idle`, so no project ticks until a person fixes it. `haltAfter` is an
-  integer 1–10
+  leaving the file byte-identical; `GET /api/ticks` answers `config.source: "unreadable"` with `haltAfter` 3 and the caps 3 and 2, `lowRiskAutoMerge` false and
+  `maxUsage` null (off) for display only; and `tick.mjs decide` answers `idle`, so no project ticks until a person fixes it. `haltAfter` is an integer 1–10
   (`TICK_HALT_LIMITS`), and so are `maxPlans` and `maxPrs` (`TICK_CAP_LIMITS`, the tool's `CAP_MIN`/`CAP_MAX` hand copy, pinned by twin `CAP_CLAMP` tables):
   a non-integer in the FILE reads as that key's default, in a POST body it is a `400` naming the key; a number outside the range clamps; `lowRiskAutoMerge`
   is a boolean read as `true` only for a literal `true` (`"true"`, `1`, absent are `false`), a POST body that carries a non-boolean is

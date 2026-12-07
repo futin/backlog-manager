@@ -531,9 +531,8 @@ says what is stored), and the page switch in the band. The Runs band's range con
 layout switch asks for `track` (§8.11), so the surfaces disagree through a prop (the design spec's §12.1) and not through a second class family. The on/off rows
 take `Switch`. A number is a stepper: `NumberField`'s ladder mode, `−` and `+` over a fixed ladder with no textbox — the watchdog's three knobs and the tick
 breaker's three — because the server clamps what it accepts and a free field would offer values it will not keep. The one exception is the tick card's
-`Five-hour usage cap`
-row: a free 1–100 `NumberField` paired with an off `Switch`, because a percentage does not fit a ladder, and the row clamps and rounds what it posts. A hint
-longer than one line goes behind an `ⓘ
+`Five-hour usage cap` row: a free 1–100 `NumberField` paired with an off `Switch`, because a percentage does not fit a ladder, and the row clamps and rounds
+what it posts. A hint longer than one line goes behind an `ⓘ
 more` button on the row (`SettingsRow`'s `more`: closed by default, `aria-expanded`, the text revealed under the row); the merge-mode doctrine and the PR
 defaults live there. Two choices are not a row: the theme picker is a full-width track of picture cards under its own label (`.set-themes`), each a miniature of
 the board in that theme (`.set-theme-board`) over its name, and the default merge mode is three icon cards (`.set-merge-cards`: a glyph, a title and one line

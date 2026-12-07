@@ -446,9 +446,8 @@ once, and a remote is offered only if its dashboard answers, its board (`GET <bm
 `usage/profile` routes, cached 60 s per dashboard and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
 
 `GET /api/dashboards/usage` answers `{ usage: HomeUsageReading | null }` — home's five-hour window (`{ fiveHour: { pct, resetsAt }, fetchedAt }`) for
-`tick.mjs`'s
-usage cap (gate 3d, [skills.md](skills.md)). Read-only, unguarded and always a `200`; `usage` is `null` for BM_AGENTS off, an unreachable home, a stale reading
-and a `resetsAt` at or before now, and the body is wrapped because Nest sends a bare `null` as an empty body.
+`tick.mjs`'s usage cap (gate 3d, [skills.md](skills.md)). Read-only, unguarded and always a `200`; `usage` is `null` for BM_AGENTS off, an unreachable home, a
+stale reading and a `resetsAt` at or before now, and the body is wrapped because Nest sends a bare `null` as an empty body.
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
