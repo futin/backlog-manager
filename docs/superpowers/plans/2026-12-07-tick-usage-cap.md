@@ -51,8 +51,12 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
 - Modify: `server/src/tick/tick-breaker.util.ts` (`TickFileRead` ~93, reader ~141, `writeTickFile` ~171)
 - Modify: `server/src/tick/tick.service.ts` (`TickConfigPatch`, `payload()` config build)
 - Modify: `server/src/tick/tick.controller.ts` (`config()` ~36)
-- Modify: `client/src/lib/ticks.ts` (`TickConfigPatch` ~15)
+- Modify: `client/src/lib/ticks.ts` (`TickConfigPatch` ~15; `isTicksPayload` is left alone on purpose — server and client ship together, and the card reads a
+  non-number `maxUsage` as off)
 - Test: `test/tick/tick-breaker.test.ts`, `test/tick/tick-routes.test.ts`
+- Modify (typed `TickConfig` fixtures, each gains `maxUsage: null` so typecheck stays clean — tsconfig includes `test/**`):
+  `test/settings/settings-tick.test.tsx:33`, `test/tick/ticks-hook.test.tsx:16`, `test/tick/ticks-lib.test.ts:136`, `test/tick/tick-monitor.test.tsx:31`,
+  `test/board/poll-coalescing.test.tsx:79`
 
 **Interfaces:**
 - Produces: `TICK_USAGE_LIMITS = { min: 1, max: 100, default: 80 }` (`default` is the card's switch-on value only, never a read fallback);
@@ -66,18 +70,23 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
   - "carries maxUsage": file `{ maxUsage: 70, haltAfter: 4 }`; `writeTickFile({ resetAt: { '/p': <iso> } })` → file still has `maxUsage: 70`;
     `writeTickFile({ maxPrs: 3 })` → still `70`; `writeTickFile({ maxUsage: null })` → raw JSON has `"maxUsage": null` and reads back `null`;
     `writeTickFile({ maxUsage: 90 })` → `90`.
+  - **Writer key order (decided):** the writer ALWAYS emits `maxUsage`, `null` when the file has none and the patch omits it, placed after
+    `lowRiskAutoMerge` and before `resetAt`. Update these existing exact-shape assertions to carry `maxUsage: null` in that position:
+    `test/tick/tick-breaker.test.ts:135` (`readTickFile` of `{}`), `:208-234` (five `onDisk` `toEqual`s), `:286` (the byte-level file string gains
+    `\n  "maxUsage": null,` after `"lowRiskAutoMerge": false,`).
 - [ ] **Step 2: Failing tests in `test/tick/tick-routes.test.ts`**
   - `POST /api/ticks/config {maxUsage: 85}` → 200, `config.maxUsage === 85`, file has 85.
   - `{maxUsage: null}` → 200, `config.maxUsage === null`.
   - `{maxUsage: 0}`, `{maxUsage: 101}`, `{maxUsage: 79.5}`, `{maxUsage: '80'}` → 400 `{ error: 'maxUsage must be an integer 1–100 or null' }`, file unchanged.
   - `{maxUsage: 85}` against an unreadable file → 409, file byte-identical.
   - `GET /api/ticks` with no file → `config.maxUsage === null`; unreadable file → `config.maxUsage === null`.
+  - Update the existing `config` `toEqual`s at `test/tick/tick-routes.test.ts:236`, `:281`, `:289` to carry `maxUsage: null`.
 - [ ] **Step 3: Run** `pnpm exec jest test/tick/tick-breaker.test.ts test/tick/tick-routes.test.ts` — expect the new cases FAIL.
-- [ ] **Step 4: Implement** the reader rule (`readUsageCap(v: unknown): number | null` beside `clampSetting`), the writer carry-over (`'maxUsage' in patch`
-  semantics: `undefined` keeps, `null` stores null), the controller branch (its own key check, not `CONFIG_KEYS`; still counts toward "nothing to set"), the
+- [ ] **Step 4: Implement** the reader rule (`readUsageCap(v: unknown): number | null` beside `clampSetting`), the writer carry-over (`patch.maxUsage !== undefined`,
+  as the existing keys do: `undefined` keeps, `null` stores null), the controller branch (its own key check, not `CONFIG_KEYS`; still counts toward "nothing to set"), the
   payload field, and both `TickConfigPatch` types. Update `tick-breaker.util.ts`'s and `tick.service.ts`'s header comments where they list the keys.
 - [ ] **Step 5: Run** the same command → PASS; `pnpm run typecheck` → clean.
-- [ ] **Step 6: Commit** `feat(tick): store a five-hour usage cap in tick.json` (add the six files by path).
+- [ ] **Step 6: Commit** `feat(tick): store a five-hour usage cap in tick.json` (add every file in Task 1's Files list by path).
 
 ### Task 2: the skill's twin reader
 
@@ -90,10 +99,10 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
 - Produces: `readTickSettings()` ok answer gains `maxUsage: number | null` (missing file → `null`); exports `USAGE_MIN = 1`, `USAGE_MAX = 100`.
 
 - [ ] **Step 1: Failing test** — `USAGE_CLAMP` with exactly Task 1's rows, comment naming `test/tick/tick-breaker.test.ts` as its pinned twin; plus missing
-  file → `maxUsage: null`.
+  file → `maxUsage: null`. Update the existing exact `deepEqual` at `tick-breaker.test.mjs:97` (`readTickSettings` of `{}`) to carry `maxUsage: null`.
 - [ ] **Step 2: Run** `node --test skills/backlog-tick/tools/tick-breaker.test.mjs` → new cases FAIL.
-- [ ] **Step 3: Implement** in `tick-breaker.mjs`, twin comment naming `readUsageCap` in `server/src/tick/tick-breaker.util.ts`. `status --json`'s `caps`
-  gains `maxUsage` (check `tick.mjs`'s status builder reads it from settings; extend its existing status test if one asserts `caps` exactly).
+- [ ] **Step 3: Implement** in `tick-breaker.mjs`, twin comment naming `readUsageCap` in `server/src/tick/tick-breaker.util.ts`. No `caps` echo of
+  `maxUsage` (the decide JSON's `caps` shape is pinned in prose at `.claude/rules/skills.md` and `docs/subsystems/skills.md`, and the reason string is enough).
 - [ ] **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `feat(tick): read the usage cap in tick.mjs's settings twin`.
 
@@ -110,7 +119,8 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
   `UsageHoldService.homeFiveHour(nowMs: number): Promise<HomeUsageReading | null>`; route answers `{ usage: HomeUsageReading | null }`.
 
 - [ ] **Step 1: Failing service tests** (stub `DashboardsService`, `DashboardStatusService`, `UsageService` the way the existing `usage-hold.test.ts` does):
-  - home enabled + reachable, usage `fiveHour {pct: 87.4, resetsAt: now+1h}`, age 30 s → `{ fiveHour: { pct: 87.4, resetsAt }, fetchedAt: <now−30 s ISO> }`.
+  - home enabled + reachable, usage `fiveHour {pct: 87.4, resetsAt: now+1h}`, stub's own `fetchedAt` now − 45 s, `ageMs`
+    30_000 → `{ fiveHour: { pct: 87.4, resetsAt }, fetchedAt: <now−45 s ISO> }` (the reading's own `fetchedAt` passes through; `ageMs` only judges staleness).
   - "past resetsAt is no reading": `resetsAt` = now − 1 s → `null`; `resetsAt` = now exactly → `null`.
   - `resetsAt: null` → reading returned with `resetsAt: null`.
   - home `cfg.enabled` false → `null`, and `healthOf` never called; health `reachable: false` → `null`, and `usage.read` never called.
@@ -129,7 +139,8 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
 **Files:**
 - Modify: `skills/backlog-tick/tools/tick.mjs` (header + `USAGE` ~5-16, ~67-72; arg parser ~364-370; `cmdDecide` after 3c ~471; a `USAGE_TIMEOUT_MS = 10_000`
   beside `HEALTH_TIMEOUT_MS` ~82)
-- Modify: `skills/backlog-tick/SKILL.md` (decide usage line ~37, the `idle` list ~54-55)
+- Modify: `skills/backlog-tick/SKILL.md` (§1 Decide's flag pass-through list ~31 gains `--max-usage N`; the omitted-cap clause ~33-34 gains "an omitted
+  usage cap is the board's Settings value, else off"; the `idle` list ~54-55)
 - Test: `skills/backlog-tick/tools/tick.test.mjs` (fake API helper ~131; usage-hold cases ~1375)
 
 **Interfaces:**
@@ -138,23 +149,27 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
 
 - [ ] **Step 1: Failing tests** (fake API answering `/api/health` and `/api/dashboards/usage`; pin `BM_TICK_FILE`):
   - flag 80, reading pct 87.4, resetsAt `2026-12-07T14:05:00.000Z` → `idle`, reason exactly `held: five-hour usage 87% ≥ 80% until 2026-12-07T14:05:00.000Z`.
+  - flag 80, pct 87.6 → reason starts `held: five-hour usage 87% ≥ 80%` (floor, not round).
   - flag 80, pct 80.0 → held, reason `held: five-hour usage 80% ≥ 80% until …`; pct 79.9 → not held (proceeds to the normal ladder).
   - flag 80, `resetsAt: null`, pct 90 → reason `held: five-hour usage 90% ≥ 80%` (no ` until`).
-  - no flag, `tick.json` `maxUsage: 60`, pct 65 → held with `≥ 60%`; flag `--max-usage 90` with file 60, pct 65 → not held (flag wins).
+  - no flag, `tick.json` `maxUsage: 60`, pct 65 → held with `≥ 60%`; flag `--max-usage 90` with file 60, pct 65 → not held (flag wins); flag `--max-usage 50` with file 90, pct 65 → held
+    with `≥ 50%` (flag wins downward too, so `Math.max` fails).
   - no flag, no `maxUsage` → the usage route is never requested (fake API records paths; assert absent).
-  - `usage: null` → not held; route answers 500 → not held; route hangs past the timeout → not held (use a short test override only if `tick.mjs` already
-    exposes one for timeouts; otherwise a fake that closes the socket).
-  - "files project, stack down, cap set → not held": files project, `DEAD_PORT`, flag 50 → verdict is not the usage hold.
+  - Fail-open cases each assert the verdict the ladder gives WITHOUT a cap, not merely "not held": a files project with one ready groomed task, flag 50, pct
+    99 and the route answering `usage: null` → `execute` of that task's id; same with the route answering 500 → `execute`; same with the route closing the
+    socket → `execute`. `tick.mjs` has no timeout override, so the 10 s budget is pinned by a source assertion instead: the file declares
+    `USAGE_TIMEOUT_MS = 10_000` and gate 3d's fetch passes it (not `HEALTH_TIMEOUT_MS`).
+  - "files project, stack down, cap set → not held": that same files project, `DEAD_PORT`, flag 50 → `execute` of that task's id.
   - held → no lock file written, `state.json` `recent` unchanged (never counts toward the breaker).
   - "peek exits 10 when held": `decide --peek --max-usage 80`, pct 90 → exit code 10, same reason.
   - ordering: a halted project with a cap and pct 99 → the `halted:` reason (3b first); a future `usage-hold.json` plus pct 99 → the `held: Claude usage
     limit` reason (3c first).
-  - `--max-usage 0`, `101`, `abc`, `79.5` → exit 1, stderr names `--max-usage`.
+  - `--max-usage 0`, `101`, `abc`, `79.5` → exit 1, stderr names `--max-usage`; `decide --peek --max-usage 0` → exit 1 too (not 10).
 - [ ] **Step 2: Run** `node --test skills/backlog-tick/tools/tick.test.mjs` → new cases FAIL.
-- [ ] **Step 3: Implement.** Parse the flag into `opts.maxUsage` (null when absent; range-checked 1–100). Resolve the cap after `readTickSettings` (flag ??
+- [ ] **Step 3: Implement.** Parse the flag into `opts.maxUsage` (null when absent; range-checked against Task 2's `USAGE_MIN` / `USAGE_MAX`). Resolve the cap after `readTickSettings` (flag ??
   setting). Gate 3d runs only when a cap is in force, reads the route with `USAGE_TIMEOUT_MS`, and treats any non-reading as pass. Comment the step in the
   existing 3b/3c style: why after 3c, why `idle`, why fail open, why 10 s (route cold worst case 4 s health + 5 s usage). Update the header and `USAGE`
-  text, and SKILL.md's usage line and `idle` list with the `held: five-hour usage …` reason.
+  text, and SKILL.md's pass-through list, omitted-cap clause and `idle` list with the `held: five-hour usage …` reason.
 - [ ] **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `feat(tick): hold a tick over the five-hour usage cap`.
 
@@ -171,7 +186,7 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
   - `maxUsage: null` → row `Five-hour usage cap` shows switch unchecked and the field disabled showing `80`; hint text exact (Global Constraints).
   - switch on → POST body `{ maxUsage: 80 }`; with `maxUsage: 70` switch off → POST `{ maxUsage: null }`.
   - `maxUsage: 70`, type `85` + blur → POST `{ maxUsage: 85 }`; type `150` → `{ maxUsage: 100 }`; `0` → `{ maxUsage: 1 }`; `79.5` → `{ maxUsage: 80 }`;
-    type `70` (unchanged) → no POST. None of these renders the not-saved alert.
+    type `70` (unchanged) → no POST. The fetch mock answers 400 to any out-of-range `maxUsage` body, so "no not-saved alert" is a real check.
   - unreadable config → switch and field both disabled.
 - [ ] **Step 2: Run** `pnpm exec jest test/settings/settings-tick.test.tsx` → FAIL.
 - [ ] **Step 3: Implement** with `Switch` and `NumberField` free mode (min 1, max 100, unit `% used`), the round-and-clamp in the commit handler, the
@@ -188,7 +203,9 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
   (~531, the stated exception), `docs/subsystems/invariants.md` (matching text for each rule edit), `docs/subsystems/api.md` (route list),
   `docs/subsystems/skills.md` and `docs/subsystems/board.md` wherever `usage-hold.json` / `held: Claude usage limit` / the Ticks card rows are described.
 
-- [ ] **Step 1:** `grep -rn "held: Claude usage limit\|usage-hold.json\|four keys\|dashboards/machines\|tick breaker's three" .claude docs/subsystems` and edit
+- [ ] **Step 1:** `grep -rn "held: Claude usage limit\|usage-hold.json\|four\|dashboards/machines\|breaker's three\|TickConfig" .claude docs/subsystems`
+  ("the four / keys" at `.claude/rules/tick.md:23-24` and "the tick / breaker's three" at `.claude/DESIGN.md:532-533` wrap, so grep the single words;
+  `docs/subsystems/api.md:569,573` carries the `TickConfig` shape) and edit
   each hit that describes the gate ladder, the `tick.json` keys, the dashboards route list or the card's controls. Keep each rule-file bullet's anchor link.
 - [ ] **Step 2: Run** `pnpm exec jest test/guards` → PASS (claude-rules byte budget, one-home, skill-descriptions guards).
 - [ ] **Step 3: Commit** `docs(tick): document the five-hour usage cap`.
@@ -197,4 +214,5 @@ answers `idle` when over. The Ticks card gains a switch + free 1–100 field.
 
 - [ ] **Step 1:** `pnpm run typecheck`; the jest suites above plus every `test/` file a `grep -l` for `TickConfig`, `writeTickFile`, `readTickSettings`,
   `UsageHoldService`, `TickGroup` returns; `pnpm run test:skills`.
+- Note: the `skills/` edits take effect only after commit, push and `pnpm run plugin:sync` — held for the user, not run here.
 - [ ] **Step 2:** `/ui-verify` on Settings › Backlog tick: the new row beside the existing four, switch off and on, a 3-digit value, at desktop and phone width.
