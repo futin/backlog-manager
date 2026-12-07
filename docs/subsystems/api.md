@@ -383,7 +383,9 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   is a 409 (bug-53): a stop cannot be withdrawn — the spawn has already
   been awaited by the time one could arrive — and ignoring the flag instead would read an old client's `Cancel stop` as a second stop. On a tracker project
   it also sweeps `orchestrator:queued` off every never-claimed queue item, after the stop is on file and before the spawn; a refused removal is listed in an
-  optional `unqueueFailed` (ids as `run.json` spells them) and never fails the stop — the spawned `--abort` repeats the sweep.
+  optional `unqueueFailed` (ids as `run.json` spells them) and never fails the stop — the spawned `--abort` repeats the sweep. The sweep is held to a 5 s
+  budget (`UNQUEUE_BUDGET_MS`), so the spawn waits at most that long whatever the queue's length; an id not confirmed in time is reported in `unqueueFailed`
+  like a refused one.
 - `POST /api/agents/dispatch-jira` — a Jira ticket's Run (`jira-agents.controller.ts` → `JiraDispatchService.dispatch`): reserve the key in the link store,
   optionally
   assign and transition in Jira, then spawn a session in the mapped repository. The action is a pick from the body, never derived (`execute`, `context`, `review`, `reply` or `{ skill: <id> }`); the prompt is composed server-side

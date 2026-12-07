@@ -9,6 +9,7 @@ import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from
 import { itemClaimBlock } from './dashboard-sessions.util';
 import { desktopSpawnError } from './desktop.util';
 import { executeHeldBlock } from './execute-held.util';
+import { UNQUEUE_BUDGET_MS, withinBudget } from './unqueue-budget.util';
 import { machineChoiceBlock, remoteDefaultModel, remoteGateBlock } from './machine-choice.util';
 import { DashboardStatusService } from './dashboard-status.service';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
@@ -285,6 +286,12 @@ function headless(result: ItemDispatchResult): AgentDispatchResult {
 
 @Injectable()
 export class AgentsService {
+  /**
+   * The queue sweep's budget (`UNQUEUE_BUDGET_MS`). Mutable so a suite can shrink it to tens of milliseconds — the same seam `GithubSource.settleMs` is —
+   * because a case about the budget running out would otherwise wait out five real seconds, or fake a clock the HTTP stack under supertest also runs on.
+   */
+  unqueueBudgetMs = UNQUEUE_BUDGET_MS;
+
   constructor(
     private readonly orchestrator: OrchestratorService,
     /**
@@ -1621,22 +1628,43 @@ export class AgentsService {
    *
    * Sequential, not parallel: every removal lands on its own item's chain
    * anyway, and one request at a time is the kinder shape against a rate limit
-   * this sweep may be the thing that hits. A refusal and a thrown error are the
-   * same answer — the id goes on the list and the next item is still tried.
+   * this sweep may be the thing that hits.
+   *
+   * **Held to one budget for the whole sweep (#708), `unqueueBudgetMs`.** The
+   * abort spawns only after this returns, and each removal is bounded only by
+   * the client's 10 s per-call deadline, so an unbounded loop made the delay
+   * before the run actually ends grow with queue length times GitHub latency.
+   * Three answers put an id on the list, and all three mean the same thing —
+   * "not confirmed here, the abort's sweep will try again": a refusal, a thrown
+   * error, and a removal not confirmed within the budget. On the third the
+   * sweep ends: that id and every never-claimed entry after it are listed
+   * without being asked, and so is any entry whose turn comes after the
+   * deadline has passed. The abandoned call is NOT cancelled — it keeps running
+   * on its own item's write chain and may still land after this returns. That
+   * is safe because a removal is idempotent (a 404 is success) and the
+   * `--abort` session repeats the sweep over `unclaimedQueueItems`; the
+   * listing only means this request could not confirm it.
    */
   private async unqueue(project: string, run: OrchestratorRun): Promise<string[]> {
     const lookup = this.items.writerFor(project);
     if (lookup.kind !== 'writer') return [];
 
+    const deadline = Date.now() + this.unqueueBudgetMs;
+    const pending = run.queue.filter((entry) => entry.claim === undefined).map((entry) => entry.id);
     const failed: string[] = [];
-    for (const entry of run.queue) {
-      if (entry.claim !== undefined) continue;
-      try {
-        const outcome = await lookup.writer.queue(lookup.project, lookup.marker, { project, id: entry.id, queued: false });
-        if (!outcome.ok) failed.push(entry.id);
-      } catch {
-        failed.push(entry.id);
+    for (let i = 0; i < pending.length; i += 1) {
+      const id = pending[i];
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        failed.push(...pending.slice(i));
+        break;
       }
+      const answer = await withinBudget(lookup.writer.queue(lookup.project, lookup.marker, { project, id, queued: false }), remaining);
+      if (answer === 'timeout') {
+        failed.push(...pending.slice(i));
+        break;
+      }
+      if (answer !== 'ok') failed.push(id);
     }
     return failed;
   }
