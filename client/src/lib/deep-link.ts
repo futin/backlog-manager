@@ -1,6 +1,6 @@
 import { SECTIONS, type Section } from './sections';
 import type { RunsMode } from './runs-mode';
-import { SETTINGS_SCOPES, type SettingsScope } from './settings';
+import { SETTINGS_SCOPES, aliasScope, type SettingsScope } from './settings';
 import { isGithubPage, type GithubPage } from './source-page';
 import { isJiraKey } from '../../../shared/types';
 
@@ -36,7 +36,7 @@ export function readDeepLink(search: string): DeepLink {
   const section = SECTIONS.includes(raw as Section) ? (raw as Section) : null;
   const page = params.get('runs');
   const runsMode = section === 'runs' && page !== null && Object.hasOwn(RUNS_PAGES, page) ? RUNS_PAGES[page] : null;
-  const scope = params.get('settings');
+  const scope = aliasScope(params.get('settings'));
   const settingsScope = section === 'settings' && SETTINGS_SCOPES.includes(scope as SettingsScope) ? (scope as SettingsScope) : null;
   const key = params.get('ticket');
   const ticket = section === 'jira' && key !== null && isJiraKey(key) ? key : null;

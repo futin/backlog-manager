@@ -164,8 +164,8 @@ describe('the Time zone card, by page', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => cleanup());
 
-  async function renderView(scope: 'local' | 'shared') {
-    if (scope === 'shared') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'shared' }));
+  async function renderView(scope: 'general' | 'dashboards') {
+    if (scope === 'dashboards') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'dashboards' }));
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -180,17 +180,17 @@ describe('the Time zone card, by page', () => {
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
-  it('is on Shared, under the tick breaker', async () => {
+  it('is on General, under the tick breaker', async () => {
     stubFetch({ get: { timeZone: null } });
-    await renderView('shared');
+    await renderView('general');
     await screen.findByRole('combobox', { name: 'Time zone' });
 
     expect(titles().indexOf('Time zone')).toBe(titles().indexOf('Backlog tick') + 1);
   });
 
-  it('is not on Local', async () => {
+  it('is not on Dashboards', async () => {
     stubFetch({ get: { timeZone: null } });
-    await renderView('local');
+    await renderView('dashboards');
 
     expect(titles()).not.toContain('Time zone');
     expect(screen.queryByRole('combobox', { name: 'Time zone' })).toBeNull();

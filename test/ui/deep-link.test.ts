@@ -37,14 +37,21 @@ describe('the Settings page', () => {
     expect(readDeepLink('?section=settings&settings=shared')).toEqual({
       section: 'settings',
       runsMode: null,
-      settingsScope: 'shared',
+      settingsScope: 'general',
       ticket: null,
       githubPage: null
     });
     expect(readDeepLink('?section=settings&settings=local')).toEqual({
       section: 'settings',
       runsMode: null,
-      settingsScope: 'local',
+      settingsScope: 'general',
+      ticket: null,
+      githubPage: null
+    });
+    expect(readDeepLink('?section=settings&settings=general')).toEqual({
+      section: 'settings',
+      runsMode: null,
+      settingsScope: 'general',
       ticket: null,
       githubPage: null
     });
@@ -77,6 +84,7 @@ describe('the Settings page', () => {
 
   it('ignores a scope beside any other section, or beside none', () => {
     expect(readDeepLink('?section=runs&settings=shared')).toEqual({ section: 'runs', runsMode: null, settingsScope: null, ticket: null, githubPage: null });
+    expect(readDeepLink('?section=runs&settings=general')).toEqual({ section: 'runs', runsMode: null, settingsScope: null, ticket: null, githubPage: null });
     expect(readDeepLink('?settings=shared')).toEqual({ section: null, runsMode: null, settingsScope: null, ticket: null, githubPage: null });
   });
 

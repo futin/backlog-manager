@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 import type { ComponentType } from 'react';
 
 import { App } from '../../client/src/App';
+import { NoGitlab } from '../helpers/no-gitlab';
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { ProjectsProvider } from '../../client/src/hooks/ProjectsContext';
 import { JIRA_STATUS_FLOOR_MS } from '../../client/src/hooks/useJira';
@@ -289,7 +290,7 @@ describe("the shell's hold-and-fall", () => {
   });
 });
 
-describe('Settings › Local › Opens on', () => {
+describe('Settings › General › Opens on', () => {
   const RealSettingsView = (jest.requireActual('../../client/src/components/settings/SettingsView') as { default: ComponentType }).default;
 
   function renderSettings(): void {
@@ -297,7 +298,9 @@ describe('Settings › Local › Opens on', () => {
       <SettingsProvider>
         <JiraProvider>
           <ProjectsProvider>
-            <RealSettingsView />
+            <NoGitlab>
+              <RealSettingsView />
+            </NoGitlab>
           </ProjectsProvider>
         </JiraProvider>
       </SettingsProvider>

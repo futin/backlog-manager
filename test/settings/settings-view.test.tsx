@@ -103,8 +103,8 @@ describe('SettingsView', () => {
    * parameter. The band's switch (spec §3) writes the same field, and the cases
    * that exercise it click it directly.
    */
-  async function renderView(scope: SettingsScope = 'local') {
-    if (scope !== 'local') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: scope }));
+  async function renderView(scope: SettingsScope = 'general') {
+    if (scope !== 'general') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: scope }));
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -292,30 +292,22 @@ describe('SettingsView', () => {
   });
 
   /*
-   * task-42 — the split itself (Local and Shared; Dashboards joined later as a third page). What these cases pin is the claim the whole feature rests on:
-   * the PAGE is the scope, so no card can mix backends and no card appears on both pages.
+   * Two pages: General holds every card that is not the machines list (task 1 of settings-by-product draws the old Local and Shared cards in one column,
+   * each card's own pill saying where it saves), and Dashboards is the machines list. What these cases pin is that no card appears on both.
    *
    * Asserted both ways round on purpose. A presence check alone would pass on
    * a build that rendered every card on every page and merely added a band
    * pill — which is precisely the shape a half-done version of this change
    * takes, and precisely the shape that would make the pill a lie.
    */
-  describe('the three pages (task-42)', () => {
-    it('renders only the per-device cards on Local', async () => {
+  describe('the two pages (settings-by-product task 1)', () => {
+    it('renders every former Local and Shared card on General — and not the Dashboards card, which is a page of its own', async () => {
       await renderView();
 
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch']) expect(groupTitles()).toContain(title);
-      expect(groupTitles()).not.toContain('Orchestrator watchdog');
-      expect(groupTitles()).not.toContain('Dashboards');
-    });
-
-    it('renders only the host-backed cards on Shared — and not the Dashboards card, which is a page of its own', async () => {
-      await renderView('shared');
-
-      for (const title of ['Sources', 'Orchestrator watchdog', 'Backlog tick']) expect(groupTitles()).toContain(title);
+      for (const title of ['Sources', 'Display', 'Board', 'Orchestrator', 'Dispatch', 'Orchestrator watchdog', 'Backlog tick']) expect(groupTitles()).toContain(title);
       // The Trackers card was split by subject (source-sections spec): its sync pickers live on GitHub › Settings, the rest on the Sources card.
       expect(groupTitles()).not.toContain('Trackers');
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch', 'Dashboards']) expect(groupTitles()).not.toContain(title);
+      expect(groupTitles()).not.toContain('Dashboards');
     });
 
     /*
@@ -323,7 +315,7 @@ describe('SettingsView', () => {
       band's pill a lie, and a `Dashboards` card on Shared would be the page twice. Asserted by what is absent as well as by what is present, for the
       reason the two cases above give.
     */
-    it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of Local’s or Shared’s cards', async () => {
+    it('renders only the Dashboards page on Dashboards: the Suggest group and the machine list, none of General’s cards', async () => {
       answerDashboards();
       await renderView('dashboards');
       await waitFor(() => expect(document.querySelectorAll('.dash-page-row').length).toBeGreaterThan(0));
@@ -342,20 +334,17 @@ describe('SettingsView', () => {
       exists to refuse.
     */
     /*
-      Spec §3's override of the old "the rail is the only switch" rule: the band carries a `Local | Shared | Dashboards` switch, and its sub-line says where
+      Spec §3's override of the old "the rail is the only switch" rule: the band carries a `General | Dashboards` switch, and its sub-line says where
       the page saves. The old band pill moved onto each card (`groupPills`).
     */
     const subLine = (): string => document.querySelector('.ui-band-sub')?.textContent ?? '';
 
-    it('says where Local saves in the band sub-line', async () => {
+    it('says on General that each card says where it saves', async () => {
       await renderView();
-      expect(subLine()).toBe('saves in this browser only');
+      expect(subLine()).toBe('each card says where it saves');
     });
 
-    it('says Shared and Dashboards save on this machine', async () => {
-      await renderView('shared');
-      expect(subLine()).toBe('saved on this machine');
-      cleanup();
+    it('says Dashboards saves on this machine', async () => {
       answerDashboards();
       await renderView('dashboards');
       expect(subLine()).toBe('saved on this machine');
@@ -364,46 +353,48 @@ describe('SettingsView', () => {
     it('switches page from the band and the sub-line follows', async () => {
       await renderView();
       const sw = screen.getByRole('group', { name: 'Settings page' });
-      expect(within(sw).getByRole('button', { name: 'Local' })).toHaveAttribute('aria-pressed', 'true');
-      await userEvent.click(within(sw).getByRole('button', { name: 'Shared' }));
-      expect(groupTitles()).toContain('Sources');
+      expect(within(sw).getByRole('button', { name: 'General' })).toHaveAttribute('aria-pressed', 'true');
+      answerDashboards();
+      await userEvent.click(within(sw).getByRole('button', { name: 'Dashboards' }));
+      expect(groupTitles()).not.toContain('Sources');
       expect(subLine()).toBe('saved on this machine');
-      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').settingsScope).toBe('shared');
-      await userEvent.click(within(sw).getByRole('button', { name: 'Local' }));
+      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').settingsScope).toBe('dashboards');
+      await userEvent.click(within(sw).getByRole('button', { name: 'General' }));
       expect(groupTitles()).toContain('Display');
-      expect(subLine()).toBe('saves in this browser only');
+      expect(subLine()).toBe('each card says where it saves');
     });
 
     // The title is the page's own name and does not change with the scope; the subtitle is the sentence that says what is on the page, so it must differ.
     it('titles every page Settings and gives each its own subtitle', async () => {
       const sub = (): string | null => document.querySelector('.ui-band-sub')?.textContent ?? null;
       const subs: Array<string | null> = [];
-      for (const scope of ['local', 'shared', 'dashboards'] as const) {
+      for (const scope of ['general', 'dashboards'] as const) {
+        if (scope === 'dashboards') answerDashboards();
         await renderView(scope);
         expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('ui-band-title');
         subs.push(sub());
         cleanup();
         localStorage.clear();
       }
-      // Local says browser, the other two say machine: two distinct sentences, and the title never moves.
-      expect(subs).toEqual(['saves in this browser only', 'saved on this machine', 'saved on this machine']);
+      // Two distinct sentences, and the title never moves.
+      expect(subs).toEqual(['each card says where it saves', 'saved on this machine']);
     });
 
     /*
       Inverted by spec §3: this case used to assert the page offers NO control that changes the page (the rail's tree was the only switch). The band now has
-      one, on every page, and it is the same control on all three.
+      one, on every page, and it is the same control on both.
     */
     it('offers the page switch on every page', async () => {
       await renderView();
-      for (const scope of ['local', 'shared', 'dashboards'] as const) {
-        if (scope !== 'local') {
+      for (const scope of ['general', 'dashboards'] as const) {
+        if (scope !== 'general') {
           cleanup();
           if (scope === 'dashboards') answerDashboards();
           await renderView(scope);
         }
         const sw = screen.getByRole('group', { name: 'Settings page' });
-        expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['Local', 'Shared', 'Dashboards']);
-        expect(within(sw).getByRole('button', { name: scope === 'local' ? 'Local' : scope === 'shared' ? 'Shared' : 'Dashboards' })).toHaveAttribute('aria-pressed', 'true');
+        expect(within(sw).getAllByRole('button').map((b) => b.textContent)).toEqual(['General', 'Dashboards']);
+        expect(within(sw).getByRole('button', { name: scope === 'general' ? 'General' : 'Dashboards' })).toHaveAttribute('aria-pressed', 'true');
       }
     });
 
@@ -424,7 +415,7 @@ describe('SettingsView', () => {
       everything on it is the host's, and beside the field that sets it the
       link also becomes self-explaining.
     */
-    it('keeps the dashboard link and its open control together on Local', async () => {
+    it('keeps the dashboard link and its open control together on General', async () => {
       await renderView();
 
       const dispatch = [...document.querySelectorAll('.set-group')].find((el) => el.querySelector('.ui-sheet-title')?.textContent === 'Dispatch');
@@ -432,11 +423,8 @@ describe('SettingsView', () => {
       expect(within(dispatch as HTMLElement).getByRole('link', { name: /open dashboard/ })).toHaveAttribute('href', 'http://127.0.0.1:5174');
     });
 
-    it('leaves the Shared and Dashboards pages with no dashboard-link control', async () => {
-      await renderView('shared');
-      expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
-
-      cleanup();
+    it('leaves the Dashboards page with no dashboard-link control', async () => {
+      answerDashboards();
       await renderView('dashboards');
       await screen.findByText(/connected/);
       expect(screen.queryByRole('link', { name: /open dashboard/ })).toBeNull();
@@ -881,7 +869,7 @@ describe('SettingsView', () => {
       the card exists on Local and holds its own two rows rather than having
       shed them into the Dispatch card beside it.
     */
-    it('holds its own two rows on the Local page', async () => {
+    it('holds its own two rows on the General page', async () => {
       await renderView();
 
       expect(groupTitles()).toContain('Orchestrator');
@@ -982,46 +970,35 @@ describe('SettingsView', () => {
      * and the scope is the half that says whether changing a setting affects
      * anybody else.
      */
-    it("renders the Local page's four cards, each with its own scope", async () => {
+    it("renders General's cards in order, each with its own scope", async () => {
       await renderView();
-      expect(groupTitles()).toEqual(['Display', 'Board', 'Orchestrator', 'Dispatch']);
-      // The scope moved from the sub-line to a pill beside the title (spec §4.10), so Local cards draw no sub-line and every one carries `this browser`.
+      // Sources first, then the former Local cards, then the rest of the former Shared cards (settings-by-product task 1, interim).
+      expect(groupTitles()).toEqual([
+        'Sources',
+        'Display',
+        'Board',
+        'Orchestrator',
+        'Dispatch',
+        'Orchestrator watchdog',
+        'Backlog tick',
+        'Time zone',
+        'Reviewer',
+        'Orchestrator plugins'
+      ]);
+      // The scope is a pill beside the title (spec §4.10), so no card draws a sub-line.
       expect(groupScopes()).toEqual([]);
-      expect(groupPills()).toEqual(['this browser', 'this browser', 'this browser', 'this browser']);
-    });
-
-    /*
-      Both pages asserted, because the five cards that used to sit on one page
-      are now two sets and an exact list of one set alone would pass on a build
-      that had lost the other outright. The scopes are asserted beside the
-      titles for the reason task-39 gave: a list of titles alone would pass on
-      a page that had dropped every scope, and the scope is the half that says
-      whether changing a setting affects anybody else.
-
-      On Local every scope is the same three words, which looks redundant and
-      is not: the PAGE says `this browser` in its pill and each card says
-      `this device`, and the day a card on this page says anything else it is a
-      card on the wrong page.
-    */
-    it("renders the Shared page's four cards, each with its own scope", async () => {
-      await renderView('shared');
-      // `Trackers` joined the pair in task-45: a third host-backed report, in
-      // the same column as `Claude Agents` because both report and neither
-      // sets. An exact list rather than a `toContain` for the reason the
-      // comment above gives — a build that lost one card outright would pass
-      // the looser check.
-      // `Backlog tick` joined in the tick breaker, under the watchdog in the left column (the two controls), so it renders second.
-      // `Dashboards` joined in multi-dashboard task 11, absorbed `Claude Agents` (whose dispatch report became its Home row) and then left for a
-      // Settings page of its own, which is why Shared draws no dispatch line at all.
-      // `Time zone` joined in #241, under the tick breaker in the same column — the third host control.
-      // `Sources` replaced `Trackers` in the source-sections change and comes FIRST: the spec puts it at the page's top, so the one host report now
-      // opens the left column and the three controls moved to the right. `Trackers` is gone from this page — its pickers are GitHub › Settings'.
-      // `Reviewer` joined in reviewer coverage task 11, under the time zone — a fourth host control, its file `review.json` on the API host.
-      // `Orchestrator plugins` joined in #625, last — a fifth host control, its file `headless.json` on the API host.
-      expect(groupTitles()).toEqual(['Sources', 'Orchestrator watchdog', 'Backlog tick', 'Time zone', 'Reviewer', 'Orchestrator plugins']);
-      // Task 9 of the app restyle: Shared's cards state their scope with the `this machine` pill, as Local's say `this browser`, and draw no sub-line.
-      expect(groupScopes()).toEqual([]);
-      expect(groupPills()).toEqual(['this machine', 'this machine', 'this machine', 'this machine', 'this machine', 'this machine']);
+      expect(groupPills()).toEqual([
+        'this machine',
+        'this browser',
+        'this browser',
+        'this browser',
+        'this browser',
+        'this machine',
+        'this machine',
+        'this machine',
+        'this machine',
+        'this machine'
+      ]);
     });
 
     /** And the same rows inside them — the three cards this file owns outright.
@@ -1033,7 +1010,7 @@ describe('SettingsView', () => {
       three per-device ones moved to the new `Dispatch` card on Local and the
       status row stayed behind, which is exactly what these two cases now say.
     */
-    it('groups the same rows it grouped before, on the Local page', async () => {
+    it('groups the same rows it grouped before, on the General page', async () => {
       await renderView();
       expect(rowNamesIn('Display')).toEqual(['Theme', 'Density', 'Text size', 'Content width', 'Opens on']);
       expect(rowNamesIn('Board')).toEqual(['Archive after']);
@@ -1049,7 +1026,7 @@ describe('SettingsView', () => {
       ]);
     });
 
-    it('puts the dispatch status line in Home’s detail on the Dashboards page, and none on Shared', async () => {
+    it('puts the dispatch status line in Home’s detail on the Dashboards page, and none on General', async () => {
       answerDashboards();
       await renderView('dashboards');
       await waitFor(() => expect(document.querySelector('.dash-page-detail')).not.toBeNull());
@@ -1057,7 +1034,7 @@ describe('SettingsView', () => {
       expect(within(detail).getByText(/^dispatch/, { selector: '.dash-page-status' })).toBeInTheDocument();
 
       cleanup();
-      await renderView('shared');
+      await renderView();
       expect(screen.queryByText('Dispatch', { selector: '.set-name' })).toBeNull();
     });
 

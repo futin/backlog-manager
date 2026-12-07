@@ -115,7 +115,7 @@ function stubFetch(opts: { watchdog: WatchdogStatus | 'reject' | 'pending'; onCo
  * that changes it (the rail's tree is the only one).
  */
 function storeSharedPage(): void {
-  localStorage.setItem('backlog-manager.settings', JSON.stringify({ settingsScope: 'shared' }));
+  localStorage.setItem('backlog-manager.settings', JSON.stringify({ settingsScope: 'general' }));
 }
 
 function renderView(): void {

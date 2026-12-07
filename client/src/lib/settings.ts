@@ -47,10 +47,10 @@ export type Landing = Section | 'last';
  * readers — the rail's tree and `SettingsView` itself — already sit inside
  * `SettingsProvider`, so a second store beside the context would be a second
  * mechanism for no gain. Per device because it is a VIEW POSITION and not a
- * preference about the work: the laptop left on Shared and the phone opening
- * on Local cost nothing and mean nothing to each other.
+ * preference about the work: the laptop left on Dashboards and the phone opening
+ * on General cost nothing and mean nothing to each other.
  */
-export type SettingsScope = 'local' | 'shared' | 'dashboards';
+export type SettingsScope = 'general' | 'dashboards';
 
 /**
  * The page's measure. `fixed` keeps the drawn one (820 px, or 1280 px for
@@ -225,7 +225,7 @@ export const DEFAULT_SETTINGS: Settings = {
   prFixDefault: false,
   prLowRiskAutoMergeDefault: false,
   staleDays: 30,
-  settingsScope: 'local',
+  settingsScope: 'general',
   contentWidth: 'fixed',
   jiraDefaultAction: 'execute',
   jiraDefaultPermission: ''
@@ -346,7 +346,15 @@ const DENSITIES = ['comfortable', 'compact'] as const;
  * home each, so a third member cannot be added in one place only and leave a
  * control offering an option the validator throws away on the next load.
  */
-export const SETTINGS_SCOPES: readonly SettingsScope[] = ['local', 'shared', 'dashboards'];
+export const SETTINGS_SCOPES: readonly SettingsScope[] = ['general', 'dashboards'];
+/**
+ * `local` and `shared` were pages until settings-by-product, when the card (its own pill) became the scope and the two pages merged into `general`. A pin
+ * stored by an older build, or a bookmarked `?settings=shared`, is a reader's real choice of "the main page", so it maps there instead of falling to the
+ * default by accident — the same shape as `legacyLanding` below. Exported for `readDeepLink`, which must apply the identical alias.
+ */
+export function aliasScope(v: unknown): unknown {
+  return v === 'local' || v === 'shared' ? 'general' : v;
+}
 export const CONTENT_WIDTHS: readonly ContentWidth[] = ['fixed', 'full'];
 /**
  * Every value `landing` may hold: the rail's own sections, plus `last`.
@@ -418,7 +426,7 @@ export function clampSettings(raw: unknown): Settings {
     prFixDefault: pickBool(s.prFixDefault, DEFAULT_SETTINGS.prFixDefault),
     prLowRiskAutoMergeDefault: pickBool(s.prLowRiskAutoMergeDefault, DEFAULT_SETTINGS.prLowRiskAutoMergeDefault),
     staleDays: clampDays(s.staleDays, DEFAULT_SETTINGS.staleDays, LIMITS.staleDays.min, LIMITS.staleDays.max),
-    settingsScope: pickOne(s.settingsScope, SETTINGS_SCOPES, DEFAULT_SETTINGS.settingsScope),
+    settingsScope: pickOne(aliasScope(s.settingsScope), SETTINGS_SCOPES, DEFAULT_SETTINGS.settingsScope),
     contentWidth: pickOne(s.contentWidth, CONTENT_WIDTHS, DEFAULT_SETTINGS.contentWidth),
     jiraDefaultAction: clampBoundedString(s.jiraDefaultAction, DEFAULT_SETTINGS.jiraDefaultAction, LIMITS.jiraDefaultAction.max),
     jiraDefaultPermission: pickOne(s.jiraDefaultPermission, JIRA_DEFAULT_PERMISSIONS, DEFAULT_SETTINGS.jiraDefaultPermission)

@@ -88,9 +88,9 @@ function landingOptions(jiraConfigured: boolean, drawn: DrawnSources | null, cur
 }
 
 /**
- * The Settings section (`.claude/DESIGN.md` §8.6): three pages, and the page is the scope. Local is this device only (localStorage); Shared is what the API
- * reads off the host (the sources this machine has connected, the watchdog file, the tick breaker, the time zone); Dashboards is the machines a launch can
- * run on, also the host's.
+ * The Settings section (`.claude/DESIGN.md` §8.6): two pages. General is every card that is not the machines list — each card's own pill says whether it saves in this browser (localStorage) or on
+ * the host (the API reads the sources, the watchdog file, the tick breaker, the time zone off it); Dashboards is the machines a launch can run on, also the
+ * host's. Interim shape (settings-by-product task 1): General draws the old Local and Shared pages' cards in one column until the final card set lands.
  *
  * `onOpenWatchdog` is the rail's own navigation, threaded down for the watchdog
  * group's `Live view` link (DESIGN.md §8.6): the link and the rail's Watchdog
@@ -127,21 +127,18 @@ export default function SettingsView({
         <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" skin="pill" />
       </Band>
 
-      {/* One of three pages, never a mix — the page IS the scope, so a card that mixed backends would make its pill a lie. */}
-      {scope === 'shared' ? (
-        <SharedPage onOpenWatchdog={onOpenWatchdog} onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
-      ) : scope === 'dashboards' ? (
+      {/* One of two pages. The CARD is the scope now (its pill says where it saves), so General may hold cards of both backends. */}
+      {scope === 'dashboards' ? (
         <DashboardsPage />
       ) : (
-        <LocalPage />
+        <GeneralPage onOpenWatchdog={onOpenWatchdog} onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
       )}
     </div>
   );
 }
 
 const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
-  { value: 'local', label: 'Local' },
-  { value: 'shared', label: 'Shared' },
+  { value: 'general', label: 'General' },
   { value: 'dashboards', label: 'Dashboards' }
 ];
 
@@ -150,24 +147,15 @@ const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
  * there is a change for everyone who opens this board.
  */
 const BAND_SUB: Record<SettingsScope, string> = {
-  local: 'saves in this browser only',
-  shared: 'saved on this machine',
+  general: 'each card says where it saves',
   dashboards: 'saved on this machine'
 };
 
 /**
- * The Shared page: what this machine has connected — the Sources card, since the source-sections change, which took the old Trackers card's reports — the
- * watchdog's file beside the registry, since the tick breaker the tick halt threshold under the watchdog, and, since #241, the shared time zone under that.
- *
- * Four cards, and the hand-balanced columns hold up for a different reason than on Local: one column is the one host REPORT, `Sources`, the other the three
- * machine-wide CONTROLS (the watchdog's long card over the tick breaker's and the shared time zone's one-row cards). The report is the LEFT column now: the
- * spec puts `Sources` at the page's top, and a report that says what the machine has is what a reader of the controls beside it presumes — so it comes
- * first in reading order, and first when the columns fold under 1100 px. The old Trackers card's one control, each repo's sync interval, is GitHub ›
- * Settings' now. The machines a launch can run on were a fourth card here
- * (`Dashboards`, which had absorbed the old `Claude Agents` dispatch report as its Home row) until its list, its selection and its per-machine detail outgrew
- * a card: they are the Dashboards page now, so Shared draws no dispatch line at all and a reader looking for one is one rail entry away.
+ * The interim General page (settings-by-product task 1): one readable column (spec §4.10) of every card the old Local and Shared pages drew — Sources first,
+ * then the former Local cards, then the rest of the former Shared cards — so nothing is drawn nowhere before the final card set replaces this page.
  */
-function SharedPage({
+function GeneralPage({
   onOpenWatchdog,
   onOpenFilesPage,
   onOpenGithubPage,
@@ -180,8 +168,8 @@ function SharedPage({
 }) {
   return (
     <div className="set-col">
-      {/* The Shared page: one column, the old reading order, report first. */}
       <SourcesGroup onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
+      <LocalCards />
       <WatchdogGroup onOpenWatchdog={onOpenWatchdog} />
       <TickGroup />
       <TimeZoneGroup />
@@ -191,16 +179,14 @@ function SharedPage({
   );
 }
 
-/** The Local page: everything in this browser's localStorage, and nothing else. */
-function LocalPage() {
+/** The former Local page's cards, in order: everything in this browser's localStorage. A fragment so `GeneralPage` can put them in its one column. */
+function LocalCards() {
   const { settings, update } = useSettings();
   const jiraConfigured = useJiraContext().data?.configured === true;
   const sources = useProjectsContext().drawn;
 
   return (
-    /* One readable column (spec §4.10). The old two hand-balanced columns and their 1100 px fold are gone: a row is a label, a one-line description and a
-       control, and a single column of those reads top to bottom at every width. */
-    <div className="set-col">
+    <>
       <SettingsGroup title="Display" pill="this browser">
         {/* Not a `SettingsRow`: the theme picker's control is a full-width track of picture cards under its own label, because five previews cannot fit a
             row's right-hand slot at any width this page has. The hint is the SELECTED theme's own line. */}
@@ -290,7 +276,7 @@ function LocalPage() {
       <OrchestratorGroup />
 
       <DispatchGroup />
-    </div>
+    </>
   );
 }
 

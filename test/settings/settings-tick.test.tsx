@@ -306,8 +306,8 @@ describe('the Backlog tick card, by page', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => cleanup());
 
-  async function renderView(scope: 'local' | 'shared') {
-    if (scope === 'shared') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'shared' }));
+  async function renderView(scope: 'general' | 'dashboards') {
+    if (scope === 'dashboards') localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: 'dashboards' }));
     render(
       <SettingsProvider>
         <TrackersProvider>
@@ -320,18 +320,18 @@ describe('the Backlog tick card, by page', () => {
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
-  it('is on Shared, under the watchdog', async () => {
+  it('is on General, under the watchdog', async () => {
     stubFetch({ get: payload(3) });
-    await renderView('shared');
+    await renderView('general');
     await screen.findByLabelText('Halt after');
 
     expect(titles()).toContain('Backlog tick');
     expect(titles().indexOf('Backlog tick')).toBe(titles().indexOf('Orchestrator watchdog') + 1);
   });
 
-  it('is not on Local, and Local never asks for ticks', async () => {
+  it('is not on Dashboards, and Dashboards never asks for ticks', async () => {
     const fn = stubFetch({ get: payload(3) });
-    await renderView('local');
+    await renderView('dashboards');
 
     expect(titles()).not.toContain('Backlog tick');
     expect(screen.queryByRole('combobox', { name: 'Halt after' })).toBeNull();
