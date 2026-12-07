@@ -5,17 +5,21 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **`~/.backlog-manager/settings/tick.json` has exactly one writer, the server, and a file that cannot be read is never replaced.** The file is `$BM_TICK_FILE`,
-  else `~/.backlog-manager/settings/tick.json`, shaped `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, resetAt: { <abs main-checkout path>: <ISO> } }`, and
+  else `~/.backlog-manager/settings/tick.json`, shaped `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, resetAt: { <abs main-checkout path>: <ISO> }
+  }`, and
   `writeTickFile` in `server/src/tick/tick-breaker.util.ts` is the only thing that writes it, through `writeJsonAtomic`, merged over the current file with
-  `resetAt` merged key by key, so a Reset of one project never forgets another's, and every value the write was not sent (the three numbers and the boolean)
+  `resetAt` merged key by key, so a Reset of one project never forgets another's, and every value the write was not sent (the three numbers, the boolean and
+  `maxUsage`)
   carried over from the file. `tick.mjs` (`readTickSettings`) reads it for `decide` and `status` (and `lowRiskAutoMerge`, which `decide` turns into
   `--low-risk-auto-merge` on an execute's args, before the marker, when the lock TTL is at least 180 minutes, and into a `lowRiskAutoMerge` field on that
   verdict alone: `true`, `false`, or `"off: lock TTL <n> min < 180"`); the server reads it only to answer GET and to merge its own write. Reading has three
-  outcomes — `ok`, `missing` (ENOENT: `haltAfter` 3, `maxPlans` 3, `maxPrs` 2, `lowRiskAutoMerge` false, no resets) and `unreadable` — and UNREADABLE is an
+  outcomes — `ok`, `missing` (ENOENT: `haltAfter` 3, `maxPlans` 3, `maxPrs` 2, `lowRiskAutoMerge` false, `maxUsage` null, no resets) and `unreadable` — and
+  UNREADABLE is an
   I/O error that is not ENOENT, text that is not JSON, or JSON that is not a plain object (stricter than `jira.json`, which reads a non-object as empty: a
   hand-edit in flight is not "3, no resets"). An unreadable file is never replaced — both POSTs throw `TickFileUnreadable` BEFORE any write and answer `409`,
-  leaving the file byte-identical; `GET /api/ticks` answers `config.source: "unreadable"` with `haltAfter` 3 and the caps 3 and 2 and `lowRiskAutoMerge`
-  false for display only; and `tick.mjs decide` answers `idle`, so no project ticks until a person fixes it. `haltAfter` is an integer 1–10
+  leaving the file byte-identical; `GET /api/ticks` answers `config.source: "unreadable"` with `haltAfter` 3 and the caps 3 and 2, `lowRiskAutoMerge`
+  false and `maxUsage` null (off) for display only; and `tick.mjs decide` answers `idle`, so no project ticks until a person fixes it. `haltAfter` is an
+  integer 1–10
   (`TICK_HALT_LIMITS`), and so are `maxPlans` and `maxPrs` (`TICK_CAP_LIMITS`, the tool's `CAP_MIN`/`CAP_MAX` hand copy, pinned by twin `CAP_CLAMP` tables):
   a non-integer in the FILE reads as that key's default, in a POST body it is a `400` naming the key; a number outside the range clamps; `lowRiskAutoMerge`
   is a boolean read as `true` only for a literal `true` (`"true"`, `1`, absent are `false`), a POST body that carries a non-boolean is

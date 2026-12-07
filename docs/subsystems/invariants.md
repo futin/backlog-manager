@@ -357,7 +357,8 @@ unanswered question parks the whole tick), and never runs anything in the backgr
 recorded by content hash and skipped until it changes, so one impossible item cannot take every night's slot; the hash covers the body and the keys a person
 edits, never `updated:`, `started:`, `phase:`, `groomed-at:` or the counters, which every attempt rewrites.
 
-**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off) answers
+**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
+* answers
 `idle` and leaves everything else alone for the reason the usage-limit hold (3c) does: a window that is nearly spent is the account's state, not this project's
 failure, so it takes no lock, records nothing and never moves the breaker. It sits after 3c because a real limit already hit has an exact `until` and the cap
 only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET /api/dashboards/usage`), which is
@@ -394,10 +395,14 @@ recovers nothing it cannot prove.
 
 **The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
-`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }`
-— how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick launches in `pr`
-mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no work (`maxUsage`,
-`null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an integer clamps into 1–100
+`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>, "resetAt": { "<abs main-checkout path>":
+"<ISO>" } }`
+— how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick launches in
+`pr`
+mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no work
+(`maxUsage`,
+`null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an integer clamps into
+1–100
 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of clamping, because a cap silently
 bent to 100 is a cap that never holds. It is the fourth file the server owns under
 `settings/` and it keeps the
