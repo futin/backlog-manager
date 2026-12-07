@@ -25,6 +25,11 @@ export const MAX_PRS_DEFAULT = 2;
 export const CAP_MIN = 1;
 export const CAP_MAX = 10;
 
+// The usage cap's range — the hand copy of `TICK_USAGE_LIMITS` in `shared/types.ts`, for the same no-import reason. It has no default: `maxUsage` absent means
+// the cap is OFF, and the board's switch-on value (80) is the Settings card's business, never a read fallback.
+export const USAGE_MIN = 1;
+export const USAGE_MAX = 100;
+
 // --- where the settings live ---------------------------------------------
 
 // `$BM_TICK_FILE` when set, else `~/.backlog-manager/settings/tick.json`. Read per call and cached nowhere, like `tickHome()` in `tick-lib.mjs`: the override
@@ -45,6 +50,13 @@ export function clampHaltAfter(v) {
 export function clampSetting(v, fallback, min, max) {
   if (!Number.isInteger(v)) return fallback;
   return Math.min(max, Math.max(min, v));
+}
+
+// Twin of `readUsageCap` in `server/src/tick/tick-breaker.util.ts` (pinned by `USAGE_CLAMP` in both suites). `maxUsage` is the one setting whose absence means
+// OFF, so it takes no fallback: an integer clamps into 1-100, anything else — a float, a string, `true`, null, a missing key — is `null`.
+function readUsageCap(v) {
+  if (!Number.isInteger(v)) return null;
+  return Math.min(USAGE_MAX, Math.max(USAGE_MIN, v));
 }
 
 // An ISO string `Date.parse` accepts, as ms since epoch, else `NaN`. One place so the walk and the settings reader cannot disagree about "parseable".
@@ -71,6 +83,7 @@ export function readTickSettings(file = tickSettingsFile()) {
         maxPlans: MAX_PLANS_DEFAULT,
         maxPrs: MAX_PRS_DEFAULT,
         lowRiskAutoMerge: false,
+        maxUsage: null,
         resetAt: {},
         source: 'default',
       };
@@ -97,6 +110,7 @@ export function readTickSettings(file = tickSettingsFile()) {
     maxPrs: clampSetting(parsed.maxPrs, MAX_PRS_DEFAULT, CAP_MIN, CAP_MAX),
     // Twin of `readTickFile` in server/src/tick/tick-breaker.util.ts: only a literal `true` is on, so a hand-edited `"true"` or `1` never arms a merge.
     lowRiskAutoMerge: parsed.lowRiskAutoMerge === true,
+    maxUsage: readUsageCap(parsed.maxUsage),
     resetAt,
     source: 'file'
   };

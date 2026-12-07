@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CAP_MAX,
+  USAGE_MIN,
+  USAGE_MAX,
   CAP_MIN,
   HALT_DEFAULT,
   HALT_MAX,
@@ -76,7 +78,7 @@ function withFile(t, text) {
 
 test('readTickSettings — an absent file is the default', (t) => {
   const file = path.join(fixture(t), 'nope.json');
-  assert.deepEqual(readTickSettings(file), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: {}, source: 'default' });
+  assert.deepEqual(readTickSettings(file), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'default' });
 });
 
 test('readTickSettings — a file is read, haltAfter clamped and non-integers read as 3', (t) => {
@@ -86,6 +88,7 @@ test('readTickSettings — a file is read, haltAfter clamped and non-integers re
     maxPlans: 3,
     maxPrs: 2,
     lowRiskAutoMerge: false,
+    maxUsage: null,
     resetAt: {},
     source: 'file',
   });
@@ -94,7 +97,7 @@ test('readTickSettings — a file is read, haltAfter clamped and non-integers re
   assert.equal(readTickSettings(withFile(t, { haltAfter: '7' })).haltAfter, 3);
   assert.equal(readTickSettings(withFile(t, { haltAfter: 2.5 })).haltAfter, 3);
   // a file with no haltAfter at all is still a file
-  assert.deepEqual(readTickSettings(withFile(t, {})), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, resetAt: {}, source: 'file' });
+  assert.deepEqual(readTickSettings(withFile(t, {})), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'file' });
 });
 
 // PINNED: `test/tick/tick-breaker.test.ts` carries the same rows for the server's `readTickFile`, so the two readers cannot disagree about a hand-edited cap.
@@ -108,6 +111,32 @@ const CAP_CLAMP = [
   [2.5, 'default'],
   [null, 'default']
 ];
+
+// PINNED: the same rows as `USAGE_CLAMP` in `test/tick/tick-breaker.test.ts` (the server's `readUsageCap`). An integer clamps into 1-100; anything else in the
+// FILE reads as null (the cap is off) — never as a default, because `maxUsage`'s absence means OFF.
+const USAGE_CLAMP = [
+  [80, 80],
+  [1, 1],
+  [100, 100],
+  [0, 1],
+  [-5, 1],
+  [150, 100],
+  [79.5, null],
+  ['80', null],
+  [null, null],
+  [true, null],
+  [undefined, null]
+];
+
+test('readTickSettings — maxUsage: the range and the pinned clamp table', (t) => {
+  assert.equal(USAGE_MIN, 1);
+  assert.equal(USAGE_MAX, 100);
+  for (const [raw, want] of USAGE_CLAMP) {
+    const r = readTickSettings(withFile(t, raw === undefined ? {} : { maxUsage: raw }));
+    assert.equal(r.maxUsage, want, `maxUsage ${String(raw)}`);
+  }
+  assert.equal(readTickSettings(path.join(fixture(t), 'nope.json')).maxUsage, null);
+});
 
 test('readTickSettings — the two caps: defaults, file values and the pinned clamp table', (t) => {
   assert.equal(MAX_PLANS_DEFAULT, 3);
