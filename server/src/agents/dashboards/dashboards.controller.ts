@@ -9,7 +9,8 @@ import { MachinesService } from './machines.service';
 import { OffersService } from './offers.service';
 
 /**
- * The machine list's settings routes (spec 2026-10-22-multi-dashboard-design.md, "Settings"). `GET /api/dashboards` is read-only and unguarded like every
+ * The machine list's settings routes (spec 2026-10-22-multi-dashboard-design.md, "Settings"; the page that calls them is
+ * 2026-10-23-dashboards-settings-page-design.md's Settings › Dashboards). `GET /api/dashboards` is read-only and unguarded like every
  * other GET; the four POSTs sit behind `SameOriginPostGuard` because what they edit decides which machine a launch may be sent to — an entry's URL is where this
  * server will later POST a prompt that starts a Claude Code session, which a cross-origin page must never be able to point somewhere. Each answers the FRESH
  * `DashboardsView`, so the card draws the server's value rather than an optimistic one.

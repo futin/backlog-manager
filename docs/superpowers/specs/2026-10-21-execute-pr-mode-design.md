@@ -2,6 +2,10 @@
 
 Date: 2026-10-21. Status: shipped in #326 (merged 2026-10-21).
 
+**Superseded in part** by [the finish-picker design](2026-10-21-execute-finish-picker-design.md) (#327): the finish mode is a trigger flag, a Settings
+default and a per-launch picker, and the per-project `backlog/config.json` with its `backlog.mjs` reader and setter ("The config" below) was deleted. The
+`pr` flow itself still holds; this text is kept as the record.
+
 ## Why
 
 `backlog-execute` does the work, verifies it, archives the item — and stops, because its hard limit says "never commits, never pushes". In practice almost every

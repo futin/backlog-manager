@@ -1,6 +1,12 @@
 # CLAUDE.md as a three-tier index
 
-Status: design approved in session 2026-09-22; spec under review. Source item: none — raised in-session while reading the context-window breakdown; capture as
+Status: shipped 2026-09-22 (the CLAUDE.md split, 71 KB → 25 KB).
+
+**Amended 2026-11-02** by [the CLAUDE.md floor design](2026-11-02-claude-md-floor-design.md) (#444): CLAUDE.md now keeps only the rules that
+matter whichever file a session touches, so tier one is a subset of tier two — a subsystem rule has its headline in its `.claude/rules/` file alone, not in
+CLAUDE.md. Where this spec says every linked rule has a CLAUDE.md headline, the floor design wins; this text is kept as the record of the split.
+
+Source item: none — raised in-session while reading the context-window breakdown; capture as
 a task if the work is routed through the orchestrator rather than done by hand.
 
 ## Why this exists

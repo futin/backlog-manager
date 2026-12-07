@@ -44,7 +44,8 @@ const bad = (error: string): HttpException => new HttpException({ error }, 400);
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
- * The machine list (spec 2026-10-22-multi-dashboard-design.md, "Settings" and "Left to the builder"), and the one place `dashboards.json` is edited from a
+ * The machine list (spec 2026-10-22-multi-dashboard-design.md, "Settings" and "Left to the builder"; edited from the Settings › Dashboards page of
+ * 2026-10-23-dashboards-settings-page-design.md), and the one place `dashboards.json` is edited from a
  * route. Every read is `readDashboardsFile()` per call and the token env var is read per call too — nothing here is cached, so a person hand-editing the file
  * or exporting a token is seen by the next request, and a test overriding either between cases needs no reset.
  *

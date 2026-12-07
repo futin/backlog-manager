@@ -1,6 +1,6 @@
 # Jira Execute Run: review before finishing — design
 
-Status: approved (autopilot), 2026-11-13. Short design (small change). Reviewed twice by doc-review.
+Status: approved (autopilot), 2026-11-13; shipped in #518. Short design (small change). Reviewed twice by doc-review.
 
 ## Intent
 
@@ -68,7 +68,9 @@ and verify; commit (`COMMIT_RULE`'s staging rule, without its `Do not push.`); *
 `ws.target ?? ws.base`, and when both are null the sentence says "against the repository's default branch" and the reference resolves it. Both-null is
 every Continue with Open MR off (`target` rides only with `openMr`, `branch-choice.util.ts:83`) and a Continue with the MR on and no target: such a Run is
 always reviewed against the default branch, even when the branch was cut from another. That is accepted, not fixed here — the person who wants a different
-base turns Open MR on and picks a target; widening `target` beyond `openMr` is out of scope. The transition moves after the review because a ticket must
+base turns Open MR on and picks a target; widening `target` beyond `openMr` is out of scope. **Amended by #570:** `target` now rides with `openMr` OR
+`review` (`parseBranchChoice`, `server/src/jira/branch-choice.util.ts`), so a Continue with review on and Open MR off is reviewed against the Target it
+names, and only a Continue that names none falls back to the default branch. The transition moves after the review because a ticket must
 not read Done for a change that failed its review. **The prompt also says to stop — no transition, no push, no MR — when the backlog-manager:jira skill has
 no review reference**, so a server that ships this before the plugin is synced fails closed instead of skipping the review.
 

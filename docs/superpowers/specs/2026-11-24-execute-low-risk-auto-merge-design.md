@@ -1,6 +1,6 @@
 # backlog-execute arms auto-merge and fix by itself when its diff is low-risk
 
-Date: 2026-11-24. Status: design, awaiting approval.
+Date: 2026-11-24. Status: shipped in #615 (`d8022e96`, merged 2026-11-24).
 
 ## Why
 

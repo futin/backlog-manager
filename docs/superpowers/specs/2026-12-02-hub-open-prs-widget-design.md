@@ -1,6 +1,6 @@
 # Hub widget: open PRs per repo
 
-Date: 2026-12-02. Status: draft. Size: small change. Mockups (daylight, sample data; option A picked):
+Date: 2026-12-02. Status: shipped in #671 (`dfa4bb78`, merged 2026-12-02). Size: small change. Mockups (daylight, sample data; option A picked):
 https://claude.ai/artifact/WFdARuDgKWjgCnJAD5mpjL
 
 ## Intent

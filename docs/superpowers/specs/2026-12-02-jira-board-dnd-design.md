@@ -56,8 +56,8 @@ transition makes the drop itself say which status.
   let one Escape reach an entry beneath the drag's; §4.6 says how.
 - **CSP**: inline styles only through CSSOM. React's `style` prop is CSSOM and is fine; anything that injects a `<style>` element or writes a `style=`
   attribute string is not.
-- **One home per derivation / per look** (`one-home.test.ts`, board.md). The zone derivation lives in `client/src/lib/jira.ts` (beside `transitionOptions`
-  and `columnOf`); a zone's look, if drawn by more than one component, lives in `components/ui/`. Every new component cites its `.claude/DESIGN.md`
+- **One home per derivation / per look** (`one-home.test.ts`, board.md). The zone derivation lives in `client/src/lib/jira-moves.ts` (beside
+  `transitionOptions`; `columnOf` stays in `lib/jira.ts` — the module was split by #699 after this design shipped); a zone's look, if drawn by more than one component, lives in `components/ui/`. Every new component cites its `.claude/DESIGN.md`
   subsection, which this change adds under §8.9.1.
 - **Layout**: tiles are a 3-column grid on desktop and stack to one column at ≤700 px (`.jira-lane-cells`). Zones must work in both.
 - **Source guards**: the client tree is counted by several `test/` suites. Before pushing, grep `test/` for every hook or helper the change adds a caller of
@@ -176,7 +176,7 @@ The mock was drawn over the live board in the light theme with TIMIFY-29698's re
 
 Cases only; the implementer writes them.
 
-- **Zone derivation** (pure, `lib/jira.ts`): given a status and a transition list, it returns zones grouped by column slug, in Jira's order, without any
+- **Zone derivation** (pure, `transitionZones` in `lib/jira-moves.ts`, `lib/jira.ts` before #699): given a status and a transition list, it returns zones grouped by column slug, in Jira's order, without any
   transition whose `to.name` equals the current status. Cases: the mock's list (To Do: In Testing, In Review (2); doing: In progress; done: Done); a
   card in `In Review` (`To Do` and `In Testing` then both land in the To Do tile); an empty list (every tile empty); two transitions landing in one status
   (both zones, each with its own transition name); an unknown category (goes to `todo`, as `columnOf` does).

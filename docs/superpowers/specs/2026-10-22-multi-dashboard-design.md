@@ -125,7 +125,9 @@ These are invariants in `CLAUDE.md` / `docs/subsystems/invariants.md`; the desig
 - **Which machines are offered for a project.** A dashboard is offered for a project when it is reachable and its gate passes for that project on that machine.
   An unreachable one is drawn disabled with its reason, not hidden.
 - **Project identity across machines** is the tracker repo (`owner/name`), not a disk path — the path differs per machine.
-- **Settings** (user's answer: the Jira split). The dashboard list is added and edited on Shared Settings — name, dashboard URL, backlog-manager URL, machine
+- **Settings** (user's answer: the Jira split; **moved** by [the Dashboards page design](2026-10-23-dashboards-settings-page-design.md), #340: the list is
+  now its own Settings › Dashboards page, a list and a detail, not a card on Shared Settings — the file, the routes and the token rule below are
+  unchanged). The dashboard list is added and edited on Shared Settings — name, dashboard URL, backlog-manager URL, machine
   name, model and effort lists — and saved to a server-owned settings file under `~/.backlog-manager/settings/`, with exactly one writer (the server) and the
   never-replace-an-unreadable-file rule `jira.json` and `tick.json` follow; it gets a CLAUDE.md headline and a `.claude/rules/` home like them. Each token is an
   env var named after its dashboard (e.g. `BM_AGENTS_TOKEN_PRO`), never entered on Settings and never in the file; the card shows only whether that token is

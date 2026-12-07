@@ -21,7 +21,8 @@ import {
  * `.claude/rules/*.md` hold the MECHANISM tier of this repo's rules: each file is the one home of the full bullet — headline, how the rule is implemented,
  * its `Why:` link — for every rule scoped to the file's `paths:` glob, and is injected into a session the moment it reads a file under that glob. CLAUDE.md
  * keeps only the headline and the link (tier one, loaded by every session); `docs/subsystems/invariants.md` keeps the reasoning (tier three). The split is
- * docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md; the parsers both tiers are read through are `test/helpers/rule-tiers.ts`.
+ * docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md, amended by docs/superpowers/specs/2026-11-02-claude-md-floor-design.md: CLAUDE.md now
+ * carries only the cross-cutting headlines, a subset of the rule files'; the parsers both tiers are read through are `test/helpers/rule-tiers.ts`.
  *
  * Every property this suite asserts fails silently in production if it breaks: a rule with no `paths:` is loaded into EVERY session at launch (a
  * context-floor increase for all of them, the one failure mode task-35 must never introduce); an anchor that no longer resolves lands the reader at the top
