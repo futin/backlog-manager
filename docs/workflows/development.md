@@ -80,7 +80,7 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only place the server itself writes — the watchdog config, the pause
 or stop request a live run reads back, and each tracker repo's sync interval (`tracker-sync.json`). The image also carries `git` and a system-config
 `safe.directory` — see Failure modes. The server's other settings files —
-`gitlab-sync.json`, `jira.json`, `jira-links.json`, `jira-mentions.json`, `tick.json`, `dashboards.json`, `timezone.json` and `review.json` —
+`gitlab-sync.json`, `jira.json`, `jira-links.json`, `jira-mentions.json`, `tick.json`, `dashboards.json`, `timezone.json`, `review.json` and `headless.json` —
 live in that same directory, for the same reason. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
 for both the server and the shell that runs the skill.
 
@@ -206,5 +206,5 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - scripts/test-all.mjs
     - server/src/main.ts
   kind: workflow
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 513fd3919a8c6cfc7d8a9c78d5ee735885b593ae
 -->
