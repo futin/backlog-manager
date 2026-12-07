@@ -497,21 +497,8 @@ function AppShell() {
                       />
                     )}
                     {section === 'jira' && <JiraView onOpenJiraPage={onOpenJiraPage} />}
-                    {/* Settings' watchdog card carries a `Live view` link to Runs ›
-                    Watchdog (DESIGN.md §8.6), and this is what it opens with — the
-                    same PAIR the rail's own Watchdog sub-nav entry calls, in the
-                    same order: `setRunsMode` (the module-level store every mounted
-                    reader subscribes to, `hooks/useRunsMode.ts`) and then this
-                    shell's own `change`. Handed down rather than reimplemented in
-                    Settings, for the reason the board's chip is handed `change`:
-                    two expressions of "open Runs › Watchdog" would be two things
-                    free to disagree, and the section key is recorded here. */}
                     {section === 'settings' && (
                       <SettingsView
-                        onOpenWatchdog={() => {
-                          setRunsMode('watchdog');
-                          change('runs');
-                        }}
                         onOpenFilesPage={onOpenFilesPage}
                         onOpenGithubPage={onOpenGithubPage}
                         onOpenJiraPage={onOpenJiraPage}

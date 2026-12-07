@@ -17,7 +17,7 @@ import { NoGitlab } from '../helpers/no-gitlab';
 import { settle } from '../helpers/settle';
 
 /**
- * #241's Settings card: `Time zone` on the Shared page — one Select over the platform's zones, its first option "unset", writing
+ * #241's Settings card: `Time zone` on Settings › General — one Select over the platform's zones, its first option "unset", writing
  * `POST /api/settings/timezone` through `TimeZoneProvider`. The card is rendered bare (inside its provider) for the control, and through `SettingsView` only
  * for the question that is about the page.
  */
@@ -180,12 +180,12 @@ describe('the Time zone card, by page', () => {
 
   const titles = () => [...document.querySelectorAll('.set-group .ui-sheet-title')].map((el) => el.textContent);
 
-  it('is on General, under the tick breaker', async () => {
+  it('is on General, under the Dispatch card', async () => {
     stubFetch({ get: { timeZone: null } });
     await renderView('general');
     await screen.findByRole('combobox', { name: 'Time zone' });
 
-    expect(titles().indexOf('Time zone')).toBe(titles().indexOf('Backlog tick') + 1);
+    expect(titles().indexOf('Time zone')).toBe(titles().indexOf('Dispatch') + 1);
   });
 
   it('is not on Dashboards', async () => {

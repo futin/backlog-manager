@@ -6,13 +6,9 @@ import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { Switch } from '../ui/Switch';
 import { DashboardsPage } from './DashboardsPage';
-import { TickGroup } from './TickGroup';
 import { TimeZoneGroup } from './TimeZoneGroup';
 import { ReviewerGroup } from './ReviewerGroup';
-import { HeadlessPluginsGroup } from './HeadlessPluginsGroup';
 import { SourcesGroup } from './SourcesGroup';
-import { WatchdogGroup } from './WatchdogGroup';
-import { OrchestratorGroup } from './OrchestratorGroup';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useProjectsContext } from '../../hooks/ProjectsContext';
 import type { DrawnSources } from '../../lib/sources';
@@ -85,28 +81,20 @@ function landingOptions(jiraConfigured: boolean, drawn: DrawnSources | null, cur
 }
 
 /**
- * The Settings section (`.claude/DESIGN.md` §8.6): two pages. General is every card that is not the machines list — each card's own pill says whether it saves in this browser (localStorage) or on
- * the host (the API reads the sources, the watchdog file, the tick breaker, the time zone off it); Dashboards is the machines a launch can run on, also the
- * host's. Interim shape (settings-by-product task 1): General draws the old Local and Shared pages' cards in one column until the final card set lands.
+ * The Settings section (`.claude/DESIGN.md` §8.6): two pages. General is every card that is not the machines list — each card's own pill says whether it
+ * saves in this browser (localStorage) or on the host (the API reads the sources and the time zone off it); the run cards (orchestrator, watchdog, tick,
+ * plugins) live on Runs › Settings, beside the pages that show their effect. Dashboards is the machines a launch can run on, also the host's.
  *
- * `onOpenWatchdog` is the rail's own navigation, threaded down for the watchdog
- * group's `Live view` link (DESIGN.md §8.6): the link and the rail's Watchdog
- * sub-nav entry have to mean the same thing by construction, and the section
- * lives in `App`'s shell. Optional, because every suite that
- * renders this view bare predates the link and none of them needs a
- * destination for it.
- *
- * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the same kind of pair, for the Sources card's three links (Files › Open, GitHub page, Jira setup): built once in
- * `App` as page store first, then `change`, and threaded through Shared to the card rather than rebuilt here — the source-sections rule that a source's
- * pages are switched by the rail's tree or by that pair, never by an in-page control. Optional for the same reason.
+ * `onOpenFilesPage`, `onOpenGithubPage` and `onOpenJiraPage` are the pair for the Sources card's three links (Files › Open, GitHub page, Jira setup): built once in
+ * `App` as page store first, then `change`, and threaded through General to the card rather than rebuilt here — the source-sections rule that a source's
+ * pages are switched by the rail's tree or by that pair, never by an in-page control. Optional, because every suite that renders this view bare predates
+ * the links and none of them needs a destination for them.
  */
 export default function SettingsView({
-  onOpenWatchdog,
   onOpenFilesPage,
   onOpenGithubPage,
   onOpenJiraPage
 }: {
-  onOpenWatchdog?: () => void;
   onOpenFilesPage?: () => void;
   onOpenGithubPage?: (p: GithubPage) => void;
   onOpenJiraPage?: (p: JiraPage) => void;
@@ -116,10 +104,10 @@ export default function SettingsView({
 
   return (
     <div className="set">
-      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: Local | Shared | Dashboards writes
-          `settingsScope` through `update`, the same field the rail's Settings tree writes, so the two can never disagree — both read the one stored value.
-          The sub-line says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote
-          somewhere else would say so. */}
+      {/* The page switch lives in the band (spec §3, §4.10), overriding the old "the rail is the only switch" rule: General | Dashboards writes `settingsScope`
+          through `update`, the same field the rail's Settings tree writes, so the two can never disagree — both read the one stored value. The sub-line
+          says where THIS page saves, which is what the old band pill said in one word; the pill moved onto each card, where a card that wrote somewhere
+          else would say so. */}
       <Band title="Settings" sub={BAND_SUB[scope]}>
         <Segmented value={scope} options={SCOPE_OPTIONS} onChange={(settingsScope) => update({ settingsScope })} label="Settings page" skin="pill" />
       </Band>
@@ -128,7 +116,7 @@ export default function SettingsView({
       {scope === 'dashboards' ? (
         <DashboardsPage />
       ) : (
-        <GeneralPage onOpenWatchdog={onOpenWatchdog} onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
+        <GeneralPage onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
       )}
     </div>
   );
@@ -140,8 +128,8 @@ const SCOPE_OPTIONS: { value: SettingsScope; label: string }[] = [
 ];
 
 /**
- * The band's sub-line per page: where the page saves. Local lives in this browser's localStorage; Shared and Dashboards are the API host's files, so a change
- * there is a change for everyone who opens this board.
+ * The band's sub-line per page. General mixes browser cards with machine cards, so its line cannot name one place and points at the pills instead;
+ * Dashboards is the API host's files, so a change there is a change for everyone who opens this board.
  */
 const BAND_SUB: Record<SettingsScope, string> = {
   general: 'each card says where it saves',
@@ -149,41 +137,26 @@ const BAND_SUB: Record<SettingsScope, string> = {
 };
 
 /**
- * The interim General page (settings-by-product task 1): one readable column (spec §4.10) of every card the old Local and Shared pages drew — Sources first,
- * then the former Local cards, then the rest of the former Shared cards — so nothing is drawn nowhere before the final card set replaces this page.
+ * The General page: one readable column (spec §4.10) — Sources first (the machine's project list), then this browser's Display, Board and Dispatch cards,
+ * then the machine's Time zone and Reviewer. The run cards are on Runs › Settings. A fragment-free column so the order above is the order drawn.
  */
 function GeneralPage({
-  onOpenWatchdog,
   onOpenFilesPage,
   onOpenGithubPage,
   onOpenJiraPage
 }: {
-  onOpenWatchdog?: () => void;
   onOpenFilesPage?: () => void;
   onOpenGithubPage?: (p: GithubPage) => void;
   onOpenJiraPage?: (p: JiraPage) => void;
 }) {
-  return (
-    <div className="set-col">
-      <SourcesGroup onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
-      <LocalCards />
-      <WatchdogGroup onOpenWatchdog={onOpenWatchdog} />
-      <TickGroup />
-      <TimeZoneGroup />
-      <ReviewerGroup />
-      <HeadlessPluginsGroup />
-    </div>
-  );
-}
-
-/** The former Local page's cards, in order: everything in this browser's localStorage. A fragment so `GeneralPage` can put them in its one column. */
-function LocalCards() {
   const { settings, update } = useSettings();
   const jiraConfigured = useJiraContext().data?.configured === true;
   const sources = useProjectsContext().drawn;
 
   return (
-    <>
+    <div className="set-col">
+      <SourcesGroup onOpenFilesPage={onOpenFilesPage} onOpenGithubPage={onOpenGithubPage} onOpenJiraPage={onOpenJiraPage} />
+
       <SettingsGroup title="Display" pill="this browser">
         {/* Not a `SettingsRow`: the theme picker's control is a full-width track of picture cards under its own label, because five previews cannot fit a
             row's right-hand slot at any width this page has. The hint is the SELECTED theme's own line. */}
@@ -270,15 +243,16 @@ function LocalCards() {
         </SettingsRow>
       </SettingsGroup>
 
-      <OrchestratorGroup />
-
       <DispatchGroup />
-    </>
+
+      <TimeZoneGroup />
+      <ReviewerGroup />
+    </div>
   );
 }
 
 /**
- * `Dispatch`, Local — the per-device half of what `Claude Agents` used to hold.
+ * `Dispatch`, this browser — the per-device half of what `Claude Agents` used to hold.
  *
  * A card of its own rather than three rows appended to `Orchestrator` above it:
  * that group answers "what is a RUN started with" and none of these is a run
@@ -380,12 +354,12 @@ function DispatchGroup() {
 
       {/* Never disabled by the Auto-merge row above: it is the alternative to Auto-merge, not something that needs it. */}
       <SettingsRow
-        name="Auto-merge low-risk PRs"
+        name="Auto-merge if low-risk"
         hint="preselects Auto-merge if low-risk on an execute PR launch"
         more="Only when the PR is docs-only, tests-only or a patch of at most 3 files and 40 lines — then the session arms auto-merge and fixes failures."
       >
         <Switch
-          label="auto-merge low-risk PRs"
+          label="auto-merge if low-risk"
           checked={settings.prLowRiskAutoMergeDefault}
           onChange={(prLowRiskAutoMergeDefault) => update({ prLowRiskAutoMergeDefault })}
         />

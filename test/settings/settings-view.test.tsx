@@ -301,10 +301,12 @@ describe('SettingsView', () => {
    * takes, and precisely the shape that would make the pill a lie.
    */
   describe('the two pages (settings-by-product task 1)', () => {
-    it('renders every former Local and Shared card on General — and not the Dashboards card, which is a page of its own', async () => {
+    it('renders every General card — and not the Dashboards card, which is a page of its own', async () => {
       await renderView();
 
-      for (const title of ['Sources', 'Display', 'Board', 'Orchestrator', 'Dispatch', 'Orchestrator watchdog', 'Backlog tick']) expect(groupTitles()).toContain(title);
+      for (const title of ['Sources', 'Display', 'Board', 'Dispatch', 'Time zone', 'Reviewer']) expect(groupTitles()).toContain(title);
+      // The run cards moved to Runs › Settings (task 3).
+      for (const title of ['Orchestrator', 'Orchestrator watchdog', 'Backlog tick', 'Orchestrator plugins']) expect(groupTitles()).not.toContain(title);
       // The Trackers card was split by subject (source-sections spec): its sync pickers live on GitHub › Settings, the rest on the Sources card.
       expect(groupTitles()).not.toContain('Trackers');
       expect(groupTitles()).not.toContain('Dashboards');
@@ -321,7 +323,7 @@ describe('SettingsView', () => {
       await waitFor(() => expect(document.querySelectorAll('.dash-page-row').length).toBeGreaterThan(0));
 
       expect(groupTitles()).toContain('Suggest');
-      for (const title of ['Display', 'Board', 'Orchestrator', 'Dispatch', 'Orchestrator watchdog', 'Backlog tick', 'Sources'])
+      for (const title of ['Display', 'Board', 'Dispatch', 'Time zone', 'Reviewer', 'Sources'])
         expect(groupTitles()).not.toContain(title);
     });
 
@@ -342,6 +344,19 @@ describe('SettingsView', () => {
     it('says on General that each card says where it saves', async () => {
       await renderView();
       expect(subLine()).toBe('each card says where it saves');
+    });
+
+    it.each(['local', 'shared'])('opens a stored settingsScope of %s on General, drawing both Display and Sources', async (legacy) => {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ settingsScope: legacy }));
+      await renderView();
+      expect(groupTitles()).toEqual(expect.arrayContaining(['Display', 'Sources']));
+      expect(within(screen.getByRole('group', { name: 'Settings page' })).getByRole('button', { name: 'General' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('says on General neither a browser-only nor a machine-only place', async () => {
+      await renderView();
+      expect(subLine()).not.toBe('saves in this browser only');
+      expect(subLine()).not.toBe('saved on this machine');
     });
 
     it('says Dashboards saves on this machine', async () => {
@@ -694,10 +709,16 @@ describe('SettingsView', () => {
     });
 
     // The alternative to Auto-merge, so its row is never disabled — whatever `prAutoMergeDefault` holds.
+    it('names the low-risk row Auto-merge if low-risk, not the tick card’s wording', async () => {
+      await renderView();
+      expect(rowNamesIn('Dispatch')).toContain('Auto-merge if low-risk');
+      expect(rowNamesIn('Dispatch')).not.toContain('Auto-merge low-risk PRs');
+    });
+
     it('offers the low-risk auto-merge default, never disabled', async () => {
       await renderView();
-      const low = await screen.findByRole('switch', { name: 'auto-merge low-risk PRs' });
-      await openMore('Auto-merge low-risk PRs');
+      const low = await screen.findByRole('switch', { name: 'auto-merge if low-risk' });
+      await openMore('Auto-merge if low-risk');
       expect(screen.getByText('preselects Auto-merge if low-risk on an execute PR launch')).toBeInTheDocument();
       expect(
         screen.getByText(
@@ -709,25 +730,7 @@ describe('SettingsView', () => {
       await userEvent.click(low);
       expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').prLowRiskAutoMergeDefault).toBe(true);
       await userEvent.click(screen.getByRole('switch', { name: 'auto-merge PRs' }));
-      expect(screen.getByRole('switch', { name: 'auto-merge low-risk PRs' })).toBeEnabled();
-    });
-
-    // Task 7: the orchestrator's own default, seeding the sheet Task 8 adds —
-    // not the per-item launch sheet the two rows above feed. Asserted the
-    // same way as those: the row offers both real options (never a blank
-    // "CLI default" — absent means 'merge' server-side too, there is no third
-    // state to represent) and starts on 'merge', since that is the default
-    // this whole feature must not silently change for a board that has never
-    // touched the setting.
-    // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row picks a
-    // default BEFORE any run exists — and the stale "every run does today" claim stays gone. The picks themselves are the Orchestrator group's card cases.
-    it('words its merge-mode text without a base and without the stale claim', async () => {
-      await renderView();
-      await openMore('Default merge mode');
-      const text = (screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement).textContent ?? '';
-      expect(text).toContain('Merge into the base branch');
-      expect(text).toContain('Open a PR into the base branch');
-      expect(text).not.toContain('every run does today');
+      expect(screen.getByRole('switch', { name: 'auto-merge if low-risk' })).toBeEnabled();
     });
   });
 
@@ -807,7 +810,7 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
-        'Auto-merge low-risk PRs',
+        'Auto-merge if low-risk',
         'Jira default action',
         'Jira default permission',
         'Dashboard link'
@@ -855,7 +858,7 @@ describe('SettingsView', () => {
     });
   });
 
-  describe('the Dispatch card beside Orchestrator', () => {
+  describe('the Dispatch card on General', () => {
     /*
       The other half of the old `holds both orchestrate defaults, and the Agents
       group holds neither`, which could no longer be asked in one render: the
@@ -901,18 +904,14 @@ describe('SettingsView', () => {
      */
     it("renders General's cards in order, each with its own scope", async () => {
       await renderView();
-      // Sources first, then the former Local cards, then the rest of the former Shared cards (settings-by-product task 1, interim).
+      // Sources first, then this browser's cards, then the machine's Time zone and Reviewer (settings-by-product task 3).
       expect(groupTitles()).toEqual([
         'Sources',
         'Display',
         'Board',
-        'Orchestrator',
         'Dispatch',
-        'Orchestrator watchdog',
-        'Backlog tick',
         'Time zone',
-        'Reviewer',
-        'Orchestrator plugins'
+        'Reviewer'
       ]);
       // The scope is a pill beside the title (spec §4.10), so no card draws a sub-line.
       expect(groupScopes()).toEqual([]);
@@ -921,10 +920,6 @@ describe('SettingsView', () => {
         'this browser',
         'this browser',
         'this browser',
-        'this browser',
-        'this machine',
-        'this machine',
-        'this machine',
         'this machine',
         'this machine'
       ]);
@@ -950,7 +945,7 @@ describe('SettingsView', () => {
         'Groom finish',
         'Auto-merge PRs',
         'Fix if it fails',
-        'Auto-merge low-risk PRs',
+        'Auto-merge if low-risk',
         'Dashboard link'
       ]);
     });

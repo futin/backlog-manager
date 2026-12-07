@@ -103,6 +103,18 @@ describe('RunsSettings', () => {
       expect(pressedMode()).toEqual(['Merge into base']);
     });
 
+    // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row picks a
+    // default BEFORE any run exists — and the stale "every run does today" claim stays gone. Moved from `settings-view.test.tsx` in settings-by-product task 3.
+    it('words its merge-mode text without a base and without the stale claim', async () => {
+      await renderView();
+      const row = screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement;
+      await userEvent.click(within(row).getByRole('button', { name: 'ⓘ more' }));
+      const text = row.textContent ?? '';
+      expect(text).toContain('Merge into the base branch');
+      expect(text).toContain('Open a PR into the base branch');
+      expect(text).not.toContain('every run does today');
+    });
+
     it('persists a merge-mode pick from its card', async () => {
       await renderView();
       await userEvent.click(screen.getByRole('button', { name: 'Open a PR' }));
