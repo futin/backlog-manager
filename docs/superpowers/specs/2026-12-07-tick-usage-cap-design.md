@@ -63,7 +63,7 @@ server already reads — so one API read is still needed. That turned B into A.
    the `400` (`150` → 100, `0` → 1, `79.5` → 80), and an unchanged value posts nothing. While off the field shows `80`, disabled. Hint: `A tick does no work while this machine’s
    five-hour window is at or over this much. Off, or no fresh reading, and ticks run. A job’s <code>--max-usage</code> overrides it.`
 3. **Reading.** New read route `GET /api/dashboards/usage`, in `agents/dashboards/` (the module that already makes dashboard calls). It answers the HOME
-   dashboard's five-hour window only: `{ fiveHour: { pct, resetsAt }, fetchedAt }`, or `null` when the home dashboard is switched off, its health is not
+   dashboard's five-hour window only: `{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } }`, with `usage: null` (a wrapper, because Nest sends a bare `null` as an empty body) when the home dashboard is switched off, its health is not
    `enabled && reachable`, it sent no usage, the reading is older than `USAGE_FRESH_MS`, or its `resetsAt` is at or before now (a cached answer can outlive
    its window; the meter hold treats a past `until` as no hold, `usage-hold.util.ts`). The route is the ONE judge of freshness. It reads in `UsageHoldService.readMeter`'s order (health budget
    first, then `UsageService` and its 60 s cache) and never throws — every failure is `null`.
