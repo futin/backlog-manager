@@ -7,10 +7,11 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { DashboardsService } from '../../server/src/agents/dashboards/dashboards.service';
+import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
-import type { DashboardsView } from '../../shared/types';
+import type { DashboardsView, HomeUsageReading } from '../../shared/types';
 
 /**
  * `GET /api/dashboards` and its four guarded POSTs end to end through a real `AppModule`, over a throwaway `dashboards.json` (`BM_DASHBOARDS_FILE`) — the path
@@ -126,6 +127,30 @@ describe('the dashboards settings routes', () => {
       expect(body.source).toBe('unreadable');
       expect(body.dashboards).toEqual([]);
       expect(body.order).toEqual(['home']);
+    });
+  });
+
+  describe('GET /usage', () => {
+    async function usageWith(reading: HomeUsageReading | null) {
+      const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+        .overrideProvider(REGISTRY_FILE)
+        .useValue(makeRegistry([]))
+        .overrideProvider(UsageHoldService)
+        .useValue({ homeFiveHour: jest.fn().mockResolvedValue(reading) })
+        .compile();
+      app = moduleRef.createNestApplication();
+      await app.init();
+      await listenLoopback(app);
+      return request(app.getHttpServer()).get('/api/dashboards/usage').expect(200);
+    }
+
+    it('wraps a reading as { usage }', async () => {
+      const reading = { fiveHour: { pct: 87.4, resetsAt: '2027-01-15T08:00:00.000Z' }, fetchedAt: '2027-01-15T06:59:15.000Z' };
+      expect((await usageWith(reading)).body).toEqual({ usage: reading });
+    });
+
+    it('wraps no reading as { usage: null } rather than an empty body', async () => {
+      expect((await usageWith(null)).body).toEqual({ usage: null });
     });
   });
 

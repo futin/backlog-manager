@@ -3006,6 +3006,15 @@ export interface MachineUsage {
 }
 
 /**
+ * The HOME dashboard's five-hour usage reading as `GET /api/dashboards/usage` serves it to `tick.mjs decide`: the window's percent used and its reset, plus the
+ * reading's OWN fetch time. The route is the one judge of freshness (stale, past-reset and unreachable are all `null` there), so a consumer trusts any reading.
+ */
+export interface HomeUsageReading {
+  fiveHour: { pct: number; resetsAt: string | null };
+  fetchedAt: string;
+}
+
+/**
  * What one dashboard's health probe answered — `AgentsStatus` minus `projectPaths`, which is a per-project fact about the HOME dashboard and has no meaning for a
  * remote machine's row. Kept as its own shape so the Dashboards page can draw one dot per machine from one predicate (`dispatchDotTone`, shared/agent.ts) with no
  * machine special-cased; `AgentsStatus` stays as it is and is assignable to this, so Home's existing status feeds the same reader unchanged.

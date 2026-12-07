@@ -1,12 +1,13 @@
 import { isAbsolute } from 'node:path';
 import { Body, Controller, Get, HttpCode, HttpException, Post, Query, UseGuards } from '@nestjs/common';
 
-import type { DashboardsView, MachinesStatus, ProjectOffers } from '../../../../shared/types';
+import type { DashboardsView, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
 import { SameOriginPostGuard } from '../../origin.guard';
 import { DashboardsFileUnreadable } from './dashboards-file.util';
 import { DashboardsService } from './dashboards.service';
 import { MachinesService } from './machines.service';
 import { OffersService } from './offers.service';
+import { UsageHoldService } from './usage-hold.service';
 
 /**
  * The machine list's settings routes (spec 2026-10-22-multi-dashboard-design.md, "Settings"). `GET /api/dashboards` is read-only and unguarded like every
@@ -23,7 +24,8 @@ export class DashboardsController {
   constructor(
     private readonly dashboards: DashboardsService,
     private readonly offersService: OffersService,
-    private readonly machinesService: MachinesService
+    private readonly machinesService: MachinesService,
+    private readonly usageHold: UsageHoldService
   ) {}
 
   @Get()
@@ -49,6 +51,16 @@ export class DashboardsController {
   @Get('machines')
   machines(): Promise<MachinesStatus> {
     return this.machinesService.read(Date.now());
+  }
+
+  /**
+   * The HOME dashboard's five-hour usage reading, for `tick.mjs decide`'s usage cap (`UsageHoldService.homeFiveHour`). Read-only and unguarded like `machines`,
+   * and always a 200: no trustworthy reading is `{ usage: null }`. The body is wrapped because Nest sends a bare `null` as an empty body, which a client cannot
+   * tell from a failed request.
+   */
+  @Get('usage')
+  async usage(): Promise<{ usage: HomeUsageReading | null }> {
+    return { usage: await this.usageHold.homeFiveHour(Date.now()) };
   }
 
   @UseGuards(SameOriginPostGuard)
