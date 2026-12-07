@@ -18,7 +18,7 @@ import { runTone } from '../../lib/tones';
 import type { StateTone } from '../../lib/tones';
 import { RANGE_BUTTON, RANGE_SCOPE, RUN_RANGES } from '../../lib/run-range';
 import { RUN_STATUS_GLYPH, runDotTone, runStatusChip } from '../../lib/run-stage';
-import { setRunsMode, useRunsMode } from '../../hooks/useRunsMode';
+import { useRunsMode } from '../../hooks/useRunsMode';
 import { aggregateRuns, formatUsd, runStageTotals, runUsageTotals, runWallMs, sumStageTotals } from '../../lib/run-stats';
 import { formatSpanCompact, lastReportedEntry } from '../../lib/run-time';
 import { isCrashed, watchdogClause } from '../../lib/run-watchdog';
@@ -725,10 +725,12 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
 
   if (mode === 'settings') {
     // The fourth page: the cards that decide how runs start and what the watchdog and the tick may do. Like Ticks it needs nothing from this component's
-    // run lists; the one thing it asks for is the `Live view in Runs` link's destination, which is this page's own mode store.
+    // run lists; the one thing it asks for is the `Live view in Runs` link's destination, which is this page's own mode store. Plain `.board`, not
+    // `.runs-board`: that one is bounded to one viewport for History's inner scroll boxes, and this column of cards is taller than a 1000 px screen,
+    // so inside it the last card would overflow the box and lose its bottom gap. The page scrolls instead, as Settings › General does.
     return (
-      <div className="board runs-board">
-        <RunsSettings onOpenWatchdog={() => setRunsMode('watchdog')} />
+      <div className="board">
+        <RunsSettings onOpenWatchdog={() => setStoredMode('watchdog')} />
       </div>
     );
   }

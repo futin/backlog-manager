@@ -252,7 +252,7 @@ function GeneralPage({
 /**
  * `Dispatch`, this browser — the per-device half of what `Claude Agents` used to hold.
  *
- * A card of its own rather than three rows appended to `Orchestrator` above it:
+ * A card of its own rather than three rows appended to `Orchestrator` (now on Runs › Settings):
  * that group answers "what is a RUN started with" and none of these is a run
  * default. This one answers "how does dispatch behave on this device", which is
  * the question the Agents card's own comment always said a reader arrives with
