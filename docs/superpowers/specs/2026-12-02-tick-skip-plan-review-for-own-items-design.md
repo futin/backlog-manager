@@ -1,6 +1,6 @@
 # Tick: skip plan-review for items we filed — design
 
-Status: draft, 2026-12-02. Size: a small change (short design).
+Status: shipped in #673 (`4c00e25b`, merged 2026-12-02); written 2026-12-02. Size: a small change (short design).
 
 ## Intent
 

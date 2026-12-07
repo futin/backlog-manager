@@ -2,6 +2,11 @@
 
 Date: 2026-10-22. Status: shipped in #330 (merged 2026-10-22).
 
+**Amended 2026-12-02** by [the own-items design](2026-12-02-tick-skip-plan-review-for-own-items-design.md) (#673): on a tracker project a tick groom of an
+item a repo writer filed (`filedByUs`) writes no `plan-review` mark, so a later tick may execute that plan to a PR without a person approving it first —
+the person's review moves to the PR. The goal, anti-goal and decision 3 below still hold for every other item: a files project, and an issue filed from
+outside the repo.
+
 ## Why
 
 The dashboard (`claude-agents-dashboard`, #250/#251) now runs scheduled jobs: a job file with a cron line, `run: claude`, `foreach: pinned`, and a one-line

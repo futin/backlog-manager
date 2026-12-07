@@ -1,6 +1,6 @@
 # Review gate: an MR's own changes, and the branch a session is really on — design
 
-Status: draft, 2026-11-30. Full design (project). Amends the CodeRabbit review spec's live-session gate (`2026-11-13-coderabbit-review-design.md` §5.2) and
+Status: shipped in #660 (`ba690598`, merged 2026-11-30); written 2026-11-30. Full design (project). Amends the CodeRabbit review spec's live-session gate (`2026-11-13-coderabbit-review-design.md` §5.2) and
 the strict key check the Jira review skills spec kept for reviews (`2026-11-20-jira-review-skills-design.md` §6).
 
 ## Intent

@@ -31,7 +31,7 @@ as an on-board ticket's session does: same grouping (Needs you / Working / Quiet
   `status: JiraIssueStatus | null`) holds, and nothing invented. A null `type` becomes `stubType('')`'s reading (`jira-list.ts:94`: an empty name, level 0,
   the plain square — the glyph a Sessions-page stub of an unknown type already draws; a `JiraIssue` cannot carry a null type); a null `status` becomes
   `stubIssue`'s unknown status (`{ name: '', category: 'new' }`); an empty `summary` shows the key as the title (as `JiraLaneHeader.tsx:135` does). An off
-  lane always has a stub (`jira.ts:456`:
+  lane always has a stub (`laneBoard`'s `build`, `lib/jira-lanes.ts` since #699:
   every off lane exists because a card names it); a lane whose stub is null anyway contributes no key.
 
 ## Approaches considered
