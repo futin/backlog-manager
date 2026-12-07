@@ -58,7 +58,9 @@ server already reads — so one API read is still needed. That turned B into A.
    `maxUsage: number | null`; an unreadable file shows `null`.
    **Card row:** on Settings › Backlog tick, after `Open execute PRs`, a row named `Five-hour usage cap` with a `Switch` (as `Auto-merge low-risk PRs` uses) and
    a `NumberField` 1–100, unit `% used`, disabled while the switch is off. Switch on writes `maxUsage: 80` (the Dashboards threshold's default, as a starting
-   value); switch off writes `null`; the field commits an integer. While off the field shows `80`, disabled. Hint: `A tick does no work while this machine’s
+   value); switch off writes `null`. The field is FREE mode, the shape of the Dashboards `Threshold` row (`SuggestCard.tsx`, the setting the user pointed
+   at), not a ladder — 1–100 does not fit a stepper; the row rounds a typed value to an integer and clamps it to 1–100 before posting, so the card never draws
+   the `400` (`150` → 100, `0` → 1, `79.5` → 80), and an unchanged value posts nothing. While off the field shows `80`, disabled. Hint: `A tick does no work while this machine’s
    five-hour window is at or over this much. Off, or no fresh reading, and ticks run. A job’s <code>--max-usage</code> overrides it.`
 3. **Reading.** New read route `GET /api/dashboards/usage`, in `agents/dashboards/` (the module that already makes dashboard calls). It answers the HOME
    dashboard's five-hour window only: `{ fiveHour: { pct, resetsAt }, fetchedAt }`, or `null` when the home dashboard is switched off, its health is not
@@ -78,6 +80,9 @@ server already reads — so one API read is still needed. That turned B into A.
    card's hint. The rule files that pin this contract change with it, matching text in `docs/subsystems/invariants.md`: `.claude/rules/tick.md` (the file's
    shape, "the four keys" → five, `maxUsage`'s read and POST rules), `.claude/rules/skills.md` (the tick bullet: gate 3d beside 3c's sentence),
    `.claude/rules/dispatch-watchdog.md` (the `dashboards.json` bullet's list of routes gains `GET /api/dashboards/usage`), and `shared/types.ts`'s `TickConfig`.
+   `.claude/DESIGN.md` §8.6 (every number a ladder stepper, "the tick breaker's three", one control per row) and `TickGroup.tsx`'s header comment (four rows,
+   three ladders and a switch) gain this row as the stated exception: a free 1–100 field paired with an off switch, because a percentage does not fit a ladder
+   and the row clamps what it posts, so it offers no value the server will not keep.
 
 ## Constraints
 
