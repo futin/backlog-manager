@@ -70,7 +70,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `GET /api/jira` says configured.** `jira` sits in `SECTIONS` (`lib/sections.ts`) between `github` and `runs` UNCONDITIONALLY — `resolveLegacySection`
   (`lib/source-page.ts`) runs in a `useState` initializer, before the status exists — and the conditional half is the shell's alone. `SideRail`'s `drawn` skips
   the row unless the shell's one `useJira` (`JiraProvider`) says `configured: true`, or the status is unknown (`data` null) while `jira` is the section on
-  screen. `App`'s hold-and-fall effect moves a `jira` section on `configured === false` and on nothing else — through `change` to `firstDrawn`
+  screen. `App`'s hold-and-fall (`nextShellMove`, `lib/shell-section.ts`, #739) moves a `jira`
+  section on `configured === false` and on nothing else — through `change` to `firstDrawn`
   (`lib/sources.ts`) of the projects answer, or, unwritten, to the provisional `FALLBACK_SECTION` while that answer is unknown, for the settle to correct;
   unknown holds,
   drawn in `JiraView`'s `loading…` or `Jira unavailable` shape. The page is `JIRA_PAGES` (`board | sessions | mentions | setup | ticket`), `JIRA_PAGE_KEY` and
