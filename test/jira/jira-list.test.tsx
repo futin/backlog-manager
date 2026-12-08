@@ -12,9 +12,11 @@ import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
 import { resetJiraListFilters, setJiraListFilters } from '../../client/src/hooks/useJiraListFilters';
-import { applyListFilters, DEFAULT_LIST_FILTERS, sessionsEmptyTitle, stubIssue } from '../../client/src/lib/jira-list';
+import { applyListFilters, DEFAULT_LIST_FILTERS, runKey, sessionsEmptyTitle, stubIssue, type ListRow } from '../../client/src/lib/jira-list';
+import { runLabel } from '../../client/src/lib/jira-sessions';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { daysAgoStamp } from '../helpers/dates';
+import { JIRA_BUILTIN_LABELS } from '../../shared/types';
 import type { JiraBoardStatus, JiraEndReason, JiraIssue, JiraLiveSession, JiraStatusPayload } from '../../shared/types';
 
 /*
@@ -733,6 +735,89 @@ describe('applyListFilters run options name a review skill', () => {
       ({ id, key: 'PAY-1', state: 'working', ended: false, issue: { summary: '' }, link: { action: { skill }, how: 'run' }, repo: '/r', branch: null }) as never;
     const view = applyListFilters([row('a', 's_rev'), row('b', 's_run')], DEFAULT_LIST_FILTERS, '', skills, Date.now());
     expect(view.runs.map((r) => r.label).sort()).toEqual(['Groom ticket', 'Review the MR · Check MR']);
+  });
+});
+
+// #739: a `skill:` option is named by `runLabel` on the newest row of its key, so the filter and the rows it filters say one name. Before, the option
+// looked the skill up in today's Settings and fell back to the bare `s_…` id, while the row preferred its spawn-time name and fell back to `deleted skill`.
+describe('applyListFilters run options name a session the way its rows do (#739)', () => {
+  type Link = { action: unknown; how: string; name?: string; skillAtSpawn?: { name: string; group: 'run' | 'review' } | null; triggerOnly?: boolean };
+  const row = (id: string, link: Link, startedAt: string = hoursAgo(1)) =>
+    ({
+      id,
+      key: 'PAY-1',
+      state: 'working',
+      ended: false,
+      issue: { summary: '' },
+      link: { name: `session ${id}`, skillAtSpawn: null, ...link },
+      repo: '/r',
+      branch: null,
+      startedAt
+    }) as never;
+  const labels = (rows: never[], skills: { id: string; name: string; group: 'run' | 'review' }[] = []) =>
+    applyListFilters(rows, DEFAULT_LIST_FILTERS, '', skills, Date.now()).runs;
+
+  it('names a deleted skill `deleted skill`, not its bare id', () => {
+    expect(labels([row('a', { action: { skill: 's_0123abcd' }, how: 'run' })])).toEqual([{ value: 'skill:s_0123abcd', label: 'deleted skill' }]);
+  });
+
+  it('names a renamed skill by its spawn-time name, as its row does', () => {
+    const skills = [{ id: 's_old', name: 'New', group: 'run' as const }];
+    expect(labels([row('a', { action: { skill: 's_old' }, how: 'run', skillAtSpawn: { name: 'Old', group: 'run' } })], skills)).toEqual([
+      { value: 'skill:s_old', label: 'Old' }
+    ]);
+  });
+
+  it('takes the newest row of a key when its spawn names differ', () => {
+    const rows = [
+      row('a', { action: { skill: 's_x' }, how: 'run', skillAtSpawn: { name: 'Old', group: 'run' } }, hoursAgo(5)),
+      row('b', { action: { skill: 's_x' }, how: 'run', skillAtSpawn: { name: 'New', group: 'run' } }, hoursAgo(1)),
+      row('c', { action: { skill: 's_x' }, how: 'run', skillAtSpawn: { name: 'Oldest', group: 'run' } }, hoursAgo(9))
+    ];
+    expect(labels(rows)).toEqual([{ value: 'skill:s_x', label: 'New' }]);
+  });
+
+  it('names a review-group skill `Review the MR · <name>`', () => {
+    expect(labels([row('a', { action: { skill: 's_r' }, how: 'run', skillAtSpawn: { name: 'Check MR', group: 'review' } })])).toEqual([
+      { value: 'skill:s_r', label: 'Review the MR · Check MR' }
+    ]);
+  });
+
+  it('keeps the built-in label for review even when every row under it is trigger-only, and its own words for branch and manual', () => {
+    const rows = [
+      row('a', { action: 'review', how: 'run', triggerOnly: true }),
+      row('b', { action: null, how: 'branch' }),
+      row('c', { action: null, how: 'manual' })
+    ];
+    expect(labels(rows).map((r) => [r.value, r.label])).toEqual([
+      ['branch', 'Found by branch'],
+      ['manual', 'Linked by hand'],
+      ['review', JIRA_BUILTIN_LABELS.review]
+    ]);
+  });
+
+  it('labels every skill key the way runLabel reads its newest row', () => {
+    const skills = [
+      { id: 's_a', name: 'Alpha today', group: 'run' as const },
+      { id: 's_b', name: 'Bravo', group: 'review' as const }
+    ];
+    const rows = [
+      row('1', { action: { skill: 's_a' }, how: 'run', skillAtSpawn: { name: 'Alpha then', group: 'run' } }, hoursAgo(3)),
+      row('2', { action: { skill: 's_a' }, how: 'run' }, hoursAgo(1)),
+      row('3', { action: { skill: 's_b' }, how: 'run' }, hoursAgo(2)),
+      row('4', { action: { skill: 's_gone' }, how: 'run' }, hoursAgo(4)),
+      row('5', { action: 'execute', how: 'run' }, hoursAgo(1))
+    ] as unknown as ListRow[];
+    const options = new Map(applyListFilters(rows, DEFAULT_LIST_FILTERS, '', skills, Date.now()).runs.map((o) => [o.value, o.label]));
+    const newest = new Map<string, ListRow>();
+    for (const r of rows) {
+      const k = runKey(r);
+      if (k === null || !k.startsWith('skill:')) continue;
+      const held = newest.get(k);
+      if (held === undefined || Date.parse(r.startedAt) > Date.parse(held.startedAt)) newest.set(k, r);
+    }
+    expect(newest.size).toBe(3);
+    for (const [k, r] of newest) expect(options.get(k)).toBe(runLabel(r.link!, skills));
   });
 });
 
