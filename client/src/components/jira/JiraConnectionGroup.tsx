@@ -1,6 +1,6 @@
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useNow } from '../../hooks/useNow';
-import { accessPhrase, sweepLine } from '../../lib/jira-boards';
+import { accessPhrase, jiraPollEvery, sweepLine } from '../../lib/jira-boards';
 import { initialsOf } from '../../lib/jira';
 import { pollAge } from '../../lib/tracker';
 import type { PillTone } from '../../lib/tones';
@@ -15,8 +15,8 @@ import { Sheet } from '../ui/Sheet';
  * - **The disc** — `initialsOf(me.name)`; no avatar is served (Jira's `/myself` gives a name and an account id, and the browser never talks to Jira). `?`
  *   with `no identity` while Jira has not answered (a 401 resets it, spec §3). Never an e-mail: the payload carries none.
  * - **`<site> · <tokenKind>`** — the token as the boot probe found it (P14). Scopes are not served by anything this server reads, so none are named.
- * - **Last sweep** — `pollAge` of the newest board `polledAt` (`—` when no board was ever polled). **Every** — `15 s` while the poller is armed, `idle`
- *   otherwise. **Calls** — the last tick's `calls.sweep`, with `sweepLine`'s `rate` under it (`no 429 since start`, or `last 429 4m ago`, red inside the
+ * - **Last sweep** — `pollAge` of the newest board `polledAt` (`—` when no board was ever polled). **Every** — `jiraPollEvery()`, the poller's
+ *   `JIRA_POLL_MS` tick in seconds, while the poller is armed, `idle` otherwise. **Calls** — the last tick's `calls.sweep`, with `sweepLine`'s `rate` under it (`no 429 since start`, or `last 429 4m ago`, red inside the
  *   chip meter's own window so the banner and the chip agree).
  * - **The pill** — `Healthy` on `ok`, amber for a rate limit or an unreachable site (the connection may come back on its own), red for everything else; a
  *   failing one reads `accessPhrase`, with the server's `detail` on a red line beneath it. The ticking age is by the second, as the Boards card's is.
@@ -56,7 +56,7 @@ export function JiraConnectionGroup() {
           </div>
           <div className="jira-setup-fig">
             <span className="jira-setup-fig-label">Every</span>
-            <b>{data === null ? '—' : data.armed ? '15 s' : 'idle'}</b>
+            <b>{data === null ? '—' : data.armed ? jiraPollEvery() : 'idle'}</b>
           </div>
           <div className="jira-setup-fig">
             <span className="jira-setup-fig-label">Calls</span>

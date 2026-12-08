@@ -70,7 +70,16 @@ const RULES: readonly Rule[] = [
   },
   // #739: the Lift review sentence spelled `execute/${n}` four times. The branch is the server's `executeBranchName` (`shared/agent.ts`), so no client file
   // may build it by hand — its home is a shared file outside this scope.
-  { what: 'the execute branch name', home: null, scope: 'client/src', needles: ['`execute/${'], use: 'executeBranchName in shared/agent.ts' }
+  { what: 'the execute branch name', home: null, scope: 'client/src', needles: ['`execute/${'], use: 'executeBranchName in shared/agent.ts' },
+  // #739: the Jira Connection card's `Every` figure and `sweepLine` each typed the poller's tick. Comments are stripped, so the hooks' prose about other
+  // 15 s clocks (the sessions poll, the ticks poll) is not an offender; no string literal in the client says 15 s about a different clock today.
+  {
+    what: 'the Jira poll tick',
+    home: null,
+    scope: 'client/src',
+    needles: ["'15 s'", 'every 15 s'],
+    use: 'jiraPollEvery in client/src/lib/jira-boards.ts'
+  }
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
