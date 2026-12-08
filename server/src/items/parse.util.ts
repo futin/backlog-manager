@@ -62,10 +62,10 @@ export function parseFrontmatter(text: string): { fm: Frontmatter; body: string 
  * callers cannot tell the two apart, and for grooming they mean the same.
  *
  * The END boundary is matched after `trimStart`, like the start (#348): an indented `  ## Fix` found as a start but read past as a boundary was swallowed
- * by the section above it, which then read as filled. `extractSection` in `orchestrate.mjs` and both `drift-lib.mjs` copies already end there, so without
- * this the board called a bug groomed that the orchestrate gate refused.
+ * by the section above it, which then read as filled. `extractSection` in both `drift-lib.mjs` copies — the one the orchestrate gate imports (#705) —
+ * already ends there, so without this the board called a bug groomed that the orchestrate gate refused.
  *
- * The orchestrate gate and both `drift-lib.mjs` copies match the START case-insensitively too (#639), so the four readers agree on both ends.
+ * `extractSection` matches the START case-insensitively too (#639), so the readers — this one, the tick's twin and drift-lib's — agree on both ends.
  */
 export function sectionText(body: string, heading: string): string {
   const lines = body.split('\n');

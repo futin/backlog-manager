@@ -62,6 +62,16 @@ describe('GitlabClient', () => {
     noToken(res);
   });
 
+  it("releases a refused 302's body exactly once and never reads it (#643, #705)", async () => {
+    const cancel = jest.fn(() => Promise.resolve());
+    const text = jest.fn(() => Promise.resolve('not ours to read'));
+    const res302 = { status: 302, type: 'basic', headers: new Headers({ location: 'https://evil.example/' }), body: { cancel }, text } as unknown as Response;
+    const res = await new GitlabClient(() => Promise.resolve(res302)).currentUser(SITE, TOKEN);
+    expect(res).toMatchObject({ status: 0, data: null, message: 'redirect refused (302)' });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(text).not.toHaveBeenCalled();
+  });
+
   it('refuses an opaque redirect the same way', async () => {
     const fake = new FakeGitlab();
     fake.script.set('/api/v4/user', { opaqueRedirect: true });

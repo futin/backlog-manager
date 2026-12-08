@@ -6,6 +6,11 @@
  * `cause` in a transport message, the 20 s bound on a sweep route (#586) — were applied per copy, so the GitHub copies nobody opened kept the old behaviour.
  * A fourth hand copy would reproduce that; one import cannot.
  *
+ * #705 finished the job for the request deadline and the unread body: `startDeadline` + `raceDeadline` are the one setTimeout/AbortController race the five
+ * outbound clients used to hand-copy (GitHub, Jira, GitLab, the remote board and the dashboards' usage reader), and `releaseBody` is the one way a response
+ * whose body nobody will read gives its socket back. Each caller keeps its own error message and name, passed in as `makeError`, because tests and
+ * `dashboardError` read them.
+ *
  * Pure: no Nest, and no `fetch` of its own. It is a helper the outbound-calling modules (`agents/`, `tracker/`, `jira/`, `gitlab/`) import, not a fifth one.
  */
 
@@ -49,5 +54,66 @@ export async function boundedWait(p: Promise<unknown>, ms: number): Promise<bool
     return await Promise.race([p.then(() => true as const, () => true as const), bound]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** A request's deadline, made once and raced as many times as the request has awaits (`startDeadline`). */
+export interface Deadline {
+  /** Aborts when the bound passes; hand it to `fetch` so a real request releases its socket. */
+  readonly signal: AbortSignal;
+  /** Rejects with the caller's `makeError()` when the bound passes, never otherwise. Race it through `raceDeadline`. */
+  readonly expired: Promise<never>;
+  /** Clears the timer; safe to call more than once. Call it in the `finally` that wraps every exit of the request. */
+  clear(): void;
+}
+
+/**
+ * A deadline of `ms` for one outbound request: at the bound the signal aborts FIRST and `expired` then rejects with `makeError()` — the order every hand copy
+ * used, so a body read that notices the abort and the race that notices the rejection agree on what happened.
+ *
+ * Why both, and not just `AbortSignal.timeout`: the deadline is a promise the request is RACED against, so a `fetch` (or a body) that never looks at its signal
+ * still ends at the bound; aborting the signal as well is what lets a real `fetch` release its socket. And why a value rather than a wrapper around one call:
+ * GitHub's client races ONE deadline twice — the headers, then the body — and reads `signal.aborted` afterwards to tell a mid-body timeout (a transport
+ * failure) from any other body failure, so the deadline has to outlive a single race.
+ *
+ * The timer is NOT unref'd, unlike `boundedWait`'s: a request in flight should keep its deadline, and every hand copy left it ref'd. `expired` never surfaces
+ * as an unhandled rejection when nothing races it — a no-op catch hangs off an internal handle, and the original promise is the one returned, so a race on
+ * it still sees the rejection.
+ */
+export function startDeadline(ms: number, makeError: () => Error): Deadline {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(makeError());
+    }, ms);
+  });
+  expired.catch(() => undefined);
+  return {
+    signal: controller.signal,
+    expired,
+    clear: () => clearTimeout(timer)
+  };
+}
+
+/**
+ * `p` raced against the deadline: `p`'s value when it settles first, `d`'s error when the bound passes first. A no-op catch goes on `p` first, because when
+ * the deadline wins `p` may still reject later (the abort), and that rejection has no reader and must not surface as an unhandled one.
+ */
+export function raceDeadline<T>(p: Promise<T>, d: Deadline): Promise<T> {
+  p.catch(() => undefined);
+  return Promise.race([p, d.expired]);
+}
+
+/**
+ * Give a response's socket back without reading its body (#643): an unread body holds its socket until the collector gets to it. A cancel that fails is
+ * swallowed, because every caller is about to return or throw an answer of its own, and the cancel's error must never replace it.
+ */
+export async function releaseBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel();
+  } catch {
+    // Nothing to do: the body is being dropped either way.
   }
 }

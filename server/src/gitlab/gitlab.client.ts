@@ -1,6 +1,6 @@
 import { gitlabProjectId } from './remote.util';
 import type { RawDiscussion } from './review.util';
-import { numberHeader, transportMessage } from '../outbound.util';
+import { numberHeader, raceDeadline, releaseBody, startDeadline, transportMessage } from '../outbound.util';
 
 /**
  * A thin, read-only client over `fetch` for the four GitLab REST endpoints this app reads: `GET /user`, `GET /projects/:id/merge_requests`,
@@ -100,42 +100,34 @@ export class GitlabClient {
   /** The one place a request is made: builds the URL (always `https://<site>/api/v4`), puts the token in its header and a deadline on the call. */
   private async request<T>(site: string, token: string, path: string): Promise<GitlabResponse<T>> {
     const url = `https://${site}/api/v4${path}`;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Raced, so a `fetch` that never looks at its signal still ends; aborting as well lets a real `fetch` release its socket.
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error(`timed out after ${GITLAB_TIMEOUT_MS} ms`));
-      }, GITLAB_TIMEOUT_MS);
-    });
+    // The deadline race is `startDeadline`'s (outbound.util.ts, #705), message and all.
+    const deadline = startDeadline(GITLAB_TIMEOUT_MS, () => new Error(`timed out after ${GITLAB_TIMEOUT_MS} ms`));
     type Got = { status: number; type: string; text: string; retryAfter: number | null };
     const call = (async (): Promise<Got> => {
       const res = await this.fetchImpl(url, {
         method: 'GET',
         headers: { accept: 'application/json', 'user-agent': 'backlog-manager', 'PRIVATE-TOKEN': token },
         redirect: 'manual',
-        signal: controller.signal
+        signal: deadline.signal
       });
       const redirected = res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400);
+      // A refused redirect's body is never read — it is not ours to interpret — but it is released, so it does not hold its socket (#643, #705).
+      if (redirected) await releaseBody(res);
       return {
         status: res.status,
         type: res.type,
-        // A refused redirect's body is never read: it is not ours to interpret.
         text: redirected ? '' : await res.text(),
         retryAfter: numberHeader(res.headers.get('retry-after'))
       };
     })();
-    // If the deadline wins, the call may still reject later (the abort); that rejection has no reader and must not surface as an unhandled one.
-    call.catch(() => undefined);
 
     let got: Got;
     try {
-      got = await Promise.race([call, deadline]);
+      got = await raceDeadline(call, deadline);
     } catch (e) {
       return { status: 0, data: null, message: transportMessage(e), retryAfter: null };
     } finally {
-      clearTimeout(timer);
+      deadline.clear();
     }
 
     if (got.type === 'opaqueredirect' || (got.status >= 300 && got.status < 400)) {

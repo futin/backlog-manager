@@ -37,7 +37,9 @@ import { fileURLToPath } from 'node:url';
 // this file. Beside, not imported from there, for the reason the header above gives — a static import of another skill's tools/ that an install pruned
 // would fail this whole module at load, and a run whose every command dies over a drift preview is far worse than a stale copy. drift-lib.test.mjs (in
 // skills/backlog/tools/) asserts the two files are identical and runs every case against both.
-import { planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
+// `extractSection` comes from there too (#705): the gate and the plan hash read sections through one function, so a fix to it cannot reach one and miss the
+// other.
+import { extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
 
 // --- errors -------------------------------------------------------------
 // Carries the intended process exit code so `main`'s one try/catch (see the
@@ -1634,31 +1636,6 @@ function parseItemForGate(text) {
   }
   if (i === lines.length) return { title, body: '', runnerFix, planReview, frontmatter };
   return { title, body: lines.slice(i + 1).join('\n'), runnerFix, planReview, frontmatter };
-}
-
-// Finds one `## <heading>` section's own content: everything between that
-// heading line and the next line that opens another `##` heading (or end of
-// file). Returns `undefined` when the heading isn't present at all — kept
-// distinct from an empty string, because "the heading is missing" and "the
-// heading is there with nothing under it" are two different reasons in the
-// gate below, and backlog-execute's own prose calls out both ("the heading
-// is missing entirely, ... or if all that's there is a placeholder").
-//
-// The start heading matches case-insensitively, as `sectionText` in
-// server/src/items/parse.util.ts, the tick's twin in tick-lib.mjs and
-// drift-lib.mjs's `extractSection` all do (#639). Items are written by
-// skills following prose instructions, so a `## fix` or `## plan` the board
-// and the tick read as groomed must not be refused here as "heading is
-// missing" — that item would be offered every time and never drain. Every
-// caller (Plan, Fix, Done when, Outcome) wants the same leniency.
-function extractSection(body, heading) {
-  const lines = body.split('\n');
-  const wanted = `## ${heading}`.toLowerCase();
-  const idx = lines.findIndex((l) => l.trim().toLowerCase() === wanted);
-  if (idx === -1) return undefined;
-  const rest = lines.slice(idx + 1);
-  const end = rest.findIndex((l) => l.trimStart().startsWith('## '));
-  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
 }
 
 // The task half of the gate: `## Plan` must exist and hold something beyond

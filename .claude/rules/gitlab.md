@@ -7,7 +7,7 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
 - **The GitLab token never leaves the server, never follows a redirect, and the poller is armed only while a mapped repo is on the site.** `GitlabClient`
   (`gitlab.client.ts`) is the one place `BM_GITLAB_TOKEN` is sent: the `PRIVATE-TOKEN` header, built per call in `request`, never in a URL, a log, a message
   or a payload — `payload()` carries the user, the site and paths, nothing else. Every call passes `redirect: 'manual'`; a 3xx or undici's `opaqueredirect`
-  becomes `status: 0`, `redirect refused (<code>)`, its body unread. Only `https://<BM_GITLAB_SITE>/api/v4` is dialled, the site checked by `gitlabEnv`
+  becomes `status: 0`, `redirect refused (<code>)`, its body released unread (`releaseBody`). Only `https://<BM_GITLAB_SITE>/api/v4` is dialled, the site checked by `gitlabEnv`
   through `isJiraHostname` (a malformed one is `malformedSite`, unconfigured); pages are asked for as `page=N` on a URL this file built, never by a
   `Link`/`next` header. A repo's `origin` is parsed by `parseGitRemote` (`remote.util.ts`), which drops the userinfo, and compared with the site by
   `remoteOnSite` — never dialled. `arm()` runs from bootstrap, from `JiraLiveService.onReposChanged` and from `POST /api/gitlab/sweep`; a sweep that maps

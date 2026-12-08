@@ -1,5 +1,5 @@
 import type { AdfDoc } from './adf';
-import { numberHeader, transportMessage } from '../outbound.util';
+import { numberHeader, raceDeadline, startDeadline, transportMessage } from '../outbound.util';
 
 /**
  * A thin client over `fetch` for the dozen endpoints of Jira Cloud's REST API this app reads and — since Jira phase 3 — the two it writes, `PUT issue/{key}/assignee`
@@ -229,31 +229,21 @@ export class JiraClient {
     if (auth !== null) headers.authorization = `Basic ${Buffer.from(`${auth.email}:${auth.token}`).toString('base64')}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // The deadline is a promise the call is RACED against, so a `fetch` that never looks at its signal still ends; aborting the signal as well is what
-    // lets a real `fetch` release its socket.
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error(`timed out after ${JIRA_TIMEOUT_MS} ms`));
-      }, JIRA_TIMEOUT_MS);
-    });
+    // The deadline race is `startDeadline`'s (outbound.util.ts, #705), message and all.
+    const deadline = startDeadline(JIRA_TIMEOUT_MS, () => new Error(`timed out after ${JIRA_TIMEOUT_MS} ms`));
     const call = (async (): Promise<{ status: number; text: string; retryAfter: number | null }> => {
-      const res = await this.fetchImpl(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+      const res = await this.fetchImpl(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: deadline.signal });
       return { status: res.status, text: await res.text(), retryAfter: numberHeader(res.headers.get('retry-after')) };
     })();
-    // If the deadline wins, the call may still reject later (the abort); that rejection has no reader and must not surface as an unhandled one.
-    call.catch(() => undefined);
 
     let got: { status: number; text: string; retryAfter: number | null };
     try {
-      got = await Promise.race([call, deadline]);
+      got = await raceDeadline(call, deadline);
     } catch (e) {
       // A transport failure or a timeout is a state, not an exception: the poller records `unreachable` with this message and tries again next tick.
       return { status: 0, data: null, message: transportMessage(e), retryAfter: null };
     } finally {
-      clearTimeout(timer);
+      deadline.clear();
     }
 
     let parsed: unknown = null;

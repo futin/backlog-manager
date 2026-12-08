@@ -3,6 +3,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { PERMISSION_LADDER } from '../../../shared/agent';
 import type { AgentsStatus, MachineHealth, PermissionMode } from '../../../shared/types';
 import { authHeaders, dashboardError, message, type AgentsConfig } from './config.util';
+import { releaseBody } from '../outbound.util';
 
 /*
  * dashboard-status.service.ts — one dashboard's health and project list, for whichever machine's config it is handed.
@@ -207,7 +208,11 @@ export class DashboardStatusService {
       // peer is asleep.
       signal: AbortSignal.timeout(timeoutMs)
     });
-    if (!res.ok) throw new Error(`${path} answered ${res.status}`);
+    if (!res.ok) {
+      // Released before the throw: an unread body holds its socket (#643, #705).
+      await releaseBody(res);
+      throw new Error(`${path} answered ${res.status}`);
+    }
     return (await res.json()) as T;
   }
 }

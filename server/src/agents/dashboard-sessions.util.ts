@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
+import { releaseBody } from '../outbound.util';
 import { claimHeartbeatLive } from '../../../shared/agent';
 import type { DashboardRow, SubagentDetail, SubagentJob } from '../../../shared/types';
 
@@ -41,7 +42,11 @@ async function readSessions(cfg: AgentsConfig, query: string): Promise<{ rows: D
   } catch (e) {
     throw new HttpException({ error: dashboardError(e, 'the dashboard session list', SESSIONS_TIMEOUT_MS) }, 502);
   }
-  if (!res.ok) throw new HttpException({ error: `the dashboard session list answered ${res.status}` }, 502);
+  if (!res.ok) {
+    // Released before the throw: an unread body holds its socket (#643, #705).
+    await releaseBody(res);
+    throw new HttpException({ error: `the dashboard session list answered ${res.status}` }, 502);
+  }
   const body = (await res.json().catch(() => null)) as { sessions?: unknown } | null;
   if (!Array.isArray(body?.sessions)) throw new HttpException({ error: 'the dashboard session list carried no sessions' }, 502);
   const seen = new Set<string>();
@@ -110,8 +115,15 @@ export async function dashboardSessionRow(cfg: AgentsConfig, id: string): Promis
   } catch (e) {
     throw new HttpException({ error: dashboardError(e, 'the dashboard session list', SESSIONS_TIMEOUT_MS) }, 502);
   }
-  if (res.status === 404) return null;
-  if (!res.ok) throw new HttpException({ error: `the dashboard session list answered ${res.status}` }, 502);
+  // Both non-2xx answers are released before they return or throw: an unread body holds its socket (#643, #705).
+  if (res.status === 404) {
+    await releaseBody(res);
+    return null;
+  }
+  if (!res.ok) {
+    await releaseBody(res);
+    throw new HttpException({ error: `the dashboard session list answered ${res.status}` }, 502);
+  }
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (typeof body !== 'object' || body === null) throw new HttpException({ error: 'the dashboard session row carried no session' }, 502);
   return toRow(id, body);
@@ -208,8 +220,15 @@ export async function dashboardSessionDetail(cfg: AgentsConfig, id: string): Pro
   } catch (e) {
     throw new HttpException({ error: dashboardError(e, 'the dashboard session detail', SESSION_DETAIL_TIMEOUT_MS) }, 502);
   }
-  if (res.status === 404) return null;
-  if (!res.ok) throw new HttpException({ error: `the dashboard session detail answered ${res.status}` }, 502);
+  // Both non-2xx answers are released before they return or throw, as `dashboardSessionRow`'s are.
+  if (res.status === 404) {
+    await releaseBody(res);
+    return null;
+  }
+  if (!res.ok) {
+    await releaseBody(res);
+    throw new HttpException({ error: `the dashboard session detail answered ${res.status}` }, 502);
+  }
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (typeof body !== 'object' || body === null || body.error === true || !Array.isArray(body.agents)) {
     throw new HttpException({ error: 'the dashboard session detail carried no agents' }, 502);
