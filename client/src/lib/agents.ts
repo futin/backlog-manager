@@ -9,6 +9,7 @@ import type {
   ItemDispatchResult,
   ItemHeld,
   ItemPlanReviewResult,
+  ItemReviewResult,
   LaunchSurface,
   MergeCheckResult,
   OrchestratorArchivePayload,
@@ -406,8 +407,8 @@ export async function readHeld(project: string, id: string): Promise<ItemHeld> {
  * shape and its reasons: the route, its guard and the GitHub write (with the cache re-read a removal now makes) are the server's, and `unwrap` turns a
  * refusal — a sync-off repo, a missing token — into an `ApiError` carrying the server's own sentence. Only a person's click past the confirm reaches it.
  */
-export async function liftReview(project: string, id: string): Promise<{ id: string; inReview: boolean }> {
-  return unwrap<{ id: string; inReview: boolean }>(
+export async function liftReview(project: string, id: string): Promise<ItemReviewResult> {
+  return unwrap<ItemReviewResult>(
     await sendJson('/api/items/review', { project, id, inReview: false })
   );
 }

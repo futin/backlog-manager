@@ -1,5 +1,6 @@
 import { createHubHandler, type HubHandler, type LoadResult, type RowStatus, type State, type StatusLine, type WidgetDecl } from 'lookout-widgets';
 
+import { isCrashed } from '../../../shared/agent';
 import { ATTENTION_RUN_STAGES, RUN_CLAIMED_STAGES } from '../../../shared/types';
 import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, SectionCounts } from '../../../shared/types';
 
@@ -90,7 +91,7 @@ type LocalRun = OrchestratorRunsPayload['runs'][number];
 const SEVERITY: Record<State, number> = { error: 3, warn: 2, ok: 1, idle: 0 };
 
 function runState(run: LocalRun): { state: State; label: string } {
-  if (run.status === 'running' && !run.fresh) return { state: 'error', label: 'crashed' };
+  if (isCrashed(run)) return { state: 'error', label: 'crashed' };
   if (run.status === 'paused') return { state: 'warn', label: 'paused' };
   if (run.status === 'running') {
     return run.queue.some((q) => ATTENTION_RUN_STAGES.includes(q.stage)) ? { state: 'warn', label: 'needs a person' } : { state: 'ok', label: 'running' };

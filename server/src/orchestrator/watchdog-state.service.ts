@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { readAgentsConfig } from '../agents/config.util';
 import { readWatchdogConfig, watchdogEnvOff } from './watchdog-config.util';
-import { USAGE_FRESH_MS, watchdogExhausted, watchdogFailing } from '../../../shared/agent';
+import { isCrashed, USAGE_FRESH_MS, watchdogExhausted, watchdogFailing } from '../../../shared/agent';
 import { WATCHDOG_EVENT_CAP } from '../../../shared/types';
 import type {
   OrchestratorRun,
@@ -367,7 +367,7 @@ export class WatchdogStateService {
    * a different, wrong claim about a run that unambiguously qualifies.
    */
   annotate(run: OrchestratorRun & { fresh: boolean }): RunWatchdog | undefined {
-    if (!(run.status === 'running' && !run.fresh)) return undefined;
+    if (!isCrashed(run)) return undefined;
     const entry = this.entry(run.runId);
     // ONE read of the config, and ONE reading of `attempts`, for all three
     // fields derived from them. `exhausted` is computed here rather than read

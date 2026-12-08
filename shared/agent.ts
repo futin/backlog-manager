@@ -8,6 +8,7 @@ import type {
   HeadlessConfig,
   MachineHealth,
   MergeMode,
+  OrchestratorRun,
   OrchestratorRunsPayload,
   PermissionMode,
   QuestionMode,
@@ -952,6 +953,21 @@ export function watchdogStoodDown(w: { enabled: boolean; exhausted: boolean; fai
 }
 
 /**
+ * Is this run crashed: its run file still says `running` while its heartbeat has gone quiet (`fresh` false). The one home of the rule both sides read — the
+ * board's Runs page, Watchdog page and run controls (through the re-export in `client/src/lib/run-watchdog.ts`), the hub's run tile
+ * (`server/src/hub/hub-widgets.ts`) and the watchdog's own `annotate()` (`server/src/orchestrator/watchdog-state.service.ts`) — so none of them re-derives
+ * `status === 'running' && !fresh` by hand and drifts apart the day one forgets the `!fresh` half; `test/guards/one-home.test.ts` fails on a hand copy.
+ *
+ * A run that finished — however long ago, whatever `status` it finished with — is never crashed: going stale is the ordinary end of every run that ever ran.
+ * A `paused` run is never crashed either: a pause is a person's decision, and its heartbeat stopping is what a pause looks like. Only `running` with no
+ * heartbeat is the fault the crashed reading exists to stop hiding (`run-20260903-112622`, whose frozen `running` run file the board rendered as nothing for
+ * four hours).
+ */
+export function isCrashed(run: { status: OrchestratorRun['status']; fresh: boolean }): boolean {
+  return run.status === 'running' && !run.fresh;
+}
+
+/**
  * Moved here from agents/prompt.util.ts so jira/prompt.util.ts can share it: `server/src/jira/` imports no `agents/` service or prompt code (the module
  * dependency runs agents → jira and never back), and a second copy of a prompt-safety rule is the copy
  * that drifts.
@@ -1163,8 +1179,9 @@ export function parseReviewConfig(value: unknown): { ok: true; config: ReviewCon
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 // Headless plugin allowlist (`~/.backlog-manager/settings/headless.json`). `skills/backlog-orchestrate/tools/orchestrate.mjs` carries the hand twin of
-// DEFAULT_HEADLESS_PLUGINS, HEADLESS_PLUGIN_SHAPE, HEADLESS_PLUGINS_MAX and parseHeadlessConfig (`HEADLESS_DEFAULT_PLUGINS`, …, `parseHeadlessConfigTwin`) —
-// a skill's tools import nothing from `shared/` — and `test/guards/headless-twin.test.ts` imports both and fails when they drift. Change both or neither.
+// DEFAULT_HEADLESS_PLUGINS, HEADLESS_PLUGIN_SHAPE, HEADLESS_PLUGINS_MAX, HEADLESS_ALWAYS_KEPT_PLUGIN and parseHeadlessConfig (`HEADLESS_DEFAULT_PLUGINS`, …,
+// `HEADLESS_ALWAYS_KEPT`, `parseHeadlessConfigTwin`) — a skill's tools import nothing from `shared/` — and `test/guards/headless-twin.test.ts` imports both
+// and fails when they drift. Change both or neither.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** What a per-item session keeps when nobody has set the list: the plugin its own `/backlog-execute` lives in, and the one its skills name. */
@@ -1173,6 +1190,12 @@ export const DEFAULT_HEADLESS_PLUGINS: readonly string[] = ['backlog-manager', '
 export const HEADLESS_PLUGIN_SHAPE = /^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$/;
 /** Counted before duplicates are dropped, so a body over the cap is refused however many of its entries repeat. */
 export const HEADLESS_PLUGINS_MAX = 32;
+/**
+ * Kept whatever the list says: the session's own `/backlog-execute` lives in this plugin, so trimming it would launch a session that cannot run the one
+ * command its prompt starts with. The Settings card draws it locked (`HEADLESS_LOCKED_PLUGIN`, `client/src/lib/headless-plugins.ts`); the tool's hand twin
+ * is `HEADLESS_ALWAYS_KEPT` in `orchestrate.mjs`.
+ */
+export const HEADLESS_ALWAYS_KEPT_PLUGIN = 'backlog-manager';
 
 export const defaultHeadlessConfig = (): HeadlessConfig => ({ enabled: true, plugins: [...DEFAULT_HEADLESS_PLUGINS] });
 

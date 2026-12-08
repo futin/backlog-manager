@@ -14,6 +14,7 @@ import type {
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
   ItemReviewRequest,
+  ItemReviewResult,
   ItemStateRequest,
   ProjectSummary,
   Registry,
@@ -245,7 +246,7 @@ export interface ItemWriter {
    * Add or remove `in-review` (the tenth write route; the execute pr-mode spec, decision 9). The same shape as `queue` and for the same reasons: it reads
    * nothing first, a closed issue is not refused, and a removal that 404s is success — the caller's contract is "the label is not there".
    */
-  review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<{ id: string; inReview: boolean }>>;
+  review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<ItemReviewResult>>;
 
   /**
    * Add or remove `plan-review` (the eleventh write route; backlog-tick). `review`'s twin, for the same reasons: it reads nothing first, a closed issue is

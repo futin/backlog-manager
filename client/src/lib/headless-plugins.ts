@@ -1,12 +1,15 @@
-import { HEADLESS_PLUGINS_MAX, HEADLESS_PLUGIN_SHAPE } from '../../../shared/agent';
+import { HEADLESS_ALWAYS_KEPT_PLUGIN, HEADLESS_PLUGINS_MAX, HEADLESS_PLUGIN_SHAPE } from '../../../shared/agent';
 
 /**
  * headless-plugins.ts — the Settings card's derivations over the plugin allowlist (#625), kept out of the component so they have one home (board.md: every
  * derivation lives in `lib/`).
  */
 
-/** Kept whatever the list says — the session's own `/backlog-execute` lives in it — so the card draws it first, locked, whether or not the file names it. */
-export const HEADLESS_LOCKED_PLUGIN = 'backlog-manager';
+/**
+ * Kept whatever the list says — the session's own `/backlog-execute` lives in it — so the card draws it first, locked, whether or not the file names it. The
+ * card's name for `HEADLESS_ALWAYS_KEPT_PLUGIN` (`shared/agent.ts`), whose value the tool's twin is pinned to; never a literal of its own here.
+ */
+export const HEADLESS_LOCKED_PLUGIN = HEADLESS_ALWAYS_KEPT_PLUGIN;
 
 /** The chips in drawing order: the locked plugin first, then the list as stored, without a second copy of the locked one. */
 export function headlessChips(plugins: readonly string[]): string[] {

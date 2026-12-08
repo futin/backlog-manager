@@ -11,11 +11,13 @@ import {
   isJiraKey,
   isSyncInterval,
   type JiraBoard,
+  type JiraBoardWrite,
   type JiraQuery,
   type JiraRepoDefaults,
   type JiraRepoDefaultsWriteResult,
   type JiraSkill,
   type JiraSkillGroup,
+  type JiraSkillWrite,
   type SyncInterval
 } from '../../../shared/types';
 
@@ -328,24 +330,6 @@ const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
 const JIRA_ROOTS_MAX = 20;
 const JIRA_QUERIES_MAX = 10;
 const JIRA_REPO_PATHS_MAX = 10;
-
-/** What `POST /api/jira/boards` validated: `id` is `null` for a create and whatever string the client sent for an update; a query's `id` likewise. */
-export interface JiraBoardWrite {
-  id: string | null;
-  name: string;
-  roots: string[];
-  queries: { id: string | null; label: string; jql: string }[];
-  interval: SyncInterval;
-}
-
-/** What `POST /api/jira/skills` validated: `id` is absent for a create and whatever string the client sent for an update. */
-export interface JiraSkillWrite {
-  id?: string;
-  name: string;
-  prompt: string;
-  /** Absent on the wire: a create stores `run`, an update keeps whatever is stored. */
-  group?: JiraSkillGroup;
-}
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 

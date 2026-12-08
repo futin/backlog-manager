@@ -7,7 +7,7 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { useSettings } from '../../hooks/useSettings';
 import { jiraSettingOf, resolveJiraAction, skillCommand } from '../../lib/jira-actions';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
-import type { JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../../../shared/types';
+import type { JiraSkill, JiraSkillGroup, JiraSkillWrite, JiraStatusPayload } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
@@ -194,7 +194,8 @@ export function JiraSkillsGroup() {
   async function add(): Promise<void> {
     if (!ready) return;
     // `group` is the segment on screen: the add row sits under one group and adds to it (spec §2).
-    if ((await write('/api/jira/skills', { name: name.trim(), prompt: prompt.trim(), group: shown }, 'the skill was not saved')) && mounted.current) {
+    const body = { name: name.trim(), prompt: prompt.trim(), group: shown } satisfies JiraSkillWrite;
+    if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) {
       setName('');
       setPrompt('');
     }
@@ -203,7 +204,7 @@ export function JiraSkillsGroup() {
   /** An update: the id makes the server keep the skill's place in the list, and a changed `group` moves it to the other segment — which this card does not
    *  follow (spec §2), so the editor closes on a segment that no longer draws the row. A refusal leaves the editor open with what was typed. */
   async function save(skill: JiraSkill, draft: { name: string; prompt: string; group: JiraSkillGroup }): Promise<void> {
-    const body = { id: skill.id, name: draft.name.trim(), prompt: draft.prompt.trim(), group: draft.group };
+    const body = { id: skill.id, name: draft.name.trim(), prompt: draft.prompt.trim(), group: draft.group } satisfies JiraSkillWrite;
     if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) setEditing(null);
   }
 

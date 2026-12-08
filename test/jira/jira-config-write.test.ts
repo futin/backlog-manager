@@ -22,9 +22,9 @@ import {
   writeRepoDefaults,
   writeRepos,
   writeSkill,
-  writeSkillOrder,
-  type JiraBoardWrite
+  writeSkillOrder
 } from '../../server/src/jira/config.util';
+import type { JiraBoardWrite } from '../../shared/types';
 
 // jira.json's writers (phase 2, task 1), on `writeSyncInterval`'s contract: read the RAW file, merge ONE entry, keep everything else byte-for-byte in meaning,
 // temp file plus rename — and refuse, leaving the file exactly as it was, when it exists and cannot be read. Every case works on its own temp file and hands the
