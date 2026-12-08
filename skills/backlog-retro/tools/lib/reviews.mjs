@@ -126,6 +126,9 @@ export function readVerifyStatus(projectDirPath, itemId, run) {
   } catch {
     return null;
   }
-  const code = Number(text.trim());
-  return Number.isFinite(code) ? code : null;
+  // Only the digits `echo $?` writes are an exit code (#720). The writer is `echo $? > verify/<id>.status`, and the shell truncates before it writes, so
+  // an empty file is a run cut off mid-write — unfinished, never success — yet `Number('')` is 0. A sign, hex or fraction is no `$?` either. Each reads
+  // `null`, the existing "not derivable here", never a guess at pass or fail.
+  const trimmed = text.trim();
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : null;
 }

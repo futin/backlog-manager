@@ -1585,7 +1585,8 @@ test('--previous carries the open Minors the previous round left: re-checked whe
   assert.deepEqual(r.manifest.carriedMinor.map((m) => m.id), ['M2', 'M4']);
   assert.deepEqual(r.manifest.droppedMinor.map((m) => m.id), ['M3']);
 
-  // A state that is not the previous round's — another snapshot recorded there — says nothing about this loop's Minors, so nothing is carried from it.
+  // A state that is not the previous round's — another snapshot recorded there — says nothing about this loop's Minors, so nothing is carried from it;
+  // the fallback is the previous manifest's own record (#720), and this one, from a fresh full scope, recorded no Minor at all.
   writeJson(state, stateFrom(first.manifest, { to: 'f'.repeat(40), minor }));
   const other = scope(repo, ['--state', state, '--previous', first.out]);
   assert.equal(other.status, 0, other.stderr);
@@ -1608,6 +1609,54 @@ test('the state a --previous round writes still holds the earlier open Minors, o
   assert.equal(m.status, 0, m.stderr);
   assert.deepEqual(minorOf(fx).map((f) => f.id).sort(), ['M1', 'M2', 'M4', 'M5']);
   assert.deepEqual([m.summary.minor, m.summary.minorCarried, m.summary.minorUntouched, m.summary.minorResolved], [4, 3, 2, 1]);
+});
+
+// #720: a previous round whose `merge` was incomplete wrote no state, so the branch's state is still the round before it and its `to` does not match.
+// The earlier Minors that round was handed are still recorded in its own manifest — `carriedMinor` and the Minor entries of its groups' `earlier` — and
+// are carried from there instead of being lost when the next complete merge rewrites the state.
+function previousIncomplete() {
+  const { repo, state, first } = reviewed({ 'x.mjs': 'x\n', 'y.mjs': 'y\n', 'gone.mjs': 'gone\n' });
+  const f1 = finding('F1', 'x.mjs');
+  const manifest = JSON.parse(fs.readFileSync(first.out, 'utf8'));
+  manifest.carriedMinor = [minorFinding('M2', 'y.mjs', 'docs'), minorFinding('M4', null, 'trivial'), minorFinding('M3', 'gone.mjs', 'test')];
+  manifest.groups[0].earlier = [minorFinding('M1', 'x.mjs', 'bug'), f1];
+  writeJson(first.out, manifest);
+  writeJson(`${first.out}.findings.json`, [f1]);
+  // The state is an older round's: another snapshot, and Minors this loop never saw.
+  writeJson(state, stateFrom(first.manifest, { to: 'f'.repeat(40), minor: [minorFinding('M9', 'y.mjs', 'bug')] }));
+  write(repo, 'x.mjs', 'x fixed\n');
+  fs.rmSync(path.join(repo, 'gone.mjs'));
+  commitAll(repo, 'fix');
+  return { repo, state, first };
+}
+
+test('--previous with a state from another round carries the earlier Minors the previous manifest recorded', () => {
+  const { repo, state, first } = previousIncomplete();
+  const r = scope(repo, ['--state', state, '--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  // F1 reaches group 1 through the previous findings, as before; M1 joins it because the fix touched x.mjs; the Important F1 is not read as a Minor.
+  assert.deepEqual(earlierIds(r.manifest), [['F1', 'M1']]);
+  assert.deepEqual(r.manifest.carriedMinor.map((m) => m.id), ['M2', 'M4']);
+  assert.deepEqual(r.manifest.droppedMinor.map((m) => m.id), ['M3']);
+  assert.equal(r.manifest.groups[0].earlier.filter((f) => f.id === 'F1').length, 1);
+});
+
+test('a complete merge after that fallback writes the carried earlier Minors and the fresh one to the state, once each', () => {
+  const { repo, state, first } = previousIncomplete();
+  const r = scope(repo, ['--state', state, '--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  const dir = path.dirname(r.out);
+  const fx = { dir, manifestPath: r.out, out: path.join(dir, 'task-1-3.md'), state };
+  const g1 = reportFile(dir, 'task-1-3.g1.md', {
+    coverage: clean('x.mjs', 'y.mjs'),
+    minor: ['- x.mjs:1 — [bug] M1 again', '- y.mjs:1 — [docs] M2 again', '- y.mjs:2 — [bug] new'],
+    earlier: ['F1 — resolved — fixed', 'M1 — open — still there'],
+  });
+  const m = merge(fx, ['--reports', g1]);
+  assert.equal(m.status, 0, m.stderr);
+  const ids = minorOf(fx).map((f) => f.id);
+  assert.deepEqual([...ids].sort(), ['M1', 'M2', 'M4', 'M5']);
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('merge folds carried and re-checked earlier Minors in with the fresh ones', () => {

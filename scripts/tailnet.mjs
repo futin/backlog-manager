@@ -61,9 +61,17 @@ export const CLI_CANDIDATES = [
 const DEFAULT_WEB_PORT = '5177';
 
 // Reads one variable out of an .env file. Deliberately not a dotenv
-// dependency: this needs a single unquoted line, and the file is also parsed by
+// dependency: this needs a single line, and the file is also parsed by
 // compose, whose interpolation rules are the ones that matter. Anything fancier
 // here would be a second dialect of the same file.
+//
+// It does follow compose on the two shapes a hand-edited .env actually holds
+// (#720), because a line compose accepts and this refuses makes `pnpm run
+// tailnet` fail on a port compose is already serving: an inline comment — an
+// unquoted value ends at the first `#` with whitespace before it, so a glued
+// `5180#web` stays one (unusable) value, as in compose — and a quoted value,
+// which ends at its closing quote whatever follows it. Still nothing else: no
+// escapes, no `${}` interpolation, no `export ` prefix, no multi-line values.
 export function readEnvVar(file, name) {
   if (!existsSync(file)) return undefined;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -72,12 +80,20 @@ export function readEnvVar(file, name) {
     const eq = trimmed.indexOf('=');
     if (eq === -1) continue;
     if (trimmed.slice(0, eq).trim() !== name) continue;
-    return trimmed
-      .slice(eq + 1)
-      .trim()
-      .replace(/^['"]|['"]$/g, '');
+    return envValue(trimmed.slice(eq + 1).trim());
   }
   return undefined;
+}
+
+function envValue(raw) {
+  const quote = raw[0];
+  if (quote === '"' || quote === "'") {
+    const close = raw.indexOf(quote, 1);
+    // No closing quote: today's lenient reading — drop the opening quote and trim — rather than a refusal compose itself would not make.
+    return close === -1 ? raw.slice(1).trim() : raw.slice(1, close);
+  }
+  const comment = raw.search(/\s#/);
+  return (comment === -1 ? raw : raw.slice(0, comment)).trim();
 }
 
 // The port, resolved the way compose resolves it: an exported variable wins

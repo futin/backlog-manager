@@ -129,6 +129,22 @@ test('readEnvVar ignores comments, blank lines and other keys', () => {
   assert.equal(readEnvVar(join(tmpdir(), 'bm-tailnet-absent', '.env'), 'BM_WEB_PORT'), undefined);
 });
 
+// #720: compose reads `BM_WEB_PORT=5180 # web` as 5180 and binds it, so this reader has to agree or `pnpm run tailnet` refuses a file compose accepted.
+// Compose's dialect: an unquoted value ends at whitespace + `#`; a quoted value ends at its closing quote, whatever follows. A `#` glued to the value is
+// part of it in compose too, so `5180#web` must still fail loudly rather than read as 5180.
+test('readEnvVar honours an inline comment and a quoted value the way compose does', () => {
+  const read = (line) => readEnvVar(envFile(`${line}\n`), 'BM_WEB_PORT');
+
+  assert.equal(read('BM_WEB_PORT=5180 # web'), '5180');
+  assert.equal(read('BM_WEB_PORT="5180" # x'), '5180');
+  assert.equal(read("BM_WEB_PORT='5180'"), '5180');
+  assert.equal(read('BM_WEB_PORT=5180\t# tab'), '5180');
+  assert.equal(read('BM_WEB_PORT=5180#web'), '5180#web');
+
+  assert.equal(resolveWebPort({ BM_ENV_FILE: envFile('BM_WEB_PORT=5180 # web\n') }), 5180);
+  assert.throws(() => resolveWebPort({ BM_ENV_FILE: envFile('BM_WEB_PORT=5180#web\n') }), /BM_WEB_PORT is not a usable port/);
+});
+
 test('resolveWebPort returns a number, and the args builders agree on it', () => {
   const port = resolveWebPort({ BM_WEB_PORT: '5187', BM_ENV_FILE: envFile('') });
 

@@ -497,6 +497,22 @@ function splitCarriedMinor(groups, files, minor, owns = () => true) {
   return { carriedMinor, droppedMinor };
 }
 
+// The earlier Minors a scope manifest was handed: its `carriedMinor` plus the Minor entries `splitCarriedMinor` pushed into its groups' `earlier`, once
+// each by id, malformed entries dropped. The `--previous` fallback when the branch's state is not that round's own (#720); an older manifest without
+// `carriedMinor`, or with no Minor in any group, gives `[]` — what that case carried before.
+function manifestMinor(manifest) {
+  const carried = Array.isArray(manifest.carriedMinor) ? manifest.carriedMinor : [];
+  const earlier = manifest.groups.flatMap((grp) => (Array.isArray(grp.earlier) ? grp.earlier : []));
+  const seen = new Set();
+  const out = [];
+  for (const f of [...carried, ...earlier]) {
+    if (!isFinding(f) || f.severity !== 'Minor' || seen.has(f.id)) continue;
+    seen.add(f.id);
+    out.push(f);
+  }
+  return out;
+}
+
 // realpath for a path that may not exist (an item moved or deleted in the work tree): the nearest existing ancestor is resolved and the rest re-joined, so
 // a symlinked prefix — macOS's /var → /private/var above all — never makes an in-tree path look like an outside one.
 function realpathLoose(p) {
@@ -705,14 +721,17 @@ function scopeCommand(args) {
   if (previous !== null) {
     groups = previousGroups(top, previous.manifest, to, files, item !== null, config);
     groups = assignEarlier(groups, previous.findings, config, (grp) => grp.rerun);
-    // The previous round's open Minors are in the branch's state, not its findings file (that holds Critical/Important only) — and only while the state
-    // is that round's own: its `to` is the previous manifest's. Any other state (none, a detached HEAD, a later or unrelated review recorded there) says
-    // nothing about this loop, so nothing is carried from it. They are split over the fix commit's own increment, exactly as an incremental review splits
-    // them: touched in a re-running group → re-checked, untouched → carried as they were, deleted → dropped.
+    // The previous round's open Minors are in the branch's state, not its findings file (that holds Critical/Important only) — but only while the state
+    // is that round's own: its `to` is the previous manifest's. Then the state wins, because it is the fullest record: it holds that round's fresh Minors
+    // too. Any other state (none, a detached HEAD, a later or unrelated review recorded there) says nothing about this loop, and the usual cause is that
+    // the previous round's `merge` was incomplete and so wrote no state (#720). Then the earlier Minors that round was HANDED are taken from its own
+    // manifest — `carriedMinor` and the Minor entries of its groups' `earlier` — or the next complete `merge` would rewrite the state without them, the
+    // #589 loss again. That incomplete round's own fresh Minors are not recovered: they live only in its markdown report, and its re-running groups'
+    // reviewers re-read whole files, so they meet them again. Either way the Minors are split over the fix commit's own increment, exactly as an
+    // incremental review splits them: touched in a re-running group → re-checked, untouched → carried as they were, deleted → dropped.
     const prior = readState(stateFile);
-    if (prior !== null && prior.to === previous.manifest.to) {
-      carry = splitCarriedMinor(groups, listFiles(top, previous.manifest.to, to, item), prior.minor, (grp) => grp.rerun);
-    }
+    const priorMinor = prior !== null && prior.to === previous.manifest.to ? prior.minor : manifestMinor(previous.manifest);
+    carry = splitCarriedMinor(groups, listFiles(top, previous.manifest.to, to, item), priorMinor, (grp) => grp.rerun);
   } else {
     groups = groupFiles(files, item !== null, config);
     if (mode === 'incremental') {
