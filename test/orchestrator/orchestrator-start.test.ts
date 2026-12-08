@@ -431,6 +431,80 @@ describe('POST /api/agents/orchestrate', () => {
     expect(res.body.code).toBe(RUN_IN_PROGRESS_CODE);
   });
 
+  /* #719 — the window the starting lock above cannot see. The controller marks `starting` only AFTER `orchestrate()` resolves, and `orchestrate()` awaits the
+     project map, `resolveIds`, `resolveBase` and the spawn itself after its locks — hundreds of milliseconds to seconds in which nothing on this server
+     said a run was coming. `holdDashboard` parks every spawn on a promise the case settles by hand, so a second POST lands squarely inside that window. */
+  describe('the reservation across the spawn (#719)', () => {
+    /** Like `stubDashboard`, but every `/api/spawn` waits on a gate the case resolves or rejects. `paths` is what the dashboard lists. */
+    function holdDashboard(paths: string[] = [projectPath]) {
+      const sent: Sent[] = [];
+      const gates: { resolve: (r: Response) => void; reject: (e: unknown) => void }[] = [];
+      global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        sent.push({ url, init });
+        if (url.endsWith('/api/spawn')) return new Promise<Response>((resolve, reject) => gates.push({ resolve, reject }));
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve(
+              url.endsWith('/api/configs')
+                ? { projects: paths.map((p, i) => ({ dirName: `-abs-${i}`, name: basename(p), path: p, lastActiveMs: 1 })) }
+                : { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'acceptEdits' }
+            )
+        } as Response);
+      }) as jest.Mock;
+      return { gates, spawns: () => sent.filter((s) => s.url.endsWith('/api/spawn')).length };
+    }
+    const spawned = (sessionId: string) => ({ ok: true, status: 200, json: () => Promise.resolve({ sessionId }) }) as Response;
+    /** Polls until `cond` holds — the first request has reached the dashboard's spawn and is parked there. */
+    async function until(cond: () => boolean): Promise<void> {
+      for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+      if (!cond()) throw new Error('timed out waiting for the spawn');
+    }
+
+    it('refuses a concurrent second orchestrate for the same project with the coded starting 409, and spawns once', async () => {
+      const dash = holdDashboard();
+      const first = post({ project: projectPath }).then((r) => r);
+      await until(() => dash.spawns() === 1);
+
+      const res = await post({ project: projectPath }).expect(409);
+      expect(res.body).toEqual({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE });
+      expect(dash.spawns()).toBe(1);
+
+      // The first spawn resolving hands over to the controller's starting entry, which goes on refusing (unchanged behaviour).
+      dash.gates[0].resolve(spawned('sess-1'));
+      expect((await first).status).toBe(201);
+      const later = await post({ project: projectPath }).expect(409);
+      expect(later.body.code).toBe(RUN_IN_PROGRESS_CODE);
+      expect(dash.spawns()).toBe(1);
+    });
+
+    it('releases the reservation when the spawn fails, so the next orchestrate reaches the spawn', async () => {
+      const dash = holdDashboard();
+      const first = post({ project: projectPath }).then((r) => r);
+      await until(() => dash.spawns() === 1);
+      dash.gates[0].reject(CONN_REFUSED);
+      expect((await first).status).toBe(502);
+
+      const retry = post({ project: projectPath }).then((r) => r);
+      await until(() => dash.spawns() === 2);
+      dash.gates[1].resolve(spawned('sess-2'));
+      expect((await retry).status).toBe(201);
+    });
+
+    it('is per project: concurrent orchestrates for two different projects both reach the spawn', async () => {
+      const dash = holdDashboard([projectPath, otherPath]);
+      const a = post({ project: projectPath }).then((r) => r);
+      const b = post({ project: otherPath }).then((r) => r);
+      await until(() => dash.spawns() === 2);
+      dash.gates[0].resolve(spawned('sess-a'));
+      dash.gates[1].resolve(spawned('sess-b'));
+      expect((await a).status).toBe(201);
+      expect((await b).status).toBe(201);
+    });
+  });
+
   it('spawns for a different project while one is starting', async () => {
     const sent = stubDashboard();
     await post({ project: projectPath }).expect(201);

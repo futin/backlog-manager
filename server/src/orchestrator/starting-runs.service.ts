@@ -65,11 +65,11 @@ export class StartingRunsService {
   /**
    * Project path → the `Date.now()` at which its spawn resolved. One entry
    * per project, so a second POST for the same project overwrites rather
-   * than accumulating. (Two rapid POSTs before `init` lands is an existing
-   * race the pre-spawn lock cannot catch — it only fires against a *fresh*
-   * `run.json`, and there is no run file at all yet. Overwriting neither
-   * creates that race nor worsens it; it just refuses to grow a second card
-   * for it.)
+   * than accumulating. (A second POST while the first is still between its
+   * locks and its spawn's answer — before this map holds anything — is
+   * refused by `AgentsService.orchestrateSpawning`, the reservation #719
+   * added; overwriting here is only the belt under it, refusing to grow a
+   * second card should two marks ever arrive.)
    *
    * Keyed by project rather than by anything run-shaped because a project is
    * the only identity that exists at this point: there is no runId, no

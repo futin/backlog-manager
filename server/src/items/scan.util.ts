@@ -49,7 +49,18 @@ export async function scanProject(project: RegistryProject): Promise<{ items: Ba
   for (const leaf of LEAVES) {
     const dir = join(backlog, leaf.rel);
     if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir).sort()) {
+    // The directory read gets its own `try`, apart from the per-file one below (#719). Outside any `try` an `EACCES` (a mode-000 leaf) or an `ENOTDIR` (a
+    // file named `bugs/open`) threw out of this function, out of `ItemsService.index()` and `projects()` — neither catches per project — and turned
+    // `GET /api/items` and `GET /api/projects` into a 500 for EVERY registered project. Now it is one path-prefixed entry in `errors`, the same shape a
+    // bad file gets, and the scan moves on to the next leaf. `existsSync` above stays the missing-is-not-an-error check: a partially-scaffolded store.
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch (e) {
+      errors.push(`${dir}: ${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
+    for (const name of names) {
       if (!name.endsWith('.md')) continue;
       const abs = join(dir, name);
       try {

@@ -279,6 +279,11 @@ interface LaunchOpts {
  * A launch that has to have started a headless session. Every launch but an item dispatch or a Jira Run sends no `surface`, and the dashboard answers such a body with an
  * id, so a desktop answer here is a dashboard breaking its contract — the 502 `spawn returned no session id` a missing id has always been.
  */
+/** `orchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. */
+function spawningKey(project: string, m: Machine): string {
+  return `${m.id}\u0000${project}`;
+}
+
 function headless(result: ItemDispatchResult): AgentDispatchResult {
   if (result.surface === 'desktop') throw new HttpException({ error: 'spawn returned no session id' }, 502);
   return result;
@@ -291,6 +296,14 @@ export class AgentsService {
    * because a case about the budget running out would otherwise wait out five real seconds, or fake a clock the HTTP stack under supertest also runs on.
    */
   unqueueBudgetMs = UNQUEUE_BUDGET_MS;
+
+  /**
+   * Orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key `remoteStarting.projectBlock`
+   * uses, so home's and each remote's reservations are as independent as their starting records. Memory only, like `starting`: a restart mid-spawn
+   * loses nothing worth keeping, since the request that held it dies with the process. See `orchestrate()` for why the add and the check never straddle
+   * an `await`.
+   */
+  private readonly orchestrateSpawning = new Set<string>();
 
   constructor(
     private readonly orchestrator: OrchestratorService,
@@ -892,30 +905,43 @@ export class AgentsService {
     //
     // Multi-dashboard task 6 — home only. Both of these records are THIS machine's: a local run.json and a local starting entry say nothing about a
     // remote's clone, so a local run does not block a remote drain, and the remote's own pair (`remoteOrchestrateLocks`) does not block a local one.
-    if (m.home) this.homeOrchestrateLocks(req.project);
-    else this.remoteOrchestrateLocks(req.project, m);
+    const key = spawningKey(req.project, m);
+    if (m.home) this.homeOrchestrateLocks(req.project, key);
+    else this.remoteOrchestrateLocks(req.project, m, key);
 
     // #17 — after both run-in-progress locks, before the spawn. A drain on a repo whose sync is off would park at its first claim.
     const syncOff = this.poller.syncOffBlock(req.project);
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
 
-    // Home's config and map exactly as before; a remote's from its own settings entry, read under the management budget, and looked up by the path the
-    // offer resolved on that machine.
-    const cfg = m.home ? readAgentsConfig() : m.cfg;
-    const map = m.home ? await this.dashboardStatus.projectMap(cfg) : await this.dashboardStatus.projectMap(cfg, REMOTE_BUDGET.managementMs);
-    const dirName = map.get(m.home ? req.project : (remotePath as string));
-    if (dirName === undefined) {
-      // Same race dispatch()'s identical line guards against: the membership
-      // check above and this lookup read the same cache, and only a TTL
-      // expiry between the two reads reaches here. Refuse rather than derive
-      // a dirName from the path, for the reason named above.
-      throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
+    // #719 — the reservation, taken with no `await` between the lock check above and this `add`, so of two POSTs that both cleared the locks exactly one
+    // gets here first and the other's check sees it. Both locks are synchronous reads of records the CONTROLLER writes (`starting.mark` /
+    // `remoteStarting.markProject`), and it writes them only after this method resolves — after the project map, `resolveIds`, `resolveBase` and the spawn
+    // itself, hundreds of milliseconds to seconds in which nothing said a run was coming and a second click spawned a second driver. Released in `finally`
+    // on EVERY exit: a refusal or a failed spawn must not leave the project blocked until a restart. Releasing on success is safe because the controller's
+    // mark is synchronous code in the microtask continuation of its `await` on this method — nothing that waits on I/O or a timer, which is where a new
+    // request's lock check starts, can run between this `finally` and that mark — so the reservation hands straight over to the starting entry. `resumeSpawnAt` and pr-resolve's reservation are the same shape.
+    this.orchestrateSpawning.add(key);
+    try {
+      // Home's config and map exactly as before; a remote's from its own settings entry, read under the management budget, and looked up by the path the
+      // offer resolved on that machine.
+      const cfg = m.home ? readAgentsConfig() : m.cfg;
+      const map = m.home ? await this.dashboardStatus.projectMap(cfg) : await this.dashboardStatus.projectMap(cfg, REMOTE_BUDGET.managementMs);
+      const dirName = map.get(m.home ? req.project : (remotePath as string));
+      if (dirName === undefined) {
+        // Same race dispatch()'s identical line guards against: the membership
+        // check above and this lookup read the same cache, and only a TTL
+        // expiry between the two reads reaches here. Refuse rather than derive
+        // a dirName from the path, for the reason named above.
+        throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
+      }
+      return { result: await this.spawnOrchestrate(req, m, status, cfg, dirName), machine: m };
+    } finally {
+      this.orchestrateSpawning.delete(key);
     }
-    return { result: await this.spawnOrchestrate(req, m, status, cfg, dirName), machine: m };
   }
 
   /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
-  private homeOrchestrateLocks(project: string): void {
+  private homeOrchestrateLocks(project: string, key: string): void {
     const { runs, starting } = this.orchestrator.runs();
     const activeRun = runs.find((r) => r.project === project && r.fresh);
     if (activeRun) {
@@ -976,7 +1002,8 @@ export class AgentsService {
        requestedAt and nothing else — there is no runId until `init` mints
        one. That is also why the block it produces everywhere else is
        project-wide rather than per-item (see `runClaimBlock`). */
-    if (starting.some((s) => s.project === project)) {
+    // An orchestrate of this project still between these locks and its spawn's answer (#719) is a starting entry not yet written — the same refusal.
+    if (starting.some((s) => s.project === project) || this.orchestrateSpawning.has(key)) {
       throw new HttpException({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE }, 409);
     }
   }
@@ -1034,8 +1061,9 @@ export class AgentsService {
    *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
    *    another host, or one whose claims carry no host, is not this machine's and does not block.
    */
-  private remoteOrchestrateLocks(project: string, m: Machine): void {
-    if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null) {
+  private remoteOrchestrateLocks(project: string, m: Machine, key: string): void {
+    // The reservation (#719) is `markProject` not yet written, keyed per machine as it is — so it blocks a second launch to THIS machine and nothing else.
+    if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.orchestrateSpawning.has(key)) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
     const live = this.remoteRuns.list().find((r) => r.project === project && r.host === m.host && r.status === 'running');
