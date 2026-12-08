@@ -88,7 +88,20 @@ const RULES: readonly Rule[] = [
     scope: 'client/src/components',
     needles: ['no backlog/ at'],
     use: 'surfaceWarnings in client/src/lib/item-surface.ts'
-  }
+  },
+  // #743: the crashed rule was typed inline in the hub's run tile and the watchdog's `annotate()` while the client had `isCrashed`. Its home is now
+  // `shared/agent.ts`, outside both scopes, so no file in either tree may spell it — the client's callers reach it through `lib/run-watchdog.ts`'s
+  // re-export. Two rules because a rule scans one directory. The needles carry the `=== 'running' && !` half and a variable's `.fresh`: never a bare
+  // `'running' && !`, which `lib/run-stats.ts`'s `!isTerminalStage` would trip.
+  ...(['client/src', 'server/src'] as const).map(
+    (scope): Rule => ({
+      what: `the crashed rule in ${scope}`,
+      home: null,
+      scope,
+      needles: ["=== 'running' && !run.fresh", "=== 'running' && !r.fresh"],
+      use: 'isCrashed in shared/agent.ts'
+    })
+  )
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */

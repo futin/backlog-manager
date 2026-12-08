@@ -12,6 +12,7 @@ import {
   DEFAULT_JIRA_INTERVAL,
   SYNC_INTERVALS,
   type JiraBoard,
+  type JiraBoardWrite,
   type JiraIssue,
   type JiraJqlCheckResult,
   type JiraProjectRef,
@@ -164,7 +165,7 @@ export function JiraBoardSheet({
             interval,
             roots,
             queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
-          });
+          } satisfies JiraBoardWrite);
         } catch {
           throw new Error('the board was not saved — the server did not answer');
         }

@@ -21,6 +21,7 @@ import type {
   JiraStatusPayload,
   JiraIssueTransitions,
   JiraMentionsPayload,
+  JiraPostedComment,
   JiraThreadPayload,
   JiraWorktreesPayload,
   Unchecked
@@ -409,7 +410,7 @@ export async function postJiraMentions(path: 'sweep' | 'dismiss' | 'restore' | '
 export async function postJiraReply(
   key: string,
   text: string
-): Promise<{ payload: JiraMentionsPayload; posted: { id: string; url: string } }> {
+): Promise<{ payload: JiraMentionsPayload; posted: JiraPostedComment }> {
   const res = await postJson('/api/jira/mentions/reply', { key, text });
   if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
   const body = res.body;

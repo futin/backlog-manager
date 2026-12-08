@@ -1,4 +1,5 @@
-import { graceRemainingMs, isCrashed, stateLine, stateWord, sweepFraction, watchdogClause, WATCHDOG_KIND_GLYPH, WATCHDOG_KIND_TONE } from '../../client/src/lib/run-watchdog';
+import { graceRemainingMs, isCrashed as reExportedIsCrashed, stateLine, stateWord, sweepFraction, watchdogClause, WATCHDOG_KIND_GLYPH, WATCHDOG_KIND_TONE } from '../../client/src/lib/run-watchdog';
+import { isCrashed } from '../../shared/agent';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { RunWatchdog, WatchdogEventKind, WatchdogStatus } from '../../shared/types';
 
@@ -50,6 +51,20 @@ describe('isCrashed', () => {
     // started, not a fault — the whole reason `isCrashed` exists is to tell
     // this apart from the genuinely crashed case directly above.
     expect(isCrashed({ status: 'done', fresh: false })).toBe(false);
+  });
+
+  // #743: the predicate's home is shared/agent.ts, so the server's hub tile and watchdog read the same verdict. A pause is a person's decision, not a fault,
+  // and a finished run of any status going stale is the ordinary end of a run.
+  it('reads false for a paused run that is stale', () => {
+    expect(isCrashed({ status: 'paused', fresh: false })).toBe(false);
+  });
+
+  it.each(['done', 'failed', 'aborted'] as const)('reads false for a %s run that is stale', (status) => {
+    expect(isCrashed({ status, fresh: false })).toBe(false);
+  });
+
+  it('is the one predicate the client reaches through lib/run-watchdog.ts', () => {
+    expect(reExportedIsCrashed).toBe(isCrashed);
   });
 });
 

@@ -37,6 +37,7 @@ import type {
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
   ItemReviewRequest,
+  ItemReviewResult,
   ItemReleaseRequest,
   ItemStateRequest,
   Registry,
@@ -1076,7 +1077,7 @@ export class GithubSource implements ItemSource, ItemWriter {
    * pr-mode opened a moment earlier — and `mapIssue` would read every normal pr-mode execute as `inReviewNoPr` with a Lift for one interval. Left to the
    * sync, the label and the PR arrive together.
    */
-  async review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<{ id: string; inReview: boolean }>> {
+  async review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<ItemReviewResult>> {
     const ready = this.ready(marker);
     if (!ready.ok) return ready;
     const { repo, token } = ready.value;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
 import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../lib/jira-api';
-import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload } from '../../../shared/types';
+import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload, type JiraPostedComment } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from './useJira';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
@@ -36,7 +36,7 @@ import { useWindowFocus } from './useWindowFocus';
  */
 export type JiraMentionsWrite = { ok: true } | { ok: false; message: string };
 
-export type JiraReplyWrite = JiraMentionsWrite & { posted?: { id: string; url: string } };
+export type JiraReplyWrite = JiraMentionsWrite & { posted?: JiraPostedComment };
 
 export interface JiraMentionsState {
   data: JiraMentionsPayload | null;

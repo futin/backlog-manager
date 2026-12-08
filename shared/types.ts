@@ -1040,6 +1040,30 @@ export interface JiraSkill {
 }
 
 /**
+ * What `POST /api/jira/boards` validated (`parseBoardWrite`, `server/src/jira/config.util.ts`): `id` is `null` for a create and whatever string the client
+ * sent for an update; a query's `id` likewise. The board sheet types its save body against it, so the client cannot send a shape the server refuses.
+ */
+export interface JiraBoardWrite {
+  id: string | null;
+  name: string;
+  roots: string[];
+  queries: { id: string | null; label: string; jql: string }[];
+  interval: SyncInterval;
+}
+
+/**
+ * What `POST /api/jira/skills` validated (`parseSkillWrite`, `server/src/jira/config.util.ts`): `id` is absent for a create and whatever string the client
+ * sent for an update. The Skills card types its add and save bodies against it.
+ */
+export interface JiraSkillWrite {
+  id?: string;
+  name: string;
+  prompt: string;
+  /** Absent on the wire: a create stores `run`, an update keeps whatever is stored. */
+  group?: JiraSkillGroup;
+}
+
+/**
  * The one open MR a review skill runs against, as the launch sheet sends it and the server composes from it (spec §3, §6): the five values a `{mr.*}`
  * placeholder fills from. Dispatch re-checks `url`, `source` and `target` against the GitLab cache and composes from the cache's copy.
  */
@@ -1498,8 +1522,14 @@ export interface JiraMentionsConfigured {
 }
 export type JiraMentionsPayload = JiraMentionsConfigured | JiraMentionsUnconfigured;
 
+/** The comment `POST /api/jira/mentions/reply` just wrote: its Jira id and the focused-comment link to it. Named so the client's reply types share it. */
+export interface JiraPostedComment {
+  id: string;
+  url: string;
+}
+
 /** `POST /api/jira/mentions/reply`'s answer: the mentions payload after the post, plus the new comment's id and focused-comment link. */
-export type JiraMentionReplyAnswer = JiraMentionsConfigured & { posted: { id: string; url: string } };
+export type JiraMentionReplyAnswer = JiraMentionsConfigured & { posted: JiraPostedComment };
 
 /**
  * The status payload's slice of the mentions cache, so the chip popover and the rail count draw from the read they already make. `count` is waiting tickets.
@@ -4072,6 +4102,12 @@ export interface ItemQueueRequest extends ItemWriteRequest {
  * leaves the item looking ready, and the caller is told so.
  */
 export interface ItemReviewRequest extends ItemWriteRequest {
+  id: string;
+  inReview: boolean;
+}
+
+/** What `review` answers on success: the item and the label as it now stands. `ItemPlanReviewResult`'s twin. */
+export interface ItemReviewResult {
   id: string;
   inReview: boolean;
 }

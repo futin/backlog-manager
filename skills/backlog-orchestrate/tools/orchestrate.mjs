@@ -7678,8 +7678,9 @@ export const HEADLESS_DEFAULT_PLUGINS = ['backlog-manager', 'superpowers'];
 export const HEADLESS_PLUGIN_SHAPE = /^[A-Za-z0-9._-]+(@[A-Za-z0-9._-]+)?$/;
 export const HEADLESS_PLUGINS_MAX = 32;
 // Always kept, whatever the list says: the session's own skill (`/backlog-execute`) lives in this plugin, so trimming it would launch a session that
-// cannot run the one command its prompt starts with.
-const HEADLESS_ALWAYS_KEPT = 'backlog-manager';
+// cannot run the one command its prompt starts with. The hand twin of `HEADLESS_ALWAYS_KEPT_PLUGIN` (`shared/agent.ts`), exported only so
+// `test/guards/headless-twin.test.ts` can hold the two together.
+export const HEADLESS_ALWAYS_KEPT = 'backlog-manager';
 // The id suffix of the desktop app's own plugins (security, privacy, telemetry). Never switched off, recognised by the id rather than by `scope`,
 // because `claude plugin list --json` does not report them at all today — this rule is defensive, for the day it does.
 const HEADLESS_BUILTIN_SUFFIX = '@builtin';

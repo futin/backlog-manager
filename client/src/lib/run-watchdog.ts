@@ -1,6 +1,6 @@
 import type { PillTone } from './tones';
 import { formatClock } from './run-time';
-import type { OrchestratorRun, RunWatchdog, WatchdogConfig, WatchdogEventKind, WatchdogStatus } from '../../../shared/types';
+import type { RunWatchdog, WatchdogConfig, WatchdogEventKind, WatchdogStatus } from '../../../shared/types';
 
 /**
  * run-watchdog.ts — every sentence the client can print about the watchdog,
@@ -38,7 +38,9 @@ import type { OrchestratorRun, RunWatchdog, WatchdogConfig, WatchdogEventKind, W
  * therefore say NOTHING — was not: "no heartbeat for 4h" is a fact this
  * payload can state without guessing, the entire time.
  *
- * `isCrashed` is the one place the split that fixes this gets decided, so
+ * `isCrashed` is the one place the split that fixes this gets decided — its
+ * home is `shared/agent.ts` (#743), so the server's hub tile and watchdog read
+ * it too, and this module re-exports it for the client's callers — so
  * `BoardView`, the Runs page and `WatchdogMonitor` read the same verdict
  * rather than each re-deriving
  * `status === 'running' && !fresh` by hand and drifting apart the day one
@@ -81,9 +83,7 @@ import type { OrchestratorRun, RunWatchdog, WatchdogConfig, WatchdogEventKind, W
  * informative thing to report about the LAST thing that happened, whatever
  * the count itself reads.
  */
-export function isCrashed(run: { status: OrchestratorRun['status']; fresh: boolean }): boolean {
-  return run.status === 'running' && !run.fresh;
-}
+export { isCrashed } from '../../../shared/agent';
 
 /**
  * `w` is `undefined` for exactly the reason `OrchestratorRunsPayload`'s own
