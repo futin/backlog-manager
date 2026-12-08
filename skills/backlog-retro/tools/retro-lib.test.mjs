@@ -484,6 +484,30 @@ test('readVerifyStatus reads the exit code the run recorded, or null', async (t)
   assert.equal(readVerifyStatus(dir, 'bug-3', live), null);
 });
 
+// #720: the run writes `echo $? > verify/<id>.status`, and the shell truncates before it writes — so a run cut off there leaves an empty file, which
+// `Number('')` used to read as 0, a pass. Only the digits `$?` can write are an exit code; everything else is "not derivable here".
+test('readVerifyStatus reads only a bare exit code; empty, whitespace or any other number shape is null', async (t) => {
+  const { readVerifyStatus } = await import('./lib/reviews.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-ver-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'verify'), { recursive: true });
+  const live = { file: path.join(dir, 'run.json'), current: true };
+  const cases = [
+    ['', null],
+    ['  \n', null],
+    ['0\n', 0],
+    ['1', 1],
+    ['137\n', 137],
+    ['0x0', null],
+    ['1.5', null],
+    ['-1', null],
+  ];
+  for (const [i, [text, expected]] of cases.entries()) {
+    fs.writeFileSync(path.join(dir, 'verify', `bug-${i}.status`), text);
+    assert.equal(readVerifyStatus(dir, `bug-${i}`, live), expected, JSON.stringify(text));
+  }
+});
+
 // #270 row 8. Two runs that both worked `bug-1` each left a `verify/bug-1.status`, one per sidecar directory: the older run's under `runs/run-A/` (it
 // failed), the newer's under `runs/run-B/` (it passed), and the live run has not verified `bug-1` at all. Keyed by item id alone, every one of the three
 // read whichever root `sidecarRoots` listed first that had the file — `run-A`'s `1` — so run B's merge was reported as a failed proof and the live run

@@ -141,7 +141,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" scope --tree
 
 `<the latest manifest>` is the manifest of the round just merged (each round gets its own `report`, so its own manifest beside it). `scope` keeps that
 round's groups and each group's model and effort, puts any newly changed file in group 1, hands every finding the round left open to a group to re-check,
-carries the round's open Minors forward from the branch's state (one in a file the fix touched goes to its group when that group re-runs, one the fix
+carries the round's open Minors forward from the branch's state — or, when that state is not the round's own (its `merge` was incomplete and wrote
+none), the earlier Minors the round's manifest recorded (one in a file the fix touched goes to its group when that group re-runs, one the fix
 deleted is dropped, every other one is carried as it was), and marks each group `rerun: true` (group 1, and every group a fix touched) or `false`.
 Then §2 for the `rerun` groups only, and §3 with the other groups'
 latest reports passed as `--carried <report>` — they count for coverage, while their findings come back through the re-run groups as earlier findings —

@@ -1442,8 +1442,25 @@ export function moveItem(backlog, id, dest) {
 // second and disagree with it. In production the two are the same call's
 // result either way; pinning both to one value only matters for a test that
 // wants to assert an exact literal timestamp instead of a shape.
+//
+// The write is a temp file in the item's own directory renamed over it (#720), the writeRegistryAtomic pattern above, for the same torn read: a plain
+// writeFileSync truncates first, so the server's item scan could catch the file empty or half-written and report a frontmatter error, and a process
+// killed in that window left the item empty — body and banked `*-elapsed` / `*-tokens` counters lost. Same directory so the rename is atomic; pid plus a
+// random suffix so two writers never share a temp name; a leading `.` and a `.tmp` suffix so no `.md` scan (this file's or the server's) ever lists it.
+// A failed write or rename removes its temp file, best effort, and rethrows, so a failure still exits non-zero and leaves the original untouched.
 function writeItemFile(absPath, data, body, stamp = nowISO()) {
-  fs.writeFileSync(absPath, `${renderFrontmatter({ ...data, updated: stamp })}\n${body}`)
+  const tmp = path.join(path.dirname(absPath), `.${path.basename(absPath)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`)
+  try {
+    fs.writeFileSync(tmp, `${renderFrontmatter({ ...data, updated: stamp })}\n${body}`)
+    fs.renameSync(tmp, absPath)
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      // Nothing was written, or it is already gone: there is nothing to clean up.
+    }
+    throw error
+  }
 }
 
 // The stamp `start` writes: second-precision UTC ISO-8601. Milliseconds are

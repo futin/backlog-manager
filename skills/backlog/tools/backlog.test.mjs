@@ -1242,6 +1242,54 @@ test('CLI start then stop preserve unknown frontmatter keys unchanged and in the
   assert.match(text, /^updated: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m)
 })
 
+// #720: `start` and `stop` used to truncate the item file and write it in place, so the server's scan could read it empty mid-write and a process killed
+// in that window left the item empty — body and banked counters gone. They now write a temp file beside it and rename it over, the writeRegistryAtomic
+// pattern: the inode changes (replaced, not truncated), the bytes are exactly what the in-place write produced, and no temp file is left behind.
+test('startItem and stopItem replace the item file by rename, write the same bytes, and leave no temp file', () => {
+  const { backlog } = boardFixture()
+  const body = '\n## Notes\n\nkept\n'
+  const itemPath = writeItemWithBody(backlog, 'tasks/open', 'task-4', 'Rework the cache', body)
+  fs.writeFileSync(itemPath, `${renderFrontmatter({ id: 'task-4', title: 'Rework the cache', created: '2026-01-02', from: 'idea-3' })}\n${body}`)
+  const dir = path.dirname(itemPath)
+  const temps = () => fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'))
+  const inodeBefore = fs.statSync(itemPath).ino
+
+  startItem(backlog, 'task-4', '2026-08-28T14:03:07Z', 'execute')
+
+  assert.notEqual(fs.statSync(itemPath).ino, inodeBefore, 'start must replace the file, not rewrite it in place')
+  assert.equal(
+    fs.readFileSync(itemPath, 'utf8'),
+    `${renderFrontmatter({ id: 'task-4', title: 'Rework the cache', created: '2026-01-02', from: 'idea-3', started: '2026-08-28T14:03:07Z', phase: 'execute', updated: '2026-08-28T14:03:07Z' })}\n${body}`,
+  )
+  assert.deepEqual(temps(), [])
+
+  const inodeStarted = fs.statSync(itemPath).ino
+  stopItem(backlog, 'task-4', '2026-08-28T14:05:07Z')
+  assert.notEqual(fs.statSync(itemPath).ino, inodeStarted, 'stop must replace the file, not rewrite it in place')
+  const after = fs.readFileSync(itemPath, 'utf8')
+  assert.ok(after.endsWith(`\n${body}`), 'body byte-identical after stop')
+  assert.match(after, /^from: idea-3$/m)
+  assert.match(after, /^updated: 2026-08-28T14:05:07Z$/m)
+  assert.deepEqual(temps(), [])
+})
+
+// The failure half: a directory nobody may write into makes the temp write fail, and then `start` exits non-zero, the original file is untouched and no
+// temp file is left. Skipped as root, whom a 0o555 directory does not stop.
+test('CLI start in a read-only item directory fails, leaves the item byte-identical and leaves no temp file', { skip: process.getuid?.() === 0 }, (t) => {
+  const { dir, backlog } = boardFixture()
+  const itemPath = writeItemWithBody(backlog, 'tasks/open', 'task-4', 'Rework the cache', '\n## Notes\n')
+  const itemDir = path.dirname(itemPath)
+  const before = fs.readFileSync(itemPath, 'utf8')
+  fs.chmodSync(itemDir, 0o555)
+  t.after(() => fs.chmodSync(itemDir, 0o755))
+
+  const out = run(dir, 'start', 'task-4')
+
+  assert.notEqual(out.status, 0)
+  assert.equal(fs.readFileSync(itemPath, 'utf8'), before)
+  assert.deepEqual(fs.readdirSync(itemDir).filter((name) => name.endsWith('.tmp')), [])
+})
+
 test('CLI start then stop leave a body byte-for-byte identical, even one containing its own --- line', () => {
   const { dir, backlog } = boardFixture()
   // A `---` line inside the body, trailing whitespace on a real content
