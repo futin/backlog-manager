@@ -983,7 +983,12 @@ button.rail-count { cursor: pointer }
 .set-hint { font-size: 13px; font-weight: 400; color: var(--ink2); line-height: 1.45 }
 /* A code span on `--steel` (§8.7), not a coloured word: `--cyan` here made a
    path read as a link in a hint that has none. */
-.set-hint code { font-size: 13px; color: var(--ink); background: var(--steel); border-radius: 4px; padding: 0 4px }
+/* An inline-block, so the chip reads as one token (#731): a hyphen is a line-break opportunity (UAX #14, class HY), and a plain inline `<code>` breaks with
+   its paragraph — `--max-usage` split as `--` | `max-usage` on Settings › Backlog tick. An inline-block is placed on a line as one unit, so a chip that does not
+   fit what is left of the line moves whole to the next. `max-width: 100%` + `overflow-wrap: anywhere` let a chip longer than the WHOLE line (a settings path at
+   phone width) wrap inside its own box instead of pushing the hint past the card — the reason this is not `white-space: nowrap`, which has no break at all.
+   `.item-body code` takes the same rule for the same reason. Pinned by `test/settings/hint-code-chip-style.test.ts`. */
+.set-hint code { font-size: 13px; color: var(--ink); background: var(--steel); border-radius: 4px; padding: 0 4px; display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: baseline }
 /* One reading per line inside a hint (the Sources card, §8.6): a source row says its count, its token and each repo's reach, and run together on one line
    those read as one sentence. Layout only — the line keeps `.set-hint`'s type, so this is no second look for the hint. */
 .set-hint-line { display: block }
@@ -2500,9 +2505,11 @@ button.rail-count { cursor: pointer }
 .item-body h3 { font-size: 15px; font-weight: 500; color: var(--ink); margin: 16px 0 6px }
 .item-body p, .item-body li { font-size: 15px; font-weight: 400; color: var(--ink); line-height: 1.6; margin: 8px 0 }
 .item-body ul, .item-body ol { padding-left: 20px; margin: 8px 0 }
-.item-body code { font-size: 13px; color: var(--ink); background: var(--steel); border-radius: 4px; padding: 1px 5px }
+/* One token on a line, as `.set-hint code` (#731): item bodies are full of hyphenated flags and paths. */
+.item-body code { font-size: 13px; color: var(--ink); background: var(--steel); border-radius: 4px; padding: 1px 5px; display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: baseline }
 .item-body pre { background: var(--steel); border: 1px solid var(--hairline); border-radius: 8px; padding: 12px; overflow-x: auto; margin: 10px 0 }
-.item-body pre code { background: none; padding: 0 }
+/* A fenced block's `<code>` goes back to a plain inline run: a width-capped box would wrap inside `<pre>` instead of letting it scroll. */
+.item-body pre code { background: none; padding: 0; display: inline; max-width: none; overflow-wrap: normal }
 .item-body table { border-collapse: collapse; font-size: 13px; margin: 10px 0 }
 .item-body th, .item-body td { border: 1px solid var(--hairline); padding: 5px 9px; text-align: left; vertical-align: top }
 .item-body a { color: var(--cyan) }
