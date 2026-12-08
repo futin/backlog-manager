@@ -2114,6 +2114,13 @@ apart. Since bug-21 that fact is reachable one window earlier too, before any ru
 reason. Which refusals carry it is stated in the constant's own doc comment and nowhere else, this file included — a tally kept in a second place has gone stale
 every time a sender was added.
 
+That starting lock had a gap of its own until #719: the controller writes the `starting` entry (and, for a remote launch, `remoteStarting.markProject`) only
+after `orchestrate()` resolves, and `orchestrate()` awaits the dashboard's project map, the id and base proofs and the spawn itself after its locks — a window
+of hundreds of milliseconds to seconds in which two quick clicks, or two tabs, both passed every check and spawned two drivers, the second dying at `init`'s
+exit `4` with a "go to `--resume`" message about a run that never crashed. `AgentsService.orchestrateSpawning` closes it with the shape `resumeSpawnAt` and
+pr-resolve's reservation already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock
+methods as part of the refusal they already throw, and deleted in a `finally` on every exit, so a refusal or a failed spawn never leaves the project blocked.
+
 ## A board-started run is visible before its run file exists
 
 A board-started run is visible before its run file exists, from server memory that is never written to disk. `GET /api/orchestrator/runs` can only see

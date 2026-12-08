@@ -98,7 +98,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   [invariants.md](docs/subsystems/invariants.md#a-project-the-dashboard-cannot-see-cannot-be-dispatched-to)
 - **One run per project, checked twice.** `orchestrate.mjs init` refuses outright on any `status: "running"` run file, fresh or stale (exit `4`; recover via
   `--resume`/`--abort`, never overwrite). `POST /api/agents/orchestrate` re-checks before it spawns: a _fresh_ run file (`RUN_STALE_MS`) or a `starting` entry,
-  both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. Why:
+  both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. The starting lock
+  includes `AgentsService.orchestrateSpawning` (#719), a (machine, project) reservation added with no `await` after the locks and deleted in a `finally`,
+  because the controller marks `starting`/`remoteStarting` only after the spawn resolves; a remote launch answers its own uncoded 409. Why:
   [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
 - **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). (1) The board's Resume control has a
   synchronous in-flight guard and its mark ends on `running` **and `fresh`**. (2) `AgentsService.resume()` takes `WatchdogEntry.resumeSpawnAt` synchronously

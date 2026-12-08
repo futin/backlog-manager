@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { ItemsModule } from '../../server/src/items/items.module';
+import { scanProject } from '../../server/src/items/scan.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { item, makeProject, makeRegistry } from '../helpers/store';
@@ -548,5 +549,58 @@ describe('a registry that cannot be read (#349)', () => {
     writeFileSync(registry, good);
     const projects = (await request(app.getHttpServer()).get('/api/projects').expect(200)).body as ProjectSummary[];
     expect(projects.map((p) => p.name)).toEqual(['delta']);
+  });
+});
+
+/* #719 — a section directory that cannot be read. `readdirSync(dir)` used to sit outside the per-file `try`, so one bad leaf threw out of `scanProject`, out
+   of `ItemsService.index()` and `projects()`, and `GET /api/items` answered 500 for every registered project. ENOTDIR (a regular file where `bugs/open`
+   should be) rather than chmod 000, because CI and Docker may run as root, where mode 000 is still readable. */
+describe('an unreadable section directory (#719)', () => {
+  let app: INestApplication;
+
+  const broken = makeProject('broken', [
+    { leaf: 'tasks/open', filename: 'task-1-still-here.md', content: item('task-1', 'still here', '## Plan\n\n1. step\n') },
+    { leaf: 'ideas/open', filename: 'idea-1-also-here.md', content: item('idea-1', 'also here', '## Problem\n\np\n') }
+  ]);
+  const brokenLeaf = join(broken, 'backlog', 'bugs', 'open');
+  rmSync(brokenLeaf, { recursive: true, force: true });
+  writeFileSync(brokenLeaf, 'not a directory\n');
+  const healthy = makeProject('healthy', [{ leaf: 'bugs/open', filename: 'bug-1-fine.md', content: item('bug-1', 'fine', '## Symptom\n\nx\n') }]);
+
+  beforeAll(async () => {
+    const registry = makeRegistry([
+      { name: 'broken', path: broken },
+      { name: 'healthy', path: healthy }
+    ]);
+    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+      .overrideProvider(REGISTRY_FILE)
+      .useValue(registry)
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    await listenLoopback(app);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('scanProject resolves with one error naming the leaf and every other leaf scanned', async () => {
+    const { items, errors } = await scanProject({ name: 'broken', path: broken, createdAt: '2026-08-26T00:00:00.000Z' });
+    expect(items.map((i) => i.id).sort()).toEqual(['idea-1', 'task-1']);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].startsWith(`${brokenLeaf}: `)).toBe(true);
+  });
+
+  it('GET /api/items answers 200 with both projects and the bad leaf in errors', async () => {
+    const index = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
+    expect(index.items.map((i) => `${i.project}/${i.id}`).sort()).toEqual(['broken/idea-1', 'broken/task-1', 'healthy/bug-1']);
+    expect(index.errors).toHaveLength(1);
+    expect(index.errors[0].startsWith(`${brokenLeaf}: `)).toBe(true);
+  });
+
+  it('GET /api/projects answers 200 with the broken project counted from its readable leaves', async () => {
+    const projects = (await request(app.getHttpServer()).get('/api/projects').expect(200)).body as ProjectSummary[];
+    expect(projects.map((p) => p.name)).toEqual(['broken', 'healthy']);
   });
 });

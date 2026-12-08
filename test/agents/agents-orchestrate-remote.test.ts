@@ -71,6 +71,11 @@ async function stub(routes: Record<string, unknown>): Promise<Stub> {
       const path = (req.url ?? '').split('?')[0];
       seen.push({ path, auth: req.headers.authorization, body });
       const answer = routes[path];
+      // A function answers by hand — how a case parks a response (#719's held spawn) until it chooses to release it.
+      if (typeof answer === 'function') {
+        (answer as (res: ServerResponse) => void)(res);
+        return;
+      }
       if (answer === undefined) {
         res.writeHead(404).end();
         return;
@@ -320,6 +325,35 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     // A remote launch never blocks this machine's own Orchestrate (spec, "Starting on <machine>").
     await post({ project: trackerPath }).expect(201, { sessionId: 'sess-home' });
     expect(spawnsOf(home)).toHaveLength(1);
+  });
+
+  /* #719 — `remoteStarting.markProject` is written by the controller only after `orchestrate()` resolves, so before the reservation a second Pro launch
+     inside the first one's spawn passed `remoteOrchestrateLocks` and spawned again. Pro's spawn is parked here until the case releases it. Keyed per
+     machine: home's own orchestrate is not blocked by a Pro spawn in flight. */
+  it('reserves a Pro orchestrate across its spawn: a concurrent second one to Pro 409s uncoded, and home is not blocked', async () => {
+    let release: (() => void) | undefined;
+    pro = await stub({
+      '/api/health': HEALTH,
+      '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] },
+      '/api/account': ACCOUNT,
+      '/api/usage/profile': PROFILE,
+      '/api/spawn': (res: ServerResponse) => {
+        release = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessionId: 'sess-pro' }));
+      }
+    });
+    await start();
+    const first = post({ project: trackerPath, machine: 'Pro' }).then((r) => r);
+    for (let i = 0; i < 500 && release === undefined; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(release).toBeDefined();
+
+    const res = await post({ project: trackerPath, machine: 'Pro' }).expect(409);
+    expect(res.body).toEqual({ error: `${trackerPath} is already starting on Pro` });
+    expect(spawnsOf(pro)).toHaveLength(1);
+
+    await post({ project: trackerPath }).expect(201, { sessionId: 'sess-home' });
+
+    release!();
+    expect((await first).status).toBe(201);
   });
 
   it("a live remote run on Pro's host 409s a Pro orchestrate, and does not block home", async () => {
