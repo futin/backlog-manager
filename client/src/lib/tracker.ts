@@ -82,62 +82,6 @@ export function syncCycleMs(interval: SyncInterval | null): number | null {
   return (SYNC_INTERVALS[interval ?? '15s'] / SYNC_INTERVALS['15s']) * TRACKER_CYCLE_MS;
 }
 
-/** Where a poll clock stands: how much of the cycle has elapsed (0–1), the whole seconds left until the next sweep, and whether two whole cycles have gone
- *  by with no poll at all. */
-export interface PollProgress {
-  fraction: number;
-  leftS: number;
-  overdue: boolean;
-}
-
-/**
- * The strip chip's line timer for one stamp (spec §5). Parses the way `pollAge` does — the same three `null` exits, the same clamp of a future stamp to
- * zero — because the two read one field and must agree on when it means nothing.
- *
- * The bar stops FULL at one cycle rather than wrapping: a bar that restarted on its own would claim a poll the server never made. It only snaps back when a
- * fresh `polledAt` arrives. `overdue` waits a second whole cycle so that one slow tick — the server's own jitter, a fetch that landed late — reads as a full
- * bar at `0s`, not as an alarm.
- */
-export function pollProgress(polledAt: string | null, now: number, cycleMs: number = TRACKER_CYCLE_MS): PollProgress | null {
-  if (polledAt === null || polledAt === '') return null;
-  const then = Date.parse(polledAt);
-  if (Number.isNaN(then)) return null;
-  const elapsed = Math.max(0, now - then);
-  return {
-    fraction: Math.min(elapsed / cycleMs, 1),
-    leftS: Math.max(Math.ceil((cycleMs - elapsed) / 1000), 0),
-    overdue: elapsed >= 2 * cycleMs
-  };
-}
-
-/**
- * The chip's one clock for every connected repo: `pollProgress` of the NEWEST github stamp. One sweep polls every repo, so the newest stamp is when the
- * last sweep landed; an older one belongs to a repo that failed in that sweep, which the caller reads from `access` (the red pip and bar), not from its
- * age. `files` rows never carry a meaningful stamp and are skipped whatever they hold. `null` when no github row has polled yet.
- *
- * Since #17 a sweep no longer polls every repo, so "the newest stamp" is taken among the repos on the FASTEST interval present, and run on that interval's
- * cycle. A `5m` repo synced a moment after a `15s` one would otherwise flip the bar to a five-minute countdown for one sweep; and a board of `5m` repos
- * alone would read `overdue` at 34 s. `off` repos are skipped outright — their stamp is when sync stopped, not when the next one lands — and a board whose
- * every repo is off is `null` here, which the chip reads as `sync off` before it ever asks this.
- */
-export function sweepProgress(projects: readonly Pick<TrackerProjectRow, 'source' | 'polledAt' | 'interval'>[], now: number): PollProgress | null {
-  let fastest = Infinity;
-  for (const p of projects) {
-    const cycle = p.source === 'github' ? syncCycleMs(p.interval) : null;
-    if (cycle !== null && cycle < fastest) fastest = cycle;
-  }
-  let newest: string | null = null;
-  let newestMs = -Infinity;
-  for (const p of projects) {
-    if (p.source !== 'github' || p.polledAt === null || syncCycleMs(p.interval) !== fastest) continue;
-    const ms = Date.parse(p.polledAt);
-    if (Number.isNaN(ms) || ms <= newestMs) continue;
-    newest = p.polledAt;
-    newestMs = ms;
-  }
-  return fastest === Infinity ? null : pollProgress(newest, now, fastest);
-}
-
 /**
  * `as futin · 4,812 of 5,000 left · resets 14:32`, or the sentence that says what to do about an absent token — the Sources card's GitHub line. The fix
  * rather than the symptom, for the reason `accessReason` gives: this is the one state an operator can clear from the machine they are sitting at. `token
@@ -209,52 +153,6 @@ export function accessReason(project: Pick<ProjectSummary, 'access' | 'detail'>)
     default:
       return null;
   }
-}
-
-/**
- * A poll clock's reading as a `Meter` draws it: the word, the bar's fill (`null` for an empty bar) and its tone. One type for the tracker chip and the Jira
- * chip, which each declared their own copy of it before #376.
- */
-export type PollReading = { value: string; fraction: number | null; tone: 'green' | 'amber' | 'red' };
-
-/**
- * The three rungs every poll clock ends in, once the reading-specific rungs above it (`sync off`, `failing`, an access sentence, no boards) have passed:
- * no progress yet is an empty green bar with `pending` as its word — empty, not full, because nothing has been read yet; `overdue` is a full amber bar after
- * two silent cycles (`pollProgress`' own threshold); otherwise the seconds left with the fraction, green. `pending` is the one word the callers differ on —
- * `…` for a chip, `connecting…` for one repo's popover row.
- *
- * Shared by `sweepReading` and `rowReading` here and `jiraPollReading` (lib/jira-boards.ts), which each spelled these three rungs out by hand (#376).
- */
-export function countdownReading(progress: PollProgress | null, pending: string): PollReading {
-  if (progress === null) return { value: pending, fraction: null, tone: 'green' };
-  if (progress.overdue) return { value: 'overdue', fraction: 1, tone: 'amber' };
-  return { value: `${progress.leftS}s`, fraction: progress.fraction, tone: 'green' };
-}
-
-/**
- * The tracker chip's POLL reading, in precedence order. `failing` beats the clock when EVERY repo is failing — no poll can succeed, so a countdown would promise a
- * sweep that will not land. `…` before the first poll: an empty bar, not a full one, because nothing has been read yet. `overdue` is a full amber bar
- * after two silent cycles (`pollProgress`' own threshold).
- *
- * `sync off` comes first, and only when EVERY repo is off (#17): nothing is being polled, so neither a countdown nor `failing` would be true, and amber
- * because it is a state writes are refused in, not a neutral one. Otherwise off repos drop out of both remaining readings — a repo nobody polls cannot be
- * failing now, and its stamp says when sync stopped, not when the next sweep lands.
- */
-export function sweepReading(rows: TrackerProjectRow[], now: number): PollReading {
-  const live = rows.filter((r) => r.interval !== 'off');
-  if (live.length === 0) return { value: 'sync off', fraction: null, tone: 'amber' };
-  if (live.every((r) => r.access !== 'ok')) return { value: 'failing', fraction: 1, tone: 'red' };
-  return countdownReading(sweepProgress(rows, now), '…');
-}
-
-/** One repo's line timer in the tracker chip's popover — `sweepReading`'s rules for one row, with the access sentence in place of `failing`, on the row's own interval
- *  (#17), and `sync off` for a repo this machine no longer polls — before the access reason, which describes a poll that is no longer being made. */
-export function rowReading(row: TrackerProjectRow, now: number): PollReading {
-  const cycle = syncCycleMs(row.interval);
-  if (cycle === null) return { value: 'sync off', fraction: null, tone: 'amber' };
-  const reason = accessReason(row);
-  if (reason !== null) return { value: reason, fraction: 1, tone: 'red' };
-  return countdownReading(pollProgress(row.polledAt, now, cycle), 'connecting…');
 }
 
 /**

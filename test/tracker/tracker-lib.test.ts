@@ -2,20 +2,15 @@ import {
   accessReason,
   claimControl,
   claimReading,
-  countdownReading,
   hasSyncingTracker,
   hasTracker,
   itemSyncOff,
   pollAge,
-  pollProgress,
   polledPhrase,
   queuedReading,
   remoteBadge,
   resetClock,
-  rowReading,
   staleTakeover,
-  sweepProgress,
-  sweepReading,
   syncCycleMs,
   syncOffReason,
   TRACKER_CYCLE_MS,
@@ -108,109 +103,6 @@ function row(over: Partial<TrackerProjectRow> = {}): TrackerProjectRow {
     ...over
   };
 }
-
-const stamp = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
-
-describe('pollProgress', () => {
-  it('reads the fraction of the cycle elapsed and the whole seconds left', () => {
-    const p = pollProgress(stamp(5_000), NOW);
-    expect(p).not.toBeNull();
-    expect(p!.fraction).toBeCloseTo(0.294, 3);
-    expect(p!.leftS).toBe(12);
-    expect(p!.overdue).toBe(false);
-  });
-
-  it('is null for no stamp, an empty string and an unparseable one', () => {
-    expect(pollProgress(null, NOW)).toBeNull();
-    expect(pollProgress('', NOW)).toBeNull();
-    expect(pollProgress('yesterday', NOW)).toBeNull();
-  });
-
-  it('clamps a stamp from the future to the start of the cycle', () => {
-    expect(pollProgress(stamp(-60_000), NOW)).toEqual({ fraction: 0, leftS: 17, overdue: false });
-  });
-
-  it('fills the bar and reads 0 s once the cycle has passed, without yet being overdue', () => {
-    expect(pollProgress(stamp(17_000), NOW)).toEqual({ fraction: 1, leftS: 0, overdue: false });
-    expect(pollProgress(stamp(33_999), NOW)).toEqual({ fraction: 1, leftS: 0, overdue: false });
-  });
-
-  it('is overdue at exactly two cycles', () => {
-    expect(pollProgress(stamp(34_000), NOW)).toEqual({ fraction: 1, leftS: 0, overdue: true });
-    // The threshold is the constant, not a second literal: the fetch schedule and the bar read the same cycle.
-    expect(2 * TRACKER_CYCLE_MS).toBe(34_000);
-  });
-});
-
-describe('sweepProgress', () => {
-  it('follows the newest stamp among github rows', () => {
-    const rows = [row({ polledAt: stamp(15_000) }), row({ polledAt: stamp(3_000) }), row({ polledAt: stamp(9_000) })];
-    expect(sweepProgress(rows, NOW)).toEqual(pollProgress(stamp(3_000), NOW));
-  });
-
-  it('ignores rows that are not github, whatever their stamp', () => {
-    const rows = [row({ source: 'files', polledAt: stamp(1_000) }), row({ polledAt: stamp(10_000) })];
-    expect(sweepProgress(rows, NOW)?.leftS).toBe(7);
-  });
-
-  it('is null when no github row has polled', () => {
-    expect(sweepProgress([row(), row(), row({ source: 'files', polledAt: stamp(1_000) })], NOW)).toBeNull();
-    expect(sweepProgress([], NOW)).toBeNull();
-  });
-});
-
-// #376: the three rungs every poll clock ends in, and the tracker chip's two readings that end in them, moved here out of TrackerChip.tsx.
-describe('countdownReading', () => {
-  it('is an empty green bar with the pending word before any progress', () => {
-    expect(countdownReading(null, '…')).toEqual({ value: '…', fraction: null, tone: 'green' });
-  });
-
-  it('is a full amber bar once overdue', () => {
-    expect(countdownReading({ leftS: 0, fraction: 1, overdue: true }, '…')).toEqual({ value: 'overdue', fraction: 1, tone: 'amber' });
-  });
-
-  it('reads the seconds left and the fraction, green, otherwise', () => {
-    expect(countdownReading({ leftS: 12, fraction: 0.4, overdue: false }, '…')).toEqual({ value: '12s', fraction: 0.4, tone: 'green' });
-  });
-});
-
-describe('sweepReading', () => {
-  it('reads sync off, amber, when every repo is off', () => {
-    expect(sweepReading([row({ interval: 'off', polledAt: stamp(1_000) }), row({ interval: 'off' })], NOW)).toEqual({
-      value: 'sync off',
-      fraction: null,
-      tone: 'amber'
-    });
-  });
-
-  it('reads failing, red and full, when every live repo is failing', () => {
-    const rows = [row({ access: 'forbidden', polledAt: stamp(1_000) }), row({ access: 'error' }), row({ interval: 'off' })];
-    expect(sweepReading(rows, NOW)).toEqual({ value: 'failing', fraction: 1, tone: 'red' });
-  });
-
-  it('reads … before any repo has polled', () => {
-    expect(sweepReading([row(), row()], NOW)).toEqual({ value: '…', fraction: null, tone: 'green' });
-  });
-
-  it('counts down on the newest stamp otherwise', () => {
-    expect(sweepReading([row({ polledAt: stamp(5_000) })], NOW)).toEqual({ value: '12s', fraction: pollProgress(stamp(5_000), NOW)!.fraction, tone: 'green' });
-  });
-});
-
-describe('rowReading', () => {
-  it('reads sync off for an off repo even when its access is failing', () => {
-    expect(rowReading(row({ interval: 'off', access: 'forbidden' }), NOW)).toEqual({ value: 'sync off', fraction: null, tone: 'amber' });
-  });
-
-  it('reads the access sentence, red and full, for a failing repo', () => {
-    const failing = row({ access: 'forbidden', polledAt: stamp(1_000) });
-    expect(rowReading(failing, NOW)).toEqual({ value: accessReason(failing), fraction: 1, tone: 'red' });
-  });
-
-  it('reads connecting… before the repo has polled', () => {
-    expect(rowReading(row(), NOW)).toEqual({ value: 'connecting…', fraction: null, tone: 'green' });
-  });
-});
 
 describe('resetClock', () => {
   // #241: the shared zone, not the browser's — and the board's one HH:MM shape, where it used to be the locale's own time string.
@@ -512,46 +404,5 @@ describe('sync interval readings (#17)', () => {
     expect(syncCycleMs('1m')).toBe(4 * TRACKER_CYCLE_MS);
     expect(syncCycleMs('5m')).toBe(20 * TRACKER_CYCLE_MS);
     expect(syncCycleMs('off')).toBeNull();
-  });
-
-  it('pollProgress runs on the cycle it is given', () => {
-    const stamp = new Date(NOW - 40_000).toISOString();
-    expect(pollProgress(stamp, NOW)?.overdue).toBe(true);
-    expect(pollProgress(stamp, NOW, 302_000)).toEqual({ fraction: 40_000 / 302_000, leftS: 262, overdue: false });
-  });
-
-  it('sweepProgress skips off rows, and runs on the fastest interval present', () => {
-    const row = (over: Partial<TrackerProjectRow>): TrackerProjectRow => ({
-      name: 'x',
-      path: '/abs/x',
-      source: 'github',
-      repo: 'futin/x',
-      polledAt: null,
-      access: 'ok',
-      detail: null,
-      interval: '15s',
-      connect: null,
-      syncing: false,
-      ...over
-    });
-    // An off repo's fresher stamp says nothing about the next sweep.
-    expect(
-      sweepProgress([row({ polledAt: new Date(NOW - 5_000).toISOString() }), row({ interval: 'off', polledAt: new Date(NOW - 1_000).toISOString() })], NOW)
-        ?.leftS
-    ).toBe(12);
-    // Only 5m repos: the clock is five minutes long, and 40 s in is not overdue.
-    expect(sweepProgress([row({ interval: '5m', polledAt: new Date(NOW - 40_000).toISOString() })], NOW)).toEqual({
-      fraction: 40_000 / 340_000,
-      leftS: 300,
-      overdue: false
-    });
-    // A 15s repo beside a 5m one that synced a moment later: the chip follows the 15s one.
-    expect(
-      sweepProgress(
-        [row({ polledAt: new Date(NOW - 5_000).toISOString() }), row({ path: '/abs/y', interval: '5m', polledAt: new Date(NOW - 4_000).toISOString() })],
-        NOW
-      )?.leftS
-    ).toBe(12);
-    expect(sweepProgress([row({ interval: 'off', polledAt: new Date(NOW - 1_000).toISOString() })], NOW)).toBeNull();
   });
 });

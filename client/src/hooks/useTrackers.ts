@@ -10,9 +10,9 @@ import { useWindowFocus } from './useWindowFocus';
  * General's Sources card and GitHub › Settings' Sync card. Nothing else calls this hook directly: two instances would be two clocks.
  *
  * **On the server's poll clock.** After every answer there is exactly one pending timer, aimed at `newest polledAt + TRACKER_CYCLE_MS +
- * TRACKER_FETCH_SLACK_MS` — just after the server's next sweep should have stamped a fresh `polledAt`. That is what makes the chip's POLL bar reach its
- * end and snap back: the client asks right after the server has answered itself, rather than on a blind interval that drifts against the server's and
- * shows a bar stuck full for up to a cycle. The slack covers the sweep's own two requests per repo.
+ * TRACKER_FETCH_SLACK_MS` — just after the server's next sweep should have stamped a fresh `polledAt`. That is what keeps the chip's poll ages honest:
+ * the client asks right after the server has answered itself, rather than on a blind interval that drifts against the server's and shows an age up to a
+ * cycle stale. The slack covers the sweep's own two requests per repo.
  *
  * - **The floor while a sweep is still landing** — see `nextDelay`: the server stamps repos one at a time, so an answer can catch half a sweep.
  * - **While the server says a repo is syncing** (`row.syncing`), the floor. The stamps cannot say it: after a restart the boot sweep reads repos one at a

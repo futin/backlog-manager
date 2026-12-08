@@ -419,7 +419,3 @@ function isMain(url) {
 if (isMain(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }
-
-// Re-exported so the CLI's own contract (which homes it reads) is visible
-// from one import in tests and in later tasks' modules.
-export { orchHome, retroHome, registryFile, claudeProjectsRoot };
