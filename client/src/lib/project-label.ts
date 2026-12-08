@@ -14,6 +14,11 @@
  * already promoted to a shared export on, in this same file pair, for the
  * same reason — so this follows that established move rather than staying
  * duplicated past the point where a second consumer made it one.
+ *
+ * #739 folded in the last three hand-kept basenames: `ui/TreeMark.tsx` (a detached tree's directory name), the Jira launch sheet's repository picker
+ * (`jira/JiraLaunchSheet.tsx`) and its foot line (`launchFootLine`, `lib/jira-branch-choice.ts`). Two of them spelled it `replace(/\/+$/, '').split('/')
+ * .pop() || p`, which agrees with this on every input (`/` → `/`, `''` → `''`, trailing slashes dropped). `test/guards/one-home.test.ts` now fails any
+ * other client file that spells either form.
  */
 export function projectLabel(path: string): string {
   return path.split('/').filter(Boolean).pop() ?? path;

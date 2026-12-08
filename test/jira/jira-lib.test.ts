@@ -47,6 +47,7 @@ import {
   boardPollReading,
   boardsForSetup,
   callsReading,
+  jiraPollEvery,
   sweepLine,
   pickBoard,
   soonestBoard,
@@ -108,6 +109,7 @@ import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira
 import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';
 import { offBoardIssue, offBoardLaneIssues } from '../../client/src/lib/jira-list';
 import { elapsedSince, formatCreated } from '../../client/src/lib/item-age';
+import { JIRA_POLL_MS } from '../../shared/types';
 import type { JiraBoard, JiraBoardStatus, JiraIssue, JiraLiveSession, JiraRepoRefs, JiraSessionsPayload, JiraSkill, JiraStatusPayload } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
 
@@ -857,6 +859,16 @@ describe('useJiraPage', () => {
     const a = renderHook(() => useJiraPage());
     act(() => setJiraPage('setup'));
     expect(a.result.current[0]).toBe('setup');
+  });
+});
+
+// #739: the Connection card's `Every` figure and `sweepLine`'s lead each typed `15 s`. `jiraPollEvery` derives it from `JIRA_POLL_MS`; the literal
+// assertions in `sweepLine` below and in jira-setup.test.tsx stay, because they pin what a reader sees, and this ties that text to the poller's tick.
+describe('jiraPollEvery', () => {
+  it('prints the poller tick in whole seconds', () => {
+    expect(jiraPollEvery()).toBe('15 s');
+    expect(jiraPollEvery()).toBe(`${JIRA_POLL_MS / 1000} s`);
+    expect(JIRA_POLL_MS % 1000).toBe(0);
   });
 });
 
@@ -2501,6 +2513,12 @@ describe('launchFootLine', () => {
   it('is null without a repository and ends after the basename without a choice', () => {
     expect(launchFootLine(null, { mode: 'none' })).toBeNull();
     expect(launchFootLine('/Users/ada/microservice', null)).toBe('Starts in microservice');
+  });
+  // #739: the basename is `projectLabel`'s now, not a hand-kept `replace(…).split('/').pop() || repo`; both agree on these, and these pin that the swap
+  // changed nothing a reader sees — a trailing slash ignored, and the bare root its own name rather than an empty `Starts in `.
+  it('names the repository by projectLabel, a trailing slash ignored and the root its own name', () => {
+    expect(launchFootLine('/x/app/', null)).toBe('Starts in app');
+    expect(launchFootLine('/', null)).toBe('Starts in /');
   });
 });
 

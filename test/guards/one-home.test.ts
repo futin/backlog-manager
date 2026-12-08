@@ -31,20 +31,64 @@ const rel = (file: string): string => relative(ROOT, file).split(sep).join('/');
 type Rule = {
   /** What the home owns, for the test's title. */
   what: string;
-  /** The one file allowed to carry the needle, repo-relative — or `null` where the needle is the copy's own shape and no file may carry it (the home spells
-   *  the behaviour another way). */
-  home: string | null;
   /** Repo-relative directory the rule scans. */
   scope: string;
   needles: readonly string[];
-};
+} & (
+  | {
+      /** The one file allowed to carry the needle, repo-relative. A failure tells the offender to use it. */
+      home: string;
+      use?: undefined;
+    }
+  | {
+      /** `null` where the needle is the copy's own shape and no file may carry it (the home spells the behaviour another way, or lives outside `scope`). */
+      home: null;
+      /** What a failure tells the offender to call instead — required, since there is no home file to name. */
+      use: string;
+    }
+);
 
 const RULES: readonly Rule[] = [
   { what: 'the JSON POST init', home: 'client/src/lib/http.ts', scope: 'client/src', needles: ["method: 'POST'"] },
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
-  { what: 'the review button label', home: null, scope: 'client/src', needles: ["'Fix review' : 'Request review'"] },
-  { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] }
+  {
+    what: 'the review button label',
+    home: null,
+    scope: 'client/src',
+    needles: ["'Fix review' : 'Request review'"],
+    use: 'reviewHalfLabel in client/src/lib/review-copy.ts'
+  },
+  { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] },
+  // #739: TreeMark, the Jira launch sheet's repository picker and its foot line each kept their own basename. Never a bare `split('/').pop()` needle:
+  // `lib/run-detail.ts` takes a PR number off a URL with exactly that, and a URL's tail is not a path's basename.
+  {
+    what: 'the path basename',
+    home: 'client/src/lib/project-label.ts',
+    scope: 'client/src',
+    needles: ["split('/').filter(Boolean).pop()", ".split('/').pop() ||"]
+  },
+  // #739: the Lift review sentence spelled `execute/${n}` four times. The branch is the server's `executeBranchName` (`shared/agent.ts`), so no client file
+  // may build it by hand — its home is a shared file outside this scope.
+  { what: 'the execute branch name', home: null, scope: 'client/src', needles: ['`execute/${'], use: 'executeBranchName in shared/agent.ts' },
+  // #739: the Jira Connection card's `Every` figure and `sweepLine` each typed the poller's tick. Comments are stripped, so the hooks' prose about other
+  // 15 s clocks (the sessions poll, the ticks poll) is not an offender; no string literal in the client says 15 s about a different clock today.
+  {
+    what: 'the Jira poll tick',
+    home: null,
+    scope: 'client/src',
+    needles: ["'15 s'", 'every 15 s'],
+    use: 'jiraPollEvery in client/src/lib/jira-boards.ts'
+  },
+  // #739: Board and Archive each built the unreachable-project line. Scoped to the components, where the copies were: the home is a lib file. The other
+  // item-surface derivations are pinned by both views importing them (their unit suite), since needles for them would be too generic to mean a copy.
+  {
+    what: 'the unreachable-project warning',
+    home: null,
+    scope: 'client/src/components',
+    needles: ['no backlog/ at'],
+    use: 'surfaceWarnings in client/src/lib/item-surface.ts'
+  }
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
@@ -55,7 +99,7 @@ function offenders(rule: Rule): string[] {
     if (rel(file) === rule.home) return [];
     const code = stripComments(readFileSync(file, 'utf8'));
     const hit = rule.needles.find((n) => code.includes(n));
-    return hit === undefined ? [] : [`${rel(file)} carries ${hit}; use ${rule.home ?? 'reviewHalfLabel in client/src/lib/review-copy.ts'}`];
+    return hit === undefined ? [] : [`${rel(file)} carries ${hit}; use ${rule.use ?? rule.home}`];
   });
 }
 
@@ -64,11 +108,12 @@ describe('one home per copied behaviour (#658)', () => {
     expect(offenders(rule)).toEqual([]);
   });
 
+  // `some`, not `every`: a rule may list several spellings a copy has taken (the path basename's two), and the home spells the behaviour one of those ways.
   it('each home still carries its needle, so a rename cannot leave a rule guarding nothing', () => {
     const missing = RULES.flatMap((rule) => {
       if (rule.home === null) return [];
       const code = stripComments(readFileSync(join(ROOT, rule.home), 'utf8'));
-      return rule.needles.every((n) => code.includes(n)) ? [] : [`${rule.home} no longer carries ${rule.needles.join(' / ')}`];
+      return rule.needles.some((n) => code.includes(n)) ? [] : [`${rule.home} no longer carries ${rule.needles.join(' / ')}`];
     });
     expect(missing).toEqual([]);
   });

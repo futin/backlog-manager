@@ -546,6 +546,24 @@ export function inReviewBlock(item: BacklogItem): string | null {
 }
 
 /**
+ * The branch a `--finish pr` execute in a new tree leaves behind for item `id`: `execute/<id>`, the id kept as given. Its tree is `executeTreeName`
+ * (`server/src/items/held.util.ts`, server-only because it joins with `node:path`). Here, not beside it, since #739: the board's Lift review sentence
+ * (`client/src/lib/review-lift.ts`) spells the same branch, and a client copy is exactly the twin this file exists to prevent. The server's ONE spelling too —
+ * `localHold` and `executeHeldBlock` (`server/src/agents/execute-held.util.ts`) both build their probes from it, through `held.util.ts`'s re-export, so the
+ * server readers cannot drift apart (#657: they were two hand-written copies).
+ *
+ * TWIN, held by `test/guards/execute-held-twin.test.ts` because a skill's `tools/` imports nothing from `server/` or `shared/`: `executeBranchName`/
+ * `executeTreeName` in `skills/backlog-orchestrate/tools/orchestrate.mjs` (read by `executeHeld`) and in `skills/backlog-tick/tools/tick-lib.mjs` (read by
+ * `tick.mjs`'s `executeTaken`). A change to the names is a change to all three files. The one difference is the tick's: it strips a leading `#`, because it
+ * also asks of a tracker item (`#12` → `execute/12`, the bare number execute's pr-mode names its branch with), while the server readers and the orchestrator
+ * ask only of a files id — and `localHold`'s caller passes a bare issue number — so no `#` ever reaches them, and they keep the id as given. The client
+ * strips the `#` itself before calling, for the tick's reason.
+ */
+export function executeBranchName(id: string): string {
+  return `execute/${id}`;
+}
+
+/**
  * The execute-held guard's one sentence (#427): a files item's `--finish pr` execute in a new tree leaves `execute/<id>` or `.worktrees/execute-<id>` behind,
  * and the item stays in `open/` on the base until the PR merges. An execute that reused a linked worktree leaves neither name and is not caught. NOT `IN_REVIEW_REASON`: this says what is known, a branch or a tree, and nothing here asked whether a PR
  * is open — the branch may be a leftover, which a person deletes. Read by the server's `plan`/`dispatch` ladder (`executeHeldBlock`, because it reads git and

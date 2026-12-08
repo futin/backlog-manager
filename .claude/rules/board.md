@@ -70,7 +70,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `GET /api/jira` says configured.** `jira` sits in `SECTIONS` (`lib/sections.ts`) between `github` and `runs` UNCONDITIONALLY — `resolveLegacySection`
   (`lib/source-page.ts`) runs in a `useState` initializer, before the status exists — and the conditional half is the shell's alone. `SideRail`'s `drawn` skips
   the row unless the shell's one `useJira` (`JiraProvider`) says `configured: true`, or the status is unknown (`data` null) while `jira` is the section on
-  screen. `App`'s hold-and-fall effect moves a `jira` section on `configured === false` and on nothing else — through `change` to `firstDrawn`
+  screen. `App`'s hold-and-fall (`nextShellMove`, `lib/shell-section.ts`, #739) moves a `jira`
+  section on `configured === false` and on nothing else — through `change` to `firstDrawn`
   (`lib/sources.ts`) of the projects answer, or, unwritten, to the provisional `FALLBACK_SECTION` while that answer is unknown, for the settle to correct;
   unknown holds,
   drawn in `JiraView`'s `loading…` or `Jira unavailable` shape. The page is `JIRA_PAGES` (`board | sessions | mentions | setup | ticket`), `JIRA_PAGE_KEY` and
@@ -247,7 +248,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Six behaviours once copied by hand
-  — the JSON POST init, the clipboard write, the review-button label, the settings error row, the issue-type tile and the initials disc — are pinned to
-  theirs by `test/guards/one-home.test.ts` (#658).
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Ten behaviours once copied by hand
+  — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile, initials disc, and from #739 the path basename, execute
+  branch name, Jira poll tick and unreachable-project warning — are pinned to theirs by `test/guards/one-home.test.ts` (#658).
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**

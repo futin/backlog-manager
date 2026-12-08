@@ -21,6 +21,7 @@ import {
 } from '../../lib/jira-branch-choice';
 import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
 import { transitionOptions } from '../../lib/jira-moves';
+import { projectLabel } from '../../lib/project-label';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
 import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
@@ -384,8 +385,7 @@ export function JiraLaunchSheet({
 
   // Two to four paths with distinct basenames read as a segmented control of those basenames (the full path is each button's title); anything else — five or
   // more, or two `api` checkouts a basename cannot tell apart — stays a select, whose options are the display paths.
-  const baseOf = (p: string): string => p.replace(/\/+$/, '').split('/').pop() || p;
-  const segmentRepos = paths.length >= 2 && paths.length <= 4 && new Set(paths.map(baseOf)).size === paths.length;
+  const segmentRepos = paths.length >= 2 && paths.length <= 4 && new Set(paths.map(projectLabel)).size === paths.length;
   const footLine = launchFootLine(repo === '' ? null : repo, branch.ready ? branch.choice : null);
 
   const footer = started !== null ? null : (
@@ -508,7 +508,7 @@ export function JiraLaunchSheet({
                 label="Repository"
                 value={repo}
                 onChange={setRepo}
-                options={paths.map((p) => ({ value: p, label: baseOf(p), title: p }))}
+                options={paths.map((p) => ({ value: p, label: projectLabel(p), title: p }))}
               />
             ) : (
               <Select

@@ -1,10 +1,10 @@
 import { needsYou } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type JiraIssue, type JiraLiveSession, type JiraParentRef, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, jiraActionParam, type JiraIssue, type JiraLiveSession, type JiraParentRef, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
 import type { JiraLanes } from './jira-lanes';
 import { projectLabel } from './project-label';
 import { deckGroup, deckOrder, type DeckGroup } from './jira-deck';
 import { MONTHS, elapsedSince } from './item-age';
-import { sessionDuration, type SessionLink } from './jira-sessions';
+import { runLabel, sessionDuration, type SessionLink } from './jira-sessions';
 import { formatZonedClock, startOfZonedDay, zonedParts } from './time-zone';
 
 /**
@@ -248,17 +248,39 @@ export function runKey(row: Pick<ListRow, 'link'>): string | null {
   const link = row.link;
   if (link === null) return null;
   if (link.action === null) return link.how;
-  return typeof link.action === 'string' ? link.action : `skill:${link.action.skill}`;
+  return jiraActionParam(link.action);
 }
 
-function runOptionLabel(key: string, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
+/**
+ * Each Run key's representative link: the link of the row with that key whose `startedAt` is newest — ties, and stamps that do not parse, to the first in
+ * input order. A skill option is named from it, so a skill renamed between two Runs reads by its most recent spawn-time name, the one a reader most likely
+ * remembers (#739). Built once per `applyListFilters` call.
+ */
+function representativeLinks(rows: readonly ListRow[]): Map<string, SessionLink> {
+  const best = new Map<string, { link: SessionLink; at: number }>();
+  for (const row of rows) {
+    const key = runKey(row);
+    if (key === null || row.link === null) continue;
+    const parsed = Date.parse(row.startedAt);
+    const at = Number.isNaN(parsed) ? -Infinity : parsed;
+    const held = best.get(key);
+    if (held === undefined || at > held.at) best.set(key, { link: row.link, at });
+  }
+  return new Map([...best].map(([key, { link }]) => [key, link]));
+}
+
+/**
+ * A Run filter option's words. `branch`, `manual` and the built-ins keep their own: a built-in stays `JIRA_BUILTIN_LABELS[key]` even when its representative
+ * link is a trigger-only review, because the `review` key groups both kinds and must not be named for one of them. A `skill:` option is `runLabel` on its
+ * representative link (#739) — the words its rows read — so a deleted skill's option says `deleted skill` (it said the bare `s_…` id) and a renamed one says
+ * the spawn-time name its rows carry, not today's Settings.
+ */
+function runOptionLabel(key: string, link: SessionLink | undefined, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
   if (key === 'branch') return 'Found by branch';
   if (key === 'manual') return 'Linked by hand';
   if (isJiraBuiltin(key)) return JIRA_BUILTIN_LABELS[key];
-  const id = key.slice('skill:'.length);
-  const skill = skills.find((k) => k.id === id);
-  if (skill === undefined) return id;
-  return skill.group === 'review' ? `Review the MR · ${skill.name}` : skill.name;
+  // Every key `applyListFilters` offers came from a row with a link, so `link` is always found; the bare key is a fallback no caller reaches.
+  return link === undefined ? key : runLabel(link, skills);
 }
 
 /**
@@ -306,7 +328,8 @@ export function applyListFilters(
 ): ListView {
   const repos = [...new Set(rows.map((r) => projectLabel(r.repo)))].sort((a, b) => a.localeCompare(b));
   const runValues = [...new Set(rows.map(runKey).filter((k): k is string => k !== null))];
-  const runs = runValues.map((value) => ({ value, label: runOptionLabel(value, skills) })).sort((a, b) => a.label.localeCompare(b.label));
+  const linkOf = representativeLinks(rows);
+  const runs = runValues.map((value) => ({ value, label: runOptionLabel(value, linkOf.get(value), skills) })).sort((a, b) => a.label.localeCompare(b.label));
   const filters: ListFilters = {
     ...want,
     repo: want.repo !== null && repos.includes(want.repo) ? want.repo : null,

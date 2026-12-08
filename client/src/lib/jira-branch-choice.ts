@@ -1,4 +1,5 @@
 import { elapsedSince } from './item-age';
+import { projectLabel } from './project-label';
 import { DEFAULT_NAME_PATTERN, branchCarriesKey, branchNameProblem, renderBranchPattern, shellQuote, slugOf } from '../../../shared/jira-branch';
 import { JIRA_PROMPT_MAX } from '../../../shared/types';
 import type {
@@ -29,8 +30,7 @@ import type {
  */
 export function launchFootLine(repo: string | null, choice: JiraBranchChoice | null): string | null {
   if (repo === null || repo === '') return null;
-  const name = repo.replace(/\/+$/, '').split('/').pop() || repo;
-  const base = `Starts in ${name}`;
+  const base = `Starts in ${projectLabel(repo)}`;
   if (choice === null) return base;
   return choice.mode === 'none' ? `${base} on the checkout itself` : choice.mode === 'new' ? `${base} on a new worktree` : `${base} on ${choice.branch}`;
 }

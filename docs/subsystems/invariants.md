@@ -2180,7 +2180,8 @@ session that died at `init` exit `4`.
 `runClaimBlock` (`shared/agent.ts`) takes `starting` as a **required third parameter, no `[]` default** — the same rule `isStale`/`leavesBoard` follow for
 `runs`, because the compile error at each of its four call sites (`BoardView`, `ArchiveView`, `plan`'s `blocked`, dispatch's 409) is the mechanism that makes
 the next caller decide instead of silently reinheriting this — all four were blind in the identical way, which is what a default would have made easy to repeat.
-(`BoardView`'s call site is its `runBlockFor` helper.)
+(Since #739 the two views reach it through one call site, `itemRunBlock` in `client/src/lib/item-surface.ts`, which takes `starting` required in turn;
+each view's `runBlockFor` helper calls that.)
 
 The block it produces is **project-wide and deliberately coarse**: a `StartingRun` is `{ project, requestedAt }`, and even carrying the launch's `ids` would not
 help, since what a run actually queues is `buildGatedQueue`'s verdict inside the spawned session minutes later. A wrong allow costs a duplicated execution; a

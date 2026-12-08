@@ -1,4 +1,5 @@
 import type { JiraWorktree } from '../../../../shared/types';
+import { projectLabel } from '../../lib/project-label';
 
 /**
  * TreeMark — a ticket's worktrees (Jira repo/branch spec §5.5; .claude/DESIGN.md §8.9.1): the branch of its one tree, or `N worktrees`, every path in the
@@ -10,12 +11,7 @@ export function TreeMark({ trees }: { trees: readonly Pick<JiraWorktree, 'path' 
   if (trees.length === 0) return null;
   return (
     <span className="ui-tree" title={trees.map((t) => t.path).join('\n')}>
-      {trees.length === 1 ? (trees[0].branch ?? dirName(trees[0].path)) : `${trees.length} worktrees`}
+      {trees.length === 1 ? (trees[0].branch ?? projectLabel(trees[0].path)) : `${trees.length} worktrees`}
     </span>
   );
-}
-
-/** The last segment of a path, a trailing slash ignored; the path itself when it has none. */
-function dirName(p: string): string {
-  return p.split('/').filter(Boolean).pop() ?? p;
 }

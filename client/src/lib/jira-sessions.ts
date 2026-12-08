@@ -246,7 +246,8 @@ export function stripTitle(state: JiraSessionState): string | undefined {
 
 /**
  * What a session's Run reads: the action's own name for a Run ▾ link, the session's name for a detected or hand-made one (`action` is null there). Shared by
- * Detail's live card (its `Run` row) and the deck card's crumb, so the two never name one session two ways.
+ * Detail's live card (its `Run` row), the deck card's crumb, the List's rows and — for a skill option — the List's Run filter (`runOptionLabel`,
+ * `lib/jira-list.ts`, #739), so none of them name one session two ways.
  */
 export function runLabel(link: JiraLink, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
   const a = link.action;
