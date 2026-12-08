@@ -44,7 +44,15 @@ const RULES: readonly Rule[] = [
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
   { what: 'the review button label', home: null, scope: 'client/src', needles: ["'Fix review' : 'Request review'"] },
-  { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] }
+  { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] },
+  // #739: TreeMark, the Jira launch sheet's repository picker and its foot line each kept their own basename. Never a bare `split('/').pop()` needle:
+  // `lib/run-detail.ts` takes a PR number off a URL with exactly that, and a URL's tail is not a path's basename.
+  {
+    what: 'the path basename',
+    home: 'client/src/lib/project-label.ts',
+    scope: 'client/src',
+    needles: ["split('/').filter(Boolean).pop()", ".split('/').pop() ||"]
+  }
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
@@ -64,11 +72,12 @@ describe('one home per copied behaviour (#658)', () => {
     expect(offenders(rule)).toEqual([]);
   });
 
+  // `some`, not `every`: a rule may list several spellings a copy has taken (the path basename's two), and the home spells the behaviour one of those ways.
   it('each home still carries its needle, so a rename cannot leave a rule guarding nothing', () => {
     const missing = RULES.flatMap((rule) => {
       if (rule.home === null) return [];
       const code = stripComments(readFileSync(join(ROOT, rule.home), 'utf8'));
-      return rule.needles.every((n) => code.includes(n)) ? [] : [`${rule.home} no longer carries ${rule.needles.join(' / ')}`];
+      return rule.needles.some((n) => code.includes(n)) ? [] : [`${rule.home} no longer carries ${rule.needles.join(' / ')}`];
     });
     expect(missing).toEqual([]);
   });

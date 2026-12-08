@@ -2502,6 +2502,12 @@ describe('launchFootLine', () => {
     expect(launchFootLine(null, { mode: 'none' })).toBeNull();
     expect(launchFootLine('/Users/ada/microservice', null)).toBe('Starts in microservice');
   });
+  // #739: the basename is `projectLabel`'s now, not a hand-kept `replace(…).split('/').pop() || repo`; both agree on these, and these pin that the swap
+  // changed nothing a reader sees — a trailing slash ignored, and the bare root its own name rather than an empty `Starts in `.
+  it('names the repository by projectLabel, a trailing slash ignored and the root its own name', () => {
+    expect(launchFootLine('/x/app/', null)).toBe('Starts in app');
+    expect(launchFootLine('/', null)).toBe('Starts in /');
+  });
 });
 
 // `clampJiraPanelFilters` reads its accepted Delivery values from the labels table, the list the UI draws (#600 broke the import cycle that once forced a
