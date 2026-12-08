@@ -1,5 +1,6 @@
 import { isSyncInterval, type SyncInterval } from '../../../../shared/types';
 import { dashboardError } from '../config.util';
+import { raceDeadline, releaseBody, startDeadline } from '../../outbound.util';
 
 /** The remote board's project list is a registry read plus each project's cached tracker summary — cheap — and it is a new outbound read, held to 5 s. */
 export const BOARD_TIMEOUT_MS = 5_000;
@@ -20,8 +21,8 @@ const WHAT = 'GET /api/projects';
  *   remote whose sync is off refuses every item write there, so a session sent to it could not do its work.
  *
  * No `Authorization` header: the board is another app, not a dashboard, and a dashboard token sent to it would be a token handed to a service it was never
- * meant for. The timeout is a `setTimeout` race with an `AbortController` (the usage reader's shape, `usage.service.ts`), not `AbortSignal.timeout`, so one
- * hung board costs its caller this budget and no more, and `redirect: 'error'` keeps the read on the origin Settings named.
+ * meant for. The timeout is `startDeadline`'s `setTimeout` race with an `AbortController` (`outbound.util.ts`, shared with the usage reader), not
+ * `AbortSignal.timeout`, so one hung board costs its caller this budget and no more, and `redirect: 'error'` keeps the read on the origin Settings named.
  */
 export async function remoteProject(bmUrl: string, repo: string): Promise<{ path: string; interval: SyncInterval | null } | { error: string } | null> {
   let body: unknown;
@@ -44,27 +45,20 @@ export async function remoteProject(bmUrl: string, repo: string): Promise<{ path
 }
 
 async function getProjects(bmUrl: string): Promise<unknown> {
-  const abort = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      abort.abort();
-      reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
-    }, BOARD_TIMEOUT_MS);
-  });
+  // The deadline race is `startDeadline`'s (outbound.util.ts, #705); the `TimeoutError` name is what `dashboardError` reads as a timeout.
+  const deadline = startDeadline(BOARD_TIMEOUT_MS, () => Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
   const request = (async () => {
-    const res = await fetch(`${bmUrl}/api/projects`, { signal: abort.signal, redirect: 'error' });
+    const res = await fetch(`${bmUrl}/api/projects`, { signal: deadline.signal, redirect: 'error' });
     if (!res.ok) {
       // Released rather than left for the collector: an unread body holds its socket.
-      await res.body?.cancel();
+      await releaseBody(res);
       throw new Error(`${WHAT} answered ${res.status}`);
     }
     return (await res.json()) as unknown;
   })();
-  // `race` subscribes to both, so the loser's later rejection (the abort) is handled and never surfaces as an unhandled rejection.
   try {
-    return await Promise.race([request, timeout]);
+    return await raceDeadline(request, deadline);
   } finally {
-    clearTimeout(timer);
+    deadline.clear();
   }
 }

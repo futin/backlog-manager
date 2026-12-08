@@ -217,7 +217,9 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   route is gated by), `origin.guard.ts` (`SameOriginPostGuard`, the content-type and origin check every module's POSTs carry),
   `git-run.util.ts` (`runGit`, the one way this server runs git), `atomic-write.util.ts`
   (`writeJsonAtomic`, the one way this server replaces a JSON file it owns), `outbound.util.ts` (`numberHeader`, `transportMessage` and `boundedWait`, the
-  request helpers the GitHub, Jira and GitLab clients and pollers share — pure, with no `fetch` of its own, so not an outbound-calling module).
+  request helpers the GitHub, Jira and GitLab clients and pollers share, plus `startDeadline`/`raceDeadline`, the one request deadline those three clients,
+  the remote board and the usage reader race against, and `releaseBody`, the one way an unread response body gives its socket back — pure, with no `fetch`
+  of its own, so not an outbound-calling module).
   → [docs/subsystems/api.md](subsystems/api.md)
 - `client/src/` — React SPA: five lazy sections behind a side rail (Files, GitHub, Jira, Runs, Settings — Files and GitHub each drawn only while a registered
   project has that source, with Board and Archive under each; GitHub's tree is Board, PRs, Archive, Settings — PRs being the open pull requests of the

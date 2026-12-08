@@ -49,10 +49,13 @@ export function headSha(root) {
 
 /**
  * One `## <heading>` section's content: from the line after the heading to the next `## ` line, or the end. `undefined` when the heading is absent — kept
- * apart from `''`, the same distinction `orchestrate.mjs`'s own `extractSection` keeps for its gate.
+ * apart from `''`, because "the heading is missing" and "the heading is there with nothing under it" are two different reasons in `orchestrate.mjs`'s gate,
+ * which imports this function rather than keeping a copy of its own (#705), and backlog-execute's own prose calls out both.
  *
- * The start heading matches case-insensitively, as `sectionText` in `server/src/items/parse.util.ts` and the tick's twin do: items are written by skills
- * following prose instructions, so a `## plan` the board calls groomed must not hash as an empty plan here (#639).
+ * The start heading matches case-insensitively, as `sectionText` in `server/src/items/parse.util.ts` and the tick's twin in `tick-lib.mjs` do: items are
+ * written by skills following prose instructions, so a `## plan` the board calls groomed must not hash as an empty plan here, nor be refused by the gate as
+ * "heading is missing" — that item would be offered every time and never drain (#639). Every gate caller (Plan, Fix, Done when, Outcome) wants the same
+ * leniency.
  */
 export function extractSection(body, heading) {
   const lines = body.split('\n')

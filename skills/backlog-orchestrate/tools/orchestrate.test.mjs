@@ -2285,3 +2285,13 @@ test('isZombieStatState treats a leading Z (zombie/defunct) as dead, everything 
   assert.equal(isZombieStatState('D'), false);
   assert.equal(isZombieStatState(''), false);
 });
+
+// #705: the gate reads an item's `## Plan`, `## Fix` and `## Done when` through drift-lib's `extractSection`, the one the plan hash already used. A private
+// copy here is what let the two readers disagree about a heading's case (#639) — one fix reached the hash and missed the gate — so this pins the source:
+// no local definition, and the name imported from the beside-copy. Behaviour cannot catch a copy re-added identically; it would be green until it drifted.
+test('orchestrate.mjs reads sections through drift-lib.mjs and defines no extractSection of its own (#705)', () => {
+  const src = fs.readFileSync(fileURLToPath(new URL('./orchestrate.mjs', import.meta.url)), 'utf8');
+  assert.doesNotMatch(src, /function\s+extractSection\s*\(/, 'orchestrate.mjs defines its own extractSection — import it from ./drift-lib.mjs instead');
+  const imports = src.split('\n').filter((l) => /^import\s*\{[^}]*\bextractSection\b[^}]*\}\s*from\s*'\.\/drift-lib\.mjs';/.test(l));
+  assert.equal(imports.length, 1, 'orchestrate.mjs must import extractSection from ./drift-lib.mjs exactly once');
+});

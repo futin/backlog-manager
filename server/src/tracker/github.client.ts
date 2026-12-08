@@ -1,5 +1,5 @@
 import type { MergeMethod } from '../../../shared/types';
-import { numberHeader, transportMessage } from '../outbound.util';
+import { numberHeader, raceDeadline, startDeadline, transportMessage, type Deadline } from '../outbound.util';
 
 /**
  * A thin client over `fetch` for the two dozen lines of GitHub's REST API this
@@ -455,29 +455,21 @@ export class GithubClient {
     if (opts.etag) headers['if-none-match'] = opts.etag;
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
 
-    // Rule 4. The deadline is a promise both awaits below are RACED against,
-    // so a `fetch` (or a body) that never looks at its signal still ends;
-    // aborting the signal as well is what lets a real `fetch` release its
-    // socket. One timer covers the headers and the body together, cleared in
-    // the `finally` however the call ends.
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error(`timed out after ${GITHUB_TIMEOUT_MS} ms`));
-      }, GITHUB_TIMEOUT_MS);
-    });
+    // Rule 4. One deadline both awaits below are raced against — the headers
+    // and the body together — cleared in the `finally` however the call ends.
+    // The race itself is `startDeadline`'s (outbound.util.ts, #705), message
+    // and all; why it is a value rather than a wrapper is GitHub's shape.
+    const deadline = startDeadline(GITHUB_TIMEOUT_MS, () => new Error(`timed out after ${GITHUB_TIMEOUT_MS} ms`));
     try {
-      const init = { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: controller.signal };
+      const init = { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: deadline.signal };
       return await this.exchange<T>(url, init, opts.pool ?? 'rest', deadline);
     } finally {
-      clearTimeout(timer);
+      deadline.clear();
     }
   }
 
   /** The request itself, under `request`'s deadline: `fetch`, the rate headers, the body. Split out only so the deadline's `finally` wraps every exit. */
-  private async exchange<T>(url: string, init: RequestInit & { signal: AbortSignal }, pool: Pool, deadline: Promise<never>): Promise<GithubResponse<T>> {
+  private async exchange<T>(url: string, init: RequestInit & { signal: AbortSignal }, pool: Pool, deadline: Deadline): Promise<GithubResponse<T>> {
     const rate = (): RateLimit => (pool === 'graphql' ? this.graphqlRate : this.rate);
     // A transport failure is a state, not an exception: the poller records
     // `access: 'error'` with this message and tries again on the next tick,
@@ -498,11 +490,7 @@ export class GithubClient {
 
     let res: Response;
     try {
-      const call = this.fetchImpl(url, init);
-      // If the deadline wins, the call may still reject later (the abort);
-      // that rejection has no reader and must not surface as an unhandled one.
-      call.catch(() => undefined);
-      res = await Promise.race([call, deadline]);
+      res = await raceDeadline(this.fetchImpl(url, init), deadline);
     } catch (e) {
       return transport(e);
     }
@@ -527,9 +515,7 @@ export class GithubClient {
     // secondary-limit bit can only be read from the message.
     let text: string;
     try {
-      const read = res.text();
-      read.catch(() => undefined);
-      text = await Promise.race([read, deadline]);
+      text = await raceDeadline(res.text(), deadline);
     } catch (e) {
       // Out of time mid-body is the request not completing, so it reads as
       // the transport failure a stalled `fetch` is — never as a `200` with no

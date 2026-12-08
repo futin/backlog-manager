@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { USAGE_FRESH_MS } from '../../../../shared/agent';
 import type { MachineUsage } from '../../../../shared/types';
 import { authHeaders, type AgentsConfig } from '../config.util';
+import { raceDeadline, releaseBody, startDeadline } from '../../outbound.util';
 import type { Machine } from './dashboards.service';
 
 /** Per outbound request, not per `read`: the account and profile fetches run side by side, so a hung dashboard costs one timeout, not two. */
@@ -30,9 +31,9 @@ interface Answer {
  * obtained is `ageMs: null`. A failed refetch is NOT remembered as an attempt — the next `read` past the TTL tries again — because a back-off would make a
  * dashboard that comes back wait out the timer to be believed.
  *
- * The timeout is a plain `setTimeout` raced against the fetch, with an `AbortController` to release the socket, rather than `AbortSignal.timeout` (what
- * `AgentsService.get` uses): that one runs on an internal timer jest's fake clock cannot advance, and the hang case in the tests must be provable without
- * waiting five real seconds.
+ * The timeout is `startDeadline`'s `setTimeout` raced against the fetch (`outbound.util.ts`), with an `AbortController` to release the socket, rather than
+ * `AbortSignal.timeout` (what `AgentsService.get` uses): that one runs on an internal timer jest's fake clock cannot advance, and the hang case in the tests
+ * must be provable without waiting five real seconds.
  */
 @Injectable()
 export class UsageService {
@@ -71,29 +72,22 @@ export class UsageService {
 }
 
 async function getJson(cfg: AgentsConfig, path: string): Promise<unknown> {
-  const abort = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      abort.abort();
-      reject(new Error(`${path} timed out after ${USAGE_TIMEOUT_MS / 1000} s`));
-    }, USAGE_TIMEOUT_MS);
-  });
+  // The deadline race is `startDeadline`'s (outbound.util.ts, #705), message and all.
+  const deadline = startDeadline(USAGE_TIMEOUT_MS, () => new Error(`${path} timed out after ${USAGE_TIMEOUT_MS / 1000} s`));
   const request = (async () => {
-    const res = await fetch(`${cfg.url}${path}`, { headers: authHeaders(cfg), signal: abort.signal });
+    const res = await fetch(`${cfg.url}${path}`, { headers: authHeaders(cfg), signal: deadline.signal });
     if (!res.ok) {
-      // Released rather than left for the collector: an unread body holds its socket (#643, `remote-board.util.ts`'s rule). A dashboard without
+      // Released rather than left for the collector: an unread body holds its socket (#643, `releaseBody`). A dashboard without
       // `/api/usage/profile` fails this every read, and `fetchPair` reads it every 60 s per machine.
-      await res.body?.cancel();
+      await releaseBody(res);
       throw new Error(`${path} answered ${res.status}`);
     }
     return (await res.json()) as unknown;
   })();
-  // `race` subscribes to both, so the loser's later rejection (the abort) is handled and never surfaces as an unhandled rejection.
   try {
-    return await Promise.race([request, timeout]);
+    return await raceDeadline(request, deadline);
   } finally {
-    clearTimeout(timer);
+    deadline.clear();
   }
 }
 
