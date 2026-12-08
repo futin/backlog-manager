@@ -387,7 +387,7 @@ Five sections behind a side rail, each loaded on first visit. A source's section
 - **Settings** — General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and
   the reviewer's model and effort) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
 
-Two chips sit above the well while a source is connected: the GitHub poller's POLL and API meters, and Jira's. A version chip at the foot of the rail opens a
+Two chips sit above the well while a source is connected: the GitHub poller's status pill, and Jira's. A version chip at the foot of the rail opens a
 **What's new** drawer with every release ([releases](docs/subsystems/releases.md)).
 
 One behaviour worth knowing before it surprises you: an open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings

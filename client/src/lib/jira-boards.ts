@@ -1,4 +1,4 @@
-import { countdownReading, pollAge, pollProgress, type PollReading } from './tracker';
+import { pollAge } from './tracker';
 import { JIRA_POLL_MS, SYNC_INTERVALS } from '../../../shared/types';
 import type { JiraAccess, JiraBoardStatus, JiraProjectRef, JiraStatusPayload } from '../../../shared/types';
 import { JIRA_429_RED_MS, JIRA_SWEEP_CALL_CEILING } from './jira';
@@ -90,32 +90,6 @@ export function soonestBoard(boards: readonly JiraBoardStatus[], _now: number): 
     }
   }
   return best;
-}
-
-/**
- * The Jira chip's POLL reading: `pollProgress` on the soonest syncing board's own interval (`SYNC_INTERVALS`, not the GitHub cycle — Jira has no slack constant to
- * add, and a board is restamped at its interval). An empty bar with no syncing board — `—` when there are no boards at all, `sync off` (amber, the state
- * `TrackerChip` names the same way) when every board is off — and `…` before the soonest one has polled, an empty bar because nothing has been read yet.
- * `overdue` is a full amber bar after two silent intervals, `pollProgress`' own threshold. Those last three rungs are `countdownReading` (lib/tracker.ts).
- */
-export function jiraPollReading(boards: readonly JiraBoardStatus[], now: number): PollReading {
-  const soonest = soonestBoard(boards, now);
-  if (soonest === null) return boards.length === 0 ? { value: '—', fraction: null, tone: 'green' } : { value: 'sync off', fraction: null, tone: 'amber' };
-  return boardPollReading(soonest, now, false);
-}
-
-/**
- * One board's `next` meter in the chip popover (its row beside the `now` button — the dashboard's sync row, carried over): `syncing…` on a full green bar
- * while that board's `now` is out, `sync off` (amber, empty) for a board with no interval, else the countdown to `polledAt` plus its own interval through
- * `countdownReading` — `…` before its first poll, `overdue` after two silent intervals. The chip's POLL meter is this reading on `soonestBoard`, so the
- * pill and the row it came from cannot count one board two ways. A failing board keeps its countdown: the failure is the row's red sub-line, worded by
- * `failurePhrase`, and a red bar would say the same thing a second time with fewer words.
- */
-export function boardPollReading(board: JiraBoardStatus, now: number, syncing: boolean): PollReading {
-  if (syncing) return { value: 'syncing…', fraction: 1, tone: 'green' };
-  const interval: unknown = SYNC_INTERVALS[board.interval];
-  if (typeof interval !== 'number') return { value: 'sync off', fraction: null, tone: 'amber' };
-  return countdownReading(pollProgress(board.polledAt, now, interval), '…');
 }
 
 const byName = (a: JiraBoardStatus, b: JiraBoardStatus): number => a.name.localeCompare(b.name);

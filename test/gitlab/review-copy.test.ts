@@ -1,4 +1,4 @@
-import { reviewBlockedTail, reviewButtonLabel, reviewHalfLabel, reviewRowText, reviewStepTitleSuffix, reviewStepWord } from '../../client/src/lib/review-copy';
+import { reviewBlockedTail, reviewHalfLabel, reviewRowText, reviewStepTitleSuffix, reviewStepWord } from '../../client/src/lib/review-copy';
 import type { GitlabReview } from '../../shared/types';
 
 /**
@@ -84,19 +84,6 @@ describe('reviewRowText', () => {
     expect(reviewRowText(review({ resolved: 2 }), NOW)).toBeNull();
     expect(reviewRowText(review({ capped: true }), NOW)).toBeNull();
     expect(reviewRowText(null, NOW)).toBeNull();
-  });
-});
-
-describe('reviewButtonLabel', () => {
-  it.each<[Parameters<typeof reviewButtonLabel>[0], string | null]>([
-    ['open', 'Fix review'],
-    ['none', 'Request review'],
-    ['stale', 'Request review'],
-    ['reviewing', null],
-    ['clean', null],
-    ['unknown', null]
-  ])('%s', (state, label) => {
-    expect(reviewButtonLabel(state)).toBe(label);
   });
 });
 
