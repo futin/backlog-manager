@@ -7,8 +7,9 @@ import { SideRail } from './components/SideRail';
 import { JiraChip } from './components/JiraChip';
 import { TrackerChip } from './components/TrackerChip';
 import type { Section } from './lib/sections';
-import { FALLBACK_SECTION, resolveLegacySection, type GithubPage } from './lib/source-page';
-import { firstDrawn, settleSection } from './lib/sources';
+import { resolveLegacySection, type GithubPage } from './lib/source-page';
+import { settleSection } from './lib/sources';
+import { nextShellMove } from './lib/shell-section';
 import { SETTINGS_STORAGE_KEY } from './lib/settings';
 import { readDeepLink, withoutDeepLink } from './lib/deep-link';
 import type { JiraPage } from './lib/jira-page';
@@ -72,11 +73,6 @@ function writeSection(s: Section): void {
   } catch {
     /* ignore: private mode / quota */
   }
-}
-
-/** Whether a section is one of the two source rows, the only sections whose row the projects answer decides. */
-function isSourceSection(s: Section): s is 'files' | 'github' {
-  return s === 'files' || s === 'github';
 }
 
 export function App() {
@@ -246,31 +242,29 @@ function AppShell() {
   };
 
   /*
-    The source sections' settle and hold-and-fall (source-sections spec, Fallback). Nothing moves while the projects answer is unknown (`drawn` null: not
-    answered yet, or every read so far failed) — a guess stays a guess, drawn as the loading shape below, and a section the reader chose is held, its row
-    drawn by the rail's own hold. Once an answer exists:
-
-    - a PROVISIONAL landing settles, once, through `change`, so the section key records where it landed. One that named a page (a legacy `board`/`archive`)
-      goes to GitHub when this machine has a GitHub project and to the first drawn source otherwise (`settleSection`), opening the page the initializer
-      already wrote into both stores; one that named nothing (no key, an unrecognised value, the Jira fall below while unknown) goes to the first drawn
-      row, Files before GitHub (`firstDrawn`) — the rail's own order, since nobody chose GitHub. Neither has a project? Runs, the section that needs none.
-    - a source section whose row the answer no longer draws falls the same way, to the first drawn row: a GitHub repo disconnected on another machine, the
-      last files project unregistered. Keyed on the state, like the Jira fall, so a focus reload that drops the row is the same case as a first answer that
-      never had it.
-
-    `change` is left out of the dependencies for the Jira fall's reason: a fresh closure every render, reading no value of its own.
+    The three rules that move the section without a click — the source settle and hold-and-fall, the Jira hold-and-fall, and the address rule that drops a
+    held ticket key — are decided by `nextShellMove` (lib/shell-section.ts, #739), which holds each rule's reasons and the ONE `intent` staleness check; this
+    effect only applies the answer. Its dependencies are the union of the values the rules read. `change` is left out: a fresh closure every render, reading
+    no value of its own.
   */
   const drawn = useProjectsContext().drawn;
+  const jiraConfigured = useJiraContext().data?.configured;
   useEffect(() => {
-    if (drawn === null) return;
-    if (intent.current.section !== section || intent.current.pending !== pending) return;
-    if (pending !== null) {
-      const settled = pending.page === null ? firstDrawn(drawn) : settleSection(section, drawn);
-      change(settled);
-      return;
+    const move = nextShellMove({ drawn, section, pending, jiraConfigured, ticketKey, jiraPage, intent: intent.current });
+    if (move === null) return;
+    if (move.kind === 'change') {
+      change(move.to);
+    } else if (move.kind === 'provisional') {
+      // The Jira fall with no projects answer yet: land as an absent stored section would, and let the settle correct it — not through `change`, which
+      // would write the guess to the section key (#401).
+      const fallback = { page: null };
+      intent.current = { section: move.to, pending: fallback };
+      setSection(move.to);
+      setPending(fallback);
+    } else {
+      setJiraTicketKey('');
     }
-    if (isSourceSection(section) && !drawn[section]) change(firstDrawn(drawn));
-  }, [drawn, section, pending]);
+  }, [drawn, section, pending, jiraConfigured, ticketKey, jiraPage]);
 
   /*
     A legacy `board`/`archive` pin is rewritten to where it settles: GitHub when this machine has a GitHub project, else the first drawn source. Written
@@ -284,39 +278,6 @@ function AppShell() {
   }, [drawn, legacyLanding]);
 
   /*
-    The Jira section's hold-and-fall (Jira phase 2, spec §6.1). `resolveLegacySection` takes a stored `jira` like any section — it runs in the initializer
-    above, long before `GET /api/jira` has answered — so whether Jira is really there is decided here, on the status, and only one answer decides it: an answer
-    that says `configured: false` while Jira is the section moves the shell to the first drawn source row (Runs when there is none), through `change`, so the
-    section key records it too — or, while the projects answer is unknown, to the provisional GitHub the effect above settles, which is a guess and is not
-    recorded: the key keeps `jira` until the settle writes a real section. Nothing else moves it. While the
-    status is unknown (not answered yet, or every read so far failed: `data` null) the section is HELD, drawn in `JiraView`'s loading or unavailable shape, and
-    the rail keeps its row — a network blip at load must not throw away the section a reader left on a configured machine (Review Focus 5). A failure after a
-    `configured: true` keeps that answer (`useJira` keeps the last payload), so it holds as well.
-
-    Keyed on the STATE (`configured === false` with `jira` current) rather than on a remembered previous value: it fires on the transition into
-    `configured: false`, which is the case the spec names, and also covers the one other way the pair could arise — a `change('jira')` landing while the
-    status already says unconfigured — where falling is equally right, since the rail draws no row there to stand on. `change` is left out of the
-    dependencies: it is a fresh closure every render, reading no value of its own.
-
-    A `landing: 'jira'` preference takes the same fall: it seeds the initializer exactly as a stored section does, and the preference itself is left as
-    set — the machine may get its credentials back.
-  */
-  const jiraConfigured = useJiraContext().data?.configured;
-  useEffect(() => {
-    if (jiraConfigured !== false || section !== 'jira' || intent.current.section !== section) return;
-    if (drawn !== null) {
-      change(firstDrawn(drawn));
-      return;
-    }
-    // No projects answer yet: land on the provisional fallback, exactly as an absent stored section would, and let the settle above correct it. Not through
-    // `change`, which would write the guess to the section key (#401).
-    const fallback = { page: null };
-    intent.current = { section: FALLBACK_SECTION, pending: fallback };
-    setSection(FALLBACK_SECTION);
-    setPending(fallback);
-  }, [jiraConfigured, section]);
-
-  /*
     What the Jira section's two in-page links open (`Open board` on Setup, the empty board's chip to Setup): the same PAIR the rail's Jira tree calls, in
     the same order — the page store first, then this shell's `change` — exactly as `onOpenWatchdog` below is the Runs tree's pair. Handed down rather than
     rebuilt inside the pages, so a link and a tree entry mean the same thing by construction and the section key is recorded in one place.
@@ -325,24 +286,6 @@ function AppShell() {
     setJiraPage(p);
     change('jira');
   };
-
-  /*
-    The address follows the screen (Jira ticket URL spec), by ONE derived rule rather than a clear on every route out: whenever a key is held and the screen
-    is not (section `jira`, page `ticket`), the key goes, through the store's setter — whose key → none transition is the `replaceState` to the address
-    without `section`/`ticket`. So every leave — the rail's tree and count pills, another section, the strip chips, `← <origin>`, `Forget <KEY>`, the Jira
-    fall on `configured: false`, the source settle, `JiraView`'s `noTicket` write-back — drops the pair without any of them knowing the address exists, and a
-    route added later cannot forget to. The rail's top-row `Jira` while on the page re-selects the section and keeps the page, so it is no leave and nothing
-    here fires.
-
-    It skips a render whose `section` is behind `intent` (the settle's guard above, for the same reason): a key and page written by store setters can commit
-    in a render ahead of the `setSection` from the same handler — a store update is a sync re-render, a state update outside a React event may not be — and
-    that render would show this rule the key without the section and clear a ticket that is on its way in. The section change queued a render, and that one
-    runs this again with the values it should see.
-  */
-  useEffect(() => {
-    if (intent.current.section !== section) return;
-    if (ticketKey !== '' && !(section === 'jira' && jiraPage === 'ticket')) setJiraTicketKey('');
-  }, [section, jiraPage, ticketKey]);
 
   /*
     Browser Back and Forward (Jira ticket URL spec, "Back and Forward keep the origin"): ONE `popstate` listener, bound on mount. It writes no history — the

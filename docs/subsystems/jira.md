@@ -94,6 +94,7 @@ fields their data — `JiraStatusPayload.live`, `Record<key, JiraLiveSession>` (
 key's `JiraLiveSession` or `null` — and adds `JiraAction` (`'execute' | 'context' | { skill: <s_ id> }`, and `'review'` since the CodeRabbit review work,
 with `ReviewHalf`), `JiraDispatchRequest` and `JiraDispatchResult`.
 Phase 2 widened the payload by two fields: `armed`, the poller's `armed` getter — the Connection card's `every 15 s` / `idle`
+(the figure is `jiraPollEvery()`, derived from `JIRA_POLL_MS`, #739)
 has no other source — and `home`, `os.homedir()` read per call, `null` while unconfigured, because the Repositories card shows a path under `$HOME` as `~`
 and the browser has no other way to know `$HOME` (compose passes the host's `HOME` through, so the container's `homedir()` is the host's). `JiraAccess` is `ok |
 unconfigured | unsupported | unauthorized | forbidden | rate-limited | unreachable`; `JiraTokenKind` is `classic | scoped`. `isJiraKey`

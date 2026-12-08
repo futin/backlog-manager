@@ -1,4 +1,5 @@
-import { executeBranchName, executeTreeName } from '../../server/src/items/held.util';
+import { executeBranchName } from '../../shared/agent';
+import { executeTreeName } from '../../server/src/items/held.util';
 import { runMjs } from '../helpers/mjs-twin';
 
 /**
@@ -12,6 +13,9 @@ import { runMjs } from '../helpers/mjs-twin';
  * is the tick's `#` strip: the tick also asks of a tracker item (`#12`), whose execute branch carries the bare number, while the server and the orchestrator
  * only ever see a files id or a bare number and keep the id as given. A red case means the copies disagree — change ALL THREE, never only the side this suite
  * reads.
+ *
+ * Since #739 the server's branch builder is `shared/agent.ts`'s, which the client's Lift review sentence (`client/src/lib/review-lift.ts`) also spells its
+ * branch with — so the `server` column here is the client's spelling too, on a bare number. `held.util.ts` re-exports it and keeps `executeTreeName`.
  */
 type Names = { branch: string; tree: string };
 type Sides = Record<'server' | 'orchestrate' | 'tick', Names>;
@@ -30,7 +34,7 @@ const EXPECTED: Record<(typeof IDS)[number], Sides> = {
   '214': { server: kept('214'), orchestrate: kept('214'), tick: kept('214') },
 };
 
-describe('the execute branch and tree names are one rule in held.util.ts, orchestrate.mjs and tick-lib.mjs', () => {
+describe('the execute branch and tree names are one rule in shared/agent.ts + held.util.ts, orchestrate.mjs and tick-lib.mjs', () => {
   const tools = runMjs<Record<string, Omit<Sides, 'server'>>>(
     { orchestrate: 'skills/backlog-orchestrate/tools/orchestrate.mjs', tick: 'skills/backlog-tick/tools/tick-lib.mjs' },
     `const out = {};

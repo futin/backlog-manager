@@ -1,5 +1,5 @@
 import { pollAge } from './tracker';
-import { SYNC_INTERVALS } from '../../../shared/types';
+import { JIRA_POLL_MS, SYNC_INTERVALS } from '../../../shared/types';
 import type { JiraAccess, JiraBoardStatus, JiraProjectRef, JiraStatusPayload } from '../../../shared/types';
 import { JIRA_429_RED_MS, JIRA_SWEEP_CALL_CEILING } from './jira';
 
@@ -26,13 +26,22 @@ export function callsReading(calls: JiraStatusPayload['calls'], now: number): { 
 }
 
 /**
- * The Connection card's last-sweep reading, in the two halves it draws: `lead` — `every 15 s · 12 calls` while the poller is `armed` (a tick is scheduled; the
- * server's base tick is 15 s, `TRACKER_POLL_MS`), `idle · 12 calls` otherwise — and `rate`, the 429 clause: `last 429 4m ago` (through `pollAge`) or
+ * The Jira poller's base tick as the Connection card prints it — `15 s` today — derived from `JIRA_POLL_MS` (`shared/types.ts`) so the card cannot keep
+ * saying 15 s after the poller's tick moves (#739: `sweepLine` and `JiraConnectionGroup` each typed the literal). Whole seconds only: `JIRA_POLL_MS` is a
+ * whole number of them, pinned by a test, so this never prints `12.5 s`.
+ */
+export function jiraPollEvery(): string {
+  return `${JIRA_POLL_MS / 1000} s`;
+}
+
+/**
+ * The Connection card's last-sweep reading, in the two halves it draws: `lead` — `every <jiraPollEvery()> · 12 calls` while the poller is `armed` (a tick is
+ * scheduled; the server's base tick is `JIRA_POLL_MS`), `idle · 12 calls` otherwise — and `rate`, the 429 clause: `last 429 4m ago` (through `pollAge`) or
  * `no 429 since start`, with `red` set by `callsReading`'s own window so this card and the chip's meter agree on when Jira "recently refused". An unparseable
  * `last429At` still says a 429 happened, but not when, and is never red.
  */
 export function sweepLine(armed: boolean, calls: JiraStatusPayload['calls'], now: number): { lead: string; rate: string; red: boolean } {
-  const lead = `${armed ? 'every 15 s' : 'idle'} · ${calls.sweep} ${calls.sweep === 1 ? 'call' : 'calls'}`;
+  const lead = `${armed ? `every ${jiraPollEvery()}` : 'idle'} · ${calls.sweep} ${calls.sweep === 1 ? 'call' : 'calls'}`;
   if (calls.last429At === null) return { lead, rate: 'no 429 since start', red: false };
   const age = pollAge(calls.last429At, now);
   return { lead, rate: age === null ? 'last 429 at an unknown time' : `last 429 ${age} ago`, red: callsReading(calls, now).red };

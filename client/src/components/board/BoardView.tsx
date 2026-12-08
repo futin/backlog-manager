@@ -8,12 +8,13 @@ import { useDashboards } from '../../hooks/useDashboards';
 import { useNow } from '../../hooks/useNow';
 import { machineLabelByHost } from '../../lib/dashboards';
 import { startingOnForItem } from '../../lib/remote-starting';
-import { hasTracker, itemSyncOff, queuedReading, remoteBadge, syncOffReason, trackerLine } from '../../lib/tracker';
+import { hasTracker, queuedReading, remoteBadge, syncOffReason, trackerLine } from '../../lib/tracker';
 import { remoteAsLive } from '../../lib/remote-run';
 import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useSettings } from '../../hooks/useSettings';
 import { isStale, leavesBoard } from '../../lib/item-stale';
+import { failOpenProject, freshOpenItem, itemRunBlock, surfaceWarnings, titleMatches, titleNeedle } from '../../lib/item-surface';
 import { NATURAL_DIR, liveRank, resolveSortKey, sortItems } from '../../lib/board-sort';
 import type { SortDir, SortKey } from '../../lib/board-sort';
 import { disabledReason } from '../../lib/gate-view';
@@ -22,7 +23,7 @@ import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { projectDispatchGate, runClaimBlock } from '../../../../shared/agent';
+import { projectDispatchGate } from '../../../../shared/agent';
 import { FilterBar, FilterSection, ProjectPicks } from '../FilterBar';
 import type { FilterBarSort } from '../FilterBar';
 import { Band } from '../ui/Band';
@@ -90,6 +91,7 @@ const SORT_OPTIONS: FilterBarSort<SortKey>['options'] = [
  * one of the four matches its section now that `oos` — the one abbreviation,
  * and only ever a class-name fragment — is gone with its column.
  */
+// Not ArchiveView's table, on purpose (#739 kept both): Tasks where Archive has Out of scope — the Board is queue work, and a task never leaves it.
 const COLUMNS: { section: Section; label: string; slug: BoardColumnSlug }[] = [
   { section: 'refactors', label: 'Refactoring', slug: 'refactors' },
   { section: 'ideas', label: 'Ideas', slug: 'ideas' },
@@ -207,11 +209,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
 
   const all = index?.items ?? [];
   const registered = projects ?? [];
-  /* #367 — the modal draws the FRESH copy of the item it was opened on, found in the payload by project and id during render, and the snapshot only
-     when the payload no longer carries it. `open` is the snapshot a click took; without this, approving a plan re-read the board and the modal kept
-     offering `Review plan` and `Approve plan` on an item that no longer carries the mark — ClaimRelease papers over the same staleness with a note, which
-     the dispatch chip above it cannot. Derived here, never an effect that calls `setOpen`: an effect paints one stale frame and then a second render. */
-  const openItem = open === null ? null : (all.find((i) => i.projectPath === open.projectPath && i.id === open.id) ?? open);
+  // #367 — the modal draws the FRESH copy of the item it was opened on: `freshOpenItem` (lib/item-surface.ts, #739) owns the rule and its reasons.
+  const openItem = freshOpenItem(all, open);
 
   /* One assignment for the whole board, built here rather than per card: the hue a project gets depends on which projects were registered before it, so it is a
      property of the registry and not of any one item. Keyed on `fullProjects` (the WHOLE registry, not this source's slice — a project keeps its colour on the
@@ -220,12 +219,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
      card a new prop object on each keystroke in the search box. */
   const hues = useMemo(() => buildProjectHues(fullProjects ?? []), [fullProjects]);
 
-  /* Fail-open on a stale stored project (unregistered since): an unmatched
-     filter that emptied the board would look like the server broke. The
-     fallback feeds the pressed chip — `All projects` — and the filter count
-     below, so the panel, the button's badge and the board all agree. */
-  const knownPaths = new Set(registered.map((p) => p.path));
-  const projectValue = knownPaths.has(project) ? project : ALL;
+  // Fail-open on a stale stored project — `failOpenProject` (lib/item-surface.ts) owns why; the answer feeds the chip (`All projects`), count and title.
+  const projectValue = failOpenProject(registered, project, ALL);
   /* The band's title names the scope the board is showing: the picked project's name, or `All projects` — the same words as the pressed chip, so title
      and panel never disagree. It replaced the 13 px count line (`9 open in brickwright`) that used to be the band's only reading of the picked project;
      the columns' own counts already say how many. Off `projectValue`, so a stale stored path titles itself `All projects` like the board it fails open to. The rail tab
@@ -300,10 +295,10 @@ export default function BoardView({ source }: { source: SourceSection }) {
   /** The rank's and the filter's half of the same lookup — neither needs `stageAt`. */
   const runStageFor = (item: BacklogItem): RunStage | undefined => runEntryFor(item)?.stage;
 
-  const needle = query.trim().toLowerCase();
+  const needle = titleNeedle(query);
   const matches = (i: BacklogItem): boolean =>
     (projectValue === ALL || i.projectPath === projectValue) &&
-    (needle === '' || i.title.toLowerCase().includes(needle)) &&
+    titleMatches(i, needle) &&
     // #387 — the band chip's own rule (`awaitsPlanReview`), so the board it narrows to is the pile the chip counts. Status still applies on top: `Done`
     // with this on is honestly empty, since a done item awaits nothing.
     (!awaitingReview || awaitsPlanReview(i)) &&
@@ -418,8 +413,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
      not about this section, so it lives in the shell's `TrackerChip` now — on every section, with a line timer per repo — and a copy here would be two
      readings of one clock on one screen. The item modal's own age line stays (`trackerLineFor` below). */
 
-  const missing = registered.filter((p) => p.missing);
-  const warnings = [...missing.map((p) => `unreachable: ${p.name} — no backlog/ at ${p.path}`), ...(index?.errors ?? [])];
+  const warnings = surfaceWarnings(registered, index);
 
   /*
    * Task 13's toolbar button. Four conditions, matching the brief's own
@@ -473,7 +467,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   // The registry's own display name, for the button's title and the sheet's
   // header — falls back to the raw path only in the unreachable case where
   // `projectValue` names a project `registered` no longer carries (the same
-  // "unregistered since" staleness `knownPaths`/`projectValue` above already
+  // "unregistered since" staleness `failOpenProject`/`projectValue` above already
   // guard against, restated here since a fallback still has to resolve to
   // SOME string for a title attribute).
   const orchestrateProjectName = projectName(registered, projectValue);
@@ -508,9 +502,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
     return project === undefined ? null : trackerLine(project, now);
   };
 
-  /* The run block, then the sync-off one (#17): both are facts from a payload the card cannot read — the run list, the project list — and both DISABLE,
-     so they ride one prop. The run block first, because a claimed item is the more specific reason and the one whose fix is not a setting. */
-  const runBlockFor = (item: BacklogItem): string | null => runClaimBlock(item, runs, starting) ?? itemSyncOff(item, projects);
+  // The run block, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, projects);
 
   /* The orchestrator:queued reading (spec §4.2). This machine's runs AND the remote ones, through `remoteAsLive` — the label is written by whichever
      machine's driver queued the item, so a board that consulted only its own runs would call every other machine's live queue stale. The full `runs`, not

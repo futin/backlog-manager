@@ -660,7 +660,12 @@ describe('ArchiveView', () => {
     const src = readFileSync(join(__dirname, '..', '..', 'client', 'src', 'components', 'archive', 'ArchiveView.tsx'), 'utf8');
     expect(src).toMatch(/import \{ groupByMonth \} from '\.\.\/\.\.\/lib\/item-month'/);
     expect(src).toMatch(/import \{ leavesBoard \} from '\.\.\/\.\.\/lib\/item-stale'/);
-    expect(src).toMatch(/import \{ runClaimBlock \} from '\.\.\/\.\.\/\.\.\/\.\.\/shared\/agent'/);
+    // The action derivation reaches this view through `itemRunBlock` since #739 (Board and Archive share it), and that one home still calls the shared
+    // `runClaimBlock` rather than restating it — so the guard follows the import one hop.
+    expect(src).toMatch(/import \{[^}]*\bitemRunBlock\b[^}]*\} from '\.\.\/\.\.\/lib\/item-surface'/);
+    expect(src).not.toMatch(/runClaimBlock/);
+    const surface = readFileSync(join(__dirname, '..', '..', 'client', 'src', 'lib', 'item-surface.ts'), 'utf8');
+    expect(surface).toMatch(/import \{ runClaimBlock \} from '\.\.\/\.\.\/\.\.\/shared\/agent'/);
     // The four columns, and no fifth: the section names this file lists are
     // exactly the four, with `tasks` absent.
     const sections = [...src.matchAll(/\{ section: '([a-z-]+)', label:/g)].map((m) => m[1]);

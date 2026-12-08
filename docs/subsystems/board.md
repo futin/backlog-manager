@@ -44,7 +44,8 @@ while configured. Why each half is the way it is:
 (`client/src/hooks/ProjectsContext.tsx`) is the shell's one read of `GET /api/projects` — through `useRefreshing`, mount and focus, no poll — keeping its last
 answer on a failure, and `drawnSources` (`client/src/lib/sources.ts`) turns it into `{ files, github }`, `null` while unknown. `sourceSectionOf` puts a `github`
 project under GitHub and a `files`, `unsupported` or source-less one under Files, as display grouping only. The rail draws a source row while its flag is true,
-or while the answer is unknown and that section is on screen and not provisional. `App` moves nothing while the answer is unknown; once it exists, a provisional
+or while the answer is unknown and that section is on screen and not provisional. `App` moves nothing while the answer is unknown (its section moves are
+decided by `nextShellMove`, `client/src/lib/shell-section.ts`, #739); once it exists, a provisional
 landing settles once (`settleSection` for a page-named one, `firstDrawn` — Files, then GitHub, else Runs — otherwise) and a legacy `Opens on` pin is rewritten
 to GitHub when this machine has a GitHub project, else the first drawn source — on its own effect, keyed on the provider's `legacyLanding`, so a deep link or an
 early click that ends the provisional section never leaves the pin unsettled (#399); a source section whose row the answer no longer draws falls to `firstDrawn`. Until a provisional landing settles the well draws the
@@ -752,7 +753,8 @@ block above it), and a click opens the item instead of re-stating the reason; th
 `lib/agents.ts`) and then asks the board to re-read (`onApproved`, which BoardView passes as `refetch`, beside `onReleased`); on a files item no request, only
 a `Copy prompt` for a Claude session, because the board never writes item files (`planApprovePrompt`, `lib/plan-review.ts`). So the modal reflects the
 approval, BoardView hands it the FRESH item — found in the payload by project and id during render, the click's snapshot only when the payload no longer has
-it — never an effect that calls `setOpen`; ArchiveView, the other host of `ItemModal`, derives its open item the same way (#350). The band adds `PlanReviewChip`: `N plans awaiting review`, with the tick's `--max-plans` cap and
+it — never an effect that calls `setOpen`; ArchiveView, the other host of `ItemModal`, derives its open item the same way (#350), both through `freshOpenItem`
+(`client/src/lib/item-surface.ts`, #739). The band adds `PlanReviewChip`: `N plans awaiting review`, with the tick's `--max-plans` cap and
 ` · tick blocked` once a tick has recorded its caps (`TickProject.lastDecide`, read through `useTicks({ live: false })`); `planReviewTally` and
 `planReviewReading` are the arithmetic, and `awaitsPlanReview` — open and carrying the mark — is the one rule they, `PlanApprove` and the Board's filter all
 call. Since #387 the chip is also the way into that pile: a click flips the Board's `Awaiting review` filter, the third section of the Filters panel
