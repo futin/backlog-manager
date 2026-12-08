@@ -79,6 +79,15 @@ const RULES: readonly Rule[] = [
     scope: 'client/src',
     needles: ["'15 s'", 'every 15 s'],
     use: 'jiraPollEvery in client/src/lib/jira-boards.ts'
+  },
+  // #739: Board and Archive each built the unreachable-project line. Scoped to the components, where the copies were: the home is a lib file. The other
+  // item-surface derivations are pinned by both views importing them (their unit suite), since needles for them would be too generic to mean a copy.
+  {
+    what: 'the unreachable-project warning',
+    home: null,
+    scope: 'client/src/components',
+    needles: ['no backlog/ at'],
+    use: 'surfaceWarnings in client/src/lib/item-surface.ts'
   }
 ];
 

@@ -10,11 +10,10 @@ import { groupByMonth } from '../../lib/item-month';
 import { leavesBoard } from '../../lib/item-stale';
 import { buildProjectHues } from '../../lib/project-hue';
 import { projectName } from '../../lib/project-label';
-import { itemSyncOff } from '../../lib/tracker';
+import { failOpenProject, freshOpenItem, itemRunBlock, surfaceWarnings, titleMatches, titleNeedle } from '../../lib/item-surface';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { runClaimBlock } from '../../../../shared/agent';
 import { FilterBar, ProjectPicks } from '../FilterBar';
 import { Band } from '../ui/Band';
 import { BoardColumn } from '../board/BoardColumn';
@@ -82,6 +81,7 @@ const ALL = 'all';
  * rather than `string` since task-39: the slug is what picks the ramp hue, so a
  * typo in it now reads as an untyped column rather than as a silently grey one.
  */
+// Not BoardView's table, on purpose (#739 kept both): Out of scope where the Board has Tasks, for the reasons above.
 const COLUMNS: { section: Section; label: string; slug: BoardColumnSlug }[] = [
   { section: 'refactors', label: 'Refactoring', slug: 'refactors' },
   { section: 'ideas', label: 'Ideas', slug: 'ideas' },
@@ -125,7 +125,7 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
      which is the point of the split living in lib/item-stale.ts rather than in
      either surface's own filter.
 
-     `runClaimBlock` (`runBlockFor` below) is the older one. The hook polls
+     The run-claim block (`itemRunBlock`, via `runBlockFor` below) is the older one. The hook polls
      only while some run is fresh (see useOrchestratorRuns), so an idle machine
      pays nothing for either.
 
@@ -153,10 +153,8 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
   const [project, setProject] = usePersistedState<string>(projectKey(source), ALL);
 
   const all = index?.items ?? [];
-  /* #350 — the modal draws the FRESH copy of the item it was opened on, found in the payload by project and id during render, and the snapshot only when
-     the payload no longer carries it: BoardView's #367 rule, applied to the second surface that hosts `ItemModal`. `open` is the snapshot a click took, so
-     a poll or focus refetch that changed the item left the modal on the old row until it was reopened. Derived here, never an effect that calls `setOpen`. */
-  const openItem = open === null ? null : (all.find((i) => i.projectPath === open.projectPath && i.id === open.id) ?? open);
+  // #350/#383 — the modal draws the FRESH copy of the item it was opened on: `freshOpenItem` (lib/item-surface.ts, #739) owns the rule and its reasons.
+  const openItem = freshOpenItem(all, open);
   const registered = projects ?? [];
 
   /* Keyed on `fullProjects` (the whole registry, so a colour is the same on both sources' pages), not on `registered` — see BoardView's identical memo:
@@ -165,12 +163,8 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
      each keystroke in the search box. */
   const hues = useMemo(() => buildProjectHues(fullProjects ?? []), [fullProjects]);
 
-  /* Fail-open on a stale stored project, same as the Board: an unmatched filter
-     that emptied the surface would look like the server broke. The fallback
-     feeds the pressed chip, the filter count and the count line below, so the
-     panel, the button's badge and the columns agree. */
-  const knownPaths = new Set(registered.map((p) => p.path));
-  const projectValue = knownPaths.has(project) ? project : ALL;
+  // Fail-open on a stale stored project, same as the Board — `failOpenProject` (lib/item-surface.ts) owns why; the answer feeds the chip, count and line.
+  const projectValue = failOpenProject(registered, project, ALL);
 
   /* `useNow(false)`: this surface can never hold a live card — an in-progress
      item is never stale (item-stale.ts sequences that rule ahead of the
@@ -191,13 +185,13 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
    */
   const archived = all.filter((i) => i.section === 'out-of-scope' || leavesBoard(i, settings.staleDays, now, runs));
 
-  const needle = query.trim().toLowerCase();
+  const needle = titleNeedle(query);
   /* Project and search, and nothing else. No status filter, deliberately and
      per the design: Archive's contents are defined by staleness and rejection,
      not by status, so a status filter here would be a control that either does
      nothing or contradicts the surface it sits on. No sort control either —
      the month grouping below IS the ordering. */
-  const visible = archived.filter((i) => (projectValue === ALL || i.projectPath === projectValue) && (needle === '' || i.title.toLowerCase().includes(needle)));
+  const visible = archived.filter((i) => (projectValue === ALL || i.projectPath === projectValue) && titleMatches(i, needle));
 
   /* The band's 13 px count line, the same shape the Board's carries (DESIGN.md §8.2/§8.5) and built the same way — BoardView's own `countLine` owns the
      rules (what the project half counts, why one picked project turns it into ` in <name>`, why the stale-path case gets no suffix). What is Archive's own:
@@ -209,28 +203,12 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
       ? `${visible.length} archived across ${countProjects} ${countProjects === 1 ? 'project' : 'projects'}`
       : `${visible.length} archived in ${projectName(registered, projectValue)}`;
 
-  const missing = registered.filter((p) => p.missing);
-  /* Reported here as well as on the Board. A registered path with no `backlog/`
-     is a fact about the corpus rather than about a surface, and Archive can be
-     the section this app opens on (Settings' `landing`), so a reader who never
-     visits the Board would otherwise never be told. */
-  const warnings = [...missing.map((p) => `unreachable: ${p.name} — no backlog/ at ${p.path}`), ...(index?.errors ?? [])];
+  // Reported here as well as on the Board — `surfaceWarnings` (lib/item-surface.ts) says why a corpus fact belongs on both.
+  const warnings = surfaceWarnings(registered, index);
 
-  /* Why a run forbids dispatching this card, or null — the same block the
-     Board's cards carry.
-
-     Its reachable case narrowed with bug-11 and the block stays anyway. It
-     used to be the common one: a stale open item sitting `pending` in a run's
-     queue, archived by the calendar while the run was about to reach it. That
-     item cannot land here at all now — a run holding it keeps it on the Board,
-     `pending` included. What remains is an item REJECTED while a run held it,
-     which enters this surface by section rather than by staleness and so is
-     not covered by the widened predicate at all. Narrow, but real, and
-     deleting the block would let exactly that card dispatch from Archive while
-     its equivalent on the Board is blocked — which is the half-fixed state the
-     block was added to close. */
-  // BoardView's own pairing — the run block, then the sync-off one (#17) — for the same control drawn on the same items.
-  const runBlockFor = (item: BacklogItem): string | null => runClaimBlock(item, runs, starting) ?? itemSyncOff(item, projects);
+  /* Why a run or a sync-off repo forbids dispatching this card, or null — the same block the Board's cards carry, from `itemRunBlock`
+     (lib/item-surface.ts), which also says why the run half is still reachable here (an item rejected while a run held it). */
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, projects);
 
   /* The same two overlays the Board has, with the same relationship: the sheet
      may be opened from a card (modal closed) or from inside the modal (the modal
