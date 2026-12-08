@@ -31,19 +31,34 @@ const rel = (file: string): string => relative(ROOT, file).split(sep).join('/');
 type Rule = {
   /** What the home owns, for the test's title. */
   what: string;
-  /** The one file allowed to carry the needle, repo-relative — or `null` where the needle is the copy's own shape and no file may carry it (the home spells
-   *  the behaviour another way). */
-  home: string | null;
   /** Repo-relative directory the rule scans. */
   scope: string;
   needles: readonly string[];
-};
+} & (
+  | {
+      /** The one file allowed to carry the needle, repo-relative. A failure tells the offender to use it. */
+      home: string;
+      use?: undefined;
+    }
+  | {
+      /** `null` where the needle is the copy's own shape and no file may carry it (the home spells the behaviour another way, or lives outside `scope`). */
+      home: null;
+      /** What a failure tells the offender to call instead — required, since there is no home file to name. */
+      use: string;
+    }
+);
 
 const RULES: readonly Rule[] = [
   { what: 'the JSON POST init', home: 'client/src/lib/http.ts', scope: 'client/src', needles: ["method: 'POST'"] },
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
-  { what: 'the review button label', home: null, scope: 'client/src', needles: ["'Fix review' : 'Request review'"] },
+  {
+    what: 'the review button label',
+    home: null,
+    scope: 'client/src',
+    needles: ["'Fix review' : 'Request review'"],
+    use: 'reviewHalfLabel in client/src/lib/review-copy.ts'
+  },
   { what: 'the settings error row', home: 'client/src/components/ui/SettingsRow.tsx', scope: 'client/src/components', needles: ['set-error-row'] },
   // #739: TreeMark, the Jira launch sheet's repository picker and its foot line each kept their own basename. Never a bare `split('/').pop()` needle:
   // `lib/run-detail.ts` takes a PR number off a URL with exactly that, and a URL's tail is not a path's basename.
@@ -52,7 +67,10 @@ const RULES: readonly Rule[] = [
     home: 'client/src/lib/project-label.ts',
     scope: 'client/src',
     needles: ["split('/').filter(Boolean).pop()", ".split('/').pop() ||"]
-  }
+  },
+  // #739: the Lift review sentence spelled `execute/${n}` four times. The branch is the server's `executeBranchName` (`shared/agent.ts`), so no client file
+  // may build it by hand — its home is a shared file outside this scope.
+  { what: 'the execute branch name', home: null, scope: 'client/src', needles: ['`execute/${'], use: 'executeBranchName in shared/agent.ts' }
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
@@ -63,7 +81,7 @@ function offenders(rule: Rule): string[] {
     if (rel(file) === rule.home) return [];
     const code = stripComments(readFileSync(file, 'utf8'));
     const hit = rule.needles.find((n) => code.includes(n));
-    return hit === undefined ? [] : [`${rel(file)} carries ${hit}; use ${rule.home ?? 'reviewHalfLabel in client/src/lib/review-copy.ts'}`];
+    return hit === undefined ? [] : [`${rel(file)} carries ${hit}; use ${rule.use ?? rule.home}`];
   });
 }
 

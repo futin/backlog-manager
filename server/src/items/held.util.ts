@@ -1,24 +1,19 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { executeBranchName } from '../../../shared/agent';
 import type { ItemHeld } from '../../../shared/types';
 import { runGit } from '../git-run.util';
 
-/**
- * The two names a `--finish pr` execute in a new tree leaves behind for item `id`: its branch `execute/<id>` and its tree `.worktrees/execute-<id>`, relative
- * to the project's main checkout. The server's ONE spelling of them — `localHold` below and `executeHeldBlock` (`agents/execute-held.util.ts`) both build
- * their probes from these, so the two server readers cannot drift apart (#657: they were two hand-written copies).
- *
- * TWIN, held by `test/guards/execute-held-twin.test.ts` because a skill's `tools/` imports nothing from `server/`: `executeBranchName`/`executeTreeName` in
- * `skills/backlog-orchestrate/tools/orchestrate.mjs` (read by `executeHeld`) and in `skills/backlog-tick/tools/tick-lib.mjs` (read by `tick.mjs`'s
- * `executeTaken`). A change to the names is a change to all three files. The one difference is the tick's: it strips a leading `#`, because it also asks of a
- * tracker item (`#12` → `execute/12`, the bare number execute's pr-mode names its branch with), while these two server readers and the orchestrator ask only
- * of a files id — and `localHold`'s caller passes a bare issue number — so no `#` ever reaches them, and they keep the id as given.
- */
-export function executeBranchName(id: string): string {
-  return `execute/${id}`;
-}
+// `executeBranchName` lives in `shared/agent.ts` (#739) — the client's Lift review sentence spells the branch with it too; its TWIN note moved with it.
+// Re-exported here so `localHold`, `executeHeldBlock` and the twin guard keep one import beside `executeTreeName`.
+export { executeBranchName };
 
+/**
+ * The tree half of the two names a `--finish pr` execute in a new tree leaves behind for item `id`: `.worktrees/execute-<id>`, relative to the project's main
+ * checkout. Server-only, unlike `executeBranchName` (`shared/agent.ts`), because it joins with `node:path`, which the client cannot import. The TWIN rule on
+ * `executeBranchName` covers this one as well: the same three files, the same `#` difference.
+ */
 export function executeTreeName(id: string): string {
   return join('.worktrees', `execute-${id}`);
 }
