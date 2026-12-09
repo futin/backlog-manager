@@ -37,7 +37,7 @@ export function SuggestCard({
 }: {
   strategy: SuggestStrategy;
   threshold: number;
-  /** Unreadable file or a write in flight: every control is disabled. */
+  /** A write in flight: every control is disabled. A refusal locks nothing — `thresholdKey` and `notice` carry it. */
   locked: boolean;
   /** Bumped by the page when a threshold is refused, re-mounting the field so it shows the stored value rather than the refused one. */
   thresholdKey: number;

@@ -170,7 +170,8 @@ Two entries differ from the design spec's §12.2 table on purpose, and both are 
 than composing `ProgressRow` (the spec listed it as a composer), and `NumberField` has **one composer, and a late one** — the watchdog's three numeric
 policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
-Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is refused or in flight must not take a new figure.
+Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
+new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it).
 
 The last three rows are the exception to the table's opening rule, and on purpose. `Fact` (hoisted out of `ItemModal`) and `SettingsRow`/`SettingsGroup`
 (promoted from `settings/`) moved into `ui/` in Jira phase 2 because a second surface now draws each — the Jira Detail dialog's facts column, the Jira Setup
