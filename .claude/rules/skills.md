@@ -37,7 +37,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `tick-state.mjs`'s `claimStaleLock` whose comment names it, pinned to it by `test/guards/lock-claim-twin.test.ts`, which runs both over the same lock
   states. The tool imports nothing from another skill's `tools/`, from `server/` or from `shared/`; the
   `pr-resolve` skill writes the home only through it. The server reads the outcome files and the locks to answer the board and to derive a dispatch, and writes
-  none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, the target grammar, the outcome list and the lock TTL, all in
+  none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, `parseFileKey` (the tool's `parseKey`, which the outcome prune uses), the target grammar, the outcome list and the lock TTL, all in
   `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** `tick.mjs decide` prints
