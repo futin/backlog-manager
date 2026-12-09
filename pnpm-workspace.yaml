@@ -5,8 +5,9 @@
 #   esbuild   downloads and links the platform binary Vite compiles with;
 #             without it `vite` dies at startup.
 #
-#   mongodb-memory-server   downloads the `mongod` binary the jest suites run against (test/helpers/global-setup.ts); without it the first run downloads it
-#             instead, so this only moves the download to install time.
+#   mongodb-memory-server   deliberately `false`: listed so pnpm does not fail with ERR_PNPM_IGNORED_BUILDS, but not run. Its install script would download
+#             a `mongod` binary into the Docker image, which never runs jest; the binary downloads on the first jest run instead, into the
+#             MONGOMS_DOWNLOAD_DIR test/helpers/global-setup.ts pins.
 allowBuilds:
   esbuild: true
-  mongodb-memory-server: true
+  mongodb-memory-server: false

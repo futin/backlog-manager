@@ -93,18 +93,19 @@ process.env.BM_ORCH_CONTROL_HOME ||= mkdtempSync(join(tmpdir(), 'bm-control-'));
  * default is the developer's real `~/.backlog-manager/settings/tracker-sync.json`: READ by every poller tick and every tracker summary, so a real `off` on
  * a repo a suite happens to name would silently freeze that suite's poller; and WRITTEN by `POST /api/trackers/sync`, so a suite posting to it would switch
  * the developer's real repo off. A file under a fresh temp directory that does not exist yet reads as every repo `15s` — today's behaviour — which is what
- * every suite that is not about this feature assumes. `||=`, like the two above.
+ * every suite that is not about this feature assumes. `=`, not `||=`: a developer's exported path would otherwise be read, WRITTEN and (by the Mongo import) RENAMED by a jest boot; no suite relies on an inherited value (each
+ * that wants a fixture assigns its own after this runs).
  */
-process.env.BM_TRACKER_SYNC_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-tracker-sync-')), 'tracker-sync.json');
+process.env.BM_TRACKER_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tracker-sync-')), 'tracker-sync.json');
 
 /**
  * `BM_GITLAB_SYNC_FILE` — the GitLab sweep interval file (#527, `server/src/gitlab/sync-config.util.ts`), defaulted for both halves at once, for the
  * `BM_TRACKER_SYNC_FILE` reason above. Its untouched default is the developer's real `~/.backlog-manager/settings/gitlab-sync.json`: READ by every GitLab
  * poller `schedule()` and every `GET /api/gitlab`, so a real `off` would park a suite's poller; and WRITTEN by `POST /api/gitlab/sync`, so a suite posting
- * to it would change the developer's real cadence. A file under a fresh temp directory that does not exist yet reads as `1m`, the default. `||=`, like
- * the ones above.
+ * to it would change the developer's real cadence. A file under a fresh temp directory that does not exist yet reads as `1m`, the default. `=`, not `||=`, for the same
+ * reason as the tracker file above.
  */
-process.env.BM_GITLAB_SYNC_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-gitlab-sync-')), 'gitlab-sync.json');
+process.env.BM_GITLAB_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-gitlab-sync-')), 'gitlab-sync.json');
 
 /**
  * `BM_JIRA_SITE`, `BM_JIRA_EMAIL`, `BM_JIRA_TOKEN` — the Jira credentials (`server/src/jira/env.util.ts`), blanked here for the same class of reason
@@ -139,27 +140,27 @@ process.env.BM_GITLAB_TOKEN = '';
  * a fresh temp directory that does not exist yet reads as no boards and no mappings, which is what every suite that is not about Jira assumes. `||=`, like
  * the blocks above the credentials: a suite that points it at a fixture keeps its own value.
  */
-process.env.BM_JIRA_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira.json');
+process.env.BM_JIRA_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira.json');
 
 /**
  * `BM_JIRA_LINKS_FILE` — the Jira session link store (`~/.backlog-manager/jira-links.json`, `server/src/jira/links.store.ts`). Unlike `jira.json` this one is
  * WRITTEN by the server on every confirmed Run, so a suite that builds `JiraLiveService` without an override would persist its fixtures into the developer's
- * real file and read the developer's real links back. A file under a fresh temp directory that does not exist yet reads as no links. `||=`, like the blocks
- * above; `jira-links-env.ts` (a `setupFilesAfterEnv` entry) then hands every TEST a fresh path of its own, because one file per process would carry a case's
+ * real file and read the developer's real links back. A file under a fresh temp directory that does not exist yet reads as no links. `=`, not `||=`, so a developer's exported
+ * path is never inherited; `jira-links-env.ts` (a `setupFilesAfterEnv` entry) then hands every TEST a fresh path of its own, because one file per process would carry a case's
  * links into the next case's `new JiraLiveService()`.
  */
-process.env.BM_JIRA_LINKS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-links-')), 'jira-links.json');
+process.env.BM_JIRA_LINKS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-links-')), 'jira-links.json');
 
 /**
  * `BM_DASHBOARDS_FILE`, `BM_WATCHDOG_FILE`, `BM_TIMEZONE_FILE`, `BM_JIRA_MENTIONS_FILE` — the four remaining settings files the Mongo import reads. Each untouched
  * default is the developer's real `~/.backlog-manager/settings/…`, which the import would RENAME the first time a suite booted `AppModule` (it moves a file
  * aside once it has imported it), so `pnpm test` could consume a real settings file. A path under a fresh temp directory that does not exist yet reads as that
- * store's empty state. `||=`, like the sync and Jira file blocks above: a suite that points one at a fixture keeps its own value.
+ * store's empty state. `=`, not `||=`, like the sync and Jira file blocks above: a developer's exported path would be imported and renamed by a boot. A suite that wants a fixture assigns its own after this runs.
  */
-process.env.BM_DASHBOARDS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-dashboards-')), 'dashboards.json');
-process.env.BM_WATCHDOG_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-watchdog-')), 'watchdog.json');
-process.env.BM_TIMEZONE_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-timezone-')), 'timezone.json');
-process.env.BM_JIRA_MENTIONS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
+process.env.BM_DASHBOARDS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-dashboards-')), 'dashboards.json');
+process.env.BM_WATCHDOG_FILE = join(mkdtempSync(join(tmpdir(), 'bm-watchdog-')), 'watchdog.json');
+process.env.BM_TIMEZONE_FILE = join(mkdtempSync(join(tmpdir(), 'bm-timezone-')), 'timezone.json');
+process.env.BM_JIRA_MENTIONS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
 
 /**
  * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the
@@ -171,4 +172,9 @@ const mongoBase = process.env.BM_TEST_MONGO_BASE;
 if (mongoBase) {
   const dbName = `bm-${process.env.JEST_WORKER_ID ?? '0'}-${randomBytes(4).toString('hex')}`;
   process.env.BM_MONGO_URL = `${mongoBase}${dbName}?${process.env.BM_TEST_MONGO_QUERY ?? ''}`;
+} else {
+  // Fail CLOSED. Without global-setup (a config lacking globalSetup, a per-project run, an IDE runner) there is no memory replica set, and leaving
+  // BM_MONGO_URL alone would hand a booting suite the developer's exported value or the 27018 compose default — the real database. Port 1 refuses at
+  // once, so such a suite gets the 503 path instead; jsdom suites run this file too but never boot DatabaseModule, so they are unaffected.
+  process.env.BM_MONGO_URL = 'mongodb://127.0.0.1:1/bm-no-test-mongo?directConnection=true';
 }
