@@ -36,8 +36,8 @@ export const replyUnconfirmed = (key: string): string =>
  *
  * Dismiss proves every id against the poller's cache before it writes anything: an id the cache does not hold as a candidate of THAT key, or one the store
  * already holds, is a 400 naming it — so a stale page cannot write a dismissal for a comment the list never offered (the cache is the only place `created`,
- * the store's retention clock, can come from). The write is all-or-nothing: the store throws with its memory unchanged, and the route answers 500 `could not
- * save — nothing changed`, the sentence the page shows. Restore of a key with nothing dismissed writes nothing and answers the payload as it was.
+ * the store's retention clock, can come from). The write is all-or-nothing: the store writes Mongo first and swaps memory after, so a failed write is a
+ * `DatabaseUnavailableError` (the filter's 503 `database unavailable`) with memory unchanged — and the same 503 while the store has not loaded yet. Restore of a key with nothing dismissed writes nothing and answers the payload as it was.
  *
  * **Drafts (plan Task 4, rulings R5/R6).** `POST mentions/draft` `{ key, sessionId, text }` is the one door a reply session's text comes in by (`jira.mjs draft`
  * posts here — this server's own route, never a Jira call): guard → validate (400: key, `invalid session id`, `text must be a non-empty string`, `text too long`)
@@ -70,6 +70,7 @@ export class JiraMentionsController {
   /** `GET /api/jira/mentions` — the cache with the dismissals applied; memory only, no call. Unconfigured answers `{ configured: false, detail }`. */
   @Get('mentions')
   mentions(): JiraMentionsPayload {
+    this.store.assertReady();
     return this.payload();
   }
 
@@ -88,7 +89,7 @@ export class JiraMentionsController {
   @Post('mentions/dismiss')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  dismiss(@Body() body: unknown): JiraMentionsPayload {
+  async dismiss(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     const ids = this.commentIdsOf(body);
     this.requireConfigured();
@@ -98,7 +99,7 @@ export class JiraMentionsController {
       if (candidate === null || this.store.isDismissed(commentId)) throw new HttpException({ error: `${commentId} is not an open mention on ${key}` }, 400);
       return { commentId, key, created: candidate.created, dismissedAt };
     });
-    this.save(() => this.store.dismiss(entries));
+    await this.store.dismiss(entries);
     return this.payload();
   }
 
@@ -106,10 +107,10 @@ export class JiraMentionsController {
   @Post('mentions/restore')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  restore(@Body() body: unknown): JiraMentionsPayload {
+  async restore(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     this.requireConfigured();
-    this.save(() => this.store.restore(key));
+    await this.store.restore(key);
     return this.payload();
   }
 
@@ -117,7 +118,7 @@ export class JiraMentionsController {
   @Post('mentions/draft')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  draft(@Body() body: unknown): JiraMentionsPayload {
+  async draft(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     const sessionId = (body as { sessionId?: unknown } | null)?.sessionId;
     if (!isSessionId(sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
@@ -127,7 +128,7 @@ export class JiraMentionsController {
       throw new HttpException({ error: `no reply session for ${key}` }, 409);
     }
     const at = new Date(Date.now()).toISOString();
-    this.save(() => this.store.setDraft(key, { text, sessionId, at }));
+    await this.store.setDraft(key, { text, sessionId, at });
     return this.payload();
   }
 
@@ -135,10 +136,10 @@ export class JiraMentionsController {
   @Post('mentions/draft/discard')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  discardDraft(@Body() body: unknown): JiraMentionsPayload {
+  async discardDraft(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     this.requireConfigured();
-    this.save(() => this.store.dropDraft(key));
+    await this.store.dropDraft(key);
     return this.payload();
   }
 
@@ -150,6 +151,7 @@ export class JiraMentionsController {
     const key = this.keyOf(body);
     const text = this.textOf(body);
     this.requireConfigured();
+    this.store.assertReady();
     const result = await this.poller.postReply(key, text);
     if ('refusal' in result) {
       if (result.refusal === 'posting') throw new HttpException({ error: `a reply to ${key} is already being posted` }, 409);
@@ -171,7 +173,7 @@ export class JiraMentionsController {
       throw err;
     }
     try {
-      this.store.dropDraft(key);
+      await this.store.dropDraft(key);
     } catch (err) {
       console.warn(`jira mentions: posted a reply to ${key} but could not drop its draft: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -236,15 +238,5 @@ export class JiraMentionsController {
 
   private requireConfigured(): void {
     if (!jiraEnv().configured) throw new HttpException({ error: 'Jira is not configured' }, 503);
-  }
-
-  /** A store write, or the 500 the page shows. The store throws with its memory unchanged, so "nothing changed" is literally true. */
-  private save(write: () => unknown): void {
-    try {
-      write();
-    } catch (err) {
-      console.warn(`jira mentions: could not save: ${err instanceof Error ? err.message : String(err)}`);
-      throw new HttpException({ error: 'could not save — nothing changed' }, 500);
-    }
   }
 }

@@ -100,7 +100,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   (30 s) and after the mention being answered — the 2xx path below, no POST — else clears the mark, checks the 429 window again and posts; a failed read (or
   `me` unknown) refuses through `routeFailed` with no POST and keeps the mark, which the check prunes with `answeredAt`. A 2xx drops the ticket from the
   mentions cache and records
-  `answeredAt` (key → the comment's `created`), applied on read so the search index's lag cannot bring the ticket back until a newer mention lands; then the
+  `answeredAt` (key → the comment's `created`; both marks live in Mongo's `jiraMentionMarks`, written through, and a NEW `uncertain` mark is flushed BEFORE the
+  POST — a refused write is a 503 `database unavailable` with no POST), applied on read so the search index's lag cannot bring the ticket back until a newer mention lands; then the
   draft is dropped, a failed drop logged and never an error. No splice into the board caches follows — a comment is not a field they show. Why:
   [invariants.md](docs/subsystems/invariants.md#the-boards-jira-writes-are-assign-transition-and-the-mention-reply-nothing-else)
 - **A Jira branch name obeys one rule, in `shared/jira-branch.ts`, and `jira.mjs` carries its one hand-kept copy.** `branchNameProblem` (Table A: `git

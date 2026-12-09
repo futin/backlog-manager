@@ -177,6 +177,7 @@ async function build(opts: { failNext?: FailNext; mentions?: string[] } = {}): P
   await app.init();
   await readyStore(app, 'jira', jiraRaw);
   await readyStore(app, 'jira-links');
+  await readyStore(app, 'jira-mentions');
   await listenLoopback(app);
   await app.get(JiraPollerService).tick();
   fake.failNext = null;

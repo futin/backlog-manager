@@ -21,6 +21,8 @@ import { JiraWriteController } from './jira-write.controller';
 import { JiraLinksRepository } from './links.repository';
 import { JiraLiveService } from './live.service';
 import { JiraMentionsController } from './mentions.controller';
+import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL, jiraMentionDismissalSchema, jiraMentionDraftSchema, jiraMentionMarkSchema } from './mentions.schemas';
+import { JiraMentionsRepository } from './mentions.repository';
 import { JiraMentionsStore } from './mentions.store';
 import { JiraPollerService } from './poller.service';
 
@@ -64,11 +66,14 @@ import { JiraPollerService } from './poller.service';
       { name: JIRA_REPO_DEFAULTS_MODEL, schema: jiraRepoDefaultsSchema },
       { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema },
       { name: JIRA_LINK_MODEL, schema: jiraLinkSchema },
-      { name: JIRA_LINK_PAIR_MODEL, schema: jiraLinkPairSchema }
+      { name: JIRA_LINK_PAIR_MODEL, schema: jiraLinkPairSchema },
+      { name: JIRA_MENTION_DISMISSAL_MODEL, schema: jiraMentionDismissalSchema },
+      { name: JIRA_MENTION_DRAFT_MODEL, schema: jiraMentionDraftSchema },
+      { name: JIRA_MENTION_MARK_MODEL, schema: jiraMentionMarkSchema }
     ])
   ],
   controllers: [JiraController, JiraWriteController, JiraMentionsController],
-  providers: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
+  providers: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraLiveService, JiraMentionsRepository, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
   exports: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
 })
 export class JiraModule {}

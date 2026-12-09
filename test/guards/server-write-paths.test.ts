@@ -6,7 +6,7 @@ import { dashboardsFile } from '../../server/src/agents/dashboards/dashboards-fi
 import { gitlabSyncFile } from '../../server/src/gitlab/sync-config.util';
 import { jiraConfigFile } from '../../server/src/jira/config.util';
 import { jiraLinksFile } from '../../server/src/jira/links.store';
-import { jiraMentionsFile } from '../../server/src/jira/mentions.store';
+import { jiraMentionsFile } from '../../server/src/jira/mentions-file';
 import { controlHome } from '../../server/src/orchestrator/pause-control.util';
 import { watchdogFile } from '../../server/src/orchestrator/watchdog-config.util';
 import { headlessFile } from '../../server/src/settings/headless-config.util';
@@ -41,7 +41,6 @@ const WRITERS: Record<string, string[]> = {
     timeZoneFile({}),
     syncConfigFile({})
   ],
-  'jira/mentions.store.ts': [jiraMentionsFile({})],
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],
   'settings/review-config.util.ts': [reviewFile({})],
   'settings/headless-config.util.ts': [headlessFile({})],

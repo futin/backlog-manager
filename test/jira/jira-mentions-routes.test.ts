@@ -6,17 +6,24 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { JIRA_MENTIONS_DISMISS_MAX, JIRA_REPLY_MAX_CHARS, JIRA_MENTIONS_POLL_MS, JIRA_MENTIONS_WINDOW_DAYS, type JiraMentionsConfigured } from '../../shared/types';
-import * as atomic from '../../server/src/atomic-write.util';
 import { AppModule } from '../../server/src/app.module';
 import { JiraClient } from '../../server/src/jira/jira.client';
 import { replyDoc } from '../../server/src/jira/adf';
 import { JiraLiveService } from '../../server/src/jira/live.service';
+import { getConnectionToken } from '@nestjs/mongoose';
+import type { Connection } from 'mongoose';
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
+import { MigrationService } from '../../server/src/database/migration.service';
+import { MONGO_CONNECT_OPTIONS } from '../../server/src/database/mongo-url.util';
+import { JiraMentionsRepository } from '../../server/src/jira/mentions.repository';
+import { JIRA_MENTION_MARK_MODEL } from '../../server/src/jira/mentions.schemas';
+import type { JiraMentionMarkDoc } from '../../server/src/jira/mentions.schemas';
 import { JiraMentionsStore } from '../../server/src/jira/mentions.store';
 import { replyUnconfirmed } from '../../server/src/jira/mentions.controller';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
 import { JIRA_POLL_MS, JiraPollerService, SWEEP_FLOOR_MS } from '../../server/src/jira/poller.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
-import { readyStore } from '../helpers/mongo';
+import { readyStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, type SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -97,9 +104,13 @@ interface BuildOpts {
   beforeInit?: () => void;
   /** Wait for the boot tick (default). False leaves it running, for the "before the first check" case. */
   awaitBoot?: boolean;
+  /** Wraps the fake's `fetch`, so a case can look at Mongo (or anything else) at the instant a call goes out. */
+  wrapFetch?: (inner: typeof fetch) => typeof fetch;
+  /** A second boot on the SAME database (a restart): nothing is reset or reseeded, the store loads what the first app left. */
+  keep?: boolean;
 }
 
-async function build({ boards = [], on = true, beforeInit, awaitBoot = true }: BuildOpts = {}): Promise<void> {
+async function build({ boards = [], on = true, beforeInit, awaitBoot = true, wrapFetch, keep = false }: BuildOpts = {}): Promise<void> {
   process.env.BM_JIRA_SITE = on ? 'acme.atlassian.net' : '';
   process.env.BM_JIRA_EMAIL = on ? 'ada@example.com' : '';
   process.env.BM_JIRA_TOKEN = on ? 't0k3n-SECRET' : '';
@@ -113,15 +124,26 @@ async function build({ boards = [], on = true, beforeInit, awaitBoot = true }: B
     .overrideProvider(REGISTRY_FILE)
     .useValue(makeRegistry([]))
     .overrideProvider(JiraClient)
-    .useValue(new JiraClient(fake.fetch))
+    .useValue(new JiraClient(wrapFetch ? wrapFetch(fake.fetch) : fake.fetch))
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
-  await readyStore(app, 'jira', { boards });
-  await readyStore(app, 'jira-links');
+  if (keep) {
+    await app.get(MigrationService).run();
+    await app.get(MigrationService).whenReady('jira-mentions');
+  } else {
+    await readyStore(app, 'jira', { boards });
+    await readyStore(app, 'jira-links');
+    await readyStore(app, 'jira-mentions');
+  }
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   if (awaitBoot) await poller.tick();
+  else if (mentionSearches() === 0) {
+    // The boot tick may have run its mentions step before the store loaded, which the poller skips (nothing stamped); a tick now is the first real check, and
+    // is parked on the held search when the case holds one. Raced against the search itself, because a parked tick never settles.
+    await Promise.race([poller.tick(), until(() => mentionSearches() === 1)]);
+  }
 }
 
 const http = () => request(app.getHttpServer());
@@ -297,21 +319,23 @@ describe('POST /api/jira/mentions/dismiss and /restore', () => {
     expect((await dismiss('SUP-208', [c4.id]).expect(400)).body).toEqual({ error: `${c4.id} is not an open mention on SUP-208` });
   });
 
-  it('is 500 "could not save — nothing changed" when the store cannot write, and the ticket stays in issues', async () => {
+  it('is 503 "database unavailable" when Mongo cannot be written, the ticket stays in issues and nothing is dismissed', async () => {
     await build();
-    // The route logs the store's error once; silenced so the suite's output carries only failures.
+    // The store logs the cause once; silenced so the suite's output carries only failures.
     jest.spyOn(console, 'warn').mockImplementation(() => {});
-    jest.spyOn(atomic, 'writeJsonAtomic').mockImplementation(() => {
-      throw new Error('disk full');
+    await withMongoDown(app, async () => {
+      expect((await dismiss('SUP-208', [c4.id]).expect(503)).body).toEqual({ error: 'database unavailable' });
+      expect(app.get(JiraMentionsStore).isDismissed(c4.id)).toBe(false);
+      expect(keysOf((await mentions()).issues)).toContain('SUP-208');
     });
-    expect((await dismiss('SUP-208', [c4.id]).expect(500)).body).toEqual({ error: 'could not save — nothing changed' });
-    expect(keysOf((await mentions()).issues)).toContain('SUP-208');
+    // The failed write left nothing behind: the same dismissal now goes through.
+    await dismiss('SUP-208', [c4.id]).expect(200);
   });
 
   it('restore of a key with nothing dismissed is a 200 no-op', async () => {
     await build();
     const before = await mentions();
-    const write = jest.spyOn(atomic, 'writeJsonAtomic');
+    const write = jest.spyOn(app.get(JiraMentionsRepository), 'writeDismissals');
     expect((await restore('SUP-208').expect(200)).body).toEqual(before);
     expect(write).not.toHaveBeenCalled();
   });
@@ -648,23 +672,23 @@ describe('POST /api/jira/mentions/draft and /draft/discard (plan Task 4)', () =>
     await draft(ok).expect(200);
     const res = await discard('SUP-208').expect(200);
     expect(res.body.issues.find((i: { key: string }) => i.key === 'SUP-208').draft).toBeNull();
-    const spy = jest.spyOn(atomic, 'writeJsonAtomic');
+    const spy = jest.spyOn(app.get(JiraMentionsRepository), 'writeDrafts');
     await discard('SUP-208').expect(200);
     await discard('SUP-300').expect(200);
     expect(spy).not.toHaveBeenCalled();
     expect((await discard('nope').expect(400)).body).toEqual({ error: 'invalid issue key' });
   });
 
-  it('a failed save is 500 "could not save — nothing changed" and the payload is unchanged', async () => {
+  it('a failed save is 503 "database unavailable" and the payload is unchanged', async () => {
     await build();
     replyLink();
     const before = await mentions();
-    jest.spyOn(atomic, 'writeJsonAtomic').mockImplementation(() => {
-      throw new Error('disk full');
-    });
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect((await draft(ok).expect(500)).body).toEqual({ error: 'could not save — nothing changed' });
-    expect(await mentions()).toEqual(before);
+    await withMongoDown(app, async () => {
+      expect((await draft(ok).expect(503)).body).toEqual({ error: 'database unavailable' });
+      expect(await mentions()).toEqual(before);
+    });
+    expect(app.get(JiraMentionsStore).draftFor('SUP-208')).toBeNull();
   });
 });
 
@@ -709,7 +733,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it('is 409 for a key with no open mention — not cached, or every mention dismissed — with no call and the draft kept', async () => {
     await build();
-    seedDraft();
+    await seedDraft();
     expect((await reply('SUP-999', 'hi').expect(409)).body).toEqual(NO_OPEN('SUP-999'));
     await dismiss('SUP-208', [c4.id]).expect(200);
     expect((await reply('SUP-208', 'hi').expect(409)).body).toEqual(NO_OPEN('SUP-208'));
@@ -741,7 +765,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it('a 401 on the post moves access through routeFailed and names the scope; the draft is kept', async () => {
     await build();
-    seedDraft();
+    await seedDraft();
     failPost(401, 'Unauthorized');
     const res = await reply('SUP-208', 'hi').expect(503);
     expect(res.body).toEqual({ error: 'Jira rejected the credentials — the token needs write:comment:jira', access: 'unauthorized' });
@@ -753,7 +777,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it("a 403 on the post is 502 carrying Jira's sentence and the scope; access unchanged, draft kept", async () => {
     await build();
-    seedDraft();
+    await seedDraft();
     failPost(403, 'You do not have permission to add comments');
     const res = await reply('SUP-208', 'hi').expect(502);
     expect(res.body).toEqual({
@@ -773,8 +797,8 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it('a 201 answers 200 with posted, drops the ticket and its draft, and leaves every other ticket alone', async () => {
     await build();
-    seedDraft();
-    seedDraft('SUP-300');
+    await seedDraft();
+    await seedDraft('SUP-300');
     const res = await reply('SUP-208', 'Thanks — fixed.\n\nShips Monday.').expect(200);
     const sent = fake.posted[0];
     expect(fake.posted).toHaveLength(1);
@@ -830,10 +854,8 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it('a failed draft drop is logged and never turns the 200 into an error — the comment is posted', async () => {
     await build();
-    seedDraft();
-    jest.spyOn(atomic, 'writeJsonAtomic').mockImplementation(() => {
-      throw new Error('disk full');
-    });
+    await seedDraft();
+    jest.spyOn(store(), 'dropDraft').mockRejectedValue(new Error('disk full'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const res = await reply('SUP-208', 'hi').expect(200);
     expect(res.body.posted.id).toBe(fake.posted[0].id);
@@ -857,7 +879,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
   it('R4: the key is free again after a 5xx, and the retry reads the thread first — no reply there, so it posts once more', async () => {
     await build();
-    seedDraft();
+    await seedDraft();
     failPost(500, 'boom');
     expect((await reply('SUP-208', 'one').expect(502)).body).toEqual({ error: replyUnconfirmed('SUP-208') });
     expect(store().draftFor('SUP-208')).toMatchObject({ text: 'drafted' });
@@ -875,7 +897,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
 
     it('(a) a timeout, then the reply in the thread: the second click sends no POST and answers posted with that comment', async () => {
       await build();
-      seedDraft();
+      await seedDraft();
       timeOutPost();
       expect((await reply('SUP-208', 'Thanks').expect(502)).body).toEqual({ error: replyUnconfirmed('SUP-208') });
       expect(commentPosts()).toHaveLength(1);
@@ -933,6 +955,154 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
       expect(threadReads()).toBe(before);
       // Three: the refused attempt is two POSTs — threaded, then the plain retry a 400 earns (`postReply`) — and the retry here lands on its first.
       expect(commentPosts()).toHaveLength(3);
+    });
+  });
+});
+
+/**
+ * The reply marks in Mongo (Task 8; spec "Mongo unavailable", the mention reply): a NEW `uncertain` mark is persisted BEFORE the POST, so a restart between the
+ * POST and its answer still reads the thread instead of posting blind; everything after the answer is written through and never fails the route.
+ */
+describe('reply marks in Mongo', () => {
+  const reply = (key: string, text = 'Thanks') => post('/api/jira/mentions/reply', { key, text });
+  const commentPosts = () => fake.calls.filter((c) => c.method === 'POST' && /\/issue\/[^/]+\/comment$/.test(c.url));
+  const isCommentPost = (url: unknown, init?: RequestInit): boolean => init?.method === 'POST' && /\/issue\/[^/]+\/comment$/.test(String(url));
+  const conn = (): Connection => app.get<Connection>(getConnectionToken());
+  const markDoc = (key: string) => conn().model<JiraMentionMarkDoc>(JIRA_MENTION_MARK_MODEL).findOne({ key }, { _id: 0 }).lean();
+  const marksFlush = () => (poller as unknown as { marks: { flush(): Promise<void> } }).marks.flush();
+  const maps = () => poller as unknown as { answeredAt: Map<string, string>; uncertain: Map<string, number>; replying: Set<string> };
+  const timeOutPost = () => (fake.failNext = (c) => (c.method === 'POST' && /\/comment$/.test(c.url) ? 'transport' : null));
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  it('the mark`s document is in Mongo at the moment the POST goes out, not only in memory', async () => {
+    let atPost: JiraMentionMarkDoc | null | 'never' = 'never';
+    await build({
+      wrapFetch: (inner) => async (url, init) => {
+        // Read straight from Mongo inside the stub: a memory check would pass with the flush removed.
+        if (isCommentPost(url, init)) atPost = await markDoc('SUP-208');
+        return inner(url, init);
+      }
+    });
+    await reply('SUP-208').expect(200);
+    expect(atPost).toEqual({ key: 'SUP-208', uncertainSince: T0 });
+    // The 2xx then replaced it: answeredAt, and no mark left to adopt from.
+    await marksFlush();
+    expect(await markDoc('SUP-208')).toEqual({ key: 'SUP-208', answeredAt: expect.any(String) });
+  });
+
+  it('a mark that cannot be persisted is 503 with NO POST, and the key is free for the next attempt', async () => {
+    await build();
+    await withMongoDown(app, async () => {
+      expect((await reply('SUP-208').expect(503)).body).toEqual({ error: 'database unavailable' });
+      expect(commentPosts()).toHaveLength(0);
+      expect(maps().uncertain.has('SUP-208')).toBe(false);
+      expect(maps().replying.has('SUP-208')).toBe(false);
+    });
+    await reply('SUP-208').expect(200);
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it('a refused write puts the PREVIOUS mark back: the safety net is never lost to a failed replacement', async () => {
+    await build();
+    timeOutPost();
+    await reply('SUP-208').expect(502);
+    fake.failNext = null;
+    const before = maps().uncertain.get('SUP-208');
+    expect(before).toBe(T0);
+    now += 5_000;
+    await withMongoDown(app, async () => {
+      await reply('SUP-208').expect(503);
+    });
+    expect(maps().uncertain.get('SUP-208')).toBe(before);
+    expect(commentPosts()).toHaveLength(1);
+  });
+
+  it('a POST that lands while the marks collection is unreachable is still 200 with answeredAt in memory, and the document arrives once Mongo is back', async () => {
+    await build({
+      wrapFetch: (inner) => async (url, init) => {
+        const res = await inner(url, init);
+        // The comment landed; Mongo goes away before the route can write the answer through.
+        if (isCommentPost(url, init)) await conn().close();
+        return res;
+      }
+    });
+    const res = await reply('SUP-208').expect(200);
+    expect(res.body.posted.id).toBe(fake.posted[0].id);
+    expect(maps().answeredAt.has('SUP-208')).toBe(true);
+    await conn().openUri(testMongoUrl(), MONGO_CONNECT_OPTIONS);
+    await marksFlush();
+    expect(await markDoc('SUP-208')).toEqual({ key: 'SUP-208', answeredAt: maps().answeredAt.get('SUP-208') });
+  }, 20_000);
+
+  it('survives a restart: answeredAt hides the ticket again, and an uncertain mark sends the next reply through the thread read, not a blind POST', async () => {
+    await build();
+    await reply('SUP-300', 'done').expect(200);
+    timeOutPost();
+    await reply('SUP-208').expect(502);
+    fake.failNext = null;
+    await marksFlush();
+    await app.close();
+
+    await build({ keep: true });
+    expect(maps().answeredAt.has('SUP-300')).toBe(true);
+    expect(maps().uncertain.get('SUP-208')).toBe(T0);
+    expect(keysOf((await mentions()).issues)).not.toContain('SUP-300');
+    // Jira did write the timed-out reply: my comment, a second after the attempt.
+    fake.addComments('SUP-208', [{ ...comment(ME, 0, false, 'Thanks'), created: new Date(T0 + 1_000).toISOString() }]);
+    now += 5_000;
+    const reads = fake.calls.filter((c) => c.method === 'GET' && /\/issue\/[^/]+\/comment\?/.test(c.url)).length;
+    await reply('SUP-208').expect(200);
+    expect(fake.calls.filter((c) => c.method === 'GET' && /\/issue\/[^/]+\/comment\?/.test(c.url)).length - reads).toBe(1);
+    expect(commentPosts()).toHaveLength(0);
+    expect(fake.posted).toEqual([]);
+  }, 20_000);
+
+  it('a mark older than the window is pruned at the next check, from Mongo too', async () => {
+    await build();
+    await reply('SUP-208').expect(200);
+    timeOutPost();
+    await reply('SUP-300').expect(502);
+    fake.failNext = null;
+    await marksFlush();
+    expect(await markDoc('SUP-208')).not.toBeNull();
+    expect(await markDoc('SUP-300')).not.toBeNull();
+    now = T0 + JIRA_MENTIONS_WINDOW_DAYS * 24 * 60 * MIN + MIN;
+    await check().expect(200);
+    await marksFlush();
+    expect(maps().answeredAt.size).toBe(0);
+    expect(maps().uncertain.size).toBe(0);
+    expect(await markDoc('SUP-208')).toBeNull();
+    expect(await markDoc('SUP-300')).toBeNull();
+  });
+
+  describe('before the store has loaded', () => {
+    it('is 503 on the mentions list, the drafts and the reply, and a check is a no-op that stamps nothing — the first check after the load runs at once', async () => {
+      await build();
+      const store = app.get(JiraMentionsStore);
+      const ready = jest.spyOn(store, 'ready').mockReturnValue(false);
+      const assertReady = jest.spyOn(store, 'assertReady').mockImplementation(() => {
+        throw new DatabaseUnavailableError();
+      });
+      const live = app.get(JiraLiveService);
+      live.reserve('SUP-208', '/repo', 'reply');
+      live.confirm('SUP-208', 'rep-1', { action: 'reply', name: 'n', branch: null, surface: 'dashboard', model: null, effort: null, snapshot: { summary: 'S', type: 'Task', parentKey: null }, skillAtSpawn: null }, 'reply');
+      expect((await http().get('/api/jira/mentions').expect(503)).body).toEqual({ error: 'database unavailable' });
+      await post('/api/jira/mentions/draft', { key: 'SUP-208', sessionId: 'rep-1', text: 'hi' }).expect(503);
+      await post('/api/jira/mentions/reply', { key: 'SUP-208', text: 'hi' }).expect(503);
+      // The control: this press WOULD search (the floor has passed and nothing is in flight); only the gate stops it.
+      const searches = mentionSearches();
+      expect(searches).toBeGreaterThan(0);
+      pastFloor();
+      await check().expect(200);
+      expect(mentionSearches()).toBe(searches);
+      ready.mockRestore();
+      assertReady.mockRestore();
+      pastFloor();
+      await check().expect(200);
+      expect(mentionSearches()).toBe(searches + 1);
     });
   });
 });
