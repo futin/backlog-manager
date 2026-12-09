@@ -321,6 +321,8 @@ describe('POST /api/jira/mentions/dismiss and /restore', () => {
 
   it('is 503 "database unavailable" when Mongo cannot be written, the ticket stays in issues and nothing is dismissed', async () => {
     await build();
+    // This pins the WRITE's 503 (the store stays loaded while Mongo is down); the controller's readiness gate is pinned in "every mentions route before the
+    // store has loaded", by an id only the gate can answer 503 for.
     // The store logs the cause once; silenced so the suite's output carries only failures.
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     await withMongoDown(app, async () => {
@@ -1143,6 +1145,26 @@ describe('every mentions route before the store has loaded', () => {
     replyLink();
     unloaded();
     expect((await call().expect(503)).body).toEqual(body503);
+  });
+
+  // The two routes that judge the request against state BEFORE writing: their gate must answer ahead of that judgement, because an unloaded store's memory
+  // is empty and not the truth. Every case above would still be 503 with the controller's gate removed — the store's own write re-checks readiness — so
+  // only an id or a link the controller would otherwise refuse tells the gate's place apart.
+  it('dismiss is 503 before the ids are judged: another ticket`s comment, which a loaded store answers 400, is 503 and writes nothing', async () => {
+    await build();
+    expect((await dismiss('SUP-208', [s300.id]).expect(400)).body).toEqual({ error: `${s300.id} is not an open mention on SUP-208` });
+    unloaded();
+    const write = jest.spyOn(app.get(JiraMentionsRepository), 'writeDismissals');
+    expect((await dismiss('SUP-208', [s300.id]).expect(503)).body).toEqual(body503);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('draft is 503 before the reply link is checked: with no reply session, which a loaded store answers 409, it is 503', async () => {
+    await build();
+    const draft = () => post('/api/jira/mentions/draft', { key: 'SUP-208', sessionId: 'rep-1', text: 'x' });
+    expect((await draft().expect(409)).body).toEqual({ error: 'no reply session for SUP-208' });
+    unloaded();
+    expect((await draft().expect(503)).body).toEqual(body503);
   });
 
   it('GET /mentions is 503', async () => {
