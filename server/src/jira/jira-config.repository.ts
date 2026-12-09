@@ -122,16 +122,16 @@ export class JiraConfigRepository implements OnModuleInit {
       ])
     );
     const boards: JiraBoard[] = [];
-    for (const doc of sortEntries(boardDocs)) {
+    for (const doc of sortEntries(boardDocs, BOARDS)) {
       const board = readBoard(entryOf(doc), BOARDS, `board "${doc._id}"`);
       if (board !== null) boards.push(board);
     }
     const skills: JiraSkill[] = [];
-    for (const doc of sortEntries(skillDocs)) {
+    for (const doc of sortEntries(skillDocs, SKILLS)) {
       const skill = readSkill(entryOf(doc), SKILLS, `skill "${doc._id}"`);
       if (skill !== null) skills.push(skill);
     }
-    const repoMap = Object.fromEntries([...repoDocs].sort((a, b) => a.order - b.order || a.project.localeCompare(b.project)).map((d) => [d.project, d.paths]));
+    const repoMap = Object.fromEntries(usable(repoDocs, REPOS, (d) => d.project).map((d) => [d.project, d.paths]));
     const defaultMap = Object.fromEntries(defaultDocs.map((d) => [d.path, d.value]));
     return { boards, repos: readRepos(repoMap, REPOS), repoDefaults: readRepoDefaults(defaultMap, DEFAULTS), skills };
   }
@@ -268,7 +268,7 @@ export class JiraConfigRepository implements OnModuleInit {
     this.migration.assertReady('jira');
     await asUnavailable(() =>
       this.connection.transaction(async (session) => {
-        const docs = sortEntries(await this.skills.find().session(session).lean<JiraEntryDoc[]>().exec());
+        const docs = sortEntries(await this.skills.find().session(session).lean<JiraEntryDoc[]>().exec(), SKILLS);
         const accepted: string[] = [];
         const rejected: string[] = [];
         for (const doc of docs) (readSkill(entryOf(doc), SKILLS, `skill "${doc._id}"`) !== null ? accepted : rejected).push(doc._id);
@@ -375,8 +375,34 @@ export class JiraConfigRepository implements OnModuleInit {
   }
 }
 
-function sortEntries(docs: JiraEntryDoc[]): JiraEntryDoc[] {
-  return [...docs].sort((a, b) => a.order - b.order || a._id.localeCompare(b._id));
+/** A stored position, or `Infinity` for a document inserted by hand with none (or a non-number): it sorts after every ordered one rather than breaking the sort. */
+function orderOf(doc: { order?: unknown }): number {
+  return typeof doc.order === 'number' && Number.isFinite(doc.order) ? doc.order : Infinity;
+}
+
+/** Position, then id as text — total and stable, so documents tied on `Infinity` keep one order from read to read. */
+function byOrder(a: { order?: unknown }, b: { order?: unknown }, aKey: string, bKey: string): number {
+  const x = orderOf(a);
+  const y = orderOf(b);
+  if (x !== y) return x < y ? -1 : 1;
+  return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
+}
+
+/**
+ * Keeps the documents whose key field is a string (a hand insert in mongosh gets an ObjectId `_id`, or no `project`), warning once each with the collection and
+ * the document's id, then sorts them. Validation comes first so the comparator never sees a value it cannot compare.
+ */
+function usable<T extends { order?: unknown }>(docs: T[], collection: string, keyOf: (d: T) => unknown): T[] {
+  const kept = docs.filter((d) => {
+    if (typeof keyOf(d) === 'string' && keyOf(d) !== '') return true;
+    console.warn(`${collection}: document "${String((d as { _id?: unknown })._id)}" dropped — it has no usable key`);
+    return false;
+  });
+  return kept.sort((a, b) => byOrder(a, b, String(keyOf(a)), String(keyOf(b))));
+}
+
+function sortEntries(docs: JiraEntryDoc[], collection: string): JiraEntryDoc[] {
+  return usable(docs, collection, (d) => d._id);
 }
 
 function mintUnique(kind: 'b' | 'q' | 's', taken: Set<string>): string {

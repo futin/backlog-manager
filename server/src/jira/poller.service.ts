@@ -558,12 +558,10 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.expireWindow(Date.now());
     let config: JiraConfig = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
     let configUnreadable: string | null = null;
-    try {
-      config = await this.config.read();
-    } catch (e) {
-      if (!(e instanceof DatabaseUnavailableError)) throw e;
-      configUnreadable = 'database unavailable';
-    }
+    // Display-only: any failure degrades to an empty config (R5b-1), a non-DB one logged once — never rethrown into a 500.
+    const read = await this.readConfigOrNull();
+    if (read === null) configUnreadable = 'database unavailable';
+    else config = read;
     const boards = config.boards.map((board) => {
       const cache = this.caches.get(board.id);
       return {

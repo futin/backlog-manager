@@ -132,3 +132,26 @@ describe('the database down', () => {
     });
   });
 });
+
+describe('documents inserted by hand', () => {
+  it('a board with an ObjectId _id and no order, and a repos document with no project, are skipped; the valid rest loads', async () => {
+    await readyStore(app, 'jira', { boards: [board('b_11111111', 'One')], skills: [skill('s_aaaaaaaa', 'A')], repos: { ABC: ['/a'] } });
+    const db = app.get<Connection>(getConnectionToken());
+    await db.collection('jiraBoards').insertOne({ name: 'by hand', roots: ['AAA-1'], queries: [], interval: '1m' });
+    await db.collection('jiraSkills').insertOne({ name: 'by hand', prompt: 'p' });
+    await db.collection('jiraRepos').insertOne({ paths: ['/x'] });
+    const read = await repo.read();
+    expect(read.boards.map((b) => b.id)).toEqual(['b_11111111']);
+    expect(read.skills.map((x) => x.id)).toEqual(['s_aaaaaaaa']);
+    expect(Object.keys(read.repos)).toEqual(['ABC']);
+    expect(warn.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it('a document with a valid id but no order reads after the ordered ones, and a reorder does not throw on it', async () => {
+    await readyStore(app, 'jira', { skills: [skill('s_bbbbbbbb', 'B'), skill('s_aaaaaaaa', 'A')] });
+    await app.get<Connection>(getConnectionToken()).collection('jiraSkills').insertOne({ _id: 's_cccccccc' as never, name: 'C', prompt: 'p', group: 'run' });
+    expect((await repo.read()).skills.map((x) => x.id)).toEqual(['s_bbbbbbbb', 's_aaaaaaaa', 's_cccccccc']);
+    await repo.writeSkillOrder(['s_aaaaaaaa', 's_bbbbbbbb', 's_cccccccc']);
+    expect((await repo.read()).skills.map((x) => x.id)).toEqual(['s_aaaaaaaa', 's_bbbbbbbb', 's_cccccccc']);
+  });
+});
