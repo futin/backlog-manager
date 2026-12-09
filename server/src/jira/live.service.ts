@@ -127,6 +127,11 @@ export class JiraLiveService implements OnModuleDestroy {
     return this.migration.isReady('jira-links');
   }
 
+  /** Resolves once the link store has loaded from Mongo (its import's step 5), at once when it already has. */
+  whenReady(): Promise<void> {
+    return this.migration.whenReady('jira-links');
+  }
+
   /** Throws `DatabaseUnavailableError` (a 503) while the store has not loaded — the first line of every entry point that needs it. */
   assertReady(): void {
     this.migration.assertReady('jira-links');

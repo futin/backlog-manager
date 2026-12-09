@@ -650,6 +650,25 @@ describe('the timer — armed while a link is live or a repo is mapped', () => {
       expect(jest.getTimerCount()).toBe(1);
     });
 
+    it('arms for a live link with no repo mapped once the link store loads AFTER the boot — a restart whose links import late', async () => {
+      seed('PAY-1', 'sess-1', OLD);
+      await live.settled();
+      // Restart: the new service's link store has not loaded (memory empty, not ready) when the boot runs, and the Jira settings map no repo.
+      reconciler.onApplicationShutdown();
+      const again = store.make({ loaded: false });
+      reconciler = new JiraLiveReconciler(again, poller as JiraPollerService, cfg.repo);
+      reconciler.onApplicationBootstrap();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(again.hasLive()).toBe(false);
+
+      store.load();
+      expect(again.hasLive()).toBe(true);
+      await jest.advanceTimersByTimeAsync(0); // the boot's wait on the link store settles, then arms
+      list({ id: 'sess-1', status: 'working' });
+      await jest.advanceTimersByTimeAsync(JIRA_RECONCILE_MS);
+      expect(urls).toHaveLength(1);
+    });
+
     it('does not arm with no repos and nothing live — an ended entry and a starting one are not live', () => {
       seed('PAY-1', 'sess-1', OLD);
       live.end('PAY-1', 'sess-1', 'idle');

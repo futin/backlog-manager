@@ -19,8 +19,13 @@ import type { JiraLink } from '../../shared/types';
 export interface FakeLinksStore {
   repo: JiraLinksRepository;
   migration: MigrationService;
-  /** A service over this store, loaded from what the maps hold now. */
-  make(): JiraLiveService;
+  /**
+   * A service over this store, loaded from what the maps hold now — or, with `{ loaded: false }`, a service whose import has not reached step 5 yet: memory
+   * empty and the store not ready until `load()`, which is a restart whose link store loads after the boot.
+   */
+  make(opts?: { loaded?: boolean }): JiraLiveService;
+  /** Step 5 for the last service `make({ loaded: false })` built: fills its memory from the maps, then reports the store ready and wakes `whenReady`. */
+  load(): void;
   /** Puts documents straight into the maps, as an import would have — before `make()`. */
   seed(links: unknown[], pairs?: { suppressed?: { key: string; sessionId: string }[]; neverLink?: { key: string; sessionId: string }[] }): void;
   links(): JiraLink[];
@@ -36,6 +41,11 @@ export function fakeLinksStore(): FakeLinksStore {
   let memory: LinksMemory | undefined;
   let failure: unknown;
   let isReady = true;
+  const waiters: (() => void)[] = [];
+  const setReady = (value: boolean): void => {
+    isReady = value;
+    if (value) for (const resolve of waiters.splice(0)) resolve();
+  };
   const check = (): void => {
     if (failure !== undefined) throw failure;
   };
@@ -62,18 +72,27 @@ export function fakeLinksStore(): FakeLinksStore {
     isReady: () => isReady,
     assertReady: () => {
       if (!isReady) throw new DatabaseUnavailableError();
-    }
+    },
+    whenReady: () => (isReady ? Promise.resolve() : new Promise<void>((resolve) => waiters.push(resolve)))
   } as unknown as MigrationService;
+  const fillFromMaps = (): void => {
+    // Through the validator, as the real repository's load is: a document that is not a usable link is skipped, not loaded.
+    const loaded = [...links.values()].map((l) => readLink(JSON.parse(JSON.stringify(l)), 'fake')).filter((l): l is JiraLink => l !== null);
+    memory?.fill({ links: loaded, suppressed: sorted('suppressed'), neverLink: sorted('neverLink') });
+  };
   const sorted = (kind: JiraPairKind): SeqPair[] => [...pairs[kind].values()].sort((a, b) => a.seq - b.seq);
   return {
     repo,
     migration,
-    make() {
+    make(opts = {}) {
       const live = new JiraLiveService(repo, migration);
-      // Through the validator, as the real repository's load is: a document that is not a usable link is skipped, not loaded.
-      const loaded = [...links.values()].map((l) => readLink(JSON.parse(JSON.stringify(l)), 'fake')).filter((l): l is JiraLink => l !== null);
-      memory?.fill({ links: loaded, suppressed: sorted('suppressed'), neverLink: sorted('neverLink') });
+      if (opts.loaded === false) setReady(false);
+      else fillFromMaps();
       return live;
+    },
+    load() {
+      fillFromMaps();
+      setReady(true);
     },
     seed(raw, p = {}) {
       for (const l of raw as JiraLink[]) links.set(linkId(l.key, l.sessionId as string), l);
@@ -83,6 +102,6 @@ export function fakeLinksStore(): FakeLinksStore {
     pairs: sorted,
     fail: (error) => void (failure = error ?? new Error('EROFS: read-only file system')),
     heal: () => void (failure = undefined),
-    ready: (value) => void (isReady = value)
+    ready: (value) => setReady(value)
   };
 }

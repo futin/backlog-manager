@@ -125,12 +125,16 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
   /** A server that restarts with live links in the file, or with repos mapped, has something to watch from the first second — nothing else would arm it. */
   onApplicationBootstrap(): void {
     // Not awaited: the boot must not wait on a database that may be down. The settings are readable only once their import has settled, so the first read waits
-    // for that; a link already live arms the chain at once, without a repo mapped.
+    // for that. A link already live arms the chain without a repo mapped — but the links are in Mongo too, and until their store has loaded memory is empty
+    // and `hasLive()` says false, so the boot's `arm()` alone would miss a live link that loads later. The second wait is that link store's: once it has
+    // loaded, `arm()` sees the live link and starts the chain. Two waits, not one `Promise.all`: a refused Jira settings file never settles `jira`, and must
+    // not keep a live link unwatched.
     this.arm();
     void this.config
       .whenReady()
       .then(() => this.refreshMapped())
       .then(() => this.arm());
+    void this.live.whenReady().then(() => this.arm());
   }
 
   /** Re-reads whether Setup maps a repo. Never rejects; a failed read keeps the last answer (see `mapped`). */
