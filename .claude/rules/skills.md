@@ -31,13 +31,13 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   file here. Why: [invariants.md](docs/subsystems/invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state)
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The home holds one outcome file per PR,
   `<owner>__<repo>__<N>.json` — `{ sessionId, outcome, reason, fromSha, headSha, at }`, written by `outcome` as a temp file in the same directory plus a
-  `rename` — and one lock per PR under `locks/`, `<owner>__<repo>__<N>.lock` — `{ sessionId, at }`, taken by `lock take` with an exclusive create (`'wx'`) and
+  `rename`, after which it prunes every other outcome file older than 30 days, best-effort (#747) — and one lock per PR under `locks/`, `<owner>__<repo>__<N>.lock` — `{ sessionId, at }`, taken by `lock take` with an exclusive create (`'wx'`) and
   removed by `lock release` only when it records the caller's own session. `$BM_PR_RESOLVE_HOME` overrides the home, read per call, for the reason
   `$BM_TICK_HOME` exists. A stale lock (older than 3 hours, or one whose session `--reclaim` names exactly) is claimed by `claimStale`, a TWIN of
   `tick-state.mjs`'s `claimStaleLock` whose comment names it, pinned to it by `test/guards/lock-claim-twin.test.ts`, which runs both over the same lock
   states. The tool imports nothing from another skill's `tools/`, from `server/` or from `shared/`; the
   `pr-resolve` skill writes the home only through it. The server reads the outcome files and the locks to answer the board and to derive a dispatch, and writes
-  none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, the target grammar, the outcome list and the lock TTL, all in
+  none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, `parseFileKey` (the tool's `parseKey`, which the outcome prune uses), the target grammar, the outcome list and the lock TTL, all in
   `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** `tick.mjs decide` prints

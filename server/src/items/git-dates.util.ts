@@ -77,8 +77,9 @@ function run(cwd: string, args: string[]): Promise<string | null> {
  * the dominant cost of a miss.
  *
  * A `.git` file is followed to its `gitdir:` and deliberately not on to
- * `commondir`: a linked worktree's own index and reflog are what move when
- * work happens in that tree.
+ * `commondir`: a linked worktree's own `HEAD` (and, for the fallback key, its
+ * own index and reflog) are what move when work happens in that tree.
+ * `headSha` follows `commondir` itself, for the branch refs only.
  */
 function resolveGitDir(from: string): string | null {
   let dir = resolve(from);
@@ -97,18 +98,73 @@ function resolveGitDir(from: string): string | null {
   }
 }
 
+/** A full object name — SHA-1 (40) or SHA-256 (64) hex. Anything else read out of a ref file is not trusted as a key. */
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
- * Cheap stand-in for "could any commit date here have changed" — both files
- * are rewritten by every commit, merge, amend, rebase and checkout.
+ * The commit `HEAD` points at, read off the filesystem (#747) — never a git spawn, for the reason `resolveGitDir` gives. `null` whenever the answer is not
+ * certain: an unborn branch, an unreadable file, a ref format this reader does not know (a reftable repository keeps no loose refs and no `packed-refs`).
  *
- * Either can be absent (reflogs disabled, a repo with no index yet). When
- * BOTH are, there is no key that can move, and a memo keyed on something
- * constant is the stale cache this module exists to avoid — so the caller
- * recomputes instead.
+ * A detached `HEAD` holds the sha itself. A symbolic one (`ref: refs/heads/x`) is resolved through the loose ref file first, then `packed-refs` — git writes
+ * the loose file whenever a ref moves, and `pack-refs` folds it into `packed-refs`, so loose-then-packed is git's own lookup order. A LINKED worktree keeps
+ * its own `HEAD` in its gitdir but its branch refs in the common dir, which its `commondir` file names (relative to the gitdir), so refs are looked up there.
+ * One level of symbolic ref only: a `HEAD` pointing at a ref that is itself symbolic is rare enough to fall back on.
+ */
+function headSha(gitDir: string): string | null {
+  let head: string;
+  try {
+    head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
+  } catch {
+    return null;
+  }
+  if (SHA.test(head)) return head;
+  const sym = /^ref:\s*(\S+)$/.exec(head);
+  if (sym === null) return null;
+  const ref = sym[1];
+
+  let common = gitDir;
+  try {
+    common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
+  } catch {
+    // No `commondir`: the main checkout's own gitdir is the common dir.
+  }
+  try {
+    const loose = readFileSync(join(common, ref), 'utf8').trim();
+    if (SHA.test(loose)) return loose;
+  } catch {
+    // No loose file — packed, or unborn. `packed-refs` decides which.
+  }
+  try {
+    for (const line of readFileSync(join(common, 'packed-refs'), 'utf8').split('\n')) {
+      // `<sha> <refname>`; `#` header lines and `^<sha>` peeled-tag lines never match a ref name we look up.
+      const space = line.indexOf(' ');
+      if (space > 0 && line.slice(space + 1).trim() === ref) {
+        const sha = line.slice(0, space);
+        return SHA.test(sha) ? sha : null;
+      }
+    }
+  } catch {
+    // No `packed-refs` either.
+  }
+  return null;
+}
+
+/**
+ * Cheap stand-in for "could any commit date here have changed". `git log -- backlog` is a function of the commit `HEAD` points at and nothing else, so the
+ * key is that commit's sha (#747): a commit, merge, amend, rebase, reset or checkout moves it, and nothing that leaves history alone does.
+ *
+ * Until #747 the key was the mtimes of `index` and `logs/HEAD`. `git add`, and git's own index refresh under `git status`, rewrite `index` without moving a
+ * single commit date, so every one of those re-ran the 84–396 ms `git log` for an answer it already had. That pair survives only as the FALLBACK, for a
+ * `HEAD` this reader cannot resolve (`headSha`): the conservative direction, since it can only recompute more, never serve a stale answer. Either fallback
+ * file can be absent (reflogs disabled, a repo with no index yet). When BOTH are, there is no key that can move, and a memo keyed on something constant is
+ * the stale cache this module exists to avoid — so the caller recomputes instead.
  */
 function fingerprint(cwd: string): string | null {
   const dir = resolveGitDir(cwd);
   if (dir === null) return null;
+
+  const sha = headSha(dir);
+  if (sha !== null) return `${dir} head:${sha}`;
 
   const parts = ['index', 'logs/HEAD'].map((rel) => {
     try {

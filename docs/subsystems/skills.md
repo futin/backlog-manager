@@ -372,7 +372,9 @@ the trees this session made, releases the lock, writes the outcome file, posts o
 `pr-resolve: up to date — nothing pushed`, `pr-resolve: stopped — <one-line reason>`.
 
 **State lives in `~/.backlog-manager/pr-resolve/`** (`$BM_PR_RESOLVE_HOME`): one outcome file per PR, `<owner>__<repo>__<N>.json`
-(`{ sessionId, outcome, reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. The lock is an exclusive create; a lock older than 3 hours, or
+(`{ sessionId, outcome, reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. Every outcome write then prunes, best-effort, every other outcome
+file older than 30 days (#747) — the board shows an outcome only while its PR sits at the head it names, so a month-old one is invisible, and without the prune
+the home only grew. The lock is an exclusive create; a lock older than 3 hours, or
 one whose session the board's `--reclaim` names, is claimed by a TWIN of `backlog-tick`'s `claimStaleLock` (pinned by
 `test/guards/lock-claim-twin.test.ts`), and the claimer removes the trees the dead resolve
 left. The server reads both and writes neither

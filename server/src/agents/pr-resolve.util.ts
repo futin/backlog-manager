@@ -12,7 +12,7 @@ import type { PrResolveOutcome, PrResolveRequest } from '../../../shared/types';
  * the tool's, and a change to any of them is a change to both:
  *
  * - `prResolveHome` — `prResolveHome` in `pr-resolve-lib.mjs`;
- * - `fileKey` — `fileKey` in `pr-resolve-lib.mjs` (`parseFileKey` is its inverse, which the tool has no need of);
+ * - `fileKey` — `fileKey` in `pr-resolve-lib.mjs`, and `parseFileKey` — its inverse, `parseKey` there, which the tool's outcome prune uses (#747);
  * - the target grammar `parseResolveBody` checks — `TARGET` in `pr-resolve-lib.mjs`, split here into a `repo` and a JSON `number`;
  * - `PR_RESOLVE_OUTCOMES` — the list the `outcome` command of `pr-resolve.mjs` checks `--outcome` against;
  * - `PR_RESOLVE_LOCK_TTL_MS` — `LOCK_TTL_MS` in `pr-resolve-lib.mjs`.

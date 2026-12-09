@@ -16,7 +16,7 @@ Jira itself (phase 3's issue assign and transition, and the mentions' reply comm
 
 ### `items/`
 
-`GET /api/items` — the whole index, every registered project scanned fresh on each request; every row carries a `source` naming the adapter that produced it.
+`GET /api/items` — the whole index, every registered project scanned fresh on each request (each item file re-read only when its stat moved, #747); every row carries a `source` naming the adapter that produced it.
 `GET /api/projects` — one row per registered project, with open-item counts, a `missing` flag for a project whose `backlog/` disappeared, and that project's
 `source`. `GET /api/items/body?path=` — one item's Markdown body, resolved through an allowlist built from the registry, so a path outside every registered
 project's `backlog/` 404s. `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
@@ -38,8 +38,9 @@ project whose marker this build cannot read would otherwise render a stale clone
 and `source: null`. `ItemsService` dispatches over the registered adapters and refuses two claiming one kind at boot.
 
 Three git-backed reads live here and they cache differently on purpose. The last commit touching an item file (`git-dates.util.ts`) is memoised per project
-against the mtimes of `index` and `logs/HEAD` — the files git rewrites whenever the answer can change. The uncommitted read (`uncommitted.util.ts`) is memoised
-**nowhere**: a working-tree edit, the exact event it reports, moves neither of those files, so the same key would answer "clean" forever after its first hit.
+against the commit `HEAD` points at, read off the filesystem (falling back to the mtimes of `index` and `logs/HEAD` when that cannot be resolved, #747) — what
+moves whenever the answer can change. The uncommitted read (`uncommitted.util.ts`) is memoised **nowhere**: a working-tree edit, the exact event it reports,
+moves none of those, so the same key would answer "clean" forever after its first hit.
 The held lookup (`held.util.ts`, below) is memoised nowhere too: a branch deleted a second ago has to read as gone on the next open.
 
 All three are async and time-bounded (the first two since #277): every git spawn in this server goes through `runGit` (`git-run.util.ts`) with a 10 s timeout,

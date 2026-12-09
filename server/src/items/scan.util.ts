@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { lastCommitDates } from './git-dates.util';
@@ -31,6 +31,105 @@ const LEAVES: { section: Section; status: ItemStatus; rel: string }[] = [
 ];
 
 /**
+ * The per-file parse memo (#747). Before it every `scanProject` read and parsed every item file of the store — `done/` included — on every board load, every
+ * 15 s client poll while a tracker syncs, both hub tiles of every 60 s hub poll, and every dispatch's `FilesSource.find`. Now each scan still walks the
+ * directories and stats every file, but reads and parses a file only when its stat fingerprint moved.
+ *
+ * The key is `ino`, `size`, `mtimeMs` and `ctimeMs` together. `ino` because `backlog.mjs` writes by temp file + rename, so an edit is a new inode even inside
+ * one mtime tick; `ctime` because a hand edit that restores the mtime (`touch -r`, an editor preserving it) still moves it — and nothing in userland can set
+ * ctime back. A memo, not a stale cache, for the same reason the commit-date memo one file over is one: it is keyed on what moves whenever the answer can.
+ *
+ * What it holds is everything a row derives from the FILE ALONE. `lastCommit` is applied on every scan from `lastCommitDates`, which is keyed on git, not on
+ * the file, and must never be frozen in here; `project` and `projectPath` come from the registry entry and are applied per scan too, so a renamed entry is
+ * never served the old name. A parse failure is memoised as its error text under the same key, so a broken file costs one stat per scan and is still reported
+ * on every scan, word for word.
+ *
+ * Outer key: the project path. Each scan builds a fresh inner map from the files it saw and swaps it in, so a deleted or moved file's entry is gone after the
+ * next scan. A project dropped from the registry leaves its last map behind; that is bounded by the projects ever registered in this process and accepted.
+ */
+type MemoRow = Omit<BacklogItem, 'lastCommit' | 'project' | 'projectPath'>;
+interface Entry {
+  key: string;
+  row: MemoRow | null;
+  error: string | null;
+}
+const memo = new Map<string, Map<string, Entry>>();
+let reads = 0;
+
+/** Test-only: cases reuse temp paths, so the memo has to be droppable. Mirrors `__resetGitDateMemo`. */
+export function __resetScanMemo(): void {
+  memo.clear();
+  reads = 0;
+}
+
+/** Test-only: how many item files were read off disk — proves a memo hit does not read. Mirrors `__gitSpawnCount`. */
+export function __scanReadCount(): number {
+  return reads;
+}
+
+/** Reads and parses one item file into everything that does not come from git or the registry; throws what the scan reports. */
+function parseRow(abs: string, leaf: { section: Section; status: ItemStatus }): MemoRow {
+  reads++;
+  const { fm, body } = parseFrontmatter(readFileSync(abs, 'utf8'));
+  if (!fm.fields.id || !fm.fields.title) {
+    throw new ItemParseError('frontmatter is missing id or title');
+  }
+  return {
+    id: fm.fields.id,
+    title: fm.fields.title,
+    created: fm.fields.created ?? '',
+    started: fm.fields.started ?? '',
+    // The kebab-to-camel mapping for Task 4's four new keys lives here
+    // and only here — see BacklogItem in shared/types.ts for what each
+    // field means and why phase/the elapsed buckets clamp instead of
+    // rejecting a hand-edited value.
+    updated: fm.fields.updated ?? '',
+    phase: clampPhase(fm.fields.phase),
+    groomElapsed: parseElapsed(fm.fields['groom-elapsed']),
+    executeElapsed: parseElapsed(fm.fields['execute-elapsed']),
+    // The token buckets go through the SAME parseElapsed, deliberately
+    // rather than a second parser of their own: the shape on disk is
+    // identical (a plain unsigned integer the CLI accumulates and
+    // refuses to corrupt) and so is the right degrade — a hand-edited
+    // value must read as 0, never 500 a board. See BacklogItem.groomTokens
+    // in shared/types.ts for what the number counts and, more
+    // importantly, what it deliberately does not.
+    groomTokens: parseElapsed(fm.fields['groom-tokens']),
+    executeTokens: parseElapsed(fm.fields['execute-tokens']),
+    // Passed through verbatim, not clamped against 'chore'|'debt' — see
+    // BacklogItem.kind in shared/types.ts for why this one differs from
+    // `phase` above: the client's badge simply doesn't render for a value
+    // it doesn't know, so there is nothing here to collapse an unknown
+    // value into.
+    kind: fm.fields.kind ?? '',
+    tags: fm.tags,
+    // `plan-review:` is read by PRESENCE, exactly as the tool reads `runner-fix:` — any value but `false` (trimmed, case-insensitive) counts — and
+    // mapped to `true` or NO key, never `false`, by the conditional spread `runnerFix` uses on the tracker side, so `'planReview' in item` means what it
+    // says. This is the working tree, deliberately: a line deleted but not yet committed still disables Run, the conservative direction (the tick and
+    // orchestrate read `<base>`). See BacklogItem.planReview in shared/types.ts for the other writer and the ladder it feeds.
+    ...(fm.fields['plan-review'] !== undefined && fm.fields['plan-review'].toLowerCase() !== 'false' ? { planReview: true as const } : {}),
+    section: leaf.section,
+    status: leaf.status,
+    groomed: deriveGroomed(leaf.section, body),
+    path: abs,
+    // A literal, not a parameter: this function IS the files source, so
+    // every row it produces came from the files adapter by definition
+    // (task-43). A tracker adapter stamps its own kind in its own reader.
+    source: 'files',
+    // The three tracker fields task-45 added, at their files values and
+    // all three literals for the same reason `source` is one: a file has
+    // nowhere to link to, nobody assigned to it, and a section that came
+    // from the directory it lives in rather than from a label that could
+    // be missing. See BacklogItem in shared/types.ts for why `url` and
+    // `assignee` are `null` rather than `''` and why nothing derived may
+    // read `untyped`.
+    url: null,
+    assignee: null,
+    untyped: false
+  };
+}
+
+/**
  * Reads one project's whole store. Tolerant the way `backlog.mjs board` is:
  * a malformed file is reported in `errors` (path-prefixed) rather than
  * aborting the scan — one bad fence must not blind the board to the other
@@ -45,6 +144,8 @@ export async function scanProject(project: RegistryProject): Promise<{ items: Ba
   // Once per scan, not per item: it shells out to git (async since #277, so a
   // slow repository delays this scan without freezing the process).
   const commits = await lastCommitDates(project.path);
+  const previous = memo.get(project.path);
+  const seen = new Map<string, Entry>();
 
   for (const leaf of LEAVES) {
     const dir = join(backlog, leaf.rel);
@@ -63,74 +164,41 @@ export async function scanProject(project: RegistryProject): Promise<{ items: Ba
     for (const name of names) {
       if (!name.endsWith('.md')) continue;
       const abs = join(dir, name);
+      let key: string;
       try {
-        const { fm, body } = parseFrontmatter(readFileSync(abs, 'utf8'));
-        if (!fm.fields.id || !fm.fields.title) {
-          throw new ItemParseError('frontmatter is missing id or title');
-        }
-        items.push({
-          id: fm.fields.id,
-          title: fm.fields.title,
-          created: fm.fields.created ?? '',
-          started: fm.fields.started ?? '',
-          // The kebab-to-camel mapping for Task 4's four new keys lives here
-          // and only here — see BacklogItem in shared/types.ts for what each
-          // field means and why phase/the elapsed buckets clamp instead of
-          // rejecting a hand-edited value.
-          updated: fm.fields.updated ?? '',
-          // Built as a literal POSIX path, not via join(), to match the shape
-          // `git log --relative` prints on every platform.
-          lastCommit: commits.get(`backlog/${leaf.rel}/${name}`) ?? '',
-          phase: clampPhase(fm.fields.phase),
-          groomElapsed: parseElapsed(fm.fields['groom-elapsed']),
-          executeElapsed: parseElapsed(fm.fields['execute-elapsed']),
-          // The token buckets go through the SAME parseElapsed, deliberately
-          // rather than a second parser of their own: the shape on disk is
-          // identical (a plain unsigned integer the CLI accumulates and
-          // refuses to corrupt) and so is the right degrade — a hand-edited
-          // value must read as 0, never 500 a board. See BacklogItem.groomTokens
-          // in shared/types.ts for what the number counts and, more
-          // importantly, what it deliberately does not.
-          groomTokens: parseElapsed(fm.fields['groom-tokens']),
-          executeTokens: parseElapsed(fm.fields['execute-tokens']),
-          // Passed through verbatim, not clamped against 'chore'|'debt' — see
-          // BacklogItem.kind in shared/types.ts for why this one differs from
-          // `phase` above: the client's badge simply doesn't render for a value
-          // it doesn't know, so there is nothing here to collapse an unknown
-          // value into.
-          kind: fm.fields.kind ?? '',
-          tags: fm.tags,
-          // `plan-review:` is read by PRESENCE, exactly as the tool reads `runner-fix:` — any value but `false` (trimmed, case-insensitive) counts — and
-          // mapped to `true` or NO key, never `false`, by the conditional spread `runnerFix` uses on the tracker side, so `'planReview' in item` means what it
-          // says. This is the working tree, deliberately: a line deleted but not yet committed still disables Run, the conservative direction (the tick and
-          // orchestrate read `<base>`). See BacklogItem.planReview in shared/types.ts for the other writer and the ladder it feeds.
-          ...(fm.fields['plan-review'] !== undefined && fm.fields['plan-review'].toLowerCase() !== 'false' ? { planReview: true as const } : {}),
-          section: leaf.section,
-          status: leaf.status,
-          project: project.name,
-          projectPath: project.path,
-          groomed: deriveGroomed(leaf.section, body),
-          path: abs,
-          // A literal, not a parameter: this function IS the files source, so
-          // every row it produces came from the files adapter by definition
-          // (task-43). A tracker adapter stamps its own kind in its own reader.
-          source: 'files',
-          // The three tracker fields task-45 added, at their files values and
-          // all three literals for the same reason `source` is one: a file has
-          // nowhere to link to, nobody assigned to it, and a section that came
-          // from the directory it lives in rather than from a label that could
-          // be missing. See BacklogItem in shared/types.ts for why `url` and
-          // `assignee` are `null` rather than `''` and why nothing derived may
-          // read `untyped`.
-          url: null,
-          assignee: null,
-          untyped: false
-        });
-      } catch (e) {
-        errors.push(`${abs}: ${e instanceof Error ? e.message : String(e)}`);
+        const st = statSync(abs);
+        key = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+      } catch {
+        // Gone between the readdir and the stat: an item `move` archived mid-scan. Skipped silently rather than reported, because a move is not an error —
+        // the next scan finds it in its new leaf. (Before the memo the same race failed the read into `errors`; skipping is the truer answer.)
+        continue;
       }
+      let entry = previous?.get(abs);
+      if (entry === undefined || entry.key !== key) {
+        try {
+          entry = { key, row: parseRow(abs, leaf), error: null };
+        } catch (e) {
+          entry = { key, row: null, error: `${abs}: ${e instanceof Error ? e.message : String(e)}` };
+        }
+      }
+      seen.set(abs, entry);
+      if (entry.row === null) {
+        errors.push(entry.error ?? `${abs}: unreadable`);
+        continue;
+      }
+      // A fresh object every scan, `tags` copied too, never the memoised row: a caller that mutates what it was handed must not poison the next scan.
+      items.push({
+        ...entry.row,
+        tags: [...entry.row.tags],
+        // Built as a literal POSIX path, not via join(), to match the shape
+        // `git log --relative` prints on every platform.
+        lastCommit: commits.get(`backlog/${leaf.rel}/${name}`) ?? '',
+        project: project.name,
+        projectPath: project.path
+      });
     }
   }
 
+  memo.set(project.path, seen);
   return { items, errors };
 }

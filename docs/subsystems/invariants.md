@@ -291,7 +291,9 @@ hand, must never write into a real machine's outcomes, and above all never into 
 resolve that pushed, stopped or found the branch already up to date says so in the file, and the board's Resolve row and chip are derived from it. A second
 writer — the server marking a resolve done, a route clearing a stale outcome — would make the board say something no session said, and a file written in place
 could be read half-written. So the tool writes it as a temp file in the same directory plus a `rename`, and the server only reads it, skipping a file it cannot
-parse rather than failing the list.
+parse rather than failing the list — and parsing each file only when its `ino`, `size` or `mtimeMs` moved, since the board polls the list (#747). Removing
+old outcomes is the writer's job for the same reason: `writeOutcome` prunes every other outcome file older than 30 days after its own rename lands, each unlink
+best-effort, never touching `locks/`, a temp file or a name that is not a key. A server-side prune would be the second writer this rule exists to prevent.
 
 **The lock is the one-at-a-time guarantee, so only the tool may take, judge or remove it.** It is an exclusive create (`'wx'`): of two sessions racing for one
 PR, exactly one wins. Staleness is by age (3 hours) or by a `--reclaim` the server adds only after proving the recorded session dead on the dashboard — never
@@ -3081,9 +3083,20 @@ untracked file, timeout — degrades to `created`, never throws: an unreadable h
 **The container needs `git` installed and `safe.directory` in system config** (Dockerfile); without either the degrade path is silent and the fix is host-only,
 which is how it first shipped invisible.
 
-The result is memoised per project against the mtimes of `index` and `logs/HEAD` — the one cache in `items/`, and it is a memo rather than the stale cache
-`ItemsService` refuses because it is keyed on the files git rewrites whenever the answer can change; with neither file present there is no key that can move and
-it recomputes instead. It exists because the call costs 84–396ms per project and `scanProject` runs on both `/api/items` and `/api/projects`.
+The result is memoised per project against the commit `HEAD` points at, read off the filesystem — a detached sha, or a symbolic ref resolved through its loose
+file and then `packed-refs`, in the common dir for a linked worktree — and never through a git spawn (#747). `git log -- backlog` is a function of that commit
+and nothing else, so a commit, merge, amend, rebase, reset or checkout moves the key and nothing that leaves history alone does. Until #747 the key was the
+mtimes of `index` and `logs/HEAD`, and `git add` or git's own index refresh moved `index` without moving a single commit date, re-running the whole `git log`
+for an answer it already had. That pair is now only the fallback, for a `HEAD` the reader cannot resolve (an unborn branch, a reftable repository): the
+conservative direction, since it can only recompute more; with neither file present there is no key that can move and it recomputes instead.
+
+It is one of two memos in `items/`, and both are memos rather than the stale cache `ItemsService` refuses because each is keyed on what moves whenever its
+answer can. The other is `scanProject`'s per-file parse memo (`scan.util.ts`, #747): every scan still walks the leaf directories and stats every item file, but
+reads and parses one only when its `ino`, `size`, `mtimeMs` or `ctimeMs` moved — `ino` because `backlog.mjs` writes by temp file + rename, `ctime` because a
+hand edit that restores the mtime still moves it. It holds only what a row derives from the file alone; `lastCommit` (git) and `project`/`projectPath` (the
+registry) are applied on every scan. The commit-date memo exists because the call costs 84–396ms per project and `scanProject` runs on both `/api/items` and
+`/api/projects`; the parse memo because those two routes, both hub tiles and every dispatch's `FilesSource.find` used to read and parse every item file of
+every store, `done/` included, each time.
 
 ## A project's source is a committed marker, resolved per request, and an unsupported one never falls back to files
 
@@ -3181,9 +3194,9 @@ the button and the endpoint speaking a different language from the rows for the 
 ### 1. No memo — and specifically not the one in the next file over
 
 `lastCommitDates` (`git-dates.util.ts`) sits beside this, does an almost-identical thing (spawn git, read something about `backlog/`), and is memoised. Copying
-that memo here would be wrong in the worst available way: its key is the mtimes of `.git/index` and `.git/logs/HEAD` — the files git rewrites whenever the
-answer to _its_ question, "when was this file last committed", can change. Editing an item file in the working tree, which is the precise event this module
-exists to report, moves **neither** of them. A memo on that key would therefore answer "clean" forever after its first hit, reintroducing the exact false
+that memo here would be wrong in the worst available way: its key is the commit `HEAD` points at (falling back to the mtimes of `.git/index` and
+`.git/logs/HEAD`, #747) — what moves whenever the answer to _its_ question, "when was this file last committed", can change. Editing an item file in the working
+tree, which is the precise event this module exists to report, moves **none** of them. A memo on that key would therefore answer "clean" forever after its first hit, reintroducing the exact false
 negative the feature was built to remove, and it would do so silently — the sheet would simply stop flagging, which looks identical to a project with nothing to
 flag.
 
@@ -5244,8 +5257,8 @@ spread says 5 s would have degraded healthy-but-slow repositories too eagerly.
 
 ### Sharing a pending spawn is `lastCommitDates`' alone
 
-`lastCommitDates` costs a spawn per registered project on both `/api/items` and `/api/projects`, and it has a cheap, trustworthy key (the mtimes of `index` and
-`logs/HEAD`, see the middle-rung rule). Async made a new failure possible: a burst of N requests landing while one slow git is still running would each miss the
+`lastCommitDates` costs a spawn per registered project on both `/api/items` and `/api/projects`, and it has a cheap, trustworthy key (the commit `HEAD` points
+at, see the middle-rung rule). Async made a new failure possible: a burst of N requests landing while one slow git is still running would each miss the
 memo and spawn their own, so the memo would be bypassed in exactly the situation, a slow repository, where it matters most, and the pile-up would be the
 server's own doing. So concurrent misses for the same project **and the same fingerprint** share one pending promise. A caller under a different fingerprint is
 not handed it, because that spawn began before whatever moved the key. The entry is dropped when its spawn settles, and a failed read is neither memoised nor

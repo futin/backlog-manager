@@ -66,7 +66,10 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   [invariants.md](docs/subsystems/invariants.md#a-tracker-project-has-no-item-files-and-that-shows-up-in-three-places)
 - **The middle rung of "last touched" comes from git, not the item file.** `lastCommit` (`server/src/items/git-dates.util.ts`) is the committer date of the last
   commit touching the file, keyed relative to the project path; every failure degrades to `created`, never throws. The container needs `git` installed and
-  `safe.directory` in system config (Dockerfile). Memoised per project against the mtimes of `index` and `logs/HEAD` — the one cache in `items/`. Since #277
+  `safe.directory` in system config (Dockerfile). Memoised per project against the commit `HEAD` points at, read off the filesystem (`headSha`: detached sha, else the loose ref then `packed-refs`, in
+  `commondir` for a linked worktree — never a spawn), falling back to the mtimes of `index` and `logs/HEAD` when it cannot be resolved (#747); `scanProject`'s
+  per-file parse memo (`scan.util.ts`, keyed on each file's `ino`+`size`+`mtimeMs`+`ctimeMs`, `lastCommit`/`project`/`projectPath` applied per scan) is the
+  other memo in `items/`, and `FilesSource.find` scans only the projects whose realpathed `backlog/` holds the ref. Since #277
   `lastCommitDates` is async and ALSO shares one in-flight spawn: concurrent misses for the same project and the same fingerprint get the one pending promise
   instead of each spawning git; a caller whose fingerprint differs is not handed it (that spawn began before whatever moved the key); the entry is dropped
   when the spawn settles, and a failed read (timeout, not a repo) is neither memoised nor kept pending, so the next call asks again. That sharing belongs to

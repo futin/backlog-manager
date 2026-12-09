@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -205,5 +205,75 @@ describe('lastCommitDates memo', () => {
     write(root, 'backlog/bugs/open/bug-2.md', 'b\n');
     commit(root, 'two');
     expect((await lastCommitDates(root)).has('backlog/bugs/open/bug-2.md')).toBe(true);
+  });
+
+  // #747: the key is the commit HEAD points at, so nothing that leaves history alone re-runs the 84–396 ms `git log`.
+  it('does not shell out again when only the index moves (a touch, or a git add of an unrelated file)', async () => {
+    const root = repo();
+    write(root, 'backlog/bugs/open/bug-1.md', 'a\n');
+    commit(root, 'one');
+    await lastCommitDates(root);
+    const spawns = __gitSpawnCount();
+
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(root, '.git', 'index'), later, later);
+    write(root, 'notes.txt', 'unrelated\n');
+    git(root, 'add', 'notes.txt');
+    await lastCommitDates(root);
+    expect(__gitSpawnCount()).toBe(spawns);
+  });
+
+  it('spawns once for a new commit touching backlog/ and carries its date', async () => {
+    const root = repo();
+    write(root, 'backlog/bugs/open/bug-1.md', 'a\n');
+    commit(root, 'one');
+    await lastCommitDates(root);
+    const spawns = __gitSpawnCount();
+
+    write(root, 'backlog/bugs/open/bug-1.md', 'b\n');
+    commit(root, 'two');
+    const map = await lastCommitDates(root);
+    expect(__gitSpawnCount()).toBe(spawns + 1);
+    expect(map.get('backlog/bugs/open/bug-1.md')).toBe(headDate(root));
+  });
+
+  it('sees a commit made in a linked worktree whose branch ref lives in the common dir', async () => {
+    const root = repo();
+    write(root, 'backlog/bugs/open/bug-1.md', 'a\n');
+    commit(root, 'one');
+    const tree = join(mkdtempSync(join(tmpdir(), 'bm-git-dates-wt-')), 'wt');
+    git(root, 'worktree', 'add', '-q', '-b', 'side', tree);
+    await lastCommitDates(tree);
+    const spawns = __gitSpawnCount();
+
+    write(tree, 'backlog/bugs/open/bug-2.md', 'b\n');
+    commit(tree, 'two');
+    const map = await lastCommitDates(tree);
+    expect(__gitSpawnCount()).toBe(spawns + 1);
+    expect(map.get('backlog/bugs/open/bug-2.md')).toBe(headDate(tree));
+
+    // And the key really is the sha read through `commondir`, not the fallback: the worktree's own index moving is still a hit.
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(root, '.git', 'worktrees', 'wt', 'index'), later, later);
+    await lastCommitDates(tree);
+    expect(__gitSpawnCount()).toBe(spawns + 1);
+  });
+
+  it('stays a hit after git pack-refs --all moves the branch ref into packed-refs', async () => {
+    const root = repo();
+    write(root, 'backlog/bugs/open/bug-1.md', 'a\n');
+    commit(root, 'one');
+    await lastCommitDates(root);
+    const spawns = __gitSpawnCount();
+
+    git(root, 'pack-refs', '--all');
+    await lastCommitDates(root);
+    expect(__gitSpawnCount()).toBe(spawns);
+  });
+
+  it('does not throw on an unborn branch (a repo with no commits) and answers the empty map', async () => {
+    const root = repo();
+    write(root, 'backlog/bugs/open/bug-1.md', 'a\n');
+    expect((await lastCommitDates(root)).size).toBe(0);
   });
 });
