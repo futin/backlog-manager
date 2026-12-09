@@ -12,7 +12,8 @@ import { fileKey, parseFileKey } from '../../server/src/agents/pr-resolve.util';
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { PullRequestsService } from '../../server/src/tracker/pulls.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
+import { readyStore } from '../helpers/mongo';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { clampMode, DEFAULT_MODEL, projectDispatchGate } from '../../shared/agent';
 import type { PrResolveOutcome, PullRequestRow } from '../../shared/types';
@@ -151,6 +152,7 @@ async function boot(
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
 }
 
 beforeEach(() => {
@@ -158,7 +160,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'bm-pr-resolve-'));
   home = join(root, 'home');
   process.env.BM_PR_RESOLVE_HOME = home;
-  process.env.BM_TRACKER_SYNC_FILE = join(root, 'tracker-sync.json');
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -205,7 +206,7 @@ describe('the ladder', () => {
   });
 
   it('409s sync off with its sentence', async () => {
-    writeSyncInterval(REPO, 'off');
+    await app.get(TrackerSyncRepository).write(REPO, 'off');
     const res = await post({ repo: REPO, number: 7 }).expect(409);
     expect(res.body.error).toBe(`sync is off for ${REPO} — turn it on in GitHub › Settings`);
   });
@@ -232,7 +233,7 @@ describe('the ladder', () => {
 
   it('409s sync off ahead of the gate: with BM_AGENTS off too, the sync-off sentence wins', async () => {
     const read = readOne(conflicting());
-    writeSyncInterval(REPO, 'off');
+    await app.get(TrackerSyncRepository).write(REPO, 'off');
     process.env.BM_AGENTS = 'off';
     const res = await post({ repo: REPO, number: 7 }).expect(409);
     expect(res.body.error).toBe(`sync is off for ${REPO} — turn it on in GitHub › Settings`);

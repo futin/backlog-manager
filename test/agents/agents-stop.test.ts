@@ -17,6 +17,7 @@ import { stopSessionName } from '../../server/src/agents/prompt.util';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { FakeGithub } from '../helpers/github';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -104,6 +105,7 @@ describe('POST /api/agents/stop', () => {
     // `listenLoopback`, never a bare `listen(0)` — see test/helpers/app.ts
     // and bug-33 for what the wildcard bind does to supertest's dial.
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   }
 
   beforeEach(async () => {

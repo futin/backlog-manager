@@ -80,7 +80,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
 
 /**
  * Jira › Setup › Skills (Jira phase 5, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — the named prompts a Jira card's `Run ▾` or an MR's
- * `Review ▾` can start a session with, beside the built-ins the board always has. It is `jira.json`'s `skills` list, written by the server alone
+ * `Review ▾` can start a session with, beside the built-ins the board always has. It is the Jira settings' `skills` list, written by the server alone
  * (`POST /api/jira/skills`, `/skills/delete`, `/skills/order`).
  *
  * - **Run | Review** (2026-11-20 review-skills spec §2, mock `Review-Skills.dc.html`): a `Segmented` switch counts each group and shows ONE — Run on every
@@ -94,7 +94,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   built-in is `Review bot`, the split's left half on an MR, with no default slot — the bot is always that half; no review skill draws one either, because
  *   the default is what a card's split `Run` starts and a review needs an MR.
  *   `Make default` writes `jiraDefaultAction` — the per-BROWSER setting Jira › Setup › Launch defaults shows as `Jira default action` — through `useSettings`; this
- *   card's server scope does not change that, and the stored `jira.json` is never touched by it.
+ *   card's server scope does not change that, and the stored Jira settings is never touched by it.
  * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus and a stored default
  *   may already point at, and the confirmation says what is lost — which menu stops offering it, per group — rather than "are you sure". Only one row
  *   asks at a time, and asking closes an open editor. The sub-line is the template's
@@ -123,7 +123,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   five `{mr.*}` names.
  *
  * **Every landed write reloads `GET /api/jira`** and the card draws only what that says is stored, never its own optimistic copy, the rule
- * `JiraReposGroup` follows. A refusal (400 with the field's sentence, 404 for a skill another tab removed, 409 for a `jira.json` that cannot be read) is
+ * `JiraReposGroup` follows. A refusal (400 with the field's sentence, 404 for a skill another tab removed, 503 while the Jira settings cannot be read) is
  * shown under the add row in the server's words and changes nothing locally: the typed name and template stay in their fields, and a refused `×` removes
  * no row. A landed write reloads even if this page has gone (`reload` is the shell's, which outlives it), for the reason `JiraBoardSheet`'s save does.
  */

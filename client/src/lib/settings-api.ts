@@ -4,7 +4,7 @@ import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
 import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, TimeZoneSetting } from '../../../shared/types';
 
 /**
- * settings-api.ts — the board-wide display settings stored on the API host (#241). Today one: the shared time zone, `settings/timezone.json`.
+ * settings-api.ts — the board-wide display settings stored on the API host (#241). Today one: the shared time zone, the `timezone` settings document.
  *
  * Its own file rather than beside `fetchWatchdog` in `lib/agents.ts`: that file is the dashboard calls and the watchdog, and a display preference read by
  * every surface on the board has nothing to do with either.

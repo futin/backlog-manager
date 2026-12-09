@@ -33,7 +33,7 @@ export class RegistryService {
   }
 
   /**
-   * The registry as a three-way answer — the shape `readDashboardsFile` uses —
+   * The registry as a three-way answer — the shape `DashboardsRepository.read` once used (`stored` / `default` / `unavailable` now) —
    * so a caller that RENDERS the registry can tell "nothing registered yet"
    * from "the file is broken". Those used to be one branch (#349): a truncated
    * registry.json read as `{ projects: [] }`, the board answered 200 with no

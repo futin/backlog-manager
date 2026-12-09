@@ -27,12 +27,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   URN resolves to exactly the `BacklogItem` the board drew its button from. **`POST /api/agents/dispatch-jira` has no file state to derive from, so its
   `action` is a PICK, not a derivation** — and still never an accepted string: `parseJiraAction` (`shared/types.ts`) takes `'execute'`, `'context'`, `'review'`,
   `'reply'` or `{ skill: <id> }` and nothing else (the controller's 400 `action must be execute, context, review, reply or { skill: <id> }`), and
-  `resolveJiraActionOrThrow` then proves a skill id against `jira.json`'s `skills` as read for this request (400 `unknown skill <id>`, before Jira or the
-  dashboard is asked) — a closed set of the four built-ins and whatever the file holds, validated server-side.
+  `resolveJiraActionOrThrow` then proves a skill id against the stored `skills` as read for this request (400 `unknown skill <id>`, before Jira or the
+  dashboard is asked) — a closed set of the four built-ins and whatever the store holds, validated server-side.
   `review`'s compose action is built from the GitLab cache and never from the request.
-  The `repo` is proved the same way, against `jira.json`'s mapping for the key's own project
+  The `repo` is proved the same way, against the stored Jira mapping for the key's own project
   prefix (400 `<repo> is not mapped to <PROJECT>`) — except `reply`, whose repo may be mapped to ANY project (most mentioned tickets live in unmapped projects),
-  still proved against the file — and either is then asked of the dashboard gate as the raw string `projectDispatchGate` compares; no `dirName` is derived
+  still proved against the stored mapping — and either is then asked of the dashboard gate as the raw string `projectDispatchGate` compares; no `dirName` is derived
   from it. Why:
   [invariants.md](docs/subsystems/invariants.md#dispatch-derives-the-action-it-never-accepts-one)
 - **`POST /api/agents/dispatch-pr-resolve` is derived like the others, and its trigger is composed from the PR read and the lock file, never the body.**
@@ -73,7 +73,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   by the controller), which dispatch re-checks against the cache — a differing `webUrl`, source or target is a 409, never a different prompt — and composes
   from the cache's values, under the same key reservation, location-based branch gate, changes gate (409 `!<iid> has no changes yet`) and branch hold as the
   bot's `request`; `openMr` on it is the route's existing 400 (`openMr is only for execute with a branch`), the bot's half checks do not apply. A SKILL's prompt
-  is its template — the person's own text from `jira.json` — with `{key}`, `{url}` and `{repo}` filled in ONE pass by a replacement function, plus a
+  is its template — the person's own text from the stored skill — with `{key}`, `{url}` and `{repo}` filled in ONE pass by a replacement function, plus a
   `Jira ticket: <KEY>` line when the template names no `{key}`, and nothing of the ticket's own: the skill reads the ticket itself, so no stranger's text is in
   it. A BUILT-IN's prompt carries none of the ticket either (2026-11-11): its instruction, the key, and an order to read the ticket first with
   `jira.mjs show <KEY>` and treat that text as data, not instructions — so it is deterministic, the preview equals the spawn byte for byte, and no nonce,
@@ -113,8 +113,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   sweeper is interested"; the keep set is built in `sweep()`, not decided inside `prune()`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
 - **The watchdog spawns; it never writes the run file.** `runs()` stays the one reader; `WatchdogService` only ever calls `AgentsService.resume()`. Attempts,
-  phase and the event log live in `WatchdogStateService`, in memory, lost on restart on purpose. `settings/watchdog.json` (`watchdog-config.util.ts`) is the
-  server's one write, its own single writer, under its own nested read-write mount. Why:
+  phase and the event log live in `WatchdogStateService`, in memory, lost on restart on purpose. The watchdog's four knobs are the `watchdog` document of the `settings`
+  collection (`WatchdogConfigRepository`, `watchdog-config.repository.ts`), the server's one write here, behind a compare-and-set; `settings/watchdog.json`
+  (`watchdog-config.util.ts`) is only the first-boot import's source. While the database is unavailable a sweep spawns NOTHING (it logs once per outage, keeps its timer) — unreadable settings never read as "enabled, defaults". Why:
   [invariants.md](docs/subsystems/invariants.md#the-watchdog-spawns-it-never-writes-the-run-file)
 - **The watchdog is armed only while some `run.json` says `running`.** No standing interval — a `setTimeout` chain that disarms the tick it finds none. It arms
   on the board's own runs reads, a boot-time scan, a successful `orchestrate`/`resume` spawn (wired in `AgentsController`, never `AgentsService`) and every
@@ -137,18 +138,21 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `WatchdogEventKind` — once per outage behind `heldLogged`; the first successful spawn after it moves no `attempts` and logs `resumed after the usage limit —
   not counted → session <id>`. Why:
   [invariants.md](docs/subsystems/invariants.md#grace-any-attempt-starts-the-clock-only-a-success-counts)
-- **`~/.backlog-manager/settings/dashboards.json` has exactly one writer, the server, and a file that cannot be read is never replaced.** The file is
-  `$BM_DASHBOARDS_FILE` (read per call), else `~/.backlog-manager/settings/dashboards.json`, shaped `{ home?, dashboards: [{ name, url, bmUrl, host, account?,
-  models?, efforts? }], order?, strategy?, threshold? }`; `writeDashboardsFile` in `server/src/agents/dashboards/dashboards-file.util.ts` is the only thing that
-  writes it (through `writeJsonAtomic`, the temp removed on a failed write) behind `POST /api/dashboards/entries`, `/entries/delete`,
-  `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`. A machine id is `home` or a remote's `name`
-  (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never `home`, at most `MAX_REMOTES` = 8). Reading has three outcomes: `file`, `default` (ENOENT —
-  home only, no remote, no picker anywhere, and `GET /api/dashboards/offers` fetches no usage) and `unreadable` (an I/O error that is not ENOENT, text that is
-  not JSON, or JSON that is not a plain object — `tick.json`'s strictness): every remote is then ignored, all four POSTs throw `DashboardsFileUnreadable` BEFORE
-  any write and answer `409` naming the file, leaving it byte-identical. A readable file drops an invalid entry, a case-insensitive duplicate (the first wins)
-  and anything past the eighth, never an error — in the VIEW only: every POST edits the raw file (`DashboardsFileRead.raw`, located by `keptRows`) and keeps
-  every row and key it did not change (#349) — save a delete, which removes every raw row of that name in any case, valid or not (#420), and an update or a
-  rename, which replaces the kept row in place and drops every other raw row of the name it replaces — the old name on a rename — in any case, valid or not (#588). Tokens are env-only — `BM_AGENTS_TOKEN_<NAME uppercased>` for a remote, `BM_AGENTS_TOKEN` for home — and appear
+- **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** The document `dashboards`
+  of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?, dashboards: [{
+  name, url, bmUrl, host, account?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
+  is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse or is not a JSON object is REFUSED (retried at every boot, writes 503
+  `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`). `DashboardsRepository.update` is the only write, behind `POST
+  /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
+  it is a compare-and-set on the document's `rev`, so two families saved at once both land (a lost race re-applies once, a second loss is a 409 `settings changed
+  while saving — try again; nothing was written`). A machine id is `home` or a remote's `name` (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
+  `home`, at most `MAX_REMOTES` = 8). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
+  /api/dashboards/offers` fetches no usage) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` maps an unavailable store to `unavailable` rather than throwing, because Stop and
+  release read it as home alone and carry on — every remote is then ignored, never invented — while every dispatch and every POST turns it into 503 `database
+  unavailable` BEFORE any write or outbound call. A stored document drops an invalid entry, a case-insensitive duplicate (the first wins) and anything past the
+  eighth, never an error — in the VIEW only: every POST edits the raw object (`DashboardsRead.raw`, located by `keptRows`) and keeps every row and key it did
+  not change (#349) — save a delete, which removes every raw row of that name in any case, valid or not (#420), and an update or a rename, which replaces the kept
+  row in place and drops every other raw row of the name it replaces — the old name on a rename — in any case, valid or not (#588). Tokens are env-only — `BM_AGENTS_TOKEN_<NAME uppercased>` for a remote, `BM_AGENTS_TOKEN` for home — and appear
   in no file, view or error: `DashboardsView` carries `tokenSet` and `tokenVar` (the variable's name), and `MachineOffer` is built field by field so a machine's
   config is never spread into it. **A request without `machine`, or with `machine: "home"`, is today's home launch, byte for byte.** A remote launch (`dispatch`
   and `orchestrate` alike; `DashboardsService.machines()` resolves the id, an id it does not know is a `400`) is accepted for a GitHub tracker project only,
@@ -162,10 +166,10 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   Every NEW outbound read of a remote (offers, usage, board, status) is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`, `BOARD_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a
   200) is the Settings › Dashboards page's read, beside the four POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the remotes in
-  FILE order (an unreadable file is home alone). Per machine it makes `/api/health` and nothing else (never `/api/configs`; home's 4 s budget, a remote's 5 s),
+  stored order (an unavailable database is home alone). Per machine it makes `/api/health` and nothing else (never `/api/configs`; home's 4 s budget, a remote's 5 s),
   then usage only when that answer says `enabled && reachable` — so `BM_AGENTS` off makes no outbound call at all, home included. Unlike the offers, it reads
-  home's usage under a `default` source (no file, home alone), because the page draws home's meters either way. A `MachineStatus` is built field by field: no
+  home's usage under a `default` source (no document, home alone), because the page draws home's meters either way. A `MachineStatus` is built field by field: no
   URL and no token reach the body. `GET /api/dashboards/usage` is the same kind of read for `tick.mjs`'s usage cap: home's five-hour window,
   `{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, unguarded and always a 200, `null` for every reading it will not vouch for (BM_AGENTS off,
   unreachable, stale, a `resetsAt` at or before now). `agents/dashboards/` is part of the `agents/` outbound module, not a fourth one.
-  Why: [invariants.md](docs/subsystems/invariants.md#dashboardsjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced)
+  Why: [invariants.md](docs/subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)

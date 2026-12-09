@@ -5,8 +5,10 @@ import { RemoteRunsService } from './remote-runs.service';
 import { RemoteStartingService } from './remote-starting.service';
 import { StartingRunsService } from './starting-runs.service';
 import { combineHolds, readHoldFile, usageHoldFile } from './usage-hold.util';
+import { WatchdogConfigRepository } from './watchdog-config.repository';
 import { WatchdogStateService } from './watchdog-state.service';
-import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload } from '../../../shared/types';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 
 /**
  * Feature-prefixed like AgentsController (`api/agents`), not flat like
@@ -16,17 +18,36 @@ import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPaylo
  */
 @Controller('api/orchestrator')
 export class OrchestratorController {
+  /** Set once a non-database config-read failure was logged, cleared by the next good (or plainly unavailable) read — one line per outage, not per poll. */
+  private configReadFailureLogged = false;
+
   constructor(
     private readonly orchestrator: OrchestratorService,
     private readonly watchdogState: WatchdogStateService,
     private readonly starting: StartingRunsService,
     private readonly remoteRuns: RemoteRunsService,
-    private readonly remoteStarting: RemoteStartingService
+    private readonly remoteStarting: RemoteStartingService,
+    private readonly watchdogConfig: WatchdogConfigRepository
   ) {}
 
   @Get('runs')
-  runs(): OrchestratorRunsPayload {
-    const payload = this.orchestrator.runs();
+  async runs(): Promise<OrchestratorRunsPayload> {
+    // The watchdog's settings, read ONCE for the whole payload (`annotate` derives `enabled`, `maxAttempts` and `exhausted` from this one reading). While
+    // Mongo or the import is not ready the read is `null` and no run carries a `watchdog` strip — this route stays a 200, because it is the board's heartbeat
+    // and the run files it reads are not in Mongo.
+    let config: WatchdogConfig | null = null;
+    try {
+      config = await this.watchdogConfig.read();
+    } catch (e) {
+      // ANY failure leaves the strip off, never a 500: the strip is decoration and this is the heartbeat route (a MongoServerError such as 13 Unauthorized or
+      // 11601 Interrupted maps to no DatabaseUnavailableError and would otherwise 500 every 5 s poll). Logged once per outage, the `syncIntervals` shape.
+      if (!(e instanceof DatabaseUnavailableError)) {
+        if (!this.configReadFailureLogged) console.warn(`watchdog config could not be read, runs carry no watchdog strip: ${e instanceof Error ? e.message : String(e)}`);
+        this.configReadFailureLogged = true;
+      } else this.configReadFailureLogged = false;
+    }
+    if (config !== null) this.configReadFailureLogged = false;
+    const payload = this.orchestrator.runs(config);
     // The one side effect on this otherwise read-only route —
     // OrchestratorService.runs() itself stays pure (see its own comment) —
     // deliberately placed here, AFTER the payload is fully built, rather
@@ -70,7 +91,7 @@ export class OrchestratorController {
     const now = Date.now();
     payload.starting = this.starting.list(payload.runs, now);
     this.starting.sweep(payload.runs, now);
-    payload.remote = this.remoteRuns.list(now);
+    payload.remote = await this.remoteRuns.list(now);
     // Multi-dashboard task 6 — the remote launches still on their way, beside `remote` and never in `starting`, for the reason the comment above keeps
     // the starting pair off `remote`: this pair and that one are deliberately blind to each other. `starting` stays local-only (bug-57: no remote run
     // ever retires a local placeholder), and a remote entry retires only on its OWN machine's landing — the claim or the run carrying that machine's

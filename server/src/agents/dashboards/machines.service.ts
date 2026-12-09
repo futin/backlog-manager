@@ -36,7 +36,7 @@ export class MachinesService {
   ) {}
 
   async read(nowMs: number): Promise<MachinesStatus> {
-    const machines = await Promise.all(this.dashboards.machines().map((m) => this.one(m, nowMs)));
+    const machines = await Promise.all((await this.dashboards.machines()).map((m) => this.one(m, nowMs)));
     return { machines };
   }
 

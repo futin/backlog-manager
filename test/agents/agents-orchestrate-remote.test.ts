@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -19,6 +19,7 @@ import { DEFAULT_MODEL } from '../../shared/agent';
 import type { OrchestratorRun, RemoteRun, ReviewConfig } from '../../shared/types';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import homeSpawnFixture from '../fixtures/orchestrate-home-spawn.json';
@@ -105,15 +106,10 @@ describe('POST /api/agents/orchestrate with a machine', () => {
   const post = (body: Record<string, unknown>) => request(app!.getHttpServer()).post('/api/agents/orchestrate').send(body);
   const runs = () => request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
 
-  /** Writes the settings file (Pro, plus overrides) unless told not to, and boots the app. */
+  /** Seeds the dashboards store (Pro, plus overrides) unless told not to, once the app is up. */
   async function start(pro_: Record<string, unknown> | null = {}): Promise<void> {
-    if (pro_ !== null) {
-      mkdirSync(dirname(settingsFile), { recursive: true });
-      writeFileSync(
-        settingsFile,
-        JSON.stringify({ dashboards: [{ name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'], ...pro_ }] })
-      );
-    }
+    const seed =
+      pro_ === null ? undefined : { dashboards: [{ name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'], ...pro_ }] };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(
@@ -128,6 +124,8 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
+    await readyStore(app, 'dashboards', seed);
     app.get(TrackerPollerService).disarm();
     arm = jest.spyOn(app.get(WatchdogService), 'arm').mockImplementation(() => undefined);
   }
@@ -358,7 +356,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   it("a live remote run on Pro's host 409s a Pro orchestrate, and does not block home", async () => {
     await start();
-    jest.spyOn(app!.get(RemoteRunsService), 'list').mockReturnValue([remoteRun('pro-mac')]);
+    jest.spyOn(app!.get(RemoteRunsService), 'listFrom').mockReturnValue([remoteRun('pro-mac')]);
     await post({ project: trackerPath, machine: 'Pro' }).expect(409, { error: `a run of ${FAKE_REPO} is live on Pro` });
     expect(spawnsOf(pro)).toEqual([]);
     await post({ project: trackerPath }).expect(201, { sessionId: 'sess-home' });
@@ -366,7 +364,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   it("a remote run on ANOTHER machine's host does not block a Pro orchestrate", async () => {
     await start();
-    jest.spyOn(app!.get(RemoteRunsService), 'list').mockReturnValue([remoteRun('a@x'), remoteRun(null)]);
+    jest.spyOn(app!.get(RemoteRunsService), 'listFrom').mockReturnValue([remoteRun('a@x'), remoteRun(null)]);
     await post({ project: trackerPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
   });
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { PullRequestsService } from '../../server/src/tracker/pulls.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FAKE_REPO, FakeGithub } from '../helpers/github';
 import { makeProject } from '../helpers/store';
@@ -19,20 +19,14 @@ import type { RegistryService } from '../../server/src/registry/registry.service
 const NOW = 1_700_000_000_000;
 const dirs: string[] = [];
 const savedToken = process.env[GITHUB_TOKEN_ENV];
-const savedSyncFile = process.env.BM_TRACKER_SYNC_FILE;
 
 beforeEach(() => {
   process.env[GITHUB_TOKEN_ENV] = 'tok';
-  const settings = mkdtempSync(join(tmpdir(), 'bm-prs-read-one-'));
-  dirs.push(settings);
-  process.env.BM_TRACKER_SYNC_FILE = join(settings, 'tracker-sync.json');
 });
 
 afterEach(() => {
   if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
   else process.env[GITHUB_TOKEN_ENV] = savedToken;
-  if (savedSyncFile === undefined) delete process.env.BM_TRACKER_SYNC_FILE;
-  else process.env.BM_TRACKER_SYNC_FILE = savedSyncFile;
 });
 
 afterAll(() => {
@@ -55,28 +49,29 @@ function rig() {
   gh.addPr(FAKE_REPO, { number: 7 });
   const paths = { x1: githubProject(FAKE_REPO), x2: githubProject(FAKE_REPO) };
   const registry = registryOf(paths.x1, paths.x2);
+  const store = fakeSyncStore();
   const client = new GithubClient(gh.fetch);
-  const poller = new TrackerPollerService(registry, client);
-  return { gh, prs: new PullRequestsService(registry, client, poller), paths };
+  const poller = new TrackerPollerService(registry, client, store.repo);
+  return { gh, store, prs: new PullRequestsService(registry, client, poller), paths };
 }
 
 const reads = (gh: FakeGithub): number => gh.graphqlCalls('PullRequest').length;
 
 describe('PullRequestsService.projectFor', () => {
-  it('answers the FIRST registered path for a repo two projects share', () => {
+  it('answers the FIRST registered path for a repo two projects share', async () => {
     const { prs, paths } = rig();
-    expect(prs.projectFor(FAKE_REPO)).toEqual({ ok: true, path: paths.x1 });
+    expect(await prs.projectFor(FAKE_REPO)).toEqual({ ok: true, path: paths.x1 });
   });
 
-  it('refuses a repo no registered project resolves to with 404', () => {
+  it('refuses a repo no registered project resolves to with 404', async () => {
     const { prs } = rig();
-    expect(prs.projectFor('acme/none')).toEqual({ ok: false, status: 404, error: 'acme/none is not the repo of a registered GitHub project' });
+    expect(await prs.projectFor('acme/none')).toEqual({ ok: false, status: 404, error: 'acme/none is not the repo of a registered GitHub project' });
   });
 
-  it("refuses a repo whose sync is off with 409 and the poller's sentence", () => {
-    const { prs } = rig();
-    writeSyncInterval(FAKE_REPO, 'off');
-    expect(prs.projectFor(FAKE_REPO)).toEqual({ ok: false, status: 409, error: 'sync is off for futin/x — turn it on in GitHub › Settings' });
+  it("refuses a repo whose sync is off with 409 and the poller's sentence", async () => {
+    const { prs, store } = rig();
+    store.set(FAKE_REPO, 'off');
+    expect(await prs.projectFor(FAKE_REPO)).toEqual({ ok: false, status: 409, error: 'sync is off for futin/x — turn it on in GitHub › Settings' });
   });
 });
 

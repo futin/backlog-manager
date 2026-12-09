@@ -6,7 +6,7 @@ import { dashboardsFile } from '../../server/src/agents/dashboards/dashboards-fi
 import { gitlabSyncFile } from '../../server/src/gitlab/sync-config.util';
 import { jiraConfigFile } from '../../server/src/jira/config.util';
 import { jiraLinksFile } from '../../server/src/jira/links.store';
-import { jiraMentionsFile } from '../../server/src/jira/mentions.store';
+import { jiraMentionsFile } from '../../server/src/jira/mentions-file';
 import { controlHome } from '../../server/src/orchestrator/pause-control.util';
 import { watchdogFile } from '../../server/src/orchestrator/watchdog-config.util';
 import { headlessFile } from '../../server/src/settings/headless-config.util';
@@ -18,7 +18,8 @@ import { syncConfigFile } from '../../server/src/tracker/sync-config.util';
 /**
  * Every file the server writes must sit in a directory the compose stack mounts READ-WRITE. `~/.backlog-manager` is mounted `:ro` and only its `settings/`
  * subtree read-write, so a writer that defaults anywhere else fails every save in the stack with EROFS — and the store that hit this (`jira-links.json`,
- * 2026-11-04) caught and logged the error by contract, so for its whole life it was memory only and every restart dropped every link and unlink.
+ * 2026-11-04) caught and logged the error by contract, so for its whole life it was memory only and every restart dropped every link and unlink. (That store is
+ * in Mongo now; its file is only the first-boot import's source, which the migration row below covers.)
  *
  * Two halves, so neither a moved mount nor a new writer can slip past: the table below resolves each writer's DEFAULT path (no override variable set) and
  * checks the most specific `docker-compose.yml` mount covering it is read-write; and a scan of `server/src` fails on any file that writes (`writeJsonAtomic`,
@@ -29,18 +30,21 @@ const ROOT = join(__dirname, '..', '..');
 
 /** Each writing module, by path under `server/src`, and the default path(s) it writes to. */
 const WRITERS: Record<string, string[]> = {
-  'agents/dashboards/dashboards-file.util.ts': [dashboardsFile({})],
-  'gitlab/sync-config.util.ts': [gitlabSyncFile({})],
-  'jira/config.util.ts': [jiraConfigFile({})],
-  'jira/links.store.ts': [jiraLinksFile({})],
-  'jira/mentions.store.ts': [jiraMentionsFile({})],
+  // The first-boot import renames each imported file to `<name>.migrated-<ISO>`; Tasks 3-8 take the rows of the utils they stop writing out of this table.
+  'database/migration.service.ts': [
+    dashboardsFile({}),
+    gitlabSyncFile({}),
+    jiraConfigFile({}),
+    jiraLinksFile({}),
+    jiraMentionsFile({}),
+    watchdogFile({}),
+    timeZoneFile({}),
+    syncConfigFile({})
+  ],
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],
-  'orchestrator/watchdog-config.util.ts': [watchdogFile({})],
   'settings/review-config.util.ts': [reviewFile({})],
   'settings/headless-config.util.ts': [headlessFile({})],
-  'settings/timezone-config.util.ts': [timeZoneFile({})],
-  'tick/tick-breaker.util.ts': [tickFile({})],
-  'tracker/sync-config.util.ts': [syncConfigFile({})]
+  'tick/tick-breaker.util.ts': [tickFile({})]
 };
 
 /** The one helper every writer goes through; it writes wherever it is told and has no default of its own. */

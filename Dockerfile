@@ -77,7 +77,7 @@ ENV PNPM_CONFIG_STORE_DIR=/pnpm/store
 # pnpm-workspace.yaml belongs here too, not just alongside the source: it holds
 # the allowBuilds list, and without it esbuild installs with its postinstall
 # script skipped — which shows up much later as Vite failing to start rather
-# than as an install error. esbuild is the only entry: this repo has no
-# database, so nothing else here has an install script worth running.
+# than as an install error. esbuild is the only entry: the repo does use Mongo,
+# but mongodb-memory-server is set false in allowBuilds (a mongod download for jest is not wanted in the image).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile

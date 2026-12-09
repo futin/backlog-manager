@@ -3,7 +3,6 @@ import { Body, Controller, Get, HttpCode, HttpException, Post, Query, UseGuards 
 
 import type { DashboardsView, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
 import { SameOriginPostGuard } from '../../origin.guard';
-import { DashboardsFileUnreadable } from './dashboards-file.util';
 import { DashboardsService } from './dashboards.service';
 import { MachinesService } from './machines.service';
 import { OffersService } from './offers.service';
@@ -17,8 +16,8 @@ import { UsageHoldService } from './usage-hold.service';
  * `DashboardsView`, so the card draws the server's value rather than an optimistic one.
  *
  * The view carries each entry's URLs and never a token (`DashboardsService.view`). Body validation lives in the service next to the file rules it shares with
- * the reader; this controller owns only the status mapping, as `tick.controller.ts` does: a malformed request is a 400, an unknown entry a 404, an unreadable
- * `dashboards.json` a 409 naming the file.
+ * the reader; this controller owns nothing of it — a malformed request is a 400 and an unknown entry a 404 (both thrown by the service), a store that is
+ * unavailable a 503 and a save that lost its race twice a 409 (both from the global filters).
  */
 @Controller('api/dashboards')
 export class DashboardsController {
@@ -30,7 +29,7 @@ export class DashboardsController {
   ) {}
 
   @Get()
-  list(): DashboardsView {
+  list(): Promise<DashboardsView> {
     return this.dashboards.view();
   }
 
@@ -67,38 +66,28 @@ export class DashboardsController {
   @UseGuards(SameOriginPostGuard)
   @Post('entries')
   @HttpCode(200)
-  upsert(@Body() body: unknown): DashboardsView {
-    return this.guarded(() => this.dashboards.upsertEntry(body));
+  upsert(@Body() body: unknown): Promise<DashboardsView> {
+    return this.dashboards.upsertEntry(body);
   }
 
   @UseGuards(SameOriginPostGuard)
   @Post('entries/delete')
   @HttpCode(200)
-  remove(@Body() body: unknown): DashboardsView {
-    return this.guarded(() => this.dashboards.deleteEntry(body));
+  remove(@Body() body: unknown): Promise<DashboardsView> {
+    return this.dashboards.deleteEntry(body);
   }
 
   @UseGuards(SameOriginPostGuard)
   @Post('home')
   @HttpCode(200)
-  home(@Body() body: unknown): DashboardsView {
-    return this.guarded(() => this.dashboards.setHome(body));
+  home(@Body() body: unknown): Promise<DashboardsView> {
+    return this.dashboards.setHome(body);
   }
 
   @UseGuards(SameOriginPostGuard)
   @Post('settings')
   @HttpCode(200)
-  settings(@Body() body: unknown): DashboardsView {
-    return this.guarded(() => this.dashboards.setSettings(body));
-  }
-
-  /** `DashboardsFileUnreadable` is a state of the file a person has to repair by hand: 409, naming it. Anything else (a failed write) stays the 500 it is. */
-  private guarded(run: () => DashboardsView): DashboardsView {
-    try {
-      return run();
-    } catch (e) {
-      if (e instanceof DashboardsFileUnreadable) throw new HttpException({ error: e.message }, 409);
-      throw e;
-    }
+  settings(@Body() body: unknown): Promise<DashboardsView> {
+    return this.dashboards.setSettings(body);
   }
 }

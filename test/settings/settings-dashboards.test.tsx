@@ -1109,38 +1109,13 @@ describe('DashboardsPage', () => {
   });
 
   describe('the footer', () => {
-    it('names the file and carries the lead line, once', async () => {
+    it('says where the values live and carries the lead line, once', async () => {
       stubFetch();
       await renderPage();
-      expect(screen.getByText('/home/me/.backlog-manager/settings/dashboards.json').closest('.dash-page-foot')).not.toBeNull();
+      expect(screen.getByText("Stored in the API host's database").closest('.dash-page-foot')).not.toBeNull();
       expect(
         screen.getAllByText('Listed in prefer order — move a machine with ↑ ↓. Tokens are never entered here: each is an environment variable, set in .env.')
       ).toHaveLength(1);
-    });
-  });
-
-  describe('an unreadable file', () => {
-    it('disables every control and names the file and the fix', async () => {
-      stubFetch({ get: viewOf({ source: 'unreadable', dashboards: [], order: ['home'] }) });
-      await renderPage();
-
-      const hint = screen.getByText(/cannot be read/);
-      expect(hint).toHaveTextContent(/dashboards\.json.*cannot be read.*by hand/);
-      expect(names()).toEqual(['Home']);
-      expect(screen.getByRole('button', { name: 'Add dashboard' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Edit Home' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Move Home up' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Move Home down' })).toBeDisabled();
-      for (const r of screen.getAllByRole('radio')) expect(r).toBeDisabled();
-      expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toBeDisabled();
-    });
-
-    it('sends nothing when the threshold is typed into the disabled field', async () => {
-      const fn = stubFetch({ get: viewOf({ source: 'unreadable', dashboards: [], order: ['home'] }) });
-      await renderPage();
-      await userEvent.type(screen.getByRole('spinbutton', { name: 'Threshold' }), '9');
-      await userEvent.tab();
-      expect(posts(fn)).toHaveLength(0);
     });
   });
 });

@@ -6,8 +6,10 @@ import { RemoteRunsService } from './remote-runs.service';
 import { RemoteStartingService } from './remote-starting.service';
 import { StartingRunsService } from './starting-runs.service';
 import { TrackerSyncController } from './tracker-sync.controller';
+import { WatchdogConfigRepository } from './watchdog-config.repository';
 import { WatchdogStateService } from './watchdog-state.service';
 import { RegistryModule } from '../registry/registry.module';
+import { SettingsModule } from '../settings/settings.module';
 import { TrackerModule } from '../tracker/tracker.module';
 
 /**
@@ -40,6 +42,9 @@ import { TrackerModule } from '../tracker/tracker.module';
  * `RemoteRunsService` is exported beside it (task 6) for `AgentsService.orchestrate`'s live-remote-run 409: `OrchestratorService.runs()` always answers
  * `remote: []`, so the claim-derived runs are only reachable through this service.
  *
+ * `WatchdogConfigRepository` (Mongo, the `watchdog` settings document) is provided and exported here for the sweeper and the status/save routes in `AgentsModule`
+ * and read by `OrchestratorController` for the runs payload; `SettingsModule` is imported for the shared collection and imports no feature module, so the edge is one way.
+ *
  * `TrackerSyncController` (#17, `POST /api/trackers/sync`) is here rather than in `TrackerModule` because its off-under-a-live-run 409 needs the two
  * services above, and `TrackerModule` providing them would be a module cycle — see the controller's header.
  */
@@ -47,9 +52,9 @@ import { TrackerModule } from '../tracker/tracker.module';
   // `TrackerModule` for the poller's cached comments, which `RemoteRunsService`
   // derives other machines' runs from (task-48). No cycle: `TrackerModule`
   // imports only `RegistryModule`.
-  imports: [RegistryModule, TrackerModule],
+  imports: [RegistryModule, TrackerModule, SettingsModule],
   controllers: [OrchestratorController, TrackerSyncController],
-  providers: [OrchestratorService, RemoteRunsService, RemoteStartingService, StartingRunsService, WatchdogStateService],
-  exports: [OrchestratorService, RemoteRunsService, RemoteStartingService, StartingRunsService, WatchdogStateService]
+  providers: [OrchestratorService, RemoteRunsService, RemoteStartingService, StartingRunsService, WatchdogConfigRepository, WatchdogStateService],
+  exports: [OrchestratorService, RemoteRunsService, RemoteStartingService, StartingRunsService, WatchdogConfigRepository, WatchdogStateService]
 })
 export class OrchestratorModule {}

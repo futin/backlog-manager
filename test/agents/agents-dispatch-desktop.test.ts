@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -11,6 +11,7 @@ import { DispatchRecordsService } from '../../server/src/items/dispatch-records.
 import { desktopSpawnError } from '../../server/src/agents/desktop.util';
 import { finishClause } from '../../shared/agent';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 
 /**
@@ -69,12 +70,10 @@ describe('desktop launches through POST /api/agents/dispatch', () => {
       { leaf: 'bugs/open', filename: 'bug-2-a-known-bug.md', content: GROOMED_BUG },
       { leaf: 'out-of-scope', filename: 'oos-1-declined.md', content: OOS }
     ]);
-    // An empty run-state home, so no case reads the developer's real runs; and a dashboards file naming one remote, for the home-only rule.
+    // An empty run-state home, so no case reads the developer's real runs; and a dashboards store naming one remote, for the home-only rule.
     tmpRoot = mkdtempSync(join(tmpdir(), 'bm-dispatch-desktop-'));
     process.env.BM_ORCH_HOME = join(tmpRoot, 'orchestrator');
-    const dashboards = join(tmpRoot, 'dashboards.json');
-    writeFileSync(dashboards, JSON.stringify({ dashboards: [{ name: 'Pro', url: 'http://pro.test:4173', bmUrl: 'http://pro.test:4322', host: 'pro' }] }));
-    process.env.BM_DASHBOARDS_FILE = dashboards;
+    process.env.BM_DASHBOARDS_FILE = join(tmpRoot, 'dashboards.json');
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_URL = 'http://dash.test:4173';
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -84,6 +83,7 @@ describe('desktop launches through POST /api/agents/dispatch', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'dashboards', { dashboards: [{ name: 'Pro', url: 'http://pro.test:4173', bmUrl: 'http://pro.test:4322', host: 'pro' }] });
   });
 
   afterEach(async () => {

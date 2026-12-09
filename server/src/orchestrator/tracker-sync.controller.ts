@@ -7,12 +7,12 @@ import type { SourceSummary } from '../items/sources/source';
 import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
 import { TrackerPollerService } from '../tracker/poller.service';
-import { SyncConfigUnreadableError, writeSyncInterval } from '../tracker/sync-config.util';
-import { isSyncInterval } from '../../../shared/types';
+import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
+import { DEFAULT_SYNC_INTERVAL, isSyncInterval } from '../../../shared/types';
 
 /**
- * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto `settings/tracker-sync.json`, which
- * `writeSyncInterval` owns; this handler validates, refuses, writes and re-arms, and never touches the file itself.
+ * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto the `trackerSync` collection, which
+ * `TrackerSyncRepository` owns; this handler validates, refuses, writes and re-arms, and never touches the store itself.
  *
  * **Why it lives in `OrchestratorModule` and not beside `GET /api/trackers`** (plan amendment 3): the 409 below needs `OrchestratorService` (the run files)
  * and `StartingRunsService` (the in-memory starting entries), and both are provided here. `TrackerModule` is imported BY this module, so hosting the route
@@ -32,7 +32,8 @@ export class TrackerSyncController {
   constructor(
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
-    private readonly orchestrator: OrchestratorService
+    private readonly orchestrator: OrchestratorService,
+    private readonly syncRepo: TrackerSyncRepository
   ) {}
 
   /**
@@ -40,12 +41,12 @@ export class TrackerSyncController {
    * `summary()` — the same fields a `GET /api/trackers` row carries — so GitHub › Settings' Sync card can show the server's value rather than an optimistic one.
    *
    * The checks run in the table's order, each its own status: a malformed request is a 400 before anything is looked up, an unconnected repo a 404 before
-   * any run is read, and the 409 only for `off` — or, for any interval, for a `tracker-sync.json` that exists but does not parse (#270).
+   * any run is read, and the 409 only for `off` — or, for any interval, for a store that cannot be written (503, #270).
    */
   @UseGuards(SameOriginPostGuard)
   @Post('sync')
   @HttpCode(200)
-  sync(@Body() body: unknown): SourceSummary {
+  async sync(@Body() body: unknown): Promise<SourceSummary> {
     const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { repo?: unknown; interval?: unknown }) : null;
     if (b === null || typeof b.repo !== 'string' || !isRepo(b.repo)) throw new HttpException({ error: 'repo must be owner/name' }, 400);
     const repo = b.repo;
@@ -58,17 +59,34 @@ export class TrackerSyncController {
       if (blocker !== null) throw new HttpException({ error: blocker }, 409);
     }
 
-    // A file that exists but does not parse is left alone and answered 409 (#270): replacing it would drop every other repo's setting. The message names
-    // the file and says nothing was written; any other throw is a failed write, and Nest's 500 is the honest answer for that.
-    try {
-      writeSyncInterval(repo, interval);
-    } catch (e) {
-      if (e instanceof SyncConfigUnreadableError) throw new HttpException({ error: e.message }, 409);
-      throw e;
+    // The store down answers 503 `database unavailable`, and a `tracker-sync.json` that could not be imported answers the import-refusal copy (503) — the store is
+    // left alone either way (#270: replacing it would drop every other repo's setting). Any other throw is a failed write, and Nest's 500 is the honest answer.
+    const previous = interval === 'off' ? ((await this.syncRepo.readAll()).get(repo) ?? DEFAULT_SYNC_INTERVAL) : null;
+    await this.syncRepo.write(repo, interval);
+    // The check above and the write are no longer one event-loop turn: an orchestrate POST for a project on this repo can read its `syncOffBlock` before this
+    // write commits, pass it, and add a starting entry this handler already looked past — a run that would park at its first write. Check again now that the
+    // `off` is visible to every later reader, and put the old interval back; whatever starts after this write sees `off` and refuses itself.
+    if (previous !== null) {
+      const raced = this.liveRunOn(repo);
+      if (raced !== null) {
+        // The revert can fail too (the store dropped between the two writes). The answer stays the 409 — the race is what the caller must hear — but it
+        // says the `off` stuck, because the run it raced will park at its first write until someone sets the interval again.
+        const restored = await this.syncRepo.write(repo, previous).then(
+          () => true,
+          (err: unknown) => {
+            console.warn(`tracker-sync: ${repo}: could not restore sync ${previous} after a raced off: ${err instanceof Error ? err.message : String(err)}`);
+            return false;
+          }
+        );
+        throw new HttpException(
+          { error: restored ? raced : `${raced} — and sync stayed off: the previous interval could not be restored, set it again in GitHub › Settings` },
+          409
+        );
+      }
     }
     // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the
     // last live repo off (`arm()` clears the timer when `shouldPoll` is false).
-    this.poller.arm();
+    await this.poller.arm();
     return this.poller.summary(repo);
   }
 

@@ -1,4 +1,6 @@
 import { rmSync } from 'node:fs';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -13,6 +15,7 @@ import { renderClaim } from '../../server/src/tracker/claim';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
 import type { ClaimRecord, ClaimResult, ClaimRun, ItemsIndex } from '../../shared/types';
 
@@ -78,7 +81,7 @@ async function build(): Promise<void> {
   dirs.push(trackerPath);
 
   delete process.env[GITHUB_TOKEN_ENV];
-  const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(makeRegistry([{ name: 'gamma', path: trackerPath }]))
     .overrideProvider(GithubClient)
@@ -87,6 +90,7 @@ async function build(): Promise<void> {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
   app.get(TrackerPollerService).disarm();
   process.env[GITHUB_TOKEN_ENV] = TOKEN;
@@ -296,7 +300,7 @@ describe('failures', () => {
     await sweep();
 
     expect(cachedIds()).toEqual([100, 150, 200]);
-    expect(poller().summary(FAKE_REPO).access).toBe('rate-limited');
+    expect((await poller().summary(FAKE_REPO)).access).toBe('rate-limited');
     // #5 is asked first (ascending) and fails; #6 is never asked.
     expect(issueReads().slice(before).map((c) => c.url.match(/\/issues\/(\d+)\//)?.[1])).toEqual(['5']);
   });
@@ -308,7 +312,7 @@ describe('failures', () => {
     await sweep();
 
     expect(cachedIds()).toEqual([]);
-    expect(poller().summary(FAKE_REPO).access).toBe('ok');
+    expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
   });
 });
 

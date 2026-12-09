@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -11,6 +8,7 @@ import { JiraPollerService, SWEEP_FLOOR_MS } from '../../server/src/jira/poller.
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue } from '../helpers/jira';
+import { readyStore } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
 
 /**
@@ -18,13 +16,12 @@ import { makeRegistry } from '../helpers/store';
  * because the configuration is the describe. `Date.now` is shifted by `skew` so a case can step past the floor (or stay inside it) without sleeping.
  */
 
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 const ON = { id: 'b_0123abcd', name: 'On', roots: ['PAY-120'], queries: [], interval: '1m' };
 const ON2 = { id: 'b_0123abce', name: 'On too', roots: ['PAY-120'], queries: [], interval: '5m' };
 const OFF = { id: 'b_0123abcf', name: 'Off', roots: ['PAY-999'], queries: [], interval: 'off' };
 
 let saved: Record<string, string | undefined>;
-let dir: string;
 let fake: FakeJira;
 let app: INestApplication;
 let skew = 0;
@@ -34,9 +31,6 @@ async function build(name: string, boards: unknown[], on = true): Promise<void> 
   process.env.BM_JIRA_SITE = on ? 'acme.atlassian.net' : '';
   process.env.BM_JIRA_EMAIL = on ? 'ada@example.com' : '';
   process.env.BM_JIRA_TOKEN = on ? 't0k3n-SECRET' : '';
-  const file = join(dir, `${name}.json`);
-  process.env.BM_JIRA_FILE = file;
-  writeFileSync(file, JSON.stringify({ boards }));
   fake = new FakeJira();
   for (const key of ['PAY-120', 'PAY-999']) {
     fake.issues.set(key, makeRawIssue({ key, fields: { issuetype: { name: 'Epic', hierarchyLevel: 1, subtask: false } } }));
@@ -49,6 +43,7 @@ async function build(name: string, boards: unknown[], on = true): Promise<void> 
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira', { boards });
   await listenLoopback(app);
   await app.get(JiraPollerService).tick();
 }
@@ -66,7 +61,6 @@ const pastFloor = () => (skew += SWEEP_FLOOR_MS + 1_000);
 
 beforeAll(() => {
   saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-sweep-'));
 });
 beforeEach(() => {
   skew = 0;
@@ -81,7 +75,6 @@ afterAll(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  rmSync(dir, { recursive: true, force: true });
 });
 
 describe('POST /api/jira/sweep', () => {

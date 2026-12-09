@@ -1,4 +1,19 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+
 import { claimTmpRoot } from './tmp-root';
+
+/** Held on `globalThis` for `global-teardown.ts`, not in a module binding: jest does not promise setup and teardown share a module instance, only a process. */
+const HELD = '__bmTestMongo';
+
+export async function stopTestMongo(): Promise<void> {
+  const held = globalThis as unknown as Record<string, MongoMemoryReplSet | undefined>;
+  await held[HELD]?.stop();
+  held[HELD] = undefined;
+}
+
 
 /**
  * What has to happen BEFORE the jest runtime boots: pin the timezone,
@@ -52,4 +67,16 @@ export default async function globalSetup(): Promise<void> {
   // Second job, same reason it lives here: `TMPDIR` must be set on the real `process.env` for `os.tmpdir()` to see it. Every suite's `mkdtempSync` then
   // lands inside one per-run root that `global-teardown.ts` removes (#243 — `tmp-root.ts` has the incident and the reasoning).
   process.env.BM_JEST_TMP_ROOT = claimTmpRoot();
+  // Third job: the one memory replica set every suite file's own database lives on (spec "Testing"). A replica set, not a bare `mongod`, because the code under
+  // test uses transactions and the settings writer's compare-and-swap. Started once here and published through the REAL `process.env`, like `TZ` above: forked
+  // workers inherit it. The base is split in two because each suite file appends its own database name between them (`test/helpers/env.ts`, `mongo.ts`).
+  // The binary is cached under `~/.cache/mongodb-binaries` (what CI caches), not the default `node_modules/.cache`, which a clean install wipes.
+  process.env.MONGOMS_DOWNLOAD_DIR ||= join(homedir(), '.cache', 'mongodb-binaries');
+  const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  (globalThis as unknown as Record<string, MongoMemoryReplSet>)[HELD] = replSet;
+  const uri = new URL(replSet.getUri());
+  process.env.BM_TEST_MONGO_BASE = `mongodb://${uri.host}/`;
+  process.env.BM_TEST_MONGO_QUERY = uri.search.replace(/^\?/, '');
+  // The developer's real home, captured while it is still real: a suite may repoint `HOME`, and `test/guards/test-mongo.test.ts` needs the original.
+  process.env.BM_TEST_REAL_HOME = homedir();
 }

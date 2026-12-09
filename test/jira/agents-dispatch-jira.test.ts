@@ -15,6 +15,7 @@ import * as refsUtil from '../../server/src/jira/refs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import type { DashboardRow, GitlabMr, GitlabReview, JiraRefBranch, JiraRepoRefs, JiraStatusPayload } from '../../shared/types';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
@@ -33,7 +34,7 @@ import { makeRegistry } from '../helpers/store';
  */
 
 const REPO = '/work/pay';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
 const SKILL = { id: 's_0123abcd', name: 'Review it', prompt: 'Review {key} in {repo}, then stop.' };
 const START = { id: '31', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } };
 // `execute` needs a branch (spec §5.3): a new one, cut from `develop`. `/work/pay` is no directory, so the refs read finds it `available: false` and makes no
@@ -117,8 +118,10 @@ function stubDashboard(opts: Dashboard = {}): Sent {
   return sent;
 }
 
+/** What the Jira settings hold in the next app `build` makes (it seeds them through the importer once `app.init()` is done). */
+let jiraRaw: Record<string, unknown> = {};
 function writeConfig(over: Record<string, unknown> = {}): void {
-  writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ repos: { PAY: [REPO] }, skills: [SKILL], ...over }));
+  jiraRaw = { repos: { PAY: [REPO] }, skills: [SKILL], ...over };
 }
 
 /** The comment text every seeded mention carries — distinctive, so a case can prove it never reaches a prompt. */
@@ -172,6 +175,9 @@ async function build(opts: { failNext?: FailNext; mentions?: string[] } = {}): P
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira', jiraRaw);
+  await readyStore(app, 'jira-links');
+  await readyStore(app, 'jira-mentions');
   await listenLoopback(app);
   await app.get(JiraPollerService).tick();
   fake.failNext = null;
@@ -198,7 +204,6 @@ beforeEach(() => {
   process.env.BM_JIRA_SITE = 'acme.atlassian.net';
   process.env.BM_JIRA_EMAIL = 'ada@example.com';
   process.env.BM_JIRA_TOKEN = 't0k3n-SECRET';
-  process.env.BM_JIRA_FILE = join(dir, `jira-${Math.random().toString(16).slice(2)}.json`);
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -278,19 +283,11 @@ describe('refusals before the reservation — no Jira write, no spawn, nothing r
     untouched();
   });
 
-  it('409 when jira.json cannot be read, ahead of an unknown skill', async () => {
-    writeFileSync(process.env.BM_JIRA_FILE!, '{ not json');
-    // The config reader warns about the unparseable file, which is the behaviour under test here — asserted, not merely silenced, so this one intended warning
-    // stops cluttering the run's log without hiding a stray one anywhere else (#668).
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const res = await post({ ...BODY, ...NONE, action: { skill: 's_ffffffff' } }).expect(409);
-      expect(res.body.error).toMatch(/jira\.json does not parse as JSON — fix or delete it by hand/);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0][0])).toMatch(/does not parse as JSON/);
-    } finally {
-      warn.mockRestore();
-    }
+  it('503 database unavailable when the Jira settings cannot be read, ahead of an unknown skill and with nothing reserved', async () => {
+    await withMongoDown(app, async () => {
+      const res = await post({ ...BODY, ...NONE, action: { skill: 's_ffffffff' } }).expect(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
+    });
     untouched();
   });
 
@@ -1155,8 +1152,9 @@ describe('review', () => {
     const skillBody = (over: Record<string, unknown> = {}): Record<string, unknown> =>
       body({ action: { skill: REVIEWER.id }, half: undefined, mr: sentMr(), ...over });
 
-    beforeEach(() => {
+    beforeEach(async () => {
       writeConfig({ repos: { PAY: [MAIN, CLONE] }, skills: [SKILL, REVIEWER] });
+      await readyStore(app, 'jira', jiraRaw);
       seed(mr({ keys: ['PAY-2', 'PAY-3'] }));
       seed(mr({ iid: 43, webUrl: `https://gitlab.test/${PROJECT}/-/merge_requests/43`, sourceBranch: 'pay-9-other', keys: ['PAY-2'] }));
     });
@@ -1371,8 +1369,9 @@ describe('review', () => {
       return { open, reached };
     };
 
-    beforeEach(() => {
+    beforeEach(async () => {
       writeConfig({ repos: { TIMIFY: [MICRO] }, skills: [SKILL, T_REVIEWER] });
+      await readyStore(app, 'jira', jiraRaw);
       fake.issues.set(KEY, makeRawIssue({ key: KEY }));
       fake.issues.set(OTHER, makeRawIssue({ key: OTHER }));
       seed(tmr());

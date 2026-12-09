@@ -1,17 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HttpException } from '@nestjs/common';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import type { Connection } from 'mongoose';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { AgentsController } from '../../server/src/agents/agents.controller';
+import { MigrationService } from '../../server/src/database/migration.service';
+import { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
+import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { resetStore, seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
@@ -51,6 +57,8 @@ describe('the two watchdog routes', () => {
   let tmpRoot: string;
   let orchRoot: string;
   let configFile: string;
+  let pendingConfig: unknown;
+  let dbN = 0;
   const env = { ...process.env };
   const realFetch = global.fetch;
 
@@ -76,7 +84,16 @@ describe('the two watchdog routes', () => {
     return { spawns: () => sent.filter((s) => s.url.endsWith('/api/spawn')) };
   }
 
-  async function createApp(): Promise<INestApplication> {
+  /**
+   * `freshDb` gives the case a database of its own: an import is recorded once per database, so a case that boots with a `watchdog.json` on disk (the bad-file
+   * case) needs a database that has never imported. Every other case shares the suite file's database and seeds through `seedStore`.
+   */
+  async function createApp({ freshDb = false }: { freshDb?: boolean } = {}): Promise<INestApplication> {
+    if (freshDb) {
+      const url = new URL(testMongoUrl());
+      url.pathname = `${url.pathname}-w${dbN++}`;
+      process.env.BM_MONGO_URL = url.toString();
+    }
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(makeRegistry([{ name: 'alpha', path: projectPath }]))
@@ -85,6 +102,12 @@ describe('the two watchdog routes', () => {
     await created.init();
     await listenLoopback(created);
     app = created;
+    // Connected, then one import pass: a good or absent file leaves the store ready, a bad one leaves it refusing.
+    await created.get<Connection>(getConnectionToken()).asPromise();
+    await created.get(MigrationService).run();
+    // The shared database remembers the previous case's saves: start from a clean store (its file, in this case's own temp root, does not exist).
+    if (!freshDb) await resetStore(created, 'watchdog');
+    if (pendingConfig !== undefined) await seedStore(created, 'watchdog', pendingConfig);
     return created;
   }
 
@@ -98,13 +121,15 @@ describe('the two watchdog routes', () => {
     writeRunFile(orchRoot, run.project, run);
   }
 
-  function writeConfig(raw: unknown): void {
-    mkdirSync(dirname(configFile), { recursive: true });
-    writeFileSync(configFile, JSON.stringify(raw, null, 2));
+  /** What the case wants stored: seeded at once when the app is up, else right after the next `createApp`. */
+  async function writeConfig(raw: unknown): Promise<void> {
+    if (app) await seedStore(app, 'watchdog', raw);
+    else pendingConfig = raw;
   }
 
-  function readConfigFile(): unknown {
-    return JSON.parse(readFileSync(configFile, 'utf8'));
+  /** The stored `watchdog` document's value, or `undefined` when nothing is stored. */
+  async function stored(): Promise<unknown> {
+    return (await app!.get(SettingsRepository).get('watchdog'))?.value;
   }
 
   /** A run whose heartbeat is 20 minutes old — past RUN_STALE_MS (15m), so
@@ -129,6 +154,7 @@ describe('the two watchdog routes', () => {
 
     process.env.BM_ORCH_HOME = orchRoot;
     process.env.BM_WATCHDOG_FILE = configFile;
+    pendingConfig = undefined;
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_URL = 'http://dash.test:4173';
     process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -154,6 +180,8 @@ describe('the two watchdog routes', () => {
   it('reports idle with the default config, nothing watched, and the boot idle event', async () => {
     stubDashboard();
     await createApp();
+    // The boot arms after the import has settled, so this sweep is the first real one whichever of the two ran first.
+    await app!.get(WatchdogService).tick();
 
     const res = await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(200);
 
@@ -185,7 +213,7 @@ describe('the two watchdog routes', () => {
     const res = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ graceMs: 1 }).expect(200);
 
     expect(res.body.config.graceMs).toBe(300_000);
-    expect((readConfigFile() as { graceMs: number }).graceMs).toBe(300_000);
+    expect(((await stored()) as { graceMs: number }).graceMs).toBe(300_000);
   });
 
   // --- 4: a single-field save leaves every other field where it was ---------
@@ -210,29 +238,99 @@ describe('the two watchdog routes', () => {
 
     await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ unknownKey: 1 }).expect(200);
 
-    const onDisk = readConfigFile() as Record<string, unknown>;
+    const onDisk = (await stored()) as Record<string, unknown>;
     expect(onDisk.unknownKey).toBeUndefined();
     expect(onDisk).toEqual(DEFAULT_WATCHDOG_CONFIG);
   });
 
-  // --- 5b: an unparsable file is refused with 409, never replaced (#641) -----
+  // --- 5b: a bad watchdog.json is refused at import, and every save answers the refusal copy (#641 moved to the import) --------------------------------
   //
-  // A single-field save over a hand-edit with one stray comma used to merge over the reader's defaults and wipe tickMs, graceMs and maxAttempts. The
-  // writer now refuses it (`WatchdogConfigUnreadableError`, the #270 rule) and this route maps that to a 409 whose `error` the Settings toggle renders.
+  // A single-field save over a hand-edit with one stray comma used to merge over the reader's defaults and wipe tickMs, graceMs and maxAttempts. The import
+  // now refuses the file, so the store is unavailable (503, the import copy) for saves AND reads until a person fixes it, and nothing was written.
 
-  it('409s a save over an unparsable watchdog.json, says nothing was written, and leaves the file byte-identical', async () => {
+  it('refuses a save, and answers a read as down, while the first-boot import holds a bad watchdog.json', async () => {
     stubDashboard();
-    await createApp();
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     mkdirSync(dirname(configFile), { recursive: true });
     const broken = '{"enabled":true,"tickMs":120000,';
     writeFileSync(configFile, broken);
+    await createApp({ freshDb: true });
 
-    const res = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(409);
+    const save = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(503);
+    expect(save.body.error).toContain('cannot be imported: does not parse as JSON');
+    expect(save.body.error).toContain('nothing was written');
+    await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(503);
+  });
 
-    expect(res.body.error).toContain('does not parse as JSON');
-    expect(res.body.error).toContain('nothing was written');
-    expect(readFileSync(configFile, 'utf8')).toBe(broken);
+  it.each(['42', '[]', 'null'])('refuses a watchdog.json that parses to %s (not a JSON object) at import, and answers every route 503 with the file left alone', async (text) => {
+    stubDashboard();
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mkdirSync(dirname(configFile), { recursive: true });
+    writeFileSync(configFile, text);
+    await createApp({ freshDb: true });
+
+    const save = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(503);
+    expect(save.body.error).toContain('is not a JSON object');
+    expect(save.body.error).toContain('nothing was written');
+    await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(503);
+    expect(readFileSync(configFile, 'utf8')).toBe(text);
+  });
+
+  // --- 5c: a seeded config round-trips; two field families saved together both land --------------------------------------------------------------------
+
+  it('serves a seeded config, and two saves of different fields in parallel both land', async () => {
+    stubDashboard();
+    await writeConfig({ enabled: true, tickMs: 90_000, graceMs: 400_000, maxAttempts: 3 });
+    await createApp();
+
+    const get = await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(200);
+    expect(get.body.config).toEqual({ enabled: true, tickMs: 90_000, graceMs: 400_000, maxAttempts: 3 });
+
+    const post = (body: object) => request(app!.getHttpServer()).post('/api/agents/watchdog/config').send(body);
+    const [a, b] = await Promise.all([post({ enabled: false }), post({ maxAttempts: 4 })]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+
+    expect(await stored()).toEqual({ enabled: false, tickMs: 90_000, graceMs: 400_000, maxAttempts: 4 });
+  });
+
+  // --- 5d: while Mongo is down -------------------------------------------------------------------------------------------------------------------------
+
+  it('answers GET and POST 503 while Mongo is down, the runs route and /api/ticks 200, and the runs route carries the watchdog strip again once it answers', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    const crashed = async () => {
+      const res = await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+      return res.body.runs.find((r: { runId: string }) => r.runId === fixture.runId) as Record<string, unknown>;
+    };
+    expect(await crashed()).toHaveProperty('watchdog');
+
+    await withMongoDown(app!, async () => {
+      const get = await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(503);
+      expect(get.body).toEqual({ error: 'database unavailable' });
+      await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(503);
+      expect(await crashed()).not.toHaveProperty('watchdog');
+      await request(app!.getHttpServer()).get('/api/ticks').expect(200);
+    });
+
+    expect(await crashed()).toHaveProperty('watchdog');
+  });
+
+  it('answers the runs route 200 with no watchdog strip when the config read throws a plain Error (a Mongo error no driver mapping turns into "unavailable")', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    // The strip is decoration on the board's heartbeat route: a 13 Unauthorized or 11601 Interrupted reaches the controller as a plain Error and must not
+    // take the local runs, the starting marks, the remote runs and the usage hold down with it.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(app!.get(WatchdogConfigRepository), 'read').mockRejectedValue(new Error('not authorized on admin'));
+    const res = await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    const run = res.body.runs.find((r: { runId: string }) => r.runId === fixture.runId) as Record<string, unknown>;
+    expect(run).toBeDefined();
+    expect(run).not.toHaveProperty('watchdog');
+    // Logged once per outage, not once per 5 s poll.
+    await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    expect(warn.mock.calls.filter(([m]) => String(m).startsWith('watchdog config could not be read'))).toHaveLength(1);
   });
 
   // --- 6: a malformed body -----------------------------------------------
@@ -274,7 +372,7 @@ describe('the two watchdog routes', () => {
     // Never created at all — nothing in this test wrote to it before the
     // rejected POST, and the rejected POST itself never reaches
     // writeWatchdogConfig.
-    expect(existsSync(configFile)).toBe(false);
+    expect(await stored()).toBeUndefined();
   });
 
   it("400s (from Express's own strict JSON parser, before Nest routing) a bare string body, and never touches the file", async () => {
@@ -292,7 +390,7 @@ describe('the two watchdog routes', () => {
     // "fixes" this assertion to match the brief's literal table does not
     // silently paper over the fact that the controller was never reached.
     expect(res.body.error).toBe('Bad Request');
-    expect(existsSync(configFile)).toBe(false);
+    expect(await stored()).toBeUndefined();
   });
 
   it("400s (from Express's own strict JSON parser, before Nest routing) a bare null body, and never touches the file", async () => {
@@ -306,7 +404,7 @@ describe('the two watchdog routes', () => {
       .expect(400);
 
     expect(res.body.error).toBe('Bad Request');
-    expect(existsSync(configFile)).toBe(false);
+    expect(await stored()).toBeUndefined();
   });
 
   describe("the controller's own guard, called directly (bypassing Express's JSON parser)", () => {
@@ -339,7 +437,7 @@ describe('the two watchdog routes', () => {
       expect(caught).toBeInstanceOf(HttpException);
       expect((caught as HttpException).getStatus()).toBe(400);
       expect((caught as HttpException).getResponse()).toEqual({ error: 'bad body' });
-      expect(existsSync(configFile)).toBe(false);
+      expect(await stored()).toBeUndefined();
     });
   });
 
@@ -347,7 +445,7 @@ describe('the two watchdog routes', () => {
 
   it('arms and ticks immediately when enabled is flipped on while a run sits crashed and disabled', async () => {
     const dash = stubDashboard();
-    writeConfig({ enabled: false });
+    await writeConfig({ enabled: false });
     await createApp();
     writeRun(crashedRun(projectPath));
 
@@ -384,7 +482,7 @@ describe('the two watchdog routes', () => {
 
     await request(app!.getHttpServer()).post('/api/agents/watchdog/config').set('origin', 'http://evil.example').send({ enabled: false }).expect(403);
 
-    expect(existsSync(configFile)).toBe(false);
+    expect(await stored()).toBeUndefined();
   });
 
   // --- 9: events[0].kind is 'spawned' after a resume spawn -------------------

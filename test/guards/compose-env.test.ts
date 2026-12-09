@@ -216,3 +216,61 @@ describe('docker-compose BM_JIRA_REPO_ROOT / BM_REPO_ROOTS', () => {
     expect(assignments(REPO_ROOTS_ENV)).toEqual([`${PROJECT_ROOT}:${JIRA_ROOT}`]);
   });
 });
+
+/**
+ * The Mongo state store (spec "Security", "Runtime and connection"). Nothing in this stack has auth, so the published port is the whole access control: every
+ * `ports:` entry of the `mongo` service must name `127.0.0.1`, and `--bind_ip_all` is acceptable only because it is inside the container, behind that publish.
+ * The server starts with `service_started` — never `service_healthy` — because it must boot with Mongo down and reconnect in the background.
+ */
+describe('docker-compose mongo', () => {
+  /** The lines of one top-level service block (`  name:` through the line before the next `  other:` at the same indent). */
+  function block(name: string): string[] {
+    const lines = COMPOSE.split('\n');
+    const start = lines.findIndex((l) => l === `  ${name}:`);
+    if (start < 0) return [];
+    const end = lines.findIndex((l, i) => i > start && /^ {2}\S/.test(l));
+    return lines.slice(start + 1, end < 0 ? undefined : end).filter((l) => !/^\s*#/.test(l));
+  }
+
+  it('publishes only on loopback', () => {
+    const lines = block('mongo');
+    const at = lines.findIndex((l) => /^\s{4}ports:/.test(l));
+    expect(at).toBeGreaterThan(-1);
+    const ports: string[] = [];
+    for (const l of lines.slice(at + 1)) {
+      const m = /^\s{6}-\s+(.*?)\s*$/.exec(l);
+      if (!m) break;
+      ports.push(m[1].replace(/^(['"])(.*)\1$/, '$2'));
+    }
+    expect(ports).toEqual(['127.0.0.1:${BM_MONGO_PORT:-27018}:27017']);
+  });
+
+  it('runs as a replica set named rs0 and binds all interfaces only inside the container', () => {
+    const text = block('mongo').join('\n');
+    expect(text).toContain('--replSet');
+    expect(text).toContain('rs0');
+    expect(text).toContain('--bind_ip_all');
+  });
+
+  it('is waited on by the server with service_started, never service_healthy', () => {
+    const text = block('server').join('\n');
+    expect(text).toMatch(/depends_on:\s*\n\s+mongo:\s*\n\s+condition:\s*service_started/);
+    expect(text).not.toContain('service_healthy');
+  });
+
+  it('hands the server a BM_MONGO_URL that names the mongo host and the replica set', () => {
+    const [url] = assignments('BM_MONGO_URL');
+    expect(url).toContain('mongo:27017');
+    expect(url).toContain('replicaSet=rs0');
+  });
+
+  it('keeps the data in a named volume', () => {
+    expect(block('mongo').join('\n')).toContain('mongo-data:/data/db');
+    expect(COMPOSE).toMatch(/^volumes:\n(?:.*\n)*?\s+mongo-data:/m);
+  });
+
+  it('is not redeclared by docker-compose.run.yml, which inherits it', () => {
+    const run = readFileSync(join(__dirname, '..', '..', 'docker-compose.run.yml'), 'utf8');
+    expect(run).not.toMatch(/^ {2}mongo:/m);
+  });
+});

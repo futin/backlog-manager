@@ -53,7 +53,9 @@ export class UsageHoldService {
   /** Home's health, then its usage — the one read `readMeter` and `homeFiveHour` share. `null` when home is off, down, or the read threw. */
   private async readHome(nowMs: number): Promise<{ usage: MachineUsage | null; ageMs: number | null } | null> {
     try {
-      const home = this.dashboards.machine(undefined);
+      // `homeAloneWhileDown`: home's `cfg` (URL, token, enabled) comes from the environment alone, so a refused or not-yet-imported `dashboards` store must not
+      // switch the usage meter off — the watchdog would then resume a crashed run into a full five-hour window. The posture Stop and release already use.
+      const home = await this.dashboards.machine(undefined, process.env, { homeAloneWhileDown: true });
       if (home === null || !home.cfg.enabled) return null;
       const health = await this.status.healthOf(home.cfg, HOME_BUDGET.healthMs);
       if (!health.enabled || !health.reachable) return null;

@@ -1101,12 +1101,13 @@ describe('the shapes that are not a board', () => {
     expect(JSON.parse(localStorage.getItem(JIRA_PAGE_KEY) ?? 'null')).toBe('setup');
   });
 
-  // Review Focus 2: a `jira.json` that stopped parsing is not an empty site. The status still says `configured: true` (the credentials are in `.env`), with
-  // no boards because none could be read — and the page must say WHY rather than invite a reader to create a board the server would refuse to write.
-  it('an unreadable jira.json reads `jira.json cannot be read — <reason>`, never `No boards yet`, and draws no picker', async () => {
-    statusAnswer = status({ boards: [], configUnreadable: 'does not parse as JSON' });
+  // Review Focus 2: Jira settings that cannot be read are not an empty site. Since the move to Mongo the server's only cause is the settings store being down
+  // or its import refused, hence `database unavailable`. The status still says `configured: true` (the credentials are in `.env`), with no boards because none
+  // could be read — and the page must say WHY rather than invite a reader to create a board the server would refuse to write.
+  it('an unreadable config reads `Jira settings cannot be read — <reason>`, never `No boards yet`, and draws no picker', async () => {
+    statusAnswer = status({ boards: [], configUnreadable: 'database unavailable' });
     renderPage();
-    await screen.findByText('jira.json cannot be read — does not parse as JSON');
+    await screen.findByText('Jira settings cannot be read — database unavailable');
     expect(screen.queryByText('No boards yet')).toBeNull();
     expect(screen.queryByRole('button', { name: /Pick a Jira board/ })).toBeNull();
     expect(boardRequests()).toEqual([]);

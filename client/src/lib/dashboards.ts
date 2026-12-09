@@ -44,7 +44,7 @@ function isDashboardsView(data: unknown): data is DashboardsView {
   if (typeof data !== 'object' || data === null) return false;
   const v = data as DashboardsView;
   return (
-    (v.source === 'file' || v.source === 'default' || v.source === 'unreadable') &&
+    (v.source === 'file' || v.source === 'default') &&
     typeof v.home === 'object' &&
     v.home !== null &&
     Array.isArray(v.dashboards) &&

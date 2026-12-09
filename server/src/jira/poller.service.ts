@@ -32,13 +32,18 @@ import {
 } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
 import { adfToMarkdown, replyDoc } from './adf';
-import { readJiraConfig, type JiraConfig } from './config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import { WriteThrough } from '../database/write-through';
+import { type JiraConfig } from './config.util';
+import { JiraConfigRepository } from './jira-config.repository';
 import { jiraEnv } from './env.util';
 import { JIRA_RATE_LIMIT_DEFAULT_MS, accessOf } from './errors.util';
 import { JiraBootState } from './identity';
 import { JiraClient, jqlString, type JiraAuth, type JiraResponse } from './jira.client';
 import { JIRA_ISSUE_FIELDS, categoryOf, mapJiraIssue, mapStatus, mapTransitions, pickSprintField, type MapContext } from './map-issue';
 import { applyDismissals, rawComments, runMentionsCheck, type JiraMentionCacheIssue } from './mentions-check.util';
+import { JiraMentionsRepository } from './mentions.repository';
+import type { JiraMentionMarkDoc } from './mentions.schemas';
 import { JiraMentionsStore } from './mentions.store';
 import { authorOf, judgeComments, mentionsUser } from './mentions.util';
 
@@ -56,7 +61,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * the site is configured, so a site with no boards, or with every board `off`, still keeps a chain alive to check them. `unsupported` (P5) is a site that
  * is not Jira Cloud, which no retry can change, so it disarms and stays disarmed until restart. The rule is judged at the END of every sweep, after its
  * awaits — the tracker poller's reasoning: `arm()` returns early while a sweep is in flight, trusting that sweep to schedule its successor. Due-ness is
- * judged on `jira.json` as read at the top of the sweep: a board added mid-tick is swept from the next tick, never half-way through this one.
+ * judged on the Jira settings as read at the top of the sweep: a board added mid-tick is swept from the next tick, never half-way through this one.
  *
  * ## The mentions step (Jira › Mentions spec "How a check works", "Failure handling")
  *
@@ -122,7 +127,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  *
  * ## Why a saved board is swept at once, and waited for (phase 2)
  *
- * A board save lands in `jira.json`; the client reloads the board and `GET /api/jira` on the route's answer. If the route answered first, the client would read
+ * A board save lands in the Jira settings; the client reloads the board and `GET /api/jira` on the route's answer. If the route answered first, the client would read
  * the pre-save list with nothing on its own clock to ask again for up to a whole interval (or ever, for `off`). So `boardSaved(id)` sweeps that board now and
  * resolves when the sweep is done — raced against `JIRA_SAVE_SWEEP_WAIT_MS`, so a slow Jira holds the sheet for a bounded time and no longer: past the cap the
  * save has still landed and the sweep still runs to its end, and the next status poll catches the list up. It never rejects.
@@ -133,7 +138,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * the loop or opened mid-board, a 401, a 5xx, a transport error — leaves the board forced, owed, and retried on the next tick until Jira answers; for an `off`
  * board that is the only thing that would ever replace the list swept from the pre-edit definition.
  *
- * A sweep already in flight is not the answer: it read `jira.json` at its top, before the save. Each sweep notes the generation it read the file under, and
+ * A sweep already in flight is not the answer: it read the Jira settings at its top, before the save. Each sweep notes the generation it read the file under, and
  * spends only a force no newer than that — so a sweep that reaches the board after the save, but on the older copy of it, answers nothing and spends nothing.
  * `boardSaved` waits the in-flight sweep out and then runs one that STARTED after the call.
  *
@@ -161,7 +166,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * dismissals, and `unanswered()` drops, ON READ, every candidate created at or before the key's `answeredAt` (the ticket too, once none is left) wherever
  * the cache is read: the payload, the summary, `mentionCandidate`, the thread route (as `judgeComments`' `answeredAfter`) and `postReply`'s own check. A
  * newer mention survives it and brings the ticket back. Entries older than the window are pruned at each check, since nothing that old can be a candidate
- * any more; memory only, so a restart forgets them, by which time the index has caught up. No board cache is spliced: a comment is not a field they show.
+ * any more. Held in memory and written through to Mongo (`jiraMentionMarks`), so a restart keeps them. No board cache is spliced: a comment is not a field they show.
  *
  * A post Jira did not answer is not a post that did not happen. A transport failure or the `JIRA_TIMEOUT_MS` deadline (status 0) does not cancel a write
  * Jira already started, and a gateway 5xx commonly follows one that completed — so for those the comment may well sit in the thread. Answering them as a
@@ -172,8 +177,9 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * index has not caught up with — and when a comment by the connected account exists created at or after the attempt's start (less
  * `JIRA_REPLY_CLOCK_SLACK_MS`, since `created` is Jira's clock and the start is ours) and after the mention being answered, it ADOPTS that comment: the very
  * success path a 2xx takes, with no second POST. Otherwise it clears the mark and posts as usual. A read that fails refuses through `routeFailed` and keeps
- * the mark, so no retry can ever post blind. A definite 4xx keeps today's answer: Jira refused it, nothing was written. Memory only, like `answeredAt`, and
- * pruned with it — a restart forgets the mark, which costs only the safety net, never a wrong answer.
+ * the mark, so no retry can ever post blind. A definite 4xx keeps today's answer: Jira refused it, nothing was written. Persisted like `answeredAt`, and pruned
+ * with it; a NEW mark is flushed to Mongo BEFORE the POST goes out (a refused write is a 503 and no POST), so a restart between the POST and its answer still
+ * reads the thread instead of posting blind.
  */
 
 /**
@@ -336,7 +342,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private readonly caches = new Map<string, JiraBoardCache>();
   /**
    * Boards a save asked to have swept now (header), each with the generation (`forceSeq`) of the save that asked. `due()` honours it,
-   * and a sweep spends it only when it SUCCEEDS on the board and read `jira.json` after that save (`run()`).
+   * and a sweep spends it only when it SUCCEEDS on the board and read the Jira settings after that save (`run()`).
    */
   private readonly forced = new Map<string, number>();
   /** Bumped by every `boardSaved`; a sweep remembers the value it read the file under, so it can tell a save it saw from one that landed after. */
@@ -357,16 +363,23 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private mentions: MentionsCache = { polledAt: null, detail: null, truncated: false, issues: [] };
   /**
    * R7 (header, "The mention reply"): per key, Jira's `created` of the reply posted from here. Applied on read by `unanswered()`, never in the swap; pruned
-   * at each check once older than the window. Memory only.
+   * at each check once older than the window. Written through to Mongo (the marks write-through), loaded at boot.
    */
   private readonly answeredAt = new Map<string, string>();
   /** R4: the keys whose reply POST is out right now. Checked and set with no `await` between, cleared in `postReply`'s `finally`. */
   private readonly replying = new Set<string>();
   /**
    * Per key, the start (ms) of a reply POST Jira did not confirm — status 0 or ≥ 500 (header, "The mention reply"). The next `postReply` on the key reads
-   * the thread before it may post. Memory only; pruned with `answeredAt`.
+   * the thread before it may post. Persisted before the POST; pruned with `answeredAt`.
    */
   private readonly uncertain = new Map<string, number>();
+  /**
+   * `answeredAt` and `uncertain` as one `jiraMentionMarks` document per key, written through (`syncMarks`). Memory stays what every reader consults; Mongo is
+   * what a restart loads. A NEW `uncertain` mark is the exception to "the caller never waits": `postReply` flushes it BEFORE the POST (header).
+   */
+  private readonly marks: WriteThrough<JiraMentionMarkDoc>;
+  /** The last message `console.warn`ed for a failed marks write, so a collection that fails every time logs once per distinct message. */
+  private lastMarksLogged: string | null = null;
   /** The check running now, tick-borne or not: a second caller joins it rather than sending a second search (header; `mentionsSweepNow` joins too). */
   private mentionsInFlight: Promise<void> | null = null;
   /** When the last check STARTED — the cadence runs from the attempt, not the success. `null` until one has: due at once after boot. */
@@ -385,8 +398,55 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    */
   constructor(
     private readonly client: JiraClient,
-    @Optional() @Inject(JiraMentionsStore) private readonly store: JiraMentionsStore | null = null
-  ) {}
+    private readonly config: JiraConfigRepository,
+    @Optional() @Inject(JiraMentionsStore) private readonly store: JiraMentionsStore | null = null,
+    @Optional() @Inject(JiraMentionsRepository) repo: JiraMentionsRepository | null = null
+  ) {
+    // Without a repository (a suite on a bare client) the marks are memory only and a flush has nothing to wait for.
+    this.marks = new WriteThrough<JiraMentionMarkDoc>({
+      key: (m) => m.key,
+      upsert: (items) => this.loggedMarks(() => repo?.upsertMarks(items) ?? Promise.resolve()),
+      remove: (keys) => this.loggedMarks(() => repo?.removeMarks(keys) ?? Promise.resolve())
+    });
+    // The import's step 5 fills the maps from Mongo (and `resetStore` empties them) through these hooks; the poller is built before any module init.
+    repo?.bindMarks({ fill: (docs) => this.fillMarks(docs), clear: () => this.fillMarks([]) });
+  }
+
+  /** Replaces both mark maps with what Mongo holds and tells the write-through that is what it holds, so the first sync sends only what changes after. */
+  private fillMarks(docs: JiraMentionMarkDoc[]): void {
+    this.answeredAt.clear();
+    this.uncertain.clear();
+    for (const d of docs) {
+      if (d.answeredAt !== undefined) this.answeredAt.set(d.key, d.answeredAt);
+      if (d.uncertainSince !== undefined) this.uncertain.set(d.key, d.uncertainSince);
+    }
+    this.marks.prime(this.markDocs());
+  }
+
+  /** The two maps as documents: one per key holding either mark. */
+  private markDocs(): JiraMentionMarkDoc[] {
+    const out = new Map<string, JiraMentionMarkDoc>();
+    for (const [key, answeredAt] of this.answeredAt) out.set(key, { key, answeredAt });
+    for (const [key, uncertainSince] of this.uncertain) out.set(key, { ...(out.get(key) ?? { key }), uncertainSince });
+    return [...out.values()];
+  }
+
+  /** Records the maps' current state with the write-through; never awaits (a flush does, where the order needs it). */
+  private syncMarks(): void {
+    this.marks.sync(this.markDocs());
+  }
+
+  private async loggedMarks(call: () => Promise<void>): Promise<void> {
+    try {
+      await call();
+      this.lastMarksLogged = null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (this.lastMarksLogged !== message) console.warn(`jira mention marks not saved: ${message}`);
+      this.lastMarksLogged = message;
+      throw err;
+    }
+  }
 
   /** A tick is scheduled. Derived from the timer, for the reason the tracker poller gives: two sources of truth for "is a tick coming" drift apart. */
   get armed(): boolean {
@@ -395,6 +455,14 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   onApplicationBootstrap(): void {
     this.arm();
+  }
+
+  /**
+   * Disposed on module destroy, which runs BEFORE any `onApplicationShutdown`: `@nestjs/mongoose` closes its connection in its own shutdown hook, so a
+   * write-through still live there would race a closed connection.
+   */
+  onModuleDestroy(): void {
+    this.marks.dispose();
   }
 
   onApplicationShutdown(): void {
@@ -449,8 +517,9 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   /**
-   * `POST /api/jira/sweep`, the popover head's site-wide `Sync now`. Everything is decided synchronously before the first await, so two presses in one tick see
-   * the same `inFlight` and join it rather than each forcing a sweep. Order: nothing armed and nothing running → `not-armed` (an unconfigured or `unsupported`
+   * `POST /api/jira/sweep`, the popover head's site-wide `Sync now`. Two presses in one tick must join one sweep rather than each forcing their own: the
+   * checks run synchronously, then the method awaits the settings read once, and the `inFlight` and floor checks run AGAIN after it — those re-checks, not
+   * the order, are what makes a press that slipped in during the read join (keep them if the read moves). Order: nothing armed and nothing running → `not-armed` (an unconfigured or `unsupported`
    * site has no chain, and a button that did something there would be a second polling path); a 429 window → `wait` with the STORED end, no call (the per-board
    * `boards/sweep` is not refused in one — this button alone is); a sweep running → join it; one finished under `SWEEP_FLOOR_MS` ago → `done`, no call; else
    * force every non-`off` board (the `boardSaved` mechanism, so a 401 or a window opening mid-sweep leaves them owed), force a mentions check
@@ -469,7 +538,16 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       return { kind: 'done' };
     }
     if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
-    for (const board of readJiraConfig().boards) if (board.interval !== 'off') this.forced.set(board.id, ++this.forceSeq);
+    // The one read a press needs before it can name the boards to force: a store that is down answers 503 (nothing was asked of Jira), where the sweep itself
+    // degrades. The await is the one place this method yields before forcing, so a second press that slipped in meanwhile joins the sweep it started.
+    const config = await this.config.read();
+    if (this.inFlight !== null) {
+      await this.bounded(this.inFlight);
+      return { kind: 'done' };
+    }
+    // A press that slipped in meanwhile may have run its whole sweep inside this read: the floor is judged again, on the clock as it is now.
+    if (this.lastSweepEndAt !== null && Date.now() - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
+    for (const board of config.boards) if (board.interval !== 'off') this.forced.set(board.id, ++this.forceSeq);
     this.mentionsForced = true;
     await this.bounded(this.tick());
     return { kind: 'done' };
@@ -515,8 +593,12 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.forced.delete(id);
   }
 
-  /** `GET /api/jira`. No outbound call: everything here is memory, the env and `jira.json`. The credentials never appear (§10). */
-  status(): JiraStatusPayload {
+  /**
+   * `GET /api/jira`. No outbound call: everything here is memory, the env and the Jira settings in the database. The credentials never appear (§10). A store
+   * that cannot be read (Mongo down, or the Jira file refused at import) answers `configUnreadable: 'database unavailable'` with no boards, repos, defaults or
+   * skills — the page still renders, which is the decorating half of spec "Mongo unavailable".
+   */
+  async status(): Promise<JiraStatusPayload> {
     const env = jiraEnv();
     if (!env.configured) {
       return {
@@ -540,7 +622,12 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       };
     }
     this.expireWindow(Date.now());
-    const config = readJiraConfig();
+    let config: JiraConfig = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    let configUnreadable: string | null = null;
+    // Display-only: any failure degrades to an empty config (R5b-1), a non-DB one logged once — never rethrown into a 500.
+    const read = await this.readConfigOrNull();
+    if (read === null) configUnreadable = 'database unavailable';
+    else config = read;
     const boards = config.boards.map((board) => {
       const cache = this.caches.get(board.id);
       return {
@@ -553,7 +640,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     });
     return {
       configured: true,
-      configUnreadable: config.unreadable,
+      configUnreadable,
       site: env.site,
       // Shown only once the boot is whole: an identity beside a board that cannot be swept yet (the sprint field still missing) would read as a working
       // connection. The boot state keeps the answer, so the retry asks only what is still missing.
@@ -708,18 +795,16 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     return jiraEnv().configured && this.boot.access !== 'unsupported';
   }
 
-  /** A board's cached list: `null` for a board `jira.json` does not hold, an empty list with `polledAt: null` for one not swept yet. */
-  boardIssues(id: string): JiraBoardIssuesPayload | null {
-    if (!readJiraConfig().boards.some((b) => b.id === id)) return null;
+  /** A board's cached list: `null` for a board the Jira settings do not hold, an empty list with `polledAt: null` for one not swept yet. */
+  async boardIssues(id: string): Promise<JiraBoardIssuesPayload | null> {
+    if (!(await this.config.read()).boards.some((b) => b.id === id)) return null;
     const cache = this.caches.get(id);
     return cache === undefined ? { issues: [], polledAt: null } : { issues: cache.issues, polledAt: cache.polledAt };
   }
 
-  /** The ids of the boards (in `jira.json` order) whose cache holds `key`. Read against the config so a deleted board stops answering at once. */
-  boardsHolding(key: string): string[] {
-    return readJiraConfig()
-      .boards.filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false)
-      .map((b) => b.id);
+  /** The ids of the boards (in the Jira settings' order) whose cache holds `key`. Read against the config so a deleted board stops answering at once. */
+  async boardsHolding(key: string): Promise<string[]> {
+    return (await this.config.read()).boards.filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false).map((b) => b.id);
   }
 
   /**
@@ -777,7 +862,8 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         description: adfToMarkdown(fields.description).markdown,
         children: children.issues,
         transitions,
-        boards: this.boardsHolding(key),
+        // A display field: a store that cannot be read costs the issue its board chips, not the whole answer.
+        boards: await this.boardsHolding(key).catch(() => []),
         session: null
       }
     };
@@ -848,7 +934,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /**
    * `GET /api/jira/statuses?board=<id>` — the Status filter's catalogue: every status the workflows of the board's projects can put one of the board's issue
-   * types in, so the panel draws a chip for `In Testing` while no loaded ticket sits there. `null` for a board `jira.json` does not hold.
+   * types in, so the panel draws a chip for `In Testing` while no loaded ticket sits there. `null` for a board the Jira settings do not hold.
    *
    * The projects are the key prefixes of the board's cached issues and of its roots — a board is JQL and roots, not a Jira agile board, so it has no
    * `board/{id}/configuration` to ask. Each project's answer is kept `JIRA_STATUSES_TTL_MS` in memory, so a board re-read on every sweep costs Jira nothing
@@ -860,7 +946,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * the board. While the board holds no issues every type counts — the alternative is no chips at all.
    */
   async boardStatuses(id: string): Promise<JiraResult<JiraBoardStatusesPayload> | null> {
-    const board = readJiraConfig().boards.find((b) => b.id === id);
+    const board = (await this.config.read()).boards.find((b) => b.id === id);
     if (board === undefined) return null;
     const issues = this.caches.get(id)?.issues ?? [];
     const projects = [...new Set([...issues.map((i) => i.key), ...board.roots].filter(isJiraKey).map(projectOf))].sort().slice(0, JIRA_STATUSES_PROJECT_CAP);
@@ -961,8 +1047,11 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * → R4's check-and-set (sync — no `await` between the two, so of two posts racing on one key exactly one passes) → `gate()` → `unauthorizedRefusal()` →
    * `addComment`. The mention targets the author of the ticket's newest open mention (`mentions[0]`, newest first). On a 2xx the ticket leaves the cache and
    * `answeredAt` records Jira's `created` (now, should Jira send none that parses); a failure goes through `routeFailed`, so a 401 resets the boot and a 429
-   * opens the window as any read's does, and comes back marked `sent`. No second window check before the POST: nothing is awaited between the gate's and the
-   * send — except on a key marked `uncertain`, whose thread read comes first (header): then the window is checked again after it, as a transition's is.
+   * opens the window as any read's does, and comes back marked `sent`. Between the gate's checks and the send two things are awaited: on a key marked
+   * `uncertain` the thread read (the window is checked again after it, as a transition's is), and always the flush of the new mark to Mongo, which is a
+   * database write, not a Jira call. No second window or open-mention check follows the flush, by design: `replying` is held across it, so no second POST can
+   * start; a 429 can only open during it from another Jira answer, and the POST then simply meets it as Jira's own 429; and a dismissal landing meanwhile
+   * is the person's own click racing their own reply, where the reply they pressed Post on stands.
    * A status 0 or ≥ 500 on the POST marks the key and answers `unconfirmed` instead of the failure.
    */
   async postReply(key: string, text: string): Promise<JiraReplyOutcome> {
@@ -982,8 +1071,8 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         const landed = await this.landedReply(gate.auth, key, attemptAt, answered.created);
         if ('refused' in landed) return landed.refused;
         if (landed.comment !== null) return { ok: true, value: this.replied(gate.auth, key, landed.comment.id, landed.comment.created) };
-        // Read and not there: the earlier attempt never landed, so this one posts — after the window check the read's await made stale.
-        this.uncertain.delete(key);
+        // Read and not there: the earlier attempt never landed, so this one posts — after the window check the read's await made stale. The old mark stays
+        // until the new one replaces it below, so a refusal here (or a failed write) leaves the safety net as it was.
         const again = this.gate();
         if ('refused' in again) return again.refused;
       }
@@ -991,6 +1080,19 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       const to = answered.author;
       const doc = replyDoc({ accountId: to.accountId, name: to.name }, text);
       const startedAt = Date.now();
+      // The mark is persisted BEFORE the POST (spec, "Mention reply"): a crash between the POST and its answer must not leave a restart that posts blind. Set in
+      // memory, flushed, and only then sent; when Mongo refuses, the previous mark (if any) is put back, nothing is sent, and the route answers 503.
+      const previous = this.uncertain.get(key);
+      this.uncertain.set(key, startedAt);
+      this.syncMarks();
+      try {
+        await this.marks.flush();
+      } catch {
+        if (previous === undefined) this.uncertain.delete(key);
+        else this.uncertain.set(key, previous);
+        this.syncMarks();
+        throw new DatabaseUnavailableError();
+      }
       // Threaded under the answered mention's thread root — its own parent when it is itself a reply, else itself — so the answer sits beside the mention
       // as Jira's "Reply" would put it. The field is undocumented (`addComment`), so a 400 on it — a definite refusal, nothing posted — is retried once as
       // a plain comment rather than costing the reply; any other failure, a 5xx above all, is not, because that one may have landed.
@@ -998,10 +1100,11 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       if (res.status === 400) res = await this.client.addComment(gate.auth, key, doc);
       if (!ok(res)) {
         const failed = this.routeFailed(res);
-        if (res.status === 0 || res.status >= 500) {
-          this.uncertain.set(key, startedAt);
-          return { ok: false, refusal: 'unconfirmed' };
-        }
+        // Unconfirmed: the mark persisted before the POST is exactly what the next attempt needs, so it stays.
+        if (res.status === 0 || res.status >= 500) return { ok: false, refusal: 'unconfirmed' };
+        // A definite 4xx wrote nothing: the mark goes, and its removal is the write-through's, not awaited.
+        this.uncertain.delete(key);
+        this.syncMarks();
         return { ...failed, sent: true };
       }
       return { ok: true, value: this.replied(gate.auth, key, str(res.data?.id), str(res.data?.created)) };
@@ -1019,6 +1122,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.mentions = { ...this.mentions, issues: this.mentions.issues.filter((i) => i.key !== key) };
     this.answeredAt.set(key, created);
     this.uncertain.delete(key);
+    this.syncMarks();
     return { id, created, url: `https://${auth.site}/browse/${key}?focusedCommentId=${id}` };
   }
 
@@ -1126,12 +1230,15 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     // Unconfigured is the whole "off" state; `unsupported` is final (P5). Neither schedules a successor.
     if (!env.configured || this.boot.access === 'unsupported') return;
 
-    const config = readJiraConfig();
-    // Taken next to the read: a force whose generation is at most this was set before the file was read, so this sweep sees the save it asked for.
+    // Taken BEFORE the read: a force whose generation is at most this was set before the read began, so this sweep sees the save it asked for; one that lands
+    // while the read is out is newer and waits for the next sweep.
     const seen = this.forceSeq;
-    // Memory hygiene only — every reader filters by the config anyway. An unreadable file prunes nothing: it reads as no boards, and the caches of the
-    // boards it still holds must survive until it parses again.
-    if (config.unreadable === null) {
+    const read = await this.readConfigOrNull();
+    // A store that cannot be read reads as no boards and prunes nothing (today's unreadable file): the caches of the boards it still holds must survive until
+    // it answers again, and the sweep carries on so the board-less mentions check keeps going.
+    const config: JiraConfig = read ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    // Memory hygiene only — every reader filters by the config anyway.
+    if (read !== null) {
       for (const id of [...this.caches.keys()]) if (!config.boards.some((b) => b.id === id)) this.caches.delete(id);
       for (const id of [...this.forced.keys()]) if (!config.boards.some((b) => b.id === id)) this.forced.delete(id);
     }
@@ -1225,6 +1332,9 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       this.mentionsForced = false;
       return this.mentionsInFlight;
     }
+    // Until the mentions store has loaded, the maps and the dismissals are empty and NOT the truth: a check now would swap a cache that shows dismissed
+    // tickets, and its prune would delete marks the load has not yet read. Nothing is stamped, so the first check after the load is due at once.
+    if (this.store !== null && !this.store.ready()) return Promise.resolve();
     this.mentionsAttemptAt = Date.now();
     this.mentionsForced = false;
     const running = this.runMentions(auth, byPress)
@@ -1243,17 +1353,20 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private async runMentions(auth: JiraAuth, byPress: boolean): Promise<void> {
     // R7's prune (header): an `answeredAt` older than the window can hide nothing — every mention it covers is out of the window too.
     const horizon = Date.now() - JIRA_MENTIONS_WINDOW_DAYS * 86_400_000;
+    let pruned = false;
     for (const [key, at] of this.answeredAt) {
-      if (Date.parse(at) < horizon) this.answeredAt.delete(key);
+      if (Date.parse(at) < horizon) pruned = this.answeredAt.delete(key) || pruned;
     }
     // The `uncertain` marks share the clock: an attempt older than the window answers a mention no check can return any more.
     for (const [key, at] of this.uncertain) {
-      if (at < horizon) this.uncertain.delete(key);
+      if (at < horizon) pruned = this.uncertain.delete(key) || pruned;
     }
+    // A pruned key's document goes through the same write-through, as a remove.
+    if (pruned) this.syncMarks();
     const me = this.boot.me;
     if (me === null) return;
     // Read once for the whole check, not once per ticket: up to a hundred tickets ask it, and none of them needs a fresher copy than the check's start.
-    const config = readJiraConfig();
+    const config = (await this.readConfigOrNull()) ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
     const result = await runMentionsCheck({
       client: this.client,
       auth,
@@ -1282,7 +1395,29 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.mentions = { ...this.mentions, detail: detailOf(res) };
   }
 
-  /** The NAMES of the boards (in `jira.json` order) whose cache holds `key` — `boardsHolding`'s ids, named, for the mention row's board chips. */
+  /** The message of the last read failure this poller logged, so a store that stays broken is one line in the log, not one per sweep. */
+  private configFailure: string | null = null;
+
+  /**
+   * The configuration for a read that DEGRADES (a sweep, the mentions check): `null` when it cannot be read, for any reason. A down store is the routine case
+   * and is silent; anything else is a bug or a bad document and is logged once per distinct message, so the chain survives and the cause is not lost.
+   */
+  private async readConfigOrNull(): Promise<JiraConfig | null> {
+    try {
+      const config = await this.config.read();
+      this.configFailure = null;
+      return config;
+    } catch (e) {
+      if (!(e instanceof DatabaseUnavailableError)) {
+        const message = e instanceof Error ? e.message : String(e);
+        if (message !== this.configFailure) console.warn(`jira config could not be read: ${message}`);
+        this.configFailure = message;
+      }
+      return null;
+    }
+  }
+
+  /** The NAMES of the boards (in the Jira settings' order) whose cache holds `key` — `boardsHolding`'s ids, named, for the mention row's board chips. */
   private boardNamesHolding(key: string, config: JiraConfig): string[] {
     return config.boards
       .filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false)

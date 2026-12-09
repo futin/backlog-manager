@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -12,6 +12,7 @@ import { DashboardsService } from '../../server/src/agents/dashboards/dashboards
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { MachinesStatus, MachineStatus } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
 
 /**
@@ -79,29 +80,25 @@ const USAGE_ROUTES = ['/api/account', '/api/usage/profile'];
 
 describe('GET /api/dashboards/machines', () => {
   let app: INestApplication | undefined;
-  let file: string;
   const env = { ...process.env };
 
   async function start(remotes: { name: string; url: string }[] | null, extra: Record<string, unknown> = {}): Promise<void> {
-    if (remotes !== null) {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(
-        file,
-        JSON.stringify({ dashboards: remotes.map((d) => ({ name: d.name, url: d.url, bmUrl: d.url, host: `${d.name}-mac` })), ...extra }, null, 2)
-      );
-    }
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(
+      app,
+      'dashboards',
+      remotes === null ? undefined : { dashboards: remotes.map((d) => ({ name: d.name, url: d.url, bmUrl: d.url, host: `${d.name}-mac` })), ...extra }
+    );
   }
   const get = () => request(app!.getHttpServer()).get('/api/dashboards/machines').expect(200);
   const machines = async (): Promise<MachineStatus[]> => ((await get()).body as MachinesStatus).machines;
   const byId = (all: MachineStatus[], id: string): MachineStatus => all.find((m) => m.machine === id)!;
 
   beforeEach(() => {
-    file = join(mkdtempSync(join(tmpdir(), 'bm-machines-')), 'settings', 'dashboards.json');
-    process.env.BM_DASHBOARDS_FILE = file;
+    process.env.BM_DASHBOARDS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-machines-')), 'settings', 'dashboards.json');
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_TOKEN = HOME_TOKEN;
     process.env.BM_AGENTS_TOKEN_LINUX = LINUX_TOKEN;
@@ -134,10 +131,7 @@ describe('GET /api/dashboards/machines', () => {
       ],
       { order: ['Linux', 'home', 'Pro'] }
     );
-    const expected = app!
-      .get(DashboardsService)
-      .machines()
-      .map((m) => m.id);
+    const expected = (await app!.get(DashboardsService).machines()).map((m) => m.id);
     const all = await machines();
     expect(all.map((m) => m.machine)).toEqual(expected);
     expect(expected).toHaveLength(3);
@@ -240,14 +234,15 @@ describe('GET /api/dashboards/machines', () => {
     expect(linux.seen).toEqual([]);
   });
 
-  it('an unreadable dashboards.json answers Home alone', async () => {
+  it('answers 503 while the dashboards store is down, and asks no machine', async () => {
     const home = await dashboard(12, 30);
     process.env.BM_AGENTS_URL = home.url;
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, 'not json');
     await start(null);
-    const all = await machines();
-    expect(all.map((m) => m.machine)).toEqual(['home']);
+    await withMongoDown(app!, async () => {
+      const res = await request(app!.getHttpServer()).get('/api/dashboards/machines').expect(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
+    });
+    expect(home.seen).toEqual([]);
   });
 
   it('with no file Home is the one entry and its usage is read all the same', async () => {

@@ -1,10 +1,13 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
 
 import { GithubClient } from './github.client';
 import { TrackerPollerService } from './poller.service';
 import { PullsController } from './pulls.controller';
 import { PullRequestsService } from './pulls.service';
 import { TrackerController } from './tracker.controller';
+import { TrackerSyncRepository } from './tracker-sync.repository';
+import { TRACKER_SYNC_MODEL, trackerSyncSchema } from './tracker-sync.schema';
 import { RegistryModule } from '../registry/registry.module';
 
 /**
@@ -26,14 +29,17 @@ import { RegistryModule } from '../registry/registry.module';
  * The dependency runs one way only — items depend on the tracker, never the
  * reverse — which is what keeps the adapter a plain reader over a cache.
  *
+ * `TrackerSyncRepository` owns the `trackerSync` collection (each repo's sync interval) and is exported for the poller's own readers, `RemoteRunsService` and the
+ * sync route in `OrchestratorModule`.
+ *
  * `PullRequestsService` (the PRs page's on-demand cache) lives here because it is a GitHub caller like the poller, sharing the one client — so GraphQL's
  * rate bookkeeping is one reading too — and the poller, whose secondary sleep it reads and sets. `PullsController` (`GET /api/prs` and the three guarded
  * PR writes) is declared here beside it, so the PR surface is one module's, like the issue surface's read route.
  */
 @Module({
-  imports: [RegistryModule],
+  imports: [RegistryModule, MongooseModule.forFeature([{ name: TRACKER_SYNC_MODEL, schema: trackerSyncSchema }])],
   controllers: [TrackerController, PullsController],
-  providers: [TrackerPollerService, PullRequestsService, { provide: GithubClient, useFactory: () => new GithubClient() }],
-  exports: [TrackerPollerService, PullRequestsService, GithubClient]
+  providers: [TrackerSyncRepository, TrackerPollerService, PullRequestsService, { provide: GithubClient, useFactory: () => new GithubClient() }],
+  exports: [TrackerSyncRepository, TrackerPollerService, PullRequestsService, GithubClient]
 })
 export class TrackerModule {}

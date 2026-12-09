@@ -1,18 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import type { Connection } from 'mongoose';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { MigrationService } from '../../server/src/database/migration.service';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
 import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import { clearPauseRequest, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
+import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService, type WatchdogEntry } from '../../server/src/orchestrator/watchdog-state.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { resetStore, seedStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import { COUPLING_ROWS, rowWatchdog } from '../helpers/watchdog-coupling';
 import { DEFAULT_MODEL, watchdogStoodDown } from '../../shared/agent';
@@ -97,6 +102,7 @@ describe('watchdog sweeper', () => {
   let tmpRoot: string;
   let orchRoot: string;
   let configFile: string;
+  let pendingConfig: unknown;
   const env = { ...process.env };
   const realFetch = global.fetch;
 
@@ -181,10 +187,28 @@ describe('watchdog sweeper', () => {
     await created.init();
     if (listen) await listenLoopback(created);
     app = created;
+    // Connected, one import pass, then a clean `watchdog` store (the shared database remembers the previous case's saves) holding what the case seeded.
+    await created.get<Connection>(getConnectionToken()).asPromise();
+    await created.get(MigrationService).run();
+    await resetStore(created, 'watchdog');
+    if (pendingConfig !== undefined) await seedStore(created, 'watchdog', pendingConfig);
     return created;
   }
 
   const svc = (): WatchdogService => app!.get(WatchdogService);
+
+  /**
+   * Advance the fake clock, then wait for the sweep that timer started to finish its Mongo read and everything after it. The sweep's reads are real socket
+   * round trips that `advanceTimersByTimeAsync` (microtasks and fake timers only) never waits for, so the helper awaits the service's own in-flight tick
+   * (`tick()` returns that very promise while one runs) instead of a fixed real-time sleep: a loaded run can never turn a positive assertion red, nor a
+   * negative one ("no further tick ran") green because the tick had not yet reached its first read. The field is read by cast in this one place.
+   */
+  async function advance(ms: number): Promise<void> {
+    await jest.advanceTimersByTimeAsync(ms);
+    const inFlight = (): Promise<void> | null => (svc() as unknown as { inFlight: Promise<void> | null }).inFlight;
+    for (let running = inFlight(); running !== null; running = inFlight()) await running;
+    await jest.advanceTimersByTimeAsync(0);
+  }
   const state = (): WatchdogStateService => app!.get(WatchdogStateService);
   const kinds = (kind: WatchdogEventKind) =>
     state()
@@ -215,9 +239,10 @@ describe('watchdog sweeper', () => {
     }
   }
 
-  function writeConfig(raw: unknown): void {
-    mkdirSync(dirname(configFile), { recursive: true });
-    writeFileSync(configFile, JSON.stringify(raw, null, 2));
+  /** What the case wants stored: seeded at once when the app is up, else right after the next `createApp`. */
+  async function writeConfig(raw: unknown): Promise<void> {
+    if (app) await seedStore(app, 'watchdog', raw);
+    else pendingConfig = raw;
   }
 
   /** A run whose heartbeat is 20 minutes old — past RUN_STALE_MS (15m), so
@@ -270,6 +295,7 @@ describe('watchdog sweeper', () => {
 
     process.env.BM_ORCH_HOME = orchRoot;
     process.env.BM_WATCHDOG_FILE = configFile;
+    pendingConfig = undefined;
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_URL = 'http://dash.test:4173';
     process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -505,7 +531,7 @@ describe('watchdog sweeper', () => {
 
   it('does not stand a run down on refusals from its own resume lock when grace is shorter than the lock', async () => {
     const dash = stubDashboard();
-    writeConfig({ graceMs: 300_000 });
+    await writeConfig({ graceMs: 300_000 });
     await createApp();
     writeRun(crashedRun(projectPath));
 
@@ -568,7 +594,7 @@ describe('watchdog sweeper', () => {
 
   it('marks a run exhausted on the next tick even while grace is still running', async () => {
     const dash = stubDashboard();
-    writeConfig({ maxAttempts: 1 });
+    await writeConfig({ maxAttempts: 1 });
     await createApp();
     writeRun(crashedRun(projectPath));
 
@@ -602,7 +628,7 @@ describe('watchdog sweeper', () => {
 
   it('resumes again, and reports exhausted: false, once maxAttempts is raised past the attempts spent', async () => {
     const dash = stubDashboard();
-    writeConfig({ maxAttempts: 1 });
+    await writeConfig({ maxAttempts: 1 });
     await createApp({ listen: true }); // hands this app to supertest below
     writeRun(crashedRun(projectPath));
 
@@ -619,7 +645,7 @@ describe('watchdog sweeper', () => {
     // tick of its own, and this case is about what the NEXT tick derives, not
     // about the route's arming behaviour (which has its own case in
     // test/watchdog/watchdog-routes.test.ts).
-    writeConfig({ maxAttempts: 3 });
+    await writeConfig({ maxAttempts: 3 });
     // Past grace AND past bug-19's resume lock — otherwise step 4, or the
     // lock inside `resume()` itself, would hold the spawn back for a reason
     // that has nothing to do with the cap, and this case would pass while
@@ -654,7 +680,7 @@ describe('watchdog sweeper', () => {
 
   it.each(COUPLING_ROWS)('$name: the sweeper stands down iff the strip offers Resume', async (row) => {
     const dash = stubDashboard();
-    writeConfig({ enabled: row.configEnabled, maxAttempts: row.maxAttempts });
+    await writeConfig({ enabled: row.configEnabled, maxAttempts: row.maxAttempts });
     await createApp();
     writeRun(crashedRun(projectPath));
     // Attempts are set directly rather than spent through real spawns: the
@@ -676,7 +702,7 @@ describe('watchdog sweeper', () => {
     // whole subject is what one tick does. The endpoint's serialization of
     // this same annotation is covered end to end by case 7c and by
     // test/orchestrator/orchestrator-runs.test.ts.
-    const watchdog = runEntry(app!.get(OrchestratorService).runs()).watchdog;
+    const watchdog = runEntry(app!.get(OrchestratorService).runs(await app!.get(WatchdogConfigRepository).read())).watchdog;
     expect(watchdog).toEqual(rowWatchdog(row));
     expect(watchdogStoodDown(watchdog!)).toBe(row.standsDown);
 
@@ -703,7 +729,7 @@ describe('watchdog sweeper', () => {
 
   it('stops asking after maxAttempts refusals in a row, and resumes again once the cap is raised', async () => {
     const dash = stubDashboard({ spawn: { ok: false, status: 409, body: { error: 'remote answers are off in the dashboard' } } });
-    writeConfig({ maxAttempts: 3 });
+    await writeConfig({ maxAttempts: 3 });
     await createApp();
     writeRun(crashedRun(projectPath));
 
@@ -748,7 +774,7 @@ describe('watchdog sweeper', () => {
 
     // The re-entry a person is invited to: raise "Give up after", and the run
     // is tried again through the same path an exhausted one re-enters by.
-    writeConfig({ maxAttempts: 4 });
+    await writeConfig({ maxAttempts: 4 });
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/api/spawn')) return { ok: true, status: 200, json: () => Promise.resolve({ sessionId: 'sess-ok' }) } as Response;
@@ -829,7 +855,7 @@ describe('watchdog sweeper', () => {
    */
   it.each(COUPLING_ROWS)('$name: a stop request stands the sweeper down whatever the row says', async (row) => {
     const dash = stubDashboard();
-    writeConfig({ enabled: row.configEnabled, maxAttempts: row.maxAttempts });
+    await writeConfig({ enabled: row.configEnabled, maxAttempts: row.maxAttempts });
     await createApp();
     const run = crashedRun(projectPath);
     writeRun(run);
@@ -1085,7 +1111,7 @@ describe('watchdog sweeper', () => {
 
   it('keeps watching but never spawns while the config toggle is off', async () => {
     const dash = stubDashboard();
-    writeConfig({ enabled: false });
+    await writeConfig({ enabled: false });
     await createApp({ listen: true }); // hands this app to supertest below
     writeRun(crashedRun(projectPath));
 
@@ -1141,13 +1167,13 @@ describe('watchdog sweeper', () => {
   // to hold.
 
   it('reschedules itself: a tick runs again one tickMs later', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     stubDashboard();
     writeRun(freshRun(projectPath));
     await createApp();
 
     const runsSpy = jest.spyOn(OrchestratorService.prototype, 'runs');
-    await jest.advanceTimersByTimeAsync(60_000);
+    await advance(60_000);
 
     expect(runsSpy).toHaveBeenCalled();
   });
@@ -1158,28 +1184,28 @@ describe('watchdog sweeper', () => {
   // new 30s cadence starts from the next tick, not from the write.
 
   it('honours a tickMs written between ticks, from the next tick onwards', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     stubDashboard();
     writeRun(freshRun(projectPath));
     await createApp();
 
-    writeConfig({ tickMs: 30_000 });
+    await writeConfig({ tickMs: 30_000 });
     const runsSpy = jest.spyOn(OrchestratorService.prototype, 'runs');
 
-    await jest.advanceTimersByTimeAsync(30_000);
+    await advance(30_000);
     expect(runsSpy).not.toHaveBeenCalled();
 
-    await jest.advanceTimersByTimeAsync(30_000);
+    await advance(30_000);
     expect(runsSpy).toHaveBeenCalledTimes(1);
 
-    await jest.advanceTimersByTimeAsync(30_000);
+    await advance(30_000);
     expect(runsSpy).toHaveBeenCalledTimes(2);
   });
 
   // --- 18: arm() is idempotent ----------------------------------------------
 
   it('arms once however many times arm() is called', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     stubDashboard();
     writeRun(freshRun(projectPath));
     await createApp();
@@ -1215,7 +1241,7 @@ describe('watchdog sweeper', () => {
   // --- 20: shutdown stops the chain dead ------------------------------------
 
   it('disarms on shutdown and fires no further tick', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     stubDashboard();
     writeRun(freshRun(projectPath));
     await createApp();
@@ -1225,7 +1251,7 @@ describe('watchdog sweeper', () => {
     expect(svc().armed).toBe(false);
 
     const runsSpy = jest.spyOn(OrchestratorService.prototype, 'runs');
-    await jest.advanceTimersByTimeAsync(120_000);
+    await advance(120_000);
     expect(runsSpy).not.toHaveBeenCalled();
   });
 
@@ -1236,20 +1262,19 @@ describe('watchdog sweeper', () => {
   // half — shutdown landing while a tick is mid-`await`, after sweep() has
   // already cleared its OWN timer at the top but before it reaches the
   // `setTimeout` at the bottom — is exactly what the `stopped` flag exists
-  // for (watchdog.service.ts:301). Case 20 never has a tick in flight when
-  // shutdown lands, so it cannot exercise that check: deleting
-  // `if (this.stopped) return;` leaves case 20 green. This case forces a
-  // tick to still be running by holding its spawn open with the suite's own
-  // `pendingSpawn` gate (the same mechanism case 19 uses to prove two ticks
-  // never overlap).
+  // for (the check after the sweep's awaits in watchdog.service.ts). Case 20
+  // never has a tick in flight when shutdown lands, so it cannot exercise
+  // that check: deleting `if (this.stopped) return;` leaves case 20 green.
+  // This case forces a tick to still be running by suspending it on its
+  // Mongo config read (the body says how); the dashboard's `pendingSpawn`
+  // gate is released before any spawn is sent, so it holds nothing here.
   it('does not schedule a new tick when shutdown lands mid-await', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     const dash = stubDashboard({ pendingSpawn: true });
     await createApp();
-    // Written AFTER createApp(), so the bootstrap tick sees an empty
-    // directory and disarms immediately — matching case 19's structure, so
-    // every runs() read below is attributable to the tick() this case makes
-    // itself, not to bootstrap.
+    // Written AFTER createApp(), so the run is not there for any sweep the
+    // boot made — matching case 19's structure, so every runs() read below is
+    // attributable to the tick() this case makes itself, not to bootstrap.
     writeRun(crashedRun(projectPath));
 
     // Installed after createApp() and after the run is written, so this spy
@@ -1259,18 +1284,14 @@ describe('watchdog sweeper', () => {
     const runsSpy = jest.spyOn(OrchestratorService.prototype, 'runs');
 
     const p = svc().tick();
-    // By the time tick() returns control here, sweep() has read runs() once
-    // (the count below is captured baseline, not asserted to be 1: a
-    // SUCCESSFUL spawn makes `agents.resume()` re-read `orchestrator.runs()`
-    // a second time on its own, as part of re-validating the run is still
-    // crashed immediately before it dispatches — see
-    // `agents.service.ts`'s `resume()`, the `this.orchestrator.runs().runs.find(...)`
-    // above its freshness check. That second read is unrelated to
-    // rescheduling and must not be mistaken for it, which is exactly why
-    // this case compares against a captured baseline instead of a literal
-    // count) and is now suspended inside spawn()'s
-    // `await this.agents.resume(...)` on the gated /api/spawn fetch —
-    // genuinely mid-await, not merely "about to await".
+    // The tick is suspended on its first await — the Mongo read of the watchdog
+    // config — when shutdown lands, so `stopped` is already set when the sweep
+    // resumes; `dash.release()` resolves the spawn gate in advance, so the
+    // resumed sweep goes on through its spawn and reaches the bottom of
+    // sweep() with `stopped` set. (The count below is a captured baseline, not
+    // a literal: a SUCCESSFUL spawn makes `agents.resume()` re-read
+    // `orchestrator.runs()` on its own — see `agents.service.ts`'s `resume()` —
+    // and that second read is unrelated to rescheduling.)
     svc().onApplicationShutdown();
     dash.release();
     await p;
@@ -1291,7 +1312,7 @@ describe('watchdog sweeper', () => {
     // resolving its spawn would have gone on to schedule a fresh
     // setTimeout right before returning, and that timer would fire in this
     // window and take at least one further runs() read.
-    await jest.advanceTimersByTimeAsync(120_000);
+    await advance(120_000);
     expect(runsSpy.mock.calls.length).toBe(callsOnceSettled);
   });
 
@@ -1307,19 +1328,80 @@ describe('watchdog sweeper', () => {
 
     expect(dash.spawns()).toHaveLength(1);
     expect(spawnBody(dash.spawns()[0]).project).toBe('-abs-alpha');
-    expect(svc().status().watching.sort()).toEqual([fixture.runId, BETA_RUN_ID].sort());
+    expect((await svc().status()).watching.sort()).toEqual([fixture.runId, BETA_RUN_ID].sort());
+  });
+
+  // --- 21b: Mongo down — the settings are unknowable, so the sweep spawns nothing -------------------------------------------------------------------
+
+  it('spawns nothing and warns once while Mongo is down, keeps its timer, and spawns on the first sweep after Mongo answers', async () => {
+    const dash = stubDashboard();
+    await createApp();
+    // A successful sweep BEFORE the run exists: the public path that resets the once-per-outage dedupe, so the warning below is pinned from a real state.
+    await svc().tick();
+    writeRun(crashedRun(projectPath));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const down = () => warn.mock.calls.filter((c) => String(c[0]).includes('watchdog: settings unavailable (database unavailable) — no spawns this sweep'));
+    warn.mockClear();
+
+    await withMongoDown(app!, async () => {
+      await svc().tick();
+      await svc().tick();
+      expect(dash.spawns()).toHaveLength(0);
+      expect(down()).toHaveLength(1);
+      expect(svc().armed).toBe(true);
+    });
+
+    await svc().tick();
+    expect(dash.spawns()).toHaveLength(1);
+  });
+
+  // --- 21c: a settings read that fails for any other reason — the chain survives it (R11, R5b-1, #712) ----------------------------------------------
+
+  it('spawns nothing, keeps its timer and logs once when the settings read throws a non-database error, then spawns once the read answers', async () => {
+    const dash = stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    const read = jest.spyOn(app!.get(WatchdogConfigRepository), 'read').mockRejectedValue(new Error('InterruptedAtShutdown'));
+    const failed = () => warn.mock.calls.filter((c) => String(c[0]).includes('watchdog: settings unreadable (InterruptedAtShutdown) — no spawns this sweep'));
+
+    // Before the fix the rejection escaped `tick()` — through every `void this.tick()` caller an unhandled rejection — and the timer was already cleared.
+    await expect(svc().tick()).resolves.toBeUndefined();
+    await expect(svc().tick()).resolves.toBeUndefined();
+    expect(dash.spawns()).toHaveLength(0);
+    expect(failed()).toHaveLength(1);
+    expect(svc().armed).toBe(true);
+
+    read.mockRestore();
+    await svc().tick();
+    expect(dash.spawns()).toHaveLength(1);
+  });
+
+  it('keeps the chain alive and logs the failure when anything else in the sweep throws', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(app!.get(OrchestratorService), 'runs').mockImplementation(() => {
+      throw new Error('run dir vanished');
+    });
+
+    await expect(svc().tick()).resolves.toBeUndefined();
+    expect(warn.mock.calls.filter((c) => String(c[0]) === 'watchdog sweep failed: run dir vanished')).toHaveLength(1);
+    expect(svc().armed).toBe(true);
   });
 
   // --- 22: what GET /api/agents/watchdog will serve -------------------------
 
   it('reports phase, the clamped config, newest-first events and a due nextTickAt', async () => {
     stubDashboard();
-    writeConfig({ tickMs: 30_000 });
+    await writeConfig({ tickMs: 30_000 });
     writeRun(crashedRun(projectPath));
     await createApp();
     await svc().tick();
 
-    const status = svc().status();
+    const status = (await svc().status());
     expect(status.phase).toBe('armed');
     expect(status.config).toEqual({
       enabled: true,
@@ -1522,7 +1604,7 @@ describe('watchdog sweeper', () => {
 
     it('reads no hold while the toggle is off, and logs disabled alone', async () => {
       const dash = stubDashboard();
-      writeConfig({ enabled: false });
+      await writeConfig({ enabled: false });
       await createApp();
       const hold = holdStub();
       writeRun(crashedRun(projectPath));
@@ -1547,7 +1629,7 @@ describe('watchdog sweeper', () => {
 
     it('logs exhausted alone for an exhausted run under a hold', async () => {
       stubDashboard();
-      writeConfig({ maxAttempts: 1 });
+      await writeConfig({ maxAttempts: 1 });
       await createApp();
       const hold = holdStub(null);
       writeRun(crashedRun(projectPath));
@@ -1563,7 +1645,7 @@ describe('watchdog sweeper', () => {
 
     it('logs stalled alone for a stalled run under a hold', async () => {
       stubDashboard({ spawn: { ok: false, status: 429, body: { error: 'too many launches in flight' } } });
-      writeConfig({ maxAttempts: 1 });
+      await writeConfig({ maxAttempts: 1 });
       await createApp();
       const hold = holdStub(null);
       writeRun(crashedRun(projectPath));

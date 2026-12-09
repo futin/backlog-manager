@@ -78,7 +78,7 @@ export class ItemsAbortService {
     private readonly dispatches: DispatchRecordsService,
     /** For `syncOffBlock` alone (#17) — see the first check in `abort`. */
     private readonly poller: TrackerPollerService,
-    /** Which machine's dashboard a stop is sent to (multi-dashboard task 7) — see "Which machine" above. Reads the machine file per call, nothing cached. */
+    /** Which machine's dashboard a stop is sent to (multi-dashboard task 7) — see "Which machine" above. Reads the stored machine list per call, nothing cached; with the store down it reads as home alone (Stop and release proceed). */
     private readonly dashboards: DashboardsService
   ) {}
 
@@ -86,7 +86,7 @@ export class ItemsAbortService {
     const w = writable(this.items.writerFor(project));
     // Sync off refuses the release (`GithubSource.writeChain`), so it must refuse here, FIRST: this route's other half is a dashboard stop, and a stop
     // followed by a refused release is a killed session with its claim still live and an error on the screen (#17, final review M2).
-    const syncOff = this.poller.syncOffBlock(project);
+    const syncOff = await this.poller.syncOffBlock(project);
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
     const claim = answer(await w.writer.readClaim(w.project, w.marker, id));
     if (claim === null || claim.record.released !== undefined) {
@@ -113,12 +113,12 @@ export class ItemsAbortService {
     const record = this.dispatches.get(holder.session);
     let target: Machine | null = null;
     if (record !== null) {
-      target = this.dashboards.machine(record.machine);
+      target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
       if (target === null) {
         throw new HttpException({ error: `${id} was dispatched to ${record.machine}, which is no longer configured` }, 409);
       }
     } else {
-      target = this.dashboards.byHost(holder.host);
+      target = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
     }
     if (target !== null) {
       stopped = await stopDashboardSession(target.cfg, holder.session, 'the claim is untouched');

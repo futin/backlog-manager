@@ -90,7 +90,7 @@ export function JiraSessionList({
   onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
   /**
-   * What the board cannot give (`jira.json` unreadable, no board, still loading, load failed), or `null`. The bar and the link-store warning draw whatever
+   * What the board cannot give (the Jira settings unreadable, no board, still loading, load failed), or `null`. The bar and the link-store warning draw whatever
    * this is, so `All tickets` stays reachable; the body under them gives way to this line while `All tickets` is off — with it on, the table is scoped to
    * every linked ticket and needs no board (spec C8), so the prop is ignored.
    */

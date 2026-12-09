@@ -11,11 +11,12 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { parseClaim } from '../../server/src/tracker/claim';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, seedStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
 import { CLAIM_STALE_MS } from '../../shared/types';
 import type { BacklogItem, ClaimRecord, ItemsIndex } from '../../shared/types';
@@ -172,6 +173,8 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'dashboards');
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
 });
 
@@ -203,8 +206,7 @@ describe('case A — the board dispatched the holding session', () => {
      refusal with the claim still live. The refusal comes first, before the dashboard or GitHub is asked anything. */
   it('refuses on a repo whose sync is off BEFORE stopping the session, and edits nothing', async () => {
     await seedDispatched({ session: 'sess-1' });
-    process.env.BM_TRACKER_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-abort-sync-')), 'tracker-sync.json');
-    writeSyncInterval(FAKE_REPO, 'off');
+    await app.get(TrackerSyncRepository).write(FAKE_REPO, 'off');
 
     const res = await abort().expect(409);
 
@@ -380,21 +382,17 @@ describe('case B — no dispatch record', () => {
 describe('stop routed to the machine', () => {
   const PRO = 'http://pro.test:4173';
 
-  function writeDashboards(entries: unknown[]): void {
-    const root = mkdtempSync(join(tmpdir(), 'bm-abort-dash-'));
-    dirs.push(root);
-    const file = join(root, 'settings', 'dashboards.json');
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ dashboards: entries }));
-    process.env.BM_DASHBOARDS_FILE = file;
+  /** The stored machine list, replaced: the store is read per request, so the next abort sees it. */
+  async function writeDashboards(entries: unknown[]): Promise<void> {
+    await seedStore(app, 'dashboards', { dashboards: entries });
   }
 
   const pro = { name: 'Pro', url: PRO, bmUrl: 'http://pro.test:4322', host: 'pro-mac' };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env.BM_AGENTS_TOKEN = 'home-token';
     process.env.BM_AGENTS_TOKEN_PRO = 'pro-token';
-    writeDashboards([pro]);
+    await writeDashboards([pro]);
   });
 
   function recordFor(session: string, machine: string): void {
@@ -472,7 +470,7 @@ describe('stop routed to the machine', () => {
   it('409s a record whose machine was since removed from the file, and leaves the claim untouched', async () => {
     await seed({ session: 'sess-pro', host: 'pro-mac' });
     recordFor('sess-pro', 'Pro');
-    writeDashboards([]);
+    await writeDashboards([]);
 
     const res = await abort().expect(409);
 
@@ -480,6 +478,22 @@ describe('stop routed to the machine', () => {
     expect(dashCalls).toEqual([]);
     expect(commentPatches()).toEqual([]);
     expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  // While Mongo is down the machine list reads as home alone, but the sync-interval gate (`syncOffBlock`) cannot be answered at all, and it runs before the
+  // dashboard is asked: an abort of a tracker item answers 503 and stops and releases nothing, rather than guessing that sync is on (#270).
+  describe('with Mongo down', () => {
+    it('answers 503 database unavailable and stops and releases nothing', async () => {
+      await seed({ session: 'sess-home' });
+      recordFor('sess-home', 'home');
+
+      const res = await withMongoDown(app, () => abort());
+
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
+      expect(stopCalls()).toEqual([]);
+      expect(claimIn(100)?.released).toBeUndefined();
+    });
   });
 });
 

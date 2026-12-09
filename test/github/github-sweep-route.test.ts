@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -7,7 +7,10 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { readyStore } from '../helpers/mongo';
 import { GithubClient } from '../../server/src/tracker/github.client';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
+import type { SyncInterval } from '../../shared/types';
 import { SWEEP_FLOOR_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_SWEEP_WAIT_MS } from '../../shared/types';
 import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
@@ -25,6 +28,8 @@ const OTHER = 'futin/y';
 const OFF_REPO = 'futin/z';
 const env = { ...process.env };
 const realNow = Date.now.bind(Date);
+/** Taken before any case installs fake timers, so `settleUntil`'s sleeps stay real under them. */
+const realSetTimeout = setTimeout;
 const dirs: string[] = [];
 let skew = 0;
 let app: INestApplication;
@@ -34,6 +39,15 @@ let poller: TrackerPollerService;
 const marker = (repo: string) => JSON.stringify({ kind: 'github', repo });
 
 /** `repos` are registered one project each; `intervals` is the tracker-sync file (`off` for a repo that is not polled). */
+/**
+ * Answers the interval read from memory instead of Mongo. Two cases here are about TIMING — a fake clock that must see the bound timer start, and a PR read
+ * that has to still be in flight when the press reaches it — and a real round trip to the database between those two moments is exactly the gap they measure.
+ * The repository's own behaviour has its suite in `tracker-sync-store.test.ts`.
+ */
+function intervalsFromMemory(intervals: Record<string, string>): void {
+  jest.spyOn(app.get(TrackerSyncRepository), 'readAll').mockResolvedValue(new Map(Object.entries(intervals) as [string, SyncInterval][]));
+}
+
 async function build(repos: string[], opts: { intervals?: Record<string, string>; token?: boolean } = {}): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'bm-gh-sweep-'));
   dirs.push(root);
@@ -41,9 +55,6 @@ async function build(repos: string[], opts: { intervals?: Record<string, string>
   else process.env[GITHUB_TOKEN_ENV] = 'tok';
   process.env.BM_WATCHDOG = 'off';
   process.env.BM_ORCH_HOME = join(root, 'orchestrator');
-  mkdirSync(join(root, 'settings'));
-  process.env.BM_TRACKER_SYNC_FILE = join(root, 'settings', 'tracker-sync.json');
-  writeFileSync(process.env.BM_TRACKER_SYNC_FILE, JSON.stringify(opts.intervals ?? {}));
   gh = new FakeGithub();
   gh.addPr(FAKE_REPO, { number: 7 });
   gh.addRepo(OTHER);
@@ -58,6 +69,7 @@ async function build(repos: string[], opts: { intervals?: Record<string, string>
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync', opts.intervals ?? {});
   poller = app.get(TrackerPollerService);
   // The poller arms itself at bootstrap; settle that first sweep, then forget its calls so every count below is the press's own.
   await poller.tick();
@@ -252,6 +264,7 @@ describe('POST /api/github/sweep', () => {
 
   it('a named press while that repo’s PR read is in flight joins it, with no second PR call', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    intervalsFromMemory({ [FAKE_REPO]: '5m' });
     const release = gh.holdAnswers('PullRequests');
     const listing = request(app.getHttpServer()).get('/api/prs').then((r) => r);
     await waitFor(() => prReads(FAKE_REPO) === 1);
@@ -323,6 +336,18 @@ describe('sweepNow under a GitHub that never answers', () => {
   const stall = () => jest.spyOn(poller as unknown as { sweep(): Promise<void> }, 'sweep').mockImplementation(() => new Promise<void>(() => undefined));
   const fake = () => jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'setImmediate', 'queueMicrotask'] });
 
+  /**
+   * Turn the event loop until `cond` holds, for a press started without awaiting it. Bounded by real time, not by a count of turns: the route now crosses
+   * Mongo (the sync-interval read) before it reaches the PR refresh, and on a loaded CI runner that round trip outlasted 400 `setImmediate` turns. The fast
+   * turns come first, so an idle machine settles as quickly as before; after them each turn is a 5 ms sleep on the real `setTimeout`, captured at module
+   * load because this block fakes the global one and also fakes `performance`.
+   */
+  async function settleUntil(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 2_400 && !cond(); i += 1) {
+      await new Promise((r) => (i < 400 ? setImmediate(r) : realSetTimeout(r, 5)));
+    }
+  }
+
   async function answerAt(p: Promise<unknown>): Promise<unknown> {
     let answer: unknown = null;
     void p.then((r) => (answer = r));
@@ -334,6 +359,7 @@ describe('sweepNow under a GitHub that never answers', () => {
 
   it('a fresh sweep answers done at the bound, and not before', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    intervalsFromMemory({ [FAKE_REPO]: '5m' });
     const sweepSpy = stall();
     fake();
     try {
@@ -346,6 +372,7 @@ describe('sweepNow under a GitHub that never answers', () => {
 
   it('a press joining an in-flight sweep answers done at the bound', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    intervalsFromMemory({ [FAKE_REPO]: '5m' });
     const sweepSpy = stall();
     fake();
     try {
@@ -371,13 +398,13 @@ describe('sweepNow under a GitHub that never answers', () => {
     try {
       let status: number | null = null;
       const pressing = sweep().then((r) => (status = r.status));
-      for (let i = 0; i < 400 && refresh.mock.calls.length === 0; i += 1) await new Promise((r) => setImmediate(r));
+      await settleUntil(() => refresh.mock.calls.length > 0);
       expect(refresh).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(GITHUB_SWEEP_WAIT_MS - 1);
       for (let i = 0; i < 50; i += 1) await new Promise((r) => setImmediate(r));
       expect(status).toBeNull();
       await jest.advanceTimersByTimeAsync(1);
-      for (let i = 0; i < 400 && status === null; i += 1) await new Promise((r) => setImmediate(r));
+      await settleUntil(() => status !== null);
       expect(status).toBe(200);
       await pressing;
     } finally {
@@ -389,6 +416,7 @@ describe('sweepNow under a GitHub that never answers', () => {
 
   it('two presses in one tick still join one sweep', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
+    intervalsFromMemory({ [FAKE_REPO]: '5m' });
     const sweepSpy = stall();
     fake();
     try {

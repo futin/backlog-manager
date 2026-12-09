@@ -22,9 +22,9 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEn
  * Nothing stores a `halted` flag. The streak is derived from a project's `recent` on every read, so lowering N below a streak halts the project at the next
  * `decide`, raising N un-halts it, and a Reset is nothing but a `resetAt` timestamp this file's writer records.
  *
- * `tick.json` has exactly one writer, the server, and the reader on the other side is `tick.mjs`. Its posture is `jira.json`'s — a file that cannot be read is
+ * `tick.json` has exactly one writer, the server, and the reader on the other side is `tick.mjs`. Its posture is that of any file this server will not clobber — a file that cannot be read is
  * never replaced — but STRICTER on one point: a file that parses to something that is not a plain object (`[]`, `null`, a bare string) is unreadable here.
- * `jira.json` treats that as empty because there is nothing in it to lose; here a person who has just hand-edited their way to `[]` is an edit in flight, and
+ * The old Jira file's import treated that as empty because there was nothing in it to lose; here a person who has just hand-edited their way to `[]` is an edit in flight, and
  * reading it as "3, no resets" would silently re-arm a breaker they had just reset. Both write routes refuse it with a 409 until a person fixes it by hand.
  * It lives under `settings/` for the mount reason `watchdog-config.util.ts` spells out: that is the one read-write directory the container has.
  *

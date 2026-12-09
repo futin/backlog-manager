@@ -6,24 +6,15 @@ import type { JiraBoard, JiraIssueWriteResult, JiraRepoDefaultsWriteResult, Jira
 import { SameOriginPostGuard } from '../origin.guard';
 import {
   JIRA_TRANSITION_ID_MAX_CHARS,
-  JiraConfigUnreadableError,
   JiraSkillOrderStaleError,
   JiraUnknownIdError,
-  deleteBoard,
-  deleteSkill,
-  jiraConfigFile,
   parseBoardWrite,
   parseRepoDefaultsWrite,
   parseReposWrite,
-  readJiraConfig,
   parseSkillOrder,
-  parseSkillWrite,
-  writeBoard,
-  writeRepoDefaults,
-  writeRepos,
-  writeSkill,
-  writeSkillOrder
+  parseSkillWrite
 } from './config.util';
+import { JiraConfigRepository } from './jira-config.repository';
 import { jiraEnv } from './env.util';
 import { JiraLiveService } from './live.service';
 import { JiraPollerService } from './poller.service';
@@ -41,15 +32,14 @@ import { jiraWriteOrThrow } from './unwrap.util';
  *
  * The order inside every handler is part of the contract and is the read controller's, extended by the write: guard → validate (400) → configured (503) →
  * write (404 / 409) → re-aim the poller. A malformed body is wrong whatever the environment, so it must not read as an environment problem; and an unconfigured
- * server never touches `jira.json`, so a probe of it creates no file. `parseBoardWrite` and `parseReposWrite` answer the 400's sentence — it names the field,
+ * server never touches the Jira settings, so a probe of it writes nothing. `parseBoardWrite` and `parseReposWrite` answer the 400's sentence — it names the field,
  * because the board sheet puts it under that field.
  *
- * Config writes are NOT gated on `access` (§8): saving a board while the credential is rejected (401) or the site is `unsupported` touches only `jira.json`,
+ * Config writes are NOT gated on `access` (§8): saving a board while the credential is rejected (401) or the site is `unsupported` touches only the Jira settings,
  * so there is nothing to refuse, and a person whose token expired must still be able to fix their boards. Only the sweep that follows is affected, and it is
  * the poller's business to be a no-op there.
  *
- * Two failures are the writers' own and are mapped here, once: `JiraConfigUnreadableError` is a 409 carrying its message (the file exists, a person has to
- * repair it, and nothing was written — #270's refusal, restated for seven writers), and `JiraUnknownIdError` is a 404 `unknown board` or `unknown skill` by the kind it carries (the board sentence and
+ * Two failures are the writers' own and are mapped here, once: `SettingsConflictError` is a 409 from the global filter (a compare-and-set that lost its race twice; nothing was written, and an unreadable store is the filter's 503), and `JiraUnknownIdError` is a 404 `unknown board` or `unknown skill` by the kind it carries (the board sentence and
  * status are the read route's for a malformed or absent id). Anything else the writer throws is an I/O failure and stays Nest's 500.
  *
  * The two issue writes differ from the config writes in what they are gated on, and the difference is deliberate (§8): they ARE refused while `access` is
@@ -70,7 +60,8 @@ import { jiraWriteOrThrow } from './unwrap.util';
 export class JiraWriteController {
   constructor(
     private readonly poller: JiraPollerService,
-    private readonly live: JiraLiveService
+    private readonly live: JiraLiveService,
+    private readonly config: JiraConfigRepository
   ) {}
 
   /** `POST /api/jira/boards` — create (no `id`) or update (`id`) a board; answers the board as stored, with the ids the server minted. */
@@ -81,7 +72,7 @@ export class JiraWriteController {
     const parsed = parseBoardWrite(body);
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
-    const board = this.writing(() => writeBoard(parsed.value));
+    const board = await this.writing(() => this.config.writeBoard(parsed.value));
     await this.poller.boardSaved(board.id);
     return board;
   }
@@ -90,11 +81,11 @@ export class JiraWriteController {
   @Post('boards/delete')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  deleteBoard(@Body() body: unknown): { ok: true } {
+  async deleteBoard(@Body() body: unknown): Promise<{ ok: true }> {
     const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
     if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
     this.requireConfigured();
-    this.writing(() => deleteBoard(id));
+    await this.writing(() => this.config.deleteBoard(id));
     this.poller.boardDeleted(id);
     this.poller.arm();
     return { ok: true };
@@ -113,12 +104,12 @@ export class JiraWriteController {
     const result = await this.poller.sweepNow();
     if (result.kind === 'not-armed') throw new HttpException({ message: 'Jira is not being polled' }, 409);
     if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
-    const status = this.poller.status();
+    const status = await this.poller.status();
     return status.configured ? { ...status, live: this.live.snapshot() } : status;
   }
 
   /**
-   * `POST /api/jira/boards/sweep` — `{ id }`: the chip popover's per-board `now` button. It writes nothing — not `jira.json`, not Jira — and asks the poller
+   * `POST /api/jira/boards/sweep` — `{ id }`: the chip popover's per-board `now` button. It writes nothing — not the Jira settings, not Jira — and asks the poller
    * for exactly what a board save asks for after its write: `boardSaved`, which forces THAT board due, sweeps it, and resolves when a sweep including it has
    * finished or after `JIRA_SAVE_SWEEP_WAIT_MS`. Reusing it rather than adding a second "sweep now" path is the point: the `forced` generation is the one
    * mechanism that survives a sweep already in flight (that sweep read the file before the ask), a 401, a 5xx or an opened 429 window — the board simply
@@ -135,8 +126,7 @@ export class JiraWriteController {
     const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
     if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
     this.requireConfigured();
-    const config = readJiraConfig();
-    if (config.unreadable !== null) throw new HttpException({ error: new JiraConfigUnreadableError(jiraConfigFile(), config.unreadable).message }, 409);
+    const config = await this.config.read();
     if (!config.boards.some((b) => b.id === id)) throw new HttpException({ error: 'unknown board' }, 404);
     await this.poller.boardSaved(id);
     return { ok: true };
@@ -146,11 +136,11 @@ export class JiraWriteController {
   @Post('repos')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  saveRepos(@Body() body: unknown): { project: string; paths: string[] } {
+  async saveRepos(@Body() body: unknown): Promise<{ project: string; paths: string[] }> {
     const parsed = parseReposWrite(body, homedir());
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
-    this.writing(() => writeRepos(parsed.value.project, parsed.value.paths));
+    await this.writing(() => this.config.writeRepos(parsed.value.project, parsed.value.paths));
     // The one re-aim a repos write has: detection (agents/) runs only while a repo is mapped, so a mapping made now must arm it. Through the live service's
     // listener hook, because jira/ never imports agents/.
     this.live.reposChanged();
@@ -160,23 +150,22 @@ export class JiraWriteController {
   /**
    * `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset; both `null` deletes the path's entry. Answers `{ path, base,
    * namePattern }` as stored (the path normalised, `null` for unset). The order is the file's usual one with one addition: guard → validate (400) → configured
-   * (503) → `jira.json` readable (409) → the path mapped to SOME project (400 `<path> is not mapped`) → write. The mapping check needs the file, so it sits
-   * after the 503 and after the 409 — an unreadable file cannot say what is mapped, so it answers the refusal a person can act on, with the file untouched —
+   * (503) → the Jira settings readable (503 `database unavailable`) → the path mapped to SOME project (400 `<path> is not mapped`) → write. The mapping check needs the file, so it sits
+   * after the 503s — a store that cannot be read cannot say what is mapped, so it answers the `database unavailable` a person can act on, with nothing written —
    * and it quotes the NORMALISED path, which is what the client got from the status payload. The defaults are per path, so any project's mapping will do, as on
    * `/refs`; it keeps the file from collecting entries for paths nobody can reach. No re-aim: no sweep reads `repoDefaults`.
    */
   @Post('repo-defaults')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  saveRepoDefaults(@Body() body: unknown): JiraRepoDefaultsWriteResult {
+  async saveRepoDefaults(@Body() body: unknown): Promise<JiraRepoDefaultsWriteResult> {
     const parsed = parseRepoDefaultsWrite(body, homedir());
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
     const { path, base, namePattern } = parsed.value;
-    const config = readJiraConfig();
-    if (config.unreadable !== null) throw new HttpException({ error: new JiraConfigUnreadableError(jiraConfigFile(), config.unreadable).message }, 409);
+    const config = await this.config.read();
     if (!Object.values(config.repos).some((paths) => paths.includes(path))) throw new HttpException({ error: `${path} is not mapped` }, 400);
-    this.writing(() => writeRepoDefaults(path, { ...(base !== null && { base }), ...(namePattern !== null && { namePattern }) }));
+    await this.writing(() => this.config.writeRepoDefaults(path, { ...(base !== null && { base }), ...(namePattern !== null && { namePattern }) }));
     return parsed.value;
   }
 
@@ -187,22 +176,22 @@ export class JiraWriteController {
   @Post('skills')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  saveSkill(@Body() body: unknown): JiraSkill {
+  async saveSkill(@Body() body: unknown): Promise<JiraSkill> {
     const parsed = parseSkillWrite(body);
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
-    return this.writing(() => writeSkill(parsed.value));
+    return this.writing(() => this.config.writeSkill(parsed.value));
   }
 
   /** `POST /api/jira/skills/delete` — `{ id }`. A skill the file does not hold is the 404 `unknown skill`, a second delete of the same id included. */
   @Post('skills/delete')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  deleteSkill(@Body() body: unknown): { ok: true } {
+  async deleteSkill(@Body() body: unknown): Promise<{ ok: true }> {
     const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
     if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
     this.requireConfigured();
-    this.writing(() => deleteSkill(id));
+    await this.writing(() => this.config.deleteSkill(id));
     return { ok: true };
   }
 
@@ -214,11 +203,11 @@ export class JiraWriteController {
   @Post('skills/order')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  orderSkills(@Body() body: unknown): { ok: true } {
+  async orderSkills(@Body() body: unknown): Promise<{ ok: true }> {
     const parsed = parseSkillOrder(body);
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
-    this.writing(() => writeSkillOrder(parsed.value));
+    await this.writing(() => this.config.writeSkillOrder(parsed.value));
     return { ok: true };
   }
 
@@ -266,14 +255,14 @@ export class JiraWriteController {
   }
 
   /**
-   * Run a writer and map its three named refusals: the unreadable file and a stale skill order are 409s carrying their sentence, and the 404 names the entry
-   * kind the error carries (`unknown board` or `unknown skill`); every other throw propagates as Nest's 500.
+   * Run a writer and map its two named refusals: a stale skill order is a 409 carrying its sentence, and the 404 names the entry kind the error carries
+   * (`unknown board` or `unknown skill`). A store that cannot be reached (or whose Jira file import was refused) throws `DatabaseUnavailableError`, which
+   * the global filter answers as the 503 — there is no 409 for an unreadable file any more; every other throw propagates as Nest's 500.
    */
-  private writing<T>(write: () => T): T {
+  private async writing<T>(write: () => Promise<T>): Promise<T> {
     try {
-      return write();
+      return await write();
     } catch (err) {
-      if (err instanceof JiraConfigUnreadableError) throw new HttpException({ error: err.message }, 409);
       if (err instanceof JiraSkillOrderStaleError) throw new HttpException({ error: err.message }, 409);
       if (err instanceof JiraUnknownIdError) throw new HttpException({ error: `unknown ${err.kind}` }, 404);
       throw err;

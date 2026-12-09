@@ -4,8 +4,8 @@
 #
 # The Nest API on :4322 and the Vite dev server on :5177. Open
 # http://localhost:5177 — that is the one with hot reload; its proxy sends
-# /api through to the API container. No database service: the registry file
-# and the project stores ARE the data, mounted read-only from the host.
+# /api through to the API container. One `mongo` service holds the server's settings and Jira state;
+# the registry file and the project stores stay files, mounted read-only from the host.
 #
 # Only the host side of each published port is configurable. Set
 # BM_WEB_PORT / BM_API_PORT in .env to move them.
@@ -38,7 +38,15 @@ services:
     build: .
     command: pnpm run dev
     restart: unless-stopped
+    # `service_started`, never `service_healthy`: the server must boot with Mongo down and reconnect in the background (spec "Runtime and connection"), so it
+    # waits for the container to exist, not for the replica set to elect.
+    depends_on:
+      mongo:
+        condition: service_started
     environment:
+      # By topology, not by the host's .env: inside the network Mongo is `mongo:27017`, whatever `BM_MONGO_URL` says on the host. Same database name and
+      # replica-set parameters as the host default, so a dev server on the host and this one see the same data.
+      BM_MONGO_URL: 'mongodb://mongo:27017/backlog-manager?replicaSet=rs0'
       # pnpm 11 wants a TTY to fix a node_modules/lockfile disagreement and
       # crash-loops in compose without one. CI=true is pnpm's documented
       # non-interactive answer.
@@ -173,16 +181,14 @@ services:
       # throughout EXCEPT settings/ below: the server never writes anything
       # else here — backlog.mjs and orchestrate.mjs do, on the host.
       - ${HOME}/.backlog-manager:${HOME}/.backlog-manager:ro
-      # The one directory the server itself writes to — watchdog.json
-      # (watchdog-config.util.ts), each project's pause or stop request under
-      # orchestrator-control/ (pause-control.util.ts), tracker-sync.json
-      # (tracker/sync-config.util.ts), gitlab-sync.json
-      # (gitlab/sync-config.util.ts), jira.json (jira/config.util.ts),
-      # tick.json (tick/tick-breaker.util.ts), dashboards.json
-      # (agents/dashboards/dashboards-file.util.ts), jira-links.json
-      # (jira/links.store.ts), jira-mentions.json (jira/mentions.store.ts), timezone.json
-      # (settings/timezone-config.util.ts) and review.json
-      # (settings/review-config.util.ts). The whole directory has to stay
+      # The one directory the server itself writes files in — each project's
+      # pause or stop request under orchestrator-control/
+      # (pause-control.util.ts), tick.json (tick/tick-breaker.util.ts),
+      # review.json (settings/review-config.util.ts) and headless.json, plus
+      # the first-boot import's rename of every file whose state moved to
+      # MongoDB (watchdog, tracker-sync, gitlab-sync, jira, jira-links,
+      # jira-mentions, dashboards and timezone .json to <name>.migrated-<ISO>;
+      # the server no longer writes those). The whole directory has to stay
       # read-write, not any one file in it. A nested mount of a whole directory,
       # deliberately not of the file: a bind mount of a path that does not
       # exist yet on the host is created as a directory, never as a file, so
@@ -195,10 +201,34 @@ services:
       # The second project root, for the repos a Jira ticket's Run is mapped to (Setup → Repositories): the Timify repos live under
       # ~/Documents/timify-projects, which the container cannot see until it is mounted. Read-only for the same reason the line above is: the server READS
       # their branches and worktrees (jira/refs.util.ts, always through runGit) and never writes a ref — `jira.mjs worktree` does that, on the host, in the
-      # session. Same path on both sides, because jira.json names repos by absolute host path.
+      # session. Same path on both sides, because the stored Jira settings name repos by absolute host path.
       # A path that does not exist on the host is CREATED by this bind mount, as an empty directory (root-owned on Linux) — so on a machine without
       # ~/Documents/timify-projects, set BM_JIRA_REPO_ROOT in .env to a directory that already exists rather than let Docker make one.
       - ${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:ro
+
+  # The state store. No auth and no secrets in it (tokens stay in `.env`), so the PUBLISH is the access control: loopback only, never `0.0.0.0` — and
+  # `pnpm run tailnet` publishes the web port alone, never this one. `--bind_ip_all` is the container's own interface, behind that publish; a replica set
+  # (one member) because the server uses transactions and compare-and-swap writes, which a standalone mongod refuses.
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    # For humans and `docker ps`; the server does not wait on it. `rs.initiate()` is idempotent here: it only runs while no config exists, and names the
+    # member `mongo:27017` so in-network clients resolve it (the host URL uses directConnection and does not need that name).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }" | grep -q 1 &&
+          mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -q true
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+    ports:
+      - '127.0.0.1:${BM_MONGO_PORT:-27018}:27017'
+    volumes:
+      - mongo-data:/data/db
 
   client:
     build: .
@@ -232,4 +262,5 @@ services:
       - backlog-manager-node-modules:/app/node_modules
 
 volumes:
+  mongo-data:
   backlog-manager-node-modules:

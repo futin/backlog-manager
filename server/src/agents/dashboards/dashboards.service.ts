@@ -5,7 +5,6 @@ import type { DashboardEntry, DashboardsFile, DashboardsView, HomeEntry, Suggest
 import { readAgentsConfig, type AgentsConfig } from '../config.util';
 import {
   ACCOUNT_MAX,
-  DashboardsFileUnreadable,
   DEFAULT_STRATEGY,
   DEFAULT_THRESHOLD,
   HOME_ID,
@@ -15,12 +14,11 @@ import {
   dashboardsFile,
   keptRows,
   normaliseOrder,
-  readDashboardsFile,
   subsetOf,
   tokenVar,
-  validateEntry,
-  writeDashboardsFile
+  validateEntry
 } from './dashboards-file.util';
+import { DashboardsRepository } from './dashboards.repository';
 
 /**
  * One machine a launch can be sent to, as every later server task sees it: home (this machine, id `home`, the dashboard `BM_AGENTS_URL` names) or a remote (id =
@@ -41,16 +39,23 @@ export interface Machine {
 }
 
 const bad = (error: string): HttpException => new HttpException({ error }, 400);
+const settingsOf = (v: DashboardsFile): { order: string[]; strategy: SuggestStrategy; threshold: number } => ({
+  order: v.order ?? [HOME_ID],
+  strategy: v.strategy ?? DEFAULT_STRATEGY,
+  threshold: v.threshold ?? DEFAULT_THRESHOLD
+});
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * The machine list (spec 2026-10-22-multi-dashboard-design.md, "Settings" and "Left to the builder"; edited from the Settings › Dashboards page of
- * 2026-10-23-dashboards-settings-page-design.md), and the one place `dashboards.json` is edited from a
- * route. Every read is `readDashboardsFile()` per call and the token env var is read per call too — nothing here is cached, so a person hand-editing the file
- * or exporting a token is seen by the next request, and a test overriding either between cases needs no reset.
+ * 2026-10-23-dashboards-settings-page-design.md), and the one place the `dashboards` settings document is edited from a
+ * route. Every read goes to the repository per call and the token env var is read per call too — nothing here is cached, so an edit or an exported token is
+ * seen by the next request, and a test overriding either between cases needs no reset.
  *
- * Fail closed on an unreadable file: `machines()` is then home alone, so a typo in the file can only NARROW where work may go, never widen it, and every write
- * refuses with `DashboardsFileUnreadable` (the controller's 409) so the damaged text is never replaced by defaults.
+ * While the store is unavailable (Mongo down, not yet imported, or its file refused) every method answers 503 — a launch, an offer, a Settings read or write —
+ * EXCEPT the two stop-side callers (`ItemsAbortService`'s Stop and release), which pass `homeAloneWhileDown`: they read the list as home alone, the fail-closed
+ * posture the old unreadable file had (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the
+ * database down while one dispatched to a remote answers its "no longer configured" 409.
  *
  * The reader silently DROPS a duplicate name and a ninth entry (a hand-edited file must not take its good rows down with it), which makes the write routes the
  * only place a person ever learns of either — so the upsert refuses both as a 400 and never writes such a file. Body checks that need nothing from the file run
@@ -59,10 +64,23 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  */
 @Injectable()
 export class DashboardsService {
+  constructor(private readonly repo: DashboardsRepository) {}
+
+  /** The stored view, or the 503 an unavailable store is (the refusal copy for a refused one). */
+  private async stored(): Promise<{ source: 'stored' | 'default'; value: DashboardsFile }> {
+    const read = await this.repo.read();
+    if (read.source === 'unavailable') throw read.error;
+    return read;
+  }
+
   /** Home first, then the remotes in CONFIGURED order — prefer order is `settings().order`'s, applied by the offers, not here. */
-  machines(env: NodeJS.ProcessEnv = process.env): Machine[] {
-    const read = readDashboardsFile();
-    const file = read.source === 'unreadable' ? null : read.value;
+  async machines(env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine[]> {
+    const read = opts.homeAloneWhileDown ? await this.repo.read() : await this.stored();
+    return this.machinesOf(read.source === 'unavailable' ? null : read.value, env);
+  }
+
+  /** The machine list derived from ONE document already read (`null` = home alone), so a caller that also needs the settings derives both from the same revision. */
+  private machinesOf(file: DashboardsFile | null, env: NodeJS.ProcessEnv): Machine[] {
     const homeCfg = readAgentsConfig(env);
     const home: Machine = {
       id: HOME_ID,
@@ -92,37 +110,42 @@ export class DashboardsService {
   }
 
   /** `undefined` and `home` (any case — the name is reserved in every case) are home; a remote is found by its exact id; anything else is `null`. */
-  machine(id: string | undefined, env: NodeJS.ProcessEnv = process.env): Machine | null {
-    const all = this.machines(env);
+  async machine(id: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine | null> {
+    const all = await this.machines(env, opts);
     if (id === undefined || id.toLowerCase() === HOME_ID) return all[0];
     return all.find((m) => !m.home && m.id === id) ?? null;
   }
 
   /** The remote whose claims carry `host`, exact match — how a stop after a restart finds the dashboard a session runs on. Never home (it has no `host`). */
-  byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env): Machine | null {
+  async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine | null> {
     if (host === undefined) return null;
-    return this.machines(env).find((m) => !m.home && m.host === host) ?? null;
+    return (await this.machines(env, opts)).find((m) => !m.home && m.host === host) ?? null;
   }
 
-  /** The strategy, threshold and prefer order the suggestion reads; the defaults when the file is missing or unreadable. */
-  settings(): { order: string[]; strategy: SuggestStrategy; threshold: number } {
-    const read = readDashboardsFile();
-    if (read.source === 'unreadable') return { order: [HOME_ID], strategy: DEFAULT_STRATEGY, threshold: DEFAULT_THRESHOLD };
-    const { order, strategy, threshold } = read.value;
-    return { order: order ?? [HOME_ID], strategy: strategy ?? DEFAULT_STRATEGY, threshold: threshold ?? DEFAULT_THRESHOLD };
+  /** The strategy, threshold and prefer order the suggestion reads; the defaults when nothing is stored. */
+  async settings(): Promise<{ order: string[]; strategy: SuggestStrategy; threshold: number }> {
+    return settingsOf((await this.stored()).value);
+  }
+
+  /** The machine list AND the settings from one store read — an `await` between two reads lets a concurrent delete or rename land between them (a list paired with another revision's order). */
+  async machinesAndSettings(env: NodeJS.ProcessEnv = process.env): Promise<{ machines: Machine[]; settings: { order: string[]; strategy: SuggestStrategy; threshold: number } }> {
+    const { value } = await this.stored();
+    return { machines: this.machinesOf(value, env), settings: settingsOf(value) };
   }
 
   /**
-   * What Settings draws. URLs ride along (the card edits them); a token never does — only whether its env var is non-empty here. An unreadable file shows no
-   * remotes, the same list `machines()` acts on, so the card never offers a row the server would refuse to use.
+   * What Settings draws. URLs ride along (the card edits them); a token never does — only whether its env var is non-empty here. `source` keeps the wire's
+   * `file` / `default` words for the stored / no-document answers, and `file` is still the import's source path; an unavailable store is a 503, never a view.
    */
-  view(env: NodeJS.ProcessEnv = process.env): DashboardsView {
-    const read = readDashboardsFile();
-    const value: DashboardsFile = read.source === 'unreadable' ? { dashboards: [] } : read.value;
-    const [home, ...remotes] = this.machines(env);
-    const { order, strategy, threshold } = this.settings();
+  async view(env: NodeJS.ProcessEnv = process.env): Promise<DashboardsView> {
+    const read = await this.stored();
+    const value: DashboardsFile = read.value;
+    // Derived from the one read above, never from a second `stored()`: `value.dashboards[i]` is zipped with `remotes[i]` below, and two reads across an `await`
+    // could straddle a concurrent delete or rename and pair one machine's url with another's token and models.
+    const [home, ...remotes] = this.machinesOf(value, env);
+    const { order, strategy, threshold } = settingsOf(value);
     return {
-      source: read.source,
+      source: read.source === 'stored' ? 'file' : 'default',
       file: dashboardsFile(env),
       home: {
         label: home.label,
@@ -152,7 +175,7 @@ export class DashboardsService {
    * ids and, uppercased, token env vars, so two that differ only in case would share a token and be indistinguishable on the wire. An update or a rename
    * holds `deleteEntry`'s rule (#420) for the old name: every other raw row of it, in any case, leaves the file with the kept row (#588).
    */
-  upsertEntry(body: unknown): DashboardsView {
+  async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
     const entry = validateEntry(body.entry);
     if (typeof entry === 'string') throw bad(entry);
@@ -193,7 +216,7 @@ export class DashboardsService {
    * Drops the machine — every raw row of its name, in any case — and its id in `order`. An unknown name is a 404 — the card only offers a delete for a row
    * it drew, and the name must be that row's exact spelling.
    */
-  deleteEntry(body: unknown): DashboardsView {
+  async deleteEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
     const { name } = body;
     if (typeof name !== 'string') throw bad('name must be a string');
@@ -203,7 +226,7 @@ export class DashboardsService {
       // A name is one machine case-insensitively — the reader's first-wins rule, the upsert's clash 400 and the shared token variable all say so — so the
       // delete removes every raw row of that name, wherever it sits and whether or not it validates: the kept row, a duplicate the reader shadowed, one past
       // the cap, a half-broken one. Removing only the kept row (#349) let the next read promote a shadowed `box` into the slot a deleted `Box` left, so the
-      // delete looked like it did nothing (#420). `jira.json`'s `deleteBoard`/`deleteSkill` have the same contract. A row of ANOTHER name stays where it
+      // delete looked like it did nothing (#420). the Jira settings' `deleteBoard`/`deleteSkill` have the same contract. A row of ANOTHER name stays where it
       // was, past the cap included — that is a different machine nobody asked to delete, and the freed slot drawing it is the cap working.
       const lower = name.toLowerCase();
       const rows = rawRows(raw).filter((r) => !(isPlainObject(r) && typeof r.name === 'string' && r.name.toLowerCase() === lower));
@@ -222,7 +245,7 @@ export class DashboardsService {
    * Home's presentation, as a patch: an omitted key keeps what is stored, `null` clears it back to its default, anything else must pass the rule the reader
    * applies to the same key in a file (`normaliseHome`). `account: ''` clears too — a form that empties the field sends the empty string.
    */
-  setHome(body: unknown): DashboardsView {
+  async setHome(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
     const patch: Partial<Record<keyof HomeEntry, HomeEntry[keyof HomeEntry] | null>> = {};
     if (body.label !== undefined) {
@@ -265,7 +288,7 @@ export class DashboardsService {
    * out-of-range number from a client is a bug to show, not to hide. `order` must name every configured machine, `home` included, exactly once, so a saved
    * order is always complete and the reader's append-what-is-missing repair is never what a person's arrangement depends on.
    */
-  setSettings(body: unknown): DashboardsView {
+  async setSettings(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
     const { strategy, threshold, order } = body;
     if (strategy !== undefined && (typeof strategy !== 'string' || !STRATEGIES.includes(strategy)))
@@ -288,13 +311,12 @@ export class DashboardsService {
     });
   }
 
-  // The one write path: read the file as it is NOW (an unreadable one refuses, naming the file), let `mutate` decide against the normalised view — the clash
-  // test, MAX_REMOTES, the 404s, the complete-order rule — and produce the next RAW object, or throw its 400/404; write it, and answer the fresh view so the
-  // card draws the server's value and not an optimistic one. `mutate` gets the raw object and changes only what it was asked to (the file util's header).
-  private edit(mutate: (cur: DashboardsFile, raw: Record<string, unknown>) => Record<string, unknown>): DashboardsView {
-    const read = readDashboardsFile();
-    if (read.source === 'unreadable') throw new DashboardsFileUnreadable(dashboardsFile(), read.reason);
-    writeDashboardsFile(mutate(read.value, read.raw));
+  // The one write path: the repository's compare-and-set reads the document as it is NOW (an unavailable store is a 503, a refused one with the import copy),
+  // lets `mutate` decide against the normalised view — the clash test, MAX_REMOTES, the 404s, the complete-order rule — and produce the next RAW object, or throw
+  // its 400/404; the write answers the fresh view so the card draws the server's value and not an optimistic one. `mutate` gets the raw object and changes only
+  // what it was asked to (the file util's header). Two POSTs racing re-apply against each other's result; one lost twice is the repository's 409.
+  private async edit(mutate: (cur: DashboardsFile, raw: Record<string, unknown>) => Record<string, unknown>): Promise<DashboardsView> {
+    await this.repo.update(mutate);
     return this.view();
   }
 }

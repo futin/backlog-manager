@@ -23,7 +23,9 @@ paths: ["server/src/*.ts", "vite.config.ts", "docker-compose.yml", "server/src/j
 - **Every agents POST is guarded by content-type and origin** (`server/src/origin.guard.ts`) — the one place loopback is NOT the access control.
   `test/agents/agents-origin-guard.test.ts`'s route list is where the guarded set lives, never a count in prose. Absent `Origin` stays allowed; the guard compares host
   and port, not scheme. Why: [invariants.md](docs/subsystems/invariants.md#every-agents-post-is-guarded-by-content-type-and-origin)
-- **Container mounts land on host paths, read-only**, because the registry stores absolute host paths — and so does `jira.json`, whose mapped repos get a
+- **Container mounts land on host paths, read-only**, because the registry stores absolute host paths — and so does the Jira settings' repository mapping (in MongoDB), whose mapped repos get a
   second root, `BM_JIRA_REPO_ROOT`. Compose passes both roots as `BM_REPO_ROOTS`, so the server can tell a path outside every mount from a missing one.
 - **Editing `vite.config.ts` needs `docker compose restart client`.**
 - **`hub/` serves four read-only Lookout widgets at `/api/hub/widgets` via `lookout-widgets`, and no actions.**
+- **Mongo is unauthenticated and loopback-only.** The compose `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}` and nothing wider, holds no secrets (tokens
+  stay in `.env`), and is never published by `pnpm run tailnet`. `test/guards/compose-env.test.ts` pins the `mongo` service's `ports:` entry to `127.0.0.1`.

@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -11,6 +13,7 @@ import { GithubClient } from '../../server/src/tracker/github.client';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { gitRepoWithBranches, makeProject, makeRegistry } from '../helpers/store';
 
 /**
@@ -41,7 +44,7 @@ beforeEach(async () => {
   dirs.push(trackerPath, filesPath, badRepoPath);
   gitRepoWithBranches(trackerPath, []);
 
-  const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(
       makeRegistry([
@@ -56,6 +59,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
 });
 
 afterEach(async () => {

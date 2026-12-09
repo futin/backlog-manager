@@ -1,5 +1,6 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
 import { ItemsService } from '../items/items.service';
 import { TrackerPollerService } from '../tracker/poller.service';
@@ -39,6 +40,7 @@ import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
 import { RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import type { SyncInterval } from '../../../shared/types';
 import type {
   AgentDispatchRequest,
   AgentDispatchResult,
@@ -394,6 +396,15 @@ export class AgentsService {
     // rather than reaching for `.runs` inline is the whole of the server-side
     // change bug-21 needed: no new wiring, no new injection, no second read.
     const { runs, starting } = this.orchestrator.runs();
+    // A card that cannot learn whether sync is off must not offer a launch the dispatch route would refuse — and must not turn the whole sheet into an error
+    // either: the item is blocked with the outage's own words, per item, and the sheet still opens.
+    let syncOff: string | null;
+    try {
+      syncOff = await this.poller.syncOffBlock(item.projectPath);
+    } catch (err) {
+      if (!(err instanceof DatabaseUnavailableError)) throw err;
+      syncOff = 'database unavailable';
+    }
     const executeHeld = await executeHeldBlock(item, action);
     return {
       action,
@@ -429,7 +440,7 @@ export class AgentsService {
         dispatchBlock(item, status) ??
         itemLadderBlock(item, executeHeld) ??
         runClaimBlock(item, runs, starting) ??
-        this.poller.syncOffBlock(item.projectPath) ??
+        syncOff ??
         undefined,
       // Home's dashboard alone is asked (`status()`), and only an execute or a groom may open in the desktop app — a capture, like every launch that is not
       // an item dispatch, stays headless. Absent unless that dashboard says `desktopAvailable`, so a dashboard from before desktop launches draws no control.
@@ -455,7 +466,7 @@ export class AgentsService {
     // Multi-dashboard task 5 — the machine, resolved ahead of every other rule because the finish below depends on it. Absent (the client omits it for home)
     // and `home` in any case are this machine, which is the whole of the home-only promise: such a body walks exactly the path it walked before, gate for
     // gate, to a byte-identical spawn. Anything that names no machine is a 400 — `resolveMachine`, shared with orchestrate, says why.
-    const m = this.resolveMachine(req.machine);
+    const m = await this.resolveMachine(req.machine);
 
     // Work sent to a remote machine always comes back as a PR (spec, Goals): a remote execute's finish IS `pr`, whatever the body says — and a body that
     // names another finish is refused rather than overridden, because the sheet locks the picker to PR for a remote, so a body that disagrees came from
@@ -658,7 +669,7 @@ export class AgentsService {
 
     // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
     // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
-    const syncOff = this.poller.syncOffBlock(item.projectPath);
+    const syncOff = await this.poller.syncOffBlock(item.projectPath);
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
 
     // #227 — the item-claim block, re-checked here for a tracker item the way `runClaimBlock` is above, and for the same reason: the sheet's plan was
@@ -795,7 +806,7 @@ export class AgentsService {
     // The machine first, through dispatch's own `resolveMachine` (multi-dashboard task 5) and for the same reason: every rule below depends on it. Absent and `home` in any
     // case are this machine, and from here on a home body walks exactly the path it walked before this field existed, to a byte-identical spawn — the
     // `m.home` branches below are the whole of the difference, and each one's home arm is the line that stood there before.
-    const m = this.resolveMachine(req.machine);
+    const m = await this.resolveMachine(req.machine);
 
     // A remote drain always ends in a PR (spec, Goals) — the remote's merge would land on a clone this machine never sees, and a branch would leave work
     // nobody here is shown. An absent or empty `mergeMode` IS `pr` there; any other value is refused rather than overridden, because the Orchestrate
@@ -905,12 +916,23 @@ export class AgentsService {
     //
     // Multi-dashboard task 6 — home only. Both of these records are THIS machine's: a local run.json and a local starting entry say nothing about a
     // remote's clone, so a local run does not block a remote drain, and the remote's own pair (`remoteOrchestrateLocks`) does not block a local one.
+    //
+    // Both store reads (the sync gate and the remote runs' intervals) are taken BEFORE the locks, because #719's reservation below needs NO `await` between the
+    // lock check and its `add`. The gate's failure is held and thrown at its old place, after the locks, so a 409 from a lock still outranks the 503.
+    let syncOff: string | null = null;
+    let syncOffError: unknown;
+    try {
+      syncOff = await this.poller.syncOffBlock(req.project);
+    } catch (err) {
+      syncOffError = err;
+    }
+    const remoteIntervals = m.home ? null : await this.remoteRuns.syncIntervals();
     const key = spawningKey(req.project, m);
     if (m.home) this.homeOrchestrateLocks(req.project, key);
-    else this.remoteOrchestrateLocks(req.project, m, key);
+    else this.remoteOrchestrateLocks(req.project, m, key, remoteIntervals ?? new Map());
 
     // #17 — after both run-in-progress locks, before the spawn. A drain on a repo whose sync is off would park at its first claim.
-    const syncOff = this.poller.syncOffBlock(req.project);
+    if (syncOffError !== undefined) throw syncOffError;
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
 
     // #719 — the reservation, taken with no `await` between the lock check above and this `add`, so of two POSTs that both cleared the locks exactly one
@@ -1010,12 +1032,13 @@ export class AgentsService {
 
   /**
    * A launch body's `machine`, resolved — dispatch's and orchestrate's one copy (multi-dashboard tasks 5–6), so the card and the sheet refuse in the same
-   * words. Absent and `home` in any case are this machine; a remote is found by its name in the settings file as read for THIS request. Anything else — a
+   * words. Absent and `home` in any case are this machine; a remote is found by its name in the stored settings as read for THIS request. Anything else — a
    * name edited away since the sheet opened, or a non-string the controller forwarded unvalidated — is a 400, never a quiet fallback to home, which would
    * run the work on a machine the reader did not pick.
    */
-  private resolveMachine(raw: unknown): Machine {
-    const m = raw === undefined || typeof raw === 'string' ? this.dashboards.machine(raw) : null;
+  private async resolveMachine(raw: unknown): Promise<Machine> {
+    // Gated: with the machine list unavailable (Mongo down, or its file refused) a launch is a 503 BEFORE any outbound call, home included.
+    const m = raw === undefined || typeof raw === 'string' ? await this.dashboards.machine(raw) : null;
     if (m === null) throw new HttpException({ error: `unknown machine "${String(raw)}"` }, 400);
     return m;
   }
@@ -1061,12 +1084,12 @@ export class AgentsService {
    *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
    *    another host, or one whose claims carry no host, is not this machine's and does not block.
    */
-  private remoteOrchestrateLocks(project: string, m: Machine, key: string): void {
+  private remoteOrchestrateLocks(project: string, m: Machine, key: string, intervals: ReadonlyMap<string, SyncInterval>): void {
     // The reservation (#719) is `markProject` not yet written, keyed per machine as it is — so it blocks a second launch to THIS machine and nothing else.
     if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.orchestrateSpawning.has(key)) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
-    const live = this.remoteRuns.list().find((r) => r.project === project && r.host === m.host && r.status === 'running');
+    const live = this.remoteRuns.listFrom(intervals).find((r) => r.project === project && r.host === m.host && r.status === 'running');
     if (live !== undefined) throw new HttpException({ error: `a run of ${live.repo} is live on ${m.label}` }, 409);
   }
 
@@ -1330,7 +1353,7 @@ export class AgentsService {
     // #17 (plan amendment 2) — `POST /api/trackers/sync` refuses `off` under a paused or running run, but a hand-edited settings file can still turn the
     // repo off, and a resumed driver's first act is to re-claim through the item routes, which refuse. Refused here, after the alive check and before the
     // resume lock below, so a refused resume consumes no lock and spawns nothing — the watchdog reads it as a refusal like any other.
-    const syncOff = this.poller.syncOffBlock(project);
+    const syncOff = await this.poller.syncOffBlock(project);
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
 
     // bug-19 — the resume LOCK, and the one refusal in this method that is

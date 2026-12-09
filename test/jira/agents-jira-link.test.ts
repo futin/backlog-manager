@@ -12,6 +12,7 @@ import { JiraPollerService } from '../../server/src/jira/poller.service';
 import type { JiraResult } from '../../server/src/jira/poller.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraIssue } from '../../shared/types';
+import { readyStore } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { RUN_META } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -27,7 +28,7 @@ import { makeRegistry } from '../helpers/store';
  */
 
 const REPO = '/work/pay';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
 
 let saved: Record<string, string | undefined>;
 let dir: string;
@@ -98,11 +99,9 @@ function stubDashboard(): void {
   }) as jest.Mock;
 }
 
-/** `jira.json` mapping PAY to REPO, so the reconciler's detection has something to look at. */
-function mapRepo(): void {
-  const file = join(dir, 'jira.json');
-  writeFileSync(file, JSON.stringify({ repos: { PAY: [REPO] } }));
-  process.env.BM_JIRA_FILE = file;
+/** The Jira settings mapping PAY to REPO, so the reconciler's detection has something to look at. */
+async function mapRepo(): Promise<void> {
+  await readyStore(app, 'jira', { repos: { PAY: [REPO] } });
 }
 
 const linkOf = (key: string, sessionId: string) => live.links().find((l) => l.key === key && l.sessionId === sessionId);
@@ -121,7 +120,7 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE']) delete process.env[k];
+  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN']) delete process.env[k];
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -133,6 +132,8 @@ beforeEach(async () => {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira');
+  await readyStore(app, 'jira-links');
   await listenLoopback(app);
   live = app.get(JiraLiveService);
   poller = app.get(JiraPollerService);
@@ -256,7 +257,7 @@ describe('jira-unlink', () => {
 
   /* C9: the point of remembering — a branch named after the wrong ticket must not come straight back on the next tick. */
   it('removes a detected branch link, and the next detection tick does not re-add it', async () => {
-    mapRepo();
+    await mapRepo();
     rows['sess-1'].gitBranch = 'PAY-1-currency';
     list = [rows['sess-1']];
     const reconciler = app.get(JiraLiveReconciler);

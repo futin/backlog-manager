@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { JIRA_LIVE_CAP, JIRA_LIVE_TTL_MS, JiraLiveService } from '../../server/src/jira/live.service';
-import { jiraLinksFile } from '../../server/src/jira/links.store';
+import { jiraLinksFile, parseLinksFile, placeLinksFile, readLink } from '../../server/src/jira/links.store';
 import { jiraSessionName } from '../../shared/types';
 import type { JiraLink } from '../../shared/types';
+import { fakeLinksStore } from '../helpers/jira-links-fake';
+import type { FakeLinksStore } from '../helpers/jira-links-fake';
 
 /**
  * Jira phase 5, Task 3 — the in-memory live map (spec §3 "live map", §4 `live`/`session`). The service reads `Date.now()` (like the poller), so every case
@@ -29,18 +31,22 @@ const META = {
 } as const;
 
 let live: JiraLiveService;
-let dir: string;
-let file: string;
+let store: FakeLinksStore;
 
-// The link store is a file now: every case gets a directory of its own, so no case loads another's links and none touches the developer's real file.
+// The link store is two Mongo collections, doubled here by `fakeLinksStore` (no Nest context, so no connection): every case gets a store of its own, and
+// `reload()` is a restart — what the first service wrote through is what the second loads.
 beforeEach(() => {
   jest.useFakeTimers();
   jest.setSystemTime(T0);
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-links-test-'));
-  process.env.BM_JIRA_LINKS_FILE = join(dir, 'jira-links.json');
-  file = jiraLinksFile();
-  live = new JiraLiveService();
+  store = fakeLinksStore();
+  live = store.make();
 });
+
+/** A restart: lets the write-through finish, then builds a service that loads from the store alone. */
+async function reload(from: JiraLiveService = live): Promise<JiraLiveService> {
+  await from.settled();
+  return store.make();
+}
 
 afterEach(() => jest.useRealTimers());
 
@@ -220,10 +226,10 @@ describe('the reply reservation kind', () => {
     expect(live.reserve('PAY-1', REPO, 'reply')).toBe(true);
   });
 
-  it('a how: reply link survives save + load', () => {
+  it('a how: reply link survives save + load', async () => {
     live.reserve('PAY-1', REPO, 'reply');
     live.confirm('PAY-1', 'rep-1', REPLY_META, 'reply');
-    expect(new JiraLiveService().liveLinks()).toEqual([expect.objectContaining({ key: 'PAY-1', how: 'reply', action: 'reply' })]);
+    expect((await reload()).liveLinks()).toEqual([expect.objectContaining({ key: 'PAY-1', how: 'reply', action: 'reply' })]);
   });
 
   it('unlink refuses a reply link and suppresses nothing', () => {
@@ -323,20 +329,20 @@ describe('the cap', () => {
 });
 
 describe('the persisted link store', () => {
-  it('persists a confirmed run and reloads it', () => {
+  it('persists a confirmed run and reloads it', async () => {
     live.reserve('PAY-1', REPO);
     live.confirm('PAY-1', 's1', META);
-    const again = new JiraLiveService();
+    const again = await reload();
     expect(again.liveLinks()).toHaveLength(1);
     expect(again.liveLinks()[0]).toMatchObject({ key: 'PAY-1', sessionId: 's1', how: 'run', repo: REPO, action: 'execute', startedAt: new Date(T0).toISOString() });
     expect(again.get('PAY-1')?.sessionId).toBe('s1');
   });
 
-  it("keeps a skill Run's skillAtSpawn through a reload, and gives a branch link none", () => {
+  it("keeps a skill Run's skillAtSpawn through a reload, and gives a branch link none", async () => {
     live.reserve('PAY-1', REPO);
     live.confirm('PAY-1', 's1', { ...META, action: { skill: 's_0123abcd' }, skillAtSpawn: { name: 'Setup branch', group: 'run' } });
     expect(live.addLink(link('PAY-3', 'b1'))).toBe('added');
-    const again = new JiraLiveService();
+    const again = await reload();
     expect(again.links().find((l) => l.sessionId === 's1')?.skillAtSpawn).toEqual({ name: 'Setup branch', group: 'run' });
     expect(again.links().find((l) => l.sessionId === 'b1')?.skillAtSpawn).toBeNull();
   });
@@ -349,10 +355,11 @@ describe('the persisted link store', () => {
     expect(live.links()[0]).toMatchObject({ how: 'run', skillAtSpawn: { name: 'Check MR', group: 'review' } });
   });
 
-  it('never persists a starting entry', () => {
+  it('never persists a starting entry', async () => {
     live.reserve('PAY-2', REPO);
-    expect(existsSync(file)).toBe(false);
-    const again = new JiraLiveService();
+    await live.settled();
+    expect(store.links()).toEqual([]);
+    const again = await reload();
     expect(again.get('PAY-2')).toBeNull();
     expect(again.reserve('PAY-2', REPO)).toBe(true);
   });
@@ -415,17 +422,17 @@ describe('the persisted link store', () => {
     expect(live.links()[0].reattachedAt).toBeNull();
   });
 
-  it('reattachedAt survives a reload', () => {
+  it('reattachedAt survives a reload', async () => {
     live.reserve('PAY-1', REPO);
     live.confirm('PAY-1', 's1', META);
     live.end('PAY-1', 's1', 'idle');
     live.reattach('PAY-1', 's1');
-    expect(new JiraLiveService().links()[0].reattachedAt).toBe(new Date(T0).toISOString());
+    expect((await reload()).links()[0].reattachedAt).toBe(new Date(T0).toISOString());
   });
 
   /* A session the user started with a branch carrying the key can be Run-linked afterwards (Run ▾ on a ticket whose live link is a detected one). The pair is
      one entry — a second would double the history line — and it must count for the one-run gate, which only `run` entries do. */
-  it('confirm on a pair that already holds a live branch link upgrades that entry to a run, and the gate holds', () => {
+  it('confirm on a pair that already holds a live branch link upgrades that entry to a run, and the gate holds', async () => {
     expect(live.reserve('PAY-1', REPO)).toBe(true);
     expect(live.addLink(link('PAY-1', 's1'))).toBe('added');
     live.confirm('PAY-1', 's1', META);
@@ -435,7 +442,7 @@ describe('the persisted link store', () => {
     expect(live.get('PAY-1')?.sessionId).toBe('s1');
     expect(live.snapshot()['PAY-1']).toMatchObject({ sessionId: 's1', starting: false });
     expect(live.reserve('PAY-1', REPO)).toBe(false);
-    expect(new JiraLiveService().links()[0].how).toBe('run'); // the upgrade is persisted
+    expect((await reload()).links()[0].how).toBe('run'); // the upgrade is persisted
   });
 
   it('a late confirm for a pair that has ended does not revive it', () => {
@@ -448,7 +455,7 @@ describe('the persisted link store', () => {
     expect(live.links()).toHaveLength(1);
   });
 
-  it('retention keeps 20 ended per key', () => {
+  it('retention keeps 20 ended per key', async () => {
     live.addLink(link('PAY-1', 'keep-live'));
     for (let i = 0; i < 22; i++) {
       live.addLink(link('PAY-1', `s${i}`));
@@ -460,7 +467,7 @@ describe('the persisted link store', () => {
     expect(ids).not.toContain('s0');
     expect(ids).not.toContain('s1');
     expect(ids).toContain('s2');
-    expect(new JiraLiveService().links()).toHaveLength(21); // the file agrees
+    expect((await reload()).links()).toHaveLength(21); // Mongo agrees
   });
 
   it('drops a key idle for 90 days, and keeps one at 89', () => {
@@ -536,11 +543,11 @@ describe('the persisted link store', () => {
     expect(live.hasLive()).toBe(true);
   });
 
-  it('never-link and suppression survive a reload, and unsuppress lifts one', () => {
+  it('never-link and suppression survive a reload, and unsuppress lifts one', async () => {
     live.markNeverLink('PAY-8', 's3');
     live.addLink(link('PAY-9', 's4'));
     live.unlink('PAY-9', 's4');
-    const again = new JiraLiveService();
+    const again = await reload();
     expect(again.isNeverLink('PAY-8', 's3')).toBe(true);
     expect(again.isNeverLink('PAY-8', 's4')).toBe(false);
     expect(again.isSuppressed('PAY-9', 's4')).toBe(true);
@@ -559,14 +566,11 @@ describe('the persisted link store', () => {
     expect(live.links()[0].quietSince).toBeNull();
   });
 
-  it('atomic write: no temp file is left behind', () => {
-    live.addLink(link('PAY-1', 'b1'));
-    live.end('PAY-1', 'b1', 'idle');
-    expect(readdirSync(dir)).toEqual(['jira-links.json']);
-  });
 });
 
-describe('a store file that cannot be trusted', () => {
+/* The file is the first-boot import's source only now (`links.store.ts`): what it keeps is the per-entry validity rule `readLink` gives, and the two refusals
+   `parseLinksFile` gives for a file that cannot be imported at all — recorded `bad`, the store empty and ready (`jira-links-store.test.ts` runs that end to end). */
+describe('the link file format', () => {
   const quiet = () => jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   const entry = (over: Record<string, unknown> = {}) => ({ ...link('PAY-1', 's1'), endedAt: null, endReason: null, quietSince: null, ...over });
   afterEach(() => jest.restoreAllMocks());
@@ -580,83 +584,91 @@ describe('a store file that cannot be trusted', () => {
   ])('skillAtSpawn %s loads as null, and the entry keeps the rest', (_name, value) => {
     const raw: Record<string, unknown> = entry({ key: 'PAY-1', skillAtSpawn: value });
     if (value === undefined) delete raw.skillAtSpawn;
-    writeFileSync(file, JSON.stringify({ version: 1, links: [raw] }));
-    const again = new JiraLiveService();
-    expect(again.links()).toHaveLength(1);
-    expect(again.links()[0].skillAtSpawn).toBeNull();
+    const read = readLink(raw, 'test');
+    expect(read).not.toBeNull();
+    expect(read?.skillAtSpawn).toBeNull();
+    expect(read?.key).toBe('PAY-1');
   });
 
   it.each([
     ['truncated JSON', '{"version":1,"links":['],
-    ['a wrong version', '{"version":2,"links":[]}']
-  ])('%s: boots empty, and the file is renamed aside only at the first save', (_name, text) => {
-    quiet();
-    writeFileSync(file, text);
-    const svc = new JiraLiveService();
-    expect(svc.links()).toEqual([]);
-    expect(readdirSync(dir)).toEqual(['jira-links.json']); // untouched by the boot
-    svc.addLink(link('PAY-1', 'b1'));
-    const names = readdirSync(dir).sort();
-    expect(names).toHaveLength(2);
-    expect(names[0]).toBe('jira-links.json');
-    expect(names[1]).toMatch(/^jira-links\.json\.bad-/);
-    expect(readFileSync(join(dir, names[1]), 'utf8')).toBe(text);
-    expect(new JiraLiveService().links()).toHaveLength(1);
+    ['a wrong version', '{"version":2,"links":[]}'],
+    ['no links array', '{"version":1}'],
+    ['not an object', '[]']
+  ])('%s cannot be imported at all', (_name, text) => {
+    expect(parseLinksFile(text).ok).toBe(false);
   });
 
-  it('a malformed entry costs only itself, and the file is not set aside', () => {
+  it('a malformed entry costs only itself, and is set aside raw with its reason', () => {
     quiet();
     const middle: Record<string, unknown> = entry({ key: 'PAY-2', sessionId: 's2' });
     delete middle.how;
-    writeFileSync(file, JSON.stringify({ version: 1, links: [entry({ key: 'PAY-1' }), middle, entry({ key: 'PAY-3', sessionId: 's3' })] }));
-    const svc = new JiraLiveService();
-    expect(svc.links().map((l) => l.key)).toEqual(['PAY-1', 'PAY-3']);
-    svc.addLink(link('PAY-4', 's4'));
-    expect(readdirSync(dir)).toEqual(['jira-links.json']);
+    const placed = placeLinksFile({ version: 1, links: [entry({ key: 'PAY-1' }), middle, entry({ key: 'PAY-3', sessionId: 's3' })] });
+    expect(placed.links.map((l) => l.key)).toEqual(['PAY-1', 'PAY-3']);
+    expect(placed.unplaced).toEqual([{ entry: middle, reason: expect.any(String) }]);
   });
 
   it('an unknown how, a missing key and a missing session id each cost only their entry', () => {
     quiet();
-    writeFileSync(
-      file,
-      JSON.stringify({ version: 1, links: [entry({ how: 'telepathy' }), entry({ key: undefined }), entry({ sessionId: null }), entry({ key: 'PAY-7', sessionId: 's7' })] })
-    );
-    expect(new JiraLiveService().links().map((l) => l.key)).toEqual(['PAY-7']);
+    const placed = placeLinksFile({ version: 1, links: [entry({ how: 'telepathy' }), entry({ key: undefined }), entry({ sessionId: null }), entry({ key: 'PAY-7', sessionId: 's7' })] });
+    expect(placed.links.map((l) => l.key)).toEqual(['PAY-7']);
+    expect(placed.unplaced).toHaveLength(3);
   });
 
-  it('a save into a directory that does not exist yet creates it', () => {
-    process.env.BM_JIRA_LINKS_FILE = join(dir, 'nested', 'deeper', 'jira-links.json');
-    mkdirSync(dir, { recursive: true });
-    const svc = new JiraLiveService();
-    svc.addLink(link('PAY-1', 'b1'));
-    expect(existsSync(process.env.BM_JIRA_LINKS_FILE)).toBe(true);
+  it('keeps the first of a repeated (key, session) and of a repeated pair, and sets the rest aside', () => {
+    quiet();
+    const placed = placeLinksFile({
+      version: 1,
+      links: [entry({ name: 'first' }), entry({ name: 'second' })],
+      suppressed: [{ key: 'PAY-1', sessionId: 'a' }, { key: 'PAY-1', sessionId: 'a' }, { nope: true }],
+      neverLink: []
+    });
+    expect(placed.links.map((l) => l.name)).toEqual(['first']);
+    expect(placed.suppressed).toEqual([{ key: 'PAY-1', sessionId: 'a' }]);
+    expect(placed.unplaced).toHaveLength(3);
   });
 
-  /* A save that throws is logged and costs nothing else — which let the store run memory-only in the compose stack for its whole life (EROFS, 2026-11-04).
-     The failure is now held for the List to show, and cleared by the next save that lands. */
-  it('a failed save is held as saveError, warned once per message, and the next good save clears it', () => {
+  /* A failed write is logged and costs nothing else — which let the store run memory-only in the compose stack for its whole life (EROFS, 2026-11-04).
+     The failure is held for the List to show, and cleared by the next write that lands. */
+  it('a failed write is held as saveError, warned once per message, and the next good one clears it', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const good = process.env.BM_JIRA_LINKS_FILE;
-    const blocker = join(dir, 'not-a-dir');
-    writeFileSync(blocker, '');
-    const svc = new JiraLiveService();
-    expect(svc.saveError()).toBeNull();
+    expect(live.saveError()).toBeNull();
 
-    process.env.BM_JIRA_LINKS_FILE = join(blocker, 'jira-links.json');
-    svc.addLink(link('PAY-1', 'b1'));
-    const first = svc.saveError();
+    store.fail();
+    live.addLink(link('PAY-1', 'b1'));
+    await live.settled();
+    const first = live.saveError();
     expect(first).toEqual({ message: expect.any(String), at: new Date(T0).toISOString() });
-    expect(svc.links().map((l) => l.key)).toEqual(['PAY-1']); // memory still holds it
+    expect(live.links().map((l) => l.key)).toEqual(['PAY-1']); // memory still holds it
     jest.setSystemTime(T0 + 60_000);
-    svc.addLink(link('PAY-2', 'b2'));
-    expect(svc.saveError()).toEqual({ message: first?.message, at: new Date(T0 + 60_000).toISOString() });
+    live.addLink(link('PAY-2', 'b2'));
+    await live.settled();
+    expect(live.saveError()).toEqual({ message: first?.message, at: new Date(T0 + 60_000).toISOString() });
     expect(warn).toHaveBeenCalledTimes(1);
 
-    process.env.BM_JIRA_LINKS_FILE = good;
-    svc.addLink(link('PAY-3', 'b3'));
-    expect(svc.saveError()).toBeNull();
-    expect(existsSync(good as string)).toBe(true);
+    store.heal();
+    live.addLink(link('PAY-3', 'b3'));
+    await live.settled();
+    expect(live.saveError()).toBeNull();
+    expect(store.links().map((l) => l.key).sort()).toEqual(['PAY-1', 'PAY-2', 'PAY-3']);
     warn.mockRestore();
+  });
+
+  it('saveError is the newest across the link and pair write-throughs', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    store.fail(new Error('links down'));
+    live.addLink(link('PAY-1', 'b1'));
+    await live.settled();
+    jest.setSystemTime(T0 + 5_000);
+    live.markNeverLink('PAY-2', 'n1');
+    await live.settled();
+    expect(live.saveError()).toEqual({ message: 'links down', at: new Date(T0 + 5_000).toISOString() });
+  });
+
+  it('refuses, and says so, while the store has not loaded', () => {
+    store.ready(false);
+    expect(live.ready()).toBe(false);
+    expect(() => live.assertReady()).toThrow();
   });
 });
 
@@ -708,10 +720,10 @@ describe('the quiet gate', () => {
     expect(live.reserve('PAY-1', REPO, 'run', true)).toBe(true);
   });
 
-  it('after a restart the persisted quietSince alone does not yield: no row yet is not seen by the dashboard', () => {
+  it('after a restart the persisted quietSince alone does not yield: no row yet is not seen by the dashboard', async () => {
     runOn('PAY-1', 's1', T0);
     live.markQuiet('PAY-1', 's1', QUIET);
-    const fresh = new JiraLiveService();
+    const fresh = await reload();
     expect(fresh.links()[0].quietSince).toBe(QUIET);
     expect(fresh.reserve('PAY-1', REPO, 'run', true)).toBe(false);
     expect(fresh.runBlock('PAY-1')).toBe('not seen by the dashboard');
@@ -772,7 +784,7 @@ describe('the quiet gate', () => {
     expect(live.reserve('PAY-1', REPO, 'run', true)).toBe(false);
   });
 
-  it('snapshot reports the newest live Run on a key, whatever the store order', () => {
+  it('snapshot reports the newest live Run on a key, whatever the store order', async () => {
     const run = (sessionId: string, at: number) => ({
       ...link('PAY-1', sessionId, { action: 'execute', name: 'jira PAY-1' }, at),
       how: 'run',
@@ -780,8 +792,8 @@ describe('the quiet gate', () => {
       endReason: null,
       quietSince: null
     });
-    writeFileSync(file, JSON.stringify({ version: 1, links: [run('newer', T0 + 60_000), run('older', T0)] }));
-    const fresh = new JiraLiveService();
+    store.seed([run('newer', T0 + 60_000), run('older', T0)]);
+    const fresh = store.make();
     expect(fresh.links()).toHaveLength(2);
     expect(fresh.snapshot()['PAY-1'].sessionId).toBe('newer');
   });
@@ -810,9 +822,8 @@ describe('location rule, review reserve and triggerOnly', () => {
       quietSince: null,
       ...over
     };
-    const prior = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { links: unknown[] }).links : [];
-    writeFileSync(file, JSON.stringify({ version: 1, links: [...prior, run] }));
-    return new JiraLiveService();
+    store.seed([run]);
+    return store.make();
   }
 
   const linkOf = (l: JiraLiveService, key: string): Record<string, unknown> => l.links().find((x) => x.key === key) as unknown as Record<string, unknown>;
@@ -858,12 +869,12 @@ describe('location rule, review reserve and triggerOnly', () => {
     expect(svc.reserve('PAY-1', REPO, 'review')).toBe(false);
   });
 
-  it('review reserve: a live review link refuses, trigger-only or not', () => {
+  it('review reserve: a live review link refuses, trigger-only or not', async () => {
     const svc = seedRun('PAY-1', 's1', { action: 'review' });
     svc.setRows([placed('s1')], Date.now());
     expect(svc.reserve('PAY-1', REPO, 'review')).toBe(false);
-    writeFileSync(file, JSON.stringify({ version: 1, links: [{ ...linkOf(svc, 'PAY-1'), triggerOnly: true }] }));
-    const trig = new JiraLiveService();
+    store.seed([{ ...linkOf(svc, 'PAY-1'), triggerOnly: true }]);
+    const trig = store.make();
     trig.setRows([placed('s1')], Date.now());
     expect(trig.reserve('PAY-1', REPO, 'review')).toBe(false);
   });
@@ -880,14 +891,14 @@ describe('location rule, review reserve and triggerOnly', () => {
     expect(svc.reserve('PAY-1', REPO, 'review')).toBe(true);
   });
 
-  it('confirm carries triggerOnly only when given true, and the store round-trips both', () => {
+  it('confirm carries triggerOnly only when given true, and the store round-trips both', async () => {
     live.reserve('PAY-1', REPO, 'review');
     live.confirm('PAY-1', 's1', { ...META, action: 'review', triggerOnly: true });
     live.reserve('PAY-2', REPO, 'review');
     live.confirm('PAY-2', 's2', { ...META, action: 'review' });
     expect(linkOf(live, 'PAY-1').triggerOnly).toBe(true);
     expect(linkOf(live, 'PAY-2').triggerOnly).toBeUndefined();
-    const fresh = new JiraLiveService();
+    const fresh = await reload();
     expect(linkOf(fresh, 'PAY-1').triggerOnly).toBe(true);
     expect(linkOf(fresh, 'PAY-2').triggerOnly).toBeUndefined();
   });

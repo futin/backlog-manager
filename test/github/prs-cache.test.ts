@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { CHECKS_REFUSED, FAKE_REPO, FakeGithub } from '../helpers/github';
 import { makeProject } from '../helpers/store';
@@ -29,13 +29,9 @@ const NOW = 1_700_000_000_000;
 const dirs: string[] = [];
 let clock = NOW;
 const savedToken = process.env[GITHUB_TOKEN_ENV];
-const savedSyncFile = process.env.BM_TRACKER_SYNC_FILE;
 
 beforeEach(() => {
   process.env[GITHUB_TOKEN_ENV] = 'tok';
-  const settings = mkdtempSync(join(tmpdir(), 'bm-prs-cache-'));
-  dirs.push(settings);
-  process.env.BM_TRACKER_SYNC_FILE = join(settings, 'tracker-sync.json');
   clock = NOW;
   jest.spyOn(Date, 'now').mockImplementation(() => clock);
 });
@@ -44,8 +40,6 @@ afterEach(() => {
   jest.restoreAllMocks();
   if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
   else process.env[GITHUB_TOKEN_ENV] = savedToken;
-  if (savedSyncFile === undefined) delete process.env.BM_TRACKER_SYNC_FILE;
-  else process.env.BM_TRACKER_SYNC_FILE = savedSyncFile;
 });
 
 afterAll(() => {
@@ -66,6 +60,7 @@ function registryOf(...paths: string[]): RegistryService {
 
 interface Rig {
   gh: FakeGithub;
+  store: FakeSyncStore;
   poller: TrackerPollerService;
   prs: PullRequestsService;
   paths: { x1: string; x2: string; y: string };
@@ -79,9 +74,10 @@ function rig(): Rig {
   gh.addPr('futin/y', { number: 12 });
   const paths = { x1: githubProject(FAKE_REPO), x2: githubProject(FAKE_REPO), y: githubProject('futin/y') };
   const registry = registryOf(paths.x1, paths.x2, paths.y);
+  const store = fakeSyncStore();
   const client = new GithubClient(gh.fetch);
-  const poller = new TrackerPollerService(registry, client);
-  return { gh, poller, prs: new PullRequestsService(registry, client, poller), paths };
+  const poller = new TrackerPollerService(registry, client, store.repo);
+  return { gh, store, poller, prs: new PullRequestsService(registry, client, poller), paths };
 }
 
 function view(repos: PrRepoView[], repo: string): PrRepoView {
@@ -275,8 +271,8 @@ describe('PullRequestsService.list', () => {
   });
 
   it('carries sync off as a field, not a filter', async () => {
-    writeSyncInterval('futin/y', 'off');
-    const { prs } = rig();
+    const { prs, store } = rig();
+    store.set('futin/y', 'off');
     const out = await prs.list(NOW);
 
     const y = view(out.repos, 'futin/y');

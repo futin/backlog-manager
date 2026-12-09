@@ -220,7 +220,7 @@ export function formatStatus(payload) {
     `access: ${payload.access}${payload.detail ? ` — ${payload.detail}` : ''}`,
     `boards: ${Array.isArray(payload.boards) ? payload.boards.length : 0}`,
   ]
-  if (payload.configUnreadable) lines.push(`jira.json: cannot be read — ${payload.configUnreadable}`)
+  if (payload.configUnreadable) lines.push(`Jira settings: cannot be read — ${payload.configUnreadable}`)
   // `me` too: `access: ok` with no identity is a boot still connecting, whose every issue call is the server's `connecting` 502 until `me` lands.
   return { stdout: lines.join('\n'), stderr: '', code: payload.access === 'ok' && payload.me ? 0 : 3 }
 }

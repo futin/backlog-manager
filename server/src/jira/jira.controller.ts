@@ -22,7 +22,8 @@ import type {
 } from '../../../shared/types';
 import { renderTicketBlock } from './block';
 import { REPLY_SHAPE_ERROR, parseBranchChoice, replyChoiceIsNarrow, resolveWorkspace } from './branch-choice.util';
-import { JIRA_JQL_MAX_CHARS, isJiraId, normaliseRepoPath, readJiraConfig } from './config.util';
+import { JIRA_JQL_MAX_CHARS, isJiraId, normaliseRepoPath } from './config.util';
+import { JiraConfigRepository } from './jira-config.repository';
 import { jiraEnv, repoRoots } from './env.util';
 import { JiraLiveService } from './live.service';
 import { JIRA_SEARCH_MAX_CHARS, JiraPollerService } from './poller.service';
@@ -58,28 +59,37 @@ export class JiraController {
 
   constructor(
     private readonly poller: JiraPollerService,
-    private readonly live: JiraLiveService
+    private readonly live: JiraLiveService,
+    private readonly config: JiraConfigRepository
   ) {}
 
   /**
-   * `GET /api/jira` — memory, the environment and `jira.json`, no outbound call. The controller, not the poller, fills `live` from the live map: the poller
+   * `GET /api/jira` — memory, the environment and the Jira settings, no outbound call. The controller, not the poller, fills `live` from the live map: the poller
    * stays unaware of it. `snapshot()` is the live `run` entries alone: a detected or hand-made link is in the store but has no reader here until the List arrives. An unconfigured server keeps the poller's `{}` — it has no sessions to show, and no run can have started without credentials.
    */
   @Get()
-  status(): JiraStatusPayload {
-    const status = this.poller.status();
-    return status.configured ? { ...status, live: this.live.snapshot() } : status;
+  async status(): Promise<JiraStatusPayload> {
+    const status = await this.poller.status();
+    if (!status.configured) return status;
+    // The link store has not loaded: its memory is empty and is not the truth, so `live` is `{}` rather than that memory. The poller's `configUnreadable`
+    // and boards stand: the stores import independently, so the Jira settings can be readable with Mongo healthy while `jira-links` is still loading or its
+    // import failed — and saying `database unavailable` there would hide every board behind a misdiagnosis (`MigrationService.assertReady`'s reason for
+    // carrying a failure copy). Nothing is lost by answering: dispatch, link and unlink 503 on `live.assertReady()` by themselves, and the sessions page
+    // 503s, so no Run is started against the empty memory.
+    return { ...status, live: this.live.ready() ? this.live.snapshot() : {} };
   }
 
   /**
    * `GET /api/jira/sessions` — every link, live and ended, with its derived state (spec §6). Memory only: the links and the rows are what the reconciler left
    * in `JiraLiveService`, and nothing here dials the dashboard or Jira, so it is answered whether or not Jira is configured (an unconfigured server has no
-   * links and no read yet, which is `{ links: [], reachable: true, rowsAt: null, saveError: null }` by itself — no 503, the client learns "nothing to show" the same way).
+   * links and no read yet, which is `{ links: [], reachable: true, rowsAt: null, saveError: null }` by itself — no 503, the client learns "nothing to show" the same way). The one 503 is the link store not having loaded from Mongo yet.
    * `?open=1` is the Jira section's own hook saying a page is on screen, which is what quickens the reconciler to ~15 s (spec §5, "while a Jira page is
    * open"); the rail badge's read does not send it, so a configured Jira with the section closed never holds the reconciler at the fast rate.
    */
   @Get('sessions')
   sessions(@Query('open') open?: string): JiraSessionsPayload {
+    // Not loaded is a 503, not an empty list: an empty page would read as "nothing is linked" and a person would start a second Run beside a live one.
+    this.live.assertReady();
     const now = Date.now();
     if (open === '1') this.live.notePageRead(now);
     const reachable = this.live.reachable();
@@ -102,14 +112,14 @@ export class JiraController {
 
   /**
    * `GET /api/jira/boards/:id/issues` — a board's cached list. `isJiraId('b', …)`, not the bare `JIRA_ID_RE` (P10): that also accepts a query's or a skill's
-   * id, and the lookup would then miss it for the wrong reason. Both a malformed id and a well-formed one `jira.json` does not hold are `unknown board`:
+   * id, and the lookup would then miss it for the wrong reason. Both a malformed id and a well-formed one the Jira settings do not hold are `unknown board`:
    * the caller has no business learning which.
    */
   @Get('boards/:id/issues')
-  boardIssues(@Param('id') id: string): JiraBoardIssuesPayload {
+  async boardIssues(@Param('id') id: string): Promise<JiraBoardIssuesPayload> {
     if (!isJiraId('b', id)) throw new HttpException({ error: 'unknown board' }, 404);
     this.requireConfigured();
-    const board = this.poller.boardIssues(id);
+    const board = await this.poller.boardIssues(id);
     if (board === null) throw new HttpException({ error: 'unknown board' }, 404);
     return board;
   }
@@ -143,12 +153,19 @@ export class JiraController {
     if (!isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     if (format !== undefined && format !== 'text') throw new HttpException({ error: 'format must be text' }, 400);
     this.requireConfigured();
-    const detail = unwrapJira(await this.poller.issueDetail(key));
+    const read = this.poller.issueDetail(key);
+    // The link store gets until the Jira read lands to finish loading. At boot the two overlap, so a ticket opened in the first seconds still reads its live
+    // Run, and the wait adds no latency: the race ends with the Jira read whichever way the store goes. Only a store still not loaded after that (Mongo down,
+    // an import refused) leaves `snapshot()` empty memory, and `session` then reads null. Not a 503: the detail is a fresh Jira read the Launch sheet, the
+    // mention modal and Detail need whatever the link store's state, no client reads `session` (the pages take a ticket's sessions from
+    // `GET /api/jira/sessions`, which does 503 until the load), and a Start in that window is refused by dispatch's own `live.assertReady()`.
+    await Promise.race([this.live.whenReady(), read.then(() => undefined, () => undefined)]);
+    const detail = unwrapJira(await read);
     if (format === 'text') {
       res.type('text/plain; charset=utf-8');
       return renderTicketBlock(detail);
     }
-    return { ...detail, session: this.live.snapshot()[key] ?? null };
+    return { ...detail, session: this.live.ready() ? (this.live.snapshot()[key] ?? null) : null };
   }
 
   /**
@@ -202,7 +219,7 @@ export class JiraController {
    * issue key`), `action` (400), `repo` present (400 `repo is required`), for a skill a `half` (400 `half is the review bot's only`) and then the MR's shape
    * (400 `mr must be { project, iid, url, source, target }`), the branch choice's shape (400, `parseBranchChoice` — the same sentences
    * `dispatch-jira` answers; `mode` is required, so a caller that sends none is refused rather than guessed at), configured (503 — after the three parameters,
-   * as everywhere in this file), `jira.json` readable (409 — a skill or a mapping read out of a file we cannot read would be a guess), the skill exists (400
+   * as everywhere in this file), the Jira settings readable (503 `database unavailable` — a skill or a mapping we cannot read would be a guess), the skill exists (400
    * `unknown skill <id>`, before Jira is asked; then the group/MR pairing, which needs the skill — `<name> is a review skill and needs an MR` / `<name> is a
    * run skill and takes no MR`), the issue read (`unwrapJira`'s §8 mapping), the repo mapped for the ISSUE'S project (400) — for `reply`,
    * mapped to ANY project (400 `<repo> is not mapped to any Jira project`, `anyProjectRepoOrThrow`), whose branch fields R2 narrowed to mode `none` before
@@ -268,10 +285,7 @@ export class JiraController {
     const choice = parseBranchChoice({ mode, branch, base, openMr, review: reviewFlag, target }, key, action);
     if (!choice.ok) throw new HttpException({ error: choice.error }, 400);
     this.requireConfigured();
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
+    const config = await this.config.read();
     const composeAction: JiraComposeAction =
       review !== null ? { kind: 'review', half: review.half, mr: review.mr } : resolveJiraActionOrThrow(action, config.skills, skillMr);
     const detail = unwrapJira(await this.poller.issueDetail(key));
@@ -301,7 +315,7 @@ export class JiraController {
   /**
    * `GET /api/jira/refs?repo&key` — one mapped repo's branches, local and `origin/` folded, for the launch sheet's picker (spec §4 and §5.2). The order of the
    * refusals is the prompt's: `repo` (400 `repo is required`), `key` when sent (400 `invalid issue key` — absent is fine and leaves `ticket` false everywhere;
-   * an empty value is NOT absent), configured (503), `jira.json` readable (409 — a mapping read out of a file we cannot read would be a guess), then the repo
+   * an empty value is NOT absent), configured (503), the Jira settings readable (503 `database unavailable` — a mapping we cannot read would be a guess), then the repo
    * mapped to SOME project (400 `<repo> is not mapped`, quoting the repo as sent). Any project, not the key's: there is no Jira read here to learn the key's
    * project from, and the route reads git, not Jira — the mapping check only keeps it from being a way to list any directory the container can see.
    *
@@ -314,7 +328,7 @@ export class JiraController {
     if (typeof repo !== 'string' || repo.trim() === '') throw new HttpException({ error: 'repo is required' }, 400);
     if (key !== undefined && !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     this.requireConfigured();
-    const config = this.requireReadableConfig();
+    const config = await this.config.read();
     const normalised = normaliseRepoPath(repo, homedir());
     const mapped = Object.values(config.repos).some((paths) => paths.includes(normalised ?? ''));
     if (normalised === null || !mapped) throw new HttpException({ error: `${repo} is not mapped` }, 400);
@@ -324,12 +338,12 @@ export class JiraController {
   /**
    * `GET /api/jira/worktrees` — every working tree of every DISTINCT mapped path, for Setup → Repositories and the board's worktree readings (spec §5.5). A
    * path two projects map is read once. A repo that cannot be read is reported under `unavailable` with its reason, never dropped and never an error, so the
-   * Setup row can carry the warning before a Start. The reads run in parallel — each is bounded by `runGit` — and the result keeps the order of `jira.json`.
+   * Setup row can carry the warning before a Start. The reads run in parallel — each is bounded by `runGit` — and the result keeps the order of the Jira settings.
    */
   @Get('worktrees')
   async worktrees(): Promise<JiraWorktreesPayload> {
     this.requireConfigured();
-    const config = this.requireReadableConfig();
+    const config = await this.config.read();
     const paths = [...new Set(Object.values(config.repos).flat())];
     const roots = repoRoots();
     const read = await Promise.all(paths.map(async (path) => ({ path, result: await readWorktrees(path, roots) })));
@@ -339,15 +353,6 @@ export class JiraController {
       else payload.worktrees.push(...result);
     }
     return payload;
-  }
-
-  /** `jira.json` as the routes read it, or the 409 every route that depends on a mapping or a skill answers when the file cannot be read. */
-  private requireReadableConfig(): ReturnType<typeof readJiraConfig> {
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
-    return config;
   }
 
   private requireConfigured(): void {

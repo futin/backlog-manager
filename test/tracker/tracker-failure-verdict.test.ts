@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 
+import { fakeSyncStore } from '../helpers/tracker-sync';
 import { GithubClient, type GithubResponse } from '../../server/src/tracker/github.client';
 import { SECONDARY_BACKOFF_MS, TrackerPollerService, failureVerdict } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
@@ -67,7 +68,7 @@ function response(over: Partial<GithubResponse<unknown>>): GithubResponse<unknow
 function twoRepos(): { gh: FakeGithub; poller: TrackerPollerService } {
   const gh = new FakeGithub();
   gh.addRepo('futin/y');
-  const poller = new TrackerPollerService(registryOf(githubProject('futin/x'), githubProject('futin/y')), new GithubClient(gh.fetch));
+  const poller = new TrackerPollerService(registryOf(githubProject('futin/x'), githubProject('futin/y')), new GithubClient(gh.fetch), fakeSyncStore().repo);
   return { gh, poller };
 }
 
@@ -131,10 +132,10 @@ describe('the poller applies the same verdict', () => {
     const verdict = failureVerdict(res, clock);
     expect(verdict).not.toBeNull();
 
-    const summary = poller.summary('futin/x');
+    const summary = (await poller.summary('futin/x'));
     expect(summary.access).toBe(verdict?.access);
     expect(summary.detail).toBe(verdict?.detail);
-    expect(poller.summary('futin/y').access).toBe('ok');
+    expect((await poller.summary('futin/y')).access).toBe('ok');
     poller.disarm();
   });
 });

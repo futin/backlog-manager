@@ -4,12 +4,14 @@ import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/comm
 import { AgentsService } from './agents.service';
 import { message, readAgentsConfig } from './config.util';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
-import { readWatchdogConfig, watchdogEnvOff, writeWatchdogConfig } from '../orchestrator/watchdog-config.util';
+import { WatchdogConfigRepository } from '../orchestrator/watchdog-config.repository';
+import { watchdogEnvOff } from '../orchestrator/watchdog-config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { UsageHoldService } from './dashboards/usage-hold.service';
 import type { WatchdogEntry } from '../orchestrator/watchdog-state.service';
 import { watchdogExhausted, watchdogFailing, watchdogStoodDown } from '../../../shared/agent';
-import { RESUME_LOCKED_CODE } from '../../../shared/types';
+import { DEFAULT_WATCHDOG_CONFIG, RESUME_LOCKED_CODE } from '../../../shared/types';
 import type { OrchestratorRunsPayload, UsageHold, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
 /**
@@ -112,6 +114,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * and in production means a handle keeping a dying process warm.
    */
   private stopped = false;
+  /** The settings-read failure last logged (`'database unavailable'` or a non-database error's message), or null once a read succeeds: a minute-by-minute
+   *  sweep says each distinct failure once, the way the GitLab poller's `logOnce` does, and a fault that changes its message is news again. */
+  private settingsFailureLogged: string | null = null;
 
   /** The runIds the last tick saw `running`, for `status().watching`. Kept
    *  here rather than in `WatchdogStateService` because it is not state ABOUT
@@ -124,7 +129,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     private readonly agents: AgentsService,
     private readonly orchestrator: OrchestratorService,
     private readonly state: WatchdogStateService,
-    private readonly usageHold: UsageHoldService
+    private readonly usageHold: UsageHoldService,
+    private readonly config: WatchdogConfigRepository
   ) {}
 
   /** A tick is scheduled. False while off, while idle, and — briefly —
@@ -143,7 +149,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   onApplicationBootstrap(): void {
     this.state.setArmer(() => this.arm());
-    this.arm();
+    // Armed once the `watchdog` store has settled, not at once: `MigrationService.run()` is kicked at this same bootstrap and sets `ready` only after its own
+    // awaits, so a synchronous first sweep always failed its settings read — a false "database unavailable" line on every healthy boot, and the first real
+    // sweep a whole `tickMs` later. Not awaited by the boot (a database that is down must not hold it), and a store that never settles (a refused import) leaves
+    // the chain unarmed, which is the truth; a runs-route `observe()` before then still arms through the armer, and says so honestly. `whenReady` rejects only
+    // for an unregistered store — arm anyway, a sweep that cannot read its settings spawns nothing.
+    void this.config
+      .whenReady()
+      .catch(() => undefined)
+      .then(() => {
+        if (!this.stopped) this.arm();
+      });
   }
 
   onApplicationShutdown(): void {
@@ -200,9 +216,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   tick(): Promise<void> {
     if (this.inFlight !== null) return this.inFlight;
-    const running = this.sweep().finally(() => {
-      this.inFlight = null;
-    });
+    const running = this.sweep()
+      .catch((e: unknown) => {
+        // The second belt behind the settings read's own catch (I1): every caller is `void this.tick()`, so a throw from anywhere else in the sweep (the
+        // runs read, the usage hold, a visit) would be an unhandled rejection and a dead chain. Same posture as the Jira poller's outer catch (#712): log it
+        // and keep the chain alive on the default cadence, unless a timer is already pending — the sweep may have thrown after arming its next link.
+        console.warn(`watchdog sweep failed: ${(e as Error)?.message ?? String(e)}`);
+        if (this.timer === null) this.armDefault();
+      })
+      .finally(() => {
+        this.inFlight = null;
+      });
     this.inFlight = running;
     return running;
   }
@@ -210,8 +234,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   /** The whole `GET /api/agents/watchdog` payload (design §4.2). `config` is
    *  read fresh here rather than remembered from the last tick, so a Settings
    *  save is visible immediately instead of at the next tick. */
-  status(): WatchdogStatus {
-    return this.state.status(readWatchdogConfig(), [...this.watching]);
+  async status(): Promise<WatchdogStatus> {
+    return this.state.status(await this.config.read(), [...this.watching]);
   }
 
   /**
@@ -221,9 +245,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * sequence is this service's because every step of it is the watchdog's own
    * domain — it sat in `AgentsController.watchdogConfig` until #388.
    *
-   * `writeWatchdogConfig` (`orchestrator/watchdog-config.util.ts`, Task 1)
-   * owns `settings/watchdog.json` exclusively: this method never touches the
-   * file directly, and never re-implements the clamp — `writeWatchdogConfig`
+   * `WatchdogConfigRepository.write` (`orchestrator/watchdog-config.repository.ts`)
+   * owns the stored settings exclusively: this method never touches the
+   * store directly, and never re-implements the clamp — `write`
    * already merges the patch over the file's CURRENT contents, clamps every
    * field to `WATCHDOG_LIMITS`, and writes atomically.
    *
@@ -259,8 +283,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * with the latency profile of a dispatch, for no benefit the response body
    * would show anyway.
    */
-  configure(patch: Partial<WatchdogConfig>): WatchdogStatus {
-    writeWatchdogConfig(patch);
+  async configure(patch: Partial<WatchdogConfig>): Promise<WatchdogStatus> {
+    await this.config.write(patch);
     this.arm();
     void this.tick();
     return this.status();
@@ -286,6 +310,13 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     return null;
   }
 
+  /** Schedules the next tick on the default cadence — the only one a sweep that could not read the settings can know. Nothing after shutdown. */
+  private armDefault(): void {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => void this.tick(), DEFAULT_WATCHDOG_CONFIG.tickMs);
+    this.timer.unref();
+  }
+
   private clearTimer(): void {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -296,7 +327,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   /**
    * The sweep body. Every read it makes — the config, the runs payload — is
    * fresh, the same no-cache posture `OrchestratorService.runs()` and
-   * `readWatchdogConfig()` both already take on their own files: a running
+   * the config read both already take on their own stores: a running
    * orchestrator re-stamps its run file continuously, and the whole question
    * this method answers is whether that has stopped.
    */
@@ -318,8 +349,33 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // has not yet created.
     this.clearTimer();
 
-    const config = readWatchdogConfig();
-    const payload: OrchestratorRunsPayload = this.orchestrator.runs();
+    // The settings are in Mongo: while it (or the import) is unavailable this sweep cannot know whether spawning is enabled or what the grace and the cap
+    // are, so it spawns NOTHING — an unreadable setting must never read as "enabled, defaults". The timer is kept (on the default cadence, the only one it
+    // can know) so the first sweep after Mongo answers acts; the line is logged once per outage and re-armed by the next successful read.
+    //
+    // ANY failure takes that branch, not only `DatabaseUnavailableError` — the ruling the GitLab (R11), tracker (R5b-1) and Jira (#712) pollers already
+    // follow. A `MongoServerError` the driver does not map to "unavailable" (`InterruptedAtShutdown` while the container restarts) or a Mongoose cast error on
+    // a hand-edited document used to be rethrown here, AFTER `clearTimer()` above: the chain was gone, and every caller is `void this.tick()`, so the
+    // rejection escaped as an unhandled one, which Node 22 turns into a process exit. A non-database failure is logged with its message, since it is the
+    // one a person must act on; a database outage keeps its familiar line.
+    let config: WatchdogConfig;
+    try {
+      config = await this.config.read();
+    } catch (e) {
+      const failure = e instanceof DatabaseUnavailableError ? 'database unavailable' : ((e as Error)?.message ?? String(e));
+      if (this.settingsFailureLogged !== failure) {
+        this.settingsFailureLogged = failure;
+        console.warn(
+          e instanceof DatabaseUnavailableError
+            ? 'watchdog: settings unavailable (database unavailable) — no spawns this sweep'
+            : `watchdog: settings unreadable (${failure}) — no spawns this sweep`
+        );
+      }
+      this.armDefault();
+      return;
+    }
+    this.settingsFailureLogged = null;
+    const payload: OrchestratorRunsPayload = this.orchestrator.runs(config);
     const running = payload.runs.filter((run) => run.status === 'running');
     this.watching = running.map((run) => run.runId);
 
@@ -403,7 +459,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   private async visit(
     run: OrchestratorRunsPayload['runs'][number],
-    config: ReturnType<typeof readWatchdogConfig>,
+    config: WatchdogConfig,
     hold: UsageHold | null
   ): Promise<void> {
     // 1. Fresh — the run is alive. The only thing worth saying is that a run

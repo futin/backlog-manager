@@ -23,8 +23,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
 /**
  * Jira › Setup (Jira phase 2, spec §6.4; `Setup.html`, `BoardsTen.html`; DESIGN.md §8.9.3, and §8.6 for the card language it borrows whole).
  *
- * Settings' shape on purpose: a band (`Setup`, no pill — the page now holds two scopes: the cards are written to `~/.backlog-manager/settings/` on the host,
- * `jira.json` and since #527 the GitLab card's `gitlab-sync.json`, each stating `this machine`, while the `Launch defaults` card is per browser and says
+ * Settings' shape on purpose: a band (`Setup`, no pill — the page now holds two scopes: the cards are stored on the API host, in its database
+ * (the Jira settings and, since #527, the GitLab card's sweep interval), each stating `this machine`, while the `Launch defaults` card is per browser and says
  * `this browser`; the sub-line names both so the band claims neither), then cards composed from `SettingsGroup` / `SettingsRow` in Settings' own two hand-balanced columns
  * (`.set-cols` / `.set-col`, folding to one at Settings' 1100 px — which also covers the plan's "stacking below 700 px"; a third breakpoint for the same
  * card language would let the two pages fold at different widths for no reason). Hand-balanced for §8.6's reason: a masonry reflow would move a card to
@@ -36,8 +36,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * `JIRA_BOARD_KEY` and then calls `onOpenJiraPage('board')`, the rail's own navigation threaded down from `App` (so it means what the tree's `Board` entry
  * means, by construction — this page draws no page switch of its own, the Runs/Settings rule), and `Edit`, which opens `JiraBoardSheet`. From the sixth
  * board (`JIRA_BOARD_FILTER_FROM`) a filter field sits above the rows, a case-insensitive substring of the name, per mount and never persisted. A
- * `jira.json` the server cannot read says so in the card, in the Board page's own words, never as `No boards yet` (Review Focus 2) — an empty card would
- * invite a person to recreate boards that are still in the file.
+ * Jira config the server cannot read says so in the card, in the Board page's own words, never as `No boards yet` (Review Focus 2) — an empty card would
+ * invite a person to recreate boards that are still stored.
  *
  * The pick is written straight to `localStorage` rather than through a `usePersistedState` of this page's own: that hook writes in an effect, and this page
  * unmounts in the same commit `onOpenJiraPage` causes, so its effect would never run — while the Board page's `usePersistedState` reads the key in its
@@ -67,7 +67,7 @@ export function JiraSetupView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraPage
     <div className="set jira-setup">
       <Band
         title="Setup"
-        sub="the boards this machine follows, and where each Jira project's code lives · ~/.backlog-manager/settings/jira.json, gitlab-sync.json · launch defaults in this browser"
+        sub="the boards this machine follows, and where each Jira project's code lives · stored on the API host · launch defaults in this browser"
       />
       <JiraConnectionGroup />
       <div className="set-cols">
@@ -141,7 +141,7 @@ function BoardsGroup({
     >
       {unreadable !== null ? (
         <div className="set-row">
-          <span className="set-error">jira.json cannot be read — {unreadable}</span>
+          <span className="set-error">Jira settings cannot be read — {unreadable}</span>
         </div>
       ) : sorted.length === 0 ? (
         <div className="set-row">

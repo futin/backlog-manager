@@ -610,7 +610,7 @@ export const JIRA_POLL_MS = TRACKER_POLL_MS;
  * order. Every value is a whole multiple of the poller's 15 s base tick (`TRACKER_POLL_MS`), so the tick is the resolution and no repo needs a timer of its
  * own; `off` has no milliseconds because it has no schedule — one cold-boot sync per process, then nothing.
  *
- * A fact about this machine's attention, not about the project, so it lives in `~/.backlog-manager/settings/tracker-sync.json` and never in the committed
+ * A fact about this machine's attention, not about the project, so it lives in the API host's database (the `trackerSync` collection) and never in the committed
  * `backlog/source.json`: two machines on one repo choose independently.
  */
 export const SYNC_INTERVALS = {
@@ -762,7 +762,7 @@ export interface PrResolvePayload {
 // is the one writer of everything below.
 
 /**
- * The GitLab sweep's cadence when `~/.backlog-manager/settings/gitlab-sync.json` says nothing usable (#527) — every missing, malformed or unknown value in
+ * The GitLab sweep's cadence when the stored `gitlab-sync` setting says nothing usable (#527) — every missing, malformed or unknown value in
  * that file reads as this. One of `SYNC_INTERVALS`, so the old two-minute constant could not be kept: `1m` matches Jira's default and halves the review
  * latency that prompted #522, and a sweep is a few dozen GETs, which GitLab's 429 window (it still overrides any interval) bounds either way. The sweep is a
  * `setTimeout` chain, never a `setInterval`, plus an immediate sweep when the poller arms.
@@ -809,7 +809,7 @@ export interface GitlabReview {
 /**
  * One merge request, as the board draws it. `project` is the GitLab namespace path it lives in. `pipeline` is the head pipeline folded to five, read only
  * for an OPEN MR — a merged or closed one carries `null` (not read), never `none` (read, and there is no pipeline). `keys` are the Jira keys its source
- * branch and title carry, over the keys `jira.json` maps its project to; never empty, because an MR that names no ticket is not kept. `headSha` is the MR's
+ * branch and title carry, over the keys the Jira settings map its project to; never empty, because an MR that names no ticket is not kept. `headSha` is the MR's
  * head commit (GitLab's `sha` on the MR list), `null` when GitLab omits it: a push moves it, a comment, a label or an approval does not — unlike `updatedAt`,
  * which moves on all of them — so it is what a pipeline Ignore is keyed on (#588).
  */
@@ -878,7 +878,7 @@ export interface GitlabStatus {
   mappedRepos: number;
   foundHosts: string[];
   problems: GitlabRepoProblem[];
-  /** The EFFECTIVE sweep interval on this machine — `gitlab-sync.json`'s value, else `DEFAULT_GITLAB_INTERVAL` — present in every state, `unconfigured`
+  /** The EFFECTIVE sweep interval on this machine — the stored value, else `DEFAULT_GITLAB_INTERVAL` — present in every state, `unconfigured`
    *  included, because it is a fact about this machine that takes effect whenever GitLab is configured. */
   interval: SyncInterval;
 }
@@ -1077,7 +1077,7 @@ export interface ReviewSkillMr {
 
 /**
  * What Run ▾ starts: one of the three built-ins (`review` is never a menu row), or one of this machine's skills by id. Spec §4. A SHAPE, not a lookup — whether the skill exists is the
- * server's question (`GET /api/jira/prompt` and `dispatch-jira` each answer 400 `unknown skill <id>` for an id `jira.json` lacks).
+ * server's question (`GET /api/jira/prompt` and `dispatch-jira` each answer 400 `unknown skill <id>` for an id the Jira settings lack).
  */
 export type JiraAction = JiraBuiltin | { skill: string };
 
@@ -1284,7 +1284,7 @@ export type JiraLinkHow = 'run' | 'branch' | 'manual' | 'reply';
 export type JiraEndReason = 'idle' | 'stopped' | 'expired' | 'gone';
 
 /**
- * One session linked to one ticket, live or ended — the unit the link store keeps (`~/.backlog-manager/settings/jira-links.json`, spec §5). The pair `(key, sessionId)`
+ * One session linked to one ticket, live or ended — the unit the link store keeps (the `jiraLinks` collection, spec §5). The pair `(key, sessionId)`
  * is its identity, and a session that pauses and resumes re-opens its own entry rather than adding one. `snapshot` is the ticket as it stood when the link was
  * made, so the List can still draw a ticket that has since left the board; `parentKey` is the parent Jira reports, not the board's fold top. `action` is the
  * Run action and is `null` for a `branch` or `manual` link, which show the session's `name` instead.
@@ -1395,7 +1395,7 @@ export interface JiraRepoDefaults {
  */
 export interface JiraStatusPayload {
   configured: boolean;
-  /** `null`, or why `jira.json` exists but could not be read or parsed — in which case the server reports it and never replaces the file. */
+  /** `null`, or why the Jira settings could not be read — `database unavailable`, or an import the server refused; either way nothing is replaced. */
   configUnreadable: string | null;
   site: string | null;
   me: { accountId: string; name: string } | null;
@@ -1907,7 +1907,7 @@ export interface AgentBranchesPayload {
 export const JIRA_PROMPT_MAX = 4000;
 
 /**
- * Body of `POST /api/agents/dispatch-jira` (Jira phase 5; spec §5, §7) — the launch sheet's Start. `repo` is one of the paths `jira.json` maps to the key's
+ * Body of `POST /api/agents/dispatch-jira` (Jira phase 5; spec §5, §7) — the launch sheet's Start. `repo` is one of the paths the Jira settings map to the key's
  * project, in any spelling `normaliseRepoPath` accepts; `transitionId` is `null` for "leave as is", else an id from the transitions the sheet was drawn from,
  * checked again against a fresh read before anything is written. `permissionMode`, `model` and `effort` are treated exactly as `AgentDispatchRequest`'s: clamped
  * to the dashboard's ceiling and dropped when off the list, never refused.
@@ -2985,7 +2985,7 @@ export type RemoteRun = OrchestratorRun & {
 
 /**
  * Multi-dashboard (spec 2026-10-22-multi-dashboard-design.md). One board can start work on this machine ("home", id `home`, the dashboard `BM_AGENTS_URL` names)
- * or on another machine's dashboard (a "remote", id = its `name`). `~/.backlog-manager/settings/dashboards.json` lists the remotes and carries the strategy,
+ * or on another machine's dashboard (a "remote", id = its `name`). the `dashboards` settings document lists the remotes and carries the strategy,
  * threshold and prefer order too — server-side, because the server computes the suggestion. These shapes are the file's and the wire's; the reader/writer is
  * `server/src/agents/dashboards/dashboards-file.util.ts`.
  */
@@ -3019,7 +3019,7 @@ export interface HomeEntry {
   efforts?: string[];
 }
 
-/** `dashboards.json` as the server reads it AFTER normalisation (`readDashboardsFile`); on disk every key but `dashboards` may be missing. */
+/** The dashboards settings as the server reads them AFTER normalisation; every stored key but `dashboards` may be missing. */
 export interface DashboardsFile {
   home?: HomeEntry;
   dashboards: DashboardEntry[];
@@ -3110,11 +3110,11 @@ export interface ProjectOffers {
 
 /**
  * Answer to `GET /api/dashboards` — what Settings draws. Carries each entry's URLs (the card edits them) but never a token: `tokenSet` says whether
- * `tokenVar` is non-empty in this server's environment, and the value itself never leaves it. `source` is `unreadable` when the file cannot be read, in which
- * case every remote is ignored (fail closed) and every write is a 409.
+ * `tokenVar` is non-empty in this server's environment, and the value itself never leaves it. `source` is `file` when the dashboards settings document exists
+ * and `default` when none has been saved; a store that cannot be reached is a 503, never a view. `file` is the first-boot import's source path, not where the values live.
  */
 export interface DashboardsView {
-  source: 'file' | 'default' | 'unreadable';
+  source: 'file' | 'default';
   file: string;
   home: { label: string; url: string; account: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
   dashboards: Array<DashboardEntry & { tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
@@ -3168,7 +3168,7 @@ export interface StartingRun {
 
 /**
  * `GET /api/settings/timezone`'s answer and `POST /api/settings/timezone`'s body (#241): the ONE zone every clock, day group, week window and created date on
- * every device reads, stored on the API host in `~/.backlog-manager/settings/timezone.json`. `null` is "unset": each browser keeps its own zone, exactly as
+ * every device reads, stored on the API host in its database (the `timezone` settings document). `null` is "unset": each browser keeps its own zone, exactly as
  * before the setting existed. Here rather than on either side for the reason `WatchdogConfig` below gives — the server writes it and the client reads it.
  */
 export interface TimeZoneSetting {
@@ -3233,7 +3233,7 @@ export const WATCHDOG_LIMITS = {
 } as const;
 
 /**
- * The config an unreadable, missing or non-object `watchdog.json` degrades
+ * The config an unreadable, missing or non-object stored watchdog document degrades
  * to — the same "never a 500, always a default" posture the registry and
  * `run.json` readers both already take on a bad file. `enabled: true`
  * because the design's whole premise is a watchdog that watches unless a

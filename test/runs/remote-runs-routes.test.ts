@@ -12,6 +12,7 @@ import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FAKE_REPO, FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
@@ -68,6 +69,7 @@ async function build(projects: Array<{ name: string; path: string }>): Promise<v
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'dashboards');
   const poller = app.get(TrackerPollerService);
   await poller.tick();
   poller.disarm();

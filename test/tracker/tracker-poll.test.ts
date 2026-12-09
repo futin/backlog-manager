@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { fakeSyncStore } from '../helpers/tracker-sync';
+import type { FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
 import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
@@ -103,7 +105,7 @@ function fakeFetch(rules: [string, Canned | ((call: number) => Canned)][]): { fe
 
 function poller(registry: RegistryService, rules: [string, Canned | ((call: number) => Canned)][]): { poller: TrackerPollerService; calls: Call[] } {
   const { fetch, calls } = fakeFetch(rules);
-  return { poller: new TrackerPollerService(registry, new GithubClient(fetch)), calls };
+  return { poller: new TrackerPollerService(registry, new GithubClient(fetch), fakeSyncStore().repo), calls };
 }
 
 const issue = (number: number, updated: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -145,7 +147,7 @@ describe('armed, idle, off', () => {
       ['/issues?', { status: 200, body: [] }],
       ['/labels', LABELS_PRESENT]
     ]);
-    p.arm();
+    await p.arm();
     await p.tick();
     expect(p.armed).toBe(true);
     p.disarm();
@@ -154,7 +156,7 @@ describe('armed, idle, off', () => {
   it('does not arm without a token', async () => {
     delete process.env[GITHUB_TOKEN_ENV];
     const { poller: p, calls } = poller(registryOf(githubProject()), []);
-    p.arm();
+    await p.arm();
     await p.tick();
     expect(p.armed).toBe(false);
     // Not one request: "off" means this loop does nothing at all, the same
@@ -164,7 +166,7 @@ describe('armed, idle, off', () => {
 
   it('does not arm when no project resolves to github', async () => {
     const { poller: p, calls } = poller(registryOf(filesProject()), []);
-    p.arm();
+    await p.arm();
     await p.tick();
     expect(p.armed).toBe(false);
     expect(calls).toHaveLength(0);
@@ -173,7 +175,7 @@ describe('armed, idle, off', () => {
   it('does not arm when both are missing', async () => {
     delete process.env[GITHUB_TOKEN_ENV];
     const { poller: p } = poller(registryOf(filesProject()), []);
-    p.arm();
+    await p.arm();
     await p.tick();
     expect(p.armed).toBe(false);
   });
@@ -329,7 +331,7 @@ describe('syncing', () => {
       ['/labels', LABELS_PRESENT]
     ]);
     await p.tick();
-    const after = p.summary('futin/x');
+    const after = (await p.summary('futin/x'));
     expect(after.polledAt).not.toBeNull();
 
     // Two milliseconds, so the two stamps cannot land in the same one: the
@@ -346,8 +348,8 @@ describe('syncing', () => {
     // shipped the opposite reading against spec §12.2 and recorded the
     // disagreement; task-46 settled it in the spec's favour.
     expect(p.issues('futin/x')).toHaveLength(1);
-    expect(p.summary('futin/x').access).toBe('ok');
-    const moved = p.summary('futin/x').polledAt;
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    const moved = (await p.summary('futin/x')).polledAt;
     expect(moved).not.toBeNull();
     // Strictly newer, not merely different: a stamp that moved BACKWARDS would
     // satisfy an inequality and would be a clock bug rather than a poll.
@@ -406,7 +408,7 @@ describe('a GitHub that never answers (#584)', () => {
     // Labels answer, so the bootstrap is not what is under test; every other request — the issues read first among them — never settles.
     const impl = (url: string): Promise<Response> =>
       url.includes('/labels') ? Promise.resolve(new Response(JSON.stringify(LABELS_PRESENT.body), { status: 200 })) : new Promise<Response>(() => undefined);
-    const p = new TrackerPollerService(registryOf(githubProject()), new GithubClient(impl as unknown as typeof fetch));
+    const p = new TrackerPollerService(registryOf(githubProject()), new GithubClient(impl as unknown as typeof fetch), fakeSyncStore().repo);
     let settled = false;
     const tick = p.tick().then(() => {
       settled = true;
@@ -415,7 +417,7 @@ describe('a GitHub that never answers (#584)', () => {
     for (let i = 0; i < 5 && !settled; i++) await jest.advanceTimersByTimeAsync(GITHUB_TIMEOUT_MS);
     expect(settled).toBe(true);
     await tick;
-    const summary = p.summary('futin/x');
+    const summary = (await p.summary('futin/x'));
     expect(summary.access).toBe('error');
     expect(summary.detail).toBe(`timed out after ${GITHUB_TIMEOUT_MS} ms`);
     p.disarm();
@@ -430,7 +432,7 @@ describe('rate limits', () => {
       ['/labels', LABELS_PRESENT]
     ]);
     await p.tick();
-    const summary = p.summary('futin/x');
+    const summary = (await p.summary('futin/x'));
     expect(summary.access).toBe('rate-limited');
     expect(summary.detail).toContain(new Date(reset * 1000).toISOString());
 
@@ -449,7 +451,7 @@ describe('rate limits', () => {
       ['/labels', LABELS_PRESENT]
     ]);
     await p.tick();
-    const summary = p.summary('futin/x');
+    const summary = (await p.summary('futin/x'));
     expect(summary.access).toBe('rate-limited');
     expect(summary.detail).toContain(String(SECONDARY_BACKOFF_MS / 1000));
     p.disarm();
@@ -458,12 +460,12 @@ describe('rate limits', () => {
   it('separates a forbidden repo from a missing one', async () => {
     const forbidden = poller(registryOf(githubProject()), [['/issues?', { status: 403, body: { message: 'Resource not accessible' } }]]);
     await forbidden.poller.tick();
-    expect(forbidden.poller.summary('futin/x').access).toBe('forbidden');
+    expect((await forbidden.poller.summary('futin/x')).access).toBe('forbidden');
     forbidden.poller.disarm();
 
     const missing = poller(registryOf(githubProject()), [['/issues?', { status: 404, body: { message: 'Not Found' } }]]);
     await missing.poller.tick();
-    expect(missing.poller.summary('futin/x').access).toBe('not-found');
+    expect((await missing.poller.summary('futin/x')).access).toBe('not-found');
     missing.poller.disarm();
   });
 
@@ -473,11 +475,11 @@ describe('rate limits', () => {
       ['/labels', LABELS_PRESENT]
     ]);
     await p.tick();
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     delete process.env[GITHUB_TOKEN_ENV];
     // The credential is read per call, so removing it is visible at once —
     // a stale `ok` would be a lie the Sources card renders.
-    expect(p.summary('futin/x').access).toBe('no-token');
+    expect((await p.summary('futin/x')).access).toBe('no-token');
     p.disarm();
   });
 });
@@ -589,7 +591,7 @@ describe('the label bootstrap', () => {
       ['GET /labels', { status: 200, body: { message: 'not a list' } }]
     ]);
     await expect(p.tick()).resolves.toBeUndefined();
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     p.disarm();
   });
 
@@ -747,21 +749,17 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
   const B = 'futin/b';
   const realNow = Date.now.bind(Date);
   let skew = 0;
-  let syncDir: string;
+  let store: FakeSyncStore;
   let held: Promise<void> | null = null;
 
   beforeEach(() => {
     skew = 0;
     held = null;
     jest.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
-    syncDir = mkdtempSync(join(tmpdir(), 'bm-poll-712-'));
-    process.env.BM_TRACKER_SYNC_FILE = join(syncDir, 'tracker-sync.json');
-    writeFileSync(process.env.BM_TRACKER_SYNC_FILE, JSON.stringify({ [A]: '15s', [B]: '5m' }));
+    store = fakeSyncStore({ [A]: '15s', [B]: '5m' });
   });
   afterEach(() => {
     jest.restoreAllMocks();
-    delete process.env.BM_TRACKER_SYNC_FILE;
-    rmSync(syncDir, { recursive: true, force: true });
   });
 
   /** Two repos over the shared fake; while `held` is set, A's issues read waits on it — the timer sweep this describe presses into. */
@@ -774,7 +772,7 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
       if (held !== null && url.includes(`/repos/${A}/issues?`)) await held;
       return inner(url, init);
     }) as unknown as typeof fetch;
-    const p = new TrackerPollerService(registryOf(githubProject(A), githubProject(B)), new GithubClient(gated));
+    const p = new TrackerPollerService(registryOf(githubProject(A), githubProject(B)), new GithubClient(gated), store.repo);
     return { p, issuesOf: (repo) => calls.filter((c) => c.url.includes(`/repos/${repo}/issues?`)).length };
   }
 
@@ -801,7 +799,7 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
     expect(await press).toEqual({ kind: 'done' });
     await timer;
     expect(issuesOf(B)).toBe(2);
-    expect(p.summary(B).polledAt).not.toBe('2000-01-01T00:00:00.000Z');
+    expect((await p.summary(B)).polledAt).not.toBe('2000-01-01T00:00:00.000Z');
     p.disarm();
   });
 
@@ -828,7 +826,7 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
     await p.tick();
     expect(issuesOf(B)).toBe(1);
     // Off after its cold attempt: `sweepTargets` drops it, so a press must not force it in through the in-flight branch either.
-    writeFileSync(process.env.BM_TRACKER_SYNC_FILE as string, JSON.stringify({ [A]: '15s', [B]: 'off' }));
+    store.set(B, 'off');
     skew += 10_000;
 
     let release!: () => void;

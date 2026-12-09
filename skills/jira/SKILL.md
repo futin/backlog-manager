@@ -87,7 +87,7 @@ for PAY-131` when this session is not the live drafting session for that ticket.
 node "${CLAUDE_PLUGIN_ROOT}/skills/jira/tools/jira.mjs" status
 ```
 
-`jira.mjs status` prints `site:`, `signed in as:`, `access:` and `boards:` lines (and a `jira.json:` line when the server cannot read its settings file). It
+`jira.mjs status` prints `site:`, `signed in as:`, `access:` and `boards:` lines (and a `Jira settings:` line when the server cannot read its Jira settings). It
 exits `0` only when access is `ok` and someone is signed in — `no identity` means the server is still connecting — so `jira.mjs status && …` reads as "the
 next call can work".
 

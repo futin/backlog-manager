@@ -15,10 +15,10 @@ import {
   type GitlabRepoProblem,
   type GitlabState,
   type GitlabStatus,
-  type SyncInterval
+  type SyncInterval,
+  DEFAULT_GITLAB_INTERVAL
 } from '../../../shared/types';
 import { REVIEW_REREAD_MS, reviewState } from '../../../shared/review';
-import { readJiraConfig } from '../jira/config.util';
 import type { JiraLiveService } from '../jira/live.service';
 import { runGit } from '../git-run.util';
 import { boundedWait } from '../outbound.util';
@@ -26,21 +26,21 @@ import { GITLAB_REVIEW_PAGES, gitlabEnv, gitlabReviewBot } from './env.util';
 import { GITLAB_PER_PAGE, GitlabClient, type GitlabResponse, type RawMr } from './gitlab.client';
 import { foldReview, parseMrChanges, type RawDiscussion } from './review.util';
 import { foldMrState, foldPipeline, mrKeys, resolveGitlabProjects, type GitlabMapping, type GitlabProjectTarget } from './mapping.util';
-import { readGitlabInterval } from './sync-config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 
 /**
  * The GitLab poller: the one writer of the in-memory MR cache `GET /api/gitlab` serves, and of the identity and state the Sources row draws (spec §5.2,
  * §6.3, §6.4). The tracker poller's shape — a `setTimeout` chain armed only while there is something to poll, one sweep in flight that every caller joins —
  * with the Jira poller's 429 window: one stored `retryAt`, expired where it is read rather than by a timer.
  *
- * **The cadence is this machine's setting** (#527): `gitlab-sync.json`'s interval (`readGitlabInterval`, `1m` by default), read fresh at every `schedule()`
+ * **The cadence is this machine's setting** (#527): the `gitlab-sync` setting's interval (`GitlabSyncRepository.readInterval`, `1m` by default and while Mongo is down), read fresh at every `schedule()`
  * and chosen in Jira › Setup › GitLab. `off` PARKS the poller rather than disarming it — armed, with no schedule: one cold-boot sweep, then only `Sync now`
  * or a repos save sweeps — so the delivery surfaces gating on `armed` stay up. A write calls `reschedule()`, so a new interval counts from the click.
  *
- * **Decoupled from the Jira boards and the Jira poller** (spec §6.3). What it polls is every GitLab project a `jira.json` repo's `origin` names on the site,
+ * **Decoupled from the Jira boards and the Jira poller** (spec §6.3). What it polls is every GitLab project a Jira settings repo's `origin` names on the site,
  * and the cache is keyed by the ticket keys those projects' MRs carry — not by the keys on a board. So Detail can show an MR for a ticket no board holds
  * (Sessions › All tickets, a parent reached through `Run on`), a board edit never has to re-aim this loop, and `gitlab/` never imports `jira/`'s poller: it
- * reads `readJiraConfig().repos` per sweep and hears a repos save through `JiraLiveService.onReposChanged`, the callback list that exists so `jira/` names
+ * reads `JiraConfigRepository.read().repos` per sweep and hears a repos save through `JiraLiveService.onReposChanged`, the callback list that exists so `jira/` names
  * nobody who listens.
  *
  * **Failure keeps the last good answer.** A project whose list read fails keeps its MRs and its `polledAt` as they were and records the failure beside them;
@@ -57,14 +57,27 @@ import { readGitlabInterval } from './sync-config.util';
 export type GitlabSweepResult = { kind: 'done' } | { kind: 'not-armed' } | { kind: 'wait'; retryAt: number };
 
 export interface GitlabPollerDeps {
-  /** Jira project key → repo paths; `readJiraConfig().repos`, read fresh per sweep so a `jira.json` edit lands on the next poll. */
-  repos?: () => Record<string, string[]>;
+  /**
+   * Jira project key → repo paths; `JiraConfigRepository.read().repos`, read fresh per sweep so a repos save lands on the next poll. A throw (the database is
+   * down, or anything else) skips that sweep with no outbound call and keeps the chain alive — see `readRepos`.
+   */
+  repos?: () => Record<string, string[]> | Promise<Record<string, string[]>>;
   /** A repo's `origin` URL, `null` for any failure; `runGit`'s `remote get-url`, the one git call this module makes (a read). */
   readOrigin?: (repoPath: string) => Promise<string | null>;
   env?: () => NodeJS.ProcessEnv;
   now?: () => number;
-  /** The sweep interval; `readGitlabInterval()`, read at every use and never cached, so a write lands on the next `schedule()` without a restart. */
-  interval?: () => SyncInterval;
+  /**
+   * The sweep interval; `GitlabSyncRepository.readInterval()`, read at every use and never cached, so a write lands on the next `schedule()` without a restart.
+   * A `DatabaseUnavailableError` from it is caught here and reads as `DEFAULT_GITLAB_INTERVAL`: the poller keeps its cadence while Mongo is down.
+   */
+  interval?: () => SyncInterval | Promise<SyncInterval>;
+  /**
+   * Resolves once `repos` can answer; `JiraConfigRepository.whenReady()`. The bootstrap arms the chain only after it, because the Jira settings import
+   * settles AFTER bootstrap (`MigrationService` runs it un-awaited): a boot sweep that read the repos first would always skip and wait a full interval, so
+   * for the first minute of every restart `GET /api/gitlab` would answer `idle` with nothing mapped and review dispatch would find no MR. Absent, the boot
+   * arms at once (a suite that hands in a repos reader that is already readable).
+   */
+  ready?: () => Promise<void>;
 }
 
 type IdentityVerdict =
@@ -140,22 +153,30 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   /** The last finished sweep's first unanswered call, or `null` when it had none — the precedence rule's `unreachable` from a sweep. */
   private sweepUnanswered: Unanswered | null = null;
 
-  private readonly repos: () => Record<string, string[]>;
+  private readonly repos: () => Record<string, string[]> | Promise<Record<string, string[]>>;
   private readonly readOrigin: (repoPath: string) => Promise<string | null>;
   private readonly env: () => NodeJS.ProcessEnv;
   private readonly now: () => number;
-  private readonly interval: () => SyncInterval;
+  private readonly readIntervalRaw: () => SyncInterval | Promise<SyncInterval>;
+  private readonly ready: (() => Promise<void>) | null;
+  /**
+   * The last sweep skipped because the repos could not be read. Read once, when the store becomes ready: a sweep that ran in the boot window (a `Sync now`
+   * pressed before the import settled) skipped and left a full-interval timer, which `arm()` would honour — so that timer is dropped and the first real sweep
+   * runs at once. A sweep that DID read the repos clears it, so a store ready from the start is never swept twice.
+   */
+  private reposSkipped = false;
 
   constructor(
     private readonly client: GitlabClient,
     live: Pick<JiraLiveService, 'onReposChanged'>,
     deps: GitlabPollerDeps = {}
   ) {
-    this.repos = deps.repos ?? (() => readJiraConfig().repos);
+    this.repos = deps.repos ?? (() => ({}));
     this.readOrigin = deps.readOrigin ?? ((repoPath) => runGit(['-C', repoPath, 'remote', 'get-url', 'origin']));
     this.env = deps.env ?? (() => process.env);
     this.now = deps.now ?? Date.now;
-    this.interval = deps.interval ?? (() => readGitlabInterval());
+    this.readIntervalRaw = deps.interval ?? (() => DEFAULT_GITLAB_INTERVAL);
+    this.ready = deps.ready ?? null;
     // A repo mapped after boot arms the poller without a restart (spec §6.3). `arm()` never throws and never awaits, so the save that emits this is never
     // held up by GitLab.
     live.onReposChanged(() => this.arm());
@@ -175,6 +196,21 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     const env = gitlabEnv(this.env());
     // Identity is independent of arming (spec §5.2): a refused token must show even when no mapped repo is on the site and the poller never arms.
     if (env.configured) void this.ensureIdentity(env.site, env.token, this.now(), false);
+    if (this.ready === null) this.arm();
+    else void this.armWhenReady(this.ready);
+  }
+
+  /**
+   * The boot's arm, deferred until the repos store has settled (`deps.ready`) — `agents/jira-live.service.ts`'s pattern for the same race. Not awaited by
+   * the boot, which must not wait on a database that may be down. Until then the poller is unarmed, which is the truth: with the repos unreadable it has
+   * nothing mapped to poll, and a store that never settles (a refused import) leaves it unarmed rather than armed and sweeping nothing every minute.
+   */
+  private async armWhenReady(ready: () => Promise<void>): Promise<void> {
+    // `whenReady` never rejects once the store is registered; if it ever does, arm anyway — a sweep that cannot read the repos skips on its own.
+    await ready().catch(() => undefined);
+    // A sweep a `Sync now` started in the boot window may still be running; let it end first, so the check below sees what it left.
+    if (this.inFlight !== null) await this.inFlight;
+    if (this.reposSkipped) this.clearTimer();
     this.arm();
   }
 
@@ -210,16 +246,51 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * The interval was just written (`POST /api/gitlab/sync`): make it count from now. Stopped or not armed → nothing (the next `arm()` reads the file). A sweep
-   * in flight → nothing (its end calls `schedule()`, which reads the file fresh). Otherwise — a pending timer, or parked — drop the old schedule and make a
+   * The interval was just written (`POST /api/gitlab/sync`): make it count from now. Stopped or not armed → nothing (the next `arm()` reads the store). A sweep
+   * in flight → nothing (its end calls `schedule()`, which reads the store fresh). Otherwise — a pending timer, or parked — drop the old schedule and make a
    * new one: `5m` → `15s` sweeps 15 s later rather than up to five minutes later, `1m` → `off` cancels the pending sweep, `off` → `1m` sweeps a minute
    * later. Never an immediate sweep: that is `Sync now`.
    */
-  reschedule(): void {
+  async reschedule(): Promise<void> {
+    if (this.stopped || !this.armed || this.inFlight !== null) return;
+    // Read BEFORE touching the timer: `armed` is `timer || inFlight || parked`, so clearing first and awaiting after would blink it false for a request or two.
+    const interval = await this.interval();
     if (this.stopped || !this.armed || this.inFlight !== null) return;
     this.clearTimer();
     this.parked = false;
-    this.schedule();
+    this.scheduleWith(interval);
+  }
+
+  /** The stored interval, or the default while Mongo is down or the store's import has not settled — the poller keeps its cadence through an outage. */
+  private async interval(): Promise<SyncInterval> {
+    try {
+      return await this.readIntervalRaw();
+    } catch (e) {
+      // ANY failure reads as the default (R11): a throw here would escape `schedule()` and end the chain. Only a non-DB one is news worth a line.
+      this.logOnce('interval', e);
+      return DEFAULT_GITLAB_INTERVAL;
+    }
+  }
+
+  /** The repos mapping, or `null` when it cannot be read — the sweep then skips, asking GitLab nothing. Never throws. */
+  private async readRepos(): Promise<Record<string, string[]> | null> {
+    try {
+      return await this.repos();
+    } catch (e) {
+      this.logOnce('repos', e);
+      return null;
+    }
+  }
+
+  /** Last non-DB failure message per read, so a persistent fault logs once rather than every minute. A down database is expected and silent. */
+  private readonly lastFailure = new Map<string, string>();
+
+  private logOnce(what: string, e: unknown): void {
+    if (e instanceof DatabaseUnavailableError) return;
+    const message = (e as Error)?.message ?? String(e);
+    if (this.lastFailure.get(what) === message) return;
+    this.lastFailure.set(what, message);
+    console.warn(`gitlab ${what} read failed: ${message}`);
   }
 
   /** One sweep — the running one when there is one, so an older sweep can never write the cache after a newer one (spec §6.3). */
@@ -259,8 +330,13 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     return { kind: 'done' };
   }
 
-  /** `GET /api/gitlab`: from memory and env, no awaited outbound call. A changed or retry-due identity is asked for here, un-awaited. */
-  payload(): GitlabPayload {
+  /**
+   * `GET /api/gitlab`: one Mongo read (the interval, which falls back to the default rather than failing), then memory and env — no awaited call to GitLab.
+   * A changed or retry-due identity is asked for here, un-awaited.
+   */
+  async payload(): Promise<GitlabPayload> {
+    // Read first, so the rest of the answer is one synchronous snapshot of memory: nothing it reads can move across an await.
+    const interval = await this.interval();
     const now = this.now();
     const env = gitlabEnv(this.env());
     if (!env.configured) {
@@ -277,7 +353,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
           mappedRepos: 0,
           foundHosts: [],
           problems: [],
-          interval: this.interval()
+          interval
         },
         jiraProjects: {},
         mrs: []
@@ -326,7 +402,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         mappedRepos: projects.length,
         foundHosts: [...(mapping?.foundHosts ?? [])],
         problems: [...cannotRead, ...origins, ...capped],
-        interval: this.interval()
+        interval
       },
       jiraProjects,
       mrs
@@ -343,7 +419,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     return { ...mr, keys: [...mr.keys], review: mr.review === null ? null : { ...mr.review, bySeverity: { ...mr.review.bySeverity } } };
   }
 
-  /** The `jira.json` paths under `jiraProject` whose origin is `gitlabProject` — the same list the project view carries; `[]` for any unknown pair. */
+  /** The Jira settings paths under `jiraProject` whose origin is `gitlabProject` — the same list the project view carries; `[]` for any unknown pair. */
   reposFor(jiraProject: string, gitlabProject: string): string[] {
     const env = gitlabEnv(this.env());
     if (!env.configured || this.mapping === null || this.mapping.site !== env.site) return [];
@@ -455,7 +531,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
       console.warn(`gitlab sweep failed: ${(e as Error).message}`);
       successor = true;
     }
-    if (successor) this.schedule();
+    if (successor) await this.schedule();
   }
 
   /** One sweep's work; answers whether a successor should be scheduled. */
@@ -465,9 +541,14 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     const { site, token } = env;
     const startedAt = this.now();
 
+    // The repos are read BEFORE the identity call: a sweep that cannot read them skips with no outbound call at all, and keeps its chain (the successor
+    // reschedules at the GitLab interval, `1m` while the database is down).
+    const repos = await this.readRepos();
+    this.reposSkipped = repos === null;
+    if (repos === null) return true;
     // The identity (when due) and the mapping are independent: asked together. The sweep waits for the identity so the state it leaves is decided.
     const identity = this.ensureIdentity(site, token, startedAt, false);
-    const mapping = await resolveGitlabProjects(this.repos(), site, this.readOrigin);
+    const mapping = await resolveGitlabProjects(repos, site, this.readOrigin);
     if (identity !== null) await identity;
     this.mapping = { ...mapping, site };
     const mapped = new Set(mapping.projects.map((p) => p.path));
@@ -705,10 +786,16 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   // ---- timers -----------------------------------------------------------------------------------------------------------------------------------------
 
-  private schedule(): void {
+  private async schedule(): Promise<void> {
     if (this.stopped || this.timer !== null) return;
-    // Read fresh every time: the setting has one writer and no notification but `reschedule()`, so the file is the truth.
-    const ms = SYNC_INTERVALS[this.interval()];
+    // Read fresh every time: the setting has one writer and no notification but `reschedule()`, so the store is the truth.
+    this.scheduleWith(await this.interval());
+  }
+
+  /** The synchronous half of `schedule()`: re-checks what the read's await may have changed, then arms (or parks) for `interval`. */
+  private scheduleWith(interval: SyncInterval): void {
+    if (this.stopped || this.timer !== null) return;
+    const ms = SYNC_INTERVALS[interval];
     if (ms === null) {
       this.parked = true;
       return;

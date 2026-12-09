@@ -18,7 +18,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
 
 /**
  * Jira › Setup › Repositories (Jira phase 2, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — which local checkouts a Jira project's tickets
- * are worked in. It is `jira.json`'s `repos` map, one project key to a list of absolute paths, and the only thing on this page that is not about boards.
+ * are worked in. It is the Jira settings' `repos` map, one project key to a list of absolute paths, and the only thing on this page that is not about boards.
  *
  * - **One row per mapped path** (`RepoRow`, restyle spec §4.4): the project key as a `Pill` titled with the project's name, the path through `displayPath`
  *   (`$HOME` as `~`, from the status' own `home`), a worktree toggle chip under the path's first row, and a `×`. The names come from the STATUS' `projects`,
@@ -50,7 +50,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
  * **A write replaces one project's whole list** (`POST /api/jira/repos` `{ project, paths }`, spec §5), so `×` sends the list minus that path and `Add` the
  * list plus the typed one. An emptied list removes the key, which is how a project becomes unmapped again. The typed path goes out TRIMMED but otherwise as
  * typed — `~/ops` stays `~/ops`: the SERVER expands `~` and normalises, so the browser holds no second normaliser to drift from it, and the one spelling
- * the server stores is what the status then reads back. A refusal (400 with the path's sentence, 409 for a `jira.json` that cannot be read, 503) is shown
+ * the server stores is what the status then reads back. A refusal (400 with the path's sentence, 503 while the Jira settings cannot be read, 409 when the settings changed while saving) is shown
  * under the add row in the server's words and changes nothing locally: the typed path stays in the field and a refused `×` removes no row — the card only
  * ever draws what the status says is stored. A landed write reloads the status even if this page has gone (`reload` is the shell's, which outlives it),
  * for the reason `JiraBoardSheet`'s save does.

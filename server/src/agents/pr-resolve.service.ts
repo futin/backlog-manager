@@ -79,7 +79,7 @@ export class PrResolveService {
     const { repo, number } = req;
 
     // 2 and 3: the repo's FIRST registered project (registry order, the path the PR writes resolve to), then sync off.
-    const project = this.pulls.projectFor(repo);
+    const project = await this.pulls.projectFor(repo);
     if (!project.ok) return refuse(project.error, project.status);
 
     // 4: the environment and the project's visibility to the dashboard — `projectDispatchGate`'s own sentence, never a hand copy of its ladder. 502 only when

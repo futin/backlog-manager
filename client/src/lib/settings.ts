@@ -36,7 +36,7 @@ export type Landing = Section | 'last';
 
 /**
  * Which of Settings' two pages is showing: `general` holds what is about no one product (browser cards and machine cards side by side, each with its own scope
- * pill) and `dashboards` is the machines a launch can run on (`dashboards.json` on the API host, plus each machine's health and usage). Dashboards is a page of
+ * pill) and `dashboards` is the machines a launch can run on (stored on the API host, plus each machine's health and usage). Dashboards is a page of
  * its own rather than a General card because its list, its selection and its detail need the whole width. The retired `local` and `shared` pages read as
  * `general` through `aliasScope`, which is why those two strings still exist in this file.
  *
@@ -184,10 +184,10 @@ export interface Settings {
    * sheet and is never the last launch's pick — the same arrangement, and the same rejection of its alternative, as `dispatchDefaultModel` above.
    *
    * Per device because the laptop that works tickets end to end and the phone that opens one to read are two different defaults, but a plain string
-   * rather than a union: which skill ids exist is a fact about the MACHINE (`jira.json`) and is known only where `GET /api/jira` has been read, so this
+   * rather than a union: which skill ids exist is a fact about the MACHINE (the Jira settings) and is known only where `GET /api/jira` has been read, so this
    * clamp cannot validate membership. `resolveJiraAction(setting, skills)` in `lib/jira-actions.ts` is what reads a stale id as `execute`, at the place that holds
    * the list — and it reads it without rewriting this value, so a skill that comes back (a re-add cannot, ids are minted, but a second tab's
-   * `jira.json` can) is still the default.
+   * Jira settings can) is still the default.
    */
   jiraDefaultAction: string;
   /**

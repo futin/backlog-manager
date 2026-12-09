@@ -4,7 +4,7 @@ import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/comm
 
 import { branchCarriesKey, keysInBranch } from '../../../shared/jira-branch';
 import type { DashboardRow } from '../../../shared/types';
-import { readJiraConfig } from '../jira/config.util';
+import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraPollerService } from '../jira/poller.service';
 import { dashboardSessionRows } from './dashboard-sessions.util';
@@ -51,7 +51,7 @@ const ACTIVE = new Set(['working', 'question']);
  * the card would show a strip for it until the 8-hour expiry — this is the timer that ends it.
  *
  * It lives in `agents/` and not beside the map because it calls the dashboard, and `jira/` imports nothing from here (`jira.module.ts` says why). The map
- * stays free of timers and of I/O; this class is the only thing that ever asks the dashboard about it. It does read `jira.json` (`agents/` may import `jira/`,
+ * stays free of timers and of I/O; this class is the only thing that ever asks the dashboard about it. It does read the Jira settings (`agents/` may import `jira/`,
  * never the reverse) to learn whether Setup maps any repo.
  *
  * ## The rule
@@ -97,18 +97,26 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
 
   /**
    * When each `(key, session id)` pair last failed a detection read with anything but a 404, keyed `<key>\u0000<session id>` as `detect`'s `known` set is.
-   * Memory only, never written to `jira-links.json`: the failure is transient by definition, `neverLink` there means "never", and a restart retrying each pair
+   * Memory only, never written to the link store: the failure is transient by definition, `neverLink` there means "never", and a restart retrying each pair
    * once is the right answer. Pruned at the top of every `detect`, so it holds at most the pairs that failed in the last JIRA_DETECT_RETRY_MS.
    */
   private readonly failedAt = new Map<string, number>();
 
+  /**
+   * Whether Setup maps a repo, as the last successful read of the Jira settings saw it. A cache because `arm()` is synchronous and the settings are a database
+   * read now: `refreshMapped` updates it at boot, on a repos save and at the top of every tick. A read that fails leaves it as it was, so an outage of the
+   * database does not stand the chain down for good — nothing would re-arm it once the database answered again.
+   */
+  private mapped = false;
+
   constructor(
     private readonly live: JiraLiveService,
-    private readonly poller: JiraPollerService
+    private readonly poller: JiraPollerService,
+    private readonly config: JiraConfigRepository
   ) {
     // Setup mapping a repo while the server runs is the one change `watchable` cannot see by itself: nothing else would start the chain, and detection would wait
     // for a restart. The listener lives on the jira side (`agents/` imports `jira/`, never back); `arm` is idempotent and self-gating.
-    live.onReposChanged(() => this.arm());
+    live.onReposChanged(() => void this.refreshMapped().then(() => this.arm()));
     // The period is picked when a link is SCHEDULED, so a 60 s timer pending while the page was closed would hold a freshly opened page to 60 s. A read that
     // opens the page drops that timer and re-arms, which picks 15 s; a read while the page is already open never reaches this (`notePageRead`'s transition).
     live.onPageOpened(() => this.rearmForOpenPage());
@@ -116,7 +124,26 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
 
   /** A server that restarts with live links in the file, or with repos mapped, has something to watch from the first second — nothing else would arm it. */
   onApplicationBootstrap(): void {
+    // Not awaited: the boot must not wait on a database that may be down. The settings are readable only once their import has settled, so the first read waits
+    // for that. A link already live arms the chain without a repo mapped — but the links are in Mongo too, and until their store has loaded memory is empty
+    // and `hasLive()` says false, so the boot's `arm()` alone would miss a live link that loads later. The second wait is that link store's: once it has
+    // loaded, `arm()` sees the live link and starts the chain. Two waits, not one `Promise.all`: a refused Jira settings file never settles `jira`, and must
+    // not keep a live link unwatched.
     this.arm();
+    void this.config
+      .whenReady()
+      .then(() => this.refreshMapped())
+      .then(() => this.arm());
+    void this.live.whenReady().then(() => this.arm());
+  }
+
+  /** Re-reads whether Setup maps a repo. Never rejects; a failed read keeps the last answer (see `mapped`). */
+  async refreshMapped(): Promise<void> {
+    try {
+      this.mapped = Object.values((await this.config.read()).repos).some((paths) => paths.length > 0);
+    } catch {
+      // Keep the last answer.
+    }
   }
 
   onApplicationShutdown(): void {
@@ -170,19 +197,15 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
 
   /** Something is live, or Setup maps a repo (so a session on a mapped ticket may be found, or a resumed one re-attached). */
   private watchable(): boolean {
-    return this.live.hasLive() || this.reposMapped();
-  }
-
-  private reposMapped(): boolean {
-    try {
-      return Object.values(readJiraConfig().repos).some((paths) => paths.length > 0);
-    } catch {
-      return false;
-    }
+    return this.live.hasLive() || this.mapped;
   }
 
   private async reconcile(): Promise<void> {
+    // The link store has not loaded from Mongo: memory is empty and is not the truth, so a tick that ended, re-attached or detected anything would act on nothing.
+    // No timer change either — the chain carries on and the first tick after the load does the work.
+    if (!this.live.ready()) return;
     const cfg = readAgentsConfig();
+    await this.refreshMapped();
     if (!cfg.enabled || !this.watchable()) return;
     let answer: Awaited<ReturnType<typeof dashboardSessionRows>>;
     try {
@@ -235,7 +258,13 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
    * checkout left on `feature/timify-26150-new-contacts` showed on the Jira page as two sessions, the second titled with TIMIFY-26150's summary.
    */
   private async detect(rows: DashboardRow[]): Promise<void> {
-    const repos = readJiraConfig().repos;
+    let repos: Record<string, string[]>;
+    try {
+      repos = (await this.config.read()).repos;
+    } catch {
+      // Detection only ADDS links and the settings cannot be read: skip this tick's detection (the next one asks again) rather than fail the reconcile.
+      return;
+    }
     const projects = Object.keys(repos);
     if (projects.length === 0) return;
     const mapped = new Map(projects.map((p) => [p, new Set(repos[p].map((r) => resolve(r)))]));

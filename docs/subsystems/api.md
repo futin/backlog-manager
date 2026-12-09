@@ -2,14 +2,13 @@
 
 Nest, one process, every route under `/api`. It owns ten things: reading the registry, listing each registered project's items through whichever source owns
 them (the files on disk, or a polled GitHub repo), reading the orchestrator's run state, polling the trackers projects are connected to, polling the Jira
-boards `~/.backlog-manager/settings/jira.json` defines (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
+boards the Jira settings in MongoDB define (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
 (`gitlab/`), serving the Hub's four read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
 by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
-file and no run file; the only bytes it owns are files under `~/.backlog-manager/settings/` — the watchdog config, the per-project control file,
-`tracker-sync.json`, since Jira phase 2 `jira.json`, since the Jira sessions work its link store `jira-links.json`, for the tick breaker `tick.json`, for
-the machine list `dashboards.json` and, for the board's one
-time zone, `timezone.json`, for the reviewer, `review.json`, for the GitLab poller's cadence, `gitlab-sync.json`, for the orchestrator's plugin allowlist,
-`headless.json`, and for the Jira mentions' dismissals and reply drafts, `jira-mentions.json` (all `settings/`). Its writes to
+file and no run file. Its own state is MongoDB (`database/`, [below](#database--the-state-store)): the Jira settings and link store, the Jira mentions' dismissals, drafts and marks, the
+machine list, the board's one time zone, the tracker and GitLab sync intervals and the watchdog's config. The only bytes it still owns as files are under
+`~/.backlog-manager/settings/` — the per-project control file, `tick.json` for the tick breaker, `review.json` for the reviewer and `headless.json` for the
+orchestrator's plugin allowlist — each of which a skill's tool reads. Its writes to
 Jira itself (phase 3's issue assign and transition, and the mentions' reply comment) are calls, not files.
 
 ## Modules
@@ -169,9 +168,10 @@ missing — the module's one write to GitHub. `map-issue.ts` is the pure issue �
 the platform's `hasToken`/`login`, its rate limit, and one row per registered project — **never the token**, which is read per call from the environment and
 leaves this process in no payload, log line or URL.
 
-**Each repo on its own interval** (#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md)). `sync-config.util.ts` owns
-`~/.backlog-manager/settings/tracker-sync.json` (`BM_TRACKER_SYNC_FILE` overrides it): a map `owner/name → '15s' | '1m' | '5m' | 'off'` (`SYNC_INTERVALS`,
-`shared/types.ts`), read fresh per call, every missing or invalid entry reading `15s`, written by `writeSyncInterval` alone, through `writeJsonAtomic`. The tick stays
+**Each repo on its own interval** (#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md)). `TrackerSyncRepository` owns
+the `trackerSync` collection (`tracker-sync.repository.ts`, one document per repo; `~/.backlog-manager/settings/tracker-sync.json`, `BM_TRACKER_SYNC_FILE`, is only the
+first-boot import's source): each `owner/name → '15s' | '1m' | '5m' | 'off'` (`SYNC_INTERVALS`, `shared/types.ts`), read fresh per call, every missing or invalid
+entry — and an unavailable database — reading `15s`, written by the repository's `write` alone. The tick stays
 `TRACKER_POLL_MS`; `sweep` syncs only the repos that are DUE — a `15s` repo every tick with no clock check, a slower one once its interval has elapsed since
 its last sync (success or failure), an `off` one never, except the one cold-boot sync a never-filled cache is owed. `shouldPoll` narrows to "a token, and some
 connected repo that is not `off` or still owes that cold sync". `TrackerPollerService.syncOffBlock(projectPath)` is the ONE server home of the refusal
@@ -182,10 +182,12 @@ sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`, 
 because its 409 needs the run files and the starting entries and `TrackerModule` hosting it would be a module cycle. Guarded like the agents POSTs; 400 for a
 repo that fails `isRepo` or an interval outside the four; 404 for a repo no registered project is connected to; 409 for `off` while a run file on any project
 of that repo reads `running` or `paused`, or a starting entry exists for one; otherwise write, `arm()`, and 200 with the repo's `summary()`. It calls nothing
-outbound. The write answers one more 409, for any interval (#270): a `tracker-sync.json` that exists but does not parse is left exactly as it is and refused
-(`SyncConfigUnreadableError`), because rewriting it from `{}` would drop every other repo's setting back to `15s`; a missing file is written fresh.
+outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does not parse is never imported as empty, so every
+write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it is fixed, because importing it as empty would drop
+every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database unavailable`.
 
-While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` before any request to GitHub or the dashboard: the ten
+While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the repo is not
+known to be off) before any request to GitHub or the dashboard: the ten
 `GithubSource` writes (through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check), `dispatch`, `orchestrate` and
 `resume` in `AgentsService`, and `ItemsAbortService.abort` as its first check after the files refusal — before its dashboard stop, not only before its release. `plan()` names the same sentence as its `blocked`, so the launch sheet never offers what dispatch refuses. `backlog.mjs` prints
 the `error` verbatim and exits `1` through its generic non-2xx path — not `5`: the stack is up, the setting is the refusal.
@@ -265,18 +267,18 @@ re-reads the PR. Each POST carries `SameOriginPostGuard`, and the Host allowlist
 
 The third outbound-calling module (Jira integration phase 1): a `fetch` client on Atlassian's API gateway, a poller armed while the three `BM_JIRA_*`
 keys are set and the site is not `unsupported` (mentions are owed with no board at all), the per-board issue caches it fills (the second cache in this server whose age is rendered, as `polledAt`; the Jira mentions cache is the fifth), the
-`jira.json` reader, the ADF converter and the ticket block. Fourteen read routes under `/api/jira` — the status payload, a board's cached issues, one issue read
+Jira settings repository, the ADF converter and the ticket block. Fourteen read routes under `/api/jira` — the status payload, a board's cached issues, one issue read
 fresh (`?format=text` for the ticket block), the roots search, the project list, the JQL check, (phase 5a) `/prompt`, the composed Run prompt as `text/plain`,
 (Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one, `/statuses?board=<id>`, the Status
 filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
 the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
-seventeen guarded POSTs: seven config writes that touch only `jira.json` (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
+seventeen guarded POSTs: seven config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
 `/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
 `/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
-checks now behind the same 409/429 refusals as the board sweep, `/mentions/dismiss` and `/mentions/restore`, which write `settings/jira-mentions.json`, the dismissals file,
-`/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in the same file, and `/mentions/reply`, which posts it)
+checks now behind the same 409/429 refusals as the board sweep, `/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
+`/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in `jiraMentionDrafts`, and `/mentions/reply`, which posts it)
 and three writes to Jira itself (since phase 3, `/issue/assign` and `/issue/transition`; since mentions phase 2, the reply comment through `/mentions/reply`), each followed by a re-read of the issue that is spliced into every board cache
-holding it. Since 5a the module also owns `JiraLiveService`, the ticket–session link store (memory over `~/.backlog-manager/settings/jira-links.json`) behind the status
+holding it. Since 5a the module also owns `JiraLiveService`, the ticket–session link store (memory, written through to the `jiraLinks` and `jiraLinkPairs` collections) behind the status
 payload's `live`, an issue's `session` and `GET /sessions`; the two POSTs that
 fill and end its links live in `agents/`, below, because they call the dashboard. The credentials are read per call and reach no payload. → [jira.md](jira.md),
 the full doc.
@@ -286,7 +288,7 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
 
 - `GET /api/jira/refs?repo=<path>&key=<KEY>` — one mapped repo's branches as of its last fetch (`JiraRepoRefs`: each branch with its local and `origin/` twin
   folded into one entry, its sync against `origin`, the tree holding it and whether it carries the key; the mapped checkout's own branch, the default base, and
-  `FETCH_HEAD`'s mtime as the last fetch). 400 for a missing `repo` or a malformed key, 503 unconfigured, 409 an unreadable `jira.json`, 400 `<repo> is not
+  `FETCH_HEAD`'s mtime as the last fetch). 400 for a missing `repo` or a malformed key, 503 unconfigured or `database unavailable`, 400 `<repo> is not
   mapped`; a repo that cannot be read is a 200 with `available: false` and its reason — `not mounted into the board`, `does not exist` or `not a git
   repository`.
 - `GET /api/jira/worktrees` — every working tree of every distinct mapped repo (`git worktree list`, the main tree flagged), as `{ worktrees, unavailable: [{
@@ -297,8 +299,8 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
   THIS server saw it in that state. Memory only — the links and the rows the reconciler last read live in `JiraLiveService`; nothing here calls Jira or the
   dashboard, so an unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
-- `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's entry in `jira.json`'s
-  `repoDefaults`. Guard → validate (400) → configured (503) → readable (409) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
+- `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
+  Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
 
 `GET /api/jira/prompt` and `POST /api/agents/dispatch-jira` both take the Run's branch choice — `mode` (`new`, `continue` or `none`), `branch`, `base`,
 `openMr`, `review`, `target` — through one parser, `parseBranchChoice` (`branch-choice.util.ts`), whose refusals are 400s (`mode must be new, continue or none`, `execute
@@ -311,8 +313,8 @@ worktree` makes the same checks on the host.
 The fourth outbound-calling module (the GitLab connection, spec `2026-11-12-gitlab-connection-design.md`), and read-only toward GitLab: a `fetch` client on
 `https://<BM_GITLAB_SITE>/api/v4` that refuses every redirect and pages by number, a poller armed only while `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are set
 and a repo Jira › Setup maps has its `origin` on the site, and the in-memory MR cache it fills (the fourth cache whose age is rendered, as each project's
-`polledAt`). It reads `jira.json`'s `repos` and one git verb, `remote get-url`; it writes one file, `settings/gitlab-sync.json` (its sweep interval, #527),
-and owns that one setting. Three routes:
+`polledAt`). It reads the Jira `repos` mapping and one git verb, `remote get-url`; it writes one setting, the `gitlab-sync` document (its sweep interval, #527), in the database,
+and owns it. Three routes:
 
 - `GET /api/gitlab` — `GitlabPayload` (`{ status, jiraProjects, mrs }`) from memory: the Sources row's state, identity and problems, each Jira key's mapped
   GitLab projects, and every cached MR with the ticket keys it carries. Never a token, never a remote's userinfo.
@@ -322,8 +324,8 @@ and owns that one setting. Three routes:
 - `POST /api/gitlab/sweep` — guarded; `arm()` then a sweep, waited for up to `GITLAB_SWEEP_WAIT_MS`: 200 `{ ok: true }`, 409 when there is nothing to poll,
   429 with `retryAt` inside a rate-limit window.
 - `POST /api/gitlab/sync` — guarded; `{ interval }`, one of `SYNC_INTERVALS`' keys, else 400 `interval must be one of 15s, 1m, 5m, off`. Writes
-  `settings/gitlab-sync.json` (`BM_GITLAB_SYNC_FILE` overrides it) through `writeGitlabInterval`, then `reschedule()`s the poller so the new interval takes
-  effect at once; 200 `{ interval }` as read back. A file that exists but does not parse is a 409 naming it, nothing written. Jira › Setup's `GitLab` card is
+  the `gitlab-sync` settings document by compare-and-set (`GitlabSyncRepository`; `settings/gitlab-sync.json`, `BM_GITLAB_SYNC_FILE`, is only the import's source), then `reschedule()`s the poller so the new interval takes
+  effect at once; 200 `{ interval }` as read back. A lost race is a 409 `settings changed while saving — try again; nothing was written`, an unavailable database a 503, and a `gitlab-sync.json` that does not parse or is not an object refuses every write until it is fixed. Jira › Setup's `GitLab` card is
   its one caller.
 
 A repos save reaches it through `JiraLiveService.onReposChanged`, so `gitlab/` imports `JiraModule` and never the Jira poller. `AgentsModule` imports
@@ -341,7 +343,7 @@ the board says it is unavailable instead of drawing a broken file as "no project
 
 One of the four modules that call outbound, and every POST in it is guarded by content-type and origin. Since multi-dashboard its `dashboards/` folder widens
 WHERE it calls — not how many modules do: home's dashboard (`BM_AGENTS_URL`) as ever, plus any remote dashboard and any remote board that
-`~/.backlog-manager/settings/dashboards.json` names, each read per request with a token that is env-only. With no such file every route below is what it was:
+the `dashboards` settings document names (`DashboardsRepository`; `~/.backlog-manager/settings/dashboards.json` is only the first-boot import's source), each read per request with a token that is env-only. With no such document every route below is what it was:
 the machine is `home`.
 
 A route lives in `agents/` when it calls a dashboard — spawn, stop, health, usage, a remote board — whatever its URL prefix, which is why
@@ -429,7 +431,7 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   under `~/.backlog-manager/pr-resolve/` (the skill's tool is its one writer; `$BM_PR_RESOLVE_HOME` overrides the home). An entry is dropped when an outcome
   file carries its session id, and past the 120 s grace when the dashboard's one-session row says it is not live; a lookup that throws counts as live. The
   lookups run in parallel, and a file that is not a key or fails validation is skipped. The client joins this to `GET /api/prs` by `repo#number` and head SHA.
-- `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the settings file it
+- `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
 - `GET /api/agents/merge-check` — a local, read-only look at whether a project's main tree is in a state that can receive a merge.
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
@@ -440,16 +442,15 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 #### `agents/dashboards/` — the machine list and where a launch goes
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
-`efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file`, `default` (no file) or `unreadable` (with the reason), and per machine
-`tokenSet` and `tokenVar` — never a token. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `409` naming the
-file while it is unreadable: `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's account, models and efforts) and
+`efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
+`tokenSet` and `tokenVar` — never a token; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
 (`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. The file's rules are in
-[invariants.md](invariants.md#dashboardsjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced).
+[invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
-reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is always a `200` once the query is well formed — a machine that cannot
-be reached is an answer, never an error. A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
+reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a machine that cannot
+be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
 `usage/profile` routes, cached 60 s per dashboard and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
@@ -460,8 +461,8 @@ stale reading and a `resetsAt` at or before now, and the body is wrapped because
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
-to ask the offers about. Home first, then the remotes in FILE order (an unreadable file is home alone); read-only, unguarded and always a `200`, because an
-unreachable machine is `reachable: false` with its error, never an error. It carries no URL and no token: a `MachineStatus` is built field by field. Each
+to ask the offers about. Home first, then the remotes in stored order; read-only and unguarded, and a `200` because an
+unreachable machine is `reachable: false` with its error, never an error — but it answers 503 while the dashboards store is unavailable (or a refused import's copy). It carries no URL and no token: a `MachineStatus` is built field by field. Each
 machine is asked `GET /api/health` only (never `/api/configs`, so a remote's dot never depends on a project) within home's 4 s budget or a remote's 5 s, and its
 usage — the same 60 s cache the offers share, 5 s budget — only when that answer says `enabled && reachable`, so `BM_AGENTS` off makes no outbound call at all,
 home included. Machines are asked in parallel and health-then-usage within one, so the worst case is about 10 s for a remote. Unlike the offers, home's usage is
@@ -518,9 +519,8 @@ because `starting` blocks home's own lock and a remote launch must block none of
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
 claim comments into the payload's separate `remote` array), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
-visible before `init` writes a run file), and two files it genuinely writes: `watchdog-config.util.ts`, the first file the server ever wrote, and
-`pause-control.util.ts`, the second — the pause request `orchestrate.mjs` reads back at its two dispatch gates, the one file in this system travelling server →
-tool. The third, `settings/tracker-sync.json` (#17), is written through `tracker-sync.controller.ts` here and owned by `tracker/sync-config.util.ts` — see
+visible before `init` writes a run file), and the one file it genuinely writes here: `pause-control.util.ts` — the pause request `orchestrate.mjs` reads back at its two dispatch gates, the one file in this
+system travelling server → tool (the watchdog's own settings, `watchdog-config.repository.ts`, are a database document). The tracker sync intervals (#17, now in the database) are written through `tracker-sync.controller.ts` here and owned by `tracker/tracker-sync.repository.ts` — see
 "Each repo on its own interval" under `tracker/` for why the route lives in this module.
 
 ### `hub/` — Hub widgets
@@ -599,15 +599,15 @@ halt's](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time
 ### `settings/` — the shared time zone
 
 `GET /api/settings/timezone` answers `{ timeZone }` (`shared/types.ts`'s `TimeZoneSetting`) — the IANA zone every device draws the board in (#241), or `null`
-when nobody has chosen one and each browser keeps its own. It reads `~/.backlog-manager/settings/timezone.json` (`$BM_TIMEZONE_FILE` to override) fresh on
-every call and caches nothing; every way the file can fail to name a zone — missing, not JSON, not an object, an id the platform rejects — reads as `null`,
-the parse and shape failures with a warning. The default is `null` and NOT this host's zone: the API runs in a container whose zone is `UTC` unless `TZ` is
+when nobody has chosen one and each browser keeps its own. It reads the `timezone` settings document (`TimeZoneRepository`; `~/.backlog-manager/settings/timezone.json`, `$BM_TIMEZONE_FILE`, is only the first-boot import's source) fresh on
+every call and caches nothing; every way the document can fail to name a zone — absent, not an object, an id the platform rejects — reads as `null`, and while
+the database is unavailable the read answers 503. The default is `null` and NOT this host's zone: the API runs in a container whose zone is `UTC` unless `TZ` is
 set, so defaulting to it would move every reading by hours for a person who never opened Settings.
 
-`POST /api/settings/timezone` `{ timeZone }` is behind `SameOriginPostGuard` and is the file's one writer (`writeTimeZone`, through `writeJsonAtomic`). A zone the
+`POST /api/settings/timezone` `{ timeZone }` is behind `SameOriginPostGuard` and is the setting's one writer (`TimeZoneRepository.write`, a compare-and-set). A zone the
 platform accepts is canonicalised through `Intl.DateTimeFormat`'s `resolvedOptions()` — `etc/utc` is written and answered as `UTC` — `null` unsets it, and
-anything else (an unknown id, a non-string, a missing key, a non-object body) is a `400`, file untouched. Unlike `tick.json` and `jira.json`, a file that
-cannot be read is replaced by the next write: it holds one value and the write replaces that value whole, so there is nothing in it a write could lose. The
+anything else (an unknown id, a non-string, a missing key, a non-object body) is a `400`, nothing written. Unlike `tick.json` and the Jira settings, a
+`timezone.json` that does not parse is recorded `bad` at import and the zone starts unset: it holds one value and the write replaces that value whole, so there is nothing in it a write could lose. The
 server never formats or buckets a date itself; every reading is the client's (`client/src/lib/time-zone.ts`). Not an outbound-calling module.
 
 ### `settings/` — the reviewer
@@ -625,8 +625,7 @@ file's one writer (`writeReview`, through `writeJsonAtomic`); `review.mjs` only 
 client's pickers, the launch routes' `review` override and this route share: exactly the five top-level keys and exactly `model`/`effort` in each pair, `mode`
 `same` or `split`, a model from `REVIEW_MODELS` and an effort from `REVIEW_EFFORTS` or `null` (the agent's own default), and `smallMaxLines` an integer
 1–10000 — a number sent as a string is refused, not coerced. Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
-that failed, file untouched. As with `timezone.json`, a file that cannot be read is replaced by the next write: it holds one value and the write replaces it
-whole. The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
+that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read is replaced by the next write (`review.json` stays a file and is never imported). The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
 
 ### `settings/` — the orchestrator's plugin allowlist
@@ -648,7 +647,8 @@ outbound-calling module.
 
 ### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`
 
-`GET /api/health` is liveness plus a `bootedAt` boot stamp, which `tick.mjs` compares by identity to tell a restarted API from a live one. `static.ts` serves
+`GET /api/health` is liveness plus a `bootedAt` boot stamp, which `tick.mjs` compares by identity to tell a restarted API from a live one, plus `db: 'connected' |
+'unavailable'` (always 200 — a stopped Mongo is a state the board shows, not a failed probe). `static.ts` serves
 `client/dist` only when it has been built — registering the static module against a missing
 bundle would install a catch-all with nothing behind it. `security.ts` is the one applier of both pieces of request-and-response middleware this app has
 (`applySecurityMiddleware`): the Host gate first, then the CSP whose `script-src` pins the pre-paint theme script by hash. It is configured on the root module
@@ -661,6 +661,73 @@ rebinding, which satisfies that guard with two matching lies. Global rather than
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
 module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
 
+### `database/` — the state store
+
+Not an outbound-calling module: it connects to the one MongoDB the compose stack runs (or a host `mongod`) and nothing else. Mongoose through `@nestjs/mongoose`; one
+global `DatabaseModule` imported by `AppModule`, each feature module registering its own models (`MongooseModule.forFeature`) beside its repository, and no module
+reaching another's models — it goes through that module's exported repository. The reasoning is [invariants.md](invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it).
+
+**The connection.** `BM_MONGO_URL` is the one variable (`mongo-url.util.ts`); on the host it defaults to
+`mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` (the compose service's loopback publish, `BM_MONGO_PORT` moving the host side), and
+inside compose it is set by topology to `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`. The replica set (one member, initiated by the `mongo` service's
+healthcheck) is what makes the transaction of `writeSkillOrder` and the import legal. `MONGO_CONNECT_OPTIONS` is `bufferCommands: false` — a call made while
+disconnected fails at once instead of waiting ten seconds — `serverSelectionTimeoutMS: 2000` and `autoIndex: false`, because Mongoose's own boot-time index build runs
+once, fails on a Mongo-down boot and never retries; `MigrationService` builds every store's collections and indexes itself, on bootstrap and on each `connected`
+event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
+lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
+
+**503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
+settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
+unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
+A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
+unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
+try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
+decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's
+dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503). `test/server/outage.test.ts` is the list of every gated write route: it sweeps each one
+with the connection down.
+
+**The first-boot import** (`MigrationService`, once per store, after the connection is up and again on each reconnect until every store has settled). Until a store's
+import is recorded it refuses. 1. A `migrations` document for the store means skip. 2. A missing file records the store `none` — unless a `<name>.migrated-*` sits
+beside it (the volume was lost after an earlier import), in which case the newest such file is imported and a warning names it. 3. A file that does not parse, or
+whose `version` is not one this code reads, imports nothing and is left untouched; the store's `badRule` decides the rest: `empty` (the links, the mentions and the
+time zone) records `status: 'bad'` — never retried — and starts empty, and `refuse` (the Jira settings, dashboards, tracker sync, GitLab sync and watchdog) records
+nothing, retries at every boot and answers every read as unavailable and every write 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was
+written`. 4. Otherwise the importer upserts each document on its unique key and writes the `migrations` row (`{ status: 'imported', at, from, imported, unplaced }`) in one
+transaction, and only then renames the file `<name>.migrated-<ISO>` — one commit, so a crash leaves either nothing or both; a crash after it skips the store at the next boot and leaves the file un-renamed, which nothing reads again. An entry with no usable identity (a board or
+skill whose id is missing or not a string, a repeated id, a link without a key or session id; and, for the link store, any entry `readLink` rejects — bad `how`, missing `startedAt`, …) goes raw into `importUnplaced` (`{ store, entry, reason, at }`), is counted in
+the row, warned once and read by nothing. Every other entry is imported raw, valid or not (the link store excepted), so the read-side validators keep skipping the invalid ones exactly as they did
+for the file. 5. Tier-1 stores then load their collections into memory; until that load ends they refuse. A pass that leaves a store neither ready nor refused
+while the connection stays up — a file that cannot be read, a write the database refuses, a load that throws, an index build, or a primary that stepped down
+mid-import — arms one retry pass, because a connection that stays up sends no `connected` event; on a backoff that doubles from 2 s to a 5-minute bound,
+unref'd, cleared on module destroy, through the same serialised `run()`, and never capped, since a transient fault and a deterministic one look alike and each
+retry re-reads the file. A refused store arms none. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
+`registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
+
+**The stores.**
+
+| Store (`MigrationService` name) | Repository | Collections | Bad file |
+| --- | --- | --- | --- |
+| `jira` | `jira/jira-config.repository.ts` | `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, and `settings` `jira-extra` | refuse |
+| `jira-links` | `jira/links.repository.ts` | `jiraLinks`, `jiraLinkPairs` (tier 1) | empty |
+| `jira-mentions` | `jira/mentions.repository.ts` | `jiraMentionDismissals`, `jiraMentionDrafts`, `jiraMentionMarks` (tier 1) | empty |
+| `dashboards` | `agents/dashboards/dashboards.repository.ts` | `settings` `dashboards` | refuse |
+| `timezone` | `settings/timezone.repository.ts` | `settings` `timezone` | empty |
+| `tracker-sync` | `tracker/tracker-sync.repository.ts` | `trackerSync` | refuse |
+| `gitlab-sync` | `gitlab/gitlab-sync.repository.ts` | `settings` `gitlab-sync` | refuse |
+| `watchdog` | `orchestrator/watchdog-config.repository.ts` | `settings` `watchdog` | refuse |
+
+The `settings` collection (`settings/settings.repository.ts`) holds one small value per document, stored raw, and every write is a compare-and-set on the document's
+`rev`: read, apply the writer's change, `findOneAndUpdate({ _id, rev }, …)`; a lost race re-reads and re-applies once, and a second loss is the 409 above. Jira boards,
+repos and skills carry an `order` number set from the file's order at import. Timestamps stay the ISO strings the files held, and no collection has a TTL index.
+
+**Tier-1 write-through.** The Jira link store and the mention dismissals, drafts and marks stay synchronous and in memory in `JiraLiveService`, `JiraMentionsStore` and
+the Jira poller; memory decides. `WriteThrough` (`database/write-through.ts`) sends each change as per-document upserts and deletes, never waiting on them: it diffs the
+caller's whole current state against `sent`, the snapshot Mongo is known to hold, so a failed batch (whose outcome is unknown) leaves its keys dirty and re-sent, a key
+memory drops meanwhile gets a remove, and nothing replays a stale operation. One batch flies at a time. A failed write-through is logged once per distinct message and
+sets the link payload's `saveError`; the next successful write clears it. Dismissal and draft writes are the exception: written BEFORE memory is swapped, so a failure
+changes nothing and answers 503. The reply's `uncertain` mark is persisted before the POST goes out.
+
 ## Interfaces
 
 - **The registry file** — read per request, never written, never cached. Its only writer is `skills/backlog/tools/backlog.mjs`.
@@ -669,7 +736,7 @@ module's `providers:`. What it checks and why is in [invariants.md](invariants.m
 - **The run-state directory** — read fresh per request. Its only writer is `skills/backlog-orchestrate/tools/orchestrate.mjs`; the server re-derives the
   directory path with its own copy of the same function rather than importing the `.mjs` tool.
 - **`../claude-agents-dashboard`** — reached only from `agents/`, at an env-only URL, and never by the browser: every call goes board → this API → dashboard.
-- **Remote dashboards and remote boards** — reached only from `agents/dashboards/`, at the `url` and `bmUrl` of an entry in `settings/dashboards.json`, with the
+- **Remote dashboards and remote boards** — reached only from `agents/dashboards/`, at the `url` and `bmUrl` of an entry in the `dashboards` settings document, with the
   dashboard's token read per call from `BM_AGENTS_TOKEN_<NAME uppercased>` and no token ever sent to a board, and never by the browser. The same module as
   the line above, not a fifth outbound-calling one.
 - **`api.github.com`** — reached only from `tracker/`, with a token read per call from `BM_GITHUB_TOKEN`, and never by the browser: every call goes board → this

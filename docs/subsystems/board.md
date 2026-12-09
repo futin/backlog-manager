@@ -170,8 +170,8 @@ Two entries differ from the design spec's §12.2 table on purpose, and both are 
 than composing `ProgressRow` (the spec listed it as a composer), and `NumberField` has **one composer, and a late one** — the watchdog's three numeric
 policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
-Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: the card can show the stored figure on an
-unreadable `dashboards.json` but cannot save one.
+Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
+new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it).
 
 The last three rows are the exception to the table's opening rule, and on purpose. `Fact` (hoisted out of `ItemModal`) and `SettingsRow`/`SettingsGroup`
 (promoted from `settings/`) moved into `ui/` in Jira phase 2 because a second surface now draws each — the Jira Detail dialog's facts column, the Jira Setup
@@ -466,8 +466,8 @@ failed read keeps the previous answer. Selection is page state, never stored: th
 dashboard does not trust this machine` (a tailnet-trusting dashboard takes a call with no token, so unset is the common case, not a fault); there is no field to
 type one into, because the env var is the only place the server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`, one at a time) rather than a
 form in place; Remove stays an inline `Confirm`. A same-name Add is held at the sheet (the server treats it as an update), every box ticked is sent as no list,
-and an unreadable `dashboards.json` answers 409 on every write with the file left byte-identical — the page then disables every control and says so in a banner
-([invariants.md](invariants.md#dashboardsjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced)). The RunOn group's Settings
+and an unavailable database (or a `dashboards.json` the import refused) answers 503 on every write with nothing written — the refusal shows under the control that sent it, and a read that answers 503 draws the page's `Unavailable` placeholder (`Could not read the dashboards — …`) until it answers again
+([invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)). The RunOn group's Settings
 link and the deep link `/?section=settings&settings=dashboards` land on this page: `settings=general|dashboards` (`local` and `shared` read as `general`) is read only beside `section=settings`.
 
 Daylight is the default theme and the first one listed (`THEMES` and `DEFAULT_SETTINGS.theme` in `lib/settings.ts`); Midnight, the default until 2026-10-14,
@@ -483,14 +483,14 @@ appears only when the token cannot read some repo, or some repo's checks (`PrRep
 `unknown`). It is a host card on a page outside Settings, which the scope
 rule allows: the control governs one source, so it lives in that source's section
 ([invariants.md](invariants.md#a-sources-own-settings-page-may-hold-a-host-card)). Connecting stays read-only; the interval is how often THIS machine asks
-GitHub, so it is the machine's, in `settings/tracker-sync.json`. `useTrackers().saveInterval` posts `POST /api/trackers/sync` and refetches, so the pill shows
+GitHub, so it is the machine's, in the database's `trackerSync` collection. `useTrackers().saveInterval` posts `POST /api/trackers/sync` and refetches, so the pill shows
 the server's value, never the one clicked; a refusal (turning a repo off under a live or paused run) keeps the old value selected and puts the server's sentence
 in the row's hint until the next pick for that repo or a read in which its interval has moved — not any read, which would wipe it within a second. Two checkouts
 of one repo are one key, so both rows move.
 
 Jira › Setup carries the GitLab twin (#527): a `GitLab` card (`GitlabSyncGroup`) under Repositories, one `Sync interval` row with the same pill over the same
 `SYNC_INTERVALS` keys. One row, not one per repo, because the GitLab poller reads every mapped project in one sweep, so the cadence is the machine's, in
-`settings/gitlab-sync.json`. It reads `useGitlabContext()` and draws nothing until there is a true value to show — no answer yet, GitLab unconfigured, or a
+the `gitlab-sync` setting. It reads `useGitlabContext()` and draws nothing until there is a true value to show — no answer yet, GitLab unconfigured, or a
 status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` through `postJson`, holds the pill disabled until the post and the context's
 `refresh()` both settle, and shows the server's value, never the click; a refusal's sentence (`errorOf`) or `could not save — <message>` replaces the
 `<site> · every mapped repo, one sweep` hint until the next pick.
@@ -510,7 +510,7 @@ controls while every value shown stays the one the server holds.
 
 The `Time zone` card (`TimeZoneGroup`, #241) sits under the tick breaker, the third host control in that column: one `Select` over the platform's zones
 (`timeZoneOptions`, plus `UTC`, plus a stored zone this browser does not list), its first option `Each browser's own (<this browser's zone>)` — unset, `null` on
-the wire. It writes `settings/timezone.json` through `POST /api/settings/timezone`, drawn from the POST's own canonical answer, and a refused save renders the
+the wire. It writes the `timezone` setting through `POST /api/settings/timezone`, drawn from the POST's own canonical answer, and a refused save renders the
 same one red line. The value is the zone EVERY reading on the board is drawn in — a run's clocks, the Runs list's day groups and headings, the range windows,
 the tracker's and a machine's reset clocks, a card's created date for a full stamp, Archive's month groups — so a phone, a laptop and a tailnet browser read one
 clock for one run. It is read once per page load by the shell's `TimeZoneProvider` and handed out by `useTimeZone()`; `lib/time-zone.ts` is the one home of the
@@ -540,8 +540,8 @@ refuses to write over it (409). The derivations — chip order, add, remove — 
 
 The watchdog card is one of seven places Settings writes to the server — GitHub › Settings' sync picker, since #17, the `Backlog tick` card's threshold and two
 caps, the `Time zone` card's zone (#241), the `Reviewer` card's config (#507), the `Orchestrator plugins` card's allowlist (#625), and the Dashboards page's four `POST /api/dashboards/*` writes —
-four knobs that live in `settings/watchdog.json`
-beside the registry rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
+four knobs that live in the `watchdog` setting
+in MongoDB rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
 writes, it can be refused, like the sync picker: a rejected `POST /api/agents/watchdog/config` renders one red line in its own row directly under the control it
 was refused for, while every knob keeps showing the value the server actually holds. That is a separate hook field (`saveError`) from the failed-GET `error`
 beside it, because a failed read replaces the whole group and a failed write must not.

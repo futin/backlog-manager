@@ -8,6 +8,7 @@ import type { RemoteStartingService } from '../../server/src/orchestrator/remote
 import { OrchestratorController } from '../../server/src/orchestrator/orchestrator.controller';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import type { OrchestratorRun, RunQueueItem, RunVerification } from '../../shared/types';
 import { runStateDir, writeRunFile } from '../helpers/store';
@@ -284,7 +285,9 @@ describe('OrchestratorController.archivedRun', () => {
       // Never reached by archivedRun(); only runs() asks for remote runs.
       {} as RemoteRunsService,
       // Nor this one — only runs() lists the remote starting entries.
-      {} as RemoteStartingService
+      {} as RemoteStartingService,
+      // Nor this one — only runs() reads the watchdog settings.
+      {} as WatchdogConfigRepository
     );
   });
 

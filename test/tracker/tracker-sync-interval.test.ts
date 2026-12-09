@@ -7,9 +7,9 @@ import { renderClaim } from '../../server/src/tracker/claim';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { TRACKER_POLL_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
+import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import type { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import type { RegistryService } from '../../server/src/registry/registry.service';
 import type { ClaimRecord } from '../../shared/types';
@@ -28,14 +28,12 @@ import type { ClaimRecord } from '../../shared/types';
  */
 
 const dirs: string[] = [];
-let settingsDir: string;
 let clock = 0;
-const savedFile = process.env.BM_TRACKER_SYNC_FILE;
+let store: FakeSyncStore;
 const savedToken = process.env[GITHUB_TOKEN_ENV];
 
 beforeEach(() => {
-  settingsDir = mkdtempSync(join(tmpdir(), 'bm-sync-interval-'));
-  process.env.BM_TRACKER_SYNC_FILE = join(settingsDir, 'tracker-sync.json');
+  store = fakeSyncStore();
   process.env[GITHUB_TOKEN_ENV] = 'tok';
   clock = Date.parse('2026-09-28T12:00:00Z');
   jest.spyOn(Date, 'now').mockImplementation(() => clock);
@@ -43,9 +41,6 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
-  rmSync(settingsDir, { recursive: true, force: true });
-  if (savedFile === undefined) delete process.env.BM_TRACKER_SYNC_FILE;
-  else process.env.BM_TRACKER_SYNC_FILE = savedFile;
   if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
   else process.env[GITHUB_TOKEN_ENV] = savedToken;
 });
@@ -103,7 +98,7 @@ function fake(...repos: string[]): Fake {
     if (url.endsWith('/user')) return new Response('{"login":"futin"}', { status: 200 });
     return new Response('[]', { status: 200 });
   };
-  const poller = new TrackerPollerService(registryOf(...repos.map(githubProject)), new GithubClient(impl as unknown as typeof fetch));
+  const poller = new TrackerPollerService(registryOf(...repos.map(githubProject)), new GithubClient(impl as unknown as typeof fetch), store.repo);
   return {
     poller,
     syncs: (repo) => counts.get(repo) ?? 0,
@@ -138,7 +133,7 @@ const issue = (number: number): Record<string, unknown> => ({
 
 describe('which repos a sweep syncs', () => {
   it('syncs a 15s repo every tick and a 1m repo once a minute', async () => {
-    writeSyncInterval('a/two', '1m');
+    store.set('a/two', '1m');
     const f = fake('a/one', 'a/two');
     await f.poller.tick();
     for (let i = 0; i < 3; i++) await tickAt(f.poller, TRACKER_POLL_MS);
@@ -150,7 +145,7 @@ describe('which repos a sweep syncs', () => {
   });
 
   it('gives an off repo with an empty cache exactly one sync', async () => {
-    writeSyncInterval('a/off', 'off');
+    store.set('a/off', 'off');
     const f = fake('a/off', 'a/one');
     await f.poller.tick();
     await tickAt(f.poller, TRACKER_POLL_MS);
@@ -161,7 +156,7 @@ describe('which repos a sweep syncs', () => {
   });
 
   it('counts a failed cold sync as the one attempt an off repo gets', async () => {
-    writeSyncInterval('a/off', 'off');
+    store.set('a/off', 'off');
     const f = fake('a/off', 'a/one');
     f.failNext('a/off', 500);
     await f.poller.tick();
@@ -172,7 +167,7 @@ describe('which repos a sweep syncs', () => {
   });
 
   it('does not retry a failing 1m repo before its minute is up', async () => {
-    writeSyncInterval('a/one', '1m');
+    store.set('a/one', '1m');
     const f = fake('a/one');
     f.failNext('a/one', 500);
     await f.poller.tick();
@@ -184,7 +179,7 @@ describe('which repos a sweep syncs', () => {
   });
 
   it('stamps nothing while a repo sleeps, so a 5m repo retries on the first tick after it wakes (Review Focus 4)', async () => {
-    writeSyncInterval('a/one', '5m');
+    store.set('a/one', '5m');
     const f = fake('a/one');
     // Put the repo to sleep the way a secondary limit would, 20 s out from now.
     (f.poller as unknown as { stateOf(repo: string): { sleepUntil: number | null } }).stateOf('a/one').sleepUntil = clock + 20_000;
@@ -200,7 +195,7 @@ describe('which repos a sweep syncs', () => {
     const f = fake('a/one');
     await f.poller.tick();
     expect(f.syncs('a/one')).toBe(1);
-    writeSyncInterval('a/one', '1m');
+    store.set('a/one', '1m');
     await tickAt(f.poller, 70_000);
     expect(f.syncs('a/one')).toBe(2);
     await tickAt(f.poller, TRACKER_POLL_MS);
@@ -215,7 +210,7 @@ describe('which repos a sweep syncs', () => {
     clock += TRACKER_POLL_MS;
     const inFlight = f.poller.tick();
     await new Promise((resolve) => setImmediate(resolve));
-    writeSyncInterval('a/one', 'off');
+    store.set('a/one', 'off');
     release();
     await inFlight;
     expect(f.poller.issues('a/one').map((i) => i.number)).toEqual([9]);
@@ -228,55 +223,77 @@ describe('which repos a sweep syncs', () => {
 
 describe('armed while something is on', () => {
   it('disarms once every repo is off and has had its cold attempt', async () => {
-    writeSyncInterval('a/one', 'off');
-    writeSyncInterval('a/two', 'off');
+    store.set('a/one', 'off');
+    store.set('a/two', 'off');
     const f = fake('a/one', 'a/two');
-    f.poller.arm();
+    await f.poller.arm();
     expect(f.poller.armed).toBe(false); // the cold tick is in flight, its timer not yet made
     await f.poller.tick();
     expect(f.syncs('a/one')).toBe(1);
     expect(f.syncs('a/two')).toBe(1);
     expect(f.poller.armed).toBe(false);
     // and `arm()` does not restart a chain that has nothing to do
-    f.poller.arm();
+    await f.poller.arm();
     expect(f.poller.armed).toBe(false);
     await f.poller.tick();
     expect(f.syncs('a/one')).toBe(1);
 
     // Turning one back on re-arms, and its next tick syncs it. `arm()` starts that tick itself; awaiting `tick()` joins it rather than starting another.
     clock += TRACKER_POLL_MS;
-    writeSyncInterval('a/one', '15s');
-    f.poller.arm();
+    store.set('a/one', '15s');
+    await f.poller.arm();
     await f.poller.tick();
     expect(f.syncs('a/one')).toBe(2);
+    expect(f.poller.armed).toBe(true);
+    f.poller.onApplicationShutdown();
+  });
+
+  it('keeps the chain alive when the last live repo is switched back on while the sweep is still reading its successor decision', async () => {
+    store.set('a/one', 'off');
+    const f = fake('a/one');
+    const realReadAll = store.repo.readAll.bind(store.repo);
+    let raced = false;
+    // The sweep's final read is issued before the write lands and still sees every repo `off`; the write and its `arm()` then happen while `inFlight` is set,
+    // so that `arm()` returns early — the sweep itself must notice once it has finished.
+    jest.spyOn(store.repo, 'readAll').mockImplementation(async () => {
+      if (raced || f.syncs('a/one') < 1) return realReadAll();
+      raced = true;
+      const stale = await realReadAll();
+      store.set('a/one', '15s');
+      await f.poller.arm();
+      return stale;
+    });
+    await f.poller.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(raced).toBe(true);
     expect(f.poller.armed).toBe(true);
     f.poller.onApplicationShutdown();
   });
 });
 
 describe('summary and syncOffBlock', () => {
-  it('carries the effective interval, read fresh with no restart', () => {
+  it('carries the effective interval, read fresh with no restart', async () => {
     const f = fake('a/one');
-    expect(f.poller.summary('a/one').interval).toBe('15s');
-    writeSyncInterval('a/one', '5m');
-    expect(f.poller.summary('a/one').interval).toBe('5m');
+    expect((await f.poller.summary('a/one')).interval).toBe('15s');
+    store.set('a/one', '5m');
+    expect((await f.poller.summary('a/one')).interval).toBe('5m');
   });
 
-  it('answers the refusal sentence for an off github project and null for everything else', () => {
+  it('answers the refusal sentence for an off github project and null for everything else', async () => {
     const f = fake();
     const tracker = githubProject('futin/x');
-    writeSyncInterval('futin/x', 'off');
-    expect(f.poller.syncOffBlock(tracker)).toBe('sync is off for futin/x — turn it on in GitHub › Settings');
-    writeSyncInterval('futin/x', '1m');
-    expect(f.poller.syncOffBlock(tracker)).toBeNull();
+    store.set('futin/x', 'off');
+    expect(await f.poller.syncOffBlock(tracker)).toBe('sync is off for futin/x — turn it on in GitHub › Settings');
+    store.set('futin/x', '1m');
+    expect(await f.poller.syncOffBlock(tracker)).toBeNull();
 
     const files = makeProject('files', []);
     dirs.push(files);
-    expect(f.poller.syncOffBlock(files)).toBeNull();
+    expect(await f.poller.syncOffBlock(files)).toBeNull();
 
     const bare = mkdtempSync(join(tmpdir(), 'bm-no-backlog-'));
     dirs.push(bare);
-    expect(f.poller.syncOffBlock(bare)).toBeNull();
+    expect(await f.poller.syncOffBlock(bare)).toBeNull();
   });
 });
 
@@ -284,7 +301,7 @@ describe('remote runs', () => {
   function withLiveClaim(repo: string): { remote: RemoteRunsService; poller: TrackerPollerService } {
     const project = githubProject(repo);
     const registry = registryOf(project);
-    const poller = new TrackerPollerService(registry, new GithubClient((async () => new Response('[]')) as unknown as typeof fetch));
+    const poller = new TrackerPollerService(registry, new GithubClient((async () => new Response('[]')) as unknown as typeof fetch), store.repo);
     const record: ClaimRecord = {
       v: 1,
       session: 'linux-driver',
@@ -304,25 +321,25 @@ describe('remote runs', () => {
       updated_at: record.heartbeat
     });
     const orchestrator = { localRunIds: () => new Set<string>() } as unknown as OrchestratorService;
-    return { remote: new RemoteRunsService(registry, poller, orchestrator), poller };
+    return { remote: new RemoteRunsService(registry, poller, orchestrator, store.repo), poller };
   }
 
-  it('derives nothing for an off repo, and the run for the same repo at 15s', () => {
+  it('derives nothing for an off repo, and the run for the same repo at 15s', async () => {
     const { remote } = withLiveClaim('b/remote');
-    expect(remote.list(clock).map((r) => r.runId)).toEqual(['run-20260928-115900']);
-    writeSyncInterval('b/remote', 'off');
-    expect(remote.list(clock)).toEqual([]);
+    expect((await remote.list(clock)).map((r) => r.runId)).toEqual(['run-20260928-115900']);
+    store.set('b/remote', 'off');
+    expect(await remote.list(clock)).toEqual([]);
   });
 
   /* #266, fix piece 2: a repo whose derivation throws says nothing, and the route answers — never a 500 that freezes the Runs page for every repo,
      local runs included. The throw is injected at the cache read because a malformed claim can no longer reach the derivation at all. */
-  it('derives nothing for a repo whose derivation throws, rather than throwing out of list', () => {
+  it('derives nothing for a repo whose derivation throws, rather than throwing out of list', async () => {
     const { remote, poller } = withLiveClaim('b/throws');
     jest.spyOn(poller, 'comments').mockImplementation(() => {
       throw new TypeError('boom');
     });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(remote.list(clock)).toEqual([]);
+    expect(await remote.list(clock)).toEqual([]);
     expect(warn).toHaveBeenCalledWith('remote runs for b/throws skipped: boom');
     warn.mockRestore();
   });

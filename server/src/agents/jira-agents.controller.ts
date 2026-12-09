@@ -74,7 +74,7 @@ export class JiraAgentsController {
       review = { mr, half };
     }
     // A skill may carry an MR (spec §6): a review skill must, a run skill must not — but that pairing needs the skill's group, so it is the service's, after
-    // `jira.json` is read. Here only the wire, in the preview's order: a `half` is the bot's alone and refused first, then a present `mr` must be all five
+    // the Jira settings are read. Here only the wire, in the preview's order: a `half` is the bot's alone and refused first, then a present `mr` must be all five
     // values (`iid` a JSON number, as the bot's body has it). Absent is "no MR", which a review skill then answers with its needs-an-MR 400.
     let skillMr: ReviewSkillMr | null = null;
     if (typeof action === 'object') {

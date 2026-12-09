@@ -1,11 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, JIRA_MENTIONS_WINDOW_DAYS, JIRA_THREAD_MAX, type JiraBoard } from '../../shared/types';
 import { JiraClient } from '../../server/src/jira/jira.client';
 import { MENTION_SEARCH_FIELDS, mentionsJql } from '../../server/src/jira/mentions.util';
 import { JIRA_POLL_MS, JIRA_SAVE_SWEEP_WAIT_MS, JiraPollerService, SWEEP_FLOOR_MS } from '../../server/src/jira/poller.service';
+import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { FakeJira, makeRawIssue, type SeededComment } from '../helpers/jira';
 
 /**
@@ -25,13 +22,12 @@ const JQL = mentionsJql(ME, 30);
 const B1 = 'b_0123abcd';
 const B2 = 'b_0123abce';
 
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 
 let fake: FakeJira;
 let poller: JiraPollerService;
 let now: number;
-let dir: string;
-let file: string;
+let cfg: FakeJiraConfig;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -39,14 +35,11 @@ beforeEach(() => {
   process.env.BM_JIRA_SITE = 'acme.atlassian.net';
   process.env.BM_JIRA_EMAIL = 'ada@example.com';
   process.env.BM_JIRA_TOKEN = 't0k3n-SECRET';
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-mentions-poller-'));
-  file = join(dir, 'jira.json');
-  process.env.BM_JIRA_FILE = file;
-  writeConfig([]);
+  cfg = fakeJiraConfig({ boards: [] });
   now = T0;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   fake = new FakeJira();
-  poller = new JiraPollerService(new JiraClient(fake.fetch));
+  poller = new JiraPollerService(new JiraClient(fake.fetch), cfg.repo);
 });
 
 afterEach(() => {
@@ -57,7 +50,6 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  rmSync(dir, { recursive: true, force: true });
 });
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -67,7 +59,7 @@ function board(over: Partial<JiraBoard> = {}): JiraBoard {
 }
 
 function writeConfig(boards: JiraBoard[]): void {
-  writeFileSync(file, JSON.stringify({ boards }));
+  cfg.set({ boards });
 }
 
 const searches = () => fake.calls.filter((c) => c.url.endsWith('/search/jql')).map((c) => (c.body as { jql: string }).jql);
@@ -130,15 +122,15 @@ describe('arming (spec "Poller arming")', () => {
   it('mentionsArmed is false while unconfigured and once the site is unsupported', async () => {
     fake.deploymentType = 'Server';
     await poller.tick();
-    expect(poller.status().access).toBe('unsupported');
+    expect((await poller.status()).access).toBe('unsupported');
     expect(poller.mentionsArmed()).toBe(false);
     expect(poller.armed).toBe(false);
     expect(mentionSearches()).toBe(0);
     // No check will ever stamp the cache, so the status carries no summary: a `polledAt: null` one would hold the shell on its 15 s floor for good.
-    expect(poller.status().mentions).toBeNull();
+    expect((await poller.status()).mentions).toBeNull();
 
     process.env.BM_JIRA_TOKEN = '';
-    const fresh = new JiraPollerService(new JiraClient(fake.fetch));
+    const fresh = new JiraPollerService(new JiraClient(fake.fetch), cfg.repo);
     expect(fresh.mentionsArmed()).toBe(false);
   });
 
@@ -155,6 +147,51 @@ describe('arming (spec "Poller arming")', () => {
     now += MIN;
     await poller.tick();
     expect(mentionSearches()).toBe(2);
+  });
+});
+
+describe('settings the database cannot read (the settings gate boards, never the mentions check)', () => {
+  // A down store is routine (the settings card already says so) and must stay silent; only another error is worth one warning — the last case's half.
+  const configWarns = (warn: jest.SpyInstance): unknown[][] => warn.mock.calls.filter((c) => String(c[0]).startsWith('jira config could not be read'));
+
+  it('a down store: the mentions search still runs at boot and on its cadence, no board is swept, and the chain stays armed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    cfg.down();
+    await poller.tick();
+    expect(poller.armed).toBe(true);
+    expect(mentionSearches()).toBe(1);
+    expect(searches()).toEqual([JQL]);
+    now = T0 + JIRA_MENTIONS_POLL_MS;
+    await poller.tick();
+    expect(mentionSearches()).toBe(2);
+    expect(poller.armed).toBe(true);
+    expect(configWarns(warn)).toEqual([]);
+  });
+
+  it('a store that answers again hands the boards back on the next tick', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1' }));
+    cfg.set({ boards: [board({ roots: ['PAY-1'] })] });
+    cfg.down();
+    await poller.tick();
+    expect(searches()).toEqual([JQL]);
+    cfg.up();
+    now = T0 + JIRA_POLL_MS;
+    await poller.tick();
+    expect(searches().some((j) => j.includes('PAY-1'))).toBe(true);
+    expect(configWarns(warn)).toEqual([]);
+  });
+
+  it('a read that fails for any OTHER reason degrades the same way and is logged once', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    cfg.down(new Error('boom'));
+    await poller.tick();
+    now = T0 + JIRA_MENTIONS_POLL_MS;
+    await poller.tick();
+    expect(mentionSearches()).toBe(2);
+    expect(poller.armed).toBe(true);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('boom'))).toHaveLength(1);
+    expect(configWarns(warn)).toHaveLength(1);
   });
 });
 
@@ -245,7 +282,7 @@ describe('the check', () => {
     fake.failNext = ({ url }) => (url.includes('/issue/PAY-131/comment') ? { status: 500 } : null);
     await poller.tick();
     expect(poller.mentionsCache()).toMatchObject({ polledAt: null, issues: [], detail: 'Jira answered 500' });
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('truncated: the search answering isLast: false sets truncated', async () => {
@@ -277,7 +314,7 @@ describe('failures', () => {
     expect(after.issues).toEqual(good.issues);
     expect(after.polledAt).toBe(iso(T0));
     expect(after.detail).toBe('Jira answered 503');
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
 
     // The next good check clears the detail and moves polledAt.
     fake.failNext = null;
@@ -320,20 +357,20 @@ describe('failures', () => {
     failMentions(status);
     await poller.tick();
     expect(poller.mentionsCache()).toMatchObject({ polledAt: null, issues: [], detail: expect.any(String) });
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('a transport failure is the mentions detail, with the error text', async () => {
     fake.failNext = ({ body: b }) => ((b as { jql?: string } | undefined)?.jql === JQL ? 'transport' : null);
     await poller.tick();
     expect(poller.mentionsCache().detail).toBe('fetch failed');
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('401 moves access to unauthorized and resets the boot', async () => {
     failMentions(401);
     await poller.tick();
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.access).toBe('unauthorized');
     expect(s.me).toBeNull();
     expect(poller.armed).toBe(true);
@@ -342,7 +379,7 @@ describe('failures', () => {
   it('429 window respected: no mentions call until the window ends', async () => {
     failMentions(429, { 'retry-after': '300' });
     await poller.tick();
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     fake.failNext = null;
     fake.calls.length = 0;
 
@@ -353,7 +390,7 @@ describe('failures', () => {
     now = T0 + 300_000;
     await poller.tick();
     expect(mentionSearches()).toBe(1);
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('board 5xx does not starve mentions: the mentions search still runs on that tick', async () => {
@@ -362,7 +399,7 @@ describe('failures', () => {
     fake.answers.set(JQL, []);
     fake.failNext = ({ body: b }) => ((b as { jql?: string } | undefined)?.jql === 'key = "PAY-1"' ? { status: 503 } : null);
     await poller.tick();
-    expect(poller.status().access).toBe('unreachable');
+    expect((await poller.status()).access).toBe('unreachable');
     expect(mentionSearches()).toBe(1);
     expect(poller.mentionsCache().polledAt).toBe(iso(T0));
   });
@@ -374,7 +411,7 @@ describe('failures', () => {
     fake.failNext = ({ body: b }) =>
       (b as { jql?: string } | undefined)?.jql === 'key = "PAY-1"' ? { status: 429, headers: { 'retry-after': '60' } } : null;
     await poller.tick();
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     expect(mentionSearches()).toBe(0);
     fake.failNext = null;
 
@@ -405,7 +442,7 @@ describe('failures', () => {
     writeConfig([board({ roots: ['PAY-1'] })]);
     fake.failNext = ({ body: b }) => ((b as { jql?: string } | undefined)?.jql === 'key = "PAY-1"' ? { status: 401 } : null);
     await poller.tick();
-    expect(poller.status().access).toBe('unauthorized');
+    expect((await poller.status()).access).toBe('unauthorized');
     expect(mentionSearches()).toBe(0);
   });
 });
@@ -419,7 +456,7 @@ describe('calls', () => {
     await poller.tick();
     now = T0 + JIRA_MENTIONS_POLL_MS;
     await poller.tick();
-    expect(poller.status().calls.sweep).toBe(3);
+    expect((await poller.status()).calls.sweep).toBe(3);
   });
 });
 
@@ -444,14 +481,14 @@ describe('a posted reply (R7: answeredAt, applied on read)', () => {
     const posted = await poller.postReply('SUP-208', 'done');
     expect(posted).toMatchObject({ ok: true, value: { id: fake.posted[0].id, created: iso(T0) } });
     expect(keys()).toEqual(['SUP-300']);
-    expect(poller.status().mentions?.count).toBe(1);
+    expect((await poller.status()).mentions?.count).toBe(1);
 
     now = T0 + JIRA_MENTIONS_POLL_MS;
     await poller.tick();
     // The check swapped the ticket back into the cache whole — nothing is filtered in the swap — and the read hides it.
     expect(poller.mentionsCache().issues.map((i) => i.key)).toContain('SUP-208');
     expect(keys()).toEqual(['SUP-300']);
-    expect(poller.status().mentions?.count).toBe(1);
+    expect((await poller.status()).mentions?.count).toBe(1);
 
     const fresh = comment(MARA, -1, ME);
     fake.addComments('SUP-208', [fresh]);

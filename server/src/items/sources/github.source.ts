@@ -142,7 +142,7 @@ export class GithubSource implements ItemSource, ItemWriter {
    * typo is a worse answer than one that renders the other four.
    */
   async list(project: RegistryProject, marker: SourceMarker | null): Promise<{ items: BacklogItem[]; errors: string[] }> {
-    this.poller.arm();
+    await this.poller.arm();
 
     const repo = marker?.repo;
     if (!isRepo(repo)) {
@@ -272,7 +272,7 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (!ready.ok) return ready;
     const { repo, token } = ready.value;
     // `off` refuses before the one outbound call (#17). There is no item chain to wait on — the issue does not exist yet — so the check is simply first.
-    const off = this.syncOff<CreatedItem>(project);
+    const off = await this.syncOff<CreatedItem>(project);
     if (off !== null) return off;
 
     const labels: string[] = [];
@@ -1327,12 +1327,12 @@ export class GithubSource implements ItemSource, ItemWriter {
    * write has made no outbound call.
    */
   private writeChain<T>(project: RegistryProject, urn: string, fn: () => Promise<WriteOutcome<T>>): Promise<WriteOutcome<T>> {
-    return this.serialise(urn, async () => this.syncOff<T>(project) ?? fn());
+    return this.serialise(urn, async () => (await this.syncOff<T>(project)) ?? fn());
   }
 
   /** The `sync-off` refusal for `project`, or `null`. The words are `TrackerPollerService.syncOffBlock`'s, never composed here. */
-  private syncOff<T>(project: RegistryProject): WriteOutcome<T> | null {
-    const error = this.poller.syncOffBlock(project.path);
+  private async syncOff<T>(project: RegistryProject): Promise<WriteOutcome<T> | null> {
+    const error = await this.poller.syncOffBlock(project.path);
     return error === null ? null : { ok: false, refusal: { refused: 'sync-off', error } };
   }
 

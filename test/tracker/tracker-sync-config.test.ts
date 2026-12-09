@@ -1,14 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { SyncConfigUnreadableError, intervalFor, readSyncConfig, syncConfigFile, writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { intervalFor, syncConfigFile } from '../../server/src/tracker/sync-config.util';
 import { DEFAULT_SYNC_INTERVAL, SYNC_INTERVALS, isSyncInterval } from '../../shared/types';
+import type { SyncInterval } from '../../shared/types';
 
-// Every case points BM_TRACKER_SYNC_FILE at a fresh path under its own temp
-// directory, and the `settings/` level in it does not exist until a write makes
-// it — the production file's parent is a nested mount that a fresh install has
-// not created either. Spec §4's table is the list below, one case per row.
+// The file is only the one-time import's source now (`syncConfigFile`); every read is `intervalFor` over the map the repository hands the caller, so the cases
+// below are the pure half. The repository's own behaviour against Mongo is `tracker-sync-store.test.ts`.
 
 let dir: string;
 let file: string;
@@ -25,11 +24,6 @@ afterEach(() => {
   if (saved === undefined) delete process.env.BM_TRACKER_SYNC_FILE;
   else process.env.BM_TRACKER_SYNC_FILE = saved;
 });
-
-function put(text: string): void {
-  writeSyncInterval('seed/seed', '15s'); // creates settings/, then overwrite it raw
-  writeFileSync(file, text);
-}
 
 describe('SYNC_INTERVALS', () => {
   it('is the four tokens, in picker order, with their milliseconds', () => {
@@ -51,84 +45,22 @@ describe('syncConfigFile', () => {
   });
 });
 
-describe('reading', () => {
-  it('a missing file reads every repo as 15s and the config as empty', () => {
-    expect(intervalFor('a/b')).toBe('15s');
-    expect(readSyncConfig()).toEqual({});
+describe('intervalFor', () => {
+  it('reads every repo as 15s from an empty map', () => {
+    expect(intervalFor(new Map(), 'a/b')).toBe('15s');
   });
 
-  it('a file that is not JSON reads as 15s, without throwing', () => {
-    put('not json');
-    expect(intervalFor('a/b')).toBe('15s');
-    expect(readSyncConfig()).toEqual({});
-  });
-
-  it.each([['[]'], ['null'], ['"15s"']])('a JSON value that is not an object (%s) reads as 15s', (text) => {
-    put(text);
-    expect(intervalFor('a/b')).toBe('15s');
-    expect(readSyncConfig()).toEqual({});
-  });
-
-  it('a bad value reads 15s for that repo only, and is left out of the config', () => {
-    put('{"a/b":"off","c/d":"2m"}');
-    expect(intervalFor('a/b')).toBe('off');
-    expect(intervalFor('c/d')).toBe('15s');
-    expect(readSyncConfig()).toEqual({ 'a/b': 'off' });
+  it('answers the stored value for that repo only', () => {
+    const map = new Map<string, SyncInterval>([['a/b', 'off']]);
+    expect(intervalFor(map, 'a/b')).toBe('off');
+    expect(intervalFor(map, 'c/d')).toBe('15s');
   });
 
   it('keys match by exact string — a wrong-case key is not the repo (Review Focus 5)', () => {
-    put('{"Futin/Guide-Manager":"off"}');
-    expect(intervalFor('futin/guide-manager')).toBe('15s');
-    // and reading never rewrites the file
-    expect(readFileSync(file, 'utf8')).toBe('{"Futin/Guide-Manager":"off"}');
+    expect(intervalFor(new Map<string, SyncInterval>([['Futin/Guide-Manager', 'off']]), 'futin/guide-manager')).toBe('15s');
   });
 
-  it('is read fresh on every call, never cached', () => {
-    writeSyncInterval('a/b', '1m');
-    expect(intervalFor('a/b')).toBe('1m');
-    writeFileSync(file, '{"a/b":"5m"}');
-    expect(intervalFor('a/b')).toBe('5m');
-  });
-});
-
-describe('writing', () => {
-  it('creates the file and its settings/ directory when both are missing', () => {
-    expect(existsSync(join(dir, 'settings'))).toBe(false);
-    writeSyncInterval('a/b', '5m');
-    expect(intervalFor('a/b')).toBe('5m');
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ 'a/b': '5m' });
-  });
-
-  it('keeps every key it did not write — a disconnected repo, a wrong-case key', () => {
-    put('{"gone/repo":"off","Futin/X":"1m"}');
-    writeSyncInterval('a/b', '1m');
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ 'gone/repo': 'off', 'Futin/X': '1m', 'a/b': '1m' });
-  });
-
-  it('a write over a file that does not parse refuses and leaves the file byte-for-byte (#270)', () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      // A hand-edit with one stray comma: three repos' settings that a rewrite from `{}` would have reduced to the one being changed.
-      const text = '{"a/one":"off","a/two":"5m",}';
-      put(text);
-      expect(() => writeSyncInterval('a/b', 'off')).toThrow(SyncConfigUnreadableError);
-      expect(readFileSync(file, 'utf8')).toBe(text);
-      expect(readdirSync(join(dir, 'settings'))).toEqual(['tracker-sync.json']);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('refusing to overwrite'));
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it.each([['[]'], ['null'], ['"15s"']])('a write over JSON that is not an object (%s) replaces it with the written key alone', (text) => {
-    put(text);
-    writeSyncInterval('a/b', 'off');
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ 'a/b': 'off' });
-  });
-
-  it('leaves no temp file beside the target', () => {
-    writeSyncInterval('a/b', '1m');
-    writeSyncInterval('a/b', 'off');
-    expect(readdirSync(join(dir, 'settings'))).toEqual(['tracker-sync.json']);
+  it('keeps a dotted repo name as an ordinary key', () => {
+    expect(intervalFor(new Map<string, SyncInterval>([['acme/web.app', '5m']]), 'acme/web.app')).toBe('5m');
   });
 });

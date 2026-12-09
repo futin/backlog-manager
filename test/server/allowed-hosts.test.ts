@@ -13,6 +13,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { applySecurityMiddleware } from '../../server/src/security';
 import { clientDistModules } from '../../server/src/static';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 
 /**
@@ -165,6 +166,7 @@ describe('the Host gate, over the whole app', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'dashboards');
   });
 
   afterEach(async () => {

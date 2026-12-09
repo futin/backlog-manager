@@ -1,17 +1,35 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+
+import { SettingsModule } from '../settings/settings.module';
 
 import { JiraClient } from './jira.client';
+import { JiraConfigRepository } from './jira-config.repository';
+import {
+  JIRA_BOARD_MODEL,
+  JIRA_REPO_DEFAULTS_MODEL,
+  JIRA_REPO_MODEL,
+  JIRA_SKILL_MODEL,
+  jiraBoardSchema,
+  jiraRepoDefaultsSchema,
+  jiraRepoSchema,
+  jiraSkillSchema
+} from './jira-config.schemas';
+import { JIRA_LINK_MODEL, JIRA_LINK_PAIR_MODEL, jiraLinkPairSchema, jiraLinkSchema } from './jira-links.schemas';
 import { JiraController } from './jira.controller';
 import { JiraWriteController } from './jira-write.controller';
+import { JiraLinksRepository } from './links.repository';
 import { JiraLiveService } from './live.service';
 import { JiraMentionsController } from './mentions.controller';
+import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL, jiraMentionDismissalSchema, jiraMentionDraftSchema, jiraMentionMarkSchema } from './mentions.schemas';
+import { JiraMentionsRepository } from './mentions.repository';
 import { JiraMentionsStore } from './mentions.store';
 import { JiraPollerService } from './poller.service';
 
 /**
  * The Jira seam's own module (Jira phase 1, spec §12): the poller, the client it calls through, the nine read routes (six in phase 1, `GET /prompt` in
  * phase 5, `GET /refs` and `GET /worktrees` in the repo/branch work) and — since phase 2 — the nine write routes of `JiraWriteController`: seven config writes
- * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work) that touch `jira.json` and the poller and never Jira
+ * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work) that touch the Jira settings and the poller and never Jira
  * itself, and the two issue writes of phase 3 that do call Jira. It mirrors `TrackerModule`
  * (`server/src/tracker/tracker.module.ts`), and for the same reasons.
  *
@@ -28,18 +46,34 @@ import { JiraPollerService } from './poller.service';
  * never imports `AgentsModule`. A Jira seam that reached back into the dispatcher would make the read side depend on the thing that acts on it, and a
  * cycle between two modules that both own a timer is the one place Nest's forward references would hide a start-up ordering bug.
  *
- * `JiraLiveService` (phase 5) is the in-memory key → live-session map and is exported for the same one-way reason: `AgentsModule`'s dispatch route and reconciler
- * reserve, confirm, release and read it. It is pure memory, so providing it here adds no import in either direction; the controller composes it into `live` and
+ * `JiraLiveService` (phase 5) is the key → live-session map, held in memory and written through to Mongo (`JiraLinksRepository`), and is exported for the same
+ * one-way reason: `AgentsModule`'s dispatch route and reconciler reserve, confirm, release and read it. It adds no import in either direction; the controller composes it into `live` and
  * `session`, and the poller never sees it.
  *
  * `JiraMentionsController` (Jira › Mentions) is the third controller: the mentions payload, its check-now, dismiss and restore, and the modal's thread read.
  * It writes the one `JiraMentionsStore` the poller reads its dismissals from — one instance, so a Dismiss is in the next payload without a reload.
  *
- * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. `jira.json` is read straight from its own file.
+ * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. The Jira configuration is `JiraConfigRepository`'s four collections (boards,
+ * repos, repo defaults, skills) plus the `jira-extra` settings document, which is why `SettingsModule` is imported; the repository is exported for the GitLab
+ * poller and the agents module, which read the same configuration.
  */
 @Module({
+  imports: [
+    SettingsModule,
+    MongooseModule.forFeature([
+      { name: JIRA_BOARD_MODEL, schema: jiraBoardSchema },
+      { name: JIRA_REPO_MODEL, schema: jiraRepoSchema },
+      { name: JIRA_REPO_DEFAULTS_MODEL, schema: jiraRepoDefaultsSchema },
+      { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema },
+      { name: JIRA_LINK_MODEL, schema: jiraLinkSchema },
+      { name: JIRA_LINK_PAIR_MODEL, schema: jiraLinkPairSchema },
+      { name: JIRA_MENTION_DISMISSAL_MODEL, schema: jiraMentionDismissalSchema },
+      { name: JIRA_MENTION_DRAFT_MODEL, schema: jiraMentionDraftSchema },
+      { name: JIRA_MENTION_MARK_MODEL, schema: jiraMentionMarkSchema }
+    ])
+  ],
   controllers: [JiraController, JiraWriteController, JiraMentionsController],
-  providers: [JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
-  exports: [JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
+  providers: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraLiveService, JiraMentionsRepository, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
+  exports: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
 })
 export class JiraModule {}

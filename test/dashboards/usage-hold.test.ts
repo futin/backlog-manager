@@ -196,6 +196,22 @@ describe('UsageHoldService.current', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it('with the dashboards store refused or down still reads the home meter (homeAloneWhileDown), so a full window still holds', async () => {
+    const read = jest.fn().mockResolvedValue({ usage: usage({ five: { pct: 100 } }), ageMs: 30_000 });
+    const healthOf = jest.fn().mockResolvedValue(HEALTHY);
+    // What the real service does: the default posture throws the store's 503; only `homeAloneWhileDown` answers home from the environment alone.
+    const machine = jest.fn((_id: unknown, _env: unknown, opts?: { homeAloneWhileDown?: boolean }) => {
+      if (!opts?.homeAloneWhileDown) return Promise.reject(new Error('database unavailable'));
+      return Promise.resolve(HOME(true));
+    });
+    const svc = new UsageHoldService({ machine } as unknown as DashboardsService, { healthOf } as unknown as DashboardStatusService, { read } as unknown as UsageService);
+    const got = await svc.current(NOW);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(got.meter.hold?.source).toBe('meter');
+    expect(got.hold?.source).toBe('meter');
+    expect((await svc.homeFiveHour(NOW))?.fiveHour.pct).toBe(100);
+  });
+
   it('a rejecting or empty usage read leaves the file hold alone, and never throws', async () => {
     writeHold(FILE_HOLD);
     for (const read of [jest.fn().mockRejectedValue(new Error('boom')), jest.fn().mockResolvedValue({ usage: null, ageMs: null })]) {

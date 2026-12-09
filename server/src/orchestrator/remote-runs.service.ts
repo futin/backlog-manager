@@ -8,8 +8,10 @@ import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.ut
 import { claimsFor } from '../tracker/claim';
 import { isRepo } from '../tracker/github.client';
 import { intervalFor } from '../tracker/sync-config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
 import { TrackerPollerService } from '../tracker/poller.service';
-import type { RemoteRun } from '../../../shared/types';
+import type { RemoteRun, SyncInterval } from '../../../shared/types';
 
 /**
  * remote-runs.service.ts — `OrchestratorRunsPayload.remote` (task-48).
@@ -33,10 +35,29 @@ export class RemoteRunsService {
   constructor(
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
-    private readonly orchestrator: OrchestratorService
+    private readonly orchestrator: OrchestratorService,
+    private readonly syncRepo: TrackerSyncRepository
   ) {}
 
-  list(nowMs: number = Date.now()): RemoteRun[] {
+  /**
+   * Every repo's stored interval, for the call sites that DEGRADE (a failed read of any kind is the empty map, so every repo reads `15s` and none is dropped).
+   * A database outage is the expected case and silent; anything else is logged once per call.
+   */
+  async syncIntervals(): Promise<Map<string, SyncInterval>> {
+    try {
+      return await this.syncRepo.readAll();
+    } catch (err) {
+      if (!(err instanceof DatabaseUnavailableError)) console.warn(`tracker sync intervals could not be read, every repo is treated as 15s: ${err instanceof Error ? err.message : String(err)}`);
+      return new Map();
+    }
+  }
+
+  async list(nowMs: number = Date.now()): Promise<RemoteRun[]> {
+    return this.listFrom(await this.syncIntervals(), nowMs);
+  }
+
+  /** `list` over an interval map already read — for the caller that must not `await` between a check and the write it guards (`AgentsService.orchestrate`'s #719 reservation). */
+  listFrom(intervals: ReadonlyMap<string, SyncInterval>, nowMs: number = Date.now()): RemoteRun[] {
     // repo → THIS machine's registry path for it, first registration wins. A
     // claim carries no path; the other machine's would mean nothing here.
     const projects = new Map<string, string>();
@@ -48,7 +69,9 @@ export class RemoteRunsService {
     }
     // An `off` repo derives nothing (#17, spec §5) — the same "says nothing" a never-synced repo gets. Its comment cache is frozen, so a claim that was
     // live when sync stopped would keep drawing another machine's run as running for as long as sync stays off: bug-55's phantom, by a different road.
-    for (const repo of [...projects.keys()]) if (intervalFor(repo) === 'off') projects.delete(repo);
+    // `intervals` degrades: with the store down every repo is treated as `15s`, so none is dropped and the runs route keeps answering — the remote runs of an
+    // `off` repo reappear for the outage and are dropped again once the store answers.
+    for (const repo of [...projects.keys()]) if (intervalFor(intervals, repo) === 'off') projects.delete(repo);
     if (projects.size === 0) return [];
 
     const localRunIds = this.orchestrator.localRunIds();

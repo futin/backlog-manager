@@ -1,6 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
 
 import { JIRA_BOARD_CAP, JIRA_MENTIONS_WINDOW_DAYS, type JiraBoard, type JiraQuery } from '../../shared/types';
 import { JIRA_RATE_LIMIT_DEFAULT_MS } from '../../server/src/jira/errors.util';
@@ -20,6 +18,7 @@ import {
   JiraPollerService
 } from '../../server/src/jira/poller.service';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
+import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { FakeJira, makeRawIssue, type FakeTransition, type JiraCall } from '../helpers/jira';
 
 /**
@@ -40,13 +39,12 @@ const Q1 = 'q_0123abcd';
 const SPRINT = 'customfield_10020';
 const SWEEP_FIELDS = [...JIRA_ISSUE_FIELDS, SPRINT];
 
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 
 let fake: FakeJira;
 let poller: JiraPollerService;
 let now: number;
-let dir: string;
-let file: string;
+let cfg: FakeJiraConfig;
 let saved: Record<string, string | undefined>;
 /** Every call every case's fake saw — the token case reads the whole suite's log. */
 const suiteCalls: JiraCall[] = [];
@@ -56,13 +54,11 @@ beforeEach(() => {
   process.env.BM_JIRA_SITE = 'acme.atlassian.net';
   process.env.BM_JIRA_EMAIL = EMAIL;
   process.env.BM_JIRA_TOKEN = TOKEN;
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-poller-'));
-  file = join(dir, 'jira.json');
-  process.env.BM_JIRA_FILE = file;
   now = T0;
+  cfg = fakeJiraConfig();
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   fake = new FakeJira();
-  poller = new JiraPollerService(new JiraClient(fake.fetch));
+  poller = new JiraPollerService(new JiraClient(fake.fetch), cfg.repo);
 });
 
 afterEach(() => {
@@ -74,7 +70,6 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  rmSync(dir, { recursive: true, force: true });
 });
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -84,7 +79,7 @@ function board(over: Partial<JiraBoard> = {}): JiraBoard {
 }
 
 function writeConfig(boards: JiraBoard[], repos: Record<string, string[]> = {}): void {
-  writeFileSync(file, JSON.stringify({ boards, repos }));
+  cfg.set({ boards, repos });
 }
 
 /** A short name per call, so a case can assert the exact sequence. */
@@ -108,7 +103,7 @@ const searches = () => boardCalls().filter((c) => c.url.endsWith('/search/jql'))
 const searchBodies = () => boardCalls().filter((c) => c.url.endsWith('/search/jql')).map((c) => c.body as Record<string, unknown>);
 const isGatewayMyself = (url: string) => url.startsWith('https://api.atlassian.com/') && url.endsWith('/myself');
 const isSearch = (url: string) => url.endsWith('/search/jql');
-const keysOf = (id = B1) => poller.boardIssues(id)?.issues.map((i) => i.key);
+const keysOf = async (id = B1) => (await poller.boardIssues(id))?.issues.map((i) => i.key);
 
 const BOOT = ['tenant_info', 'serverInfo', 'myself', 'site myself', 'field'];
 
@@ -179,7 +174,7 @@ describe('unconfigured', () => {
     await poller.tick();
     expect(fake.calls).toEqual([]);
     expect(poller.armed).toBe(false);
-    expect(poller.status()).toEqual({
+    expect(await poller.status()).toEqual({
       configured: false,
       configUnreadable: null,
       site: null,
@@ -202,8 +197,8 @@ describe('unconfigured', () => {
 });
 
 describe('before the first tick', () => {
-  it('reads as connecting, with no identity yet', () => {
-    const s = poller.status();
+  it('reads as connecting, with no identity yet', async () => {
+    const s = await poller.status();
     expect(s).toMatchObject({ configured: true, access: 'ok', detail: 'connecting', me: null, site: 'acme.atlassian.net', tokenKind: null });
     expect(fake.calls).toEqual([]);
   });
@@ -216,7 +211,7 @@ describe('boot, no boards', () => {
     // `labels()` leaves the mention calls out; the check is the one search after the boot, with the mentions JQL.
     expect(fake.calls.filter(isMentionCall).map((c) => (c.body as { jql: string }).jql)).toEqual([MENTIONS_JQL]);
     expect(fake.calls.findIndex(isMentionCall)).toBe(BOOT.length);
-    expect(poller.status()).toMatchObject({
+    expect(await poller.status()).toMatchObject({
       access: 'ok',
       detail: null,
       me: { accountId: 'acc-1', name: 'Ada Lovelace' },
@@ -235,7 +230,7 @@ describe('boot, no boards', () => {
   it('records a scoped token when the site probe answers 401', async () => {
     fake.siteMyselfStatus = 401;
     await poller.tick();
-    expect(poller.status().tokenKind).toBe('scoped');
+    expect((await poller.status()).tokenKind).toBe('scoped');
   });
 
   it.each([
@@ -245,7 +240,7 @@ describe('boot, no boards', () => {
   ])('leaves tokenKind null for the process on %s from the site probe, asked once', async (_, arrange) => {
     arrange();
     await poller.tick();
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.tokenKind).toBeNull();
     expect(s.access).toBe('ok');
     expect(s.me).not.toBeNull();
@@ -254,7 +249,7 @@ describe('boot, no boards', () => {
     now += 600_000;
     await poller.tick();
     expect(labels().filter((l) => l === 'site myself')).toHaveLength(1);
-    expect(poller.status().tokenKind).toBeNull();
+    expect((await poller.status()).tokenKind).toBeNull();
   });
 
   it('sends the site probe only after the gateway myself answered 200 — a bad token is not recorded as scoped (P2)', async () => {
@@ -262,19 +257,19 @@ describe('boot, no boards', () => {
     fake.failNext = (c) => (isGatewayMyself(c.url) ? { status: 401, body: { errorMessages: ['Client must be authenticated.'] } } : null);
     await poller.tick();
     expect(labels()).toEqual(['tenant_info', 'serverInfo', 'myself']);
-    expect(poller.status().tokenKind).toBeNull();
+    expect((await poller.status()).tokenKind).toBeNull();
 
     fake.failNext = null;
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
     expect(labels().slice(3)).toEqual(['myself', 'site myself', 'field']);
-    expect(poller.status().tokenKind).toBe('scoped');
+    expect((await poller.status()).tokenKind).toBe('scoped');
   });
 });
 
 describe('boot failures', () => {
   async function expectOwed(): Promise<void> {
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.me).toBeNull();
     expect(searches()).toEqual([]);
     expect(poller.armed).toBe(true);
@@ -286,14 +281,14 @@ describe('boot failures', () => {
     fake.failNext = (c) => (c.url.endsWith('/_edge/tenant_info') ? 'transport' : null);
     await poller.tick();
     expect(labels()).toEqual(['tenant_info']);
-    expect(poller.status()).toMatchObject({ access: 'unreachable', detail: 'fetch failed' });
+    expect(await poller.status()).toMatchObject({ access: 'unreachable', detail: 'fetch failed' });
     await expectOwed();
   });
 
   it('tenant_info 404 (a mistyped host): unreachable, Jira answered 404, retried on the back-off', async () => {
     fake.failNext = (c) => (c.url.endsWith('/_edge/tenant_info') ? { status: 404 } : null);
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unreachable', detail: 'Jira answered 404' });
+    expect(await poller.status()).toMatchObject({ access: 'unreachable', detail: 'Jira answered 404' });
     await expectOwed();
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
@@ -306,7 +301,7 @@ describe('boot failures', () => {
   ])('%s: unsupported, final, and disarmed (P5)', async (_, arrange) => {
     arrange();
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unsupported', detail: 'Jira Server/DC is not supported', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unsupported', detail: 'Jira Server/DC is not supported', me: null });
     expect(searches()).toEqual([]);
     expect(poller.armed).toBe(false);
     fake.calls.length = 0;
@@ -322,21 +317,21 @@ describe('boot failures', () => {
   it('myself 401: unauthorized with Jira’s message', async () => {
     fake.failNext = (c) => (isGatewayMyself(c.url) ? { status: 401, body: { errorMessages: ['Client must be authenticated.'] } } : null);
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Client must be authenticated.' });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Client must be authenticated.' });
     await expectOwed();
   });
 
   it('myself 403: forbidden', async () => {
     fake.failNext = (c) => (isGatewayMyself(c.url) ? { status: 403, body: { errorMessages: ['No.'] } } : null);
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'forbidden', detail: 'No.' });
+    expect(await poller.status()).toMatchObject({ access: 'forbidden', detail: 'No.' });
     await expectOwed();
   });
 
   it('field 500: unreachable, Jira answered 500', async () => {
     fake.failNext = (c) => (c.url.endsWith('/field') ? { status: 500 } : null);
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unreachable', detail: 'Jira answered 500' });
+    expect(await poller.status()).toMatchObject({ access: 'unreachable', detail: 'Jira answered 500' });
     await expectOwed();
   });
 });
@@ -394,7 +389,7 @@ describe('back-off', () => {
     fake.unauthorized = true;
     at = now;
     await poller.tick();
-    expect(poller.status().access).toBe('unauthorized');
+    expect((await poller.status()).access).toBe('unauthorized');
     fake.calls.length = 0;
     now = at + 14_999;
     await poller.tick();
@@ -412,14 +407,14 @@ describe('boards wait for boot', () => {
     fake.failNext = (c) => (c.url.endsWith('/_edge/tenant_info') ? 'transport' : null);
     await poller.tick();
     expect(searches()).toEqual([]);
-    expect(poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
+    expect(await poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
 
     fake.failNext = null;
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
     expect(labels().slice(1, 6)).toEqual(BOOT);
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
   });
 });
 
@@ -428,7 +423,7 @@ describe('whole-board versus per-entry failures', () => {
     seedTree();
     writeConfig([board({ roots: ['PAY-120'] }), board({ id: B2, name: 'Ops', roots: ['PAY-131'] })]);
     await poller.tick();
-    expect(keysOf()).toHaveLength(5);
+    expect(await keysOf()).toHaveLength(5);
     fake.calls.length = 0;
     now += 60_000;
   });
@@ -439,9 +434,9 @@ describe('whole-board versus per-entry failures', () => {
   ])('%s keeps the last good list and polledAt, marks unreachable and ends the sweep', async (_, answer, detail) => {
     fake.failNext = (c) => (isSearch(c.url) ? answer : null);
     await poller.tick();
-    expect(keysOf()).toHaveLength(5);
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0));
-    expect(poller.status()).toMatchObject({ access: 'unreachable', detail });
+    expect(await keysOf()).toHaveLength(5);
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0));
+    expect(await poller.status()).toMatchObject({ access: 'unreachable', detail });
     // The sweep ended at the first board: the second was not searched.
     expect(searches()).toEqual(['key = "PAY-120"']);
 
@@ -449,8 +444,8 @@ describe('whole-board versus per-entry failures', () => {
     fake.failNext = null;
     now += JIRA_POLL_MS;
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'ok', detail: null });
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect(await poller.status()).toMatchObject({ access: 'ok', detail: null });
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
   });
 
   it.each([400, 403, 404])('a %i on one root is that root’s failure; the rest proceeds and access is unchanged', async (status) => {
@@ -458,10 +453,10 @@ describe('whole-board versus per-entry failures', () => {
     fake.failNext = (c) =>
       isSearch(c.url) && (c.body as { jql: string }).jql === 'key = "PAY-131"' ? { status, body: { errorMessages: [`refused ${status}`] } } : null;
     await poller.tick();
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.access).toBe('ok');
     expect(s.boards[0].failures).toEqual([{ kind: 'root', id: 'PAY-131', message: `refused ${status}` }]);
-    expect(keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
+    expect(await keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
     expect(s.boards[0].polledAt).toBe(iso(now));
   });
 });
@@ -474,9 +469,9 @@ describe('a 401 on a later call', () => {
     now += 60_000;
     fake.unauthorized = true;
     await poller.tick();
-    const s = poller.status();
+    const s = await poller.status();
     expect(s).toMatchObject({ me: null, access: 'unauthorized', detail: 'Unauthorized' });
-    expect(keysOf()).toHaveLength(5);
+    expect(await keysOf()).toHaveLength(5);
     expect(s.boards[0].polledAt).toBe(iso(T0));
     expect(poller.armed).toBe(true);
 
@@ -487,7 +482,7 @@ describe('a 401 on a later call', () => {
     // Only `myself` is re-asked (the token kind was decided once), then the board is swept again in the same tick.
     expect(labels()[0]).toBe('myself');
     expect(labels()).not.toContain('site myself');
-    expect(poller.status()).toMatchObject({ access: 'ok', me: { accountId: 'acc-1', name: 'Ada Lovelace' } });
+    expect(await poller.status()).toMatchObject({ access: 'ok', me: { accountId: 'acc-1', name: 'Ada Lovelace' } });
     expect(searches()[0]).toBe('key = "PAY-120"');
   });
 });
@@ -498,13 +493,13 @@ describe('one root', () => {
     const b = board({ roots: ['PAY-120'] });
     writeConfig([b]);
     await poller.tick();
-    expect(keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
+    expect(await keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
     expect(searches()).toEqual(['key = "PAY-120"', 'parent in ("PAY-120")', 'parent in ("PAY-131", "PAY-134")']);
     for (const body of searchBodies()) {
       expect(body.fields).toEqual(SWEEP_FIELDS);
       expect(body.maxResults).toBe(100);
     }
-    expect(poller.status().boards[0]).toEqual({ ...b, polledAt: iso(T0), count: 5, truncated: false, failures: [] });
+    expect((await poller.status()).boards[0]).toEqual({ ...b, polledAt: iso(T0), count: 5, truncated: false, failures: [] });
   });
 });
 
@@ -514,15 +509,15 @@ describe('a root Jira does not know', () => {
   it('is a failure when Jira answers no issue, and the other root is walked (P3)', async () => {
     writeConfig([board({ roots: ['ZZZ-1', 'PAY-120'] })]);
     await poller.tick();
-    expect(poller.status().boards[0].failures).toEqual([{ kind: 'root', id: 'ZZZ-1', message: 'Jira knows no issue ZZZ-1' }]);
-    expect(keysOf()).toHaveLength(5);
+    expect((await poller.status()).boards[0].failures).toEqual([{ kind: 'root', id: 'ZZZ-1', message: 'Jira knows no issue ZZZ-1' }]);
+    expect(await keysOf()).toHaveLength(5);
   });
 
   it('carries Jira’s message when the root search answers 400', async () => {
     writeConfig([board({ roots: ['PAY-120'] })]);
     fake.failNext = (c) => (isSearch(c.url) ? { status: 400, body: { errorMessages: ["An issue with key 'PAY-120' does not exist."] } } : null);
     await poller.tick();
-    expect(poller.status().boards[0].failures[0].message).toBe("An issue with key 'PAY-120' does not exist.");
+    expect((await poller.status()).boards[0].failures[0].message).toBe("An issue with key 'PAY-120' does not exist.");
   });
 
   it('is a failure when its walk hits 403, while the rest of the board proceeds and access stays ok', async () => {
@@ -530,10 +525,10 @@ describe('a root Jira does not know', () => {
     fake.failNext = (c) =>
       isSearch(c.url) && (c.body as { jql: string }).jql === 'parent in ("PAY-120")' ? { status: 403, body: { errorMessages: ['Not yours.'] } } : null;
     await poller.tick();
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.access).toBe('ok');
     expect(s.boards[0].failures).toEqual([{ kind: 'root', id: 'PAY-120', message: 'Not yours.' }]);
-    expect(keysOf()).toEqual(expect.arrayContaining(['PAY-131', 'PAY-132', 'PAY-133']));
+    expect(await keysOf()).toEqual(expect.arrayContaining(['PAY-131', 'PAY-132', 'PAY-133']));
   });
 });
 
@@ -544,13 +539,13 @@ describe('one query', () => {
     writeConfig([board({ queries: [query('assignee = currentUser()')] })]);
     await poller.tick();
     expect(searchBodies()).toEqual([{ jql: 'assignee = currentUser()', fields: SWEEP_FIELDS, maxResults: 100 }]);
-    expect(keysOf()).toEqual(['PAY-131', 'PAY-134']);
+    expect(await keysOf()).toEqual(['PAY-131', 'PAY-134']);
   });
 
   it('is a query failure when Jira refuses it with 400', async () => {
     writeConfig([board({ queries: [query('sprnt = 1')] })]);
     await poller.tick();
-    expect(poller.status().boards[0].failures).toEqual([
+    expect((await poller.status()).boards[0].failures).toEqual([
       { kind: 'query', id: Q1, message: "Field 'sprnt' does not exist or you do not have permission to view it." }
     ]);
   });
@@ -565,8 +560,8 @@ describe('paging and the caps', () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0].nextPageToken).toBeUndefined();
     expect(bodies[1].nextPageToken).toBe('p1');
-    expect(keysOf()).toHaveLength(200);
-    expect(poller.status().boards[0].truncated).toBe(false);
+    expect(await keysOf()).toHaveLength(200);
+    expect((await poller.status()).boards[0].truncated).toBe(false);
   });
 
   it('a page claiming isLast: false with no token ends the walk at that page (Review Focus 3)', async () => {
@@ -575,8 +570,8 @@ describe('paging and the caps', () => {
     writeConfig([board({ queries: [query('project = PAY')] })]);
     await poller.tick();
     expect(searchBodies()).toHaveLength(1);
-    expect(keysOf()).toHaveLength(100);
-    expect(poller.status().boards[0].truncated).toBe(false);
+    expect(await keysOf()).toHaveLength(100);
+    expect((await poller.status()).boards[0].truncated).toBe(false);
   });
 
   it('a root with 250 children keeps 200, the root counting as the first', async () => {
@@ -584,12 +579,12 @@ describe('paging and the caps', () => {
     seedMany(250, 'PAY', 1, { parent: { key: 'PAY-1000', fields: { summary: 'root' } } });
     writeConfig([board({ roots: ['PAY-1000'] })]);
     await poller.tick();
-    const keys = keysOf()!;
+    const keys = (await keysOf())!;
     expect(keys).toHaveLength(200);
     expect(keys[0]).toBe('PAY-1000');
     expect(keys[199]).toBe('PAY-199');
     expect(searches()).toEqual(['key = "PAY-1000"', 'parent in ("PAY-1000")', 'parent in ("PAY-1000")']);
-    expect(poller.status().boards[0].truncated).toBe(false);
+    expect((await poller.status()).boards[0].truncated).toBe(false);
   });
 
   it('three queries of 200 cap the board at 500, in query order, truncated', async () => {
@@ -600,13 +595,13 @@ describe('paging and the caps', () => {
       board({ queries: [query('q one', 'q_00000001', 'one'), query('q two', 'q_00000002', 'two'), query('q three', 'q_00000003', 'three')] })
     ]);
     await poller.tick();
-    const keys = keysOf()!;
+    const keys = (await keysOf())!;
     expect(keys).toHaveLength(500);
     expect(keys[0]).toBe('AAA-1');
     expect(keys[200]).toBe('BBB-1');
     expect(keys[400]).toBe('CCC-1');
     expect(keys[499]).toBe('CCC-100');
-    expect(poller.status().boards[0]).toMatchObject({ count: 500, truncated: true });
+    expect((await poller.status()).boards[0]).toMatchObject({ count: 500, truncated: true });
   });
 });
 
@@ -617,13 +612,13 @@ describe('dedupe and order', () => {
     fake.answers.set('labels = x', ['PAY-131']);
     writeConfig([board({ roots: ['PAY-120'], queries: [query('labels = x')] })]);
     await poller.tick();
-    expect(keysOf()).toEqual(['PAY-131', 'PAY-120', 'PAY-134', 'PAY-132', 'PAY-133']);
+    expect(await keysOf()).toEqual(['PAY-131', 'PAY-120', 'PAY-134', 'PAY-132', 'PAY-133']);
   });
 
   it('two roots sharing descendants list each key once', async () => {
     writeConfig([board({ roots: ['PAY-120', 'PAY-131'] })]);
     await poller.tick();
-    expect(keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
+    expect(await keysOf()).toEqual(['PAY-120', 'PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
   });
 });
 
@@ -639,8 +634,8 @@ describe('the Done window inside a walk', () => {
     fake.issues.set('PAY-135', makeRawIssue({ key: 'PAY-135', fields: { parent: { key: 'PAY-134', fields: { summary: 'y' } } } }));
     writeConfig([board({ roots: ['PAY-120'] })]);
     await poller.tick();
-    expect(keysOf()).not.toContain('PAY-134');
-    expect(keysOf()).toContain('PAY-135');
+    expect(await keysOf()).not.toContain('PAY-134');
+    expect(await keysOf()).toContain('PAY-135');
     expect(searches()[2]).toBe('parent in ("PAY-131", "PAY-134")');
   });
 
@@ -649,8 +644,8 @@ describe('the Done window inside a walk', () => {
     fake.issues.set('PAY-120', makeRawIssue({ key: 'PAY-120', fields: done() }));
     writeConfig([board({ roots: ['PAY-120'] })]);
     await poller.tick();
-    expect(keysOf()).toEqual(['PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
-    expect(poller.status().boards[0].failures).toEqual([]);
+    expect(await keysOf()).toEqual(['PAY-131', 'PAY-134', 'PAY-132', 'PAY-133']);
+    expect((await poller.status()).boards[0].failures).toEqual([]);
   });
 });
 
@@ -672,7 +667,7 @@ describe('due intervals', () => {
   it('an off board gets one cold sweep and never another; the chain stays armed for mentions', async () => {
     writeConfig([board({ roots: ['PAY-120'], interval: 'off' })]);
     await poller.tick();
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0));
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     fake.calls.length = 0;
     now = T0 + DAY;
@@ -685,14 +680,14 @@ describe('due intervals', () => {
     fake.failNext = (c) => (isSearch(c.url) ? 'transport' : null);
     await poller.tick();
     expect(poller.armed).toBe(true);
-    expect(poller.boardIssues(B1)?.polledAt).toBeNull();
+    expect((await poller.boardIssues(B1))?.polledAt).toBeNull();
 
     fake.failNext = null;
     fake.calls.length = 0;
     now += JIRA_POLL_MS;
     await poller.tick();
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     await expectBoardSpent();
   });
@@ -700,8 +695,8 @@ describe('due intervals', () => {
   it('a cold sweep with only per-entry failures has succeeded', async () => {
     writeConfig([board({ roots: ['ZZZ-1'], interval: 'off' })]);
     await poller.tick();
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0));
-    expect(poller.status().boards[0].failures).toHaveLength(1);
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0));
+    expect((await poller.status()).boards[0].failures).toHaveLength(1);
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     await expectBoardSpent();
   });
@@ -714,7 +709,7 @@ describe('due intervals', () => {
     await poller.tick();
     expect(searches()[0]).toBe('key = "PAY-120"');
     expect(searches()).not.toContain('key = "PAY-131"');
-    expect(poller.boardIssues(B2)?.polledAt).toBe(iso(T0));
+    expect((await poller.boardIssues(B2))?.polledAt).toBe(iso(T0));
   });
 });
 
@@ -757,11 +752,11 @@ describe('429', () => {
     fake.rateLimit = { retryAfter: 30 };
     await poller.tick();
     const until = iso(T0 + 90_000);
-    const s = poller.status();
+    const s = await poller.status();
     expect(s.access).toBe('rate-limited');
     expect(s.detail).toContain(until);
     expect(s.calls.last429At).toBe(iso(T0 + 60_000));
-    expect(keysOf()).toHaveLength(5);
+    expect(await keysOf()).toHaveLength(5);
     expect(s.boards[0].polledAt).toBe(iso(T0));
 
     fake.rateLimit = null;
@@ -774,8 +769,8 @@ describe('429', () => {
     now = T0 + 90_000;
     await poller.tick();
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.status()).toMatchObject({ access: 'ok', detail: null });
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect(await poller.status()).toMatchObject({ access: 'ok', detail: null });
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
   });
 
   it('without Retry-After the window is JIRA_RATE_LIMIT_DEFAULT_MS', async () => {
@@ -792,14 +787,12 @@ describe('429', () => {
   });
 });
 
-describe('an unreadable config', () => {
+describe('settings the database cannot read', () => {
   it('is reported, its boards are none, and boot still runs', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    writeFileSync(file, '{not json');
+    cfg.down();
     await poller.tick();
-    expect(warn).toHaveBeenCalled();
     expect(labels()).toEqual(BOOT);
-    expect(poller.status()).toMatchObject({ configUnreadable: 'does not parse as JSON', boards: [] });
+    expect(await poller.status()).toMatchObject({ configUnreadable: 'database unavailable', boards: [] });
   });
 });
 
@@ -807,21 +800,21 @@ describe('boardIssues and boardsHolding', () => {
   it('answers null for an unknown board, empty before a sweep, the cache after', async () => {
     seedTree();
     writeConfig([board({ roots: ['PAY-120'] })]);
-    expect(poller.boardIssues('b_ffffffff')).toBeNull();
-    expect(poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
-    expect(poller.boardsHolding('PAY-131')).toEqual([]);
+    expect(await poller.boardIssues('b_ffffffff')).toBeNull();
+    expect(await poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
+    expect(await poller.boardsHolding('PAY-131')).toEqual([]);
     await poller.tick();
-    expect(poller.boardIssues(B1)).toEqual({ issues: expect.any(Array), polledAt: iso(T0) });
-    expect(keysOf()).toHaveLength(5);
+    expect(await poller.boardIssues(B1)).toEqual({ issues: expect.any(Array), polledAt: iso(T0) });
+    expect(await keysOf()).toHaveLength(5);
   });
 
   it('boardsHolding names every board whose cache holds the key', async () => {
     seedTree();
     writeConfig([board({ roots: ['PAY-120'] }), board({ id: B2, name: 'Ops', roots: ['PAY-131'] })]);
     await poller.tick();
-    expect(poller.boardsHolding('PAY-131')).toEqual([B1, B2]);
-    expect(poller.boardsHolding('PAY-134')).toEqual([B1]);
-    expect(poller.boardsHolding('ZZZ-9')).toEqual([]);
+    expect(await poller.boardsHolding('PAY-131')).toEqual([B1, B2]);
+    expect(await poller.boardsHolding('PAY-134')).toEqual([B1]);
+    expect(await poller.boardsHolding('ZZZ-9')).toEqual([]);
   });
 });
 
@@ -831,7 +824,7 @@ describe('projects in status()', () => {
     writeConfig([board({ roots: ['PAY-120'] })], { OPS: ['/repo/ops'], PAY: ['/repo/pay'] });
     await poller.tick();
     const before = fake.calls.length;
-    expect(poller.status().projects).toEqual([
+    expect((await poller.status()).projects).toEqual([
       { key: 'OPS', name: 'OPS' },
       { key: 'PAY', name: 'PAY project' }
     ]);
@@ -896,7 +889,7 @@ describe('issueDetail', () => {
     expect(down).toMatchObject({ ok: false, response: { status: 0 } });
     fake.failWith = 403;
     expect(await poller.issueDetail('PAY-131')).toMatchObject({ ok: false, response: { status: 403 } });
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('fails whole when the children search or the transitions read fails (P4)', async () => {
@@ -912,7 +905,7 @@ describe('issueDetail', () => {
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     fake.unauthorized = true;
     expect(await poller.issueDetail('PAY-131')).toMatchObject({ ok: false, response: { status: 401 } });
-    expect(poller.status()).toMatchObject({ me: null, access: 'unauthorized' });
+    expect(await poller.status()).toMatchObject({ me: null, access: 'unauthorized' });
     expect(poller.armed).toBe(true);
   });
 
@@ -922,7 +915,7 @@ describe('issueDetail', () => {
     const first = await poller.issueDetail('PAY-131');
     const until = iso(T0 + 30_000);
     expect(first).toMatchObject({ ok: false, response: { status: 429 }, retryAt: until });
-    expect(poller.status()).toMatchObject({ access: 'rate-limited', calls: { last429At: iso(T0) } });
+    expect(await poller.status()).toMatchObject({ access: 'rate-limited', calls: { last429At: iso(T0) } });
     fake.calls.length = 0;
     now += 5_000;
     const second = await poller.issueDetail('PAY-131');
@@ -992,7 +985,7 @@ describe('issueTransitions', () => {
     expect(await poller.issueTransitions('PAY-999')).toMatchObject({ ok: false, response: { status: 404 } });
     fake.failWith = 403;
     expect(await poller.issueTransitions('PAY-131')).toMatchObject({ ok: false, response: { status: 403 } });
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('inside a 429 window it is refused with no call (P1)', async () => {
@@ -1028,7 +1021,7 @@ describe('issueSummary', () => {
   it('a 404 is a failure the caller can tell apart, and leaves access alone', async () => {
     const r = await poller.issueSummary('PAY-999');
     expect(r).toMatchObject({ ok: false, response: { status: 404 } });
-    expect(poller.status().access).toBe('ok');
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('a 429 opens the window and the next read is refused with no call', async () => {
@@ -1249,7 +1242,7 @@ describe('route verdicts against the sweep (review round 1)', () => {
     };
     await poller.tick();
     await route;
-    expect(poller.status()).toMatchObject({
+    expect(await poller.status()).toMatchObject({
       access: 'rate-limited',
       detail: `Jira rate limit — retry after ${iso(T0 + 60_000 + JIRA_RATE_LIMIT_DEFAULT_MS)}`
     });
@@ -1268,7 +1261,7 @@ describe('route verdicts against the sweep (review round 1)', () => {
     };
     await poller.tick();
     await route;
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', me: null });
     expect(poller.armed).toBe(true);
   });
 
@@ -1281,14 +1274,14 @@ describe('route verdicts against the sweep (review round 1)', () => {
     };
     await poller.tick();
     await route;
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', me: null });
     expect(poller.armed).toBe(true);
     fake.failNext = null;
     fake.calls.length = 0;
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
     expect(labels()).toEqual(['myself']);
-    expect(poller.status()).toMatchObject({ access: 'ok', me: { accountId: 'acc-1', name: 'Ada Lovelace' } });
+    expect(await poller.status()).toMatchObject({ access: 'ok', me: { accountId: 'acc-1', name: 'Ada Lovelace' } });
   });
 
   it('a route 429 on a disarmed poller lapses on its own at the window end (I2)', async () => {
@@ -1296,12 +1289,12 @@ describe('route verdicts against the sweep (review round 1)', () => {
     fake.rateLimit = { retryAfter: 30 };
     expect(await poller.checkJql('assignee = currentUser()')).toMatchObject({ ok: false, response: { status: 429 } });
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     fake.rateLimit = null;
     now = T0 + 29_999;
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     now = T0 + 30_000;
-    expect(poller.status()).toMatchObject({ access: 'ok', detail: null });
+    expect(await poller.status()).toMatchObject({ access: 'ok', detail: null });
     fake.counts.set('assignee = currentUser()', 875);
     expect(await poller.checkJql('assignee = currentUser()')).toEqual({ ok: true, value: { ok: true, count: 875 } });
   });
@@ -1323,21 +1316,21 @@ describe('route verdicts against the sweep (review round 1)', () => {
     await poller.tick();
     expect(poller.armed).toBe(true);
     // Due-ness was judged on the file as read at the top of that sweep: the new board waits for the next tick.
-    expect(poller.boardIssues(B2)).toEqual({ issues: [], polledAt: null });
+    expect(await poller.boardIssues(B2)).toEqual({ issues: [], polledAt: null });
     now += JIRA_POLL_MS;
     await poller.tick();
-    expect(poller.boardIssues(B2)?.polledAt).toBe(iso(now));
+    expect((await poller.boardIssues(B2))?.polledAt).toBe(iso(now));
   });
 
   it('a serverInfo 2xx with no deploymentType is retried, not final (M1)', async () => {
     fake.deploymentType = undefined as unknown as string;
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unreachable', detail: 'serverInfo carried no deploymentType' });
+    expect(await poller.status()).toMatchObject({ access: 'unreachable', detail: 'serverInfo carried no deploymentType' });
     expect(poller.armed).toBe(true);
     fake.deploymentType = 'Cloud';
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'ok', detail: null });
+    expect(await poller.status()).toMatchObject({ access: 'ok', detail: null });
   });
 
   it('repeated route 401s restart the boot retry once, not compound its back-off (M3)', async () => {
@@ -1367,7 +1360,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
       if (hook !== null) await hook(url);
       return fake.fetch(url, init);
     };
-    poller = new JiraPollerService(new JiraClient(fetchImpl as unknown as typeof fetch));
+    poller = new JiraPollerService(new JiraClient(fetchImpl as unknown as typeof fetch), cfg.repo);
   }
 
   it('two route reads that both meet a 429 answer the FIRST window end; the second never moves it', async () => {
@@ -1379,7 +1372,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
     const until = iso(T0 + 30_000);
     expect(a).toMatchObject({ ok: false, response: { status: 429 }, retryAt: until });
     expect(b).toMatchObject({ ok: false, response: { status: 429 }, retryAt: until });
-    expect(poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${until}` });
+    expect(await poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${until}` });
     now += 1_000;
     expect(await poller.search('refund')).toMatchObject({ ok: false, retryAt: until });
   });
@@ -1399,7 +1392,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
     const until = iso(T0 + 30_000);
     // The call the route landed inside answered 200 and is kept; nothing after it is asked until the window ends, and then only what is still missing.
     expect(labels()).toEqual(inWindow);
-    expect(poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${until}`, me: null });
+    expect(await poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${until}`, me: null });
     expect(poller.armed).toBe(true);
 
     fake.failNext = null;
@@ -1407,7 +1400,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
     now = T0 + 30_000;
     await poller.tick();
     expect(labels()).toEqual(afterWindow);
-    expect(poller.status()).toMatchObject({ access: 'ok', detail: null, me: { accountId: 'acc-1' } });
+    expect(await poller.status()).toMatchObject({ access: 'ok', detail: null, me: { accountId: 'acc-1' } });
   });
 
   it.each([
@@ -1422,7 +1415,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
       await poller.search('refund');
     };
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${iso(T0 + 30_000)}` });
+    expect(await poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${iso(T0 + 30_000)}` });
     expect(await poller.search('refund')).toMatchObject({ ok: false, retryAt: iso(T0 + 30_000) });
   });
 
@@ -1440,7 +1433,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
     };
     const r = await poller.issueDetail('PAY-131');
     expect(r).toMatchObject({ ok: false, response: { status: 429 }, retryAt: iso(T0 + 5_000) });
-    expect(poller.status()).toMatchObject({
+    expect(await poller.status()).toMatchObject({
       access: 'rate-limited',
       detail: `Jira rate limit — retry after ${iso(T0 + 5_000)}`,
       calls: { last429At: iso(T0) }
@@ -1482,7 +1475,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
       await poller.projects();
     };
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${iso(T0 + 90_000)}` });
+    expect(await poller.status()).toMatchObject({ access: 'rate-limited', detail: `Jira rate limit — retry after ${iso(T0 + 90_000)}` });
   });
 
   it('a sweep 401 landing after a route already recorded unauthorized does not double the back-off (final review minor 5)', async () => {
@@ -1498,7 +1491,7 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
       await poller.issueDetail('PAY-131');
     };
     await poller.tick();
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', me: null });
     fake.failNext = null;
     fake.calls.length = 0;
     now = T0 + 60_000 + JIRA_BACKOFF_MIN_MS;
@@ -1510,14 +1503,14 @@ describe('the 429 window never drifts (P1, final review I2)', () => {
     await booted();
     fake.unauthorized = true;
     await poller.issueDetail('PAY-131');
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Unauthorized' });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Unauthorized' });
     fake.unauthorized = false;
     fake.rateLimit = { retryAfter: 30 };
     expect(await poller.search('refund')).toMatchObject({ ok: false, response: { status: 429 } });
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     fake.rateLimit = null;
     now = T0 + 30_000;
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', detail: 'Unauthorized', me: null });
   });
 
   it('an unsupported site refuses a fresh read with access unsupported, not unreachable (final review minor 4)', async () => {
@@ -1540,7 +1533,7 @@ describe('boardSaved and boardDeleted', () => {
     jest.useFakeTimers({ doNotFake: ['Date'] });
     seedTree();
     client = new JiraClient(fake.fetch);
-    poller = new JiraPollerService(client);
+    poller = new JiraPollerService(client, cfg.repo);
   });
 
   afterEach(() => {
@@ -1578,7 +1571,7 @@ describe('boardSaved and boardDeleted', () => {
 
     await poller.boardSaved(B1);
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0 + 10_000));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0 + 10_000));
 
     fake.calls.length = 0;
     now = T0 + 10_000 + MIN5 - 1;
@@ -1598,7 +1591,7 @@ describe('boardSaved and boardDeleted', () => {
 
     await poller.boardSaved(B1);
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0 + 10_000));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0 + 10_000));
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
 
     fake.calls.length = 0;
@@ -1616,7 +1609,7 @@ describe('boardSaved and boardDeleted', () => {
     await poller.boardSaved(B1);
     expect(searches()).toContain('key = "PAY-120"');
     expect(searches()).not.toContain('key = "PAY-131"');
-    expect(poller.boardIssues(B2)?.polledAt).toBe(iso(T0));
+    expect((await poller.boardIssues(B2))?.polledAt).toBe(iso(T0));
   });
 
   // A sweep clears the timer on entry, so the `armed` getter is false for its whole length; `status()` counts the tick in flight, because a poll that is
@@ -1628,12 +1621,12 @@ describe('boardSaved and boardDeleted', () => {
     await flush();
     expect(hold.held).toBe(1);
     expect(poller.armed).toBe(false);
-    expect(poller.status().armed).toBe(true);
+    expect((await poller.status()).armed).toBe(true);
 
     hold.release(0);
     await sweep;
     expect(poller.armed).toBe(true);
-    expect(poller.status().armed).toBe(true);
+    expect((await poller.status()).armed).toBe(true);
   });
 
   it('a sweep already in flight is not the answer: it resolves only after a sweep that STARTED after the call has finished', async () => {
@@ -1656,8 +1649,8 @@ describe('boardSaved and boardDeleted', () => {
     await first;
     await saved;
     expect(resolved).toBe(true);
-    expect(poller.boardIssues(B2)?.polledAt).toBe(iso(T0));
-    expect(keysOf(B2)).toContain('PAY-131');
+    expect((await poller.boardIssues(B2))?.polledAt).toBe(iso(T0));
+    expect(await keysOf(B2)).toContain('PAY-131');
   });
 
   it('an in-flight sweep that spends the force on an older copy of the board does not spend the save: the board is swept again after it', async () => {
@@ -1684,15 +1677,15 @@ describe('boardSaved and boardDeleted', () => {
     writeConfig([board({ roots: ['PAY-120'], interval: 'off' })]);
     await poller.tick();
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
-    const before = keysOf();
+    const before = await keysOf();
 
     // The save: a new definition, whose sweep Jira answers with a 503.
     writeConfig([board({ roots: ['PAY-131'], interval: 'off' })]);
     now = T0 + 10_000;
     fake.failNext = (c) => (isSearch(c.url) ? { status: 503 } : null);
     await poller.boardSaved(B1);
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0));
-    expect(keysOf()).toEqual(before);
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0));
+    expect(await keysOf()).toEqual(before);
     expect(poller.armed).toBe(true);
 
     fake.failNext = null;
@@ -1700,8 +1693,8 @@ describe('boardSaved and boardDeleted', () => {
     now += JIRA_POLL_MS;
     await poller.tick();
     expect(searches()[0]).toBe('key = "PAY-131"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
-    expect(keysOf()).toContain('PAY-131');
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
+    expect(await keysOf()).toContain('PAY-131');
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     await expectBoardSpent();
   });
@@ -1710,13 +1703,13 @@ describe('boardSaved and boardDeleted', () => {
     writeConfig([board({ roots: ['PAY-120'], interval: 'off' })]);
     fake.failWith = 'transport';
     await poller.boardSaved(B1);
-    expect(poller.boardIssues(B1)?.polledAt).toBeNull();
+    expect((await poller.boardIssues(B1))?.polledAt).toBeNull();
     expect(poller.armed).toBe(true);
 
     fake.failWith = null;
     now += JIRA_BACKOFF_MIN_MS;
     await poller.tick();
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
   });
 
   it('inside a 429 window it resolves without a search call, and the force is kept for the sweep that finally can run', async () => {
@@ -1726,19 +1719,19 @@ describe('boardSaved and boardDeleted', () => {
     now = T0 + 10_000;
     fake.rateLimit = { retryAfter: 30 };
     await poller.search('payments');
-    expect(poller.status().access).toBe('rate-limited');
+    expect((await poller.status()).access).toBe('rate-limited');
     fake.rateLimit = null;
     fake.calls.length = 0;
 
     await poller.boardSaved(B1);
     expect(fake.calls).toEqual([]);
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(T0));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(T0));
     expect(poller.armed).toBe(true);
 
     now += 30_000;
     await poller.tick();
     expect(searches()[0]).toBe('key = "PAY-120"');
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
     expect(poller.armed).toBe(true); // mentions keep the chain alive (Jira › Mentions spec "Poller arming")
     await expectBoardSpent();
   });
@@ -1777,41 +1770,41 @@ describe('boardSaved and boardDeleted', () => {
     await jest.advanceTimersByTimeAsync(1);
     await saved;
     expect(resolved).toBe(true);
-    expect(poller.boardIssues(B1)?.polledAt).toBeNull();
+    expect((await poller.boardIssues(B1))?.polledAt).toBeNull();
 
     now += 20_000;
     hold.release(2);
     await flush();
-    expect(poller.boardIssues(B1)?.polledAt).toBe(iso(now));
-    expect(keysOf()).toEqual(['SLO-1', 'SLO-2', 'SLO-3']);
+    expect((await poller.boardIssues(B1))?.polledAt).toBe(iso(now));
+    expect(await keysOf()).toEqual(['SLO-1', 'SLO-2', 'SLO-3']);
   });
 
   it('boardDeleted drops the cache now: the id reads null once the file lacks it, and a board re-created under it starts cold', async () => {
     writeConfig([board({ roots: ['PAY-120'] })]);
     await poller.tick();
-    expect(keysOf()).toHaveLength(5);
+    expect(await keysOf()).toHaveLength(5);
 
     writeConfig([]);
     poller.boardDeleted(B1);
-    expect(poller.boardIssues(B1)).toBeNull();
+    expect(await poller.boardIssues(B1)).toBeNull();
     expect((poller as unknown as { caches: Map<string, unknown> }).caches.has(B1)).toBe(false);
 
     writeConfig([board({ roots: ['PAY-120'] })]);
-    expect(poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
+    expect(await poller.boardIssues(B1)).toEqual({ issues: [], polledAt: null });
   });
 
   it('status() carries armed from the chain and home from the host, and null home while unconfigured', async () => {
     writeConfig([board({ interval: 'off' })]);
     await poller.tick();
-    expect(poller.status()).toMatchObject({ armed: true, home: homedir() });
+    expect(await poller.status()).toMatchObject({ armed: true, home: homedir() });
 
     writeConfig([board({ interval: '1m' })]);
     await poller.tick();
     expect(poller.armed).toBe(true);
-    expect(poller.status().armed).toBe(true);
+    expect((await poller.status()).armed).toBe(true);
 
     delete process.env.BM_JIRA_TOKEN;
-    expect(poller.status()).toMatchObject({ configured: false, armed: false, home: null });
+    expect(await poller.status()).toMatchObject({ configured: false, armed: false, home: null });
   });
 });
 
@@ -1829,7 +1822,7 @@ describe('issue writes', () => {
 
   beforeEach(() => {
     client = new JiraClient(fake.fetch);
-    poller = new JiraPollerService(client);
+    poller = new JiraPollerService(client, cfg.repo);
     fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1' }));
     fake.issues.set('PAY-2', makeRawIssue({ key: 'PAY-2' }));
     fake.answers.set(PAY, ['PAY-1']);
@@ -1840,7 +1833,7 @@ describe('issue writes', () => {
   /** `METHOD path`, the gateway prefix and the query string dropped — the writes and their reads share a path, so the method is what tells them apart. */
   const sent = () => fake.calls.map((c) => `${c.method} ${new URL(c.url).pathname.replace(/^\/ex\/jira\/[^/]+\/rest\/api\/3/, '')}`);
   const writes = () => sent().filter((s) => s.startsWith('PUT ') || s.endsWith('/transitions'));
-  const cached = (id = B1) => poller.boardIssues(id)!.issues.find((i) => i.key === 'PAY-1');
+  const cached = async (id = B1) => (await poller.boardIssues(id))!.issues.find((i) => i.key === 'PAY-1');
 
   async function swept(boards: JiraBoard[] = [board({ queries: [query(PAY)] })]): Promise<void> {
     writeConfig(boards);
@@ -1851,16 +1844,16 @@ describe('issue writes', () => {
   it('assignToMe sends one PUT with my accountId and splices the re-read in place', async () => {
     fake.answers.set(PAY, ['PAY-2', 'PAY-1']);
     await swept();
-    expect(keysOf()).toEqual(['PAY-2', 'PAY-1']);
+    expect(await keysOf()).toEqual(['PAY-2', 'PAY-1']);
     expect(await poller.assignToMe('PAY-1')).toEqual({ ok: true, value: { ok: true, reread: true } });
     expect(fake.calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([{ accountId: 'acc-1' }]);
     expect(sent()).toEqual(['PUT /issue/PAY-1/assignee', 'GET /issue/PAY-1']);
     // The re-read asks the sweep's own field list, so the spliced card is drawn from exactly what a swept one is.
     expect(new URL(fake.calls[1].url).searchParams.get('fields')!.split(',')).toEqual(SWEEP_FIELDS);
-    expect(keysOf()).toEqual(['PAY-2', 'PAY-1']);
-    expect(cached()!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
+    expect(await keysOf()).toEqual(['PAY-2', 'PAY-1']);
+    expect((await cached())!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
     // A splice is not a sweep: the list's age is still the sweep's.
-    expect(poller.boardIssues(B1)!.polledAt).toBe(iso(T0));
+    expect((await poller.boardIssues((B1)))!.polledAt).toBe(iso(T0));
   });
 
   it('splices into every board holding the key, and adds it to none that does not (R4)', async () => {
@@ -1870,9 +1863,9 @@ describe('issue writes', () => {
       board({ id: B3, name: 'Other', queries: [query('project = OTHER')] })
     ]);
     expect(await poller.assignToMe('PAY-1')).toEqual({ ok: true, value: { ok: true, reread: true } });
-    expect(cached(B1)!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
-    expect(cached(B2)!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
-    expect(keysOf(B3)).toEqual(['PAY-2']);
+    expect((await cached(B1))!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
+    expect((await cached(B2))!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
+    expect(await keysOf(B3)).toEqual(['PAY-2']);
   });
 
   it('transitionIssue reads the transitions fresh, then posts, then splices the new status', async () => {
@@ -1880,14 +1873,14 @@ describe('issue writes', () => {
     expect(await poller.transitionIssue('PAY-1', '31')).toEqual({ ok: true, value: { ok: true, reread: true } });
     expect(sent()).toEqual(['GET /issue/PAY-1/transitions', 'POST /issue/PAY-1/transitions', 'GET /issue/PAY-1']);
     expect(fake.calls[1].body).toEqual({ transition: { id: '31' } });
-    expect(cached()!.status).toEqual({ name: 'In Progress', category: 'indeterminate' });
+    expect((await cached())!.status).toEqual({ name: 'In Progress', category: 'indeterminate' });
   });
 
   it('a transition the issue does not offer is refused, and nothing is posted', async () => {
     await swept();
     expect(await poller.transitionIssue('PAY-1', '99')).toEqual({ ok: false, refusal: 'transition not offered' });
     expect(sent()).toEqual(['GET /issue/PAY-1/transitions']);
-    expect(cached()!.status).toEqual({ name: 'To Do', category: 'new' });
+    expect((await cached())!.status).toEqual({ name: 'To Do', category: 'new' });
   });
 
   it('a failed transitions read is the read’s failure, and nothing is posted', async () => {
@@ -1899,12 +1892,12 @@ describe('issue writes', () => {
 
   it('a write Jira refuses is its failure, and splices nothing', async () => {
     await swept();
-    const before = JSON.stringify(poller.boardIssues(B1));
+    const before = JSON.stringify(await poller.boardIssues(B1));
     fake.failNext = (c) => (c.method === 'PUT' ? { status: 403, body: { errorMessages: ['You cannot assign issues.'] } } : null);
     expect(await poller.assignToMe('PAY-1')).toMatchObject({ ok: false, response: { status: 403, message: 'You cannot assign issues.' } });
     expect(sent()).toEqual(['PUT /issue/PAY-1/assignee']);
-    expect(JSON.stringify(poller.boardIssues(B1))).toBe(before);
-    expect(poller.status().access).toBe('ok');
+    expect(JSON.stringify(await poller.boardIssues(B1))).toBe(before);
+    expect((await poller.status()).access).toBe('ok');
   });
 
   it('identity unknown (myself 403): assign is refused with no call, transition still goes through (R2)', async () => {
@@ -1913,7 +1906,7 @@ describe('issue writes', () => {
     await poller.tick();
     fake.failNext = null;
     fake.calls.length = 0;
-    expect(poller.status()).toMatchObject({ access: 'forbidden', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'forbidden', me: null });
     expect(await poller.assignToMe('PAY-1')).toEqual({ ok: false, refusal: 'no identity' });
     expect(fake.calls).toEqual([]);
     expect(await poller.transitionIssue('PAY-1', '31')).toEqual({ ok: true, value: { ok: true, reread: true } });
@@ -1924,7 +1917,7 @@ describe('issue writes', () => {
     await swept();
     fake.unauthorized = true;
     expect(await poller.issueDetail('PAY-1')).toMatchObject({ ok: false, response: { status: 401 } });
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', me: null });
     fake.unauthorized = false;
     fake.calls.length = 0;
     expect(await poller.assignToMe('PAY-1')).toMatchObject({ ok: false, response: { status: 401 } });
@@ -1962,7 +1955,7 @@ describe('issue writes', () => {
 
   it('a write that lands but whose re-read fails is still ok, reread false, and the cache is untouched (R1, Review Focus 5)', async () => {
     await swept();
-    const before = JSON.stringify(poller.boardIssues(B1));
+    const before = JSON.stringify(await poller.boardIssues(B1));
     let wrote = false;
     fake.failNext = (c) => {
       if (c.method === 'PUT') wrote = true;
@@ -1970,7 +1963,7 @@ describe('issue writes', () => {
     };
     expect(await poller.assignToMe('PAY-1')).toEqual({ ok: true, value: { ok: true, reread: false } });
     expect(sent()).toEqual(['PUT /issue/PAY-1/assignee', 'GET /issue/PAY-1']);
-    expect(JSON.stringify(poller.boardIssues(B1))).toBe(before);
+    expect(JSON.stringify(await poller.boardIssues(B1))).toBe(before);
     // The assign itself landed — Jira holds it; the next sweep is what catches the cache up.
     expect((fake.issues.get('PAY-1')!.fields.assignee as { accountId: string }).accountId).toBe('acc-1');
   });
@@ -1983,7 +1976,7 @@ describe('issue writes', () => {
       return wrote && c.method === 'GET' ? { status: 401 } : null;
     };
     expect(await poller.assignToMe('PAY-1')).toEqual({ ok: true, value: { ok: true, reread: false } });
-    expect(poller.status()).toMatchObject({ access: 'unauthorized', me: null });
+    expect(await poller.status()).toMatchObject({ access: 'unauthorized', me: null });
   });
 
   describe('newest updated wins in the sweep (R5, Review Focus 3)', () => {
@@ -1991,23 +1984,23 @@ describe('issue writes', () => {
       await swept();
       const prewrite = structuredClone(fake.issues.get('PAY-1')!);
       await poller.assignToMe('PAY-1');
-      const spliced = cached()!;
+      const spliced = (await cached())!;
       expect(spliced.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
       expect(Date.parse(spliced.updated)).toBeGreaterThan(Date.parse(prewrite.fields.updated as string));
 
       fake.issues.set('PAY-1', structuredClone(prewrite));
       await poller.boardSaved(B1);
-      expect(cached()).toEqual(spliced);
+      expect(await cached()).toEqual(spliced);
       // The sweep did run — its age moved — it only kept the newer copy of the one issue.
       now += 1_000;
       await poller.boardSaved(B1);
-      expect(poller.boardIssues(B1)!.polledAt).toBe(iso(T0 + 1_000));
-      expect(cached()).toEqual(spliced);
+      expect((await poller.boardIssues((B1)))!.polledAt).toBe(iso(T0 + 1_000));
+      expect(await cached()).toEqual(spliced);
 
       const newer = iso(Date.parse(spliced.updated) + 60_000);
       fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1', fields: { summary: 'Renamed in Jira', updated: newer } }));
       await poller.boardSaved(B1);
-      expect(cached()).toMatchObject({ summary: 'Renamed in Jira', updated: newer, assignee: null });
+      expect(await cached()).toMatchObject({ summary: 'Renamed in Jira', updated: newer, assignee: null });
     });
 
     it('a sweep already in flight with the pre-write copy keeps the splice that landed while it was out', async () => {
@@ -2026,26 +2019,26 @@ describe('issue writes', () => {
       now += 60_000;
       await poller.tick();
       expect(await write).toEqual({ ok: true, value: { ok: true, reread: true } });
-      expect(poller.boardIssues(B1)!.polledAt).toBe(iso(T0 + 60_000));
-      expect(keysOf()).toEqual(['PAY-1', 'OPS-1']);
-      expect(cached()!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
+      expect((await poller.boardIssues((B1)))!.polledAt).toBe(iso(T0 + 60_000));
+      expect(await keysOf()).toEqual(['PAY-1', 'OPS-1']);
+      expect((await cached())!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
     });
 
     it('an equal or unparseable updated on either side: the sweep’s copy wins', async () => {
       await swept();
       await poller.assignToMe('PAY-1');
-      const spliced = cached()!;
+      const spliced = (await cached())!;
       expect(spliced.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
 
       fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1', fields: { summary: 'Same instant', updated: spliced.updated } }));
       await poller.boardSaved(B1);
-      expect(cached()).toMatchObject({ summary: 'Same instant', assignee: null });
+      expect(await cached()).toMatchObject({ summary: 'Same instant', assignee: null });
 
       await poller.assignToMe('PAY-1');
-      expect(cached()!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
+      expect((await cached())!.assignee).toEqual({ accountId: 'acc-1', name: 'Ada Lovelace' });
       fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1', fields: { summary: 'No date', updated: 'not a date' } }));
       await poller.boardSaved(B1);
-      expect(cached()).toMatchObject({ summary: 'No date', assignee: null });
+      expect(await cached()).toMatchObject({ summary: 'No date', assignee: null });
     });
   });
 });
@@ -2055,7 +2048,7 @@ describe('the token', () => {
     seedTree();
     writeConfig([board({ roots: ['PAY-120'] })]);
     await poller.tick();
-    const text = JSON.stringify(poller.status());
+    const text = JSON.stringify(await poller.status());
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain(EMAIL);
   });

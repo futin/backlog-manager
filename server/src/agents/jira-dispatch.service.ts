@@ -19,7 +19,8 @@ import type {
 import { GitlabPollerService } from '../gitlab/poller.service';
 import { resolveWorkspace } from '../jira/branch-choice.util';
 import type { JiraBranchChoice } from '../jira/branch-choice.util';
-import { normaliseRepoPath, readJiraConfig } from '../jira/config.util';
+import { normaliseRepoPath } from '../jira/config.util';
+import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { jiraEnv, repoRoots } from '../jira/env.util';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraPollerService } from '../jira/poller.service';
@@ -82,7 +83,7 @@ interface ReviewChecked {
  * The order is the contract, and it is spec §7's "checked whole before the first write":
  *
  *  1. (the controller) the body's shape — 400.
- *  2. configured (503), `jira.json` readable (409), the skill exists (400), the repo mapped to the key's project (400). The project is the key's prefix, so
+ *  2. configured (503), the Jira settings readable (503 `database unavailable`), the skill exists (400), the repo mapped to the key's project (400). The project is the key's prefix, so
  *     no Jira read is needed to refuse an unmapped repo — `GET /api/jira/prompt` keys the same check off the detail it reads anyway; the two agree for every
  *     key Jira has not moved between projects. Same sentences as that route, so a preview and a Start refuse a request in the same words.
  *  3. the dashboard gate, `projectDispatchGate(status, repo)` — 409 with its reason, or 502 when dispatch is on and the dashboard is unreachable, which is
@@ -144,7 +145,8 @@ export class JiraDispatchService {
     private readonly poller: JiraPollerService,
     private readonly live: JiraLiveService,
     private readonly reconciler: JiraLiveReconciler,
-    private readonly gitlab: GitlabPollerService
+    private readonly gitlab: GitlabPollerService,
+    private readonly jiraConfig: JiraConfigRepository
   ) {}
 
   /**
@@ -156,11 +158,11 @@ export class JiraDispatchService {
   private readonly branchHolds = new Map<string, BranchHold>();
 
   async dispatch(req: JiraDispatchRequest & { choice: JiraBranchChoice }): Promise<JiraDispatchResult> {
+    // The link store holds the Run gate: until it has loaded from Mongo an empty memory would let a second Run pass a live one. 503, before anything else.
+    this.live.assertReady();
     if (!jiraEnv().configured) throw new HttpException({ error: 'Jira is not configured' }, 503);
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
+    // A gate: a store that cannot be read answers the 503 through the global filter, before anything is reserved or written.
+    const config = await this.jiraConfig.read();
     // A review's compose action is built below from the CACHED MR, never from the request's spelling; `resolveJiraActionOrThrow` refuses a bare review. A
     // skill gets the MR the controller shaped (`ReviewSkillMr`, the only kind it rebuilds for a skill), so the group/MR pairing refuses here in the preview's
     // words; a review skill's composition is then rebuilt from the cache in step 3a.
@@ -618,6 +620,7 @@ export class JiraDispatchService {
    * `repo` is its launch folder, `''` when the dashboard sent none.
    */
   async link(key: string, sessionId: string): Promise<{ ok: true; linked: 'added' | 'exists' }> {
+    this.live.assertReady();
     const cfg = readAgentsConfig();
     if (!cfg.enabled) {
       throw new HttpException({ error: environmentBlock(await this.agents.status()) ?? 'dispatch is off — set BM_AGENTS=on for the API' }, 409);
@@ -652,6 +655,7 @@ export class JiraDispatchService {
    * only Stop ends one; a `reply` link refuses too (409), its Stop being the mention's. `missing` is a pair the store does not hold, 404.
    */
   unlink(key: string, sessionId: string): { ok: true } {
+    this.live.assertReady();
     const id8 = sessionId.slice(0, 8);
     switch (this.live.unlink(key, sessionId)) {
       case 'run':

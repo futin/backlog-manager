@@ -10,6 +10,7 @@ import { JiraClient } from '../../server/src/jira/jira.client';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraIssue, JiraStatusPayload } from '../../shared/types';
+import { readyStore } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue } from '../helpers/jira';
 import type { FakeTransition } from '../helpers/jira';
@@ -26,7 +27,7 @@ import { makeRegistry } from '../helpers/store';
 
 const EMAIL = 'ada@example.com';
 const TOKEN = 't0k3n-SECRET';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 const B1 = 'b_0123abcd';
 const START: FakeTransition = { id: '31', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } };
 const ME = { accountId: 'acc-1', name: 'Ada Lovelace' };
@@ -44,12 +45,9 @@ function configure(on: boolean): void {
   process.env.BM_JIRA_TOKEN = on ? TOKEN : '';
 }
 
-/** A fresh fake, seeded, and a fresh `jira.json` holding the one board, per describe. */
+/** A fresh fake, seeded, per describe; `build` then makes the Jira settings hold the one board. */
 function prepare(name: string, opts: { on?: boolean } = {}): void {
   configure(opts.on ?? true);
-  file = join(dir, `${name}.json`);
-  process.env.BM_JIRA_FILE = file;
-  writeFileSync(file, JSON.stringify({ boards: [{ id: B1, name: 'Payments', roots: ['PAY-120'], queries: [], interval: '1m' }] }));
   fake = new FakeJira();
   const parent = { key: 'PAY-120', fields: { summary: 'Summary of PAY-120' } };
   fake.issues.set('PAY-120', makeRawIssue({ key: 'PAY-120', fields: { issuetype: { name: 'Epic', hierarchyLevel: 1, subtask: false } } }));
@@ -68,6 +66,7 @@ async function build(): Promise<void> {
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira', { boards: [{ id: B1, name: 'Payments', roots: ['PAY-120'], queries: [], interval: '1m' }] });
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   await poller.tick();

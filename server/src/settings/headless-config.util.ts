@@ -16,7 +16,7 @@ import type { HeadlessConfig, HeadlessSetting } from '../../../shared/types';
  * A file that exists but is not a valid config is `source: 'unreadable'`, and a write REFUSES to replace it (409, `HeadlessFileUnreadable`), where review.json's
  * writer replaces it silently. The tool reads such a file as "trim nothing", which is safe; the card shows the defaults, which are NOT what is in force. A
  * save from that card would turn a hand-edited list the person may still want into the defaults without them ever having seen it, so the repair is theirs to
- * make by hand — the same choice `dashboards-file.util.ts` made for dashboards.json.
+ * make by hand — the same choice `dashboards-file.util.ts` made for the dashboards file.
  */
 
 /** The file, or `BM_HEADLESS_FILE` when set — the same variable `orchestrate.mjs` reads, so one test points both at one temp file. */

@@ -13,7 +13,7 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
   on an execute's args, before the marker, when the lock TTL is at least 180 minutes, and into a `lowRiskAutoMerge` field on that verdict alone: `true`,
   `false`, or `"off: lock TTL <n> min < 180"`); the server reads it only to answer GET and to merge its own write. Reading has three outcomes — `ok`, `missing`
   (ENOENT: `haltAfter` 3, `maxPlans` 3, `maxPrs` 2, `lowRiskAutoMerge` false, `maxUsage` null, no resets) and `unreadable` — and UNREADABLE is an I/O error that
-  is not ENOENT, text that is not JSON, or JSON that is not a plain object (stricter than `jira.json`, which reads a non-object as empty: a hand-edit in flight
+  is not ENOENT, text that is not JSON, or JSON that is not a plain object (stricter than the Jira settings' import, which accepts a parsed non-object: a hand-edit in flight
   is not "3, no resets"). An unreadable file is never replaced — both POSTs throw `TickFileUnreadable` BEFORE any write and answer `409`, leaving the file
   byte-identical; `GET /api/ticks` answers `config.source: "unreadable"` with `haltAfter` 3 and the caps 3 and 2, `lowRiskAutoMerge` false and `maxUsage` null
   (off) for display only; and `tick.mjs decide` answers `idle`, so no project ticks until a person fixes it. `haltAfter` is an integer 1–10

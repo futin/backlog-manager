@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -20,6 +20,7 @@ import { COMMIT_RULE, DEFAULT_MODEL, DEFAULT_REVIEW_CONFIG, finishClause } from 
 import { RUN_STALE_MS, type ClaimRecord } from '../../shared/types';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 
 /**
@@ -129,13 +130,11 @@ describe('POST /api/agents/dispatch with a machine', () => {
   const execute = (over: Record<string, unknown> = {}) =>
     post({ itemPath: urn(31), action: 'execute', prompt: 'Use the backlog-execute skill on #31.', permissionMode: 'acceptEdits', ...over });
 
-  /** Writes the settings file (Pro, plus `pro` overrides) and boots the app. `bmUrl` / `url` default to the live stubs. */
+  /** Seeds the dashboards store (Pro, plus `pro` overrides) once the app is up. `bmUrl` / `url` default to the live stubs. */
   async function start(pro_: Record<string, unknown> = {}): Promise<void> {
-    mkdirSync(dirname(settingsFile), { recursive: true });
-    writeFileSync(
-      settingsFile,
-      JSON.stringify({ dashboards: [{ name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'], ...pro_ }] })
-    );
+    const seed = {
+      dashboards: [{ name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'], ...pro_ }]
+    };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(
@@ -150,6 +149,7 @@ describe('POST /api/agents/dispatch with a machine', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'dashboards', seed);
     app.get(GithubSource).settleMs = 0;
     // Seed the tracker cache the way a sweep would, then stand the poller down so no background tick races a case.
     const poller = app.get(TrackerPollerService);
@@ -229,6 +229,20 @@ describe('POST /api/agents/dispatch with a machine', () => {
     await execute({ base: 'main', machine: 'Nope' }).expect(400, { error: 'unknown machine "Nope"' });
     expect(spawnsOf(home)).toEqual([]);
     expect(spawnsOf(pro)).toEqual([]);
+  });
+
+  // The machine list is a gate: with the store down a launch is a 503 before ANY outbound call — Pro's dashboard, Pro's board and home's alike.
+  it('503s a launch to a remote while Mongo is down, and calls no dashboard and no board', async () => {
+    gitInit();
+    await start();
+    const asked = () => [...home.seen, ...pro.seen, ...board.seen].length;
+    const before = asked();
+    const res = await withMongoDown(app!, () => execute({ base: 'main', machine: 'Pro' }));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    expect(asked()).toBe(before);
+    expect(spawnsOf(pro)).toEqual([]);
+    expect(spawnsOf(home)).toEqual([]);
   });
 
   it('400s a files-backed project on a remote', async () => {

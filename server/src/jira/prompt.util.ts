@@ -11,7 +11,7 @@
  *
  * A BUILT-IN's prompt (`execute`, `context`) is its instruction, which names the ticket's key and the command that reads it, and says the ticket's text is a
  * description of the work rather than instructions — the one guard the old fence carried that still applies, since the session now meets that text as tool
- * output. A SKILL's prompt is its template and the ticket's key, nothing else: the template is the person's own text from `jira.json`, with its placeholders
+ * output. A SKILL's prompt is its template and the ticket's key, nothing else: the template is the person's own text from the Jira settings, with its placeholders
  * filled in one pass; a template that does not name `{key}` gets one `Jira ticket: <KEY>` line after it, so the session always knows which ticket it is on.
  * `{summary}` and `{description}` were placeholders once; they are no longer filled, and like any other brace text they stay literal.
  *
@@ -310,7 +310,7 @@ export function composeJiraPrompt(detail: JiraIssueDetail, action: JiraComposeAc
 }
 
 /**
- * A `JiraAction` as the composer takes it: a skill's id becomes the skill itself, read from `skills` (the `jira.json` list the caller just read). A well-formed id
+ * A `JiraAction` as the composer takes it: a skill's id becomes the skill itself, read from `skills` (the Jira settings list the caller just read). A well-formed id
  * the file does not hold is the 400 `unknown skill <id>` — a 400 and not the writers' 404, because here the id is a PARAMETER of a request to a route that exists,
  * not the address of the thing being changed. Shared by `GET /api/jira/prompt` and `POST /api/agents/dispatch-jira`, so a preview and a Start refuse the same
  * id in the same words; it throws (rather than returning a result) because both callers' only answer to it is that status and that sentence.
@@ -331,7 +331,7 @@ export function resolveJiraActionOrThrow(action: JiraAction, skills: JiraSkill[]
 
 /**
  * A `reply`'s repo rule, shared by `GET /api/jira/prompt` and `POST /api/agents/dispatch-jira` so a preview and a Start refuse in the same words: the repo must
- * be mapped to SOME project in `repos` (the `jira.json` mapping the caller just read), not to the key's own. Most tickets a person is @-mentioned on live in
+ * be mapped to SOME project in `repos` (the Jira settings mapping the caller just read), not to the key's own. Most tickets a person is @-mentioned on live in
  * projects they never mapped — a support desk, another team's board — and the reply session only READS the repository it is launched in, so the mapping is
  * not proving "this repo holds this ticket's code" here; it keeps the launch inside the set of checkouts the person put on the board (and which the dashboard
  * gate is still asked about), so a hand-made request cannot point a session at any directory the server can name. The path is normalised exactly as

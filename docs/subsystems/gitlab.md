@@ -3,7 +3,7 @@
 The read-only GitLab connection ([spec](../superpowers/specs/2026-11-12-gitlab-connection-design.md), mocks under
 [`2026-11-12-gitlab-connection-mockups/`](../superpowers/specs/2026-11-12-gitlab-connection-mockups/)): the board shows, per Jira ticket, the merge requests
 that carry its key and where each one stands — open, its pipeline, merged or closed. It is not a source and not a third tracker. It writes nothing to
-GitLab, and its one file on disk is its one setting, `settings/gitlab-sync.json` — how often the poller sweeps (#527, below); what it polls is still derived
+GitLab, and its one stored value is its one setting, the `gitlab-sync` document in MongoDB — how often the poller sweeps (#527, below); what it polls is still derived
 from the repos Jira › Setup › Repositories already maps.
 
 `server/src/gitlab/` is the fourth outbound-calling module, after `agents/`, `tracker/` and `jira/`, and the only one that talks to GitLab. The rules it
@@ -29,13 +29,13 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 | `review.util.ts`        | `foldReview` — discussions into `GitlabReview` facts; `isTrigger`, `parseSeverity`, `countAddedCommits`. Pure, no clock                 |
 | `mapping.util.ts`       | `resolveGitlabProjects` (Jira repos → GitLab projects via `origin`, and per Jira key the checkouts that did: `repos`), `mrKeys`, `foldPipeline`, `foldMrState` |
 | `poller.service.ts`     | `GitlabPollerService` — the MR cache, the identity, the state, the 429 window, `payload()`, `sweepNow()`, `findMr`, `reposFor`             |
-| `sync-config.util.ts`   | `gitlabSyncFile`, `readGitlabInterval`, `writeGitlabInterval`, `GitlabSyncUnreadableError` — `settings/gitlab-sync.json`, the sweep cadence |
+| `gitlab-sync.repository.ts` | `GitlabSyncRepository` — the `gitlab-sync` settings document, the sweep cadence; `sync-config.util.ts` keeps `gitlabSyncFile` and the interval parse, the import's source |
 | `gitlab.controller.ts`  | `GET /api/gitlab`, `POST /api/gitlab/sweep`, `POST /api/gitlab/sync`                                                                   |
 | `gitlab.module.ts`      | imports `JiraModule` for `JiraLiveService`'s `onReposChanged` listener list                                                             |
 
 ## Mapping
 
-Each sweep reads `readJiraConfig().repos` (`{ JIRA_KEY: [repo paths] }`) fresh, reads every repo's `origin` with `runGit remote get-url` — the module's one
+Each sweep reads `JiraConfigRepository.read().repos` (`{ JIRA_KEY: [repo paths] }`) fresh, reads every repo's `origin` with `runGit remote get-url` — the module's one
 git call, a read — and keeps the remotes on the site. Two Jira keys on one repo, or two checkouts of one project, collapse to one target carrying both keys,
 so a project is polled once. A remote that parsed but is on another host lands in `foundHosts` (the Sources row's "no mapped repository is on <site> —
 found github.com"); one that could not be read or parsed is an `origin` problem, named by the repo's basename only.
@@ -49,14 +49,12 @@ A `setTimeout` chain, the tracker poller's shape, with an immediate sweep on `ar
 (`JiraLiveService.onReposChanged`, never awaited by the save) and from the sweep route; a sweep that maps zero projects on the site disarms, and an `arm()`
 that lands mid-sweep re-arms after it. One sweep is in flight at a time and every caller joins it; `armed` is a timer, a flight or `parked`.
 
-**The cadence is a setting** (#527): `settings/gitlab-sync.json`, `{ "interval": "15s" | "1m" | "5m" | "off" }` — `SYNC_INTERVALS`, the same four tokens
-GitHub's sync and a Jira board use — picked on Jira › Setup's `GitLab` card and `DEFAULT_GITLAB_INTERVAL` (`1m`) when the file is missing, unreadable or holds
-anything else. One value per machine, not per repo, because one sweep reads every mapped project. `schedule()` reads it fresh (`readGitlabInterval`,
-`sync-config.util.ts`) every time it sets the next timer, so a hand edit takes effect at the next sweep; an open 429 window still pushes the timer past
+**The cadence is a setting** (#527): the `gitlab-sync` settings document (`GitlabSyncRepository`; `settings/gitlab-sync.json` is only the first-boot import's source), `{ "interval": "15s" | "1m" | "5m" | "off" }` — `SYNC_INTERVALS`, the same four tokens
+GitHub's sync and a Jira board use — picked on Jira › Setup's `GitLab` card and `DEFAULT_GITLAB_INTERVAL` (`1m`) when nothing is stored, the database is unavailable or the value is
+anything else. One value per machine, not per repo, because one sweep reads every mapped project. `schedule()` reads it fresh (`GitlabSyncRepository.readInterval`) every time it sets the next timer, so a change takes effect at the next sweep; an open 429 window still pushes the timer past
 `retryAt`. `off` sets no timer and marks the poller `parked`: still armed, so `Sync now` and a repos save still sweep (the cold-boot sweep still runs
 too, since `arm()` sweeps before it schedules), and the status keeps reading `connected` — only the automatic sweeps stop. `POST /api/gitlab/sync`
-`{ interval }` is the file's one writer (`writeGitlabInterval`, through `writeJsonAtomic`, a file that exists but does not parse refused with a 409 and left
-byte-identical); after a write it calls `reschedule()`, which drops a pending timer (or the parked mark) and schedules again from the new value, so a change
+`{ interval }` is the setting's one writer (`GitlabSyncRepository.writeInterval`, a compare-and-set: a lost race is a 409, an unavailable database or a refused import a 503, nothing written); after a write it calls `reschedule()`, which drops a pending timer (or the parked mark) and schedules again from the new value, so a change
 takes effect now, not after the old interval runs out. It does nothing while a sweep is in flight (that sweep's `finally` schedules from the new value) or
 while the poller is disarmed. The status carries the effective value as `interval`, in every state.
 
@@ -111,9 +109,8 @@ click, so a review is decided on the age of the last read and the sheet's half i
 - **`POST /api/gitlab/sweep`** (`SameOriginPostGuard`) → `arm()`, then `sweepNow()`: 200 `{ ok: true }`, 409 when not armed, 429 with `retryAt` inside the
   window. It waits for the sweep up to `GITLAB_SWEEP_WAIT_MS`, then answers 200 and lets the sweep finish behind it. The Sources row's Read again calls it
   beside the GitHub and Jira sweeps (`lib/sweep.ts`).
-- **`POST /api/gitlab/sync`** `{ interval }` (`SameOriginPostGuard`) → writes `gitlab-sync.json` and calls `reschedule()`, answering 200 `{ interval }` read
-  back from the file: 400 for a body that is not an object or an interval outside `SYNC_INTERVALS`, 409 for a file that exists but does not parse (left
-  untouched). Allowed while GitLab is unconfigured. [The poller](#the-poller) has the cadence rules.
+- **`POST /api/gitlab/sync`** `{ interval }` (`SameOriginPostGuard`) → writes the `gitlab-sync` document and calls `reschedule()`, answering 200 `{ interval }` read
+  back from it: 400 for a body that is not an object or an interval outside `SYNC_INTERVALS`, 409 for a lost compare-and-set, 503 for an unavailable database. Allowed while GitLab is unconfigured. [The poller](#the-poller) has the cadence rules.
 
 ## The client half
 

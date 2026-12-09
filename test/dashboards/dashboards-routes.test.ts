@@ -1,21 +1,26 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import type { Connection } from 'mongoose';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { DashboardsService } from '../../server/src/agents/dashboards/dashboards.service';
+import { MigrationService } from '../../server/src/database/migration.service';
 import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { SettingsRepository } from '../../server/src/settings/settings.repository';
+import { resetStore, seedStore, withMongoDown } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
 import type { DashboardsView, HomeUsageReading } from '../../shared/types';
 
 /**
- * `GET /api/dashboards` and its four guarded POSTs end to end through a real `AppModule`, over a throwaway `dashboards.json` (`BM_DASHBOARDS_FILE`) — the path
- * the service reads per call, so every case points it at its own directory before the app is built. The two tokens below are the values the leak assertion
+ * `GET /api/dashboards` and its four guarded POSTs end to end through a real `AppModule`, over the `dashboards` settings document — each case seeds it (`writeFixture`, applied once the app is
+ * up) after a reset, because the suite file's cases share one database. `BM_DASHBOARDS_FILE` points at a path that does not exist, so no real file is ever imported. The two tokens below are the values the leak assertion
  * greps for: they are set in the environment, so a response that so much as echoed `process.env` would carry them (Review Focus 3).
  */
 
@@ -28,6 +33,7 @@ describe('the dashboards settings routes', () => {
   let app: INestApplication | undefined;
   let tmpRoot: string;
   let file: string;
+  let pending: unknown;
   const env = { ...process.env };
 
   async function createApp(): Promise<INestApplication> {
@@ -39,6 +45,12 @@ describe('the dashboards settings routes', () => {
     await created.init();
     await listenLoopback(created);
     app = created;
+    // The shared database remembers the previous case: connect, run the import pass, start from a clean store, then seed what the case asked for.
+    await created.get<Connection>(getConnectionToken()).asPromise();
+    await created.get(MigrationService).run();
+    await resetStore(created, 'dashboards');
+    if (pending !== undefined) await seedStore(created, 'dashboards', pending);
+    pending = undefined;
     return created;
   }
 
@@ -52,15 +64,17 @@ describe('the dashboards settings routes', () => {
     request(app!.getHttpServer())
       .post(`/api/dashboards${path}`)
       .send(body as object);
+  /** What the case wants stored: seeded by the next `createApp`, after its reset. */
   const writeFixture = (raw: unknown): void => {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify(raw, null, 2));
+    pending = raw;
   };
-  const onDisk = (): { order: string[]; dashboards: { name: string }[]; strategy: string; threshold: number } => JSON.parse(readFileSync(file, 'utf8'));
+  const onDisk = async (): Promise<{ order: string[]; dashboards: { name: string }[]; strategy: string; threshold: number }> =>
+    ((await app!.get(SettingsRepository).get('dashboards'))?.value ?? {}) as never;
 
   beforeEach(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), 'bm-dashboards-routes-'));
     file = join(tmpRoot, 'settings', 'dashboards.json');
+    pending = undefined;
     process.env.BM_DASHBOARDS_FILE = file;
     process.env.BM_AGENTS_TOKEN = HOME_TOKEN;
     process.env.BM_AGENTS_URL = 'http://home-dash.test:4173';
@@ -76,7 +90,7 @@ describe('the dashboards settings routes', () => {
   });
 
   describe('GET', () => {
-    it('with no file answers the default: home only, its token set, order [home]', async () => {
+    it('with nothing stored answers the default: home only, its token set, order [home]', async () => {
       const body = await get();
       expect(body.source).toBe('default');
       expect(body.file).toBe(file);
@@ -120,14 +134,6 @@ describe('the dashboards settings routes', () => {
       }
     });
 
-    it('an unreadable file answers source unreadable with no remotes', async () => {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, '{ not json');
-      const body = await get();
-      expect(body.source).toBe('unreadable');
-      expect(body.dashboards).toEqual([]);
-      expect(body.order).toEqual(['home']);
-    });
   });
 
   describe('GET /usage', () => {
@@ -158,10 +164,10 @@ describe('the dashboards settings routes', () => {
     it('a duplicate name in another case, without replaces, is a 400 and writes nothing', async () => {
       await createApp();
       await post('/entries', { entry: pro }).expect(200);
-      const before = readFileSync(file, 'utf8');
+      const before = JSON.stringify(await onDisk());
       const res = await post('/entries', { entry: { ...pro, name: 'pro' } }).expect(400);
       expect(res.body.error).toBe('a dashboard named "pro" already exists');
-      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(JSON.stringify(await onDisk())).toBe(before);
     });
 
     it('the same name again is an upsert: the entry is updated in place', async () => {
@@ -175,10 +181,10 @@ describe('the dashboards settings routes', () => {
     it('a ninth entry is a 400 `at most 8 dashboards` and writes nothing', async () => {
       await createApp();
       for (let i = 1; i <= 8; i++) await post('/entries', { entry: { ...pro, name: `M${i}`, host: `m${i}` } }).expect(200);
-      const before = readFileSync(file, 'utf8');
+      const before = JSON.stringify(await onDisk());
       const res = await post('/entries', { entry: { ...pro, name: 'M9', host: 'm9' } }).expect(400);
       expect(res.body.error).toBe('at most 8 dashboards');
-      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(JSON.stringify(await onDisk())).toBe(before);
     });
 
     it('an eighth entry already present can still be edited', async () => {
@@ -195,7 +201,7 @@ describe('the dashboards settings routes', () => {
       const res = await post('/entries', { entry: { ...pro, name: 'Laptop' }, replaces: 'Pro' }).expect(200);
       expect(res.body.dashboards.map((d: { name: string }) => d.name)).toEqual(['Laptop', 'Studio']);
       expect(res.body.order).toEqual(['Studio', 'home', 'Laptop']);
-      expect(onDisk().order).toEqual(['Studio', 'home', 'Laptop']);
+      expect((await onDisk()).order).toEqual(['Studio', 'home', 'Laptop']);
     });
 
     it('a rename onto another entry that exists is a 400; onto itself in another case is allowed', async () => {
@@ -220,11 +226,6 @@ describe('the dashboards settings routes', () => {
       expect((await post('/entries', {}).expect(400)).body.error).toBe('entry must be an object');
     });
 
-    it('leaves no temp file beside the dashboards file', async () => {
-      await createApp();
-      await post('/entries', { entry: pro }).expect(200);
-      expect(readdirSync(dirname(file))).toEqual(['dashboards.json']);
-    });
   });
 
   describe('POST /entries/delete', () => {
@@ -235,7 +236,7 @@ describe('the dashboards settings routes', () => {
       const res = await post('/entries/delete', { name: 'Pro' }).expect(200);
       expect(res.body.dashboards).toEqual([]);
       expect(res.body.order).toEqual(['home']);
-      expect(onDisk().order).toEqual(['home']);
+      expect((await onDisk()).order).toEqual(['home']);
     });
 
     it('an unknown name is a 404 and a non-string one a 400', async () => {
@@ -274,7 +275,7 @@ describe('the dashboards settings routes', () => {
       await post('/entries', { entry: pro }).expect(200);
       const res = await post('/settings', { order: ['Pro', 'home'], strategy: 'runway', threshold: 65 }).expect(200);
       expect(res.body).toMatchObject({ order: ['Pro', 'home'], strategy: 'runway', threshold: 65 });
-      expect(onDisk()).toMatchObject({ order: ['Pro', 'home'], strategy: 'runway', threshold: 65 });
+      expect((await onDisk())).toMatchObject({ order: ['Pro', 'home'], strategy: 'runway', threshold: 65 });
     });
   });
 
@@ -312,7 +313,7 @@ describe('the dashboards settings routes', () => {
     const invalid = { name: 'Bad', url: 'not a url' };
     const dupe = { ...pro, name: 'ALPHA', host: 'alpha-dupe' };
     const fixture = { dashboards: [alpha, invalid, dupe], order: ['alpha', 'home'], home: { flavour: 'kept' }, note: 'keep me' };
-    const disk = (): Record<string, unknown> & { dashboards: Record<string, unknown>[] } => JSON.parse(readFileSync(file, 'utf8'));
+    const disk = async (): Promise<Record<string, unknown> & { dashboards: Record<string, unknown>[] }> => (await onDisk()) as never;
 
     const view = async (): Promise<DashboardsView> => (await request(app!.getHttpServer()).get('/api/dashboards').expect(200)).body as DashboardsView;
 
@@ -321,7 +322,7 @@ describe('the dashboards settings routes', () => {
       await createApp();
       const res = await post('/settings', { threshold: 42 }).expect(200);
       expect(res.body.dashboards.map((d: { name: string }) => d.name)).toEqual(['alpha']);
-      const after = disk();
+      const after = await disk();
       expect(after.dashboards).toEqual(fixture.dashboards);
       expect(after.note).toBe('keep me');
       expect(after.home).toEqual({ flavour: 'kept' });
@@ -332,7 +333,7 @@ describe('the dashboards settings routes', () => {
       writeFixture(fixture);
       await createApp();
       await post('/home', { label: 'Max' }).expect(200);
-      const after = disk();
+      const after = await disk();
       expect(after.home).toEqual({ flavour: 'kept', label: 'Max' });
       expect(after.dashboards).toEqual(fixture.dashboards);
       expect(after.note).toBe('keep me');
@@ -342,7 +343,7 @@ describe('the dashboards settings routes', () => {
       writeFixture(fixture);
       await createApp();
       await post('/entries', { entry: { ...pro, name: 'beta', host: 'beta-host' } }).expect(200);
-      const after = disk();
+      const after = await disk();
       expect(after.dashboards.slice(0, 3)).toEqual(fixture.dashboards);
       expect(after.dashboards[3]).toMatchObject({ name: 'beta', host: 'beta-host' });
       expect(after.note).toBe('keep me');
@@ -354,7 +355,7 @@ describe('the dashboards settings routes', () => {
       writeFixture(fixture);
       await createApp();
       await post('/entries', { entry: { ...alpha, name: 'gamma' }, replaces: 'alpha' }).expect(200);
-      const after = disk();
+      const after = await disk();
       expect(after.dashboards.map((d) => d.name)).toEqual(['gamma', 'Bad']);
       expect(after.dashboards[1]).toEqual(invalid);
       expect(after.order).toEqual(['gamma', 'home']);
@@ -366,7 +367,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [box, { ...pro, name: 'box', host: 'box-dupe' }] });
       await createApp();
       await post('/entries', { entry: { ...box, name: 'Cox' }, replaces: 'Box' }).expect(200);
-      expect(disk().dashboards.map((d) => d.name)).toEqual(['Cox']);
+      expect((await disk()).dashboards.map((d) => d.name)).toEqual(['Cox']);
       expect((await view()).dashboards.map((d) => d.name)).toEqual(['Cox']);
     });
 
@@ -376,7 +377,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [box, { ...pro, name: 'box', host: 'box-dupe' }, dev] });
       await createApp();
       await post('/entries', { entry: { ...box, host: 'box-new' } }).expect(200);
-      expect(disk().dashboards).toEqual([{ ...box, host: 'box-new' }, dev]);
+      expect((await disk()).dashboards).toEqual([{ ...box, host: 'box-new' }, dev]);
     });
 
     it('a case-only rename over [Pro, pro] is the same entry: no 400, and only PRO is left', async () => {
@@ -384,7 +385,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [p1, { ...pro, name: 'pro', host: 'pro-dupe' }] });
       await createApp();
       await post('/entries', { entry: { ...p1, name: 'PRO' }, replaces: 'Pro' }).expect(200);
-      expect(disk().dashboards.map((d) => d.name)).toEqual(['PRO']);
+      expect((await disk()).dashboards.map((d) => d.name)).toEqual(['PRO']);
     });
 
     it('a rename leaves an invalid row and a past-the-cap row of other names byte-identical', async () => {
@@ -394,7 +395,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [...eight, bad, ninth] });
       await createApp();
       await post('/entries', { entry: { ...eight[0], name: 'Renamed' }, replaces: 'M1' }).expect(200);
-      expect(disk().dashboards).toEqual([{ ...eight[0], name: 'Renamed' }, ...eight.slice(1), bad, ninth]);
+      expect((await disk()).dashboards).toEqual([{ ...eight[0], name: 'Renamed' }, ...eight.slice(1), bad, ninth]);
     });
 
     // #420 reverses #349's delete: a name is one machine case-insensitively, so a delete removes every raw row of that name — the shadowed duplicate
@@ -403,7 +404,7 @@ describe('the dashboards settings routes', () => {
       writeFixture(fixture);
       await createApp();
       await post('/entries/delete', { name: 'alpha' }).expect(200);
-      const after = disk();
+      const after = await disk();
       expect(after.dashboards).toEqual([invalid]);
       expect(after.order).toEqual(['home']);
       expect(after.note).toBe('keep me');
@@ -411,13 +412,13 @@ describe('the dashboards settings routes', () => {
       expect((await view()).dashboards).toEqual([]);
     });
 
-    it('a delete naming the drawn row in another case is a 404, and the file is byte-identical', async () => {
+    it('a delete naming the drawn row in another case is a 404, and the document is unchanged', async () => {
       writeFixture(fixture);
       await createApp();
-      const before = readFileSync(file, 'utf8');
+      const before = JSON.stringify(await onDisk());
       const res = await post('/entries/delete', { name: 'ALPHA' }).expect(404);
       expect(res.body.error).toBe('no dashboard named "ALPHA"');
-      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(JSON.stringify(await onDisk())).toBe(before);
     });
 
     it('a delete removes a half-broken row of the same name on either side of the kept row', async () => {
@@ -426,7 +427,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [{ name: 'box', url: 'not a url' }, box, { name: 'BOX', url: 'not a url' }, beta] });
       await createApp();
       await post('/entries/delete', { name: 'Box' }).expect(200);
-      expect(disk().dashboards).toEqual([beta]);
+      expect((await disk()).dashboards).toEqual([beta]);
     });
 
     it('a delete leaves every row the name match must not touch, in order', async () => {
@@ -435,7 +436,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [box, ...rest] });
       await createApp();
       await post('/entries/delete', { name: 'Box' }).expect(200);
-      expect(disk().dashboards).toEqual(rest);
+      expect((await disk()).dashboards).toEqual(rest);
     });
 
     it('a delete removes a duplicate of that name past the cap too', async () => {
@@ -443,7 +444,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: [...eight, { ...pro, name: 'm1', host: 'm1-dupe' }] });
       await createApp();
       await post('/entries/delete', { name: 'M1' }).expect(200);
-      expect(disk().dashboards).toEqual(eight.slice(1));
+      expect((await disk()).dashboards).toEqual(eight.slice(1));
       expect((await view()).dashboards.map((d) => d.name)).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8']);
     });
 
@@ -453,7 +454,7 @@ describe('the dashboards settings routes', () => {
       writeFixture({ dashboards: nine });
       await createApp();
       await post('/entries/delete', { name: 'M1' }).expect(200);
-      expect(disk().dashboards).toEqual(nine.slice(1));
+      expect((await disk()).dashboards).toEqual(nine.slice(1));
       expect((await view()).dashboards.map((d) => d.name)).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9']);
     });
 
@@ -463,29 +464,7 @@ describe('the dashboards settings routes', () => {
       await createApp();
       const res = await post('/settings', { threshold: 55 }).expect(200);
       expect(res.body.dashboards).toHaveLength(8);
-      expect(disk().dashboards).toEqual(nine);
-    });
-  });
-
-  describe('an unreadable file', () => {
-    it('is a 409 naming the file on every POST, and its bytes are never touched', async () => {
-      mkdirSync(dirname(file), { recursive: true });
-      const bytes = '{ "dashboards": [ oops';
-      writeFileSync(file, bytes);
-      await createApp();
-      const posts: [string, unknown][] = [
-        ['/entries', { entry: pro }],
-        ['/entries/delete', { name: 'Pro' }],
-        ['/home', { label: 'Max' }],
-        ['/settings', { threshold: 70 }]
-      ];
-      for (const [path, body] of posts) {
-        const res = await post(path, body).expect(409);
-        expect(res.body.error).toContain(file);
-      }
-      expect(readFileSync(file, 'utf8')).toBe(bytes);
-      expect(existsSync(file)).toBe(true);
-      expect(readdirSync(dirname(file))).toEqual(['dashboards.json']);
+      expect((await disk()).dashboards).toEqual(nine);
     });
   });
 
@@ -498,10 +477,10 @@ describe('the dashboards settings routes', () => {
       svc = (await createApp()).get(DashboardsService);
     });
 
-    it('machines() is home first, then the remotes in configured order, with the cfg each is called through', () => {
+    it('machines() is home first, then the remotes in configured order, with the cfg each is called through', async () => {
       process.env.BM_AGENTS = 'on';
       process.env.BM_AGENTS_TOKEN_STUDIO = 'tok-studio-789';
-      const machines = svc.machines();
+      const machines = await svc.machines();
       expect(machines.map((m) => m.id)).toEqual(['home', 'Pro', 'Studio']);
       expect(machines[0]).toMatchObject({
         label: 'Home',
@@ -520,40 +499,43 @@ describe('the dashboards settings routes', () => {
       expect(machines[2].cfg.token).toBe('tok-studio-789');
     });
 
-    it('a remote with no token env var has an empty token, not an error; a remote is enabled exactly when home is', () => {
+    it('a remote with no token env var has an empty token, not an error; a remote is enabled exactly when home is', async () => {
       delete process.env.BM_AGENTS;
-      const [home, , studioMachine] = svc.machines();
+      const [home, , studioMachine] = await svc.machines();
       expect(studioMachine.cfg.token).toBe('');
       expect(home.cfg.enabled).toBe(false);
       expect(studioMachine.cfg.enabled).toBe(false);
     });
 
-    it('machine() resolves undefined and any case of home to home, a remote by id, and a stranger to null', () => {
-      expect(svc.machine(undefined)?.id).toBe('home');
-      expect(svc.machine('HOME')?.id).toBe('home');
-      expect(svc.machine('Pro')?.id).toBe('Pro');
-      expect(svc.machine('nope')).toBeNull();
+    it('machine() resolves undefined and any case of home to home, a remote by id, and a stranger to null', async () => {
+      expect((await svc.machine(undefined))?.id).toBe('home');
+      expect((await svc.machine('HOME'))?.id).toBe('home');
+      expect((await svc.machine('Pro'))?.id).toBe('Pro');
+      expect(await svc.machine('nope')).toBeNull();
     });
 
-    it('byHost() matches a remote host exactly, and never home or a stranger', () => {
-      expect(svc.byHost('pro-mac')?.id).toBe('Pro');
-      expect(svc.byHost('studio-mini')?.id).toBe('Studio');
-      expect(svc.byHost('ghost')).toBeNull();
-      expect(svc.byHost(undefined)).toBeNull();
+    it('byHost() matches a remote host exactly, and never home or a stranger', async () => {
+      expect((await svc.byHost('pro-mac'))?.id).toBe('Pro');
+      expect((await svc.byHost('studio-mini'))?.id).toBe('Studio');
+      expect(await svc.byHost('ghost')).toBeNull();
+      expect(await svc.byHost(undefined)).toBeNull();
     });
 
-    it('settings() reads the file per call', () => {
-      expect(svc.settings()).toEqual({ order: ['home', 'Pro', 'Studio'], strategy: 'prefer', threshold: 80 });
-      writeFixture({ dashboards: [pro, studio], order: ['Studio', 'home', 'Pro'], strategy: 'headroom', threshold: 55 });
-      expect(svc.settings()).toEqual({ order: ['Studio', 'home', 'Pro'], strategy: 'headroom', threshold: 55 });
+    it('settings() reads the stored document per call', async () => {
+      expect(await svc.settings()).toEqual({ order: ['home', 'Pro', 'Studio'], strategy: 'prefer', threshold: 80 });
+      await seedStore(app!, 'dashboards', { dashboards: [pro, studio], order: ['Studio', 'home', 'Pro'], strategy: 'headroom', threshold: 55 });
+      expect(await svc.settings()).toEqual({ order: ['Studio', 'home', 'Pro'], strategy: 'headroom', threshold: 55 });
     });
 
-    it('an unreadable file leaves home alone (fail closed) and default settings', () => {
-      writeFileSync(file, 'garbage');
-      expect(svc.machines().map((m) => m.id)).toEqual(['home']);
-      expect(svc.byHost('pro-mac')).toBeNull();
-      expect(svc.machine('Pro')).toBeNull();
-      expect(svc.settings()).toEqual({ order: ['home'], strategy: 'prefer', threshold: 80 });
+    it('with the store down machines() is a 503, and homeAloneWhileDown reads home alone (fail closed)', async () => {
+      await withMongoDown(app!, async () => {
+        await expect(svc.machines()).rejects.toThrow('database unavailable');
+        await expect(svc.settings()).rejects.toThrow('database unavailable');
+        expect((await svc.machines(process.env, { homeAloneWhileDown: true })).map((m) => m.id)).toEqual(['home']);
+        expect(await svc.byHost('pro-mac', process.env, { homeAloneWhileDown: true })).toBeNull();
+        expect(await svc.machine('Pro', process.env, { homeAloneWhileDown: true })).toBeNull();
+        expect((await svc.machine(undefined, process.env, { homeAloneWhileDown: true }))?.id).toBe('home');
+      });
     });
   });
 });

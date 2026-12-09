@@ -9,7 +9,8 @@ import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
+import { readyStore } from '../helpers/mongo';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FAKE_REPO, FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
@@ -47,7 +48,6 @@ beforeEach(async () => {
   delete process.env.BM_ALLOWED_HOSTS;
   const settings = mkdtempSync(join(tmpdir(), 'bm-prs-write-'));
   dirs.push(settings);
-  process.env.BM_TRACKER_SYNC_FILE = join(settings, 'tracker-sync.json');
 
   gh = new FakeGithub();
   gh.addPr(FAKE_REPO, { number: 7, headRefOid: A });
@@ -65,6 +65,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
   // The poller arms itself at bootstrap (github projects and a token): one awaited tick, disarmed, and the log cleared — every call from here is the case's.
   const poller = app.get(TrackerPollerService);
   await poller.tick();
@@ -270,7 +271,7 @@ describe('POST /api/prs/update-branch', () => {
 
 describe('the PR write refusals', () => {
   it('sync off refuses every PR write on that repo with no outbound call, and the list still shows its PRs', async () => {
-    writeSyncInterval('futin/y', 'off');
+    await app.get(TrackerSyncRepository).write('futin/y', 'off');
 
     const refusals = [
       await post('merge', { repo: 'futin/y', number: 12, method: 'squash', headSha: B }),
