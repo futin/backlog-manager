@@ -9,8 +9,8 @@ import type { OrchestratorRun } from '../../../shared/types';
  * pause-control.util.ts — `~/.backlog-manager/settings/orchestrator-control/
  * <encodeURIComponent(project)>.json`, the pause request (task-17).
  *
- * This is one of the few files this server still writes (the watchdog config
- * moved into Mongo), and it is unlike the settings in the way that matters: they are written
+ * This is one of the few files this server still writes (the watchdog
+ * config and the other settings live in Mongo now), and it is unlike them in the way that matters: they are written
  * here and read here, while this file is written here and read by
  * `skills/backlog-orchestrate/tools/orchestrate.mjs` at its two dispatch
  * gates. It is the one file in this system that travels server → tool;
