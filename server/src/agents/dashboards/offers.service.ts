@@ -46,8 +46,8 @@ export class OffersService {
   ) {}
 
   async offers(project: string, nowMs: number = Date.now()): Promise<ProjectOffers> {
-    const machines = this.dashboards.machines();
-    const { order, strategy, threshold } = this.dashboards.settings();
+    const machines = await this.dashboards.machines();
+    const { order, strategy, threshold } = await this.dashboards.settings();
     const repo = this.repoOf(project);
 
     if (repo === null || machines.length === 1) {

@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -14,6 +14,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { EFFORTS, MODELS } from '../../shared/agent';
 import type { MachineOffer, ProjectOffers } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
 
 /**
@@ -121,7 +122,6 @@ const askedForUsage = (s: Stub): boolean => s.seen.some((r) => USAGE_ROUTES.incl
 
 describe('GET /api/dashboards/offers', () => {
   let app: INestApplication | undefined;
-  let file: string;
   let tracker: string;
   let files: string;
   const env = { ...process.env };
@@ -133,13 +133,6 @@ describe('GET /api/dashboards/offers', () => {
   const byId = (o: ProjectOffers, id: string): MachineOffer => o.machines.find((m) => m.machine === id)!;
 
   async function start(dashboards: { url: string; bmUrl: string }[] | null, extra: Record<string, unknown> = {}): Promise<void> {
-    if (dashboards !== null) {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(
-        file,
-        JSON.stringify({ dashboards: dashboards.map((d) => ({ name: 'Pro', url: d.url, bmUrl: d.bmUrl, host: 'pro-mac' })), ...extra }, null, 2)
-      );
-    }
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(
@@ -152,14 +145,18 @@ describe('GET /api/dashboards/offers', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(
+      app,
+      'dashboards',
+      dashboards === null ? undefined : { dashboards: dashboards.map((d) => ({ name: 'Pro', url: d.url, bmUrl: d.bmUrl, host: 'pro-mac' })), ...extra }
+    );
   }
 
   beforeEach(() => {
     const root = mkdtempSync(join(tmpdir(), 'bm-offers-'));
-    file = join(root, 'settings', 'dashboards.json');
     tracker = makeProject('bm', [], JSON.stringify({ kind: 'github', repo: REPO }));
     files = makeProject('plain', []);
-    process.env.BM_DASHBOARDS_FILE = file;
+    process.env.BM_DASHBOARDS_FILE = join(root, 'settings', 'dashboards.json');
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_TOKEN = HOME_TOKEN;
     process.env.BM_AGENTS_TOKEN_PRO = PRO_TOKEN;
@@ -413,7 +410,7 @@ describe('GET /api/dashboards/offers', () => {
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, reason: 'futin/backlog-manager is not registered on Pro' });
-    const proM = app!.get(DashboardsService, { strict: false }).machines()[1];
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
     await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({
       reason: 'futin/backlog-manager is not registered on Pro'
     });
@@ -426,7 +423,7 @@ describe('GET /api/dashboards/offers', () => {
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro').offered).toBe(true);
-    const proM = app!.get(DashboardsService, { strict: false }).machines()[1];
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
     await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
   });
 
@@ -466,7 +463,7 @@ describe('GET /api/dashboards/offers', () => {
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
-    const machines = app!.get(DashboardsService, { strict: false }).machines();
+    const machines = await app!.get(DashboardsService, { strict: false }).machines();
     const [homeM, proM] = machines;
     await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
     await expect(svc.remotePath(tracker, homeM)).resolves.toEqual({ path: tracker });
@@ -480,7 +477,7 @@ describe('GET /api/dashboards/offers', () => {
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
-    const proM = app!.get(DashboardsService, { strict: false }).machines()[1];
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
     await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ reason: 'sync is off for futin/backlog-manager on Pro' });
   });
 });

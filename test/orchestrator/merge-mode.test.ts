@@ -8,6 +8,7 @@ import request from 'supertest';
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { MERGE_MODES, RUN_IN_PROGRESS_CODE } from '../../shared/types';
@@ -110,6 +111,7 @@ describe('POST /api/agents/orchestrate — mergeMode', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'dashboards');
   });
 
   afterEach(async () => {

@@ -78,7 +78,7 @@ export class ItemsAbortService {
     private readonly dispatches: DispatchRecordsService,
     /** For `syncOffBlock` alone (#17) — see the first check in `abort`. */
     private readonly poller: TrackerPollerService,
-    /** Which machine's dashboard a stop is sent to (multi-dashboard task 7) — see "Which machine" above. Reads the machine file per call, nothing cached. */
+    /** Which machine's dashboard a stop is sent to (multi-dashboard task 7) — see "Which machine" above. Reads the stored machine list per call, nothing cached; with the store down it reads as home alone (Stop and release proceed). */
     private readonly dashboards: DashboardsService
   ) {}
 
@@ -113,12 +113,12 @@ export class ItemsAbortService {
     const record = this.dispatches.get(holder.session);
     let target: Machine | null = null;
     if (record !== null) {
-      target = this.dashboards.machine(record.machine);
+      target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
       if (target === null) {
         throw new HttpException({ error: `${id} was dispatched to ${record.machine}, which is no longer configured` }, 409);
       }
     } else {
-      target = this.dashboards.byHost(holder.host);
+      target = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
     }
     if (target !== null) {
       stopped = await stopDashboardSession(target.cfg, holder.session, 'the claim is untouched');

@@ -40,7 +40,6 @@ const WRITERS: Record<string, string[]> = {
     timeZoneFile({}),
     syncConfigFile({})
   ],
-  'agents/dashboards/dashboards-file.util.ts': [dashboardsFile({})],
   'jira/config.util.ts': [jiraConfigFile({})],
   'jira/links.store.ts': [jiraLinksFile({})],
   'jira/mentions.store.ts': [jiraMentionsFile({})],

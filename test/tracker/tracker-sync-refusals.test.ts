@@ -14,6 +14,7 @@ import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun } from '../../shared/types';
@@ -107,6 +108,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'dashboards');
   app.get(GithubSource).settleMs = 0;
 
   const poller = app.get(TrackerPollerService);

@@ -53,7 +53,7 @@ export class UsageHoldService {
   /** Home's health, then its usage — the one read `readMeter` and `homeFiveHour` share. `null` when home is off, down, or the read threw. */
   private async readHome(nowMs: number): Promise<{ usage: MachineUsage | null; ageMs: number | null } | null> {
     try {
-      const home = this.dashboards.machine(undefined);
+      const home = await this.dashboards.machine(undefined);
       if (home === null || !home.cfg.enabled) return null;
       const health = await this.status.healthOf(home.cfg, HOME_BUDGET.healthMs);
       if (!health.enabled || !health.reachable) return null;

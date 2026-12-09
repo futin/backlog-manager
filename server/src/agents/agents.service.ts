@@ -455,7 +455,7 @@ export class AgentsService {
     // Multi-dashboard task 5 — the machine, resolved ahead of every other rule because the finish below depends on it. Absent (the client omits it for home)
     // and `home` in any case are this machine, which is the whole of the home-only promise: such a body walks exactly the path it walked before, gate for
     // gate, to a byte-identical spawn. Anything that names no machine is a 400 — `resolveMachine`, shared with orchestrate, says why.
-    const m = this.resolveMachine(req.machine);
+    const m = await this.resolveMachine(req.machine);
 
     // Work sent to a remote machine always comes back as a PR (spec, Goals): a remote execute's finish IS `pr`, whatever the body says — and a body that
     // names another finish is refused rather than overridden, because the sheet locks the picker to PR for a remote, so a body that disagrees came from
@@ -795,7 +795,7 @@ export class AgentsService {
     // The machine first, through dispatch's own `resolveMachine` (multi-dashboard task 5) and for the same reason: every rule below depends on it. Absent and `home` in any
     // case are this machine, and from here on a home body walks exactly the path it walked before this field existed, to a byte-identical spawn — the
     // `m.home` branches below are the whole of the difference, and each one's home arm is the line that stood there before.
-    const m = this.resolveMachine(req.machine);
+    const m = await this.resolveMachine(req.machine);
 
     // A remote drain always ends in a PR (spec, Goals) — the remote's merge would land on a clone this machine never sees, and a branch would leave work
     // nobody here is shown. An absent or empty `mergeMode` IS `pr` there; any other value is refused rather than overridden, because the Orchestrate
@@ -1010,12 +1010,13 @@ export class AgentsService {
 
   /**
    * A launch body's `machine`, resolved — dispatch's and orchestrate's one copy (multi-dashboard tasks 5–6), so the card and the sheet refuse in the same
-   * words. Absent and `home` in any case are this machine; a remote is found by its name in the settings file as read for THIS request. Anything else — a
+   * words. Absent and `home` in any case are this machine; a remote is found by its name in the stored settings as read for THIS request. Anything else — a
    * name edited away since the sheet opened, or a non-string the controller forwarded unvalidated — is a 400, never a quiet fallback to home, which would
    * run the work on a machine the reader did not pick.
    */
-  private resolveMachine(raw: unknown): Machine {
-    const m = raw === undefined || typeof raw === 'string' ? this.dashboards.machine(raw) : null;
+  private async resolveMachine(raw: unknown): Promise<Machine> {
+    // Gated: with the machine list unavailable (Mongo down, or its file refused) a launch is a 503 BEFORE any outbound call, home included.
+    const m = raw === undefined || typeof raw === 'string' ? await this.dashboards.machine(raw) : null;
     if (m === null) throw new HttpException({ error: `unknown machine "${String(raw)}"` }, 400);
     return m;
   }

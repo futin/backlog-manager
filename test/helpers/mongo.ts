@@ -49,3 +49,15 @@ export async function seedStore(app: Ctx, store: StoreName, raw: unknown): Promi
 export async function resetStore(app: Ctx, store: StoreName): Promise<void> {
   await app.get(MigrationService).reset(store);
 }
+
+/**
+ * A fresh app's store, ready and in a known state: waits for the connection and one import pass, empties the store (a suite file's cases share one database, and
+ * the previous case's document is still there), then seeds `raw` when given. For a suite whose cases boot a whole `AppModule` per case and used to write a store's
+ * file before boot — the file is never read again once the first import is recorded, so the seed goes through the importer instead.
+ */
+export async function readyStore(app: INestApplication, store: StoreName, raw?: unknown): Promise<void> {
+  await app.get<Connection>(getConnectionToken()).asPromise();
+  await app.get(MigrationService).run();
+  await resetStore(app, store);
+  if (raw !== undefined) await seedStore(app, store, raw);
+}

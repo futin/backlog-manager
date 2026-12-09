@@ -12,6 +12,7 @@ import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO, type FakeIssue } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { gitRepoWithBranches, item, makeProject, makeRegistry } from '../helpers/store';
 import type { ClaimRecord } from '../../shared/types';
 
@@ -128,6 +129,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'dashboards');
   app.get(GithubSource).settleMs = 0;
 
   // Seed the cache the way a real sweep would, then stand the poller down: the

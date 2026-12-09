@@ -10,6 +10,7 @@ import { AppModule } from '../../server/src/app.module';
 import { BASE_BRANCH_SHAPE, proveBaseBranch, resolveBaseBranch } from '../../server/src/items/base-branch.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 
 interface Sent {
@@ -98,6 +99,7 @@ describe('POST /api/agents/orchestrate — base', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'dashboards');
   });
 
   afterEach(async () => {

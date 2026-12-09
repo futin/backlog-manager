@@ -94,6 +94,15 @@ describe('SettingsRepository', () => {
     expect((await repo.get('dashboards'))?.value).toEqual({});
   });
 
+  it('an update that writes {} reads back as {}, not null and not missing', async () => {
+    const { app, repo } = await build();
+    await resetStore(app, 'dashboards');
+    await repo.update('dashboards', () => ({}));
+    expect(await repo.get('dashboards')).toEqual({ value: {}, rev: 1 });
+    await repo.update('dashboards', () => ({}));
+    expect(await repo.get('dashboards')).toEqual({ value: {}, rev: 2 });
+  });
+
   it('two concurrent updates of different keys on an absent document both land, at rev 2', async () => {
     const { app, repo } = await build();
     await resetStore(app, 'dashboards');

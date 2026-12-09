@@ -1,34 +1,29 @@
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeJsonAtomic } from '../../atomic-write.util';
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
 import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
 
 /**
- * dashboards-file.util — `~/.backlog-manager/settings/dashboards.json`, the list of OTHER machines' dashboards this board can start work on, plus the strategy,
- * threshold and prefer order the server's suggestion reads (server-side because the server computes it, not the client). Spec:
- * docs/superpowers/specs/2026-10-22-multi-dashboard-design.md. Home — this machine, id `home` — is never in the file as a URL: its URL and token stay
- * `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, so a board with no file behaves exactly as it did before this feature existed.
+ * dashboards-file.util — the rules of the dashboards settings: the list of OTHER machines' dashboards this board can start work on, plus the strategy, threshold
+ * and prefer order the server's suggestion reads (server-side because the server computes it, not the client). Spec: docs/superpowers/specs/2026-10-22-multi-dashboard-design.md.
+ * Home — this machine, id `home` — is never stored as a URL: its URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, so a board with nothing stored behaves
+ * exactly as it did before this feature existed.
  *
- * The file has exactly one writer, the server, and its posture is `tick.json`'s (`tick-breaker.util.ts`): a file that cannot be read — an I/O error that is not
- * ENOENT, text that is not JSON, JSON that is not a plain object — is `unreadable`, never "empty". The consequence is deliberately two-sided: every remote is
- * IGNORED while it is unreadable (fail closed — a typo cannot widen where work may be sent, it can only narrow it to home), and a write refuses with
- * `DashboardsFileUnreadable` (a 409 at the route) so a stray comma cannot be silently replaced by defaults with nothing left on disk to recover the old list from.
+ * The bytes live in the `dashboards` settings document (`dashboards.repository.ts`); `~/.backlog-manager/settings/dashboards.json` (`BM_DASHBOARDS_FILE`) is only
+ * what the first-boot import reads, and a file that does not parse is REFUSED there (the `refuse` rule: every write answers the import-refusal copy until the file
+ * is fixed) rather than treated as empty, so a stray comma cannot be replaced by defaults with nothing left to recover the old list from. What stays here is
+ * everything that judges a value: the validators, the reader's repair (`normaliseDashboards`), `keptRows` and the constants.
  *
- * The path is read per call, never cached (`BM_DASHBOARDS_FILE`) — a test overriding it between cases, or a person hand-editing the file, is seen at once. It
- * lives under `settings/` for the reason `watchdog-config.util.ts` gives: the one read-write directory the container has.
+ * Reading NORMALISES, writing does not: `normaliseDashboards` repairs what a hand edit can get wrong (clamps the threshold, drops an entry or a key that fails
+ * its rule, completes the order) so every caller sees one shape, while a write stores exactly what a route hands it — the routes validate a POST body strictly
+ * (a 400, not a repair) before they get here. The reader also enforces list-level rules by dropping (first name wins case-insensitively, at most 8 remotes); a
+ * POST that breaks them is a 400 at the route, not here.
  *
- * Reading NORMALISES, writing does not: `readDashboardsFile` repairs what a hand edit can get wrong (clamps the threshold, drops an entry or a key that fails its
- * rule, completes the order) so every caller sees one shape, while `writeDashboardsFile` stores exactly what a route hands it — the routes validate a POST
- * body strictly (a 400, not a repair) before they get here. The reader also enforces list-level rules by dropping (first name wins
- * case-insensitively, at most 8 remotes); a POST that breaks them is a 400 at the route, not here.
- *
- * The repair is a VIEW, never written back (#349). The reader hands back the raw parsed object beside the normalised one, and every write edits the raw object —
- * exactly the keys and the one row it changes — and keeps everything else, rows the view dropped and unknown top-level keys included. That is `jira.json`'s
- * writer contract (`jira/config.util.ts`'s header); before it, moving the threshold slider wrote the normalised list back and a hand-written row the reader
- * had dropped was gone from disk for good. The one exception is a delete, which removes every raw row of that machine's name in any case — a duplicate the
+ * The repair is a VIEW, never written back (#349). The repository hands back the raw stored object beside the normalised one, and every write edits the raw
+ * object — exactly the keys and the one row it changes — and keeps everything else, rows the view dropped and unknown top-level keys included. That is
+ * `jira.json`'s writer contract (`jira/config.util.ts`'s header); before it, moving the threshold slider wrote the normalised list back and a hand-written row
+ * the reader had dropped was gone for good. The one exception is a delete, which removes every raw row of that machine's name in any case — a duplicate the
  * view shadowed and a half-broken row included — because a name is one machine, and a row left behind under it would be promoted by the next read (#420).
  */
 
@@ -43,7 +38,7 @@ export const ACCOUNT_MAX = 40;
 const HOST_MAX = 64;
 export const MAX_REMOTES = 8;
 
-/** `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
+/** The first-boot import's source: `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
 export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
   return env.BM_DASHBOARDS_FILE || join(env.HOME || homedir(), '.backlog-manager', 'settings', 'dashboards.json');
 }
@@ -51,21 +46,6 @@ export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
 /** The env var that holds a remote's token: `BM_AGENTS_TOKEN_` + its name uppercased. The name rule keeps this a valid, collision-free identifier. */
 export function tokenVar(name: string): string {
   return `BM_AGENTS_TOKEN_${name.toUpperCase()}`;
-}
-
-export type DashboardsFileRead =
-  | { source: 'file' | 'default'; value: DashboardsFile; raw: Record<string, unknown> }
-  | { source: 'unreadable'; reason: string };
-
-/** Thrown by `writeDashboardsFile` when the file EXISTS but cannot be read; a route maps it to 409, and an I/O failure in the write itself stays a 500. */
-export class DashboardsFileUnreadable extends Error {
-  constructor(
-    readonly file: string,
-    reason: string
-  ) {
-    super(`${file} unreadable (${reason}) — fix or remove it by hand; nothing was written`);
-    this.name = 'DashboardsFileUnreadable';
-  }
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -200,7 +180,8 @@ export function keptRows(rows: unknown): { entry: DashboardEntry; at: number }[]
   return kept;
 }
 
-function normalise(obj: Record<string, unknown>): DashboardsFile {
+/** The reader's view of a stored (or hand-written) object: repaired key by key, never written back (see the header). */
+export function normaliseDashboards(obj: Record<string, unknown>): DashboardsFile {
   const dashboards = keptRows(obj.dashboards).map((k) => k.entry);
   const value: DashboardsFile = { dashboards };
   const home = normaliseHome(obj.home);
@@ -212,38 +193,4 @@ function normalise(obj: Record<string, unknown>): DashboardsFile {
   value.strategy = typeof obj.strategy === 'string' && STRATEGIES.includes(obj.strategy) ? (obj.strategy as SuggestStrategy) : DEFAULT_STRATEGY;
   value.threshold = clampThreshold(obj.threshold);
   return value;
-}
-
-/**
- * The three answers, never a throw:
- *   - no file                                  → `default`, home only — the common case, and what every board had before this feature;
- *   - a file that parses to a plain object     → `file`, normalised (see the header), with the raw object beside it for the writers;
- *   - anything else (EISDIR, EACCES, not JSON, `[]`, `null`) → `unreadable` with a reason; callers ignore every remote and refuse writes.
- */
-export function readDashboardsFile(file: string = dashboardsFile()): DashboardsFileRead {
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return { source: 'default', value: normalise({}), raw: {} };
-    return { source: 'unreadable', reason: e instanceof Error ? e.message : String(e) };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (e) {
-    return { source: 'unreadable', reason: `${file} does not parse as JSON: ${e instanceof Error ? e.message : String(e)}` };
-  }
-  if (!isPlainObject(parsed)) return { source: 'unreadable', reason: `${file} is not a JSON object` };
-  return { source: 'file', value: normalise(parsed), raw: parsed };
-}
-
-/**
- * The one write path. Refuses (`DashboardsFileUnreadable`, file untouched) when the current file is unreadable, then writes `next` as given through
- * `writeJsonAtomic`.
- */
-export function writeDashboardsFile(next: DashboardsFile | Record<string, unknown>, file: string = dashboardsFile()): void {
-  const current = readDashboardsFile(file);
-  if (current.source === 'unreadable') throw new DashboardsFileUnreadable(file, current.reason);
-  writeJsonAtomic(file, next);
 }
