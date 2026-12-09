@@ -39,6 +39,11 @@ export interface Machine {
 }
 
 const bad = (error: string): HttpException => new HttpException({ error }, 400);
+const settingsOf = (v: DashboardsFile): { order: string[]; strategy: SuggestStrategy; threshold: number } => ({
+  order: v.order ?? [HOME_ID],
+  strategy: v.strategy ?? DEFAULT_STRATEGY,
+  threshold: v.threshold ?? DEFAULT_THRESHOLD
+});
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -71,7 +76,11 @@ export class DashboardsService {
   /** Home first, then the remotes in CONFIGURED order — prefer order is `settings().order`'s, applied by the offers, not here. */
   async machines(env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine[]> {
     const read = opts.homeAloneWhileDown ? await this.repo.read() : await this.stored();
-    const file = read.source === 'unavailable' ? null : read.value;
+    return this.machinesOf(read.source === 'unavailable' ? null : read.value, env);
+  }
+
+  /** The machine list derived from ONE document already read (`null` = home alone), so a caller that also needs the settings derives both from the same revision. */
+  private machinesOf(file: DashboardsFile | null, env: NodeJS.ProcessEnv): Machine[] {
     const homeCfg = readAgentsConfig(env);
     const home: Machine = {
       id: HOME_ID,
@@ -115,8 +124,13 @@ export class DashboardsService {
 
   /** The strategy, threshold and prefer order the suggestion reads; the defaults when nothing is stored. */
   async settings(): Promise<{ order: string[]; strategy: SuggestStrategy; threshold: number }> {
-    const { order, strategy, threshold } = (await this.stored()).value;
-    return { order: order ?? [HOME_ID], strategy: strategy ?? DEFAULT_STRATEGY, threshold: threshold ?? DEFAULT_THRESHOLD };
+    return settingsOf((await this.stored()).value);
+  }
+
+  /** The machine list AND the settings from one store read — an `await` between two reads lets a concurrent delete or rename land between them (a list paired with another revision's order). */
+  async machinesAndSettings(env: NodeJS.ProcessEnv = process.env): Promise<{ machines: Machine[]; settings: { order: string[]; strategy: SuggestStrategy; threshold: number } }> {
+    const { value } = await this.stored();
+    return { machines: this.machinesOf(value, env), settings: settingsOf(value) };
   }
 
   /**
@@ -126,8 +140,10 @@ export class DashboardsService {
   async view(env: NodeJS.ProcessEnv = process.env): Promise<DashboardsView> {
     const read = await this.stored();
     const value: DashboardsFile = read.value;
-    const [home, ...remotes] = await this.machines(env);
-    const { order, strategy, threshold } = await this.settings();
+    // Derived from the one read above, never from a second `stored()`: `value.dashboards[i]` is zipped with `remotes[i]` below, and two reads across an `await`
+    // could straddle a concurrent delete or rename and pair one machine's url with another's token and models.
+    const [home, ...remotes] = this.machinesOf(value, env);
+    const { order, strategy, threshold } = settingsOf(value);
     return {
       source: read.source === 'stored' ? 'file' : 'default',
       file: dashboardsFile(env),

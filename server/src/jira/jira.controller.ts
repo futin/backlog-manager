@@ -70,9 +70,13 @@ export class JiraController {
   @Get()
   async status(): Promise<JiraStatusPayload> {
     const status = await this.poller.status();
-    // The link store has not loaded: `live` would read empty memory as "no Run anywhere". The page answers, saying why, as it does for an unreadable config.
-    if (!this.live.ready()) return { ...status, configUnreadable: 'database unavailable', live: {} };
-    return status.configured ? { ...status, live: this.live.snapshot() } : status;
+    if (!status.configured) return status;
+    // The link store has not loaded: its memory is empty and is not the truth, so `live` is `{}` rather than that memory. The poller's `configUnreadable`
+    // and boards stand: the stores import independently, so the Jira settings can be readable with Mongo healthy while `jira-links` is still loading or its
+    // import failed — and saying `database unavailable` there would hide every board behind a misdiagnosis (`MigrationService.assertReady`'s reason for
+    // carrying a failure copy). Nothing is lost by answering: dispatch, link and unlink 503 on `live.assertReady()` by themselves, and the sessions page
+    // 503s, so no Run is started against the empty memory.
+    return { ...status, live: this.live.ready() ? this.live.snapshot() : {} };
   }
 
   /**
@@ -149,12 +153,19 @@ export class JiraController {
     if (!isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     if (format !== undefined && format !== 'text') throw new HttpException({ error: 'format must be text' }, 400);
     this.requireConfigured();
-    const detail = unwrapJira(await this.poller.issueDetail(key));
+    const read = this.poller.issueDetail(key);
+    // The link store gets until the Jira read lands to finish loading. At boot the two overlap, so a ticket opened in the first seconds still reads its live
+    // Run, and the wait adds no latency: the race ends with the Jira read whichever way the store goes. Only a store still not loaded after that (Mongo down,
+    // an import refused) leaves `snapshot()` empty memory, and `session` then reads null. Not a 503: the detail is a fresh Jira read the Launch sheet, the
+    // mention modal and Detail need whatever the link store's state, no client reads `session` (the pages take a ticket's sessions from
+    // `GET /api/jira/sessions`, which does 503 until the load), and a Start in that window is refused by dispatch's own `live.assertReady()`.
+    await Promise.race([this.live.whenReady(), read.then(() => undefined, () => undefined)]);
+    const detail = unwrapJira(await read);
     if (format === 'text') {
       res.type('text/plain; charset=utf-8');
       return renderTicketBlock(detail);
     }
-    return { ...detail, session: this.live.snapshot()[key] ?? null };
+    return { ...detail, session: this.live.ready() ? (this.live.snapshot()[key] ?? null) : null };
   }
 
   /**

@@ -5,7 +5,7 @@ already runs its own `claude-agents-dashboard` and its own backlog-manager board
 dashboard to, and reads that machine's board for where the project lives. Nothing is needed for a single-machine setup: with no stored machine list the board is
 home-only, draws no picker and makes no request to anywhere else.
 
-The design is [the multi-dashboard spec](../superpowers/specs/2026-10-22-multi-dashboard-design.md); the reasoning for the file's single writer and for tokens
+The design is [the multi-dashboard spec](../superpowers/specs/2026-10-22-multi-dashboard-design.md); the reasoning for the setting's single writer and for tokens
 living in the environment is in
 [invariants.md](../subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced), and the routes
 in [api.md](../subsystems/api.md#launching-on-another-machine).

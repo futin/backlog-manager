@@ -6,8 +6,10 @@ import type { Connection } from 'mongoose';
 import { AppModule } from '../../server/src/app.module';
 import { JiraSkillOrderStaleError, JiraUnknownIdError, isJiraId } from '../../server/src/jira/config.util';
 import { JiraConfigRepository } from '../../server/src/jira/jira-config.repository';
+import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraBoardWrite } from '../../shared/types';
 import { readyStore } from '../helpers/mongo';
+import { makeRegistry } from '../helpers/store';
 
 // The writers' behaviour cases, ported from the file-medium suite (jira-config-write.test.ts before the move to Mongo) to the repository. The file's "keep every other
 // entry" rule is now by construction (one document per entry), so each case asserts the neighbours' DOCUMENTS are unchanged, read raw from the collection.
@@ -17,7 +19,8 @@ let repo: JiraConfigRepository;
 let db: Connection;
 
 beforeAll(async () => {
-  app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+  // A temp registry, as every other AppModule suite: without it the boot would read the developer's real ~/.backlog-manager/registry.json.
+  app = (await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile()).createNestApplication();
   await app.init();
   repo = app.get(JiraConfigRepository);
   db = app.get<Connection>(getConnectionToken());

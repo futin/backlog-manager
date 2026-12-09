@@ -325,7 +325,7 @@ and owns it. Three routes:
   429 with `retryAt` inside a rate-limit window.
 - `POST /api/gitlab/sync` — guarded; `{ interval }`, one of `SYNC_INTERVALS`' keys, else 400 `interval must be one of 15s, 1m, 5m, off`. Writes
   the `gitlab-sync` settings document by compare-and-set (`GitlabSyncRepository`; `settings/gitlab-sync.json`, `BM_GITLAB_SYNC_FILE`, is only the import's source), then `reschedule()`s the poller so the new interval takes
-  effect at once; 200 `{ interval }` as read back. A lost race is a 409 `settings changed while saving — try again; nothing was written`, an unavailable database a 503, and a `gitlab-sync.json` that does not parse refuses every write until it is fixed. Jira › Setup's `GitLab` card is
+  effect at once; 200 `{ interval }` as read back. A lost race is a 409 `settings changed while saving — try again; nothing was written`, an unavailable database a 503, and a `gitlab-sync.json` that does not parse or is not an object refuses every write until it is fixed. Jira › Setup's `GitLab` card is
   its one caller.
 
 A repos save reaches it through `JiraLiveService.onReposChanged`, so `gitlab/` imports `JiraModule` and never the Jira poller. `AgentsModule` imports
@@ -449,8 +449,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
-reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is always a `200` once the query is well formed — a machine that cannot
-be reached is an answer, never an error. A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
+reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a machine that cannot
+be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
 `usage/profile` routes, cached 60 s per dashboard and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
@@ -461,8 +461,8 @@ stale reading and a `resetsAt` at or before now, and the body is wrapped because
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
-to ask the offers about. Home first, then the remotes in stored order (an unavailable database is home alone); read-only, unguarded and always a `200`, because an
-unreachable machine is `reachable: false` with its error, never an error. It carries no URL and no token: a `MachineStatus` is built field by field. Each
+to ask the offers about. Home first, then the remotes in stored order; read-only and unguarded, and a `200` because an
+unreachable machine is `reachable: false` with its error, never an error — but it answers 503 while the dashboards store is unavailable (or a refused import's copy). It carries no URL and no token: a `MachineStatus` is built field by field. Each
 machine is asked `GET /api/health` only (never `/api/configs`, so a remote's dot never depends on a project) within home's 4 s budget or a remote's 5 s, and its
 usage — the same 60 s cache the offers share, 5 s budget — only when that answer says `enabled && reachable`, so `BM_AGENTS` off makes no outbound call at all,
 home included. Machines are asked in parallel and health-then-usage within one, so the worst case is about 10 s for a remote. Unlike the offers, home's usage is
@@ -625,7 +625,7 @@ file's one writer (`writeReview`, through `writeJsonAtomic`); `review.mjs` only 
 client's pickers, the launch routes' `review` override and this route share: exactly the five top-level keys and exactly `model`/`effort` in each pair, `mode`
 `same` or `split`, a model from `REVIEW_MODELS` and an effort from `REVIEW_EFFORTS` or `null` (the agent's own default), and `smallMaxLines` an integer
 1–10000 — a number sent as a string is refused, not coerced. Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
-that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read at import loses nothing a write could have kept. The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
+that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read is replaced by the next write (`review.json` stays a file and is never imported). The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
 
 ### `settings/` — the orchestrator's plugin allowlist
@@ -683,8 +683,8 @@ A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `Inte
 unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
-decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); Stop, release and the abort's
-dashboard stop read the dashboards setting as home alone and never gate. `test/server/outage.test.ts` is the list of every gated write route: it sweeps each one
+decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's
+dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503). `test/server/outage.test.ts` is the list of every gated write route: it sweeps each one
 with the connection down.
 
 **The first-boot import** (`MigrationService`, once per store, after the connection is up and again on each reconnect until every store has settled). Until a store's
@@ -695,8 +695,8 @@ time zone) records `status: 'bad'` — never retried — and starts empty, and `
 nothing, retries at every boot and answers every read as unavailable and every write 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was
 written`. 4. Otherwise the importer upserts each document on its unique key and writes the `migrations` row (`{ status: 'imported', at, from, imported, unplaced }`) in one
 transaction, and only then renames the file `<name>.migrated-<ISO>` — one commit, so a crash leaves either nothing or both; a crash after it skips the store at the next boot and leaves the file un-renamed, which nothing reads again. An entry with no usable identity (a board or
-skill whose id is missing or not a string, a repeated id, a link without a key or session id) goes raw into `importUnplaced` (`{ store, entry, reason, at }`), is counted in
-the row, warned once and read by nothing. Every other entry is imported raw, valid or not, so the read-side validators keep skipping the invalid ones exactly as they did
+skill whose id is missing or not a string, a repeated id, a link without a key or session id; and, for the link store, any entry `readLink` rejects — bad `how`, missing `startedAt`, …) goes raw into `importUnplaced` (`{ store, entry, reason, at }`), is counted in
+the row, warned once and read by nothing. Every other entry is imported raw, valid or not (the link store excepted), so the read-side validators keep skipping the invalid ones exactly as they did
 for the file. 5. Tier-1 stores then load their collections into memory; until that load ends they refuse. A pass that leaves a store neither ready nor refused
 while the connection stays up — a file that cannot be read, a write the database refuses, a load that throws, an index build, or a primary that stepped down
 mid-import — arms one retry pass, because a connection that stays up sends no `connected` event; on a backoff that doubles from 2 s to a 5-minute bound,

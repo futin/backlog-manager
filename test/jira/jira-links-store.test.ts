@@ -127,6 +127,11 @@ describe('link store import and retention', () => {
     const docs = await links(conn);
     expect(docs).toHaveLength(24);
     expect(docs.filter((d) => d.key === 'ABC-1')).toHaveLength(21);
+    // Which 20: the newest. e0–e4 ended earliest (`(30 - i)` minutes before the others), so they are the five retention drops — from memory and from Mongo.
+    const oldest = ['e0', 'e1', 'e2', 'e3', 'e4'];
+    expect(kept.filter((l) => oldest.includes(l.sessionId ?? ''))).toEqual([]);
+    expect(docs.filter((d) => oldest.includes(d.sessionId as string))).toEqual([]);
+    expect(kept.filter((l) => l.sessionId?.startsWith('e'))).toHaveLength(20);
   });
 
   it('keeps a key whole while it has a live link, even when its newest ended link is 91 days old', async () => {
@@ -203,8 +208,9 @@ describe('boot with Mongo down', () => {
       expect([route, res.status, res.body]).toEqual([route, 503, { error: 'database unavailable' }]);
     }
     expect((await request(app.getHttpServer()).get('/api/jira/sessions')).status).toBe(503);
+    // Jira is unconfigured here (test/helpers/env.ts): the payload stays the unconfigured one, its `configUnreadable` null, whatever the stores say.
     const status = await request(app.getHttpServer()).get('/api/jira').expect(200);
-    expect(status.body).toMatchObject({ configUnreadable: 'database unavailable', live: {} });
+    expect(status.body).toMatchObject({ configured: false, configUnreadable: null, live: {} });
     // Make the tick WANT to act (something live, the agents on): only the not-loaded gate then stands between it and the dashboard fetch and the `end` verdicts.
     jest.spyOn(live, 'hasLive').mockReturnValue(true);
     const fetched = jest.spyOn(global, 'fetch');

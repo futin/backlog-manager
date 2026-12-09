@@ -135,8 +135,8 @@ process.env.BM_GITLAB_TOKEN = '';
 /**
  * `BM_JIRA_FILE` — the first-boot IMPORT source of the Jira settings (`~/.backlog-manager/settings/jira.json`), defaulted so no suite imports the developer's real
  * boards: a real board list would change what `GET /api/jira` answers (and what the poller sweeps, once a suite arms it), and the import would rename the file. A file under
- * a fresh temp directory that does not exist yet imports nothing, which is what every suite that is not about Jira assumes. `||=`, like
- * the blocks above the credentials: a suite that points it at a fixture keeps its own value.
+ * a fresh temp directory that does not exist yet imports nothing, which is what every suite that is not about Jira assumes. `=`, not `||=`, so a developer's
+ * exported path is never inherited; a suite that wants a fixture sets its own value after this file has run.
  */
 process.env.BM_JIRA_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira.json');
 

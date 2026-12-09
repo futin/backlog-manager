@@ -7,8 +7,10 @@ import { AppModule } from '../../server/src/app.module';
 import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { JiraSkillOrderStaleError, JiraUnknownIdError } from '../../server/src/jira/config.util';
 import { JiraConfigRepository } from '../../server/src/jira/jira-config.repository';
+import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { readyStore, withMongoDown } from '../helpers/mongo';
+import { makeRegistry } from '../helpers/store';
 
 // The Jira settings against Mongo: the importer (file order becomes `order`, unplaced entries and unknown keys are kept) and the repository's writers (one entry
 // merged, every other kept; a new board reads last; the reorder is all or nothing). The per-entry validators are covered in jira-config.test.ts.
@@ -17,7 +19,8 @@ let app: INestApplication;
 let repo: JiraConfigRepository;
 
 beforeAll(async () => {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  // A temp registry, as every other AppModule suite: without it the boot would read the developer's real ~/.backlog-manager/registry.json.
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile();
   app = moduleRef.createNestApplication();
   await app.init();
   repo = app.get(JiraConfigRepository);
@@ -54,6 +57,36 @@ describe('the import', () => {
     expect((await repo.read()).boards.map((b) => b.name)).toEqual(['One']);
     const rows = await app.get<Connection>(getConnectionToken()).collection('importUnplaced').find({ store: 'jira' }).toArray();
     expect(rows).toHaveLength(3);
+  });
+
+  // The old file reader's "one bad key never costs the others", now the importer's: a top-level value of the wrong kind goes to importUnplaced whole, and
+  // every other key still imports. (`configFromRaw` in test/helpers is a test double and never sees a whole file in production.)
+  const unplacedRows = () => app.get<Connection>(getConnectionToken()).collection('importUnplaced').find({ store: 'jira' }).toArray();
+
+  it.each([
+    ['an array', [1, 2]],
+    ['null', null],
+    ['a string', 'x']
+  ])('a parsed root that is %s imports nothing and keeps the value in importUnplaced', async (_label, root) => {
+    await readyStore(app, 'jira', root);
+    expect(await repo.read()).toEqual({ boards: [], repos: {}, repoDefaults: {}, skills: [] });
+    expect((await unplacedRows()).map((r) => r.reason)).toEqual(['not a JSON object']);
+  });
+
+  it('a non-array boards or skills, and a non-object repos or repoDefaults, go to importUnplaced; the rest of the file imports', async () => {
+    await readyStore(app, 'jira', { boards: {}, skills: [skill('s_aaaaaaaa', 'A')], repos: { ABC: ['/a'] }, repoDefaults: [] });
+    let read = await repo.read();
+    expect(read.boards).toEqual([]);
+    expect(read.skills.map((x) => x.id)).toEqual(['s_aaaaaaaa']);
+    expect(read.repos).toEqual({ ABC: ['/a'] });
+    expect((await unplacedRows()).map((r) => r.reason).sort()).toEqual(['boards is not an array', 'repoDefaults is not an object']);
+
+    await readyStore(app, 'jira', { boards: [board('b_11111111', 'One')], skills: 'nope', repos: ['/a'] });
+    read = await repo.read();
+    expect(read.boards.map((b) => b.id)).toEqual(['b_11111111']);
+    expect(read.skills).toEqual([]);
+    expect(read.repos).toEqual({});
+    expect((await unplacedRows()).map((r) => r.reason).sort()).toEqual(['repos is not an object', 'skills is not an array']);
   });
 });
 
@@ -153,5 +186,20 @@ describe('documents inserted by hand', () => {
     expect((await repo.read()).skills.map((x) => x.id)).toEqual(['s_bbbbbbbb', 's_aaaaaaaa', 's_cccccccc']);
     await repo.writeSkillOrder(['s_aaaaaaaa', 's_bbbbbbbb', 's_cccccccc']);
     expect((await repo.read()).skills.map((x) => x.id)).toEqual(['s_aaaaaaaa', 's_bbbbbbbb', 's_cccccccc']);
+  });
+
+  it('a non-number order inserted by hand does not hide the highest numeric one: a new skill, board or project still lands last', async () => {
+    await readyStore(app, 'jira', { boards: [board('b_11111111', 'One')], skills: [skill('s_aaaaaaaa', 'A'), skill('s_bbbbbbbb', 'B')], repos: { ABC: ['/a'] } });
+    const db = app.get<Connection>(getConnectionToken());
+    // BSON sorts a string above every number, so `order: "3"` is the top of a bare `{ order: -1 }` sort.
+    await db.collection('jiraSkills').insertOne({ _id: 's_cccccccc' as never, name: 'C', prompt: 'p', group: 'run', order: '3' });
+    await db.collection('jiraBoards').insertOne({ _id: 'b_22222222' as never, name: 'Two', roots: ['AAA-1'], queries: [], interval: '1m', order: '3' });
+    await db.collection('jiraRepos').insertOne({ project: 'ZZZ', paths: ['/z'], order: '3' });
+    const created = await repo.writeSkill({ name: 'New', prompt: 'p' });
+    const board2 = await repo.writeBoard(writeInput('New board'));
+    await repo.writeRepos('NEW', ['/n']);
+    expect((await db.collection('jiraSkills').findOne({ _id: created.id as never }))?.order).toBe(2);
+    expect((await db.collection('jiraBoards').findOne({ _id: board2.id as never }))?.order).toBe(1);
+    expect((await db.collection('jiraRepos').findOne({ project: 'NEW' }))?.order).toBe(1);
   });
 });

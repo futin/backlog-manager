@@ -151,7 +151,11 @@ describe('arming (spec "Poller arming")', () => {
 });
 
 describe('settings the database cannot read (the settings gate boards, never the mentions check)', () => {
+  // A down store is routine (the settings card already says so) and must stay silent; only another error is worth one warning — the last case's half.
+  const configWarns = (warn: jest.SpyInstance): unknown[][] => warn.mock.calls.filter((c) => String(c[0]).startsWith('jira config could not be read'));
+
   it('a down store: the mentions search still runs at boot and on its cadence, no board is swept, and the chain stays armed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     cfg.down();
     await poller.tick();
     expect(poller.armed).toBe(true);
@@ -161,9 +165,11 @@ describe('settings the database cannot read (the settings gate boards, never the
     await poller.tick();
     expect(mentionSearches()).toBe(2);
     expect(poller.armed).toBe(true);
+    expect(configWarns(warn)).toEqual([]);
   });
 
   it('a store that answers again hands the boards back on the next tick', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     fake.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1' }));
     cfg.set({ boards: [board({ roots: ['PAY-1'] })] });
     cfg.down();
@@ -173,6 +179,7 @@ describe('settings the database cannot read (the settings gate boards, never the
     now = T0 + JIRA_POLL_MS;
     await poller.tick();
     expect(searches().some((j) => j.includes('PAY-1'))).toBe(true);
+    expect(configWarns(warn)).toEqual([]);
   });
 
   it('a read that fails for any OTHER reason degrades the same way and is logged once', async () => {
@@ -184,6 +191,7 @@ describe('settings the database cannot read (the settings gate boards, never the
     expect(mentionSearches()).toBe(2);
     expect(poller.armed).toBe(true);
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('boom'))).toHaveLength(1);
+    expect(configWarns(warn)).toHaveLength(1);
   });
 });
 

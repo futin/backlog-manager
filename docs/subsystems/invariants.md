@@ -2269,9 +2269,9 @@ file) is `source: "default"`: home alone, no remote, and every surface the featu
 no machine picker, and a request without `machine` is the launch it has always been, byte for byte. That is the promise the whole feature is built around: a
 person who never saves a machine never sees it. A file that cannot be IMPORTED — text that is not JSON, or JSON that is not a plain object (`tick.json`'s
 strictness: a hand-edit in flight is not "no machines") — is left where it is and untouched, the import is retried at every boot, and the store answers
-`unavailable` until it is fixed: the reader answers home only and ignores every remote it might have held, and the four POSTs answer 503 `<file> cannot be
+`unavailable` until it is fixed: the stop-side callers (`homeAloneWhileDown`) read home only and ignore every remote it might have held, while `GET /api/dashboards`, the offers, machines and every launch route answer 503 with the refusal copy (`DashboardsService.stored()`), and the four POSTs answer 503 `<file> cannot be
 imported: <reason> — fix the file and restart; nothing was written`. The same `unavailable` is an unreachable Mongo, where the launch routes and the POSTs answer
-503 `database unavailable` and Stop and release carry on as home alone. The stop is the point: importing a bad file as empty would turn a stray comma into "no
+503 `database unavailable` and the stop-side callers carry on as home alone. The stop is the point: importing a bad file as empty would turn a stray comma into "no
 remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the stored value no longer says. A readable file is read forgivingly entry by entry — an
 invalid entry, a case-insensitive duplicate (the first wins) and anything past the eighth is dropped, never an error — because a remote that cannot be
 launched to is a card the person can see and fix, where a thrown error would blank the whole list. That repair is a VIEW, never written back (#349): every
@@ -2741,8 +2741,8 @@ has a control called "Give up after" three rows below the Activity list. Raise i
 grace from its own `lastSpawnAt` elapses — spawns again, while the payload still reports `exhausted: true` and the board therefore still renders the Resume
 control and still prints "exhausted after 1". One click there is the second resume.
 
-`watchdogExhausted(attempts, maxAttempts)` (`shared/agent.ts`) is now the one derivation, read by the sweeper's stand-down and by `annotate()`, which takes a
-single `readWatchdogConfig()` read and fills `attempts`, `maxAttempts` and `exhausted` from it — so the boolean and the two numbers printed beside it can never
+`watchdogExhausted(attempts, maxAttempts)` (`shared/agent.ts`) is now the one derivation, read by the sweeper's stand-down and by `annotate()`, which takes the
+single watchdog-config read its caller (the runs route or the sweep) passes in as `config` and fills `attempts`, `maxAttempts` and `exhausted` from it — so the boolean and the two numbers printed beside it can never
 describe different moments. The generalisation is the part worth keeping: **a stored flag whose inputs are re-read on every tick is a second copy of the answer,
 and it is the copy that goes stale.** This repo already answers that shape with derivation wherever it matters — "Groomed is derived … never stored",
 "Board-versus-Archive is derived … never stored" — and this is the same rule, found the hard way inside a branch where no single task owned both sides of it.
@@ -3830,8 +3830,8 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 **The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
 the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of hanging, and a connect attempt gives up after two seconds. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
-unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. Stop, release and the abort's dashboard stop are
-recovery paths and never gate, which is why a Stop works through an outage.
+unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work through an outage; the
+abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
 
 **Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
 secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
@@ -3840,9 +3840,9 @@ secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and i
 
 **Two tiers, and the second never reads Mongo for a gate.** Tier 2 (the settings) is read and written through a repository per store, every call `await`ed, one
 document per write. Tier 1 (the Jira links, the mention dismissals, drafts and marks) is held in memory by its service, which stays synchronous: memory decides, and
-the store is written THROUGH, as per-document upserts and deletes by a `WriteThrough` that never blocks the caller and keeps a failed document dirty to be re-sent.
+the store is written THROUGH, as per-document upserts and deletes by a `WriteThrough` that never blocks the caller (marks; dismissal and draft writes are awaited instead) and keeps a failed document dirty to be re-sent.
 That is why the Run reservation and the review branch check stay synchronous and race-free, and why a launch never fails for a save — a failed write sets the
-payload's `saveError`. The mention reply is the one place order changed: its `uncertain` mark is written BEFORE the POST goes out.
+payload's `saveError`. The mention reply's `uncertain` mark is written BEFORE the POST goes out, and a dismissal or draft write is awaited and lands before memory is swapped, so those two can 503.
 
 **An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
 file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one transaction, so a crash leaves nothing or both; a crash after the commit leaves the file un-renamed and unread). Until a store is imported it refuses,
@@ -3851,6 +3851,21 @@ history (links, mentions, time zone: recorded `bad`, never retried, so a file fi
 settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
 `.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start. An entry with no usable identity goes raw to
 `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
+
+## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
+
+The state-store section above states this rule in one sentence; this is why each half is the right one. A read that GATES something decides whether an action
+happens at all — a tracker write behind the sync check, a Jira Start behind the link store's reservation, a mention reply behind its `uncertain` mark — so
+the only answers that cannot be wrong are "yes, from the store" and "not now". Treating an unreachable store as the value a missing file used to give turns an
+outage into a decision: a repo whose sync is `off` would read as the default `15s` and take a write its owner switched off, and an empty link store would let
+a second Run onto a key that already has one. A 503 `database unavailable` with nothing done costs one retry; the wrong decision costs a write nobody can take
+back. A read that only DECORATES — the interval a sweep runs at, the `session` field on a ticket's detail, the `db` field on `GET /api/health` — changes no
+outcome, so failing it would turn a store outage into a board outage for no safety gain. There it degrades to the value a missing file always gave (`15s`,
+`null`, `unavailable`), and the page keeps working with a value that is at worst stale.
+
+The test for which half a read is on is what happens next, not where the read sits: the same `trackerSync` collection is read by `intervals()`, which only
+paces a sweep and degrades, and by `readAll()` inside `syncOffBlock`, which gates every tracker write and throws. A read that is about to become a gate — a
+decorating value a route starts to branch on — moves to the throwing call, never the other way.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 

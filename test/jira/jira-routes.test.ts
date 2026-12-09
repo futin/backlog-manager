@@ -111,6 +111,16 @@ describe('unconfigured', () => {
     expect(poller.armed).toBe(false);
   });
 
+  it('GET /api/jira keeps its unconfigured payload while the link store has not loaded: no configUnreadable, live {}', async () => {
+    // `configured: false` carries every other field's empty value (JiraStatusPayload); an unloaded link store is no reason to claim the settings unreadable.
+    const ready = jest.spyOn(app.get(JiraLiveService), 'ready').mockReturnValue(false);
+    try {
+      expect((await get('').expect(200)).body).toMatchObject({ configured: false, configUnreadable: null, boards: [], live: {} });
+    } finally {
+      ready.mockRestore();
+    }
+  });
+
   // Well-formed parameters throughout (P9): a malformed one is a 400 before the 503, so a case that sent one would not be asking about configuration.
   it.each([
     [`/boards/${B1}/issues`],
@@ -193,6 +203,22 @@ describe('configured, against a healthy Jira', () => {
         live.end('PAY-131', 'sess-1', 'stopped');
       }
       expect((await get('').expect(200)).body.live).toEqual({});
+    });
+
+    it('while only the link store has not loaded: the boards and the settings verdict stand, and live is {}', async () => {
+      // The stores import independently: Jira settings readable and Mongo up with `jira-links` still loading (or its import failed) must not read as
+      // "Jira settings cannot be read" in place of every board — dispatch already 503s on the link store by itself.
+      const live = app.get(JiraLiveService);
+      live.reserve('PAY-131', '/work/pay');
+      const ready = jest.spyOn(live, 'ready').mockReturnValue(false);
+      try {
+        const body = (await get('').expect(200)).body as JiraStatusPayload;
+        expect(body).toMatchObject({ configured: true, configUnreadable: null, live: {} });
+        expect(body.boards).toEqual([expect.objectContaining({ id: B1, name: 'Payments' })]);
+      } finally {
+        ready.mockRestore();
+        live.release('PAY-131');
+      }
     });
 
     it('arms the poller for a configured site, the 1m board not deciding it (Jira › Mentions spec "Poller arming")', () => {
@@ -278,6 +304,55 @@ describe('configured, against a healthy Jira', () => {
         live.release('PAY-131');
       }
       expect(((await get('/issue/PAY-131').expect(200)).body as JiraIssueDetail).session).toBeNull();
+    });
+
+    it('a link store still loading at the read gets until the Jira read lands, and one that never loads reads session null, never a hang', async () => {
+      const live = app.get(JiraLiveService);
+      live.reserve('PAY-131', '/work/pay');
+      let loaded = false;
+      let finishLoad!: () => void;
+      const ready = jest.spyOn(live, 'ready').mockImplementation(() => loaded);
+      const when = jest.spyOn(live, 'whenReady').mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finishLoad = () => {
+              loaded = true;
+              resolve();
+            };
+          })
+      );
+      // The Jira read is held until the case lets it land, so the two orders below are decided by the case, not by which fake answers first.
+      const realDetail = poller.issueDetail.bind(poller);
+      let landRead!: () => void;
+      const detail = jest.spyOn(poller, 'issueDetail').mockImplementation(async (key) => {
+        await new Promise<void>((resolve) => (landRead = resolve));
+        return realDetail(key);
+      });
+      const until = async (done: () => boolean): Promise<void> => {
+        const started = Date.now();
+        while (!done() && Date.now() - started < 2_000) await new Promise((r) => setImmediate(r));
+      };
+      try {
+        // The store finishes loading while the Jira read is still out: the answer carries the live link.
+        const pending = get('/issue/PAY-131').then((r) => r);
+        await until(() => finishLoad !== undefined && landRead !== undefined);
+        finishLoad();
+        landRead();
+        const first = await pending;
+        expect(first.status).toBe(200);
+        expect((first.body as JiraIssueDetail).session).toMatchObject({ repo: '/work/pay', starting: true });
+
+        // A store that never loads: the Jira read ends the wait, and `session` is null rather than memory that is not the truth.
+        loaded = false;
+        detail.mockRestore();
+        when.mockImplementation(() => new Promise<void>(() => undefined));
+        expect(((await get('/issue/PAY-131').expect(200)).body as JiraIssueDetail).session).toBeNull();
+      } finally {
+        detail.mockRestore();
+        ready.mockRestore();
+        when.mockRestore();
+        live.release('PAY-131');
+      }
     });
 
     it('?format=text is unchanged by a live session: the ticket block of the JSON answer minus the session', async () => {

@@ -14,8 +14,10 @@ import type { TrackerSyncDoc } from './tracker-sync.schema';
 
 /**
  * Each repo's sync interval (#17), the `trackerSync` collection instead of `settings/tracker-sync.json`. The file is only the first-boot import source: a
- * file that does not parse (or is not an object) is REFUSED rather than recorded empty, because its writes always refused a file they could not read (#270) —
- * every `write` answers the import-refusal copy (503) until the file is fixed.
+ * file that does not parse OR is not an object is REFUSED rather than recorded empty. The first half is the #270 rule (the old `writeSyncInterval` refused an
+ * unparsable file, because replacing it would drop every other repo's setting); the second is NEW and stricter — the old writer replaced a file that parsed to
+ * `[]`, `null` or a bare string with one holding only the new key. The refusal also reaches further than a write: `readAll` asserts readiness, so while the
+ * store is refused every `syncOffBlock` gate (every tracker write path, `GET /api/prs`) answers 503 too, until the file is fixed.
  *
  * Both methods throw `DatabaseUnavailableError` while Mongo or the import is not ready. Which call site degrades (use an empty map, so `intervalFor` answers
  * `15s` and the poller keeps sweeping) and which gates (503) is decided at each site, never here.

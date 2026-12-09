@@ -53,8 +53,8 @@ export const JIRA_PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]+$/;
 /**
  * The longest JQL this server takes from a person, in characters. The ONE home of this number: `GET /api/jira/jql/check` (phase 1, the board sheet's check
  * line) is its first consumer and phase 2's save route will be the second, so the cap cannot be spelled two ways. The Jira settings READER does not enforce
- * it (see the header): a file that already holds a longer query still loads, and the rule is applied where a person's text ENTERS the server, not where
- * it is read back.
+ * it (see the header): a stored query that is already longer still loads, and the rule is applied where a person's text ENTERS the server, not where it
+ * is read back.
  */
 export const JIRA_JQL_MAX_CHARS = 2000;
 
@@ -217,7 +217,7 @@ function isSkillGroup(value: unknown): value is JiraSkillGroup {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
- * Thrown by `writeBoard` (an update), `deleteBoard`, `writeSkill` (an update) and `deleteSkill` when the file holds no entry of that kind with the id; the
+ * Thrown by `writeBoard` (an update), `deleteBoard`, `writeSkill` (an update) and `deleteSkill` when the store holds no entry of that kind with the id; the
  * routes map it to a 404, and nothing was written. It carries the entry `kind` it was thrown for, so one `writing()` can answer `unknown board` or
  * `unknown skill` — the sentence names what the caller asked about, and an id of the other kind is simply an id this kind does not hold.
  */
@@ -232,7 +232,7 @@ export class JiraUnknownIdError extends Error {
 }
 
 /**
- * Thrown by `writeSkillOrder` when the ids it was handed are not exactly the set of skills the file holds, and mapped to a 409 by the route. A 409 and not
+ * Thrown by `writeSkillOrder` when the ids it was handed are not exactly the set of skills the store holds, and mapped to a 409 by the route. A 409 and not
  * `JiraUnknownIdError`'s per-id 404, because what is wrong is the whole list the page drew from — another tab added or removed a skill since — not one id,
  * and the only cure is to reload. Nothing was written.
  */

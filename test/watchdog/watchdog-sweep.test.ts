@@ -95,19 +95,6 @@ interface StubOptions {
   projects?: Array<{ dirName: string; path: string }>;
 }
 
-/**
- * The real `setTimeout`, captured before any case installs a fake clock. The sweep now reads its settings from Mongo, a real socket round trip that
- * `advanceTimersByTimeAsync` (microtasks and fake timers only) never waits for.
- */
-const realSetTimeout = global.setTimeout;
-
-/** Advance the fake clock, then give the sweep that timer started a real moment to finish its Mongo read and everything after it. */
-async function advance(ms: number): Promise<void> {
-  await jest.advanceTimersByTimeAsync(ms);
-  await new Promise<void>((resolve) => realSetTimeout(resolve, 150));
-  await jest.advanceTimersByTimeAsync(0);
-}
-
 describe('watchdog sweeper', () => {
   let app: INestApplication | undefined;
   let projectPath: string;
@@ -209,6 +196,19 @@ describe('watchdog sweeper', () => {
   }
 
   const svc = (): WatchdogService => app!.get(WatchdogService);
+
+  /**
+   * Advance the fake clock, then wait for the sweep that timer started to finish its Mongo read and everything after it. The sweep's reads are real socket
+   * round trips that `advanceTimersByTimeAsync` (microtasks and fake timers only) never waits for, so the helper awaits the service's own in-flight tick
+   * (`tick()` returns that very promise while one runs) instead of a fixed real-time sleep: a loaded run can never turn a positive assertion red, nor a
+   * negative one ("no further tick ran") green because the tick had not yet reached its first read. The field is read by cast in this one place.
+   */
+  async function advance(ms: number): Promise<void> {
+    await jest.advanceTimersByTimeAsync(ms);
+    const inFlight = (): Promise<void> | null => (svc() as unknown as { inFlight: Promise<void> | null }).inFlight;
+    for (let running = inFlight(); running !== null; running = inFlight()) await running;
+    await jest.advanceTimersByTimeAsync(0);
+  }
   const state = (): WatchdogStateService => app!.get(WatchdogStateService);
   const kinds = (kind: WatchdogEventKind) =>
     state()
@@ -1262,20 +1262,19 @@ describe('watchdog sweeper', () => {
   // half — shutdown landing while a tick is mid-`await`, after sweep() has
   // already cleared its OWN timer at the top but before it reaches the
   // `setTimeout` at the bottom — is exactly what the `stopped` flag exists
-  // for (watchdog.service.ts:301). Case 20 never has a tick in flight when
-  // shutdown lands, so it cannot exercise that check: deleting
-  // `if (this.stopped) return;` leaves case 20 green. This case forces a
-  // tick to still be running by holding its spawn open with the suite's own
-  // `pendingSpawn` gate (the same mechanism case 19 uses to prove two ticks
-  // never overlap).
+  // for (the check after the sweep's awaits in watchdog.service.ts). Case 20
+  // never has a tick in flight when shutdown lands, so it cannot exercise
+  // that check: deleting `if (this.stopped) return;` leaves case 20 green.
+  // This case forces a tick to still be running by suspending it on its
+  // Mongo config read (the body says how); the dashboard's `pendingSpawn`
+  // gate is released before any spawn is sent, so it holds nothing here.
   it('does not schedule a new tick when shutdown lands mid-await', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'hrtime', 'performance', 'queueMicrotask'] });
     const dash = stubDashboard({ pendingSpawn: true });
     await createApp();
-    // Written AFTER createApp(), so the bootstrap tick sees an empty
-    // directory and disarms immediately — matching case 19's structure, so
-    // every runs() read below is attributable to the tick() this case makes
-    // itself, not to bootstrap.
+    // Written AFTER createApp(), so the run is not there for any sweep the
+    // boot made — matching case 19's structure, so every runs() read below is
+    // attributable to the tick() this case makes itself, not to bootstrap.
     writeRun(crashedRun(projectPath));
 
     // Installed after createApp() and after the run is written, so this spy
@@ -1285,18 +1284,14 @@ describe('watchdog sweeper', () => {
     const runsSpy = jest.spyOn(OrchestratorService.prototype, 'runs');
 
     const p = svc().tick();
-    // By the time tick() returns control here, sweep() has read runs() once
-    // (the count below is captured baseline, not asserted to be 1: a
-    // SUCCESSFUL spawn makes `agents.resume()` re-read `orchestrator.runs()`
-    // a second time on its own, as part of re-validating the run is still
-    // crashed immediately before it dispatches — see
-    // `agents.service.ts`'s `resume()`, the `this.orchestrator.runs().runs.find(...)`
-    // above its freshness check. That second read is unrelated to
-    // rescheduling and must not be mistaken for it, which is exactly why
-    // this case compares against a captured baseline instead of a literal
-    // count) and is now suspended inside spawn()'s
-    // `await this.agents.resume(...)` on the gated /api/spawn fetch —
-    // genuinely mid-await, not merely "about to await".
+    // The tick is suspended on its first await — the Mongo read of the watchdog
+    // config — when shutdown lands, so `stopped` is already set when the sweep
+    // resumes; `dash.release()` resolves the spawn gate in advance, so the
+    // resumed sweep goes on through its spawn and reaches the bottom of
+    // sweep() with `stopped` set. (The count below is a captured baseline, not
+    // a literal: a SUCCESSFUL spawn makes `agents.resume()` re-read
+    // `orchestrator.runs()` on its own — see `agents.service.ts`'s `resume()` —
+    // and that second read is unrelated to rescheduling.)
     svc().onApplicationShutdown();
     dash.release();
     await p;
@@ -1341,12 +1336,12 @@ describe('watchdog sweeper', () => {
   it('spawns nothing and warns once while Mongo is down, keeps its timer, and spawns on the first sweep after Mongo answers', async () => {
     const dash = stubDashboard();
     await createApp();
+    // A successful sweep BEFORE the run exists: the public path that resets the once-per-outage dedupe, so the warning below is pinned from a real state.
+    await svc().tick();
     writeRun(crashedRun(projectPath));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const down = () => warn.mock.calls.filter((c) => String(c[0]).includes('watchdog: settings unavailable (database unavailable) — no spawns this sweep'));
-    // The boot sweep ran before the import and warned already; count from here.
     warn.mockClear();
-    (svc() as unknown as { settingsFailureLogged: string | null }).settingsFailureLogged = null;
 
     await withMongoDown(app!, async () => {
       await svc().tick();

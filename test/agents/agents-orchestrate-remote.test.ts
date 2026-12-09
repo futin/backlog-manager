@@ -364,7 +364,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   it("a remote run on ANOTHER machine's host does not block a Pro orchestrate", async () => {
     await start();
-    jest.spyOn(app!.get(RemoteRunsService), 'list').mockResolvedValue([remoteRun('a@x'), remoteRun(null)]);
+    jest.spyOn(app!.get(RemoteRunsService), 'listFrom').mockReturnValue([remoteRun('a@x'), remoteRun(null)]);
     await post({ project: trackerPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
   });
 

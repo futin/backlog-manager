@@ -281,7 +281,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
         more={
           <>
             These values live on the API host, in its database — not this browser's storage. Every device that opens
-            this board reads and writes that same one file, unlike the per-device `this browser` settings. The sweeper's state, the runs it is watching and
+            this board reads and writes that same one document, unlike the per-device `this browser` settings. The sweeper's state, the runs it is watching and
             its activity are on Runs › Watchdog.
           </>
         }

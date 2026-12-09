@@ -42,6 +42,11 @@ export class WriteThrough<T> {
   private draining = false;
   private timer: NodeJS.Timeout | null = null;
   private error: { message: string; at: string } | null = null;
+  /**
+   * The last `sync` that could not be recorded (its `key()` or JSON threw), until a later `sync` replaces it. Kept apart from `error` because the diff never
+   * sees it: a drain with nothing to send clears `error`, and without this `flush` would resolve and `lastError` go blank over a change Mongo never got.
+   */
+  private unrecorded: { error: Error; at: string } | null = null;
   private disposed = false;
 
   constructor(private readonly opts: WriteThroughOptions<T>) {}
@@ -49,6 +54,7 @@ export class WriteThrough<T> {
   /**
    * Never throws and never awaits: the caller's memory change has already happened. A `key()` or an item that cannot be turned into JSON (a cycle, a BigInt)
    * is a bug in the caller's data, not a reason to fail its change: it is recorded as `lastError`, nothing is sent for this call, and the previous state stands.
+   * Until a later `sync` succeeds, `flush` rejects with that error — a caller that flushes before acting must not be told an unrecorded change landed.
    * After `dispose` the state is still RECORDED, only never sent: `flush` judges "is everything written" from the diff, and a sync dropped on the floor would
    * leave a diff that says yes about a change Mongo never saw.
    */
@@ -57,16 +63,18 @@ export class WriteThrough<T> {
     try {
       for (const item of current) next.set(this.opts.key(item), { item, json: stableJson(item) });
     } catch (e) {
-      this.error = { message: e instanceof Error ? e.message : String(e), at: new Date().toISOString() };
+      this.unrecorded = { error: e instanceof Error ? e : new Error(String(e)), at: new Date().toISOString() };
       return;
     }
+    this.unrecorded = null;
     this.latest = next;
     this.start();
   }
 
   /**
    * Teardown: cancels the retry timer and makes every later `sync` record without sending, so nothing calls a connection the owner is about to close. A
-   * flight already running is left to finish (its result is still recorded) but cannot re-arm the timer, and `drain` stops looping once its state is as sent.
+   * flight already running is left to finish the batch it is awaiting (its result is still recorded) but cannot re-arm the timer, and `drain` sends no further
+   * batch after it: a `sync` recorded meanwhile stays dirty, which `flush` then reports as `DatabaseUnavailableError`.
    */
   dispose(): void {
     this.disposed = true;
@@ -98,6 +106,7 @@ export class WriteThrough<T> {
     this.start();
     const failure = this.flight ? await this.flight : null;
     if (failure) throw failure;
+    if (this.unrecorded) throw this.unrecorded.error;
     if (this.disposed && this.dirtyCount() > 0) throw new DatabaseUnavailableError();
   }
 
@@ -107,7 +116,7 @@ export class WriteThrough<T> {
   }
 
   lastError(): { message: string; at: string } | null {
-    return this.error;
+    return this.unrecorded ? { message: this.unrecorded.error.message, at: this.unrecorded.at } : this.error;
   }
 
   private diff(): { upserts: Array<{ key: string; item: T; json: string }>; removes: string[] } {
@@ -137,6 +146,12 @@ export class WriteThrough<T> {
       const { upserts, removes } = this.diff();
       if (upserts.length === 0 && removes.length === 0) {
         this.error = null;
+        this.draining = false;
+        return null;
+      }
+      // Disposed while the previous batch was in flight: the owner is closing the connection, so what changed meanwhile stays dirty rather than being sent
+      // on it. The first pass of the loop never lands here — `start` refuses to begin a drain after `dispose`.
+      if (this.disposed) {
         this.draining = false;
         return null;
       }

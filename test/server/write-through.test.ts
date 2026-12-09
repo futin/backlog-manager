@@ -278,6 +278,20 @@ describe('WriteThrough', () => {
       await expect(wt.flush()).rejects.toBeInstanceOf(DatabaseUnavailableError);
     });
 
+    it('a flight in progress at dispose sends nothing more: a sync recorded after dispose stays unsent, and flush refuses', async () => {
+      const gate = deferred();
+      const { wt, upserts } = harness({ upsert: () => gate.promise });
+      wt.sync([{ id: 'a', v: 1 }]);
+      await Promise.resolve();
+      wt.dispose();
+      wt.sync([{ id: 'a', v: 1 }, { id: 'b', v: 1 }]);
+      gate.resolve();
+      // The running flight must not re-diff and send `b` on a connection the owner is closing.
+      await expect(wt.flush()).rejects.toBeInstanceOf(DatabaseUnavailableError);
+      expect(upserts).toEqual([[{ id: 'a', v: 1 }]]);
+      expect(wt.dirtyCount()).toBe(1);
+    });
+
     it('lets a flight already in progress finish, without re-arming a timer when it fails', async () => {
       const gate = deferred();
       const { wt } = harness({ upsert: () => gate.promise });
@@ -290,7 +304,7 @@ describe('WriteThrough', () => {
     });
   });
 
-  it('sync never throws when the key or the JSON of an item cannot be computed; it records lastError and sends nothing', async () => {
+  it('sync never throws when an item cannot be keyed or serialised; it records lastError, sends nothing, and flush refuses until a good sync', async () => {
     const upserts: unknown[][] = [];
     const wt = new WriteThrough<{ id: string; n?: unknown }>({
       key: (d) => d.id,
@@ -303,9 +317,12 @@ describe('WriteThrough', () => {
     expect(wt.lastError()?.message).toBeTruthy(); // a cyclic item overflows the replacer; any recorded message will do
     expect(() => wt.sync([{ id: 'b', n: BigInt(1) }])).not.toThrow();
     expect(wt.lastError()?.message).toMatch(/bigint/i);
-    await wt.flush();
+    // The caller's change was never recorded: a flush before acting (the mention reply's) must not be told it landed, and the clean drain the flush runs
+    // must not erase the only evidence.
+    await expect(wt.flush()).rejects.toThrow(/bigint/i);
+    expect(wt.lastError()?.message).toMatch(/bigint/i);
     expect(upserts).toEqual([]);
-    // A later good state is still sent, and clears the error.
+    // A later good state replaces the unrecorded one: it is sent, and clears the error.
     wt.sync([{ id: 'a' }]);
     await wt.flush();
     expect(upserts).toEqual([[{ id: 'a' }]]);

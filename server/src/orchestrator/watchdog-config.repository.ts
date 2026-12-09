@@ -29,6 +29,11 @@ export class WatchdogConfigRepository implements OnModuleInit {
     );
   }
 
+  /** Resolves once the `watchdog` store can answer (never rejects for a registered store) — the sweeper's boot waits on it rather than failing its first read. */
+  whenReady(): Promise<void> {
+    return this.migration.whenReady('watchdog');
+  }
+
   /** The stored config, clamped; `DEFAULT_WATCHDOG_CONFIG` when no document exists (a fresh install needs nothing stored). */
   async read(): Promise<WatchdogConfig> {
     const doc = await this.settings.get('watchdog');

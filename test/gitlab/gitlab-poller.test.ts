@@ -1010,8 +1010,41 @@ describe('GitlabPollerService — the sweep interval', () => {
   });
 });
 
+/** The opened list's page 1 — the one request every sweep of `MS` makes first — counted; the interval describe's definition. */
+const sweepsOf = (h: Harness): number =>
+  h.fake.calls
+    .map((c) => new URL(c.url))
+    .filter((u) => u.pathname === listPath(MS) && u.searchParams.get('state') === 'opened' && u.searchParams.get('page') === '1').length;
+
+async function advanceBy(ms: number): Promise<void> {
+  await jest.advanceTimersByTimeAsync(ms);
+  await settle();
+}
+
+/** A poller on `h`'s fake and clock whose repos read is `read`, with every other dep the harness's; `ready` is the boot's wait when given. */
+function pollerWith(
+  h: Harness,
+  read: () => Promise<Record<string, string[]>>,
+  extra: { ready?: () => Promise<void>; interval?: () => Promise<SyncInterval> } = {}
+): GitlabPollerService {
+  const svc = new GitlabPollerService(
+    new GitlabClient(h.fake.fetch),
+    { onReposChanged: () => undefined },
+    {
+      repos: read,
+      readOrigin: async (p) => ORIGINS[p] ?? null,
+      env: () => ({ BM_GITLAB_SITE: SITE, BM_GITLAB_TOKEN: TOKEN }),
+      now: () => h.clock.now,
+      interval: extra.interval ?? (() => Promise.resolve('1m')),
+      ...(extra.ready === undefined ? {} : { ready: extra.ready })
+    }
+  );
+  made.push(svc);
+  return svc;
+}
+
 describe('GitlabPollerService — the interval store is down', () => {
-  it('a DatabaseUnavailableError from the interval read is the default 1m, for the payload and for the schedule', async () => {
+  it('a DatabaseUnavailableError from the interval read is the default 1m in the payload', async () => {
     const down = jest.fn(async (): Promise<SyncInterval> => {
       throw new DatabaseUnavailableError();
     });
@@ -1022,6 +1055,28 @@ describe('GitlabPollerService — the interval store is down', () => {
     );
     expect((await svc.payload()).status.interval).toBe('1m');
     expect(down).toHaveBeenCalled();
+  });
+
+  it('…and for the schedule: an armed poller whose interval read throws sweeps again at +60 000 ms, not at +59 999, and says nothing', async () => {
+    jest.useFakeTimers({ doNotFake: ['Date', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const h = setup();
+    const svc = pollerWith(h, async () => ({ TIMIFY: ['/repos/microservice'] }), {
+      interval: async () => {
+        throw new DatabaseUnavailableError();
+      }
+    });
+    svc.arm();
+    await svc.tick();
+    await settle();
+    expect(sweepsOf(h)).toBe(1);
+    await advanceBy(59_999);
+    expect(sweepsOf(h)).toBe(1);
+    await advanceBy(1);
+    expect(sweepsOf(h)).toBe(2);
+    // A down store is routine: the default stands in without a line in the log.
+    expect(warn.mock.calls.filter((c) => String(c[0]).startsWith('gitlab interval read failed'))).toHaveLength(0);
+    warn.mockRestore();
   });
 
   it('any other failure of the interval read is the default too, and is logged once', async () => {
@@ -1039,14 +1094,15 @@ describe('GitlabPollerService — the interval store is down', () => {
 });
 
 describe('GitlabPollerService — the repos store is down or broken', () => {
-  const sweeps = (h: Harness): number =>
-    h.fake.calls.filter((c) => new URL(c.url).pathname === listPath(MS)).length;
-
   beforeEach(() => {
     jest.useFakeTimers({ doNotFake: ['Date', 'setImmediate', 'nextTick', 'queueMicrotask'] });
   });
 
-  async function stopped(failure: Error): Promise<void> {
+  /**
+   * Two sweeps against a failing repos read, a minute apart, then one against a healthy one a minute after that. Answers how many `gitlab repos read failed`
+   * lines the two failures logged: the DB case must be silent and any other failure is news once (`logOnce`), not once per minute.
+   */
+  async function stopped(failure: Error): Promise<number> {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const h = setup({ interval: '1m' });
     let broken = true;
@@ -1054,33 +1110,101 @@ describe('GitlabPollerService — the repos store is down or broken', () => {
       if (broken) throw failure;
       return { TIMIFY: ['/repos/microservice'] };
     });
-    // The harness passes a sync reader; swap in the failing async one through a fresh poller sharing its fake and clock.
-    const svc = new GitlabPollerService(
-      new GitlabClient(h.fake.fetch),
-      { onReposChanged: () => undefined },
-      { repos: read, readOrigin: async (p) => ORIGINS[p] ?? null, env: () => ({ BM_GITLAB_SITE: SITE, BM_GITLAB_TOKEN: TOKEN }), now: () => h.clock.now, interval: () => '1m' }
-    );
-    made.push(svc);
+    const svc = pollerWith(h, read);
     // arm(), not the bootstrap hook: the boot fires its own identity read (spec 5.2), which is not a sweep.
     svc.arm();
     await svc.tick();
     await settle();
     // No outbound call at all: the identity GET is behind the repos read.
     expect(h.fake.calls.length).toBe(0);
-    expect(read).toHaveBeenCalled();
-    // The chain survived and reschedules at the GitLab interval: a minute later the sweep runs once the store answers.
+    expect(read).toHaveBeenCalledTimes(1);
+    // The chain survived and retries at the GitLab interval — exactly a minute, never a hot loop against a down store.
+    await advanceBy(59_999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await advanceBy(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(h.fake.calls.length).toBe(0);
+    // The store answers again: the next sweep, a minute after the last skip, asks GitLab.
     broken = false;
-    await jest.advanceTimersByTimeAsync(60_000);
-    await settle();
-    expect(sweeps(h)).toBeGreaterThan(0);
+    await advanceBy(59_999);
+    expect(sweepsOf(h)).toBe(0);
+    await advanceBy(1);
+    expect(sweepsOf(h)).toBe(1);
+    const logged = warn.mock.calls.filter((c) => String(c[0]).startsWith('gitlab repos read failed')).length;
     warn.mockRestore();
+    return logged;
   }
 
-  it('a DatabaseUnavailableError from the repos read skips the sweep with no outbound call and retries at 1m', async () => {
-    await stopped(new DatabaseUnavailableError());
+  it('a DatabaseUnavailableError from the repos read skips the sweep with no outbound call, retries at 1m, and logs nothing', async () => {
+    expect(await stopped(new DatabaseUnavailableError())).toBe(0);
   });
 
-  it('a non-DB error from the repos read skips the sweep the same way and the chain survives (R11)', async () => {
-    await stopped(new Error('boom'));
+  it('a non-DB error from the repos read skips the sweep the same way, the chain survives (R11), and it is logged once', async () => {
+    expect(await stopped(new Error('boom'))).toBe(1);
+  });
+
+  /** A repos store that is not ready until `open()` — `JiraConfigRepository` before the import settles — and the `ready` wait that resolves with it. */
+  function bootWindow(): { read: jest.Mock; ready: () => Promise<void>; open: () => void } {
+    let isReady = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const read = jest.fn(async () => {
+      if (!isReady) throw new DatabaseUnavailableError();
+      return { TIMIFY: ['/repos/microservice'] };
+    });
+    return {
+      read,
+      ready: () => gate,
+      open: () => {
+        isReady = true;
+        release();
+      }
+    };
+  }
+
+  it('boot before the repos store is ready: nothing armed or read until it is, then one sweep at once — not a full interval later', async () => {
+    const h = setup();
+    const w = bootWindow();
+    const svc = pollerWith(h, w.read, { ready: w.ready });
+    svc.onApplicationBootstrap();
+    await settle();
+    // Unarmed while the repos cannot be read: nothing mapped to poll, and no sweep that is bound to skip.
+    expect(w.read).not.toHaveBeenCalled();
+    expect(svc.armed).toBe(false);
+    expect(sweepsOf(h)).toBe(0);
+    w.open();
+    await settle();
+    expect(sweepsOf(h)).toBe(1);
+    expect((await svc.payload()).status).toMatchObject({ state: 'connected', mappedRepos: 1 });
+    // And the cadence then counts from that sweep.
+    await advanceBy(59_999);
+    expect(sweepsOf(h)).toBe(1);
+    await advanceBy(1);
+    expect(sweepsOf(h)).toBe(2);
+  });
+
+  it('a Sync now in the boot window skips; once the store is ready its full-interval timer is dropped and the sweep runs at once', async () => {
+    const h = setup();
+    const w = bootWindow();
+    const svc = pollerWith(h, w.read, { ready: w.ready });
+    svc.onApplicationBootstrap();
+    // `POST /api/gitlab/sweep` calls `arm()` then `sweepNow()`: the sweep skips on the unreadable repos and schedules the next one a minute out.
+    svc.arm();
+    await svc.sweepNow();
+    expect(w.read).toHaveBeenCalledTimes(1);
+    expect(sweepsOf(h)).toBe(0);
+    w.open();
+    await settle();
+    expect(sweepsOf(h)).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+  });
+
+  it('a store already ready at boot is swept once, not twice', async () => {
+    const h = setup();
+    const svc = pollerWith(h, async () => ({ TIMIFY: ['/repos/microservice'] }), { ready: () => Promise.resolve() });
+    svc.onApplicationBootstrap();
+    await settle();
+    await advanceBy(59_999);
+    expect(sweepsOf(h)).toBe(1);
   });
 });

@@ -2,7 +2,8 @@ import { JIRA_ID_RE, JIRA_JQL_MAX_CHARS, JIRA_PROJECT_KEY_RE, isJiraId, jiraConf
 import { configFromRaw } from '../helpers/jira-config';
 
 // The validators every stored entry still goes through (`configFromRaw` runs the real per-entry readers over file-shaped raw data, as the repository does for
-// each stored document and as the importer does for a file). Nothing here touches a file or the database; the repository's own cases are in jira-config-repository.
+// each stored document on read). The importer runs none of them — it places raw entries and only sends a key of the wrong kind to importUnplaced — so a
+// whole-file case belongs in jira-config-repository's "the import", not here. Nothing here touches a file or the database.
 // The reader warns once per dropped entry; each case that expects drops counts that warning rather than letting it litter the run.
 
 let warn: jest.SpyInstance;
@@ -48,17 +49,6 @@ describe('config entries — the file as a whole', () => {
     put({ boards: [validBoard], repos, skills });
     expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills });
     expect(warn).not.toHaveBeenCalled();
-  });
-});
-
-describe('config entries — a parsed value that is not an object', () => {
-  it('folds a parsed non-object into nothing', () => {
-    put([1, 2]);
-    expect(readJiraConfig()).toEqual(EMPTY);
-    put(null);
-    expect(readJiraConfig()).toEqual(EMPTY);
-    put('"x"');
-    expect(readJiraConfig()).toEqual(EMPTY);
   });
 });
 
@@ -117,14 +107,6 @@ describe('config entries — boards', () => {
       [[], []],
       [[], []]
     ]);
-  });
-
-  it('reads a non-array "boards" as none and still reads the rest of the file — one bad key never costs the others', () => {
-    put({ boards: {}, repos: { PAY: ['/a'] }, skills: [{ id: 's_0123abcd', name: 'ok', prompt: 'p' }] });
-    const config = readJiraConfig();
-    expect(config.boards).toEqual([]);
-    expect(config.repos).toEqual({ PAY: ['/a'] });
-    expect(config.skills).toHaveLength(1);
   });
 });
 

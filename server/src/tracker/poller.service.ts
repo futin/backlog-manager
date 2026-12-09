@@ -443,6 +443,8 @@ interface RepoState {
 export class TrackerPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   private timer: NodeJS.Timeout | null = null;
   private inFlight: Promise<void> | null = null;
+  /** An `arm()` that wanted the chain alive found a sweep mid-flight and returned; the sweep's end re-asks if it left no timer. */
+  private armedWhileSweeping = false;
   private stopped = false;
   /** When the last sweep finished, for `SWEEP_FLOOR_MS`. `null` until one has. */
   private lastSweepEndAt: number | null = null;
@@ -557,6 +559,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // A pending timer OR a tick mid-flight both mean the chain is alive: a
     // tick clears its own timer on entry, so checking the timer alone would
     // let a concurrent `arm()` start a second chain in that window.
+    if (this.inFlight !== null) this.armedWhileSweeping = true;
     if (this.timer !== null || this.inFlight !== null) return;
     void this.tick();
   }
@@ -579,6 +582,19 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       this.lastSweepEndAt = Date.now();
     });
     this.inFlight = running;
+    // An `arm()` that found this sweep in flight returned early (`armedWhileSweeping`). If the sweep then ended with no successor — its final settings read was
+    // issued before the write that made `arm()` say "on" — nothing would restart the chain until the next board read, so ask again now that it is finished. A
+    // sweep that threw is not asked again (it must not restart itself in a loop).
+    running.then(
+      () => {
+        const again = this.armedWhileSweeping;
+        this.armedWhileSweeping = false;
+        if (again && this.timer === null && this.inFlight === null) void this.arm();
+      },
+      () => {
+        this.armedWhileSweeping = false;
+      }
+    );
     return running;
   }
 
@@ -917,7 +933,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
-   * The connection fields for one repo (spec §5.4), and since #17 its effective sync interval, read from the settings file per call. `access` reads
+   * The connection fields for one repo (spec §5.4), and since #17 its effective sync interval, read per call through `intervals()` from the `trackerSync` collection (`15s` while the store is down). `access` reads
    * `no-token` whenever there is no token, whatever the last sync said: the
    * credential is read per call (see `token.util.ts`), so removing it from the
    * environment and restarting is immediately visible, and a stale `ok` from

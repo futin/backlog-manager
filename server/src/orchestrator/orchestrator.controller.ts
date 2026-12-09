@@ -18,6 +18,9 @@ import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPaylo
  */
 @Controller('api/orchestrator')
 export class OrchestratorController {
+  /** Set once a non-database config-read failure was logged, cleared by the next good (or plainly unavailable) read — one line per outage, not per poll. */
+  private configReadFailureLogged = false;
+
   constructor(
     private readonly orchestrator: OrchestratorService,
     private readonly watchdogState: WatchdogStateService,
@@ -36,8 +39,14 @@ export class OrchestratorController {
     try {
       config = await this.watchdogConfig.read();
     } catch (e) {
-      if (!(e instanceof DatabaseUnavailableError)) throw e;
+      // ANY failure leaves the strip off, never a 500: the strip is decoration and this is the heartbeat route (a MongoServerError such as 13 Unauthorized or
+      // 11601 Interrupted maps to no DatabaseUnavailableError and would otherwise 500 every 5 s poll). Logged once per outage, the `syncIntervals` shape.
+      if (!(e instanceof DatabaseUnavailableError)) {
+        if (!this.configReadFailureLogged) console.warn(`watchdog config could not be read, runs carry no watchdog strip: ${e instanceof Error ? e.message : String(e)}`);
+        this.configReadFailureLogged = true;
+      } else this.configReadFailureLogged = false;
     }
+    if (config !== null) this.configReadFailureLogged = false;
     const payload = this.orchestrator.runs(config);
     // The one side effect on this otherwise read-only route —
     // OrchestratorService.runs() itself stays pure (see its own comment) —

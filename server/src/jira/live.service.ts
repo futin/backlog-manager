@@ -45,8 +45,9 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
 /**
  * Which Jira tickets have a session linked to them — live and ended (Jira sessions, spec §5; it grew out of phase 5's memory-only live map). The state is the
  * link store (`links.repository.ts`; `~/.backlog-manager/settings/jira-links.json` is only the first-boot import's source) held in memory: it is loaded once at the import's step 5 and every change but a
- * `starting` reservation writes the whole file again. A write that fails is logged and costs nothing else — the memory is the truth for this run of the server,
- * and a launch must never fail because a history file could not be saved. Keeping it free of `agents/` and of the poller means `jira/` gains no new
+ * `starting` reservation is written through to Mongo — per document, an upsert or a delete, through three `WriteThrough`s (the links, and the `suppressed`
+ * and `neverLink` pairs). A write that fails is logged and costs nothing else — the memory is the truth for this run of the server, and a launch must never
+ * fail because its history could not be saved. Keeping it free of `agents/` and of the poller means `jira/` gains no new
  * dependency: `AgentsModule` already imports `JiraModule`, so the dispatch reserves, confirms or releases through this provider, the reconciler reads
  * `confirmed()` and ends entries, and the controller composes `live` / `session` from `snapshot()`. The poller never sees it.
  *
@@ -603,7 +604,7 @@ export class JiraLiveService implements OnModuleDestroy {
     return true;
   }
 
-  /** C6, in memory first so the file and the next read agree: per key every live entry and the 20 newest ended; a key idle 90 days with nothing live is dropped. */
+  /** C6, in memory first so the store and the next read agree: per key every live entry and the 20 newest ended; a key idle 90 days with nothing live is dropped. */
   private retain(): void {
     const cutoff = Date.now() - JIRA_HISTORY_MAX_AGE_MS;
     const byKey = new Map<string, JiraLink[]>();

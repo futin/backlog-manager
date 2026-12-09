@@ -223,6 +223,14 @@ describe('with Mongo down', () => {
     expect(didSpawn()).toBe(false);
   });
 
+  it('resume answers 503 database unavailable, not the sync-off 409, and spawns nothing', async () => {
+    writeRunFile(orchHome, trackerPath, { ...fixture, project: trackerPath, status: 'paused', updatedAt: new Date().toISOString() });
+    const res = await withMongoDown(app, () => post('/api/agents/resume', { project: trackerPath }));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    expect(didSpawn()).toBe(false);
+  });
+
   it('plan blocks the item with `database unavailable`, so the sheet offers nothing dispatch would refuse', async () => {
     const res = await withMongoDown(app, () => post('/api/agents/plan', { itemPath: `gh:${FAKE_REPO}#31` }));
     expect(res.status).toBe(201);

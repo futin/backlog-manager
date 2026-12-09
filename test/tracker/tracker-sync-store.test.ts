@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { getConnectionToken } from '@nestjs/mongoose';
@@ -92,7 +92,8 @@ describe('the trackerSync collection', () => {
     const file = join(dir, 'settings', 'tracker-sync.json');
     process.env.BM_TRACKER_SYNC_FILE = file;
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, '{"a/one":"5m",}');
+    const broken = '{"a/one":"5m",}';
+    writeFileSync(file, broken);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     await boot({ fresh: true });
 
@@ -100,5 +101,8 @@ describe('the trackerSync collection', () => {
     expect(res.status).toBe(503);
     expect(res.body.error).toBe(`${file} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written`);
     await expect(app.get(TrackerSyncRepository).readAll()).rejects.toThrow('cannot be imported');
+    // Nothing was written: the file is byte-identical and no `.migrated-*` sibling was made (#270 pinned this on the file era's reader and writer).
+    expect(readFileSync(file, 'utf8')).toBe(broken);
+    expect(readdirSync(dirname(file))).toEqual(['tracker-sync.json']);
   });
 });

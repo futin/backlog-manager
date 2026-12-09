@@ -71,6 +71,13 @@ export interface GitlabPollerDeps {
    * A `DatabaseUnavailableError` from it is caught here and reads as `DEFAULT_GITLAB_INTERVAL`: the poller keeps its cadence while Mongo is down.
    */
   interval?: () => SyncInterval | Promise<SyncInterval>;
+  /**
+   * Resolves once `repos` can answer; `JiraConfigRepository.whenReady()`. The bootstrap arms the chain only after it, because the Jira settings import
+   * settles AFTER bootstrap (`MigrationService` runs it un-awaited): a boot sweep that read the repos first would always skip and wait a full interval, so
+   * for the first minute of every restart `GET /api/gitlab` would answer `idle` with nothing mapped and review dispatch would find no MR. Absent, the boot
+   * arms at once (a suite that hands in a repos reader that is already readable).
+   */
+  ready?: () => Promise<void>;
 }
 
 type IdentityVerdict =
@@ -151,6 +158,13 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   private readonly env: () => NodeJS.ProcessEnv;
   private readonly now: () => number;
   private readonly readIntervalRaw: () => SyncInterval | Promise<SyncInterval>;
+  private readonly ready: (() => Promise<void>) | null;
+  /**
+   * The last sweep skipped because the repos could not be read. Read once, when the store becomes ready: a sweep that ran in the boot window (a `Sync now`
+   * pressed before the import settled) skipped and left a full-interval timer, which `arm()` would honour — so that timer is dropped and the first real sweep
+   * runs at once. A sweep that DID read the repos clears it, so a store ready from the start is never swept twice.
+   */
+  private reposSkipped = false;
 
   constructor(
     private readonly client: GitlabClient,
@@ -162,6 +176,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     this.env = deps.env ?? (() => process.env);
     this.now = deps.now ?? Date.now;
     this.readIntervalRaw = deps.interval ?? (() => DEFAULT_GITLAB_INTERVAL);
+    this.ready = deps.ready ?? null;
     // A repo mapped after boot arms the poller without a restart (spec §6.3). `arm()` never throws and never awaits, so the save that emits this is never
     // held up by GitLab.
     live.onReposChanged(() => this.arm());
@@ -181,6 +196,21 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     const env = gitlabEnv(this.env());
     // Identity is independent of arming (spec §5.2): a refused token must show even when no mapped repo is on the site and the poller never arms.
     if (env.configured) void this.ensureIdentity(env.site, env.token, this.now(), false);
+    if (this.ready === null) this.arm();
+    else void this.armWhenReady(this.ready);
+  }
+
+  /**
+   * The boot's arm, deferred until the repos store has settled (`deps.ready`) — `agents/jira-live.service.ts`'s pattern for the same race. Not awaited by
+   * the boot, which must not wait on a database that may be down. Until then the poller is unarmed, which is the truth: with the repos unreadable it has
+   * nothing mapped to poll, and a store that never settles (a refused import) leaves it unarmed rather than armed and sweeping nothing every minute.
+   */
+  private async armWhenReady(ready: () => Promise<void>): Promise<void> {
+    // `whenReady` never rejects once the store is registered; if it ever does, arm anyway — a sweep that cannot read the repos skips on its own.
+    await ready().catch(() => undefined);
+    // A sweep a `Sync now` started in the boot window may still be running; let it end first, so the check below sees what it left.
+    if (this.inFlight !== null) await this.inFlight;
+    if (this.reposSkipped) this.clearTimer();
     this.arm();
   }
 
@@ -300,7 +330,10 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     return { kind: 'done' };
   }
 
-  /** `GET /api/gitlab`: from memory and env, no awaited outbound call. A changed or retry-due identity is asked for here, un-awaited. */
+  /**
+   * `GET /api/gitlab`: one Mongo read (the interval, which falls back to the default rather than failing), then memory and env — no awaited call to GitLab.
+   * A changed or retry-due identity is asked for here, un-awaited.
+   */
   async payload(): Promise<GitlabPayload> {
     // Read first, so the rest of the answer is one synchronous snapshot of memory: nothing it reads can move across an await.
     const interval = await this.interval();
@@ -511,6 +544,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     // The repos are read BEFORE the identity call: a sweep that cannot read them skips with no outbound call at all, and keeps its chain (the successor
     // reschedules at the GitLab interval, `1m` while the database is down).
     const repos = await this.readRepos();
+    this.reposSkipped = repos === null;
     if (repos === null) return true;
     // The identity (when due) and the mapping are independent: asked together. The sweep waits for the identity so the state it leaves is decided.
     const identity = this.ensureIdentity(site, token, startedAt, false);

@@ -95,12 +95,17 @@ export class JiraMentionsRepository implements OnModuleInit {
     return { dismissed, drafts, marks };
   }
 
-  /** One ordered call: the upserts, then the removes — a failure between them leaves an extra document for memory to drop, never a missing one. */
-  async writeDismissals(upserts: JiraDismissal[], removeIds: string[]): Promise<void> {
-    if (upserts.length === 0 && removeIds.length === 0) return;
+  /**
+   * One ordered call: the upserts, then the removes — a failure between them leaves an extra document for memory to drop, never a missing one. `removeKeys`
+   * deletes every document of a ticket, whatever its id: a Restore's, because Mongo can hold a dismissal memory never did (a dismiss whose write committed
+   * but answered 503 — the store's header allows it), and removing only the ids memory knew would leave that one to hide the mention again after a restart.
+   */
+  async writeDismissals(upserts: JiraDismissal[], removeIds: string[], removeKeys: string[] = []): Promise<void> {
+    if (upserts.length === 0 && removeIds.length === 0 && removeKeys.length === 0) return;
     await this.dismissals.bulkWrite([
       ...upserts.map((d) => ({ replaceOne: { filter: { commentId: d.commentId }, replacement: d, upsert: true } })),
-      ...removeIds.map((commentId) => ({ deleteOne: { filter: { commentId } } }))
+      ...removeIds.map((commentId) => ({ deleteOne: { filter: { commentId } } })),
+      ...removeKeys.map((key) => ({ deleteMany: { filter: { key } } }))
     ]);
   }
 

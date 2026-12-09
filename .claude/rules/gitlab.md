@@ -10,13 +10,13 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
   becomes `status: 0`, `redirect refused (<code>)`, its body released unread (`releaseBody`). Only `https://<BM_GITLAB_SITE>/api/v4` is dialled, the site checked by `gitlabEnv`
   through `isJiraHostname` (a malformed one is `malformedSite`, unconfigured); pages are asked for as `page=N` on a URL this file built, never by a
   `Link`/`next` header. A repo's `origin` is parsed by `parseGitRemote` (`remote.util.ts`), which drops the userinfo, and compared with the site by
-  `remoteOnSite` — never dialled. `arm()` runs from bootstrap, from `JiraLiveService.onReposChanged` and from `POST /api/gitlab/sweep`; a sweep that maps
+  `remoteOnSite` — never dialled. `arm()` runs from bootstrap once the `jira` store is ready (the `ready` dep), from `JiraLiveService.onReposChanged` and from `POST /api/gitlab/sweep`; a sweep that maps
   zero projects on the site disarms. The identity (`GET /user`) is read apart from arming, keyed by a SHA-256 fingerprint of (site, token) held in memory —
   never the token itself. Why:
   [invariants.md](docs/subsystems/invariants.md#the-gitlab-token-never-leaves-the-server-never-follows-a-redirect-and-the-poller-is-armed-only-while-a-mapped-repo-is-on-the-site)
 - **`gitlab/` never imports `jira/`'s poller.** It reads `JiraConfigRepository.read().repos` fresh per sweep, hears a repos save through
   `JiraLiveService.onReposChanged` (never awaited by the save), and keys its cache by the ticket keys its MRs carry, not by a board's keys — so a board edit
-  never re-aims it and Detail can show an MR for a ticket no board holds. `GitlabModule` imports `JiraModule` for that listener list alone.
+  never re-aims it and Detail can show an MR for a ticket no board holds. `GitlabModule` imports `JiraModule` for `onReposChanged` and `JiraConfigRepository` only.
 - **A failed read keeps the last good answer.** A project whose MR list read fails keeps its MRs and `polledAt` and records `failed` (or `cannotRead` on a
   403/404) beside them; a failed detail read keeps that MR's last pipeline. The cache is in memory, per GitLab project, lost on restart and rebuilt by the
   first sweep, and `polledAt` is what the board renders as its age.

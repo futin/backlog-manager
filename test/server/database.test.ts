@@ -1,8 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import { mongo } from 'mongoose';
+import type { Connection } from 'mongoose';
 import request from 'supertest';
 
 import { DatabaseModule } from '../../server/src/database/database.module';
@@ -90,6 +92,9 @@ describe('with the test Mongo up', () => {
   let app: INestApplication;
   beforeAll(async () => {
     app = await build();
+    // `lazyConnection`: `app.init()` returns with the first connect still in flight, so a health check could otherwise answer `unavailable` on a loaded
+    // worker. Awaited here, not in `build`, which the unreachable-at-boot cases below share.
+    await app.get<Connection>(getConnectionToken()).asPromise();
   });
   afterAll(async () => {
     await app.close();

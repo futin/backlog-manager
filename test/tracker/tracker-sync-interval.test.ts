@@ -247,6 +247,28 @@ describe('armed while something is on', () => {
     expect(f.poller.armed).toBe(true);
     f.poller.onApplicationShutdown();
   });
+
+  it('keeps the chain alive when the last live repo is switched back on while the sweep is still reading its successor decision', async () => {
+    store.set('a/one', 'off');
+    const f = fake('a/one');
+    const realReadAll = store.repo.readAll.bind(store.repo);
+    let raced = false;
+    // The sweep's final read is issued before the write lands and still sees every repo `off`; the write and its `arm()` then happen while `inFlight` is set,
+    // so that `arm()` returns early — the sweep itself must notice once it has finished.
+    jest.spyOn(store.repo, 'readAll').mockImplementation(async () => {
+      if (raced || f.syncs('a/one') < 1) return realReadAll();
+      raced = true;
+      const stale = await realReadAll();
+      store.set('a/one', '15s');
+      await f.poller.arm();
+      return stale;
+    });
+    await f.poller.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(raced).toBe(true);
+    expect(f.poller.armed).toBe(true);
+    f.poller.onApplicationShutdown();
+  });
 });
 
 describe('summary and syncOffBlock', () => {

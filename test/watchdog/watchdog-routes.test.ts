@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HttpException } from '@nestjs/common';
@@ -13,6 +13,7 @@ import { AgentsController } from '../../server/src/agents/agents.controller';
 import { MigrationService } from '../../server/src/database/migration.service';
 import { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
+import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
@@ -179,8 +180,7 @@ describe('the two watchdog routes', () => {
   it('reports idle with the default config, nothing watched, and the boot idle event', async () => {
     stubDashboard();
     await createApp();
-    // The boot sweep races the first-boot import and, finding the settings store not ready yet, spawns nothing and stays armed; one sweep after the import is
-    // the first real one.
+    // The boot arms after the import has settled, so this sweep is the first real one whichever of the two ran first.
     await app!.get(WatchdogService).tick();
 
     const res = await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(200);
@@ -262,6 +262,20 @@ describe('the two watchdog routes', () => {
     await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(503);
   });
 
+  it.each(['42', '[]', 'null'])('refuses a watchdog.json that parses to %s (not a JSON object) at import, and answers every route 503 with the file left alone', async (text) => {
+    stubDashboard();
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mkdirSync(dirname(configFile), { recursive: true });
+    writeFileSync(configFile, text);
+    await createApp({ freshDb: true });
+
+    const save = await request(app!.getHttpServer()).post('/api/agents/watchdog/config').send({ enabled: false }).expect(503);
+    expect(save.body.error).toContain('is not a JSON object');
+    expect(save.body.error).toContain('nothing was written');
+    await request(app!.getHttpServer()).get('/api/agents/watchdog').expect(503);
+    expect(readFileSync(configFile, 'utf8')).toBe(text);
+  });
+
   // --- 5c: a seeded config round-trips; two field families saved together both land --------------------------------------------------------------------
 
   it('serves a seeded config, and two saves of different fields in parallel both land', async () => {
@@ -300,6 +314,23 @@ describe('the two watchdog routes', () => {
     });
 
     expect(await crashed()).toHaveProperty('watchdog');
+  });
+
+  it('answers the runs route 200 with no watchdog strip when the config read throws a plain Error (a Mongo error no driver mapping turns into "unavailable")', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    // The strip is decoration on the board's heartbeat route: a 13 Unauthorized or 11601 Interrupted reaches the controller as a plain Error and must not
+    // take the local runs, the starting marks, the remote runs and the usage hold down with it.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(app!.get(WatchdogConfigRepository), 'read').mockRejectedValue(new Error('not authorized on admin'));
+    const res = await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    const run = res.body.runs.find((r: { runId: string }) => r.runId === fixture.runId) as Record<string, unknown>;
+    expect(run).toBeDefined();
+    expect(run).not.toHaveProperty('watchdog');
+    // Logged once per outage, not once per 5 s poll.
+    await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    expect(warn.mock.calls.filter(([m]) => String(m).startsWith('watchdog config could not be read'))).toHaveLength(1);
   });
 
   // --- 6: a malformed body -----------------------------------------------

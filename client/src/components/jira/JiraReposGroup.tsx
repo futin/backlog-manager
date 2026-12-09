@@ -50,7 +50,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
  * **A write replaces one project's whole list** (`POST /api/jira/repos` `{ project, paths }`, spec §5), so `×` sends the list minus that path and `Add` the
  * list plus the typed one. An emptied list removes the key, which is how a project becomes unmapped again. The typed path goes out TRIMMED but otherwise as
  * typed — `~/ops` stays `~/ops`: the SERVER expands `~` and normalises, so the browser holds no second normaliser to drift from it, and the one spelling
- * the server stores is what the status then reads back. A refusal (400 with the path's sentence, 503 while the Jira settings cannot be read) is shown
+ * the server stores is what the status then reads back. A refusal (400 with the path's sentence, 503 while the Jira settings cannot be read, 409 when the settings changed while saving) is shown
  * under the add row in the server's words and changes nothing locally: the typed path stays in the field and a refused `×` removes no row — the card only
  * ever draws what the status says is stored. A landed write reloads the status even if this page has gone (`reload` is the shell's, which outlives it),
  * for the reason `JiraBoardSheet`'s save does.

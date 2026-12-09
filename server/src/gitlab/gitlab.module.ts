@@ -10,8 +10,10 @@ import { GitlabSyncRepository } from './gitlab-sync.repository';
 import { GitlabPollerService } from './poller.service';
 
 /**
- * The GitLab connection. `JiraModule` is imported only for `JiraLiveService`, whose `onReposChanged` is how a Jira settings repos save re-aims the poller
- * without `gitlab/` importing `jira/`'s poller. The poller's 2nd and 3rd constructor parameters are not class tokens, so it is built by a factory; the client
+ * The GitLab connection. `JiraModule` is imported for two providers and never for `jira/`'s poller: `JiraLiveService`, whose `onReposChanged` is how a Jira
+ * settings repos save re-aims the poller, and `JiraConfigRepository`, the poller's `repos` read (fresh per sweep) and its `ready` wait — the boot arms only
+ * once the Jira settings import has settled, or the first sweep would always find the repos unreadable and wait a full interval. The poller's 2nd and 3rd
+ * constructor parameters are not class tokens, so it is built by a factory; the client
  * is a provider so a test can swap it for one on a fake `fetch`, as `JiraClient` is. `SettingsModule` is imported for the shared `settings` collection the sync
  * interval lives in (`GitlabSyncRepository`); it imports no feature module, so the edge is one way.
  */
@@ -24,7 +26,11 @@ import { GitlabPollerService } from './poller.service';
     {
       provide: GitlabPollerService,
       useFactory: (client: GitlabClient, live: JiraLiveService, sync: GitlabSyncRepository, jira: JiraConfigRepository) =>
-        new GitlabPollerService(client, live, { interval: () => sync.readInterval(), repos: async () => (await jira.read()).repos }),
+        new GitlabPollerService(client, live, {
+          interval: () => sync.readInterval(),
+          repos: async () => (await jira.read()).repos,
+          ready: () => jira.whenReady()
+        }),
       inject: [GitlabClient, JiraLiveService, GitlabSyncRepository, JiraConfigRepository]
     }
   ],

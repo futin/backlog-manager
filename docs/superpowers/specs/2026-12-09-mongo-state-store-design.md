@@ -76,11 +76,11 @@ and `docs/overview.md`, which must be updated.
 - `settings/orchestrator-control/` — read by `orchestrate.mjs`.
 - `settings/headless.json` — read by `orchestrate.mjs`'s `headless-settings` verb through the same `BM_HEADLESS_FILE`, pinned by the headless-twin guards.
   (The 2026-12-09 inventory listed it as server-only; the builder check found the reader.)
+- `registry.json`, `orchestrator/`, `tick/`, `pr-resolve/`, `reviews/`, `retro/` — skill-written (tier 3, out of scope).
 
 **Stays in memory, deliberately:** `DispatchRecordsService.records`. Its header says why: the record is only true while this process has been up, and after
 a restart the abort route must fall back to its stricter no-record check. Persisting it would reverse that decision. (The inventory listed it as tier 1; it
 is dropped from scope.)
-- `registry.json`, `orchestrator/`, `tick/`, `pr-resolve/`, `reviews/`, `retro/` — skill-written (tier 3, out of scope).
 
 **Stays in memory, by design:** `starting-runs`, `remote-starting` (invariant: a board-started run is visible from memory that is never written to disk),
 `JiraLiveService.starting` / `startingReply` reservations, `branchHolds`, `replying`, every in-flight / `chains` promise map, `forced`, `forceNow`, `owed`,
@@ -290,9 +290,9 @@ The `BM_*_FILE` overrides stay as the import's source seam (above); `BM_MONGO_UR
 ### Testing
 
 - Every jest suite runs against a test Mongo, never the real one: jest setup starts `mongodb-memory-server`'s replica-set mode (`MongoMemoryReplSet`) and
-  sets `BM_MONGO_URL` to it for EVERY suite before any app boots (one server per jest worker, a fresh database name per suite), so no suite can reach
+  sets `BM_MONGO_URL` to it for EVERY suite before any app boots (one `MongoMemoryReplSet` per jest run, a fresh database name per test file), so no suite can reach
   `127.0.0.1:27018` and record a store `none` there, which would make the real server skip its import. A guard asserts the setup sets `BM_MONGO_URL` and
-  that the value never names port 27018. CI caches the downloaded `mongod` binary.
+  that the value never names port 27018. Caching the downloaded `mongod` binary in CI is an open follow-up (`ci.yml` has no step to hook a cache into).
 - Suites that today write a `BM_*_FILE` fixture switch to seeding through the repository (or a small seeding helper) — about 50 test files across
   `jira`, `tracker`, `dashboards`, `watchdog`, `timezone`.
 - New cases the design requires, at least:

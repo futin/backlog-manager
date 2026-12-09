@@ -260,9 +260,12 @@ export class JiraConfigRepository implements OnModuleInit {
   /**
    * Put the skills in the order `ids` names. `ids` must be exactly the distinct ids `readSkill` ACCEPTS, which is what `GET /api/jira` showed the page: a
    * document the reader skips is never asked for, so it can never wedge the route behind a "reload" the page cannot act on. Any other set is
-   * `JiraSkillOrderStaleError`, nothing written. The check and every `order` update are ONE transaction, so a skill created or deleted meanwhile aborts the
-   * reorder instead of landing half of it. Accepted skills get their index in `ids`; the skipped ones keep their relative order after them
-   * (`ids.length + k`). An order already stored writes nothing.
+   * `JiraSkillOrderStaleError`, nothing written. The check and every `order` update are ONE transaction, so a skill DELETED meanwhile aborts the reorder (the
+   * update hits a document changed since the snapshot: a WriteConflict, retried, and the re-run check is stale) instead of landing half of it. A skill
+   * CREATED meanwhile does not: a transaction locks documents, not the predicate `find()` matched, so the new one goes unseen and the reorder commits without
+   * the 409. Harmless today — a create takes `maxOrder + 1`, so it still reads last — and a guarantee would need creates and this to write one shared
+   * document. Accepted skills get their index in `ids`; the skipped ones keep their relative order after them (`ids.length + k`). An order already stored
+   * writes nothing.
    */
   async writeSkillOrder(ids: string[]): Promise<void> {
     this.migration.assertReady('jira');
@@ -297,8 +300,13 @@ export class JiraConfigRepository implements OnModuleInit {
     return ids;
   }
 
+  /**
+   * The highest NUMERIC `order` stored, or -1. Numbers only: BSON sorts a string, boolean, date or object above every number, so one document inserted by
+   * hand with `order: "3"` would top a bare sort, and every new entry would land at 0 beside the first instead of last (`orderOf` reads it as Infinity).
+   * Finite ones only, for the same reason: a hand-written `Infinity` would make every later entry `Infinity` too, and `$lt` also leaves `NaN` out.
+   */
   private async maxOrder(model: Model<any>): Promise<number> {
-    const top = await model.findOne().sort({ order: -1 }).select('order').lean<{ order?: number }>().exec();
+    const top = await model.findOne({ order: { $type: 'number', $lt: Number.POSITIVE_INFINITY } }).sort({ order: -1 }).select('order').lean<{ order?: number }>().exec();
     return typeof top?.order === 'number' ? top.order : -1;
   }
 

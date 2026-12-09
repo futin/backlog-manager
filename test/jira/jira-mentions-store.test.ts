@@ -154,6 +154,17 @@ describe('JiraMentionsStore', () => {
     expect(ids(await dismissalDocs(conn))).toEqual(['3']);
   });
 
+  it('restore also deletes a document of the key that memory never held — a dismiss that committed but answered 503', async () => {
+    const { app, store, conn } = await build();
+    await store.dismiss([entry('1', 'ABC-1'), entry('3', 'ABC-2')]);
+    // The committed-then-timed-out dismiss: Mongo holds it, memory does not (the write-before-swap never swapped).
+    await conn.model(JIRA_MENTION_DISMISSAL_MODEL).create(entry('2', 'ABC-1'));
+    expect(await store.restore('ABC-1')).toBe(1);
+    expect(ids(await dismissalDocs(conn))).toEqual(['3']);
+    // What a restart loads: the restored ticket stays restored.
+    expect((await reloaded(app)).dismissed.map((d) => d.commentId)).toEqual(['3']);
+  });
+
   it('a failed write throws DatabaseUnavailableError and leaves memory unchanged; the next write after recovery lands', async () => {
     const { app, store, conn } = await build();
     await store.dismiss([entry('1', 'ABC-1')]);

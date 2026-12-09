@@ -517,8 +517,9 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   /**
-   * `POST /api/jira/sweep`, the popover head's site-wide `Sync now`. Everything is decided synchronously before the first await, so two presses in one tick see
-   * the same `inFlight` and join it rather than each forcing a sweep. Order: nothing armed and nothing running → `not-armed` (an unconfigured or `unsupported`
+   * `POST /api/jira/sweep`, the popover head's site-wide `Sync now`. Two presses in one tick must join one sweep rather than each forcing their own: the
+   * checks run synchronously, then the method awaits the settings read once, and the `inFlight` and floor checks run AGAIN after it — those re-checks, not
+   * the order, are what makes a press that slipped in during the read join (keep them if the read moves). Order: nothing armed and nothing running → `not-armed` (an unconfigured or `unsupported`
    * site has no chain, and a button that did something there would be a second polling path); a 429 window → `wait` with the STORED end, no call (the per-board
    * `boards/sweep` is not refused in one — this button alone is); a sweep running → join it; one finished under `SWEEP_FLOOR_MS` ago → `done`, no call; else
    * force every non-`off` board (the `boardSaved` mechanism, so a 401 or a window opening mid-sweep leaves them owed), force a mentions check

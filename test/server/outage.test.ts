@@ -32,20 +32,21 @@ import type { OrchestratorRun } from '../../shared/types';
  * connection is closed (`withMongoDown` — never the shared memory server, which every other jest worker is using). The per-module suites each pin their own
  * route; this one exists so a route added later, or a call site a module missed, cannot slip through, and so the claims that cut across modules are asserted
  * on ONE set of fakes: nothing outbound happened (GitHub, Jira, either dashboard), nothing was spawned, and no request waited out the 2 s server-selection
- * timeout — a closed connection with `bufferCommands: false` must refuse at once. `SLOW_MS` is the spec's 3 s ceiling and is deliberately loose: it catches a
- * request that hangs, not one that waits out the 2 s server-selection timeout and then answers; the refusals themselves are asserted by status and by the
- * absence of every outbound call.
+ * timeout — a closed connection with `bufferCommands: false` must refuse at once. `SLOW_MS` (1.5 s) sits under that timeout, so a route that waits it out and
+ * then answers 503 is caught, not only one that hangs; the plan's 3 s ceiling would have let it through. The slowest request measured ~125 ms, so the margin
+ * is wide. The refusals themselves are asserted by status and by the absence of every outbound call.
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
  *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order; dashboards entries,
  *   entries/delete, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
+ *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.
  *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the ten `/api/items/*` writes, dispatch, plan,
  *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch and dispatch-pr-resolve
  *   (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
  *   excluded, they write no Mongo-backed state: review / headless / tick config and tick reset (files under `settings/`, which stay files by design); Jira
- *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep, tracker github/sweep, pulls refresh
+ *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep (GitLab only); tracker github/sweep, pulls refresh
  *   (GitHub only); pause (a control file); jira-open-desktop (a dashboard call); mentions/sweep (a Jira read).
  */
 
@@ -54,7 +55,8 @@ const GITHUB_MARKER = JSON.stringify({ kind: 'github', repo: FAKE_REPO });
 const HOME = 'http://dash.test:4173';
 const PRO = 'http://pro.test:4173';
 const PRO_BOARD = 'http://pro-board.test:4322';
-const SLOW_MS = 3000;
+/** Below the 2 s `serverSelectionTimeoutMS` on purpose, so a route that waits server selection out and only then answers 503 is caught. Measured: ~125 ms. */
+const SLOW_MS = 1500;
 const DOWN = { error: 'database unavailable' };
 const KEYS = [
   'BM_JIRA_SITE',
@@ -207,7 +209,10 @@ beforeAll(async () => {
   const tracker = app.get(TrackerPollerService);
   await tracker.tick();
   tracker.disarm();
-  await app.get(JiraPollerService).tick();
+  // The Jira credentials are set, so this one armed at bootstrap and would otherwise tick every `JIRA_POLL_MS` for the whole file, into the down windows too.
+  const jiraPoller = app.get(JiraPollerService);
+  await jiraPoller.tick();
+  jiraPoller.disarm();
   // A reply session on SUP-1, so the draft route reaches the store instead of its own 409.
   live.addLink({
     key: 'SUP-1',
@@ -443,7 +448,7 @@ describe('with Mongo down', () => {
     expect(commentPosts()).toBe(posts);
   });
 
-  it('did not wait out a server-selection timeout on any request above', () => {
+  it('did not wait out a server-selection timeout on any request above (none took SLOW_MS, which is under it)', () => {
     expect(slow).toEqual([]);
   });
 });

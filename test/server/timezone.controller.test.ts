@@ -119,6 +119,9 @@ describe('/api/settings/timezone', () => {
       }
     });
     expect((await get()).body).toEqual({ timeZone: 'Asia/Tokyo' });
+    // The write half of "both work again": a POST after the reopen lands, and a read sees it.
+    expect((await post({ timeZone: 'UTC' })).status).toBe(200);
+    expect((await get()).body).toEqual({ timeZone: 'UTC' });
   });
 });
 

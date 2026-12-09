@@ -149,7 +149,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   onApplicationBootstrap(): void {
     this.state.setArmer(() => this.arm());
-    this.arm();
+    // Armed once the `watchdog` store has settled, not at once: `MigrationService.run()` is kicked at this same bootstrap and sets `ready` only after its own
+    // awaits, so a synchronous first sweep always failed its settings read — a false "database unavailable" line on every healthy boot, and the first real
+    // sweep a whole `tickMs` later. Not awaited by the boot (a database that is down must not hold it), and a store that never settles (a refused import) leaves
+    // the chain unarmed, which is the truth; a runs-route `observe()` before then still arms through the armer, and says so honestly. `whenReady` rejects only
+    // for an unregistered store — arm anyway, a sweep that cannot read its settings spawns nothing.
+    void this.config
+      .whenReady()
+      .catch(() => undefined)
+      .then(() => {
+        if (!this.stopped) this.arm();
+      });
   }
 
   onApplicationShutdown(): void {

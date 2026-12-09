@@ -98,7 +98,10 @@ export class JiraMentionsStore {
     await this.saveDismissals((list) => [...list.filter((d) => !ids.has(d.commentId)), ...entries]);
   }
 
-  /** Drops every dismissal of the key and returns how many went; none means no write. Throws `DatabaseUnavailableError` on a failed write, memory unchanged. */
+  /**
+   * Drops every dismissal of the key and returns how many went; none means no write. Throws `DatabaseUnavailableError` on a failed write, memory unchanged.
+   * The write also deletes every Mongo document of the key, not only the ids memory held — see `JiraMentionsRepository.writeDismissals`.
+   */
   async restore(key: string): Promise<number> {
     this.assertReady();
     let dropped = 0;
@@ -106,7 +109,7 @@ export class JiraMentionsStore {
       const next = list.filter((d) => d.key !== key);
       dropped = list.length - next.length;
       return dropped > 0 ? next : null;
-    });
+    }, [key]);
     return dropped;
   }
 
@@ -148,7 +151,7 @@ export class JiraMentionsStore {
    * are sent (upserts, then the removes of everything memory no longer holds — replaced, restored or pruned), and only then is memory swapped. Whatever the
    * driver or a failing collection throws is the same 503, with the cause logged once.
    */
-  private saveDismissals(build: (list: JiraDismissal[]) => JiraDismissal[] | null): Promise<void> {
+  private saveDismissals(build: (list: JiraDismissal[]) => JiraDismissal[] | null, removeKeys: string[] = []): Promise<void> {
     return this.queued('dismissals', async () => {
       this.assertReady();
       const next = build(this.list);
@@ -159,7 +162,7 @@ export class JiraMentionsStore {
       const removeIds = this.list.map((d) => d.commentId).filter((id) => !keptIds.has(id));
       const current = new Map(this.list.map((d) => [d.commentId, JSON.stringify(d)]));
       const upserts = kept.filter((d) => current.get(d.commentId) !== JSON.stringify(d));
-      await this.send(() => this.repo.writeDismissals(upserts, removeIds));
+      await this.send(() => this.repo.writeDismissals(upserts, removeIds, removeKeys));
       this.list = kept;
     });
   }

@@ -1,6 +1,6 @@
 # Mongo state store (tiers 1–2) — execution rulings
 
-Plan: [2026-12-09-mongo-state-store.md](../plans/2026-12-09-mongo-state-store.md). Spec:
+Plan: [2026-12-09-mongo-state-store.md](https://github.com/futin/backlog-manager/blob/85f6e2d0/docs/superpowers/plans/2026-12-09-mongo-state-store.md). Spec:
 [2026-12-09-mongo-state-store-design.md](../specs/2026-12-09-mongo-state-store-design.md). Branch `mongo-state-store`, `52f62318..HEAD`: the server's
 settings and Jira state move from JSON files under `~/.backlog-manager/` into MongoDB — a database module with a 503 `database unavailable` filter and a
 409 on a compare-and-set conflict, a one-time import per store on first boot (each file renamed `.migrated-<ISO>`), a repository per store, a

@@ -32,7 +32,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `review`'s compose action is built from the GitLab cache and never from the request.
   The `repo` is proved the same way, against the stored Jira mapping for the key's own project
   prefix (400 `<repo> is not mapped to <PROJECT>`) — except `reply`, whose repo may be mapped to ANY project (most mentioned tickets live in unmapped projects),
-  still proved against the file — and either is then asked of the dashboard gate as the raw string `projectDispatchGate` compares; no `dirName` is derived
+  still proved against the stored mapping — and either is then asked of the dashboard gate as the raw string `projectDispatchGate` compares; no `dirName` is derived
   from it. Why:
   [invariants.md](docs/subsystems/invariants.md#dispatch-derives-the-action-it-never-accepts-one)
 - **`POST /api/agents/dispatch-pr-resolve` is derived like the others, and its trigger is composed from the PR read and the lock file, never the body.**
@@ -141,13 +141,13 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** The document `dashboards`
   of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?, dashboards: [{
   name, url, bmUrl, host, account?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
-  is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse is REFUSED (retried at every boot, writes 503
+  is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse or is not a JSON object is REFUSED (retried at every boot, writes 503
   `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`). `DashboardsRepository.update` is the only write, behind `POST
   /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
   it is a compare-and-set on the document's `rev`, so two families saved at once both land (a lost race re-applies once, a second loss is a 409 `settings changed
   while saving — try again; nothing was written`). A machine id is `home` or a remote's `name` (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
   `home`, at most `MAX_REMOTES` = 8). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
-  /api/dashboards/offers` fetches no usage) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` never throws, because Stop and
+  /api/dashboards/offers` fetches no usage) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` maps an unavailable store to `unavailable` rather than throwing, because Stop and
   release read it as home alone and carry on — every remote is then ignored, never invented — while every dispatch and every POST turns it into 503 `database
   unavailable` BEFORE any write or outbound call. A stored document drops an invalid entry, a case-insensitive duplicate (the first wins) and anything past the
   eighth, never an error — in the VIEW only: every POST edits the raw object (`DashboardsRead.raw`, located by `keptRows`) and keeps every row and key it did

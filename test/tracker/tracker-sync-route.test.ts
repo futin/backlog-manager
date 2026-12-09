@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
@@ -129,6 +130,45 @@ describe('POST /api/trackers/sync', () => {
     const res = await post({ repo: 'a/one', interval: 'off' });
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('alpha');
+  });
+
+  it('reverts an off and answers 409 when a run starts on the repo while the write was in flight', async () => {
+    await app.get(TrackerSyncRepository).write('a/one', '5m');
+    const repo = app.get(TrackerSyncRepository);
+    const realWrite = repo.write.bind(repo);
+    // The write is async now, so an orchestrate POST can slip its starting entry in between the handler's check and the write committing.
+    const spy = jest.spyOn(repo, 'write').mockImplementationOnce(async (r, i) => {
+      app.get(StartingRunsService).mark(trackerPath);
+      await realWrite(r, i);
+    });
+    const res = await post({ repo: 'a/one', interval: 'off' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('starting');
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(await stored()).toEqual({ 'a/one': '5m' });
+  });
+
+  it('still answers the 409 when the revert itself fails, and says the off stuck', async () => {
+    await app.get(TrackerSyncRepository).write('a/one', '5m');
+    const repo = app.get(TrackerSyncRepository);
+    const realWrite = repo.write.bind(repo);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest
+      .spyOn(repo, 'write')
+      .mockImplementationOnce(async (r, i) => {
+        app.get(StartingRunsService).mark(trackerPath);
+        await realWrite(r, i);
+      })
+      .mockImplementationOnce(async () => {
+        throw new DatabaseUnavailableError();
+      });
+    const res = await post({ repo: 'a/one', interval: 'off' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain('starting');
+    expect(res.body.error).toContain('sync stayed off');
+    expect(await stored()).toEqual({ 'a/one': 'off' });
+    expect(warnSpy.mock.calls.some(([m]) => String(m).includes('could not restore sync 5m'))).toBe(true);
+    warnSpy.mockRestore();
   });
 
   it('answers 503 database unavailable while Mongo is down, never 409, and writes nothing', async () => {

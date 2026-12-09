@@ -102,9 +102,9 @@ pause, resume or stop the run afterwards.
 - **No auth, one database.** The registry file and each project's `backlog/` directory ARE the backlog data; MongoDB holds only the server's settings and Jira state; there is nothing here to log into.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
-  pause, resume or stop a run, and save its own server-side settings under `~/.backlog-manager/settings/` (the run watchdog's, the tick breaker's, the remote
-  dashboards list, the Jira setup and its session links, the Jira mentions you dismissed and your reply drafts, the GitLab sync interval, the shared time
-  zone, the reviewer's model and effort, the plugins an orchestrator run's sessions keep); every item on screen is rendered from what is
+  pause, resume or stop a run, and save its own server-side settings (the tick breaker's, the reviewer's model and effort and the plugins an orchestrator run's sessions keep under
+  `~/.backlog-manager/settings/`; the run watchdog's, the remote dashboards list, the Jira setup and its session links, the Jira mentions you dismissed and
+  your reply drafts, the GitLab sync interval and the shared time zone in MongoDB); every item on screen is rendered from what is
   already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through eleven guarded `/api/items/*` routes; an open pull request's
@@ -130,7 +130,7 @@ flowchart LR
     tickdir["tick/"]
     retrodir["retro/"]
     reviewdir["reviews/"]
-    settings["settings/"]
+    settings["settings/<br/>(most server settings now live in MongoDB)"]
   end
 
   files["#lt;project#gt;/backlog/*.md"]
@@ -254,7 +254,8 @@ pnpm run dev      # the API, in one shell
 pnpm run dev:web  # the client, in another
 ```
 
-The compose stack starts its own MongoDB (`mongo`) first; the server boots without it and answers 503 until it is up.
+The compose stack starts its own MongoDB (`mongo`) first; the server boots without it and answers 503 until it is up. A host-run server needs that service
+started for its default `mongodb://127.0.0.1:27018/...`, for example `docker compose up -d mongo`.
 
 ### 5. Optional: back a project with GitHub issues
 

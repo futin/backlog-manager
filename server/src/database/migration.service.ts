@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { Injectable, Logger } from '@nestjs/common';
@@ -14,7 +14,7 @@ import type { ParseResult, StoreImporter, StoreName } from './store-importer';
 interface StoreState {
   importer: StoreImporter;
   ready: boolean;
-  /** Set while a `refuse` store's file is bad: the import-refusal copy `assertReady` throws. Cleared the moment an import succeeds. */
+  /** Set while a `refuse` store's file is bad: the import-refusal copy `assertReady` throws. Cleared by a success or a later failure. */
   refusal: string | undefined;
   /**
    * Set while the store's last import attempt failed with Mongo still connected (a file that cannot be read, a write the database refused, a load that
@@ -243,6 +243,10 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
         state.failure = this.isOutage(err)
           ? undefined
           : failureCopy(state.importer.store, err instanceof ImportStepError ? err.reason : 'the database refused its write');
+        // A refusal describes the file as an EARLIER pass read it; this pass got past or around that and failed otherwise (the file now unreadable, Mongo
+        // gone). Left set, `assertReady` would keep asking for a file fix that is not the problem, and `scheduleRetry` — which skips a refused store — would
+        // never retry the failure it has instead.
+        state.refusal = undefined;
       }
     }
   }
@@ -273,7 +277,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     const file = importer.file();
     let source = file;
     let renameAfter = true;
-    if (!existsSync(file)) {
+    if (this.missing(file)) {
       // 2. Missing file. A `.migrated-*` beside it means the Mongo volume was lost after an earlier import: never start silently empty while a copy exists.
       const newest = this.newestMigrated(file);
       if (!newest) {
@@ -285,7 +289,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       renameAfter = false;
     }
 
-    // 3. Bad file. A file that cannot be READ at all (EACCES, EISDIR, an ENOENT race with the existence check) is not a bad file: the spec records `bad` only
+    // 3. Bad file. A file that cannot be READ at all (EACCES, EISDIR, an ENOENT race with the `missing` check) is not a bad file: the spec records `bad` only
     // for bytes that do not parse or a version this code does not read. `read` throws, `pass` warns and records nothing, the 503 names the unreadable file's
     // step, and the retry timer re-reads it while Mongo stays up (`scheduleRetry`) — a `connected` event would too, but a healthy connection sends none.
     const parsed = this.read(importer, source);
@@ -315,6 +319,23 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     await this.finish(state);
   }
 
+  /**
+   * Step 2's test: true only when the file is not there — `ENOENT`, nothing else. `existsSync` is false for ANY failed stat, so a directory the server's
+   * user cannot search (a bind mount owned by another uid at mode 700) read as "no file": the store recorded `none`, opened empty, and that record meant the
+   * real file was never read again, even once the permissions were fixed — and a `refuse` store's next Settings save then wrote over an empty config. Every
+   * other stat failure is the step-3 "cannot be read" case: thrown here, recorded nowhere, and retried by the timer until it clears. `ENOTDIR` (a path
+   * component that is a file) is deliberately not "missing" either: that is a misconfigured path, and a `none` record would outlive its fix the same way.
+   */
+  private missing(file: string): boolean {
+    try {
+      statSync(file);
+      return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
+      throw new ImportStepError('its file could not be read', `${file} could not be checked, will retry: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private read(importer: StoreImporter, file: string): ParseResult {
     let text: string;
     try {
@@ -325,15 +346,26 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     return importer.parse(text);
   }
 
+  /**
+   * The newest `.migrated-*` copy beside `file`, or `undefined` when there is none. Only a directory that does not exist means "none": one that exists but
+   * cannot be listed (EACCES on a searchable-but-unreadable directory) may hold a copy, and answering "none" there would record the store `none` and open it
+   * empty over a lost volume's copy — so it throws step 3's unreadable case, and the retry timer looks again, as `missing` does for the file itself.
+   */
   private newestMigrated(file: string): string | undefined {
     const prefix = `${basename(file)}.migrated-`;
+    let entries: string[];
     try {
-      // ISO timestamps sort lexicographically, so the last name is the newest.
-      const names = readdirSync(dirname(file)).filter((n) => n.startsWith(prefix)).sort();
-      return names.length ? join(dirname(file), names[names.length - 1]) : undefined;
-    } catch {
-      return undefined;
+      entries = readdirSync(dirname(file));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw new ImportStepError(
+        'its file could not be read',
+        `${dirname(file)} could not be listed, will retry: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
+    // ISO timestamps sort lexicographically, so the last name is the newest.
+    const names = entries.filter((n) => n.startsWith(prefix)).sort();
+    return names.length ? join(dirname(file), names[names.length - 1]) : undefined;
   }
 
   private async writeAndRecord(

@@ -32,7 +32,7 @@ describe('dashboards settings in mongo', () => {
   let dbN = 0;
   const env = { ...process.env };
 
-  async function createApp({ freshDb = false }: { freshDb?: boolean } = {}): Promise<INestApplication> {
+  async function createApp({ freshDb = false, reset = true }: { freshDb?: boolean; reset?: boolean } = {}): Promise<INestApplication> {
     if (freshDb) {
       const url = new URL(testMongoUrl());
       url.pathname = `${url.pathname}-d${dbN++}`;
@@ -48,7 +48,7 @@ describe('dashboards settings in mongo', () => {
     app = created;
     await created.get<Connection>(getConnectionToken()).asPromise();
     await created.get(MigrationService).run();
-    if (!freshDb) await resetStore(created, 'dashboards');
+    if (!freshDb && reset) await resetStore(created, 'dashboards');
     return created;
   }
 
@@ -156,7 +156,9 @@ describe('dashboards settings in mongo', () => {
     await app!.close();
     writeFileSync(file, JSON.stringify({ dashboards: [pro] }));
     process.env.BM_MONGO_URL = url;
-    await createApp();
+    await createApp({ reset: false });
+    // The boot's own pass imported it, before anything could reset the store: the file was renamed and the view already shows Pro.
+    expect(readdirSync(dirname(file)).some((n) => n.startsWith('dashboards.json.migrated'))).toBe(true);
     const view: DashboardsView = (await request(app!.getHttpServer()).get('/api/dashboards').expect(200)).body;
     expect(view.dashboards.map((d) => d.name)).toEqual(['Pro']);
   });

@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { Controller, Get, Logger } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
@@ -45,11 +45,27 @@ interface Built {
   write: jest.Mock;
   file: string;
   dir: string;
+  /** The database this app booted on: a `restart` boots its second app on the same one. */
+  url: string;
+}
+
+interface BuildOpts {
+  badRule?: 'empty' | 'refuse';
+  text?: string | null;
+  url?: string;
+  asDir?: boolean;
+  writeError?: { message: string | null; make?: () => Error };
+  /** An existing file path to import from; `build` then writes nothing, so a restart finds the file exactly as the case left it. */
+  file?: string;
+  /** Leaves the file's directory at mode 000 (unsearchable): `stat` on the file fails with EACCES, not ENOENT. Restored in `afterEach`. */
+  locked?: boolean;
 }
 
 const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
 let dbN = 0;
 const apps: INestApplication[] = [];
+/** Directories a case left at mode 000: put back before the run's temp root is removed, which a mode-000 directory would refuse. */
+const locked: string[] = [];
 const savedUrl = process.env.BM_MONGO_URL;
 
 /** The suite's test Mongo, under a database name of its own for this one test: no case sees another's documents or `migrations` rows. */
@@ -59,15 +75,19 @@ function freshUrl(): string {
   return url.toString();
 }
 
-async function build(
-  opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean; writeError?: { message: string | null; make?: () => Error } } = {}
-): Promise<Built> {
-  const dir = mkdtempSync(join(tmpdir(), 'bm-migration-'));
-  const file = join(dir, 'x.json');
-  if (opts.asDir) mkdirSync(file);
+async function build(opts: BuildOpts = {}): Promise<Built> {
+  const dir = opts.file ? dirname(opts.file) : mkdtempSync(join(tmpdir(), 'bm-migration-'));
+  const file = opts.file ?? join(dir, 'x.json');
+  if (opts.file) {
+    // The case owns the file: a restart must find it as the previous app left it.
+  } else if (opts.asDir) mkdirSync(file);
   else if (opts.text !== null) writeFileSync(file, opts.text ?? JSON.stringify([{ key: 'a', value: 1 }, { key: 'b', value: 2 }]));
-  const goodUrl = freshUrl();
-  process.env.BM_MONGO_URL = opts.url ?? goodUrl;
+  if (opts.locked) {
+    chmodSync(dir, 0o000);
+    locked.push(dir);
+  }
+  const url = opts.url ?? freshUrl();
+  process.env.BM_MONGO_URL = url;
   let fake!: Model<Entry>;
   const write = jest.fn();
   const moduleRef = await Test.createTestingModule({
@@ -119,8 +139,21 @@ async function build(
   apps.push(app);
   await app.init();
   await listenLoopback(app);
-  return { app, mig: app.get(MigrationService), connection: app.get<Connection>(getConnectionToken()), fake, write, file, dir };
+  return { app, mig: app.get(MigrationService), connection: app.get<Connection>(getConnectionToken()), fake, write, file, dir, url };
 }
+
+/**
+ * A restart: the first app is closed and a second boots on the SAME database and the same file, with fresh memory — so the second `MigrationService` knows
+ * only what Mongo holds, which is what a real restart after a crash, a bad file or a normal import looks like. Calling `b.mig.run()` again on one app cannot
+ * stand in for this: its store is already `ready` in memory, so `pass` never reaches `importOne` and the `migrations` row is never consulted.
+ */
+async function restart(b: Built, opts: Omit<BuildOpts, 'url' | 'file'> = {}): Promise<Built> {
+  apps.splice(apps.indexOf(b.app), 1);
+  await b.app.close();
+  return build({ ...opts, url: b.url, file: b.file });
+}
+
+const entries = async (b: Built): Promise<[string, unknown][]> => (await b.fake.find().sort({ key: 1 }).lean()).map((d) => [d.key, d.value]);
 
 const row = (b: Built): Promise<MigrationDoc | null> => b.connection.model<MigrationDoc>(MIGRATION_MODEL).findById('timezone').lean();
 
@@ -129,6 +162,7 @@ beforeEach(() => {
   warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 });
 afterEach(async () => {
+  for (const dir of locked.splice(0)) chmodSync(dir, 0o700);
   warn.mockRestore();
   await Promise.all(apps.splice(0).map((a) => a.close()));
   process.env.BM_MONGO_URL = savedUrl;
@@ -154,27 +188,49 @@ describe('MigrationService import', () => {
     expect(() => b.mig.assertReady('timezone')).not.toThrow();
   });
 
-  it('is idempotent across a crash between the commit and the rename', async () => {
-    const b = await build({ text: null });
+  it('a restart after a crash between the commit and the rename does not import the file again', async () => {
+    const rename = jest.spyOn(MigrationService.prototype as unknown as { renameFile(a: string, b: string): void }, 'renameFile').mockImplementationOnce(() => {
+      throw new Error('EIO');
+    });
+    let a!: Built;
+    try {
+      a = await build();
+      await a.mig.whenReady('timezone');
+      expect(rename).toHaveBeenCalledTimes(1);
+    } finally {
+      rename.mockRestore();
+    }
+    expect(existsSync(a.file)).toBe(true); // the rename failed, the record committed
+    expect(await row(a)).toMatchObject({ status: 'imported', imported: 2 });
+    // An edit made after the import: re-importing the file left in place would upsert its stale `a: 1` back over it.
+    await a.fake.updateOne({ key: 'a' }, { $set: { value: 99 } });
+
+    const b = await restart(a);
     await b.mig.whenReady('timezone');
-    // Fresh store state on the same database: no record, the file back, a rename that fails once after the commit.
-    await b.fake.deleteMany({});
-    await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
-    writeFileSync(b.file, JSON.stringify([{ key: 'a', value: 1 }]));
-    const rename = jest
-      .spyOn(b.mig as unknown as { renameFile(a: string, b: string): void }, 'renameFile')
-      .mockImplementationOnce(() => {
-        throw new Error('EIO');
-      });
-    await b.mig.reset('timezone');
-    expect(rename).toHaveBeenCalledTimes(1);
-    expect(existsSync(b.file)).toBe(true); // the rename failed, the record committed
-    const before = await b.fake.countDocuments();
-    await b.mig.run();
-    await b.mig.run();
-    expect(await b.fake.countDocuments()).toBe(before);
+    expect(b.write).not.toHaveBeenCalled();
+    expect(await entries(b)).toEqual([
+      ['a', 99],
+      ['b', 2]
+    ]);
     expect(await b.connection.model<MigrationDoc>(MIGRATION_MODEL).countDocuments({ _id: 'timezone' })).toBe(1);
-    expect(b.write).toHaveBeenCalledTimes(1);
+    expect(existsSync(b.file)).toBe(true); // a recorded store's file is never read again, so it is not renamed either
+  });
+
+  it('a restart after a normal import does not re-import the migrated copy over later edits', async () => {
+    const a = await build();
+    await a.mig.whenReady('timezone');
+    expect(existsSync(a.file)).toBe(false);
+    await a.fake.updateOne({ key: 'a' }, { $set: { value: 99 } });
+
+    // No file now, only its `.migrated-*` copy: without the record, step 2 would take that copy for a lost volume and upsert the old snapshot.
+    const b = await restart(a);
+    await b.mig.whenReady('timezone');
+    expect(b.write).not.toHaveBeenCalled();
+    expect(await entries(b)).toEqual([
+      ['a', 99],
+      ['b', 2]
+    ]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: a.file });
   });
 
   it("badRule 'empty': imports nothing, records bad, leaves the file byte-identical, opens the store and never retries", async () => {
@@ -185,14 +241,20 @@ describe('MigrationService import', () => {
     expect(b.write).not.toHaveBeenCalled();
   });
 
-  it("badRule 'empty': a later boot does not retry a recorded bad file", async () => {
-    const b = await build({ text: '{ not json', badRule: 'empty' });
+  it("badRule 'empty': a restart does not import a recorded bad file, even once it parses", async () => {
+    const a = await build({ text: '{ not json', badRule: 'empty' });
+    await a.mig.whenReady('timezone');
+    expect(await row(a)).toMatchObject({ status: 'bad' });
+    // Data written after the store opened empty, then the file is fixed: importing it now would put its stale `newer: 0` over the newer `5`.
+    await a.fake.create({ key: 'newer', value: 5 });
+    writeFileSync(a.file, '[{"key":"newer","value":0}]');
+
+    const b = await restart(a, { badRule: 'empty' });
     await b.mig.whenReady('timezone');
-    writeFileSync(b.file, '[{"key":"late"}]');
-    await b.mig.run();
-    await b.mig.run();
     expect(b.write).not.toHaveBeenCalled();
-    expect(await b.fake.countDocuments()).toBe(0);
+    expect(await entries(b)).toEqual([['newer', 5]]);
+    expect(await row(b)).toMatchObject({ status: 'bad' });
+    expect(readFileSync(b.file, 'utf8')).toBe('[{"key":"newer","value":0}]');
   });
 
   it("badRule 'refuse': records nothing, leaves the file, refuses with the copy, and imports once the file is fixed", async () => {
@@ -281,6 +343,32 @@ describe('MigrationService import', () => {
     expect(naming).toHaveLength(1);
   });
 
+  // Skipped as root, where a mode-300 directory is still listable.
+  (process.getuid?.() === 0 ? it.skip : it)(
+    'lost volume: a directory that can be searched but not listed is not "no copy" — nothing is recorded, and the copy imports once it lists',
+    async () => {
+      const b = await build({ text: null });
+      await b.mig.whenReady('timezone');
+      await b.fake.deleteMany({});
+      await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+      writeFileSync(`${b.file}.migrated-2026-02-01T00-00-00.000Z`, '[{"key":"february"}]');
+      // Search without read: `existsSync` on the file still answers (missing), but `readdirSync` on the directory is EACCES. Answering "no copy" there
+      // would record `none` and open the store empty over the copy.
+      chmodSync(b.dir, 0o300);
+      locked.push(b.dir);
+      await b.mig.reset('timezone');
+      expect(await row(b)).toBeNull();
+      expect(b.mig.isReady('timezone')).toBe(false);
+      expect(() => b.mig.assertReady('timezone')).toThrow(DatabaseUnavailableError);
+
+      chmodSync(b.dir, 0o700);
+      await b.mig.run();
+      expect(b.mig.isReady('timezone')).toBe(true);
+      expect((await b.fake.find().lean()).map((d) => d.key)).toEqual(['february']);
+    },
+    15_000
+  );
+
   it('files an entry with no usable identity in importUnplaced, raw, with its store and reason, and counts it', async () => {
     const b = await build({ text: JSON.stringify([{ key: 'a' }, { nokey: true }]) });
     await b.mig.whenReady('timezone');
@@ -322,6 +410,50 @@ describe('MigrationService retries a failed import while Mongo stays connected',
     expect(await row(b)).toMatchObject({ status: 'imported', imported: 1 });
     expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
   }, 15_000);
+
+  // Skipped as root, where a mode-000 directory is still searchable and the file simply imports.
+  (process.getuid?.() === 0 ? it.skip : it)(
+    'a file whose directory cannot be searched (EACCES) is not a missing file: nothing is recorded, and it imports once the directory is readable',
+    async () => {
+      const b = await build({ locked: true });
+      await b.connection.asPromise();
+      await b.mig.run();
+      // `existsSync` says false for EACCES too: recording `none` here would open the store empty and never read the real file, even after a fix.
+      expect(await row(b)).toBeNull();
+      expect(b.mig.isReady('timezone')).toBe(false);
+      expect((await request(b.app.getHttpServer()).get('/api/gated')).body).toEqual({ error: failedCopy('its file could not be read') });
+      expect(b.write).not.toHaveBeenCalled();
+
+      chmodSync(b.dir, 0o700);
+      await until(() => b.mig.isReady('timezone'), 8_000);
+      expect(await row(b)).toMatchObject({ status: 'imported', imported: 2 });
+    },
+    15_000
+  );
+
+  it("a refused store that later fails another way answers that failure, not the stale refusal, and the retry timer picks it up", async () => {
+    const delay = jest.spyOn(MigrationService.prototype as unknown as { retryDelayMs(attempt: number): number }, 'retryDelayMs').mockReturnValue(20);
+    try {
+      const b = await build({ text: '{ not json', badRule: 'refuse' });
+      await b.connection.asPromise();
+      await b.mig.run();
+      expect((await request(b.app.getHttpServer()).get('/api/gated')).body.error).toContain('fix the file and restart');
+
+      // The file is now unreadable, and a later pass (as a reconnect's would) meets it: the refusal no longer describes the store.
+      rmSync(b.file);
+      mkdirSync(b.file);
+      await b.mig.run();
+      expect((await request(b.app.getHttpServer()).get('/api/gated')).body).toEqual({ error: failedCopy('its file could not be read') });
+
+      // No longer refused, so the retry timer re-reads it: a good file opens the store with no `run()` from here.
+      rmSync(b.file, { recursive: true });
+      writeFileSync(b.file, '[{"key":"a"}]');
+      await until(() => b.mig.isReady('timezone'), 8_000);
+      expect(await row(b)).toMatchObject({ status: 'imported', imported: 1 });
+    } finally {
+      delay.mockRestore();
+    }
+  });
 
   it('a write the database refuses is retried on a backoff that never overlaps a pass, stops on module destroy, and the 503 hides the raw error', async () => {
     const delay = jest.spyOn(MigrationService.prototype as unknown as { retryDelayMs(attempt: number): number }, 'retryDelayMs').mockReturnValue(20);

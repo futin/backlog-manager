@@ -8,7 +8,7 @@ import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
 import { TrackerPollerService } from '../tracker/poller.service';
 import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
-import { isSyncInterval } from '../../../shared/types';
+import { DEFAULT_SYNC_INTERVAL, isSyncInterval } from '../../../shared/types';
 
 /**
  * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto the `trackerSync` collection, which
@@ -61,7 +61,29 @@ export class TrackerSyncController {
 
     // The store down answers 503 `database unavailable`, and a `tracker-sync.json` that could not be imported answers the import-refusal copy (503) — the store is
     // left alone either way (#270: replacing it would drop every other repo's setting). Any other throw is a failed write, and Nest's 500 is the honest answer.
+    const previous = interval === 'off' ? ((await this.syncRepo.readAll()).get(repo) ?? DEFAULT_SYNC_INTERVAL) : null;
     await this.syncRepo.write(repo, interval);
+    // The check above and the write are no longer one event-loop turn: an orchestrate POST for a project on this repo can read its `syncOffBlock` before this
+    // write commits, pass it, and add a starting entry this handler already looked past — a run that would park at its first write. Check again now that the
+    // `off` is visible to every later reader, and put the old interval back; whatever starts after this write sees `off` and refuses itself.
+    if (previous !== null) {
+      const raced = this.liveRunOn(repo);
+      if (raced !== null) {
+        // The revert can fail too (the store dropped between the two writes). The answer stays the 409 — the race is what the caller must hear — but it
+        // says the `off` stuck, because the run it raced will park at its first write until someone sets the interval again.
+        const restored = await this.syncRepo.write(repo, previous).then(
+          () => true,
+          (err: unknown) => {
+            console.warn(`tracker-sync: ${repo}: could not restore sync ${previous} after a raced off: ${err instanceof Error ? err.message : String(err)}`);
+            return false;
+          }
+        );
+        throw new HttpException(
+          { error: restored ? raced : `${raced} — and sync stayed off: the previous interval could not be restored, set it again in GitHub › Settings` },
+          409
+        );
+      }
+    }
     // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the
     // last live repo off (`arm()` clears the timer when `shouldPoll` is false).
     await this.poller.arm();

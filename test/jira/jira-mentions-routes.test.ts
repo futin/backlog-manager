@@ -1110,7 +1110,7 @@ describe('reply marks in Mongo', () => {
       expect(mentionSearches()).toBe(searches);
       ready.mockRestore();
       assertReady.mockRestore();
-      pastFloor();
+      // No second `pastFloor()`: a gated press that stamped the floor would refuse this one, so the press landing at once pins "stamps nothing".
       await poller.mentionsSweepNow();
       expect(mentionSearches()).toBe(searches + 1);
     });
