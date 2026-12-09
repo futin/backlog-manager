@@ -152,7 +152,7 @@ export class JiraWriteController {
    * `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset; both `null` deletes the path's entry. Answers `{ path, base,
    * namePattern }` as stored (the path normalised, `null` for unset). The order is the file's usual one with one addition: guard → validate (400) → configured
    * (503) → the Jira settings readable (503 `database unavailable`) → the path mapped to SOME project (400 `<path> is not mapped`) → write. The mapping check needs the file, so it sits
-   * after the 503 and after the 409 — an unreadable file cannot say what is mapped, so it answers the refusal a person can act on, with the file untouched —
+   * after the 503s — a store that cannot be read cannot say what is mapped, so it answers the `database unavailable` a person can act on, with nothing written —
    * and it quotes the NORMALISED path, which is what the client got from the status payload. The defaults are per path, so any project's mapping will do, as on
    * `/refs`; it keeps the file from collecting entries for paths nobody can reach. No re-aim: no sweep reads `repoDefaults`.
    */

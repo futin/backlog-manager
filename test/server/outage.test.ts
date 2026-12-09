@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { JiraLinksRepository } from '../../server/src/jira/links.repository';
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { JiraClient } from '../../server/src/jira/jira.client';
@@ -31,18 +32,21 @@ import type { OrchestratorRun } from '../../shared/types';
  * connection is closed (`withMongoDown` — never the shared memory server, which every other jest worker is using). The per-module suites each pin their own
  * route; this one exists so a route added later, or a call site a module missed, cannot slip through, and so the claims that cut across modules are asserted
  * on ONE set of fakes: nothing outbound happened (GitHub, Jira, either dashboard), nothing was spawned, and no request waited out the 2 s server-selection
- * timeout — a closed connection with `bufferCommands: false` must refuse at once, so a request that takes seconds is a call site that reached the driver.
+ * timeout — a closed connection with `bufferCommands: false` must refuse at once. `SLOW_MS` is the spec's 3 s ceiling and is deliberately loose: it catches a
+ * request that hangs, not one that waits out the 2 s server-selection timeout and then answers; the refusals themselves are asserted by status and by the
+ * absence of every outbound call.
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
  *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order; dashboards entries,
  *   entries/delete, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
- *   covered, gated by the sync setting: the ten `/api/items/*` writes, dispatch, plan, orchestrate and resume of a tracker project, abort, and a dispatch to a
- *   remote dashboard; Stop (recovery path) succeeds.
+ *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the ten `/api/items/*` writes, dispatch, plan,
+ *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch and dispatch-pr-resolve
+ *   (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
  *   excluded, they write no Mongo-backed state: review / headless / tick config and tick reset (files under `settings/`, which stay files by design); Jira
- *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep, tracker github/sweep, pulls refresh / merge / auto-merge /
- *   update-branch (GitHub or GitLab only); pause (a control file); jira-open-desktop and dispatch-pr-resolve (a dashboard call); mentions/sweep (a Jira read).
+ *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep, tracker github/sweep, pulls refresh
+ *   (GitHub only); pause (a control file); jira-open-desktop (a dashboard call); mentions/sweep (a Jira read).
  */
 
 const fixture = rawFixture as OrchestratorRun;
@@ -89,7 +93,16 @@ function stubFetch(): void {
     else if (path === '/api/configs') body = { projects: [{ dirName: '-bm', name: 'bm', path: trackerPath, lastActiveMs: 1 }] };
     else if (path === '/api/projects') body = [{ name: 'bm', path: '/Users/p/bm', source: 'github', repo: FAKE_REPO, interval: '1m' }];
     else if (path.startsWith('/api/sessions/')) {
-      body = { id: 'sess-link', status: 'working', surface: 'dashboard', sessionName: 'pay work', gitBranch: 'feat/x', projectPath: '/work/pay', model: 'opus', effort: 'high' };
+      body = {
+        id: 'sess-link',
+        status: 'working',
+        surface: 'dashboard',
+        sessionName: 'pay work',
+        gitBranch: 'feat/x',
+        projectPath: '/work/pay',
+        model: 'opus',
+        effort: 'high'
+      };
     }
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
   }) as jest.Mock;
@@ -178,7 +191,8 @@ beforeAll(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
-  // Every store ready, in a known state: the Jira settings map PAY to a checkout and hold a skill; Pro is a configured machine; the sync setting is its default.
+  // Every store ready, in a known state: the Jira settings map PAY to a checkout and hold a skill; Pro is a configured machine;
+  // the sync setting is its default.
   await readyStore(app, 'jira', { repos: { PAY: ['/work/pay'] }, skills: [{ id: 's_0123abcd', name: 'Review', prompt: 'Review {key}' }] });
   await readyStore(app, 'jira-links');
   await readyStore(app, 'jira-mentions');
@@ -302,8 +316,8 @@ describe('with Mongo down', () => {
     });
     expect(gh.calls).toEqual([]);
     expect(spawns()).toHaveLength(spawnsBefore);
-    // `plan` and the gates may ask the home dashboard what it lists; they may not spawn, and nothing at all reaches Pro.
-    expect(outbound.slice(before).filter((u) => u.startsWith(PRO))).toEqual([]);
+    // `plan` and the gates may ask the home dashboard what it lists; they may not spawn, and nothing reaches Pro or Pro's board.
+    expect(outbound.slice(before).filter((u) => !u.startsWith(HOME))).toEqual([]);
   });
 
   it('answers an abort of a tracker item with 503 and releases nothing', async () => {
@@ -320,7 +334,14 @@ describe('with Mongo down', () => {
     gh.calls.length = 0;
     const before = outbound.length;
     const res = await withMongoDown(app, () =>
-      post('/api/agents/dispatch', { itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits', base: 'main', machine: 'Pro' })
+      post('/api/agents/dispatch', {
+        itemPath: `gh:${FAKE_REPO}#31`,
+        action: 'execute',
+        prompt: 'x',
+        permissionMode: 'acceptEdits',
+        base: 'main',
+        machine: 'Pro'
+      })
     );
     expect(res.status).toBe(503);
     expect(res.body).toEqual(DOWN);
@@ -329,13 +350,16 @@ describe('with Mongo down', () => {
   });
 
   it('lets Stop succeed: the run is asked to end and the abort session is spawned, nothing refused', async () => {
+    const spawnsBefore = spawns().length;
     writeRunFile(join(tmp, 'orchestrator'), trackerPath, { ...fixture, project: trackerPath, status: 'running', updatedAt: new Date().toISOString() });
     const res = await withMongoDown(app, () => post('/api/agents/stop', { project: trackerPath }));
     expect(res.status).toBe(200);
     expect(res.body.stopRequested).toBe(true);
+    expect(spawns().length).toBeGreaterThan(spawnsBefore);
   });
 
   it('keeps jira-link and jira-unlink on memory: 200, the link changes, saveError names the failure, and Mongo catches up after', async () => {
+    const stored = async () => (await app.get(JiraLinksRepository).loadAll()).links.some((l) => l.key === 'PAY-1' && l.sessionId === 'sess-link');
     await withMongoDown(app, async () => {
       const link = await post('/api/agents/jira-link', { key: 'PAY-1', sessionId: 'sess-link' });
       expect(link.status).toBe(200);
@@ -344,12 +368,43 @@ describe('with Mongo down', () => {
       const sessions = (await get('/api/jira/sessions')).body as JiraSessionsPayload;
       expect(sessions.saveError?.message).toEqual(expect.any(String));
       expect(sessions.links.some((l) => l.sessionId === 'sess-link')).toBe(true);
+    });
+    await live.settled();
+    expect(live.saveError()).toBeNull();
+    expect(await stored()).toBe(true);
+    await withMongoDown(app, async () => {
       const unlink = await post('/api/agents/jira-unlink', { key: 'PAY-1', sessionId: 'sess-link' });
       expect(unlink.status).toBe(200);
     });
     await live.settled();
     expect(live.saveError()).toBeNull();
-  }, 20_000);
+    expect(await stored()).toBe(false);
+  }, 30_000);
+
+  it('lets jira-stop succeed from memory: a live linked session is stopped on the dashboard and ended while Mongo is down', async () => {
+    const link = await post('/api/agents/jira-link', { key: 'PAY-1', sessionId: 'sess-link' });
+    expect(link.status).toBe(200);
+    const res = await withMongoDown(app, () => post('/api/agents/jira-stop', { key: 'PAY-1', sessionId: 'sess-link' }));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(live.liveLinks().some((l) => l.sessionId === 'sess-link')).toBe(false);
+    await live.settled();
+  }, 30_000);
+
+  it.each([
+    ['merge', '/api/prs/merge', { repo: FAKE_REPO, number: 7, method: 'squash', headSha: 'a'.repeat(40) }],
+    ['auto-merge', '/api/prs/auto-merge', { repo: FAKE_REPO, number: 7, enable: true, method: 'squash' }],
+    ['update-branch', '/api/prs/update-branch', { repo: FAKE_REPO, number: 7, headSha: 'a'.repeat(40) }],
+    ['dispatch-pr-resolve', '/api/agents/dispatch-pr-resolve', { repo: FAKE_REPO, number: 7 }]
+  ])('answers %s with 503 and calls GitHub zero times: its sync gate cannot read the setting', async (_name, path, body) => {
+    gh.calls.length = 0;
+    const spawnsBefore = spawns().length;
+    const res = await withMongoDown(app, () => post(path, body));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual(DOWN);
+    expect(gh.calls).toEqual([]);
+    expect(spawns()).toHaveLength(spawnsBefore);
+  });
 
   it('answers a Jira Run with 503 before the reservation, the assign or the spawn: its repo mapping is a read of the settings it cannot get', async () => {
     const spawnsBefore = spawns().length;
