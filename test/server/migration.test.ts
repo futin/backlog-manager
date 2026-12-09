@@ -7,7 +7,7 @@ import type { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
-import { Schema } from 'mongoose';
+import { Schema, mongo } from 'mongoose';
 import type { Connection, Model } from 'mongoose';
 import request from 'supertest';
 
@@ -60,7 +60,7 @@ function freshUrl(): string {
 }
 
 async function build(
-  opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean; writeError?: { message: string | null } } = {}
+  opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean; writeError?: { message: string | null; make?: () => Error } } = {}
 ): Promise<Built> {
   const dir = mkdtempSync(join(tmpdir(), 'bm-migration-'));
   const file = join(dir, 'x.json');
@@ -94,7 +94,7 @@ async function build(
             write: async (raw, session) => {
               write(raw);
               // A deterministic failure while Mongo stays up (a `$`-prefixed key `replaceOne` refuses): thrown for as long as the case leaves it set.
-              if (opts.writeError?.message) throw new Error(opts.writeError.message);
+              if (opts.writeError?.message) throw opts.writeError.make?.() ?? new Error(opts.writeError.message);
               const unplaced: { entry: unknown; reason: string }[] = [];
               let imported = 0;
               for (const entry of raw as Entry[]) {
@@ -357,6 +357,24 @@ describe('MigrationService retries a failed import while Mongo stays connected',
     } finally {
       delay.mockRestore();
       overlap.mockRestore();
+    }
+  });
+
+  it('a primary that steps down mid-import is an outage (plain copy), and is still retried: the connection never drops, so no `connected` event comes', async () => {
+    const delay = jest.spyOn(MigrationService.prototype as unknown as { retryDelayMs(attempt: number): number }, 'retryDelayMs').mockReturnValue(20);
+    try {
+      const writeError = {
+        message: 'PrimarySteppedDown' as string | null,
+        make: () => new mongo.MongoServerError({ message: 'PrimarySteppedDown', code: 189, codeName: 'PrimarySteppedDown' })
+      };
+      const b = await build({ writeError });
+      await until(() => b.write.mock.calls.length >= 2, 8_000);
+      expect(b.mig.isReady('timezone')).toBe(false);
+      expect((await request(b.app.getHttpServer()).get('/api/gated')).body).toEqual({ error: 'database unavailable' });
+      writeError.message = null;
+      await until(() => b.mig.isReady('timezone'), 8_000);
+    } finally {
+      delay.mockRestore();
     }
   });
 

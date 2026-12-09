@@ -153,9 +153,12 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
    * nothing here can tell it from a transient one — both arrive as a `MongoServerError` — and a cap would turn a transient fault that outlasts it back into
    * the restart-only state this exists to end. Each retry re-reads the file, so fixing a deterministic fault heals without a restart too. The delay is what
    * is bounded: it doubles from 2 s to `RETRY_MAX_MS`, so a fault that never clears costs a read and an aborted transaction every five minutes.
+   *
+   * "Failing" is any store still not ready and not refused — not only one carrying `failure`. An outage error with the connection still up (a primary
+   * stepping down, which `isDriverUnavailable` reads as unavailable) leaves no `failure` copy, yet no `connected` event follows it either.
    */
   private scheduleRetry(): void {
-    const failing = this.indexesFailed || [...this.stores.values()].some((s) => !s.ready && s.failure !== undefined);
+    const failing = this.indexesFailed || [...this.stores.values()].some((s) => !s.ready && s.refusal === undefined);
     if (!failing) {
       this.retryAttempt = 0;
       return;

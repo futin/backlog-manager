@@ -56,6 +56,26 @@ describe('asUnavailable', () => {
     await expect(asUnavailable(() => Promise.reject(refusal))).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 
+  // The server's own "not now" answers: a primary stepping down or shutting down refuses the op it was handed. The driver retries once and usually ends in
+  // server selection, but one that surfaces is still an outage, never a 500.
+  it.each([
+    [11600, 'InterruptedAtShutdown'],
+    [91, 'ShutdownInProgress'],
+    [10107, 'NotWritablePrimary'],
+    [189, 'PrimarySteppedDown'],
+    [13435, 'NotPrimaryNoSecondaryOk'],
+    [11602, 'InterruptedDueToReplStateChange'],
+    [13436, 'NotPrimaryOrSecondary']
+  ])('turns a server state-change refusal (%i %s) into DatabaseUnavailableError', async (code, codeName) => {
+    const refusal = new mongo.MongoServerError({ message: codeName, code, codeName });
+    await expect(asUnavailable(() => Promise.reject(refusal))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  it('passes any other server error through unchanged: a duplicate key is the query, not the connection', async () => {
+    const dup = new mongo.MongoServerError({ message: 'E11000 duplicate key', code: 11000, codeName: 'DuplicateKey' });
+    await expect(asUnavailable(() => Promise.reject(dup))).rejects.toBe(dup);
+  });
+
   it('passes any other error through unchanged', async () => {
     const bug = new TypeError('a bug');
     await expect(asUnavailable(() => Promise.reject(bug))).rejects.toBe(bug);

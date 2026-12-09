@@ -677,9 +677,11 @@ event. The connection is `lazyConnection`, so the app boots with Mongo down: `Db
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
 
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
-settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database unavailable — the
-<store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module
-carries it) maps it to 503 `{ error: 'database unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
+settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
+unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
+A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
+unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); Stop, release and the abort's
 dashboard stop read the dashboards setting as home alone and never gate. The list of every site is [the spec's](../superpowers/specs/2026-12-09-mongo-state-store-design.md);
@@ -695,11 +697,12 @@ written`. 4. Otherwise the importer upserts each document on its unique key and 
 transaction, and only then renames the file `<name>.migrated-<ISO>` — one commit, so a crash leaves either nothing or both; a crash after it skips the store at the next boot and leaves the file un-renamed, which nothing reads again. An entry with no usable identity (a board or
 skill whose id is missing or not a string, a repeated id, a link without a key or session id) goes raw into `importUnplaced` (`{ store, entry, reason, at }`), is counted in
 the row, warned once and read by nothing. Every other entry is imported raw, valid or not, so the read-side validators keep skipping the invalid ones exactly as they did
-for the file. 5. Tier-1 stores then load their collections into memory; until that load ends they refuse. A pass that leaves a store failed for any reason but an outage
-(a file that cannot be read, a write the database refuses, a load that throws, an index build) arms one retry pass while the connection stays up — a healthy connection
-sends no `connected` event — on a backoff that doubles from 2 s to a 5-minute bound, unref'd, cleared on module destroy, through the same serialised `run()`, and
-never capped, since a transient fault and a deterministic one look alike and each retry re-reads the file; a refused store arms none. The import never deletes a file, and `review.json`, `tick.json`,
-`headless.json`, `orchestrator-control/`, `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
+for the file. 5. Tier-1 stores then load their collections into memory; until that load ends they refuse. A pass that leaves a store neither ready nor refused
+while the connection stays up — a file that cannot be read, a write the database refuses, a load that throws, an index build, or a primary that stepped down
+mid-import — arms one retry pass, because a connection that stays up sends no `connected` event; on a backoff that doubles from 2 s to a 5-minute bound,
+unref'd, cleared on module destroy, through the same serialised `run()`, and never capped, since a transient fault and a deterministic one look alike and each
+retry re-reads the file. A refused store arms none. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
+`registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
 
 **The stores.**
 

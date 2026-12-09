@@ -2,7 +2,22 @@ import { MongooseError, mongo } from 'mongoose';
 
 // The driver's classes come through `mongoose.mongo`: `mongodb` is not a direct dependency (and two versions sit in the tree), so this is the copy Mongoose
 // itself throws, which is the one `instanceof` has to agree with.
-const { MongoNetworkError, MongoNetworkTimeoutError, MongoNotConnectedError, MongoServerSelectionError, MongoTopologyClosedError } = mongo;
+const { MongoNetworkError, MongoNetworkTimeoutError, MongoNotConnectedError, MongoServerError, MongoServerSelectionError, MongoTopologyClosedError } = mongo;
+
+/**
+ * The server's own "not now" codes: a node shutting down, or a replica set changing primary, refuses the operation it was handed. The driver retries a read
+ * or write once and usually ends in server selection, but the one that surfaces is still "no usable connection" — a 503 the next request may not see, never a
+ * 500 that reads as a bug. Codes, not `codeName`s: the code is the server's stable contract.
+ */
+const STATE_CHANGE_CODES: ReadonlySet<number> = new Set([
+  11600, // InterruptedAtShutdown
+  91, // ShutdownInProgress
+  10107, // NotWritablePrimary
+  189, // PrimarySteppedDown
+  13435, // NotPrimaryNoSecondaryOk
+  11602, // InterruptedDueToReplStateChange
+  13436 // NotPrimaryOrSecondary
+]);
 
 /**
  * "Mongo cannot be reached" — one error type, one status (503), one body (`{ error: 'database unavailable' }`, see `database-unavailable.filter.ts`). A route
@@ -18,9 +33,9 @@ export class DatabaseUnavailableError extends Error {
 
 /**
  * True for the failures that mean "no usable connection" rather than "the query was wrong". The driver's own classes cover a server that stopped answering
- * mid-flight; the `MongooseError` message check covers the one that matters most here — an operation attempted while `readyState !== 1` under
- * `bufferCommands: false`, which Mongoose rejects before the driver is ever asked ("Cannot call `x.find()` before initial connection is complete if
- * `bufferCommands = false`"). Matched on the message because Mongoose gives that case no class of its own.
+ * mid-flight, `STATE_CHANGE_CODES` one that answered "not now"; the `MongooseError` message check covers the one that matters most here — an operation
+ * attempted while `readyState !== 1` under `bufferCommands: false`, which Mongoose rejects before the driver is ever asked ("Cannot call `x.find()` before
+ * initial connection is complete if `bufferCommands = false`"). Matched on the message because Mongoose gives that case no class of its own.
  */
 export function isDriverUnavailable(err: unknown): boolean {
   if (
@@ -32,6 +47,7 @@ export function isDriverUnavailable(err: unknown): boolean {
   ) {
     return true;
   }
+  if (err instanceof MongoServerError && typeof err.code === 'number' && STATE_CHANGE_CODES.has(err.code)) return true;
   return err instanceof MongooseError && /before initial connection is complete|bufferCommands|connection was force closed|Topology is closed/i.test(err.message);
 }
 
