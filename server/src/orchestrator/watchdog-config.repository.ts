@@ -32,7 +32,8 @@ export class WatchdogConfigRepository implements OnModuleInit {
   /** The stored config, clamped; `DEFAULT_WATCHDOG_CONFIG` when no document exists (a fresh install needs nothing stored). */
   async read(): Promise<WatchdogConfig> {
     const doc = await this.settings.get('watchdog');
-    return doc ? clampWatchdogConfig(doc.value) : DEFAULT_WATCHDOG_CONFIG;
+    // A copy: the constant is shared by every importer, and a caller that edits what it read must not move every later default.
+    return doc ? clampWatchdogConfig(doc.value) : { ...DEFAULT_WATCHDOG_CONFIG };
   }
 
   /**

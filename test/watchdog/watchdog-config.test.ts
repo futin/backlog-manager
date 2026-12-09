@@ -107,6 +107,11 @@ describe('WatchdogConfigRepository', () => {
 
   it('reads the defaults when nothing is stored — a fresh install needs nothing', async () => {
     expect(await repo.read()).toEqual(DEFAULT_WATCHDOG_CONFIG);
+    // A copy, never the shared constant: a caller that edits what it read must not change every later default (and the `tickMs` the sweep re-arms on).
+    const first = await repo.read();
+    expect(first).not.toBe(DEFAULT_WATCHDOG_CONFIG);
+    first.tickMs = 1;
+    expect(DEFAULT_WATCHDOG_CONFIG.tickMs).toBe(60_000);
   });
 
   it('clamps a partial seeded document, defaulting the rest and dropping unknown keys', async () => {
