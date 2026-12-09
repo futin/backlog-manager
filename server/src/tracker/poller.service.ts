@@ -45,7 +45,7 @@ import { boundedWait } from '../outbound.util';
  * ## Each repo on its own interval (#17)
  *
  * The tick stays `TRACKER_POLL_MS`, but a sweep no longer syncs every connected repo: it syncs the ones that are DUE under their interval in
- * `~/.backlog-manager/settings/tracker-sync.json` (`sync-config.util.ts`, read fresh per tick). Every interval is a whole number of ticks, so the tick is the
+ * the `trackerSync` collection (`tracker-sync.repository.ts`, read fresh per tick). Every interval is a whole number of ticks, so the tick is the
  * resolution and no repo needs a timer of its own. An `off` repo gets exactly one attempt per process — the cold-boot sync that fills an empty cache —
  * because without it a restart would leave that repo's board columns empty forever beside `connecting…`, a worse lie than a stale age. "Connected" in the
  * armed rule above therefore narrows to "connected and on, or still owed that one attempt": a machine whose every repo is `off` disarms after the cold syncs,

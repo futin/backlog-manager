@@ -21,7 +21,7 @@ import { SuggestCard } from './SuggestCard';
 /**
  * Settings › Dashboards (spec 2026-10-23; multi-dashboard spec "Settings" before it; drawn to `.claude/DESIGN.md` §8.6 — `Sheet`s and `SettingsGroup`s, their
  * rows and the 36 px control family, under the band `SettingsView` draws). The page body: the Suggest card, the machine list beside the selected machine's
- * detail, and a footer. Every value on it is a file on the API host (`dashboards.json`) or that host's environment, so a phone and a laptop that open this
+ * detail, and a footer. Every value on it is stored on the API host (its database) or in that host's environment, so a phone and a laptop that open this
  * board are editing the same list. The page is the scope (§8.6), so nothing per-device is on it.
  *
  * **What the page draws.** The machines in prefer order — home first until the person moves it — each as one list row that reads at a glance (its place in
@@ -61,12 +61,9 @@ import { SuggestCard } from './SuggestCard';
  * inline: it is one question about one machine, asked through `Confirm` in place of the detail head's controls.
  *
  * **Every write answers the whole fresh view** (`lib/dashboards.ts`) and the page draws that, never an optimistic copy; a refusal (400 with the field's
- * sentence, 404 for a row another tab removed, 409 for an unreadable file) is shown in the server's own words under the control that sent it — `form` in the
+ * sentence, 404 for a row another tab removed, 503 `database unavailable`) is shown in the server's own words under the control that sent it — `form` in the
  * sheet, `list` under the detail head, `suggest` in the Suggest card — and changes nothing locally. One write is in flight at a time — the guard is a ref
  * and `busy` is the rendering (`JiraSkillsGroup`'s split, bug-19), so a double click cannot send an add twice.
- *
- * **Unreadable file** (`source: 'unreadable'`): the server ignores every remote and refuses every write (409, file untouched), so every control is DISABLED,
- * a banner at the top names the file and the one fix, by hand, and the list still draws Home. Selecting a machine is a read and stays possible.
  *
  * **The threshold's commit-on-blur and its re-seed after a refusal** are the Suggest card's paragraph now — `SuggestCard.tsx`'s header, beside the field.
  *
@@ -123,8 +120,7 @@ export function DashboardsPage() {
     );
   }
 
-  const unreadable = view.source === 'unreadable';
-  const locked = unreadable || busy;
+  const locked = busy;
 
   /** One write at a time. Resolves `true` when the server stored it; the sentence for a refusal goes where `scope` says. */
   async function write(scope: Scope, send: () => Promise<DashboardsView>): Promise<boolean> {
@@ -225,7 +221,6 @@ export function DashboardsPage() {
         <Chip
           size={28}
           aria-label={`Edit ${label}`}
-          disabled={unreadable}
           onClick={() => {
             setNotice(null);
             setEditing(id === HOME_MACHINE ? { kind: 'home' } : { kind: 'edit', name: id });
@@ -253,13 +248,6 @@ export function DashboardsPage() {
 
   return (
     <div className="dash-page">
-      {unreadable && (
-        <Sheet className="dash-page-banner">
-          <p className="set-hint">
-            <code>{view.file}</code> exists and cannot be read — every remote is ignored and nothing can be saved until it is fixed or removed by hand.
-          </p>
-        </Sheet>
-      )}
 
       <SuggestCard
         strategy={view.strategy}
@@ -284,7 +272,7 @@ export function DashboardsPage() {
             <Chip
               size={28}
               icon="+"
-              disabled={unreadable || full}
+              disabled={full}
               title={full ? `at most ${MAX_REMOTES} dashboards` : undefined}
               onClick={() => {
                 setNotice(null);
@@ -308,7 +296,7 @@ export function DashboardsPage() {
 
       <div className="dash-page-foot">
         <span className="set-hint">
-          Saved to <code>{view.file}</code>
+          Stored in the API host's database
         </span>
         <span className="set-hint">
           Listed in prefer order — move a machine with ↑ ↓. Tokens are never entered here: each is an environment variable, set in .env.

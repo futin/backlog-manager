@@ -4,7 +4,7 @@ import type { JiraConfigRepository } from '../../server/src/jira/jira-config.rep
 
 /**
  * A `JiraConfigRepository` stand-in for the suites that construct a poller or a reconciler by hand, with no Nest context and so no Mongo. Only `read()` is
- * needed there: the double builds a `JiraConfig` from FILE-shaped raw data (`{ boards, repos, repoDefaults, skills }`, the shape `jira.json` always had) through
+ * needed there: the double builds a `JiraConfig` from FILE-shaped raw data (`{ boards, repos, repoDefaults, skills }`, the shape the importer takes) through
  * the real per-entry validators, so a malformed entry is dropped exactly as the repository drops it. `set` replaces the data, `down()` makes `read` throw the
  * error a down store throws (or `error` when given). The repository's own behaviour against Mongo is covered where an `AppModule` is built.
  */

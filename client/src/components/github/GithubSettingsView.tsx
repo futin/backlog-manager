@@ -8,7 +8,7 @@ import { Pill } from '../ui/Pill';
  *
  * The GitHub source's own settings page: what this machine does with GitHub, under the row that shows GitHub's items, rather than on Settings › General
  * where a reader looking at an issue would never think to look. Settings' shape on purpose — a band with the `this machine` pill (everything here is the
- * host's: the poll and `settings/tracker-sync.json`), then cards in Settings' hand-balanced columns, folding at its 1100 px.
+ * host's: the poll and the `trackerSync` collection), then cards in Settings' hand-balanced columns, folding at its 1100 px.
  *
  * Two cards. `Sync` (`GithubSyncGroup`), in the first column: each repo's sync interval, the one control the old Trackers card carried. The rest of that
  * card — the token, the login, the rate limit and each repo's reach — is a report about what this machine has connected, so it went to Settings › General's

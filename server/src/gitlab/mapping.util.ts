@@ -4,8 +4,8 @@ import { runGit } from '../git-run.util';
 import { parseGitRemote, remoteOnSite } from './remote.util';
 
 /**
- * One GitLab project the poller reads. `repo` is the basename of the first `jira.json` path that resolved to it, for messages only. `repos` is the full
- * list: per Jira project key, EVERY `jira.json` path under that key whose origin resolved here, in the file's own (already normalised) spelling — the one
+ * One GitLab project the poller reads. `repo` is the basename of the first Jira settings path that resolved to it, for messages only. `repos` is the full
+ * list: per Jira project key, EVERY Jira settings path under that key whose origin resolved here, in the file's own (already normalised) spelling — the one
  * review dispatch compares (spec §5.2 "Review candidates"). Per key and not flat, because `PAY`'s checkout of a project is not a candidate for `OPS`.
  */
 export type GitlabProjectTarget = { path: string; repo: string; jiraKeys: string[]; repos: Record<string, string[]> };

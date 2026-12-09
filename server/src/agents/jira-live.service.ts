@@ -51,7 +51,7 @@ const ACTIVE = new Set(['working', 'question']);
  * the card would show a strip for it until the 8-hour expiry — this is the timer that ends it.
  *
  * It lives in `agents/` and not beside the map because it calls the dashboard, and `jira/` imports nothing from here (`jira.module.ts` says why). The map
- * stays free of timers and of I/O; this class is the only thing that ever asks the dashboard about it. It does read `jira.json` (`agents/` may import `jira/`,
+ * stays free of timers and of I/O; this class is the only thing that ever asks the dashboard about it. It does read the Jira settings (`agents/` may import `jira/`,
  * never the reverse) to learn whether Setup maps any repo.
  *
  * ## The rule
@@ -97,7 +97,7 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
 
   /**
    * When each `(key, session id)` pair last failed a detection read with anything but a 404, keyed `<key>\u0000<session id>` as `detect`'s `known` set is.
-   * Memory only, never written to `jira-links.json`: the failure is transient by definition, `neverLink` there means "never", and a restart retrying each pair
+   * Memory only, never written to the link store: the failure is transient by definition, `neverLink` there means "never", and a restart retrying each pair
    * once is the right answer. Pruned at the top of every `detect`, so it holds at most the pairs that failed in the last JIRA_DETECT_RETRY_MS.
    */
   private readonly failedAt = new Map<string, number>();

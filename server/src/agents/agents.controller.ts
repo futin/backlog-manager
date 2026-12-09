@@ -407,8 +407,8 @@ export class AgentsController {
 
   /**
    * `POST /api/agents/watchdog/config` (design §5.3) — the Settings group's
-   * one write path onto `settings/watchdog.json`. This handler parses the
-   * request and nothing else: the save itself — write the file, arm, kick an
+   * one write path onto the `watchdog` settings document. This handler parses the
+   * request and nothing else: the save itself — write the document, arm, kick an
    * unawaited tick, read the status back — is `WatchdogService.configure`
    * (#388), which says why each step is there. It used to be sequenced here,
    * a controller doing the watchdog's own domain work; the guard in

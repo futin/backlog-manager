@@ -23,8 +23,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
 /**
  * Jira › Setup (Jira phase 2, spec §6.4; `Setup.html`, `BoardsTen.html`; DESIGN.md §8.9.3, and §8.6 for the card language it borrows whole).
  *
- * Settings' shape on purpose: a band (`Setup`, no pill — the page now holds two scopes: the cards are written to `~/.backlog-manager/settings/` on the host,
- * `jira.json` and since #527 the GitLab card's `gitlab-sync.json`, each stating `this machine`, while the `Launch defaults` card is per browser and says
+ * Settings' shape on purpose: a band (`Setup`, no pill — the page now holds two scopes: the cards are stored on the API host, in its database
+ * (the Jira settings and, since #527, the GitLab card's sweep interval), each stating `this machine`, while the `Launch defaults` card is per browser and says
  * `this browser`; the sub-line names both so the band claims neither), then cards composed from `SettingsGroup` / `SettingsRow` in Settings' own two hand-balanced columns
  * (`.set-cols` / `.set-col`, folding to one at Settings' 1100 px — which also covers the plan's "stacking below 700 px"; a third breakpoint for the same
  * card language would let the two pages fold at different widths for no reason). Hand-balanced for §8.6's reason: a masonry reflow would move a card to

@@ -10,7 +10,7 @@ import { GitlabSyncRepository } from './gitlab-sync.repository';
 import { GitlabPollerService } from './poller.service';
 
 /**
- * The GitLab connection. `JiraModule` is imported only for `JiraLiveService`, whose `onReposChanged` is how a `jira.json` repos save re-aims the poller
+ * The GitLab connection. `JiraModule` is imported only for `JiraLiveService`, whose `onReposChanged` is how a Jira settings repos save re-aims the poller
  * without `gitlab/` importing `jira/`'s poller. The poller's 2nd and 3rd constructor parameters are not class tokens, so it is built by a factory; the client
  * is a provider so a test can swap it for one on a fake `fetch`, as `JiraClient` is. `SettingsModule` is imported for the shared `settings` collection the sync
  * interval lives in (`GitlabSyncRepository`); it imports no feature module, so the edge is one way.

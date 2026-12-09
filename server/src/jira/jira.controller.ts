@@ -64,7 +64,7 @@ export class JiraController {
   ) {}
 
   /**
-   * `GET /api/jira` — memory, the environment and `jira.json`, no outbound call. The controller, not the poller, fills `live` from the live map: the poller
+   * `GET /api/jira` — memory, the environment and the Jira settings, no outbound call. The controller, not the poller, fills `live` from the live map: the poller
    * stays unaware of it. `snapshot()` is the live `run` entries alone: a detected or hand-made link is in the store but has no reader here until the List arrives. An unconfigured server keeps the poller's `{}` — it has no sessions to show, and no run can have started without credentials.
    */
   @Get()
@@ -108,7 +108,7 @@ export class JiraController {
 
   /**
    * `GET /api/jira/boards/:id/issues` — a board's cached list. `isJiraId('b', …)`, not the bare `JIRA_ID_RE` (P10): that also accepts a query's or a skill's
-   * id, and the lookup would then miss it for the wrong reason. Both a malformed id and a well-formed one `jira.json` does not hold are `unknown board`:
+   * id, and the lookup would then miss it for the wrong reason. Both a malformed id and a well-formed one the Jira settings do not hold are `unknown board`:
    * the caller has no business learning which.
    */
   @Get('boards/:id/issues')
@@ -327,7 +327,7 @@ export class JiraController {
   /**
    * `GET /api/jira/worktrees` — every working tree of every DISTINCT mapped path, for Setup → Repositories and the board's worktree readings (spec §5.5). A
    * path two projects map is read once. A repo that cannot be read is reported under `unavailable` with its reason, never dropped and never an error, so the
-   * Setup row can carry the warning before a Start. The reads run in parallel — each is bounded by `runGit` — and the result keeps the order of `jira.json`.
+   * Setup row can carry the warning before a Start. The reads run in parallel — each is bounded by `runGit` — and the result keeps the order of the Jira settings.
    */
   @Get('worktrees')
   async worktrees(): Promise<JiraWorktreesPayload> {

@@ -89,20 +89,18 @@ process.env.BM_WATCHDOG ||= 'off';
 process.env.BM_ORCH_CONTROL_HOME ||= mkdtempSync(join(tmpdir(), 'bm-control-'));
 
 /**
- * `BM_TRACKER_SYNC_FILE` — the per-repo sync interval file (#17, `server/src/tracker/sync-config.util.ts`), defaulted for both halves at once. Its untouched
- * default is the developer's real `~/.backlog-manager/settings/tracker-sync.json`: READ by every poller tick and every tracker summary, so a real `off` on
- * a repo a suite happens to name would silently freeze that suite's poller; and WRITTEN by `POST /api/trackers/sync`, so a suite posting to it would switch
- * the developer's real repo off. A file under a fresh temp directory that does not exist yet reads as every repo `15s` — today's behaviour — which is what
- * every suite that is not about this feature assumes. `=`, not `||=`: a developer's exported path would otherwise be read, WRITTEN and (by the Mongo import) RENAMED by a jest boot; no suite relies on an inherited value (each
+ * `BM_TRACKER_SYNC_FILE` — the per-repo sync interval file (#17, `server/src/tracker/sync-config.util.ts`), the first-boot IMPORT source of the `trackerSync` collection.
+ * Its untouched default is the developer's real `~/.backlog-manager/settings/tracker-sync.json`, which the import would read into the test database and RENAME,
+ * seeding every suite's sync settings with a real `off`. A file under a fresh temp directory that does not exist yet imports nothing, so every repo reads `15s` —
+ * what every suite that is not about this feature assumes. `=`, not `||=`: a developer's exported path would otherwise be read and RENAMED by a jest boot; no suite relies on an inherited value (each
  * that wants a fixture assigns its own after this runs).
  */
 process.env.BM_TRACKER_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tracker-sync-')), 'tracker-sync.json');
 
 /**
- * `BM_GITLAB_SYNC_FILE` — the GitLab sweep interval file (#527, `server/src/gitlab/sync-config.util.ts`), defaulted for both halves at once, for the
- * `BM_TRACKER_SYNC_FILE` reason above. Its untouched default is the developer's real `~/.backlog-manager/settings/gitlab-sync.json`: READ by every GitLab
- * poller `schedule()` and every `GET /api/gitlab`, so a real `off` would park a suite's poller; and WRITTEN by `POST /api/gitlab/sync`, so a suite posting
- * to it would change the developer's real cadence. A file under a fresh temp directory that does not exist yet reads as `1m`, the default. `=`, not `||=`, for the same
+ * `BM_GITLAB_SYNC_FILE` — the GitLab sweep interval file (#527, `server/src/gitlab/sync-config.util.ts`), the first-boot IMPORT source of the `gitlab-sync` settings
+ * document, defaulted for the `BM_TRACKER_SYNC_FILE` reason above. Its untouched default is the developer's real `~/.backlog-manager/settings/gitlab-sync.json`,
+ * whose `off` the import would carry into the test database and park every suite's poller. A file under a fresh temp directory that does not exist yet imports nothing, so the cadence is `1m`, the default. `=`, not `||=`, for the same
  * reason as the tracker file above.
  */
 process.env.BM_GITLAB_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-gitlab-sync-')), 'gitlab-sync.json');
@@ -135,9 +133,9 @@ process.env.BM_GITLAB_SITE = '';
 process.env.BM_GITLAB_TOKEN = '';
 
 /**
- * `BM_JIRA_FILE` — the board list and repo mappings (`~/.backlog-manager/settings/jira.json`), defaulted so no suite reads the developer's real boards. Phase 1
- * only reads it, but a real board list on a machine would change what `GET /api/jira` answers (and what the poller sweeps, once a suite arms it). A file under
- * a fresh temp directory that does not exist yet reads as no boards and no mappings, which is what every suite that is not about Jira assumes. `||=`, like
+ * `BM_JIRA_FILE` — the first-boot IMPORT source of the Jira settings (`~/.backlog-manager/settings/jira.json`), defaulted so no suite imports the developer's real
+ * boards: a real board list would change what `GET /api/jira` answers (and what the poller sweeps, once a suite arms it), and the import would rename the file. A file under
+ * a fresh temp directory that does not exist yet imports nothing, which is what every suite that is not about Jira assumes. `||=`, like
  * the blocks above the credentials: a suite that points it at a fixture keeps its own value.
  */
 process.env.BM_JIRA_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira.json');

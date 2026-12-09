@@ -37,7 +37,7 @@ import { DatabaseUnavailableError } from '../database/database-unavailable.error
  * and chosen in Jira › Setup › GitLab. `off` PARKS the poller rather than disarming it — armed, with no schedule: one cold-boot sweep, then only `Sync now`
  * or a repos save sweeps — so the delivery surfaces gating on `armed` stay up. A write calls `reschedule()`, so a new interval counts from the click.
  *
- * **Decoupled from the Jira boards and the Jira poller** (spec §6.3). What it polls is every GitLab project a `jira.json` repo's `origin` names on the site,
+ * **Decoupled from the Jira boards and the Jira poller** (spec §6.3). What it polls is every GitLab project a Jira settings repo's `origin` names on the site,
  * and the cache is keyed by the ticket keys those projects' MRs carry — not by the keys on a board. So Detail can show an MR for a ticket no board holds
  * (Sessions › All tickets, a parent reached through `Run on`), a board edit never has to re-aim this loop, and `gitlab/` never imports `jira/`'s poller: it
  * reads `readJiraConfig().repos` per sweep and hears a repos save through `JiraLiveService.onReposChanged`, the callback list that exists so `jira/` names
@@ -386,7 +386,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     return { ...mr, keys: [...mr.keys], review: mr.review === null ? null : { ...mr.review, bySeverity: { ...mr.review.bySeverity } } };
   }
 
-  /** The `jira.json` paths under `jiraProject` whose origin is `gitlabProject` — the same list the project view carries; `[]` for any unknown pair. */
+  /** The Jira settings paths under `jiraProject` whose origin is `gitlabProject` — the same list the project view carries; `[]` for any unknown pair. */
   reposFor(jiraProject: string, gitlabProject: string): string[] {
     const env = gitlabEnv(this.env());
     if (!env.configured || this.mapping === null || this.mapping.site !== env.site) return [];

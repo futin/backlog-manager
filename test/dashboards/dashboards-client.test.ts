@@ -162,8 +162,8 @@ describe('the dashboards calls', () => {
   });
 
   it('a refusal rejects with the server’s own message and status', async () => {
-    stubFetch({ error: 'dashboards.json cannot be read' }, 409);
-    await expect(saveHome({ label: 'x' })).rejects.toMatchObject({ message: 'dashboards.json cannot be read', status: 409 });
+    stubFetch({ error: 'database unavailable' }, 503);
+    await expect(saveHome({ label: 'x' })).rejects.toMatchObject({ message: 'database unavailable', status: 503 });
   });
 
   it('a body that is not a DashboardsView is refused rather than cached', async () => {

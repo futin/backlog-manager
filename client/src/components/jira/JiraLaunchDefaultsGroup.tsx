@@ -18,7 +18,7 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  * **It renders nothing until Jira is configured.** `data` null (the status has not answered), `configured: false` and an error each draw no card: a default
  * for a menu nobody can open is a setting with no reader (§8.9.2's rule for the rail entry). The shown action goes through `resolveJiraAction`, so a stored
  * skill id that has since been deleted reads as `Work it end to end` — the fall-back the card's own menu applies — while the stored string is left alone: a
- * skill re-added under the same id (a hand-restored `jira.json`) takes the setting back without anyone re-picking it.
+ * skill re-added under the same id (a hand-restored Jira settings) takes the setting back without anyone re-picking it.
  */
 export function JiraLaunchDefaultsGroup() {
   const { data } = useJiraContext();

@@ -31,8 +31,8 @@ import type { WatchdogConfig } from '../../../../shared/types';
  *
  * The card's pill says `this machine`, like every machine card (it lives on Runs › Settings): `WatchdogConfig` is not per-device the way the `this browser` cards' settings are
  * (`useSettings` writes those to THIS browser's `localStorage`, so a phone shows different values than the laptop that set them). The sweeper it configures
- * runs once, on the API host, with no browser open at all (design §5.1), so `~/.backlog-manager/settings/watchdog.json` is the only copy that exists, read
- * fresh on every tick and every GET. A phone opening this same board reads and writes the identical file the laptop just touched.
+ * runs once, on the API host, with no browser open at all (design §5.1), so the `watchdog` settings document in the API host's database is the only copy that exists, read
+ * fresh on every tick and every GET. A phone opening this same board reads and writes the identical document the laptop just touched.
  *
  * Ladder steppers (`NumberField` ladder mode), not free number fields, for the three numeric rows. `WATCHDOG_LIMITS`
  * (shared/types.ts) clamps every one of these server-side to `[min, max]`
@@ -97,7 +97,7 @@ export const ATTEMPT_LADDER = [1, 2, 3, 4, 5] as const;
  * numerically sorted — but only when that value is not already one of the
  * ladder's own options. This is the mechanism the whole "steppers instead of
  * number fields" argument above depends on: without it, a `tickMs` of
- * `45_000` (set by an older build, hand-edited into `watchdog.json`, or left
+ * `45_000` (set by an older build, hand-edited into the stored document, or left
  * over from a ladder that used to include it) would force the stepper
  * to either silently jump its displayed value to the nearest neighbour —
  * exactly the invisible clamp this design rejects — or lose the value

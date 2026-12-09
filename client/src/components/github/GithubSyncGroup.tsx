@@ -16,7 +16,7 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  * GitHub setting and a person looking at GitHub's items is where it is looked for.
  *
  * **The one control is each repo's sync interval** (#17; §8.6's pill, as the Display rows draw it). It is how often THIS machine asks GitHub, so it
- * belongs to the machine and not the repo — `settings/tracker-sync.json`, written by `POST /api/trackers/sync` alone — which is why the page's band carries
+ * belongs to the machine and not the repo — the `trackerSync` collection, written by `POST /api/trackers/sync` alone — which is why the page's band carries
  * the `this machine` pill and why a host card may sit on a source page at all (Jira › Setup is the precedent). The pill shows the server's answer after a
  * refetch, never the value clicked, and a refusal (turning a repo off under a live run) keeps the old value selected with the server's sentence in place of
  * the row's `<repo>` hint until the next pick for that repo. Two checkouts of one repo share the key, so both rows move — which is why the hint is the repo:

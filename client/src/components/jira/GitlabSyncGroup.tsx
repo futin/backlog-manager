@@ -13,7 +13,7 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
 /**
  * Jira › Setup's `GitLab` card (.claude/DESIGN.md §8.6's settings card, applied; §8.9.3 for the page; #527) — how often this machine's GitLab poller sweeps,
  * the one setting GitLab has. It is `GithubSyncGroup`'s card with one row instead of one per repo, because the GitLab poller reads every mapped project in
- * ONE sweep: there is no per-repo cadence to pick, so the value is per machine (`settings/gitlab-sync.json`, written by `POST /api/gitlab/sync` alone) and
+ * ONE sweep: there is no per-repo cadence to pick, so the value is per machine (the `gitlab-sync` settings document, written by `POST /api/gitlab/sync` alone) and
  * the card carries the page's `this machine` scope. It sits on Jira › Setup rather than on a GitLab page because GitLab has none — the MRs it reads are drawn
  * on Jira tickets, and the repos it reads are the ones this page's Repositories card maps.
  *
@@ -22,7 +22,7 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  * card, rather than a pill holding a value the server never said. A wrong selected value would be worse than an absent card: it would read as the setting.
  *
  * The pill shows the server's answer after a refetch, never the value clicked — `GithubSyncGroup`'s rule, for its reason: a save the server refused (a
- * `gitlab-sync.json` that does not parse is a 409 that writes nothing) must leave the old value selected, and only the server knows which happened. A refusal's
+ * `database unavailable` 503 that writes nothing) must leave the old value selected, and only the server knows which happened. A refusal's
  * sentence replaces the row's hint until the next pick, and a request that never reached the server reads `could not save — <message>`. The pill is
  * disabled while a save and its refetch are out, so a second click cannot race the first one's answer.
  *

@@ -32,10 +32,10 @@ import { jiraWriteOrThrow } from './unwrap.util';
  *
  * The order inside every handler is part of the contract and is the read controller's, extended by the write: guard → validate (400) → configured (503) →
  * write (404 / 409) → re-aim the poller. A malformed body is wrong whatever the environment, so it must not read as an environment problem; and an unconfigured
- * server never touches `jira.json`, so a probe of it creates no file. `parseBoardWrite` and `parseReposWrite` answer the 400's sentence — it names the field,
+ * server never touches the Jira settings, so a probe of it writes nothing. `parseBoardWrite` and `parseReposWrite` answer the 400's sentence — it names the field,
  * because the board sheet puts it under that field.
  *
- * Config writes are NOT gated on `access` (§8): saving a board while the credential is rejected (401) or the site is `unsupported` touches only `jira.json`,
+ * Config writes are NOT gated on `access` (§8): saving a board while the credential is rejected (401) or the site is `unsupported` touches only the Jira settings,
  * so there is nothing to refuse, and a person whose token expired must still be able to fix their boards. Only the sweep that follows is affected, and it is
  * the poller's business to be a no-op there.
  *
@@ -110,7 +110,7 @@ export class JiraWriteController {
   }
 
   /**
-   * `POST /api/jira/boards/sweep` — `{ id }`: the chip popover's per-board `now` button. It writes nothing — not `jira.json`, not Jira — and asks the poller
+   * `POST /api/jira/boards/sweep` — `{ id }`: the chip popover's per-board `now` button. It writes nothing — not the Jira settings, not Jira — and asks the poller
    * for exactly what a board save asks for after its write: `boardSaved`, which forces THAT board due, sweeps it, and resolves when a sweep including it has
    * finished or after `JIRA_SAVE_SWEEP_WAIT_MS`. Reusing it rather than adding a second "sweep now" path is the point: the `forced` generation is the one
    * mechanism that survives a sweep already in flight (that sweep read the file before the ask), a 401, a 5xx or an opened 429 window — the board simply
@@ -151,7 +151,7 @@ export class JiraWriteController {
   /**
    * `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset; both `null` deletes the path's entry. Answers `{ path, base,
    * namePattern }` as stored (the path normalised, `null` for unset). The order is the file's usual one with one addition: guard → validate (400) → configured
-   * (503) → `jira.json` readable (409) → the path mapped to SOME project (400 `<path> is not mapped`) → write. The mapping check needs the file, so it sits
+   * (503) → the Jira settings readable (503 `database unavailable`) → the path mapped to SOME project (400 `<path> is not mapped`) → write. The mapping check needs the file, so it sits
    * after the 503 and after the 409 — an unreadable file cannot say what is mapped, so it answers the refusal a person can act on, with the file untouched —
    * and it quotes the NORMALISED path, which is what the client got from the status payload. The defaults are per path, so any project's mapping will do, as on
    * `/refs`; it keeps the file from collecting entries for paths nobody can reach. No re-aim: no sweep reads `repoDefaults`.
@@ -257,7 +257,7 @@ export class JiraWriteController {
 
   /**
    * Run a writer and map its two named refusals: a stale skill order is a 409 carrying its sentence, and the 404 names the entry kind the error carries
-   * (`unknown board` or `unknown skill`). A store that cannot be reached (or whose `jira.json` import was refused) throws `DatabaseUnavailableError`, which
+   * (`unknown board` or `unknown skill`). A store that cannot be reached (or whose Jira file import was refused) throws `DatabaseUnavailableError`, which
    * the global filter answers as the 503 — there is no 409 for an unreadable file any more; every other throw propagates as Nest's 500.
    */
   private async writing<T>(write: () => Promise<T>): Promise<T> {

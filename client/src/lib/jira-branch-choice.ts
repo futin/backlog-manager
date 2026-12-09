@@ -352,7 +352,7 @@ export function editedPromptProblem(text: string): string | null {
 }
 
 /**
- * The repos the reply picker offers: the project's own, in `jira.json` order, then every other mapped repo, each once. An unmapped project therefore gets
+ * The repos the reply picker offers: the project's own, in the Jira settings' order, then every other mapped repo, each once. An unmapped project therefore gets
  * every mapped repo (a ticket's project need not be mapped for a read-only draft), and nothing mapped gives `[]` — the modal then says there is no repo.
  */
 export function replyRepos(projectKey: string, repos: Record<string, string[]>): string[] {

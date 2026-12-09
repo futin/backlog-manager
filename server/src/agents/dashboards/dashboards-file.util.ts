@@ -22,7 +22,7 @@ import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from 
  *
  * The repair is a VIEW, never written back (#349). The repository hands back the raw stored object beside the normalised one, and every write edits the raw
  * object — exactly the keys and the one row it changes — and keeps everything else, rows the view dropped and unknown top-level keys included. That is
- * `jira.json`'s writer contract (`jira/config.util.ts`'s header); before it, moving the threshold slider wrote the normalised list back and a hand-written row
+ * the Jira settings' writer contract (`jira/config.util.ts`'s header); before it, moving the threshold slider wrote the normalised list back and a hand-written row
  * the reader had dropped was gone for good. The one exception is a delete, which removes every raw row of that machine's name in any case — a duplicate the
  * view shadowed and a half-broken row included — because a name is one machine, and a row left behind under it would be promoted by the next read (#420).
  */

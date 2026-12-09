@@ -61,7 +61,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * the site is configured, so a site with no boards, or with every board `off`, still keeps a chain alive to check them. `unsupported` (P5) is a site that
  * is not Jira Cloud, which no retry can change, so it disarms and stays disarmed until restart. The rule is judged at the END of every sweep, after its
  * awaits — the tracker poller's reasoning: `arm()` returns early while a sweep is in flight, trusting that sweep to schedule its successor. Due-ness is
- * judged on `jira.json` as read at the top of the sweep: a board added mid-tick is swept from the next tick, never half-way through this one.
+ * judged on the Jira settings as read at the top of the sweep: a board added mid-tick is swept from the next tick, never half-way through this one.
  *
  * ## The mentions step (Jira › Mentions spec "How a check works", "Failure handling")
  *
@@ -127,7 +127,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  *
  * ## Why a saved board is swept at once, and waited for (phase 2)
  *
- * A board save lands in `jira.json`; the client reloads the board and `GET /api/jira` on the route's answer. If the route answered first, the client would read
+ * A board save lands in the Jira settings; the client reloads the board and `GET /api/jira` on the route's answer. If the route answered first, the client would read
  * the pre-save list with nothing on its own clock to ask again for up to a whole interval (or ever, for `off`). So `boardSaved(id)` sweeps that board now and
  * resolves when the sweep is done — raced against `JIRA_SAVE_SWEEP_WAIT_MS`, so a slow Jira holds the sheet for a bounded time and no longer: past the cap the
  * save has still landed and the sweep still runs to its end, and the next status poll catches the list up. It never rejects.
@@ -138,7 +138,7 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * the loop or opened mid-board, a 401, a 5xx, a transport error — leaves the board forced, owed, and retried on the next tick until Jira answers; for an `off`
  * board that is the only thing that would ever replace the list swept from the pre-edit definition.
  *
- * A sweep already in flight is not the answer: it read `jira.json` at its top, before the save. Each sweep notes the generation it read the file under, and
+ * A sweep already in flight is not the answer: it read the Jira settings at its top, before the save. Each sweep notes the generation it read the file under, and
  * spends only a force no newer than that — so a sweep that reaches the board after the save, but on the older copy of it, answers nothing and spends nothing.
  * `boardSaved` waits the in-flight sweep out and then runs one that STARTED after the call.
  *
@@ -342,7 +342,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private readonly caches = new Map<string, JiraBoardCache>();
   /**
    * Boards a save asked to have swept now (header), each with the generation (`forceSeq`) of the save that asked. `due()` honours it,
-   * and a sweep spends it only when it SUCCEEDS on the board and read `jira.json` after that save (`run()`).
+   * and a sweep spends it only when it SUCCEEDS on the board and read the Jira settings after that save (`run()`).
    */
   private readonly forced = new Map<string, number>();
   /** Bumped by every `boardSaved`; a sweep remembers the value it read the file under, so it can tell a save it saw from one that landed after. */
@@ -594,7 +594,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /**
    * `GET /api/jira`. No outbound call: everything here is memory, the env and the Jira settings in the database. The credentials never appear (§10). A store
-   * that cannot be read (Mongo down, or `jira.json` refused at import) answers `configUnreadable: 'database unavailable'` with no boards, repos, defaults or
+   * that cannot be read (Mongo down, or the Jira file refused at import) answers `configUnreadable: 'database unavailable'` with no boards, repos, defaults or
    * skills — the page still renders, which is the decorating half of spec "Mongo unavailable".
    */
   async status(): Promise<JiraStatusPayload> {
@@ -794,14 +794,14 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     return jiraEnv().configured && this.boot.access !== 'unsupported';
   }
 
-  /** A board's cached list: `null` for a board `jira.json` does not hold, an empty list with `polledAt: null` for one not swept yet. */
+  /** A board's cached list: `null` for a board the Jira settings do not hold, an empty list with `polledAt: null` for one not swept yet. */
   async boardIssues(id: string): Promise<JiraBoardIssuesPayload | null> {
     if (!(await this.config.read()).boards.some((b) => b.id === id)) return null;
     const cache = this.caches.get(id);
     return cache === undefined ? { issues: [], polledAt: null } : { issues: cache.issues, polledAt: cache.polledAt };
   }
 
-  /** The ids of the boards (in `jira.json` order) whose cache holds `key`. Read against the config so a deleted board stops answering at once. */
+  /** The ids of the boards (in the Jira settings' order) whose cache holds `key`. Read against the config so a deleted board stops answering at once. */
   async boardsHolding(key: string): Promise<string[]> {
     return (await this.config.read()).boards.filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false).map((b) => b.id);
   }
@@ -933,7 +933,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /**
    * `GET /api/jira/statuses?board=<id>` — the Status filter's catalogue: every status the workflows of the board's projects can put one of the board's issue
-   * types in, so the panel draws a chip for `In Testing` while no loaded ticket sits there. `null` for a board `jira.json` does not hold.
+   * types in, so the panel draws a chip for `In Testing` while no loaded ticket sits there. `null` for a board the Jira settings do not hold.
    *
    * The projects are the key prefixes of the board's cached issues and of its roots — a board is JQL and roots, not a Jira agile board, so it has no
    * `board/{id}/configuration` to ask. Each project's answer is kept `JIRA_STATUSES_TTL_MS` in memory, so a board re-read on every sweep costs Jira nothing
@@ -1416,7 +1416,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     }
   }
 
-  /** The NAMES of the boards (in `jira.json` order) whose cache holds `key` — `boardsHolding`'s ids, named, for the mention row's board chips. */
+  /** The NAMES of the boards (in the Jira settings' order) whose cache holds `key` — `boardsHolding`'s ids, named, for the mention row's board chips. */
   private boardNamesHolding(key: string, config: JiraConfig): string[] {
     return config.boards
       .filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false)

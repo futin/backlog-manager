@@ -18,7 +18,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
 
 /**
  * Jira › Setup › Repositories (Jira phase 2, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — which local checkouts a Jira project's tickets
- * are worked in. It is `jira.json`'s `repos` map, one project key to a list of absolute paths, and the only thing on this page that is not about boards.
+ * are worked in. It is the Jira settings' `repos` map, one project key to a list of absolute paths, and the only thing on this page that is not about boards.
  *
  * - **One row per mapped path** (`RepoRow`, restyle spec §4.4): the project key as a `Pill` titled with the project's name, the path through `displayPath`
  *   (`$HOME` as `~`, from the status' own `home`), a worktree toggle chip under the path's first row, and a `×`. The names come from the STATUS' `projects`,

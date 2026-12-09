@@ -11,8 +11,8 @@ import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
 import { isSyncInterval } from '../../../shared/types';
 
 /**
- * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto `settings/tracker-sync.json`, which
- * `writeSyncInterval` owns; this handler validates, refuses, writes and re-arms, and never touches the file itself.
+ * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto the `trackerSync` collection, which
+ * `TrackerSyncRepository` owns; this handler validates, refuses, writes and re-arms, and never touches the store itself.
  *
  * **Why it lives in `OrchestratorModule` and not beside `GET /api/trackers`** (plan amendment 3): the 409 below needs `OrchestratorService` (the run files)
  * and `StartingRunsService` (the in-memory starting entries), and both are provided here. `TrackerModule` is imported BY this module, so hosting the route
@@ -59,7 +59,7 @@ export class TrackerSyncController {
       if (blocker !== null) throw new HttpException({ error: blocker }, 409);
     }
 
-    // The store down answers 503 `database unavailable`, and a `tracker-sync.json` that could not be imported answers the import-refusal copy (503) — the file is
+    // The store down answers 503 `database unavailable`, and a `tracker-sync.json` that could not be imported answers the import-refusal copy (503) — the store is
     // left alone either way (#270: replacing it would drop every other repo's setting). Any other throw is a failed write, and Nest's 500 is the honest answer.
     await this.syncRepo.write(repo, interval);
     // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the

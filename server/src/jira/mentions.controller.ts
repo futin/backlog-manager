@@ -30,7 +30,7 @@ export const replyUnconfirmed = (key: string): string =>
  * header contracts (nine reads that never write; config writes that never call Jira) would each have to grow an exception for them.
  *
  * The order inside every handler is the write controller's: guard → validate (400) → configured (503) → act. A malformed body is wrong whatever the
- * environment; an unconfigured server never touches `jira-mentions.json`. The one exception is `sweep`, which takes no body and answers the board sweep's
+ * environment; an unconfigured server never touches the mentions store. The one exception is `sweep`, which takes no body and answers the board sweep's
  * refusals in the board sweep's words and shape — `{ message }`, 409 `Jira is not being polled` and 429 `rate limited` with the STORED `retryAt` — because
  * the client handles both presses with one function.
  *

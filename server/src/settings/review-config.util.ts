@@ -15,7 +15,7 @@ import type { ReviewConfig, ReviewSetting } from '../../../shared/types';
  *
  * A reader never throws. A file that does not parse, or parses to something `parseReviewConfig` refuses, reads as the defaults with `fileError: true`, so the
  * Settings card can say "this file was ignored" while the skill (which warns and uses the same defaults) and the board keep agreeing on what is in force.
- * Unlike `jira.json` a write does not refuse to replace such a file: it holds one value and the write replaces it whole, so the person saving is the repair.
+ * Unlike a store that moved to Mongo, a write does not refuse to replace such a file: it holds one value and the write replaces it whole, so the person saving is the repair.
  */
 
 /** The file, or `BM_REVIEW_FILE` when set — the same variable `review.mjs` reads, so a test points both at one temp file. */

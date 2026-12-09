@@ -10,7 +10,7 @@ import { SETTINGS_MODEL } from './settings.schema';
 import type { SettingsDoc, SettingsId } from './settings.schema';
 
 /**
- * Which store's import gate guards each document. Almost the identity; `jira-extra` (the keys of `jira.json` the typed Jira store does not own) is written by
+ * Which store's import gate guards each document. Almost the identity; `jira-extra` (the keys of the imported Jira file the typed Jira store does not own) is written by
  * the Jira store's import, so it is ready exactly when `jira` is.
  */
 const STORE_OF: Record<SettingsId, StoreName> = {

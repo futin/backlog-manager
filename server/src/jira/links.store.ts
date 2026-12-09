@@ -11,7 +11,7 @@ import type { JiraEndReason, JiraLink, JiraLinkHow } from '../../../shared/types
  * `readPairs` are the one source of validity for an entry, used by the importer on the file and by the repository on every document it loads. Every rule about
  * WHAT is kept (the Run gate, retention, the TTL) is `JiraLiveService`'s, which holds the state in memory and writes each change through to Mongo.
  *
- * `BM_JIRA_LINKS_FILE` overrides the path, as `BM_JIRA_FILE` overrides `jira.json`'s.
+ * `BM_JIRA_LINKS_FILE` overrides the path, as `BM_JIRA_FILE` overrides the Jira file's.
  *
  * **A bad file is not refused.** This is machine-written history whose loss costs only past lines in the List, so a file that does not parse, or whose `version`
  * is not 1, imports NOTHING and is recorded `bad` (the migration's `empty` rule): the store starts empty and ready, and the file is left where it is — it can

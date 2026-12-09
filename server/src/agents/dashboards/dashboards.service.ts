@@ -210,7 +210,7 @@ export class DashboardsService {
       // A name is one machine case-insensitively — the reader's first-wins rule, the upsert's clash 400 and the shared token variable all say so — so the
       // delete removes every raw row of that name, wherever it sits and whether or not it validates: the kept row, a duplicate the reader shadowed, one past
       // the cap, a half-broken one. Removing only the kept row (#349) let the next read promote a shadowed `box` into the slot a deleted `Box` left, so the
-      // delete looked like it did nothing (#420). `jira.json`'s `deleteBoard`/`deleteSkill` have the same contract. A row of ANOTHER name stays where it
+      // delete looked like it did nothing (#420). the Jira settings' `deleteBoard`/`deleteSkill` have the same contract. A row of ANOTHER name stays where it
       // was, past the cap included — that is a different machine nobody asked to delete, and the freed slot drawing it is the cap working.
       const lower = name.toLowerCase();
       const rows = rawRows(raw).filter((r) => !(isPlainObject(r) && typeof r.name === 'string' && r.name.toLowerCase() === lower));

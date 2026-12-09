@@ -29,7 +29,7 @@ import type { JiraAction, JiraIssue, JiraSkill, JiraSessionsPayload, JiraStatusP
  * all yield. Reading a payload link's own `row` against the payload's own `reachable` is what keeps this the server's answer: the payload is the reconciler's
  * latest read, the same rows `reserve` reads.
  *
- * "Mapped" is the status' own `repos`: at least ONE path for the issue's project. An empty list (a hand-edited `jira.json` the server kept) is unmapped, which
+ * "Mapped" is the status' own `repos`: at least ONE path for the issue's project. An empty list (a hand-edited Jira settings the server kept) is unmapped, which
  * `unmappedProjects` (`jira-boards.ts`) does not say — it asks only whether the key is present, because the Repositories card's warning is about a key nobody has
  * touched, and the chip is about whether Start has a place to run.
  */

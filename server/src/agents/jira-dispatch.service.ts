@@ -83,7 +83,7 @@ interface ReviewChecked {
  * The order is the contract, and it is spec §7's "checked whole before the first write":
  *
  *  1. (the controller) the body's shape — 400.
- *  2. configured (503), `jira.json` readable (409), the skill exists (400), the repo mapped to the key's project (400). The project is the key's prefix, so
+ *  2. configured (503), the Jira settings readable (503 `database unavailable`), the skill exists (400), the repo mapped to the key's project (400). The project is the key's prefix, so
  *     no Jira read is needed to refuse an unmapped repo — `GET /api/jira/prompt` keys the same check off the detail it reads anyway; the two agree for every
  *     key Jira has not moved between projects. Same sentences as that route, so a preview and a Start refuse a request in the same words.
  *  3. the dashboard gate, `projectDispatchGate(status, repo)` — 409 with its reason, or 502 when dispatch is on and the dashboard is unreachable, which is
