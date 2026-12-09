@@ -684,8 +684,8 @@ unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so ever
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); Stop, release and the abort's
-dashboard stop read the dashboards setting as home alone and never gate. The list of every site is [the spec's](../superpowers/specs/2026-12-09-mongo-state-store-design.md);
-`test/server/outage.test.ts` sweeps every write route with the connection down.
+dashboard stop read the dashboards setting as home alone and never gate. `test/server/outage.test.ts` is the list of every gated write route: it sweeps each one
+with the connection down.
 
 **The first-boot import** (`MigrationService`, once per store, after the connection is up and again on each reconnect until every store has settled). Until a store's
 import is recorded it refuses. 1. A `migrations` document for the store means skip. 2. A missing file records the store `none` — unless a `<name>.migrated-*` sits
