@@ -1096,13 +1096,61 @@ describe('reply marks in Mongo', () => {
       const searches = mentionSearches();
       expect(searches).toBeGreaterThan(0);
       pastFloor();
-      await check().expect(200);
+      await poller.mentionsSweepNow();
       expect(mentionSearches()).toBe(searches);
       ready.mockRestore();
       assertReady.mockRestore();
       pastFloor();
-      await check().expect(200);
+      await poller.mentionsSweepNow();
       expect(mentionSearches()).toBe(searches + 1);
     });
+  });
+});
+
+/** Fix round 1 (spec "Mongo unavailable"): every mentions route is 503 `database unavailable` until the store has loaded, not a 200 over an empty list. */
+describe('every mentions route before the store has loaded', () => {
+  const unloaded = (): void => {
+    const migration = app.get(MigrationService);
+    jest.spyOn(migration, 'isReady').mockImplementation((s) => s !== 'jira-mentions');
+    jest.spyOn(migration, 'assertReady').mockImplementation((s) => {
+      if (s === 'jira-mentions') throw new DatabaseUnavailableError();
+    });
+  };
+  const body503 = { error: 'database unavailable' };
+  const replyLink = (): void => {
+    const live = app.get(JiraLiveService);
+    live.reserve('SUP-208', '/repo', 'reply');
+    live.confirm('SUP-208', 'rep-1', { action: 'reply', name: 'jira SUP-208', branch: null, surface: 'dashboard', model: null, effort: null, snapshot: { summary: 'S', type: 'Task', parentKey: null }, skillAtSpawn: null }, 'reply');
+  };
+
+  it.each([
+    ['dismiss', () => dismiss('SUP-208', [c4.id])],
+    ['restore', () => restore('SUP-208')],
+    ['sweep', () => check()],
+    ['draft', () => post('/api/jira/mentions/draft', { key: 'SUP-208', sessionId: 'rep-1', text: 'x' })],
+    ['draft/discard', () => post('/api/jira/mentions/draft/discard', { key: 'SUP-208' })],
+    ['reply', () => post('/api/jira/mentions/reply', { key: 'SUP-208', text: 'x' })]
+  ])('%s is 503', async (_name, call) => {
+    await build();
+    replyLink();
+    unloaded();
+    expect((await call().expect(503)).body).toEqual(body503);
+  });
+
+  it('GET /mentions is 503', async () => {
+    await build();
+    unloaded();
+    expect((await http().get('/api/jira/mentions').expect(503)).body).toEqual(body503);
+  });
+});
+
+describe('the reply marks write-through is disposed on module destroy', () => {
+  it('onModuleDestroy disposes it, because Mongoose closes its connection in onApplicationShutdown', async () => {
+    await build();
+    const marks = (poller as unknown as { marks: { dispose(): void } }).marks;
+    const dispose = jest.spyOn(marks, 'dispose');
+    (poller as unknown as { onModuleDestroy(): void }).onModuleDestroy();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect((poller as unknown as { onApplicationShutdown(): void }).onApplicationShutdown.toString()).not.toContain('dispose');
   });
 });

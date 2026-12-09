@@ -70,7 +70,6 @@ export class JiraMentionsController {
   /** `GET /api/jira/mentions` — the cache with the dismissals applied; memory only, no call. Unconfigured answers `{ configured: false, detail }`. */
   @Get('mentions')
   mentions(): JiraMentionsPayload {
-    this.store.assertReady();
     return this.payload();
   }
 
@@ -79,6 +78,7 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async sweep(): Promise<JiraMentionsPayload> {
+    this.store.assertReady();
     const result = await this.poller.mentionsSweepNow();
     if (result.kind === 'not-armed') throw new HttpException({ message: 'Jira is not being polled' }, 409);
     if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
@@ -93,6 +93,7 @@ export class JiraMentionsController {
     const key = this.keyOf(body);
     const ids = this.commentIdsOf(body);
     this.requireConfigured();
+    this.store.assertReady();
     const dismissedAt = new Date(Date.now()).toISOString();
     const entries: JiraDismissal[] = ids.map((commentId) => {
       const candidate = this.poller.mentionCandidate(key, commentId);
@@ -110,6 +111,7 @@ export class JiraMentionsController {
   async restore(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     this.requireConfigured();
+    this.store.assertReady();
     await this.store.restore(key);
     return this.payload();
   }
@@ -124,6 +126,7 @@ export class JiraMentionsController {
     if (!isSessionId(sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     const text = this.textOf(body);
     this.requireConfigured();
+    this.store.assertReady();
     if (!this.live.liveLinks().some((l) => l.how === 'reply' && l.key === key && l.sessionId === sessionId)) {
       throw new HttpException({ error: `no reply session for ${key}` }, 409);
     }
@@ -139,6 +142,7 @@ export class JiraMentionsController {
   async discardDraft(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
     this.requireConfigured();
+    this.store.assertReady();
     await this.store.dropDraft(key);
     return this.payload();
   }
@@ -199,6 +203,8 @@ export class JiraMentionsController {
 
   /** The poller's payload with each issue's draft and drafting session filled in (R6); the unconfigured shape passes through. */
   private payload(): JiraMentionsPayload {
+    // Every route answers through here, so none can hand back a 200 over a list that has not loaded (memory is empty, not the truth).
+    this.store.assertReady();
     const base = this.poller.mentionsPayload();
     if (!base.configured) return base;
     const fill = (i: JiraMentionIssue): JiraMentionIssue => ({ ...i, draft: this.store.draftFor(i.key), session: this.live.replySession(i.key) });

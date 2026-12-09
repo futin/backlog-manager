@@ -12,11 +12,12 @@ export const JIRA_MENTION_MARK_MODEL = 'JiraMentionMark';
 export interface JiraMentionMarkDoc {
   key: string;
   answeredAt?: string;
+  /** Epoch ms, as the poller holds it in memory (ruling R17): the ISO-timestamp rule covers data imported from files, and marks were never in a file. */
   uncertainSince?: number;
 }
 
 /**
- * All three schemas are `strict: false` with only the identity declared, as the link store's are: the validators in `mentions.store.ts` (and `readMark`) decide
+ * All three schemas are `strict: false` with only the identity declared, as the link store's are: the validators in `mentions-file.ts` (and `readMark`) decide
  * what is usable, so a document edited by hand into something invalid is skipped on load with one warning rather than failing the whole read. The unique
  * identity is what makes every write an idempotent `replaceOne(..., { upsert: true })`.
  */

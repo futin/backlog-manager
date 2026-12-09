@@ -251,3 +251,56 @@ describe('JiraMentionsStore drafts (plan ruling R5)', () => {
     });
   });
 });
+
+/**
+ * Fix round 1: writes to one list are serialised. Each builds its next state from memory WHEN ITS TURN COMES, so two overlapping calls cannot each build from
+ * the same stale list and swap one over the other (a probe left memory ["2"] with Mongo ["1","2"]).
+ */
+describe('JiraMentionsStore concurrent writes', () => {
+  it('two concurrent dismisses end with both, in memory and in Mongo', async () => {
+    const { store, conn } = await build();
+    await Promise.all([store.dismiss([entry('1')]), store.dismiss([entry('2')])]);
+    expect(store.dismissed().map((d) => d.commentId).sort()).toEqual(['1', '2']);
+    expect(ids(await dismissalDocs(conn))).toEqual(['1', '2']);
+  });
+
+  it('a dismiss racing a restore of another key keeps the right entries in both places', async () => {
+    const { store, conn } = await build(file([entry('1', 'ABC-1')]));
+    await Promise.all([store.dismiss([entry('2', 'ABC-2')]), store.restore('ABC-1')]);
+    expect(store.dismissed().map((d) => d.commentId)).toEqual(['2']);
+    expect(ids(await dismissalDocs(conn))).toEqual(['2']);
+  });
+
+  it('setDraft A plus setDraft B keeps both drafts, in memory and in Mongo', async () => {
+    const { store, conn } = await build();
+    await Promise.all([store.setDraft('A-1', draft('a')), store.setDraft('B-1', draft('b'))]);
+    expect(store.draftFor('A-1')?.text).toBe('a');
+    expect(store.draftFor('B-1')?.text).toBe('b');
+    expect((await draftDocs(conn)).map((d) => d.key).sort()).toEqual(['A-1', 'B-1']);
+  });
+
+  it('a setDraft racing a dropDraft of another key keeps the set one and drops the other', async () => {
+    const { store, conn } = await build();
+    await store.setDraft('A-1', draft('old'));
+    const [, dropped] = await Promise.all([store.setDraft('B-1', draft('new')), store.dropDraft('A-1')]);
+    expect(dropped).toBe(true);
+    expect(store.draftFor('A-1')).toBeNull();
+    expect(store.draftFor('B-1')?.text).toBe('new');
+    expect((await draftDocs(conn)).map((d) => d.key)).toEqual(['B-1']);
+  });
+
+  it('a failed write does not break the chain: the writes queued behind it still run, and the failed one changed nothing', async () => {
+    const { store, conn } = await build();
+    const repo = app0(store);
+    jest.spyOn(repo, 'writeDismissals').mockRejectedValueOnce(new Error('boom'));
+    const results = await Promise.allSettled([store.dismiss([entry('1')]), store.dismiss([entry('2')])]);
+    expect(results[0].status).toBe('rejected');
+    expect((results[0] as PromiseRejectedResult).reason).toBeInstanceOf(DatabaseUnavailableError);
+    expect(results[1].status).toBe('fulfilled');
+    expect(store.dismissed().map((d) => d.commentId)).toEqual(['2']);
+    expect(ids(await dismissalDocs(conn))).toEqual(['2']);
+  });
+});
+
+/** The store's repository, which a case spies on to fail one write. */
+const app0 = (store: JiraMentionsStore): JiraMentionsRepository => (store as unknown as { repo: JiraMentionsRepository }).repo;

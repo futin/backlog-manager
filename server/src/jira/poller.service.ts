@@ -457,10 +457,17 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.arm();
   }
 
+  /**
+   * Disposed on module destroy, which runs BEFORE any `onApplicationShutdown`: `@nestjs/mongoose` closes its connection in its own shutdown hook, so a
+   * write-through still live there would race a closed connection.
+   */
+  onModuleDestroy(): void {
+    this.marks.dispose();
+  }
+
   onApplicationShutdown(): void {
     this.stopped = true;
     this.disarm();
-    this.marks.dispose();
   }
 
   /** Start the chain if anything is owed, or confirm it is running. Idempotent — phase 2's board saves call it after they write. */
@@ -1039,8 +1046,11 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * → R4's check-and-set (sync — no `await` between the two, so of two posts racing on one key exactly one passes) → `gate()` → `unauthorizedRefusal()` →
    * `addComment`. The mention targets the author of the ticket's newest open mention (`mentions[0]`, newest first). On a 2xx the ticket leaves the cache and
    * `answeredAt` records Jira's `created` (now, should Jira send none that parses); a failure goes through `routeFailed`, so a 401 resets the boot and a 429
-   * opens the window as any read's does, and comes back marked `sent`. No second window check before the POST: nothing is awaited between the gate's and the
-   * send — except on a key marked `uncertain`, whose thread read comes first (header): then the window is checked again after it, as a transition's is.
+   * opens the window as any read's does, and comes back marked `sent`. Between the gate's checks and the send two things are awaited: on a key marked
+   * `uncertain` the thread read (the window is checked again after it, as a transition's is), and always the flush of the new mark to Mongo, which is a
+   * database write, not a Jira call. No second window or open-mention check follows the flush, by design: `replying` is held across it, so no second POST can
+   * start; a 429 can only open during it from another Jira answer, and the POST then simply meets it as Jira's own 429; and a dismissal landing meanwhile
+   * is the person's own click racing their own reply, where the reply they pressed Post on stands.
    * A status 0 or ≥ 500 on the POST marks the key and answers `unconfirmed` instead of the failure.
    */
   async postReply(key: string, text: string): Promise<JiraReplyOutcome> {
