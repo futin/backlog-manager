@@ -121,12 +121,19 @@ describe('writeJsonAtomic', () => {
 describe('the atomic write has one home under server/src', () => {
   const src = join(__dirname, '..', '..', 'server', 'src');
 
-  // The `renameSync`s that are not this write: `saveLinks` and the mentions store's `save` set a file they could not parse aside as `.bad-<ISO>`. Each moves
-  // the existing file and writes nothing, so there is no temp file to strand and nothing to share. The match is on the call rather than the file, so a hand
-  // copy added to either file still fails.
-  const SET_ASIDE_FILES = [join('jira', 'links.store.ts'), join('jira', 'mentions.store.ts')];
-  const isSetAside = (rel: string, line: string): boolean =>
-    SET_ASIDE_FILES.includes(rel) && (line.startsWith('import ') || line.includes('renameSync(file, `${file}.bad-'));
+  // The `renameSync`s that are not this write: `saveLinks` and the mentions store's `save` set a file they could not parse aside as `.bad-<ISO>`, and the
+  // migration service's `renameFile` moves an imported file to `.migrated-<ISO>` once its import has committed. Each moves an existing file and writes
+  // nothing, so there is no temp file to strand and nothing to share. The match is on the import line and the exact call line rather than the file, so a
+  // hand copy of the atomic write (a temp file, a write, a rename of the temp) added to any of them still fails.
+  const SET_ASIDE_CALLS: Record<string, (line: string) => boolean> = {
+    [join('jira', 'links.store.ts')]: (line) => line.includes('renameSync(file, `${file}.bad-'),
+    [join('jira', 'mentions.store.ts')]: (line) => line.includes('renameSync(file, `${file}.bad-'),
+    [join('database', 'migration.service.ts')]: (line) => line.trim() === 'renameSync(from, to);'
+  };
+  const isSetAside = (rel: string, line: string): boolean => {
+    const call = SET_ASIDE_CALLS[rel];
+    return call !== undefined && (line.startsWith('import ') || call(line));
+  };
 
   it('finds renameSync in atomic-write.util.ts and nowhere else', () => {
     const offenders: string[] = [];
