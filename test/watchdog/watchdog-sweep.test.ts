@@ -1346,7 +1346,7 @@ describe('watchdog sweeper', () => {
     const down = () => warn.mock.calls.filter((c) => String(c[0]).includes('watchdog: settings unavailable (database unavailable) — no spawns this sweep'));
     // The boot sweep ran before the import and warned already; count from here.
     warn.mockClear();
-    (svc() as unknown as { settingsDownLogged: boolean }).settingsDownLogged = false;
+    (svc() as unknown as { settingsFailureLogged: string | null }).settingsFailureLogged = null;
 
     await withMongoDown(app!, async () => {
       await svc().tick();
@@ -1358,6 +1358,43 @@ describe('watchdog sweeper', () => {
 
     await svc().tick();
     expect(dash.spawns()).toHaveLength(1);
+  });
+
+  // --- 21c: a settings read that fails for any other reason — the chain survives it (R11, R5b-1, #712) ----------------------------------------------
+
+  it('spawns nothing, keeps its timer and logs once when the settings read throws a non-database error, then spawns once the read answers', async () => {
+    const dash = stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    const read = jest.spyOn(app!.get(WatchdogConfigRepository), 'read').mockRejectedValue(new Error('InterruptedAtShutdown'));
+    const failed = () => warn.mock.calls.filter((c) => String(c[0]).includes('watchdog: settings unreadable (InterruptedAtShutdown) — no spawns this sweep'));
+
+    // Before the fix the rejection escaped `tick()` — through every `void this.tick()` caller an unhandled rejection — and the timer was already cleared.
+    await expect(svc().tick()).resolves.toBeUndefined();
+    await expect(svc().tick()).resolves.toBeUndefined();
+    expect(dash.spawns()).toHaveLength(0);
+    expect(failed()).toHaveLength(1);
+    expect(svc().armed).toBe(true);
+
+    read.mockRestore();
+    await svc().tick();
+    expect(dash.spawns()).toHaveLength(1);
+  });
+
+  it('keeps the chain alive and logs the failure when anything else in the sweep throws', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(app!.get(OrchestratorService), 'runs').mockImplementation(() => {
+      throw new Error('run dir vanished');
+    });
+
+    await expect(svc().tick()).resolves.toBeUndefined();
+    expect(warn.mock.calls.filter((c) => String(c[0]) === 'watchdog sweep failed: run dir vanished')).toHaveLength(1);
+    expect(svc().armed).toBe(true);
   });
 
   // --- 22: what GET /api/agents/watchdog will serve -------------------------

@@ -114,8 +114,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * and in production means a handle keeping a dying process warm.
    */
   private stopped = false;
-  /** The settings-unavailable warning was logged for the current outage (reset by the next successful read), so a minute-by-minute sweep says it once. */
-  private settingsDownLogged = false;
+  /** The settings-read failure last logged (`'database unavailable'` or a non-database error's message), or null once a read succeeds: a minute-by-minute
+   *  sweep says each distinct failure once, the way the GitLab poller's `logOnce` does, and a fault that changes its message is news again. */
+  private settingsFailureLogged: string | null = null;
 
   /** The runIds the last tick saw `running`, for `status().watching`. Kept
    *  here rather than in `WatchdogStateService` because it is not state ABOUT
@@ -205,9 +206,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   tick(): Promise<void> {
     if (this.inFlight !== null) return this.inFlight;
-    const running = this.sweep().finally(() => {
-      this.inFlight = null;
-    });
+    const running = this.sweep()
+      .catch((e: unknown) => {
+        // The second belt behind the settings read's own catch (I1): every caller is `void this.tick()`, so a throw from anywhere else in the sweep (the
+        // runs read, the usage hold, a visit) would be an unhandled rejection and a dead chain. Same posture as the Jira poller's outer catch (#712): log it
+        // and keep the chain alive on the default cadence, unless a timer is already pending — the sweep may have thrown after arming its next link.
+        console.warn(`watchdog sweep failed: ${(e as Error)?.message ?? String(e)}`);
+        if (this.timer === null) this.armDefault();
+      })
+      .finally(() => {
+        this.inFlight = null;
+      });
     this.inFlight = running;
     return running;
   }
@@ -291,6 +300,13 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     return null;
   }
 
+  /** Schedules the next tick on the default cadence — the only one a sweep that could not read the settings can know. Nothing after shutdown. */
+  private armDefault(): void {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => void this.tick(), DEFAULT_WATCHDOG_CONFIG.tickMs);
+    this.timer.unref();
+  }
+
   private clearTimer(): void {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -326,21 +342,29 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // The settings are in Mongo: while it (or the import) is unavailable this sweep cannot know whether spawning is enabled or what the grace and the cap
     // are, so it spawns NOTHING — an unreadable setting must never read as "enabled, defaults". The timer is kept (on the default cadence, the only one it
     // can know) so the first sweep after Mongo answers acts; the line is logged once per outage and re-armed by the next successful read.
+    //
+    // ANY failure takes that branch, not only `DatabaseUnavailableError` — the ruling the GitLab (R11), tracker (R5b-1) and Jira (#712) pollers already
+    // follow. A `MongoServerError` the driver does not map to "unavailable" (`InterruptedAtShutdown` while the container restarts) or a Mongoose cast error on
+    // a hand-edited document used to be rethrown here, AFTER `clearTimer()` above: the chain was gone, and every caller is `void this.tick()`, so the
+    // rejection escaped as an unhandled one, which Node 22 turns into a process exit. A non-database failure is logged with its message, since it is the
+    // one a person must act on; a database outage keeps its familiar line.
     let config: WatchdogConfig;
     try {
       config = await this.config.read();
     } catch (e) {
-      if (!(e instanceof DatabaseUnavailableError)) throw e;
-      if (!this.settingsDownLogged) {
-        this.settingsDownLogged = true;
-        console.warn('watchdog: settings unavailable (database unavailable) — no spawns this sweep');
+      const failure = e instanceof DatabaseUnavailableError ? 'database unavailable' : ((e as Error)?.message ?? String(e));
+      if (this.settingsFailureLogged !== failure) {
+        this.settingsFailureLogged = failure;
+        console.warn(
+          e instanceof DatabaseUnavailableError
+            ? 'watchdog: settings unavailable (database unavailable) — no spawns this sweep'
+            : `watchdog: settings unreadable (${failure}) — no spawns this sweep`
+        );
       }
-      if (this.stopped) return;
-      this.timer = setTimeout(() => void this.tick(), DEFAULT_WATCHDOG_CONFIG.tickMs);
-      this.timer.unref();
+      this.armDefault();
       return;
     }
-    this.settingsDownLogged = false;
+    this.settingsFailureLogged = null;
     const payload: OrchestratorRunsPayload = this.orchestrator.runs(config);
     const running = payload.runs.filter((run) => run.status === 'running');
     this.watching = running.map((run) => run.runId);
