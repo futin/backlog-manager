@@ -59,7 +59,9 @@ function freshUrl(): string {
   return url.toString();
 }
 
-async function build(opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean } = {}): Promise<Built> {
+async function build(
+  opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean; writeError?: { message: string | null } } = {}
+): Promise<Built> {
   const dir = mkdtempSync(join(tmpdir(), 'bm-migration-'));
   const file = join(dir, 'x.json');
   if (opts.asDir) mkdirSync(file);
@@ -91,6 +93,8 @@ async function build(opts: { badRule?: 'empty' | 'refuse'; text?: string | null;
             },
             write: async (raw, session) => {
               write(raw);
+              // A deterministic failure while Mongo stays up (a `$`-prefixed key `replaceOne` refuses): thrown for as long as the case leaves it set.
+              if (opts.writeError?.message) throw new Error(opts.writeError.message);
               const unplaced: { entry: unknown; reason: string }[] = [];
               let imported = 0;
               for (const entry of raw as Entry[]) {
@@ -285,6 +289,80 @@ describe('MigrationService import', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ store: 'timezone', reason: 'no usable key', entry: { nokey: true } });
     expect(await row(b)).toMatchObject({ imported: 1, unplaced: 1 });
+  });
+});
+
+describe('MigrationService retries a failed import while Mongo stays connected', () => {
+  const failedCopy = (reason: string) =>
+    `database unavailable — the timezone import failed (${reason}) and is retried on its own; the server log has the cause`;
+
+  /** Polls until `done()` holds; the retry runs on its own timer, so no `run()` here may stand in for it. */
+  async function until(done: () => boolean | Promise<boolean>, ms: number): Promise<void> {
+    const deadline = Date.now() + ms;
+    while (!(await done())) {
+      if (Date.now() > deadline) throw new Error('condition never held');
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  it('a file that cannot be read is retried on a timer, with no reconnect and no restart, and the 503 names the cause but not the path', async () => {
+    const b = await build({ asDir: true, badRule: 'empty' });
+    await b.connection.asPromise();
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(false);
+    const res = await request(b.app.getHttpServer()).get('/api/gated');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: failedCopy('its file could not be read') });
+    expect(res.body.error).not.toContain(b.dir);
+
+    // Fixed while Mongo stays connected: no `connected` event will come, so only the retry can open the store. The first retry is 2 s after the failure.
+    rmSync(b.file, { recursive: true });
+    writeFileSync(b.file, '[{"key":"a","value":1}]');
+    await until(() => b.mig.isReady('timezone'), 8_000);
+    expect(await row(b)).toMatchObject({ status: 'imported', imported: 1 });
+    expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
+  }, 15_000);
+
+  it('a write the database refuses is retried on a backoff that never overlaps a pass, stops on module destroy, and the 503 hides the raw error', async () => {
+    const delay = jest.spyOn(MigrationService.prototype as unknown as { retryDelayMs(attempt: number): number }, 'retryDelayMs').mockReturnValue(20);
+    let active = 0;
+    let most = 0;
+    const proto = MigrationService.prototype as unknown as { pass(): Promise<void> };
+    const pass = proto.pass;
+    const overlap = jest.spyOn(proto, 'pass').mockImplementation(async function (this: unknown) {
+      most = Math.max(most, ++active);
+      try {
+        return await pass.call(this);
+      } finally {
+        active--;
+      }
+    });
+    try {
+      const writeError = { message: "key '$where' must not start with '$'" as string | null };
+      const b = await build({ writeError });
+      await until(() => b.write.mock.calls.length >= 4, 8_000);
+      expect(b.mig.isReady('timezone')).toBe(false);
+      expect(most).toBe(1);
+      const res = await request(b.app.getHttpServer()).get('/api/gated');
+      expect(res.body).toEqual({ error: failedCopy('the database refused its write') });
+      // The backoff's attempt number grows with each consecutive failure.
+      const attempts = delay.mock.calls.map(([n]) => n);
+      expect(attempts.slice(0, 3)).toEqual([0, 1, 2]);
+
+      // Module destroy clears the pending retry: no pass runs after the app is closed.
+      await Promise.all(apps.splice(0).map((a) => a.close()));
+      const settled = b.write.mock.calls.length;
+      await new Promise((r) => setTimeout(r, 150));
+      expect(b.write.mock.calls.length).toBe(settled);
+    } finally {
+      delay.mockRestore();
+      overlap.mockRestore();
+    }
+  });
+
+  it('the backoff doubles from 2 s and is bounded at 5 minutes', () => {
+    const mig = Object.create(MigrationService.prototype) as { retryDelayMs(attempt: number): number };
+    expect([0, 1, 2, 3, 7, 8, 50].map((n) => mig.retryDelayMs(n))).toEqual([2_000, 4_000, 8_000, 16_000, 256_000, 300_000, 300_000]);
   });
 });
 
