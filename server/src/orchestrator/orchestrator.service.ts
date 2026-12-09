@@ -5,7 +5,7 @@ import { Injectable } from '@nestjs/common';
 
 import { isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
 import { RUN_STALE_MS } from '../../../shared/types';
-import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload } from '../../../shared/types';
+import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
 import { isRunVerification } from './remote-runs.util';
 import { StartingRunsService } from './starting-runs.service';
@@ -338,7 +338,12 @@ export class OrchestratorService {
     private readonly starting: StartingRunsService
   ) {}
 
-  runs(): OrchestratorRunsPayload {
+  /**
+   * `watchdogConfig` is the one read of the watchdog's settings the runs ROUTE made for this request (Mongo, so asynchronous — this method stays synchronous
+   * for its many internal callers). `null`, the default, is "none": the route's read failed, or the caller (the lock checks, `resume()`, the sweep) has no use
+   * for the watchdog strip. Either way a crashed run simply carries no `watchdog` field.
+   */
+  runs(watchdogConfig: WatchdogConfig | null = null): OrchestratorRunsPayload {
     const root = orchHome();
     let entries: string[];
     try {
@@ -394,7 +399,7 @@ export class OrchestratorService {
       // `toHaveProperty`, which a value-only distinction can't satisfy
       // before serialisation, and correctness here shouldn't depend on this
       // object happening to cross a JSON boundary before anyone inspects it.
-      const watchdog = this.watchdogState.annotate({ ...run, fresh });
+      const watchdog = this.watchdogState.annotate({ ...run, fresh }, watchdogConfig);
       // task-17: derived per request from this process's OWN control file,
       // never from anything the run file says — the run has no idea a request
       // exists until it next reaches a dispatch gate. Same posture as `fresh`

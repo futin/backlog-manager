@@ -280,7 +280,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
         hint="the sweeper's state and activity, on Runs › Watchdog"
         more={
           <>
-            These values live on the API host, in <code>~/.backlog-manager/settings/watchdog.json</code> — not this browser's storage. Every device that opens
+            These values live on the API host, in its database — not this browser's storage. Every device that opens
             this board reads and writes that same one file, unlike the per-device `this browser` settings. The sweeper's state, the runs it is watching and
             its activity are on Runs › Watchdog.
           </>

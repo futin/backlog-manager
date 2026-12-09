@@ -1,14 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeJsonAtomic } from '../atomic-write.util';
-import { DEFAULT_WATCHDOG_CONFIG, WATCHDOG_LIMITS, type WatchdogConfig } from '../../../shared/types';
+import { WATCHDOG_LIMITS, type WatchdogConfig } from '../../../shared/types';
 
 /**
- * watchdog-config.util.ts — ~/.backlog-manager/settings/watchdog.json.
+ * watchdog-config.util.ts — the watchdog's file name, kill switch and clamp. The settings themselves live in Mongo now (`watchdog-config.repository.ts`);
+ * `~/.backlog-manager/settings/watchdog.json` is read once, by the first-boot import, and renamed aside. What follows is the history of why it was a file.
  *
- * This is the first file this server has ever written. Every other JSON
+ * This was the first file this server ever wrote. Every other JSON
  * file it touches is a read-only view of something a skill's CLI owns:
  * `registry.json` belongs to `backlog.mjs`, a project's `run.json` belongs
  * to `orchestrate.mjs` (CLAUDE.md's "exactly one writer" invariants, both of
@@ -147,152 +146,4 @@ export function clampWatchdogConfig(raw: unknown): WatchdogConfig {
     graceMs: clampRange(r.graceMs, WATCHDOG_LIMITS.graceMs),
     maxAttempts: clampAttempts(r.maxAttempts, WATCHDOG_LIMITS.maxAttempts)
   };
-}
-
-/**
- * Read `file` (default: `watchdogFile()`) and clamp its contents, degrading
- * to `DEFAULT_WATCHDOG_CONFIG` on every kind of failure but never throwing —
- * the same posture `RegistryService.load()` and `readRun` both already take
- * on their own files. Spec §5.2 groups "missing, unreadable or non-object
- * file" together for the DEGRADE (all three land on `DEFAULT_WATCHDOG_CONFIG`,
- * never a 500) but that is a statement about the return value, not about
- * whether an operator gets told — and two of the three DO get told, each
- * with exactly one `console.warn` naming `file`:
- *
- * - Missing entirely: the ordinary first-run case. `DEFAULT_WATCHDOG_CONFIG`
- *   existing at all is exactly what lets a fresh install need no file on
- *   disk, so there is nothing here worth a warning — an operator who has
- *   never touched this file does not need to be told it doesn't exist.
- * - Exists but fails `JSON.parse`: something wrote garbage to it (a
- *   truncated disk write, a hand-edit gone wrong), which is worth one line
- *   on stderr naming the path — the same value `readRun`'s own
- *   parse-failure message provides for `run.json`, and the value
- *   `orchestrator.service.ts`'s `readOneRun` provides with its own
- *   "unreadable or not valid JSON, skipping" line.
- * - Exists, parses, but the top-level value is not a plain object — a bare
- *   number, string, `null`, or an array (whatever `JSON.parse` can produce
- *   that isn't `{...}`). This is NOT the same shape as a partial object
- *   missing some keys, which degrades silently through
- *   `clampWatchdogConfig`'s own per-field logic below and is treated as an
- *   ordinary (if outdated) config. A bare `42` or `[]` at the top level is
- *   not a config under any schema past or future — it means the file was
- *   overwritten by something else, or truncated to a single JSON token —
- *   so it warns for the identical reason an unparseable file does: an
- *   operator staring at all-default settings needs to know this file is
- *   where the mismatch is, not chase it through the rest of the process.
- *   `orchestrator.service.ts`'s `readOneRun` draws the same line for
- *   `run.json` (`isPlausibleRun` fails → "parsed but is not a run,
- *   skipping") — this mirrors that precedent rather than diverging from
- *   it. `null` counts as non-object here even though `typeof null ===
- *   'object'` in JS, and an array counts too even though `Array.isArray`
- *   is not `typeof`'s business — neither is a config, whatever the
- *   language quirks say about their `typeof`.
- *
- * This leniency is the READER's alone. `writeWatchdogConfig` reads the file
- * itself and refuses a file that exists but cannot be read or parsed
- * (`WatchdogConfigUnreadableError`, #641, the #270 rule), because merging a
- * patch over these defaults would replace the operator's other fields.
- */
-export function readWatchdogConfig(file: string = watchdogFile()): WatchdogConfig {
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch {
-    return DEFAULT_WATCHDOG_CONFIG;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    console.warn(`${file}: exists but does not parse as JSON — using defaults`);
-    return DEFAULT_WATCHDOG_CONFIG;
-  }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    console.warn(`${file}: parsed but is not a config object — using defaults`);
-    return DEFAULT_WATCHDOG_CONFIG;
-  }
-  return clampWatchdogConfig(raw);
-}
-
-/**
- * Thrown by `writeWatchdogConfig` — the writer only, never the reader — when
- * the file EXISTS but cannot be read as JSON (or cannot be read at all, for
- * any reason but not existing), and mapped to a 409 by
- * `POST /api/agents/watchdog/config`. A class so the route can tell this
- * refusal — a state of the file the operator has to repair by hand — from an
- * I/O failure in the write itself, which stays a 500. `GitlabSyncUnreadableError`'s
- * twin (#641, the #270 rule).
- */
-export class WatchdogConfigUnreadableError extends Error {
-  constructor(readonly file: string, reason: string) {
-    super(`settings/watchdog.json ${reason} — fix or delete it by hand; nothing was written`);
-    this.name = 'WatchdogConfigUnreadableError';
-  }
-}
-
-/**
- * Merge `patch` over the current effective config, clamp the result, and
- * write it atomically — the one write path for this file, called by
- * `POST /api/agents/watchdog/config` (design §5.3), through
- * `WatchdogService.configure`, and by nothing else.
- * `patch` is `unknown`, not `Partial<WatchdogConfig>`, for the same reason
- * `clampWatchdogConfig`'s `raw` is: a controller only proves a request body
- * is AN object, not that it is the RIGHT one, so every field the patch
- * might carry is read out by name rather than trusted by shape — a second
- * "rebuild field by field" pass distinct from the one `clampWatchdogConfig`
- * itself performs, because a key a caller never mentioned (`{ enabled:
- * false }` alone) must fall through to the file's OWN current value, not to
- * `DEFAULT_WATCHDOG_CONFIG`'s — the merge, not-replace behaviour test case
- * 13 pins.
- *
- * Written through `writeJsonAtomic`: a reader can only ever see the old
- * complete file or the new complete one.
- *
- * The merge base is read HERE, not through `readWatchdogConfig`, because the
- * reader's leniency is wrong for a writer (#641, the #270 rule
- * `writeGitlabInterval` and `writeSyncInterval` already follow). A reader that
- * degrades an unparsable file to defaults costs one sweep on defaults; a
- * writer that merged its patch over those defaults replaced a hand-edit with
- * one stray comma by defaults in every field the patch did not name — the
- * operator's tickMs, graceMs and maxAttempts gone, nothing on disk to recover
- * them from. So: a missing file (ENOENT) merges over `DEFAULT_WATCHDOG_CONFIG`
- * as a fresh install always has; a file that cannot be read for any other
- * reason, or does not parse as JSON, warns naming it and throws
- * `WatchdogConfigUnreadableError` with the file byte-identical; a file that
- * parsed but is not a plain object merges over the defaults and is replaced,
- * since it holds no field to preserve (the tracker and GitLab writers draw
- * the same line); an object merges over `clampWatchdogConfig(raw)`, exactly
- * the value `readWatchdogConfig` returns for it.
- */
-export function writeWatchdogConfig(patch: unknown, file: string = watchdogFile()): WatchdogConfig {
-  let current: WatchdogConfig = DEFAULT_WATCHDOG_CONFIG;
-  let text: string | null = null;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`${file}: cannot be read (${(e as Error).message}) — refusing to overwrite it`);
-      throw new WatchdogConfigUnreadableError(file, 'cannot be read');
-    }
-  }
-  if (text !== null) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      console.warn(`${file}: exists but does not parse as JSON — refusing to overwrite it`);
-      throw new WatchdogConfigUnreadableError(file, 'does not parse as JSON');
-    }
-    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) current = clampWatchdogConfig(raw);
-  }
-  const p = (patch && typeof patch === 'object' ? patch : {}) as Partial<WatchdogConfig>;
-  const merged: Partial<WatchdogConfig> = { ...current };
-  if ('enabled' in p) merged.enabled = p.enabled;
-  if ('tickMs' in p) merged.tickMs = p.tickMs;
-  if ('graceMs' in p) merged.graceMs = p.graceMs;
-  if ('maxAttempts' in p) merged.maxAttempts = p.maxAttempts;
-  const next = clampWatchdogConfig(merged);
-
-  writeJsonAtomic(file, next);
-  return next;
 }

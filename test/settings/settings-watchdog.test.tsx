@@ -160,7 +160,7 @@ describe('WatchdogGroup', () => {
     // content, not a search for a single leaf node). Behind the Live view row's `ⓘ more` since the ui-verify of 2026-11-05 (spec §4.10).
     const liveRow = screen.getByText('Live view').closest('.set-row') as HTMLElement;
     await userEvent.click(within(liveRow).getByRole('button', { name: 'ⓘ more' }));
-    expect(screen.getByText(/~\/\.backlog-manager\/settings\/watchdog\.json/)).toBeInTheDocument();
+    expect(screen.getByText(/in its database — not this browser's storage/)).toBeInTheDocument();
     expect(screen.getByText(/every device/i)).toBeInTheDocument();
 
     // task-18: the live half moved. What stays behind is one sentence saying

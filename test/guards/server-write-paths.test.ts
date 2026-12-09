@@ -45,7 +45,6 @@ const WRITERS: Record<string, string[]> = {
   'jira/links.store.ts': [jiraLinksFile({})],
   'jira/mentions.store.ts': [jiraMentionsFile({})],
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],
-  'orchestrator/watchdog-config.util.ts': [watchdogFile({})],
   'settings/review-config.util.ts': [reviewFile({})],
   'settings/headless-config.util.ts': [headlessFile({})],
   'tick/tick-breaker.util.ts': [tickFile({})],

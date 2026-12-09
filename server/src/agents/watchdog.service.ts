@@ -4,12 +4,14 @@ import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/comm
 import { AgentsService } from './agents.service';
 import { message, readAgentsConfig } from './config.util';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
-import { readWatchdogConfig, watchdogEnvOff, writeWatchdogConfig } from '../orchestrator/watchdog-config.util';
+import { WatchdogConfigRepository } from '../orchestrator/watchdog-config.repository';
+import { watchdogEnvOff } from '../orchestrator/watchdog-config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { UsageHoldService } from './dashboards/usage-hold.service';
 import type { WatchdogEntry } from '../orchestrator/watchdog-state.service';
 import { watchdogExhausted, watchdogFailing, watchdogStoodDown } from '../../../shared/agent';
-import { RESUME_LOCKED_CODE } from '../../../shared/types';
+import { DEFAULT_WATCHDOG_CONFIG, RESUME_LOCKED_CODE } from '../../../shared/types';
 import type { OrchestratorRunsPayload, UsageHold, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
 /**
@@ -112,6 +114,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * and in production means a handle keeping a dying process warm.
    */
   private stopped = false;
+  /** The settings-unavailable warning was logged for the current outage (reset by the next successful read), so a minute-by-minute sweep says it once. */
+  private settingsDownLogged = false;
 
   /** The runIds the last tick saw `running`, for `status().watching`. Kept
    *  here rather than in `WatchdogStateService` because it is not state ABOUT
@@ -124,7 +128,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     private readonly agents: AgentsService,
     private readonly orchestrator: OrchestratorService,
     private readonly state: WatchdogStateService,
-    private readonly usageHold: UsageHoldService
+    private readonly usageHold: UsageHoldService,
+    private readonly config: WatchdogConfigRepository
   ) {}
 
   /** A tick is scheduled. False while off, while idle, and — briefly —
@@ -210,8 +215,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   /** The whole `GET /api/agents/watchdog` payload (design §4.2). `config` is
    *  read fresh here rather than remembered from the last tick, so a Settings
    *  save is visible immediately instead of at the next tick. */
-  status(): WatchdogStatus {
-    return this.state.status(readWatchdogConfig(), [...this.watching]);
+  async status(): Promise<WatchdogStatus> {
+    return this.state.status(await this.config.read(), [...this.watching]);
   }
 
   /**
@@ -221,9 +226,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * sequence is this service's because every step of it is the watchdog's own
    * domain — it sat in `AgentsController.watchdogConfig` until #388.
    *
-   * `writeWatchdogConfig` (`orchestrator/watchdog-config.util.ts`, Task 1)
-   * owns `settings/watchdog.json` exclusively: this method never touches the
-   * file directly, and never re-implements the clamp — `writeWatchdogConfig`
+   * `WatchdogConfigRepository.write` (`orchestrator/watchdog-config.repository.ts`)
+   * owns the stored settings exclusively: this method never touches the
+   * store directly, and never re-implements the clamp — `write`
    * already merges the patch over the file's CURRENT contents, clamps every
    * field to `WATCHDOG_LIMITS`, and writes atomically.
    *
@@ -259,8 +264,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * with the latency profile of a dispatch, for no benefit the response body
    * would show anyway.
    */
-  configure(patch: Partial<WatchdogConfig>): WatchdogStatus {
-    writeWatchdogConfig(patch);
+  async configure(patch: Partial<WatchdogConfig>): Promise<WatchdogStatus> {
+    await this.config.write(patch);
     this.arm();
     void this.tick();
     return this.status();
@@ -296,7 +301,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   /**
    * The sweep body. Every read it makes — the config, the runs payload — is
    * fresh, the same no-cache posture `OrchestratorService.runs()` and
-   * `readWatchdogConfig()` both already take on their own files: a running
+   * the config read both already take on their own stores: a running
    * orchestrator re-stamps its run file continuously, and the whole question
    * this method answers is whether that has stopped.
    */
@@ -318,8 +323,25 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // has not yet created.
     this.clearTimer();
 
-    const config = readWatchdogConfig();
-    const payload: OrchestratorRunsPayload = this.orchestrator.runs();
+    // The settings are in Mongo: while it (or the import) is unavailable this sweep cannot know whether spawning is enabled or what the grace and the cap
+    // are, so it spawns NOTHING — an unreadable setting must never read as "enabled, defaults". The timer is kept (on the default cadence, the only one it
+    // can know) so the first sweep after Mongo answers acts; the line is logged once per outage and re-armed by the next successful read.
+    let config: WatchdogConfig;
+    try {
+      config = await this.config.read();
+    } catch (e) {
+      if (!(e instanceof DatabaseUnavailableError)) throw e;
+      if (!this.settingsDownLogged) {
+        this.settingsDownLogged = true;
+        console.warn('watchdog: settings unavailable (database unavailable) — no spawns this sweep');
+      }
+      if (this.stopped) return;
+      this.timer = setTimeout(() => void this.tick(), DEFAULT_WATCHDOG_CONFIG.tickMs);
+      this.timer.unref();
+      return;
+    }
+    this.settingsDownLogged = false;
+    const payload: OrchestratorRunsPayload = this.orchestrator.runs(config);
     const running = payload.runs.filter((run) => run.status === 'running');
     this.watching = running.map((run) => run.runId);
 
@@ -403,7 +425,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    */
   private async visit(
     run: OrchestratorRunsPayload['runs'][number],
-    config: ReturnType<typeof readWatchdogConfig>,
+    config: WatchdogConfig,
     hold: UsageHold | null
   ): Promise<void> {
     // 1. Fresh — the run is alive. The only thing worth saying is that a run

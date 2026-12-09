@@ -1,8 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-
+import { clampWatchdogConfig } from '../../server/src/orchestrator/watchdog-config.util';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
+import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { OrchestratorRun, OrchestratorRunsPayload } from '../../shared/types';
 
 /**
@@ -43,18 +41,9 @@ function fakeRun(
 }
 
 describe('WatchdogStateService', () => {
-  let tmpDir: string;
   const env = { ...process.env };
 
   beforeEach(() => {
-    // Every case that reaches spawningEnabled()/annotate() ends up reading
-    // BM_WATCHDOG_FILE — pointed inside a fresh mkdtempSync directory, never
-    // at the developer's real ~/.backlog-manager, exactly as
-    // watchdog-config.test.ts already does for the same reason. Nested
-    // under settings/ (not yet existing) so cases that write a file here
-    // also exercise the same recursive mkdir the real default path needs.
-    tmpDir = mkdtempSync(join(tmpdir(), 'bm-watchdog-state-'));
-    process.env.BM_WATCHDOG_FILE = join(tmpDir, 'settings', 'watchdog.json');
     // BM_AGENTS/BM_WATCHDOG start absent every case, regardless of what the
     // shell running this suite happens to export — each case that cares
     // sets exactly what it needs, explicitly, rather than inheriting
@@ -65,7 +54,6 @@ describe('WatchdogStateService', () => {
 
   afterEach(() => {
     process.env = { ...env };
-    rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it('starts idle, with no events and no scheduled tick', () => {
@@ -140,12 +128,12 @@ describe('WatchdogStateService', () => {
 
   it('annotate returns undefined for a fresh running run', () => {
     const service = new WatchdogStateService();
-    expect(service.annotate(fakeRun({ status: 'running', fresh: true }))).toBeUndefined();
+    expect(service.annotate(fakeRun({ status: 'running', fresh: true }), DEFAULT_WATCHDOG_CONFIG)).toBeUndefined();
   });
 
   it('annotate returns undefined for a done run, even with a stale updatedAt', () => {
     const service = new WatchdogStateService();
-    expect(service.annotate(fakeRun({ status: 'done', fresh: false }))).toBeUndefined();
+    expect(service.annotate(fakeRun({ status: 'done', fresh: false }), DEFAULT_WATCHDOG_CONFIG)).toBeUndefined();
   });
 
   it('annotates a crashed run with no state entry using zeroed defaults, watchdog enabled', () => {
@@ -155,7 +143,7 @@ describe('WatchdogStateService', () => {
     // file-absent config defaults to enabled: true).
     const service = new WatchdogStateService();
 
-    const result = service.annotate(fakeRun({ status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ status: 'running', fresh: false }), DEFAULT_WATCHDOG_CONFIG);
 
     expect(result).toEqual({
       enabled: true,
@@ -173,13 +161,19 @@ describe('WatchdogStateService', () => {
     });
   });
 
+  it('annotates a crashed run with nothing when the config could not be read (null)', () => {
+    process.env.BM_AGENTS = 'on';
+    const service = new WatchdogStateService();
+    expect(service.annotate(fakeRun({ status: 'running', fresh: false }), null)).toBeUndefined();
+  });
+
   it('reads enabled: false when BM_AGENTS is unset', () => {
     // Same crashed run as the previous case, but BM_AGENTS is left absent
     // (beforeEach's own default) — spawningEnabled() must read false purely
     // from the missing agents flag, with the watchdog's own config and env
     // switch both left at their permissive defaults.
     const service = new WatchdogStateService();
-    const result = service.annotate(fakeRun({ status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ status: 'running', fresh: false }), DEFAULT_WATCHDOG_CONFIG);
     expect(result?.enabled).toBe(false);
   });
 
@@ -187,18 +181,16 @@ describe('WatchdogStateService', () => {
     process.env.BM_AGENTS = 'on';
     process.env.BM_WATCHDOG = 'off';
     const service = new WatchdogStateService();
-    const result = service.annotate(fakeRun({ status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ status: 'running', fresh: false }), DEFAULT_WATCHDOG_CONFIG);
     expect(result?.enabled).toBe(false);
   });
 
   it('reads enabled and maxAttempts from the watchdog settings file', () => {
     process.env.BM_AGENTS = 'on';
-    const file = process.env.BM_WATCHDOG_FILE as string;
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ enabled: false, maxAttempts: 4 }));
+    const config = clampWatchdogConfig({ enabled: false, maxAttempts: 4 });
 
     const service = new WatchdogStateService();
-    const result = service.annotate(fakeRun({ status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ status: 'running', fresh: false }), config);
 
     expect(result?.enabled).toBe(false);
     expect(result?.maxAttempts).toBe(4);
@@ -215,7 +207,7 @@ describe('WatchdogStateService', () => {
     entry.attempts = 2;
     entry.lastSessionId = 'sess-1';
 
-    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }), DEFAULT_WATCHDOG_CONFIG);
 
     expect(result?.attempts).toBe(2);
     expect(result?.lastSessionId).toBe('sess-1');
@@ -229,14 +221,12 @@ describe('WatchdogStateService', () => {
   // because it re-derives the same comparison every tick.
   it('annotate reports exhausted: false once maxAttempts is raised past the attempts spent', () => {
     process.env.BM_AGENTS = 'on';
-    const file = process.env.BM_WATCHDOG_FILE as string;
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ maxAttempts: 3 }));
+    const config = clampWatchdogConfig({ maxAttempts: 3 });
 
     const service = new WatchdogStateService();
     service.upsert('run-1', '/p').attempts = 2;
 
-    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }), config);
 
     expect(result?.exhausted).toBe(false);
     // The two numbers the sentence is built from ride the same record, out of
@@ -260,7 +250,7 @@ describe('WatchdogStateService', () => {
     // none of them started a session.
     entry.consecutiveFailures = 2;
 
-    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }), DEFAULT_WATCHDOG_CONFIG);
 
     expect(result?.failures).toBe(2);
     expect(result?.failing).toBe(true);
@@ -272,14 +262,12 @@ describe('WatchdogStateService', () => {
 
   it('annotate reports failing: false once maxAttempts is raised past the refusals counted', () => {
     process.env.BM_AGENTS = 'on';
-    const file = process.env.BM_WATCHDOG_FILE as string;
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ maxAttempts: 3 }));
+    const config = clampWatchdogConfig({ maxAttempts: 3 });
 
     const service = new WatchdogStateService();
     service.upsert('run-1', '/p').consecutiveFailures = 2;
 
-    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }));
+    const result = service.annotate(fakeRun({ runId: 'run-1', status: 'running', fresh: false }), config);
 
     expect(result?.failing).toBe(false);
     expect(result?.failures).toBe(2);

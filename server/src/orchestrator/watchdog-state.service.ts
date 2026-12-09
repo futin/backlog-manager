@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { readAgentsConfig } from '../agents/config.util';
-import { readWatchdogConfig, watchdogEnvOff } from './watchdog-config.util';
+import { watchdogEnvOff } from './watchdog-config.util';
 import { isCrashed, USAGE_FRESH_MS, watchdogExhausted, watchdogFailing } from '../../../shared/agent';
 import { WATCHDOG_EVENT_CAP } from '../../../shared/types';
 import type {
@@ -300,7 +300,7 @@ export class WatchdogStateService {
    * the operator's kill switch (`watchdogEnvOff`, `BM_WATCHDOG=off`), the
    * outbound-calling feature flag everything in `agents/` already answers
    * to (`readAgentsConfig().enabled`, `BM_AGENTS`), and the user's own
-   * Settings toggle (`readWatchdogConfig().enabled`, design §5). Any one of
+   * Settings toggle (`WatchdogConfigRepository.read().enabled`, design §5). Any one of
    * the three being false means "do not spawn," which is why this is a
    * plain `&&` chain rather than three separately-reported reasons — the
    * one caller that needs to explain WHY (the Settings row, `status()`'s
@@ -321,15 +321,15 @@ export class WatchdogStateService {
    * (CLAUDE.md) applied to a second vocabulary: a hand-written copy of a
    * decision is the copy that goes stale.
    *
-   * `config` is a parameter with a default rather than always a fresh read so
-   * a caller that has ALREADY read the file passes what it read. The sweeper
+   * `config` is a required parameter — the read is asynchronous now (Mongo), so this
+   * method cannot make it — and every caller passes what it read. The sweeper
    * reads the config once per tick and hands the same object to every run it
-   * visits; `annotate()` reads it once per crashed run and derives
+   * visits; the runs route reads it once per request and `annotate()` derives
    * `maxAttempts`, `exhausted` and this flag from that one read. Neither can
-   * report two halves of one answer from two different reads of a file the
+   * report two halves of one answer from two different reads of a store the
    * Settings route can rewrite between them.
    */
-  spawningEnabled(config: WatchdogConfig = readWatchdogConfig()): boolean {
+  spawningEnabled(config: WatchdogConfig): boolean {
     return !watchdogEnvOff() && readAgentsConfig().enabled && config.enabled;
   }
 
@@ -366,10 +366,13 @@ export class WatchdogStateService {
    * "watchdog: waiting for next check," not "no watchdog exists," which is
    * a different, wrong claim about a run that unambiguously qualifies.
    */
-  annotate(run: OrchestratorRun & { fresh: boolean }): RunWatchdog | undefined {
+  annotate(run: OrchestratorRun & { fresh: boolean }, config: WatchdogConfig | null): RunWatchdog | undefined {
     if (!isCrashed(run)) return undefined;
+    // `null` is the caller's read of the settings failing (Mongo down, the import not ready): with no config there is no `maxAttempts` to derive `exhausted`
+    // from and no honest `enabled`, so the run carries no watchdog strip at all rather than one built from guessed defaults. The runs route still answers 200.
+    if (config === null) return undefined;
     const entry = this.entry(run.runId);
-    // ONE read of the config, and ONE reading of `attempts`, for all three
+    // ONE config (read once per request by the caller), and ONE reading of `attempts`, for all three
     // fields derived from them. `exhausted` is computed here rather than read
     // off the entry — the entry has no such field, on purpose (see
     // `WatchdogEntry`'s own comment) — so the boolean this record carries and
@@ -377,7 +380,6 @@ export class WatchdogStateService {
     // `POST /api/agents/watchdog/config` landing between two reads used to be
     // enough to publish `exhausted: true` next to `attempts: 1, maxAttempts:
     // 3`, a sentence the board renders verbatim and a person then acts on.
-    const config = readWatchdogConfig();
     const attempts = entry?.attempts ?? 0;
     // bug-35's pair reads the same single config and the same single reading
     // of its own counter, for the identical reason: `failing` is the sentence
@@ -454,7 +456,7 @@ export class WatchdogStateService {
    * Assembles `GET /api/agents/watchdog`'s whole response (design §4.2) from
    * this service's own phase/reason/nextTickAt/events plus two values only
    * the caller can supply: `config` (the controller's own fresh
-   * `readWatchdogConfig()` read — this service does not re-read it here so
+   * `WatchdogConfigRepository.read()` — this service does not re-read it here so
    * a caller building a response from a config it deliberately just patched
    * via `POST /api/agents/watchdog/config` sees THAT value reflected, not a
    * second independent read that could theoretically race it) and

@@ -5,6 +5,9 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
+import { getConnectionToken } from '@nestjs/mongoose';
+import type { Connection } from 'mongoose';
+import { MigrationService } from '../../server/src/database/migration.service';
 import { AppModule } from '../../server/src/app.module';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import { RemoteRunsService } from '../../server/src/orchestrator/remote-runs.service';
@@ -63,7 +66,7 @@ describe('GET /api/orchestrator/runs', () => {
     tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-'));
     orchHome = join(tmpRoot, 'orchestrator');
     process.env.BM_ORCH_HOME = orchHome;
-    // A crashed run's payload entry now reads readWatchdogConfig() (via
+    // A crashed run's payload entry now carries the stored watchdog config (read once by the route, handed to
     // WatchdogStateService.annotate()) to fill in maxAttempts/enabled — this
     // override keeps that read pointed at a file under tmpRoot rather than
     // the developer's real ~/.backlog-manager/settings/watchdog.json, the
@@ -89,6 +92,9 @@ describe('GET /api/orchestrator/runs', () => {
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
+    // The watchdog strip needs the settings store: connected, and one import pass (no file at BM_WATCHDOG_FILE, so every case reads the defaults).
+    await app.get<Connection>(getConnectionToken()).asPromise();
+    await app.get(MigrationService).run();
 
     // Explicitly listen once here rather than leaving it to supertest. Left
     // alone, supertest's Test#serverAddress calls `app.getHttpServer().listen(0)`

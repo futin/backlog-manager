@@ -7,7 +7,6 @@ import { WatchdogService } from './watchdog.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { readAgentsConfig } from './config.util';
-import { WatchdogConfigUnreadableError } from '../orchestrator/watchdog-config.util';
 import { dashboardSessionDetail } from './dashboard-sessions.util';
 import { isSessionId } from '../jira/session-id.util';
 import { isAgentAction } from '../../../shared/agent';
@@ -394,15 +393,15 @@ export class AgentsController {
    * effective (post-clamp) config, which runIds it is currently watching,
    * and its own event history. Read-only and UNGUARDED, exactly like
    * `status` above and for the identical reason: it starts nothing and
-   * reads only in-memory state plus one small settings file this process
-   * itself owns (`WatchdogService.status()` reads `readWatchdogConfig()`
+   * reads only in-memory state plus the stored settings document
+   * (`WatchdogService.status()` reads the stored config
    * fresh on every call, so a Settings save is visible immediately rather
    * than at the next tick). The Settings group's State row, its four config
    * controls, and its Activity feed all redraw from this one response
    * rather than needing four.
    */
   @Get('watchdog')
-  watchdogStatus(): WatchdogStatus {
+  watchdogStatus(): Promise<WatchdogStatus> {
     return this.watchdog.status();
   }
 
@@ -461,15 +460,13 @@ export class AgentsController {
    * every clamp case), and re-clamping here would be a second copy of that
    * logic with its own chance to drift from `WATCHDOG_LIMITS`.
    *
-   * A save over a `watchdog.json` that exists but cannot be read or parsed is
-   * a 409 `{ error }` (`WatchdogConfigUnreadableError`, #641, the #270 rule),
-   * the file left byte-identical; the throw lands before `configure` arms or
-   * ticks, and any other write failure stays Nest's 500.
+   * A save while Mongo is down is a 503 `{ error: 'database unavailable' }`, and one over a `watchdog.json` the first-boot import refused answers the import
+   * copy (503, #641's rule moved to the import); a save that lost its compare-and-set twice is a 409. Each throws before `configure` arms or ticks.
    */
   @UseGuards(SameOriginPostGuard)
   @Post('watchdog/config')
   @HttpCode(200)
-  watchdogConfig(@Body() body: unknown): WatchdogStatus {
+  watchdogConfig(@Body() body: unknown): Promise<WatchdogStatus> {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw new HttpException({ error: 'bad body' }, 400);
     }
@@ -479,12 +476,7 @@ export class AgentsController {
     if (b.tickMs !== undefined) patch.tickMs = b.tickMs as WatchdogConfig['tickMs'];
     if (b.graceMs !== undefined) patch.graceMs = b.graceMs as WatchdogConfig['graceMs'];
     if (b.maxAttempts !== undefined) patch.maxAttempts = b.maxAttempts as WatchdogConfig['maxAttempts'];
-    try {
-      return this.watchdog.configure(patch);
-    } catch (e) {
-      if (e instanceof WatchdogConfigUnreadableError) throw new HttpException({ error: e.message }, 409);
-      throw e;
-    }
+    return this.watchdog.configure(patch);
   }
 
   /**

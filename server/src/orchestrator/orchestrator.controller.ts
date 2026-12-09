@@ -5,8 +5,10 @@ import { RemoteRunsService } from './remote-runs.service';
 import { RemoteStartingService } from './remote-starting.service';
 import { StartingRunsService } from './starting-runs.service';
 import { combineHolds, readHoldFile, usageHoldFile } from './usage-hold.util';
+import { WatchdogConfigRepository } from './watchdog-config.repository';
 import { WatchdogStateService } from './watchdog-state.service';
-import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload } from '../../../shared/types';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 
 /**
  * Feature-prefixed like AgentsController (`api/agents`), not flat like
@@ -21,12 +23,22 @@ export class OrchestratorController {
     private readonly watchdogState: WatchdogStateService,
     private readonly starting: StartingRunsService,
     private readonly remoteRuns: RemoteRunsService,
-    private readonly remoteStarting: RemoteStartingService
+    private readonly remoteStarting: RemoteStartingService,
+    private readonly watchdogConfig: WatchdogConfigRepository
   ) {}
 
   @Get('runs')
-  runs(): OrchestratorRunsPayload {
-    const payload = this.orchestrator.runs();
+  async runs(): Promise<OrchestratorRunsPayload> {
+    // The watchdog's settings, read ONCE for the whole payload (`annotate` derives `enabled`, `maxAttempts` and `exhausted` from this one reading). While
+    // Mongo or the import is not ready the read is `null` and no run carries a `watchdog` strip — this route stays a 200, because it is the board's heartbeat
+    // and the run files it reads are not in Mongo.
+    let config: WatchdogConfig | null = null;
+    try {
+      config = await this.watchdogConfig.read();
+    } catch (e) {
+      if (!(e instanceof DatabaseUnavailableError)) throw e;
+    }
+    const payload = this.orchestrator.runs(config);
     // The one side effect on this otherwise read-only route —
     // OrchestratorService.runs() itself stays pure (see its own comment) —
     // deliberately placed here, AFTER the payload is fully built, rather

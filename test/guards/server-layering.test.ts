@@ -99,11 +99,11 @@ describe('server layering', () => {
   });
 
   /* The save sequence — write the config, arm, an unawaited tick, read the status — is one `WatchdogService.configure` call. The controller parses
-     the body and nothing else; it holding `writeWatchdogConfig` again is the inversion coming back. */
+     the body and nothing else; it holding the config write (`WatchdogConfigRepository`) again is the inversion coming back. */
   it('leaves the watchdog config write to WatchdogService, not the controller', () => {
     const importsOf = (rel: string) => allEdges.filter((e) => e.file === rel).flatMap((e) => e.names);
-    expect(importsOf(join('agents', 'agents.controller.ts'))).not.toContain('writeWatchdogConfig');
-    expect(importsOf(join('agents', 'watchdog.service.ts'))).toContain('writeWatchdogConfig');
+    expect(importsOf(join('agents', 'agents.controller.ts'))).not.toContain('WatchdogConfigRepository');
+    expect(importsOf(join('agents', 'watchdog.service.ts'))).toContain('WatchdogConfigRepository');
   });
 
   /* #593 — `SameOriginPostGuard` is the CSRF check every module with a POST uses, so it lives at the server root beside `security.ts` and
