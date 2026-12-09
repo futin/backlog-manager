@@ -90,6 +90,72 @@ describe('WriteThrough', () => {
     expect(wt.lastError()).toBeNull();
   });
 
+  it('sends upserts before removes, and a failed remove leaves no new document missing', async () => {
+    const calls: string[] = [];
+    let failRemove = true;
+    const { wt } = harness({
+      upsert: async () => void calls.push('upsert'),
+      remove: async () => {
+        calls.push('remove');
+        if (failRemove) throw new Error('remove failed');
+      },
+    });
+    wt.sync([{ id: 'a', v: 1 }]);
+    await wt.flush();
+    calls.length = 0;
+    wt.sync([{ id: 'b', v: 1 }]);
+    await expect(wt.flush()).rejects.toThrow('remove failed');
+    expect(calls).toEqual(['upsert', 'remove']);
+    failRemove = false;
+    await wt.flush();
+    expect(wt.dirtyCount()).toBe(0);
+  });
+
+  it('a removed key resurfacing after a failed remove is upserted again, since Mongo may have applied the remove', async () => {
+    let failRemove = true;
+    const store = new Map<string, Doc>();
+    const { wt } = harness({
+      upsert: async () => undefined,
+      remove: async (keys) => {
+        if (failRemove) {
+          for (const k of keys) store.delete(k);
+          throw new Error('timeout after apply');
+        }
+      },
+    });
+    const a = { id: 'a', v: 1 };
+    wt.sync([a]);
+    await wt.flush();
+    wt.sync([]);
+    await expect(wt.flush()).rejects.toThrow();
+    failRemove = false;
+    wt.sync([a]);
+    expect(wt.dirtyCount()).toBe(1);
+  });
+
+  it('removes a key Mongo applied although its upsert reported failure, once memory drops it', async () => {
+    const store = new Map<string, Doc>();
+    let fail = true;
+    const { wt } = harness({
+      upsert: async (items) => {
+        for (const d of items) store.set(d.id, d);
+        if (fail) throw new Error('timeout after apply');
+      },
+      remove: async (keys) => {
+        for (const k of keys) store.delete(k);
+      },
+    });
+    wt.sync([{ id: 'a', v: 1 }]);
+    await expect(wt.flush()).rejects.toThrow();
+    expect([...store.keys()]).toEqual(['a']);
+    fail = false;
+    wt.sync([]);
+    await wt.flush();
+    expect([...store.keys()]).toEqual([]);
+    expect(wt.dirtyCount()).toBe(0);
+    expect(wt.lastError()).toBeNull();
+  });
+
   it('sends the latest state once more after two syncs during one in-flight flush, never interleaved', async () => {
     const gate = deferred();
     let inFlight = 0;

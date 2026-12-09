@@ -26,6 +26,8 @@ function stableJson(value: unknown): string {
  */
 export class WriteThrough<T> {
   private static readonly RETRY_MS = 5_000;
+  /** `sent` value for a key whose last call failed: Mongo's state for it is unknown. Stable JSON of an object never equals it. */
+  private static readonly UNKNOWN = '\u0000unknown';
 
   /** Key -> stable JSON of what Mongo is known to hold (the last snapshot sent successfully). */
   private readonly sent = new Map<string, string>();
@@ -84,19 +86,27 @@ export class WriteThrough<T> {
         this.error = null;
         return null;
       }
+      let attempting: string[] = [];
       try {
-        // Removes first: a key is either present or gone, so one diff never holds both for the same key and the order cannot change the outcome; doing the
-        // removes first means a failure between the two calls leaves at worst a stale extra document (which the next attempt removes), never a live one
-        // missing.
-        if (removes.length > 0) {
-          await this.opts.remove(removes);
-          for (const key of removes) this.sent.delete(key);
-        }
+        // Upserts first: if the second call fails, the worst left in Mongo is an extra document for a key memory has dropped, and the next diff removes it
+        // (the key is still in `sent`). The other order could leave a new or changed document missing from Mongo with memory believing it was sent. A key is
+        // either present or gone, so one diff never holds both operations for the same key.
         if (upserts.length > 0) {
+          attempting = upserts.map((u) => u.key);
           await this.opts.upsert(upserts.map((u) => u.item));
           for (const u of upserts) this.sent.set(u.key, u.json);
         }
+        if (removes.length > 0) {
+          attempting = removes;
+          await this.opts.remove(removes);
+          for (const key of removes) this.sent.delete(key);
+        }
       } catch (e) {
+        // A rejected call may still have been applied (a timeout after the server committed). Mark every key of the failed call with a snapshot that equals
+        // no stable JSON: an attempted upsert stays dirty and is re-sent, and if memory drops the key meanwhile a remove is still produced because the key is
+        // in `sent`; an attempted remove stays in `sent`, so it is re-sent while the key is absent, and if the key comes back the sentinel forces an upsert
+        // even when its JSON equals the old snapshot, so a remove Mongo did apply can never leave a live item missing.
+        for (const key of attempting) this.sent.set(key, WriteThrough.UNKNOWN);
         const err = e instanceof Error ? e : new Error(String(e));
         this.error = { message: err.message, at: new Date().toISOString() };
         this.arm();
