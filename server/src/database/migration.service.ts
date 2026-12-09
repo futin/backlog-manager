@@ -192,7 +192,8 @@ export class MigrationService implements OnApplicationBootstrap {
       renameAfter = false;
     }
 
-    // 3. Bad file.
+    // 3. Bad file. A file that cannot be READ at all (EACCES, EISDIR, an ENOENT race with the existence check) is not a bad file: the spec records `bad` only
+    // for bytes that do not parse or a version this code does not read. `read` throws, `pass` warns once and records nothing, and the next pass retries.
     const parsed = this.read(importer, source);
     if (!parsed.ok) {
       this.log.warn(`${store}: ${source} cannot be imported: ${parsed.reason}`);
@@ -224,7 +225,7 @@ export class MigrationService implements OnApplicationBootstrap {
     try {
       text = readFileSync(file, 'utf8');
     } catch (err) {
-      return { ok: false, reason: `cannot be read (${err instanceof Error ? err.message : String(err)})` };
+      throw new Error(`${file} could not be read, will retry: ${err instanceof Error ? err.message : String(err)}`);
     }
     return importer.parse(text);
   }

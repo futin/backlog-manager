@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,10 +59,11 @@ function freshUrl(): string {
   return url.toString();
 }
 
-async function build(opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string } = {}): Promise<Built> {
+async function build(opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string; asDir?: boolean } = {}): Promise<Built> {
   const dir = mkdtempSync(join(tmpdir(), 'bm-migration-'));
   const file = join(dir, 'x.json');
-  if (opts.text !== null) writeFileSync(file, opts.text ?? JSON.stringify([{ key: 'a', value: 1 }, { key: 'b', value: 2 }]));
+  if (opts.asDir) mkdirSync(file);
+  else if (opts.text !== null) writeFileSync(file, opts.text ?? JSON.stringify([{ key: 'a', value: 1 }, { key: 'b', value: 2 }]));
   const goodUrl = freshUrl();
   process.env.BM_MONGO_URL = opts.url ?? goodUrl;
   let fake!: Model<Entry>;
@@ -211,6 +212,53 @@ describe('MigrationService import', () => {
     expect(await b.fake.countDocuments()).toBe(1);
     expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
   });
+
+  it("badRule 'empty': a file that cannot be read (EISDIR) records nothing, leaves the store not ready, and imports once it is readable", async () => {
+    const b = await build({ asDir: true, badRule: 'empty' });
+    await b.connection.asPromise();
+    await b.mig.run(); // the bootstrap pass may still be in flight; this one settles it
+    warn.mockClear();
+    await b.mig.run(); // one pass, one warning
+    expect(await row(b)).toBeNull();
+    expect(b.mig.isReady('timezone')).toBe(false);
+    expect(() => b.mig.assertReady('timezone')).toThrow(DatabaseUnavailableError);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('could not be read'))).toHaveLength(1);
+    expect(b.write).not.toHaveBeenCalled();
+
+    rmSync(b.file, { recursive: true });
+    writeFileSync(b.file, '[{"key":"a","value":1}]');
+    await b.mig.run();
+    expect(await row(b)).toMatchObject({ status: 'imported', imported: 1 });
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await b.fake.countDocuments()).toBe(1);
+  });
+
+  it("badRule 'refuse': booted with Mongo down, then Mongo comes up — still refuses with the copy, records nothing, and imports once the file is fixed", async () => {
+    const good = freshUrl();
+    const b = await build({ url: UNREACHABLE, text: '{ not json', badRule: 'refuse' });
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(false);
+
+    process.env.BM_MONGO_URL = good; // DbStateService's background reopen picks this up: "Mongo came up"
+    const deadline = Date.now() + 10_000;
+    while (b.connection.readyState !== 1) {
+      if (Date.now() > deadline) throw new Error('never reconnected');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await b.mig.run();
+    const copy = `${b.file} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written`;
+    expect(await row(b)).toBeNull();
+    expect(readFileSync(b.file, 'utf8')).toBe('{ not json');
+    expect(b.mig.isReady('timezone')).toBe(false);
+    const res = await request(b.app.getHttpServer()).get('/api/gated');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: copy });
+
+    writeFileSync(b.file, '[{"key":"a"}]');
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await b.fake.countDocuments()).toBe(1);
+  }, 20_000);
 
   it('lost volume: no record, no file, two migrated copies — imports the newest by name, warns once naming it, renames neither', async () => {
     const b = await build({ text: null });
