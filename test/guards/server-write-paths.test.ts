@@ -41,7 +41,6 @@ const WRITERS: Record<string, string[]> = {
     syncConfigFile({})
   ],
   'agents/dashboards/dashboards-file.util.ts': [dashboardsFile({})],
-  'gitlab/sync-config.util.ts': [gitlabSyncFile({})],
   'jira/config.util.ts': [jiraConfigFile({})],
   'jira/links.store.ts': [jiraLinksFile({})],
   'jira/mentions.store.ts': [jiraMentionsFile({})],
@@ -49,7 +48,6 @@ const WRITERS: Record<string, string[]> = {
   'orchestrator/watchdog-config.util.ts': [watchdogFile({})],
   'settings/review-config.util.ts': [reviewFile({})],
   'settings/headless-config.util.ts': [headlessFile({})],
-  'settings/timezone-config.util.ts': [timeZoneFile({})],
   'tick/tick-breaker.util.ts': [tickFile({})],
   'tracker/sync-config.util.ts': [syncConfigFile({})]
 };

@@ -2,15 +2,20 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
+import type { Connection } from 'mongoose';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { MigrationService } from '../../server/src/database/migration.service';
+import { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { GitlabClient } from '../../server/src/gitlab/gitlab.client';
 import { GitlabPollerService } from '../../server/src/gitlab/poller.service';
 import { listenLoopback } from '../helpers/app';
 import { FakeGitlab } from '../helpers/gitlab';
+import { seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 
 /** `GET /api/gitlab`, `POST /api/gitlab/sweep` and `POST /api/gitlab/sync` over the real `AppModule`, the GitLab client on an in-memory `FakeGitlab`. */
 
@@ -19,6 +24,7 @@ const TOKEN = 'glpat-SECRET-123';
 const REMOTE_PAT = 'glpat-abc';
 const env = { ...process.env };
 const dirs: string[] = [];
+let dbN = 0;
 let app: INestApplication;
 /** This case's `gitlab-sync.json`, under its own temp root and not yet created — never the developer's real one. */
 let syncFile: string;
@@ -47,13 +53,22 @@ async function build(opts: { configured: boolean; fake?: FakeGitlab; remote?: bo
     process.env.BM_JIRA_FILE = join(root, 'jira.json');
     writeFileSync(process.env.BM_JIRA_FILE, JSON.stringify({ boards: [], repos: { TIMIFY: [repo] } }));
   }
+  // A database of its own per case: the import records a store once per database, and a case that boots with a file fixture needs that import to run.
+  const url = new URL(testMongoUrl());
+  url.pathname = `${url.pathname}-g${dbN++}`;
+  process.env.BM_MONGO_URL = url.toString();
   let builder = Test.createTestingModule({ imports: [AppModule] });
   if (opts.fake) builder = builder.overrideProvider(GitlabClient).useValue(new GitlabClient(opts.fake.fetch));
   app = (await builder.compile()).createNestApplication();
   await app.init();
   await listenLoopback(app);
+  // Connected, then one import pass: a good or absent file leaves the store ready, a bad one leaves it refusing.
+  await app.get<Connection>(getConnectionToken()).asPromise();
+  await app.get(MigrationService).run();
   await settle();
 }
+
+const stored = () => app.get(SettingsRepository).get('gitlab-sync');
 
 const sweep = () => request(app.getHttpServer()).post('/api/gitlab/sweep').set('content-type', 'application/json').send('{}');
 const get = () => request(app.getHttpServer()).get('/api/gitlab');
@@ -116,49 +131,71 @@ describe('POST /api/gitlab/sync', () => {
   it('writes the interval, answers the value read back, and GET then reports it', async () => {
     await build({ configured: true, fake: new FakeGitlab(), remote: true });
     expect((await sync({ interval: '5m' }).expect(200)).body).toEqual({ interval: '5m' });
-    expect(JSON.parse(readFileSync(syncFile, 'utf8'))).toEqual({ interval: '5m' });
+    expect((await stored())?.value).toEqual({ interval: '5m' });
     expect((await get().expect(200)).body.status.interval).toBe('5m');
+  });
+
+  it('a seeded 5m reads as 5m, and every other key of the document survives a write', async () => {
+    await build({ configured: true, fake: new FakeGitlab(), remote: true });
+    await seedStore(app, 'gitlab-sync', { interval: '5m', note: 'keep' });
+    expect((await get().expect(200)).body.status.interval).toBe('5m');
+    await sync({ interval: 'off' }).expect(200);
+    expect((await stored())?.value).toEqual({ interval: 'off', note: 'keep' });
   });
 
   it.each([
     ['an unknown interval', { interval: '2m' }],
     ['no interval', {}],
     ['an array body', ['5m']]
-  ])('%s is a 400 and creates no file', async (_name, body) => {
+  ])('%s is a 400 and writes nothing', async (_name, body) => {
     await build({ configured: true, fake: new FakeGitlab(), remote: true });
     expect((await sync(body).expect(400)).body).toEqual({ error: ERROR });
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toBeNull();
   });
 
-  it('a file that does not parse is a 409 and is left unchanged', async () => {
+  it('a bad gitlab-sync.json refuses with the import copy, writes nothing and leaves the file in place', async () => {
     await build({ configured: true, fake: new FakeGitlab(), remote: true, syncContent: '{not json' });
-    const res = await sync({ interval: '5m' }).expect(409);
-    expect(res.body.error).toContain('does not parse as JSON');
+    const res = await sync({ interval: '5m' }).expect(503);
+    expect(res.body.error).toBe(`${syncFile} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written`);
     expect(readFileSync(syncFile, 'utf8')).toBe('{not json');
+    // The poller meanwhile keeps its default cadence and GET still answers.
+    expect((await get().expect(200)).body.status.interval).toBe('1m');
   });
 
-  it('a cross-origin post is refused by the guard and creates no file', async () => {
+  it('a cross-origin post is refused by the guard and writes nothing', async () => {
     await build({ configured: false });
     await sync({ interval: '5m' }).set('origin', 'http://evil.test').expect(403);
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toBeNull();
   });
 
   it('unconfigured GitLab still takes the write, and GET reports it', async () => {
     await build({ configured: false });
     expect((await sync({ interval: 'off' }).expect(200)).body).toEqual({ interval: 'off' });
-    expect(JSON.parse(readFileSync(syncFile, 'utf8'))).toEqual({ interval: 'off' });
+    expect((await stored())?.value).toEqual({ interval: 'off' });
     expect((await get().expect(200)).body.status.interval).toBe('off');
   });
 
-  it('reschedules the poller once after a 200, and never after a 400 or a 409', async () => {
+  it('reschedules the poller once after a 200, and never after a 400 or a 503', async () => {
     await build({ configured: true, fake: new FakeGitlab(), remote: true });
     const reschedule = jest.spyOn(app.get(GitlabPollerService), 'reschedule');
     await sync({ interval: '2m' }).expect(400);
     expect(reschedule).not.toHaveBeenCalled();
     await sync({ interval: '15s' }).expect(200);
     expect(reschedule).toHaveBeenCalledTimes(1);
-    writeFileSync(syncFile, '{not json');
-    await sync({ interval: '5m' }).expect(409);
+    await withMongoDown(app, async () => {
+      expect((await sync({ interval: '5m' }).expect(503)).body).toEqual({ error: 'database unavailable' });
+    });
     expect(reschedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('Mongo down: GET still answers 200 with the default interval, and the stored one returns with Mongo', async () => {
+    await build({ configured: true, fake: new FakeGitlab(), remote: true });
+    await seedStore(app, 'gitlab-sync', { interval: '5m' });
+    await withMongoDown(app, async () => {
+      const res = await get().expect(200);
+      expect(res.body.status.interval).toBe('1m');
+      await sync({ interval: '15s' }).expect(503);
+    });
+    expect((await get().expect(200)).body.status.interval).toBe('5m');
   });
 });

@@ -15,7 +15,8 @@ import {
   type GitlabRepoProblem,
   type GitlabState,
   type GitlabStatus,
-  type SyncInterval
+  type SyncInterval,
+  DEFAULT_GITLAB_INTERVAL
 } from '../../../shared/types';
 import { REVIEW_REREAD_MS, reviewState } from '../../../shared/review';
 import { readJiraConfig } from '../jira/config.util';
@@ -26,14 +27,14 @@ import { GITLAB_REVIEW_PAGES, gitlabEnv, gitlabReviewBot } from './env.util';
 import { GITLAB_PER_PAGE, GitlabClient, type GitlabResponse, type RawMr } from './gitlab.client';
 import { foldReview, parseMrChanges, type RawDiscussion } from './review.util';
 import { foldMrState, foldPipeline, mrKeys, resolveGitlabProjects, type GitlabMapping, type GitlabProjectTarget } from './mapping.util';
-import { readGitlabInterval } from './sync-config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 
 /**
  * The GitLab poller: the one writer of the in-memory MR cache `GET /api/gitlab` serves, and of the identity and state the Sources row draws (spec §5.2,
  * §6.3, §6.4). The tracker poller's shape — a `setTimeout` chain armed only while there is something to poll, one sweep in flight that every caller joins —
  * with the Jira poller's 429 window: one stored `retryAt`, expired where it is read rather than by a timer.
  *
- * **The cadence is this machine's setting** (#527): `gitlab-sync.json`'s interval (`readGitlabInterval`, `1m` by default), read fresh at every `schedule()`
+ * **The cadence is this machine's setting** (#527): the `gitlab-sync` setting's interval (`GitlabSyncRepository.readInterval`, `1m` by default and while Mongo is down), read fresh at every `schedule()`
  * and chosen in Jira › Setup › GitLab. `off` PARKS the poller rather than disarming it — armed, with no schedule: one cold-boot sweep, then only `Sync now`
  * or a repos save sweeps — so the delivery surfaces gating on `armed` stay up. A write calls `reschedule()`, so a new interval counts from the click.
  *
@@ -63,8 +64,11 @@ export interface GitlabPollerDeps {
   readOrigin?: (repoPath: string) => Promise<string | null>;
   env?: () => NodeJS.ProcessEnv;
   now?: () => number;
-  /** The sweep interval; `readGitlabInterval()`, read at every use and never cached, so a write lands on the next `schedule()` without a restart. */
-  interval?: () => SyncInterval;
+  /**
+   * The sweep interval; `GitlabSyncRepository.readInterval()`, read at every use and never cached, so a write lands on the next `schedule()` without a restart.
+   * A `DatabaseUnavailableError` from it is caught here and reads as `DEFAULT_GITLAB_INTERVAL`: the poller keeps its cadence while Mongo is down.
+   */
+  interval?: () => SyncInterval | Promise<SyncInterval>;
 }
 
 type IdentityVerdict =
@@ -144,7 +148,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   private readonly readOrigin: (repoPath: string) => Promise<string | null>;
   private readonly env: () => NodeJS.ProcessEnv;
   private readonly now: () => number;
-  private readonly interval: () => SyncInterval;
+  private readonly readIntervalRaw: () => SyncInterval | Promise<SyncInterval>;
 
   constructor(
     private readonly client: GitlabClient,
@@ -155,7 +159,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     this.readOrigin = deps.readOrigin ?? ((repoPath) => runGit(['-C', repoPath, 'remote', 'get-url', 'origin']));
     this.env = deps.env ?? (() => process.env);
     this.now = deps.now ?? Date.now;
-    this.interval = deps.interval ?? (() => readGitlabInterval());
+    this.readIntervalRaw = deps.interval ?? (() => DEFAULT_GITLAB_INTERVAL);
     // A repo mapped after boot arms the poller without a restart (spec §6.3). `arm()` never throws and never awaits, so the save that emits this is never
     // held up by GitLab.
     live.onReposChanged(() => this.arm());
@@ -210,16 +214,29 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * The interval was just written (`POST /api/gitlab/sync`): make it count from now. Stopped or not armed → nothing (the next `arm()` reads the file). A sweep
-   * in flight → nothing (its end calls `schedule()`, which reads the file fresh). Otherwise — a pending timer, or parked — drop the old schedule and make a
+   * The interval was just written (`POST /api/gitlab/sync`): make it count from now. Stopped or not armed → nothing (the next `arm()` reads the store). A sweep
+   * in flight → nothing (its end calls `schedule()`, which reads the store fresh). Otherwise — a pending timer, or parked — drop the old schedule and make a
    * new one: `5m` → `15s` sweeps 15 s later rather than up to five minutes later, `1m` → `off` cancels the pending sweep, `off` → `1m` sweeps a minute
    * later. Never an immediate sweep: that is `Sync now`.
    */
-  reschedule(): void {
+  async reschedule(): Promise<void> {
+    if (this.stopped || !this.armed || this.inFlight !== null) return;
+    // Read BEFORE touching the timer: `armed` is `timer || inFlight || parked`, so clearing first and awaiting after would blink it false for a request or two.
+    const interval = await this.interval();
     if (this.stopped || !this.armed || this.inFlight !== null) return;
     this.clearTimer();
     this.parked = false;
-    this.schedule();
+    this.scheduleWith(interval);
+  }
+
+  /** The stored interval, or the default while Mongo is down or the store's import has not settled — the poller keeps its cadence through an outage. */
+  private async interval(): Promise<SyncInterval> {
+    try {
+      return await this.readIntervalRaw();
+    } catch (e) {
+      if (e instanceof DatabaseUnavailableError) return DEFAULT_GITLAB_INTERVAL;
+      throw e;
+    }
   }
 
   /** One sweep — the running one when there is one, so an older sweep can never write the cache after a newer one (spec §6.3). */
@@ -260,7 +277,9 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /** `GET /api/gitlab`: from memory and env, no awaited outbound call. A changed or retry-due identity is asked for here, un-awaited. */
-  payload(): GitlabPayload {
+  async payload(): Promise<GitlabPayload> {
+    // Read first, so the rest of the answer is one synchronous snapshot of memory: nothing it reads can move across an await.
+    const interval = await this.interval();
     const now = this.now();
     const env = gitlabEnv(this.env());
     if (!env.configured) {
@@ -277,7 +296,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
           mappedRepos: 0,
           foundHosts: [],
           problems: [],
-          interval: this.interval()
+          interval
         },
         jiraProjects: {},
         mrs: []
@@ -326,7 +345,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         mappedRepos: projects.length,
         foundHosts: [...(mapping?.foundHosts ?? [])],
         problems: [...cannotRead, ...origins, ...capped],
-        interval: this.interval()
+        interval
       },
       jiraProjects,
       mrs
@@ -455,7 +474,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
       console.warn(`gitlab sweep failed: ${(e as Error).message}`);
       successor = true;
     }
-    if (successor) this.schedule();
+    if (successor) await this.schedule();
   }
 
   /** One sweep's work; answers whether a successor should be scheduled. */
@@ -705,10 +724,16 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   // ---- timers -----------------------------------------------------------------------------------------------------------------------------------------
 
-  private schedule(): void {
+  private async schedule(): Promise<void> {
     if (this.stopped || this.timer !== null) return;
-    // Read fresh every time: the setting has one writer and no notification but `reschedule()`, so the file is the truth.
-    const ms = SYNC_INTERVALS[this.interval()];
+    // Read fresh every time: the setting has one writer and no notification but `reschedule()`, so the store is the truth.
+    this.scheduleWith(await this.interval());
+  }
+
+  /** The synchronous half of `schedule()`: re-checks what the read's await may have changed, then arms (or parks) for `interval`. */
+  private scheduleWith(interval: SyncInterval): void {
+    if (this.stopped || this.timer !== null) return;
+    const ms = SYNC_INTERVALS[interval];
     if (ms === null) {
       this.parked = true;
       return;

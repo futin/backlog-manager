@@ -1,3 +1,4 @@
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { GitlabClient, type RawMr } from '../../server/src/gitlab/gitlab.client';
 import { GitlabPollerService } from '../../server/src/gitlab/poller.service';
 import { GITLAB_SWEEP_WAIT_MS, SYNC_INTERVALS, type GitlabPayload, type SyncInterval } from '../../shared/types';
@@ -76,10 +77,10 @@ function setup(
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
   for (const svc of made.splice(0)) {
     // Every case, whatever it drove: neither the server's token nor a remote's PAT reaches the payload.
-    const json = JSON.stringify(svc.payload());
+    const json = JSON.stringify(await svc.payload());
     expect(json).not.toContain(TOKEN);
     expect(json).not.toContain(REMOTE_PAT);
     svc.onApplicationShutdown();
@@ -91,13 +92,13 @@ afterEach(() => {
 async function boot(h: Harness): Promise<GitlabPayload> {
   h.svc.onApplicationBootstrap();
   await h.svc.tick();
-  return h.svc.payload();
+  return (await h.svc.payload());
 }
 
 describe('GitlabPollerService — configuration and arming', () => {
   it('unconfigured: the status says so and nothing is asked of GitLab', async () => {
     const h = setup({ env: {} });
-    expect(h.svc.payload().status).toMatchObject({ state: 'unconfigured', site: null, malformedSite: false, armed: false, user: null, mappedRepos: 0 });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'unconfigured', site: null, malformedSite: false, armed: false, user: null, mappedRepos: 0 });
     h.svc.arm();
     h.svc.onApplicationBootstrap();
     await settle();
@@ -105,9 +106,9 @@ describe('GitlabPollerService — configuration and arming', () => {
     expect(h.svc.armed).toBe(false);
   });
 
-  it('a malformed site is unconfigured with malformedSite set', () => {
+  it('a malformed site is unconfigured with malformedSite set', async () => {
     const h = setup({ env: { BM_GITLAB_SITE: 'https://www.gitlab.timify.io', BM_GITLAB_TOKEN: TOKEN } });
-    expect(h.svc.payload().status).toMatchObject({ state: 'unconfigured', site: null, malformedSite: true });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'unconfigured', site: null, malformedSite: true });
   });
 
   it('armed reads true while the first sweep is still waiting on GitLab', async () => {
@@ -117,7 +118,7 @@ describe('GitlabPollerService — configuration and arming', () => {
     await settle();
     expect(h.paths()).toContain(listPath(MS));
     expect(h.svc.armed).toBe(true);
-    expect(h.svc.payload().status.armed).toBe(true);
+    expect((await h.svc.payload()).status.armed).toBe(true);
     await h.svc.tick();
   });
 
@@ -154,7 +155,7 @@ describe('GitlabPollerService — configuration and arming', () => {
     for (const l of h.listeners) l();
     await h.svc.tick();
     expect(h.paths()).toContain(listPath(MS));
-    expect(h.svc.payload().status).toMatchObject({ state: 'connected', armed: true, mappedRepos: 1 });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'connected', armed: true, mappedRepos: 1 });
   });
 
   it('an origin that cannot be read is a per-repo problem', async () => {
@@ -224,7 +225,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
     const h = setup();
     h.fake.seed(MS, 'opened', [rawMr(412, { source_branch: 'timify-123-export', head_pipeline: { status: 'success' } })]);
     await boot(h);
-    expect(h.svc.payload().mrs[0].pipeline).toBe('success');
+    expect((await h.svc.payload()).mrs[0].pipeline).toBe('success');
 
     h.fake.seed(MS, 'opened', [
       rawMr(412, { source_branch: 'timify-123-export', head_pipeline: { status: 'success' } }),
@@ -234,7 +235,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
     h.fake.script.set(detailPath(MS, 413), { status: 500 });
     h.clock.now = T0 + POLL_MS;
     await h.svc.tick();
-    let p = h.svc.payload();
+    let p = (await h.svc.payload());
     expect(p.mrs.find((m) => m.iid === 412)?.pipeline).toBe('success');
     expect(p.mrs.find((m) => m.iid === 413)?.pipeline).toBe('none');
     expect(p.jiraProjects.TIMIFY[0]).toMatchObject({ failed: false, polledAt: new Date(T0 + POLL_MS).toISOString() });
@@ -243,7 +244,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
     h.fake.script.set(detailPath(MS, 412), { status: 404 });
     h.fake.script.set(detailPath(MS, 413), { status: 404 });
     await h.svc.tick();
-    p = h.svc.payload();
+    p = (await h.svc.payload());
     expect(p.status.state).toBe('connected');
     expect(p.mrs.find((m) => m.iid === 412)?.pipeline).toBe('success');
     expect(p.mrs.find((m) => m.iid === 413)?.pipeline).toBe('none');
@@ -299,7 +300,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
     h.fake.script.set(listPath(MS), { throws: new TypeError('fetch failed') });
     h.clock.now = T0 + POLL_MS;
     await h.svc.tick();
-    let p = h.svc.payload();
+    let p = (await h.svc.payload());
     expect(p.mrs.map((m) => m.iid)).toEqual([412]);
     expect(p.mrs[0].pipeline).toBe('running');
     expect(p.jiraProjects.TIMIFY[0]).toMatchObject({ failed: true, polledAt });
@@ -308,7 +309,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
 
     h.fake.script.set(listPath(MS), { status: 302, headers: { location: 'https://gitlab.timify.io/elsewhere' } });
     await h.svc.tick();
-    p = h.svc.payload();
+    p = (await h.svc.payload());
     expect(p.status).toMatchObject({ state: 'unreachable', reason: 'redirect refused (302)' });
     expect(p.mrs.map((m) => m.iid)).toEqual([412]);
     expect(h.fake.calls.every((c) => new URL(c.url).host === SITE)).toBe(true);
@@ -316,7 +317,7 @@ describe('GitlabPollerService — what a sweep reads', () => {
     h.fake.script.delete(listPath(MS));
     h.clock.now = T0 + 3 * POLL_MS;
     await h.svc.tick();
-    p = h.svc.payload();
+    p = (await h.svc.payload());
     expect(p.status).toMatchObject({ state: 'connected', reason: null });
     expect(p.jiraProjects.TIMIFY[0]).toMatchObject({ failed: false, polledAt: new Date(T0 + 3 * POLL_MS).toISOString() });
   });
@@ -326,9 +327,9 @@ describe('GitlabPollerService — identity', () => {
   async function identityAnswering(status: number, body?: unknown): Promise<GitlabPayload['status']> {
     const h = setup({ repos: {} });
     h.fake.script.set('/api/v4/user', { status, body });
-    expect(h.svc.payload().status.state).toBe('checking');
+    expect((await h.svc.payload()).status.state).toBe('checking');
     await settle();
-    return h.svc.payload().status;
+    return (await h.svc.payload()).status;
   }
 
   it('401 and 403 are rejected, with the status and GitLab’s message', async () => {
@@ -368,21 +369,21 @@ describe('GitlabPollerService — identity', () => {
     const h = setup();
     h.fake.script.set('/api/v4/user', { status: 503 });
     await boot(h);
-    expect(h.svc.payload().status.state).toBe('unreachable');
+    expect((await h.svc.payload()).status.state).toBe('unreachable');
     expect(h.userCalls()).toBe(1);
 
     h.fake.script.delete('/api/v4/user');
     h.clock.now = T0 + 30_000;
-    h.svc.payload();
+    (await h.svc.payload());
     await settle();
     expect(h.userCalls()).toBe(1);
-    expect(h.svc.payload().status.state).toBe('unreachable');
+    expect((await h.svc.payload()).status.state).toBe('unreachable');
 
     h.clock.now = T0 + 60_000;
-    h.svc.payload();
+    (await h.svc.payload());
     await settle();
     expect(h.userCalls()).toBe(2);
-    expect(h.svc.payload().status).toMatchObject({ state: 'connected', user: { username: 'ada' } });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'connected', user: { username: 'ada' } });
   });
 
   it('a sweep retries an unreachable identity once the minute is up', async () => {
@@ -393,47 +394,47 @@ describe('GitlabPollerService — identity', () => {
     h.clock.now = T0 + 60_000;
     await h.svc.tick();
     expect(h.userCalls()).toBe(2);
-    expect(h.svc.payload().status.state).toBe('connected');
+    expect((await h.svc.payload()).status.state).toBe('connected');
   });
 
   it('the repo-less variant of the sweep retry ends idle', async () => {
     const h = setup({ repos: {} });
     h.fake.script.set('/api/v4/user', { status: 503 });
     await boot(h);
-    expect(h.svc.payload().status.state).toBe('unreachable');
+    expect((await h.svc.payload()).status.state).toBe('unreachable');
     h.fake.script.delete('/api/v4/user');
     h.clock.now = T0 + 60_000;
     await h.svc.tick();
     expect(h.userCalls()).toBe(2);
-    expect(h.svc.payload().status).toMatchObject({ state: 'idle', armed: false });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'idle', armed: false });
   });
 
   it('a 401 on a project list re-reads the identity within that sweep', async () => {
     const h = setup();
     await boot(h);
-    expect(h.svc.payload().status.state).toBe('connected');
+    expect((await h.svc.payload()).status.state).toBe('connected');
 
     h.fake.script.set(listPath(MS), { status: 401, body: { message: '401 Unauthorized' } });
     h.fake.script.set('/api/v4/user', { status: 401, body: { message: '401 Unauthorized' } });
     await h.svc.tick();
     expect(h.userCalls()).toBe(2);
-    expect(h.svc.payload().status).toMatchObject({ state: 'rejected', httpStatus: 401, user: null });
+    expect((await h.svc.payload()).status).toMatchObject({ state: 'rejected', httpStatus: 401, user: null });
   });
 
   it('a changed token reads checking and is asked for again', async () => {
     const h = setup({ repos: {} });
-    h.svc.payload();
+    (await h.svc.payload());
     await settle();
-    expect(h.svc.payload().status.state).toBe('idle');
+    expect((await h.svc.payload()).status.state).toBe('idle');
     expect(h.userCalls()).toBe(1);
 
     h.setEnv({ BM_GITLAB_SITE: SITE, BM_GITLAB_TOKEN: 'glpat-another-token' });
-    expect(h.svc.payload().status.state).toBe('checking');
+    expect((await h.svc.payload()).status.state).toBe('checking');
     expect(h.userCalls()).toBe(2);
     const last = h.fake.calls[h.fake.calls.length - 1];
     expect(new Headers(last.init?.headers).get('PRIVATE-TOKEN')).toBe('glpat-another-token');
     await settle();
-    expect(JSON.stringify(h.svc.payload())).not.toContain('glpat-another-token');
+    expect(JSON.stringify((await h.svc.payload()))).not.toContain('glpat-another-token');
   });
 });
 
@@ -447,7 +448,7 @@ describe('GitlabPollerService — rate limit and sweepNow', () => {
     expect(await h.svc.sweepNow()).toEqual({ kind: 'wait', retryAt: T0 + 30_000 });
 
     h.clock.now = T0 + 30_001;
-    expect(h.svc.payload().status.retryAt).toBeNull();
+    expect((await h.svc.payload()).status.retryAt).toBeNull();
   });
 
   it('one sweep in flight: two sweepNow() calls and a tick() share it', async () => {
@@ -514,7 +515,7 @@ describe('GitlabPollerService — the review read', () => {
   const discPath = (project: string, iid: number): string => `${detailPath(project, iid)}/discussions`;
   const discCalls = (h: Harness, iid?: number): string[] =>
     h.fake.calls.map((c) => new URL(c.url)).filter((u) => u.pathname.endsWith('/discussions') && (iid === undefined || u.pathname.includes(`/${iid}/`))).map((u) => u.pathname + u.search);
-  const mrOf = (h: Harness, iid: number) => h.svc.payload().mrs.find((m) => m.iid === iid);
+  const mrOf = async (h: Harness, iid: number) => (await h.svc.payload()).mrs.find((m) => m.iid === iid);
   const BOT = 'coderabbitai';
   const ago = (min: number): string => new Date(T0 - min * 60_000).toISOString();
 
@@ -544,10 +545,10 @@ describe('GitlabPollerService — the review read', () => {
     expect(discCalls(h, 398)).toHaveLength(0);
     expect(discCalls(h, 390)).toHaveLength(0);
     expect(discCalls(h)[0]).toContain('per_page=100&page=1');
-    expect(mrOf(h, 412)?.review).toMatchObject({ open: 1, worst: 'major', failed: false, capped: false, readAt: new Date(T0).toISOString() });
-    expect(mrOf(h, 413)?.review).toMatchObject({ open: 0, landedAt: null });
-    expect(mrOf(h, 398)?.review).toBeNull();
-    expect(mrOf(h, 390)?.review).toBeNull();
+    expect((await mrOf(h, 412))?.review).toMatchObject({ open: 1, worst: 'major', failed: false, capped: false, readAt: new Date(T0).toISOString() });
+    expect((await mrOf(h, 413))?.review).toMatchObject({ open: 0, landedAt: null });
+    expect((await mrOf(h, 398))?.review).toBeNull();
+    expect((await mrOf(h, 390))?.review).toBeNull();
   });
 
   it('a clean MR with an unchanged updated_at is not read again a minute later', async () => {
@@ -592,8 +593,8 @@ describe('GitlabPollerService — the review read', () => {
     await boot(h);
     expect(discCalls(h, 412).map((x) => x.split('&page=')[1])).toEqual(['1', '2', '3']);
     expect(discCalls(h, 413).map((x) => x.split('&page=')[1])).toEqual(['1', '2', '3']);
-    expect(mrOf(h, 412)?.review?.capped).toBe(false);
-    expect(mrOf(h, 413)?.review?.capped).toBe(true);
+    expect((await mrOf(h, 412))?.review?.capped).toBe(false);
+    expect((await mrOf(h, 413))?.review?.capped).toBe(true);
   });
 
   it('a page that comes back short ends the read: 40 discussions is one request', async () => {
@@ -609,7 +610,7 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.seed(MS, 'opened', [openMr()]);
     h.fake.discussions.set(`${MS}!412`, [finding('d1')]);
     await boot(h);
-    const good = mrOf(h, 412)?.review;
+    const good = (await mrOf(h, 412))?.review;
     expect(good).toMatchObject({ open: 1, failed: false });
 
     // Page 1 is full and its fold would DIFFER (three open findings, not one); page 2 is the one that fails.
@@ -618,8 +619,8 @@ describe('GitlabPollerService — the review read', () => {
     h.clock.now = T0 + 11 * 60_000;
     await h.svc.tick();
     expect(discCalls(h, 412).map((x) => x.split('&page=')[1])).toEqual(['1', '1', '2']);
-    expect(mrOf(h, 412)?.review).toEqual({ ...good, failed: true });
-    expect(h.svc.payload().status.state).toBe('unreachable');
+    expect((await mrOf(h, 412))?.review).toEqual({ ...good, failed: true });
+    expect((await h.svc.payload()).status.state).toBe('unreachable');
   });
 
   it.each([403, 500])('the first-ever read failing on page 2 (%i) leaves review null, not a fold of page 1', async (status) => {
@@ -629,7 +630,7 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.script.set(`${discPath(MS, 412)}?page=2`, { status });
     await boot(h);
     expect(discCalls(h, 412).map((x) => x.split('&page=')[1])).toEqual(['1', '2']);
-    expect(mrOf(h, 412)?.review).toBeNull();
+    expect((await mrOf(h, 412))?.review).toBeNull();
   });
 
   it('a failed read leaves the MR due: the next sweep asks again even though updated_at never changed', async () => {
@@ -637,12 +638,12 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.seed(MS, 'opened', [openMr()]);
     h.fake.script.set(discPath(MS, 412), { status: 404 });
     await boot(h);
-    expect(mrOf(h, 412)?.review).toBeNull();
+    expect((await mrOf(h, 412))?.review).toBeNull();
     h.fake.script.delete(discPath(MS, 412));
     h.clock.now = T0 + 60_000;
     await h.svc.tick();
     expect(discCalls(h)).toHaveLength(2);
-    expect(mrOf(h, 412)?.review).toMatchObject({ failed: false });
+    expect((await mrOf(h, 412))?.review).toMatchObject({ failed: false });
   });
 
   it('a failed read stays due after its trigger passes the stuck line: re-read even though updated_at never changed and the state is no longer reviewing', async () => {
@@ -657,14 +658,14 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.script.set(discPath(MS, 412), { status: 500 });
     h.clock.now = T0 + 11 * 60_000;
     await h.svc.tick();
-    expect(mrOf(h, 412)?.review).toMatchObject({ failed: true });
+    expect((await mrOf(h, 412))?.review).toMatchObject({ failed: true });
     const before = discCalls(h, 412).length;
     // 45 minutes after the trigger: past the 30-minute stuck line, so the state is `none` and the old rules would call it not due.
     h.fake.script.delete(discPath(MS, 412));
     h.clock.now = T0 + 40 * 60_000;
     await h.svc.tick();
     expect(discCalls(h, 412)).toHaveLength(before + 1);
-    expect(mrOf(h, 412)?.review).toMatchObject({ failed: false });
+    expect((await mrOf(h, 412))?.review).toMatchObject({ failed: false });
   });
 
   it('page 1 answering 429 opens the window and stops the sweep; unread MRs keep their last good review, not failed', async () => {
@@ -673,7 +674,7 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.discussions.set(`${MS}!412`, [finding('d1')]);
     h.fake.discussions.set(`${MS}!413`, [finding('d2'), finding('d3')]);
     await boot(h);
-    const last413 = mrOf(h, 413)?.review;
+    const last413 = (await mrOf(h, 413))?.review;
     expect(last413).toMatchObject({ open: 2 });
 
     h.fake.seed(MS, 'opened', [
@@ -683,11 +684,11 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.script.set(discPath(MS, 412), { status: 429, headers: { 'retry-after': '30' } });
     h.clock.now = T0 + 60_000;
     await h.svc.tick();
-    expect(h.svc.payload().status.retryAt).toBe(new Date(T0 + 60_000 + 30_000).toISOString());
+    expect((await h.svc.payload()).status.retryAt).toBe(new Date(T0 + 60_000 + 30_000).toISOString());
     expect(discCalls(h, 413)).toHaveLength(1);
     expect(h.paths().filter((x) => x === detailPath(MS, 413))).toHaveLength(1);
-    expect(mrOf(h, 413)?.review).toEqual(last413);
-    expect(mrOf(h, 413)?.review?.failed).toBe(false);
+    expect((await mrOf(h, 413))?.review).toEqual(last413);
+    expect((await mrOf(h, 413))?.review?.failed).toBe(false);
   });
 
   it('a 401 on a discussions page re-reads the identity, as the detail read does', async () => {
@@ -708,7 +709,7 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.script.set(detailPath(MS, 412), { status: 429 });
     await boot(h);
     expect(discCalls(h)).toHaveLength(0);
-    expect(mrOf(h, 412)?.review).toBeNull();
+    expect((await mrOf(h, 412))?.review).toBeNull();
   });
 
   it('merged MRs, when they leave the open list, drop their review', async () => {
@@ -720,7 +721,7 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.seed(MS, 'merged', [rawMr(412, { state: 'merged', source_branch: 'timify-412-x' })]);
     h.clock.now = T0 + 60_000;
     await h.svc.tick();
-    expect(mrOf(h, 412)?.review).toBeNull();
+    expect((await mrOf(h, 412))?.review).toBeNull();
   });
 
   it('the bot is BM_GITLAB_REVIEW_BOT, trimmed; blank means coderabbitai', async () => {
@@ -728,33 +729,33 @@ describe('GitlabPollerService — the review read', () => {
     h.fake.seed(MS, 'opened', [openMr()]);
     h.fake.discussions.set(`${MS}!412`, [rawDiscussion('d1', [rawNote(1, 'reviewbot', '**Minor**\nx', { resolvable: true, resolved: false })]), finding('d2')]);
     await boot(h);
-    expect(mrOf(h, 412)?.review).toMatchObject({ open: 1, worst: 'minor' });
+    expect((await mrOf(h, 412))?.review).toMatchObject({ open: 1, worst: 'minor' });
   });
 });
 
 /** Spec §5.2 "Review candidates": the project views' `repos`, and dispatch's two cache-only reads. */
 describe('GitlabPollerService — the changed-file count', () => {
-  const mrOf = (h: Harness, iid: number) => h.svc.payload().mrs.find((m) => m.iid === iid);
+  const mrOf = async (h: Harness, iid: number) => (await h.svc.payload()).mrs.find((m) => m.iid === iid);
   const open = (iid: number, count: string) => rawMr(iid, { source_branch: `timify-${iid}-x`, changes_count: count });
 
   it('an open MR with a 200 detail read carries its count; a failed read, then a stopped sweep, keep it', async () => {
     const h = setup();
     h.fake.seed(MS, 'opened', [open(412, '23')]);
     await boot(h);
-    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+    expect((await mrOf(h, 412))?.changes).toEqual({ files: 23, capped: false });
 
     h.fake.script.set(detailPath(MS, 412), { status: 500 });
     h.clock.now = T0 + POLL_MS;
     await h.svc.tick();
-    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
+    expect((await mrOf(h, 412))?.changes).toEqual({ files: 23, capped: false });
 
     // A 429 on the detail read is the stop; the next sweep's MR is skipped outright by it.
     h.fake.seed(MS, 'opened', [open(412, '23'), open(413, '4')]);
     h.fake.script.set(detailPath(MS, 412), { status: 429 });
     h.clock.now = T0 + 2 * POLL_MS;
     await h.svc.tick();
-    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
-    expect(mrOf(h, 413)?.changes).toBeNull();
+    expect((await mrOf(h, 412))?.changes).toEqual({ files: 23, capped: false });
+    expect((await mrOf(h, 413))?.changes).toBeNull();
   });
 
   it('a stop before the MR is reached keeps its last good count', async () => {
@@ -764,7 +765,7 @@ describe('GitlabPollerService — the changed-file count', () => {
     h.fake.script.set(detailPath(MS, 412), { status: 429 });
     h.clock.now = T0 + POLL_MS;
     await h.svc.tick();
-    expect(mrOf(h, 413)?.changes).toEqual({ files: 4, capped: false });
+    expect((await mrOf(h, 413))?.changes).toEqual({ files: 4, capped: false });
   });
 
   it('an open MR never read successfully is null', async () => {
@@ -772,7 +773,7 @@ describe('GitlabPollerService — the changed-file count', () => {
     h.fake.seed(MS, 'opened', [open(412, '23')]);
     h.fake.script.set(detailPath(MS, 412), { status: 500 });
     await boot(h);
-    expect(mrOf(h, 412)?.changes).toBeNull();
+    expect((await mrOf(h, 412))?.changes).toBeNull();
   });
 
   it('merged and closed MRs are null even with a raw count on the list row', async () => {
@@ -780,16 +781,16 @@ describe('GitlabPollerService — the changed-file count', () => {
     h.fake.seed(MS, 'merged', [rawMr(398, { state: 'merged', source_branch: 'fix/timify-118', changes_count: '9' })]);
     h.fake.seed(MS, 'closed', [rawMr(390, { state: 'closed', source_branch: 'timify-117', changes_count: '8' })]);
     await boot(h);
-    expect(mrOf(h, 398)?.changes).toBeNull();
-    expect(mrOf(h, 390)?.changes).toBeNull();
+    expect((await mrOf(h, 398))?.changes).toBeNull();
+    expect((await mrOf(h, 390))?.changes).toBeNull();
   });
 
   it('two open MRs keep their own counts', async () => {
     const h = setup();
     h.fake.seed(MS, 'opened', [open(412, '23'), open(413, '4')]);
     await boot(h);
-    expect(mrOf(h, 412)?.changes).toEqual({ files: 23, capped: false });
-    expect(mrOf(h, 413)?.changes).toEqual({ files: 4, capped: false });
+    expect((await mrOf(h, 412))?.changes).toEqual({ files: 23, capped: false });
+    expect((await mrOf(h, 413))?.changes).toEqual({ files: 4, capped: false });
   });
 });
 
@@ -930,7 +931,7 @@ describe('GitlabPollerService — the sweep interval', () => {
     await boot(h);
     await advance(100_000);
     h.setInterval('15s');
-    h.svc.reschedule();
+    await h.svc.reschedule();
     await advance(14_999);
     expect(sweeps(h)).toBe(1);
     await advance(1);
@@ -941,7 +942,7 @@ describe('GitlabPollerService — the sweep interval', () => {
     const h = setup({ interval: '1m' });
     await boot(h);
     h.setInterval('off');
-    h.svc.reschedule();
+    await h.svc.reschedule();
     expect(jest.getTimerCount()).toBe(0);
     expect(h.svc.armed).toBe(true);
     await advance(600_000);
@@ -952,7 +953,7 @@ describe('GitlabPollerService — the sweep interval', () => {
     const h = setup({ interval: 'off' });
     await boot(h);
     h.setInterval('1m');
-    h.svc.reschedule();
+    await h.svc.reschedule();
     await settle();
     expect(sweeps(h)).toBe(1);
     await advance(59_999);
@@ -964,7 +965,7 @@ describe('GitlabPollerService — the sweep interval', () => {
   it('reschedule() on an unarmed (unconfigured) poller: no timer and no request', async () => {
     const h = setup({ env: {} });
     h.svc.onApplicationBootstrap();
-    h.svc.reschedule();
+    await h.svc.reschedule();
     await settle();
     expect(jest.getTimerCount()).toBe(0);
     expect(h.fake.calls).toHaveLength(0);
@@ -987,9 +988,9 @@ describe('GitlabPollerService — the sweep interval', () => {
     expect(sweeps(h)).toBe(2);
   });
 
-  it('unconfigured: the status carries the interval too — the default, or the harness value', () => {
-    expect(setup({ env: {} }).svc.payload().status.interval).toBe('1m');
-    expect(setup({ env: {}, interval: '5m' }).svc.payload().status.interval).toBe('5m');
+  it('unconfigured: the status carries the interval too — the default, or the harness value', async () => {
+    expect((await setup({ env: {} }).svc.payload()).status.interval).toBe('1m');
+    expect((await setup({ env: {}, interval: '5m' }).svc.payload()).status.interval).toBe('5m');
   });
 
   it('off: a repos save that lands mid-sweep gets exactly one more sweep after it, then parks', async () => {
@@ -1006,5 +1007,29 @@ describe('GitlabPollerService — the sweep interval', () => {
     expect(sweeps(h)).toBe(3);
     expect(jest.getTimerCount()).toBe(0);
     expect(h.svc.armed).toBe(true);
+  });
+});
+
+describe('GitlabPollerService — the interval store is down', () => {
+  it('a DatabaseUnavailableError from the interval read is the default 1m, for the payload and for the schedule', async () => {
+    const down = jest.fn(async (): Promise<SyncInterval> => {
+      throw new DatabaseUnavailableError();
+    });
+    const svc = new GitlabPollerService(
+      new GitlabClient(new FakeGitlab().fetch),
+      { onReposChanged: () => undefined },
+      { env: () => ({}), interval: down }
+    );
+    expect((await svc.payload()).status.interval).toBe('1m');
+    expect(down).toHaveBeenCalled();
+  });
+
+  it('any other failure of the interval read is not swallowed', async () => {
+    const svc = new GitlabPollerService(
+      new GitlabClient(new FakeGitlab().fetch),
+      { onReposChanged: () => undefined },
+      { env: () => ({}), interval: async () => Promise.reject(new Error('bug')) }
+    );
+    await expect(svc.payload()).rejects.toThrow('bug');
   });
 });
