@@ -106,7 +106,8 @@ is dropped from scope.)
 - **Mongo in compose:** a `mongo` service (official `mongo` image, a pinned major), a named volume for `/data/db`, started as a **single-node replica set**
   (`--replSet rs0`, initiated idempotently by the service's healthcheck or an init step). The replica set is what makes multi-document transactions
   available; see "Atomicity". `docker-compose.run.yml` is layered over `docker-compose.yml`, so run mode inherits the service with no change there. The
-  `server` service `depends_on` it (`service_healthy`).
+  `server` service `depends_on` it with `condition: service_started` — never `service_healthy`, which would make the stack wait on Mongo and contradict the
+  goal that the server boots while Mongo is down; the connection retries in the background instead (below).
 - **Published only on loopback:** `127.0.0.1:${BM_MONGO_PORT:-27018}:27017`, so `pnpm run dev` on the host can reach it. Never `0.0.0.0`. 27018 on the
   host because 27017 may already be taken by another local Mongo.
 - **`BM_MONGO_URL`** is the one connection variable. Inside compose it is set by topology (like `BM_AGENTS_URL`), pointing at `mongo:27017`; on the host it
@@ -128,7 +129,9 @@ by this rule; the plan lists each with its answer. The known ones:
 
 - Gates (503 `database unavailable`): every Jira config write, the tracker sync check on every tracker write path and in `plan()` (`syncOffBlock` answers
   the 503 itself, never the 409 `sync is off …` sentence, because the repo is not known to be off; in `plan()` the item goes to `blocked` with the reason
-  `database unavailable`), every dispatch that reads `dashboards.json`, every Settings write.
+  `database unavailable`), every dispatch that reads `dashboards.json`, every Settings write. Stop, release and
+  the abort's dashboard stop are recovery paths and do NOT gate: they read `dashboards.json` as today's `unreadable` (`.claude/rules/dispatch-watchdog.md`
+  — every remote ignored, home alone), so a Stop still works through an outage and a remote dispatch answers today's `… which is no longer configured` 409.
 - Decorates (degrade): the runs route's sync display, the items list's sync / interval fields. Everything else that only reads answers 503 — see "Reads
   that render" below. Tier-1 stores are in memory once loaded, so the link, sessions and mentions reads keep working through an outage; only their
   write-through can fail (below).
@@ -139,15 +142,24 @@ Per consumer:
   distinct message, the link kept in memory, and the payload's existing `saveError` (`shared/types.ts`, `{ message, at }`) set to the Mongo error — "a
   launch must never fail on a save" keeps holding. The next successful write of a document clears `saveError`; the builder makes the write-through
   re-send every document changed while it was failing (a dirty set), so memory and Mongo converge after the outage. Before the store's boot load has
-  finished it refuses (see "First-boot import"), so a Run is never decided against an empty store.
+  finished it refuses (see "First-boot import"), so a Run is never decided against an empty store. "Not loaded yet" (a boot while Mongo is down), per
+  consumer: Run, review, link and unlink answer 503 `database unavailable`; the reconciler's tick and the poller's mentions check skip that tick (no throw,
+  no timer change); `GET /api/jira/sessions` answers 503 `database unavailable` — a new answer for that route, whose rule today says it never 503s because it
+  needs neither Jira nor the dashboard (`.claude/rules/jira.md` gains the exception), since an empty list would claim no sessions exist; `GET /api/jira`
+  answers with `live` empty and `configUnreadable: 'database unavailable'`. The mentions list and drafts answer 503 the same way.
 - **Mention reply:** works from memory as today, in today's order, with one change: the `uncertain` mark is persisted BEFORE the POST. Order: the
   synchronous open-mention check and `replying` set (single-flight, unchanged) → the adopt-or-post check against the existing mark in memory (unchanged:
   it needs the previous attempt's start) → set the new `uncertainSince` in memory and AWAIT its write to Mongo; a failed write clears it, frees
   `replying` and answers 503 with no POST → the POST → on a definite answer (2xx, which also sets and persists `answeredAt`, or a definite 4xx) clear the
   mark and persist the clear; on an unconfirmed answer keep it. A process that dies mid-POST leaves the mark in Mongo, so the next attempt after restart
-  adopts or posts instead of posting blind. Dismissal and draft writes follow the link store's write-through rule (kept in memory, error logged).
+  adopts or posts instead of posting blind. A failed Mongo write AFTER the POST answered (the `answeredAt` set or the mark's clear) does not change the
+  route's answer — the comment is posted, and failing the route would invite a retry that posts twice: memory is updated, the document goes into the
+  dirty set and is re-sent, and the error is logged once. If the process dies before the re-send, Mongo still holds the mark, so the next attempt adopts
+  the posted comment. Dismissal and draft writes keep today's rule (`mentions.store.ts`: a write that throws changes nothing in memory and the route
+  answers 5xx): the write to Mongo is awaited, and on failure memory is left as it was and the route answers 503 `database unavailable`.
 - **Pollers**, each keeping the branch it has today for an unreadable file, with Mongo-down read as "unreadable":
-  - Jira poller: reads boards per sweep; a failed read skips the sweep and schedules the next from `DEFAULT_JIRA_INTERVAL`.
+  - Jira poller: a failed config read is today's `unreadable` (`poller.service.ts`, `tick()`): no boards, the caches pruned of nothing, and the sweep
+    still runs — so the board-less mentions check keeps going — with the chain rescheduled on `JIRA_POLL_MS` as today.
   - GitLab poller: a failed interval read uses `DEFAULT_GITLAB_INTERVAL` (`1m`), as an unreadable `gitlab-sync.json` does today; a failed repos read
     skips the sweep.
   - Tracker poller: today an unreadable `tracker-sync.json` reads every repo `15s` and keeps sweeping (`sync-config.util.ts`); Mongo-down does the same for
@@ -155,10 +167,16 @@ Per consumer:
   - Watchdog: today an unreadable `watchdog.json` reads `DEFAULT_WATCHDOG_CONFIG`; Mongo-down instead makes the sweep spawn nothing (it is a spawn gate)
     and log once per outage. It resumes on the next sweep after Mongo answers.
   - Jira session reconciler: works from memory (the link store), unaffected.
-- **Reads that render:** `GET /api/jira` keeps its `configUnreadable` field and sets it to `database unavailable` while the config read fails. Its two
-  renderings say "jira.json" today (`client/src/components/jira/JiraBoardView.tsx` and `skills/jira/tools/jira.mjs`, `jira.json: cannot be read — …`);
-  both change to `Jira settings cannot be read — <reason>`. Every other read route whose answer needs a tier-2 read answers 503 `database unavailable`,
-  and the client shows it through the error state that page already has for a failed load — no new client copy.
+- **Reads that render:** `GET /api/jira` keeps its `configUnreadable` field and sets it to `database unavailable` while the config read fails. Its
+  renderings say "jira.json" today, and every one changes to `Jira settings cannot be read — <reason>` (or `Jira settings cannot be read` where no reason
+  is shown): `client/src/components/jira/JiraBoardView.tsx` (the board, and its header comment), `JiraSetupView.tsx`, `JiraSessionsView.tsx` (both
+  strings), `skills/jira/tools/jira.mjs` (`status`'s `jira.json:` line becomes `Jira settings:`), and `skills/jira/SKILL.md`, which documents that line.
+  The two `skills/` files are a skill change: commit, push and `pnpm run plugin:sync` before it takes effect (the push is the user's). Every other read route whose answer needs a tier-2 read answers 503 `database unavailable`,
+  and the client shows it through the error state that page already has for a failed load. Copy that names a retired file changes:
+  `WatchdogGroup.tsx` → `These values live on the API host, in its database — not this browser's storage.` (the rest of that sentence unchanged);
+  `TimeZoneGroup.tsx` → `Stored in the API host's database — …` (the rest unchanged); `JiraSetupView.tsx`'s sub-line → `the boards this machine follows,
+  and where each Jira project's code lives · stored on the API host · launch defaults in this browser`. Other comments that name the files (not rendered)
+  are updated as the builder meets them.
 - **`GET /api/health`** gains `db: 'connected' | 'unavailable'` (my call; the dashboard health check reads `ok` only, so this is additive).
 
 ### Collections
@@ -171,7 +189,7 @@ strings they are today (no TTL index needs a `Date`), so an imported value is st
 | Collection | One document per | Indexes | Notes |
 | --- | --- | --- | --- |
 | `jiraLinks` | `JiraLink` — (key, sessionId) | unique `{ key, sessionId }`; `{ sessionId }`; `{ key, startedAt: -1 }` | No TTL index. Retention stays today's rule, in code (`retain()` in `live.service.ts`): per key every live link and the 20 newest ended are kept, and a key is dropped whole only when nothing is live and its newest ended link is older than 90 days. Whatever `retain()` drops from memory is deleted from Mongo in the same write-through. Live cap (100) and 8 h expiry stay in code as today. Only confirmed links are written; a `starting` reservation stays memory-only, as today. |
-| `jiraLinkPairs` | a `suppressed` or `neverLink` pair | unique `{ kind, key, sessionId }`; `{ kind, at }` | Cap 1,000 per kind, oldest out, in code. |
+| `jiraLinkPairs` | a `suppressed` or `neverLink` pair, plus a `seq` number | unique `{ kind, key, sessionId }`; `{ kind, seq }` | A pair has no timestamp: today its age is its array position (`links.store.ts`, `readPairs`). `seq` carries that order — the array index at import, max + 1 for each new pair — and the load sorts by it, so "oldest out" at the 1,000-per-kind cap evicts what it evicts today. |
 | `jiraMentionDismissals` | a dismissal (today's `JiraDismissal`) | as its lookups need | Today's prune rules (`PRUNE_GRACE_MS`) port as they are. |
 | `jiraMentionDrafts` | a draft, keyed by issue key | unique `{ key }` | |
 | `jiraMentionMarks` | an issue key | unique `{ key }` | `answeredAt` (the reply comment's `created`) and `uncertainSince` (the post attempt's start). Pruned by the same rule that prunes them in memory today. |
@@ -200,7 +218,9 @@ Errors that existed only because of files go away: `JiraConfigUnreadableError` (
 ### Atomicity
 
 Tier-2 writes touch one document (the `settings` compare-and-set above included), except `writeSkillOrder`, which runs in a transaction (the reason for
-the replica set): the stale check (the ids sent must be exactly the stored ids) and every `order` update together; a mismatch aborts with today's 409.
+the replica set): the stale check and every `order` update together; a mismatch aborts with today's 409. The stale check compares against the ids
+`readSkill` ACCEPTS, as `writeSkillOrder` does today (`config.util.ts`) — never every stored document, since an invalid skill kept as a document would
+otherwise make every reorder 409. Documents the validator rejects keep their relative order and sort after the ordered ones.
 
 Tier-1 write-through needs no transaction: memory is the truth and decides; each change is sent as per-document upserts and deletes (a link's end, the
 oldest live link ended by the cap, the links `retain()` dropped, a pair evicted from the 1,000 cap). A partial failure leaves those documents in the
@@ -221,9 +241,9 @@ reads an empty link store at boot, and no write lands before the import could ov
    - otherwise record the store as migrated (`status: 'none'`, nothing to import).
 3. If the file does not parse, or its `version` is not one this code reads, import nothing, warn once and leave the file untouched. What follows keeps each
    store's current rule for a bad file:
-   - `jira-links.json`, `jira-mentions.json` load EMPTY today: record `status: 'bad'` (never retried, so a file fixed later can never import over newer
-     Mongo data) and the store starts empty.
-   - `jira.json`, `dashboards.json`, `tracker-sync.json`, `watchdog.json`, `gitlab-sync.json`, `timezone.json` are never replaced today, and their writes
+   - `jira-links.json`, `jira-mentions.json` load EMPTY today, and `timezone.json` reads as no zone and is overwritten by the next save
+     (`writeTimeZone`): record `status: 'bad'` (never retried, so a file fixed later can never import over newer Mongo data) and the store starts empty.
+   - `jira.json`, `dashboards.json`, `tracker-sync.json`, `watchdog.json`, `gitlab-sync.json` are never replaced today, and their writes
      refuse until the file is fixed: record nothing, so the import is retried at every boot, and the store keeps refusing — reads as for Mongo-down
      (above), writes 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`. Fixing the file and restarting imports it.
 4. Otherwise import with upserts on each document's unique key (so a re-run after a crash is idempotent), then write the `migrations` document
@@ -231,8 +251,10 @@ reads an empty link store at boot, and no write lands before the import could ov
 5. The tier-1 stores then load their collections into memory; until that load finishes they refuse as above.
 
 **Where the import reads from.** The existing path helpers (`jiraFile`, `jiraLinksFile`, `jiraMentionsFile`, `dashboardsFile`, `trackerSyncFile`,
-`gitlabSyncFile`, `watchdogFile`, `timezoneFile`) and their `BM_*_FILE` overrides stay, as the import's source paths only. `test/helpers/env.ts` keeps
-pointing each at a temp directory, as it does today, so a jest suite that boots the app can never import — and rename — the developer's real files.
+`gitlabSyncFile`, `watchdogFile`, `timezoneFile`) and their `BM_*_FILE` overrides stay, as the import's source paths only. Today `test/helpers/env.ts`
+defaults only four of the eight to a temp directory (tracker sync, GitLab sync, `jira.json`, `jira-links.json`; `jira-mentions.json` only per test, in
+`test/helpers/jira-links-env.ts`). It gains temp defaults for the other four (`dashboards.json`, `watchdog.json`, `timezone.json`, `jira-mentions.json`),
+because a jest boot would otherwise import — and rename — the developer's real files, and a guard asserts all eight are set before any suite runs.
 
 **The import keeps every entry raw, valid or not.** The "keep malformed entries and unknown keys" rule (#349, #420, #588 for `dashboards.json`, the same
 rule in `jira.json`'s writers) holds in Mongo by construction: each entry is its own document, a write touches only the document it targets, so a malformed
@@ -267,21 +289,26 @@ The `BM_*_FILE` overrides stay as the import's source seam (above); `BM_MONGO_UR
 
 ### Testing
 
-- Repository suites run against a real Mongo: `mongodb-memory-server`'s replica-set mode (`MongoMemoryReplSet`), one per jest worker, a fresh database
-  name per suite. CI caches the downloaded `mongod` binary.
+- Every jest suite runs against a test Mongo, never the real one: jest setup starts `mongodb-memory-server`'s replica-set mode (`MongoMemoryReplSet`) and
+  sets `BM_MONGO_URL` to it for EVERY suite before any app boots (one server per jest worker, a fresh database name per suite), so no suite can reach
+  `127.0.0.1:27018` and record a store `none` there, which would make the real server skip its import. A guard asserts the setup sets `BM_MONGO_URL` and
+  that the value never names port 27018. CI caches the downloaded `mongod` binary.
 - Suites that today write a `BM_*_FILE` fixture switch to seeding through the repository (or a small seeding helper) — about 50 test files across
   `jira`, `tracker`, `dashboards`, `watchdog`, `timezone`.
 - New cases the design requires, at least:
   - import: idempotent across a simulated crash between upsert and rename; a bad links/mentions file imports nothing, is left untouched and is recorded
     `bad` (never retried); a bad `jira.json` / `dashboards.json` / `tracker-sync.json` is retried each boot and its store refuses with the stated 503; a
     missing file with a `.migrated-*` beside it re-imports the newest one; malformed entries and unknown keys survive import and a neighbouring write; an
-    entry without a usable identity lands in `importUnplaced`; boards and repos come back in file order; a jest boot never touches the real settings dir.
+    entry without a usable identity lands in `importUnplaced`; boards and repos come back in file order; a jest boot never touches the real settings dir (all eight `BM_*_FILE` paths and `BM_MONGO_URL`
+    asserted); a bad `timezone.json` is recorded `bad` and the zone starts unset; pairs keep their order through a reload and the cap evicts the oldest.
   - stores: a store refuses until its import (and, for tier 1, its load) has finished; a document that fails its validator is skipped on read; two
     concurrent `settings` writes to different field families both land (compare-and-set retry), and a third conflicting one answers the stated 409; a
     tracker repo name with a `.` round-trips; skill reorder with a stale list aborts and changes nothing.
   - tier 1: a failed write-through keeps the link in memory, sets `saveError`, and the dirty documents are re-sent once Mongo answers; `retain()`'s drops
     are deleted from Mongo and a 91-day-old ended link on a ticket with a live one is kept; the `uncertain` mark is in Mongo before the reply POST is sent,
-    a failed mark write sends no POST, and `uncertain` / `answeredAt` survive a module restart.
+    a failed mark write sends no POST, a failed `answeredAt` write after a 2xx still answers 2xx and is re-sent, and `uncertain` / `answeredAt` survive a
+    module restart; a failed dismissal or draft write leaves memory unchanged and answers 503; before the tier-1 load finishes, each consumer answers as
+    listed under "Not loaded yet"; a skill reorder ignores a rejected skill document; Stop and release work with Mongo down.
   - outage: every route under "Mongo unavailable" answers as stated with the connection down, no Jira or GitHub write happens, the watchdog spawns
     nothing, and the tracker write paths answer 503, not the sync-off 409; the compose / security guards.
 - Node suites beside the skills are unaffected.
