@@ -232,4 +232,83 @@ describe('WriteThrough', () => {
       }
     });
   });
+
+  describe('dispose', () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+    afterEach(() => jest.useRealTimers());
+
+    it('clears the pending retry timer, so nothing calls the store after it', async () => {
+      const { wt, upserts } = harness({ upsert: () => Promise.reject(new Error('down')) });
+      wt.sync([{ id: 'a', v: 1 }]);
+      await expect(wt.flush()).rejects.toThrow();
+      expect(jest.getTimerCount()).toBe(1);
+      wt.dispose();
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(upserts).toHaveLength(1);
+    });
+
+    it('makes later syncs no-ops', async () => {
+      const { wt, upserts } = harness();
+      wt.dispose();
+      expect(() => wt.sync([{ id: 'a', v: 1 }])).not.toThrow();
+      await wt.flush();
+      expect(upserts).toEqual([]);
+    });
+
+    it('lets a flight already in progress finish, without re-arming a timer when it fails', async () => {
+      const gate = deferred();
+      const { wt } = harness({ upsert: () => gate.promise });
+      wt.sync([{ id: 'a', v: 1 }]);
+      await Promise.resolve();
+      wt.dispose();
+      gate.reject(new Error('closed'));
+      await expect(wt.flush()).rejects.toThrow('closed');
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  it('sync never throws when the key or the JSON of an item cannot be computed; it records lastError and sends nothing', async () => {
+    const upserts: unknown[][] = [];
+    const wt = new WriteThrough<{ id: string; n?: unknown }>({
+      key: (d) => d.id,
+      upsert: async (items) => void upserts.push(items),
+      remove: async () => undefined,
+    });
+    const circular: { id: string; n?: unknown } = { id: 'c' };
+    circular.n = circular;
+    expect(() => wt.sync([{ id: 'a' }, circular])).not.toThrow();
+    expect(wt.lastError()?.message).toBeTruthy(); // a cyclic item overflows the replacer; any recorded message will do
+    expect(() => wt.sync([{ id: 'b', n: BigInt(1) }])).not.toThrow();
+    expect(wt.lastError()?.message).toMatch(/bigint/i);
+    await wt.flush();
+    expect(upserts).toEqual([]);
+    // A later good state is still sent, and clears the error.
+    wt.sync([{ id: 'a' }]);
+    await wt.flush();
+    expect(upserts).toEqual([[{ id: 'a' }]]);
+    expect(wt.lastError()).toBeNull();
+  });
+
+  it('prime records what Mongo already holds, so a first sync of the same items sends nothing and a dropped one is removed', async () => {
+    const { wt, upserts, removes } = harness();
+    wt.prime([{ id: 'a', v: 1 }, { id: 'b', v: 1 }]);
+    expect(wt.dirtyCount()).toBe(0);
+    wt.sync([{ id: 'a', v: 1 }]);
+    await wt.flush();
+    expect(upserts).toEqual([]);
+    expect(removes).toEqual([['b']]);
+  });
+});
+
+describe('WriteThrough sync right after a drain that found nothing', () => {
+  // A drain with nothing dirty returns without awaiting, but its flight is cleared a few microtasks later: a sync in the same tick used to see "a flight is running",
+  // trust it to re-diff, and be lost — the flight had already made its last diff. Found by the link store's unlink, which syncs an empty pair list and then a pair.
+  it('sends a change made in the same tick as a sync that had nothing to send', async () => {
+    const { wt, upserts } = harness();
+    wt.sync([]);
+    wt.sync([{ id: 'a', v: 1 }]);
+    await wt.flush();
+    expect(upserts).toEqual([[{ id: 'a', v: 1 }]]);
+  });
 });

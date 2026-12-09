@@ -118,6 +118,7 @@ async function build({ boards = [], on = true, beforeInit, awaitBoot = true }: B
   app = moduleRef.createNestApplication();
   await app.init();
   await readyStore(app, 'jira', { boards });
+  await readyStore(app, 'jira-links');
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   if (awaitBoot) await poller.tick();

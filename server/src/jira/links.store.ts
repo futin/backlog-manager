@@ -1,27 +1,24 @@
-import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeJsonAtomic } from '../atomic-write.util';
+import type { ParseResult } from '../database/store-importer';
 import { isJiraKey, parseJiraAction } from '../../../shared/types';
 import type { JiraEndReason, JiraLink, JiraLinkHow } from '../../../shared/types';
 
 /**
- * The link store's file (Jira sessions, spec §5): which Jira ticket each agent session is linked to, live and ended. File I/O only — load, save and the path;
- * every rule about WHAT is kept (the Run gate, retention, the TTL) is `JiraLiveService`'s, which holds the state in memory and calls `saveLinks` after
- * each change.
+ * The link store's FILE FORMAT (Jira sessions, spec §5): which Jira ticket each agent session is linked to, live and ended. Since the Mongo state store the
+ * file is only the first-boot import's source (`links.repository.ts`): this module keeps the path, the version and the per-entry validators — `readLink` and
+ * `readPairs` are the one source of validity for an entry, used by the importer on the file and by the repository on every document it loads. Every rule about
+ * WHAT is kept (the Run gate, retention, the TTL) is `JiraLiveService`'s, which holds the state in memory and writes each change through to Mongo.
  *
- * The server is the one writer, and the file is written whole and atomically — a temp file in the same directory, then `rename` — as `syncConfigFile`'s
- * writer does it. `BM_JIRA_LINKS_FILE` overrides the path, as `BM_JIRA_FILE` overrides `jira.json`'s.
+ * `BM_JIRA_LINKS_FILE` overrides the path, as `BM_JIRA_FILE` overrides `jira.json`'s.
  *
- * **An unreadable file is set aside, not refused.** `jira.json` is hand-authored and irreplaceable, so its writers refuse with a 409 for as long as it cannot
- * be read (`config.util.ts`). This file is machine-written history whose loss costs only past lines in the List; refusing would stop every Run from linking
- * for as long as someone had not tidied it by hand. So a file that does not parse, or whose `version` is not 1, loads as EMPTY (one warning), and the first
- * save renames it to `jira-links.json.bad-<ISO>` before writing a fresh one — never overwriting it silently, so a person can still read what was there. The
- * check is made at save time against what is on disk, so a boot that never changes anything leaves the bad file exactly where it was.
+ * **A bad file is not refused.** This is machine-written history whose loss costs only past lines in the List, so a file that does not parse, or whose `version`
+ * is not 1, imports NOTHING and is recorded `bad` (the migration's `empty` rule): the store starts empty and ready, and the file is left where it is — it can
+ * never be imported later over newer data.
  *
  * The fallback is per ENTRY, one level finer, the way `readBoard` and `readSkill` fall back: an entry missing its key, its session id or a known `how` costs
- * only itself, with one warning, and the file is not set aside for it. The next save writes the survivors.
+ * only itself, with one warning. At import such an entry is not dropped but kept raw in `importUnplaced`; on load from Mongo it is skipped.
  */
 
 /** The only schema version this code reads or writes. */
@@ -56,10 +53,6 @@ export function jiraLinksFile(env: NodeJS.ProcessEnv = process.env): string {
 const HOWS: readonly JiraLinkHow[] = ['run', 'branch', 'manual', 'reply'];
 const REASONS: readonly JiraEndReason[] = ['idle', 'stopped', 'expired', 'gone'];
 
-const EMPTY = (): JiraLinksState => ({ links: [], suppressed: [], neverLink: [] });
-
-type Read = { kind: 'missing' } | { kind: 'bad'; why: string } | { kind: 'ok'; state: JiraLinksState };
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const parses = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
@@ -73,9 +66,9 @@ function readSkillAtSpawn(v: unknown): JiraLink['skillAtSpawn'] {
 }
 
 /** One persisted entry, or `null` when it is unusable. Required: a key, a session id, a known `how`, a start. Every other field falls back to its empty value. */
-function readLink(raw: unknown, file: string, index: number): JiraLink | null {
+export function readLink(raw: unknown, where: string): JiraLink | null {
   const drop = (why: string): null => {
-    console.warn(`${file}: link #${index} ${why} — dropped, the rest load`);
+    console.warn(`${where} ${why} — skipped, the rest load`);
     return null;
   };
   if (!isRecord(raw)) return drop('is not an object');
@@ -112,57 +105,74 @@ function readLink(raw: unknown, file: string, index: number): JiraLink | null {
   };
 }
 
-function readPairs(raw: unknown): JiraLinkPair[] {
-  if (!Array.isArray(raw)) return [];
-  const out: JiraLinkPair[] = [];
-  for (const p of raw) if (isRecord(p) && isJiraKey(p.key) && typeof p.sessionId === 'string' && p.sessionId !== '') out.push({ key: p.key, sessionId: p.sessionId });
-  return out;
+/** A pair as the file or a document holds it, or `null` when it names no key or no session. */
+export function readPair(p: unknown): JiraLinkPair | null {
+  return isRecord(p) && isJiraKey(p.key) && typeof p.sessionId === 'string' && p.sessionId !== '' ? { key: p.key, sessionId: p.sessionId } : null;
 }
 
-function readFile(file: string): Read {
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'missing' } : { kind: 'bad', why: 'cannot be read' };
-  }
+/** An entry the import cannot give a document of its own: kept raw in `importUnplaced`, with the reason. */
+export interface UnplacedEntry {
+  entry: unknown;
+  reason: string;
+}
+
+/** What `parseLinksFile` hands the importer: the usable entries, in file order, and every entry it set aside. */
+export interface ParsedLinksFile extends JiraLinksState {
+  unplaced: UnplacedEntry[];
+}
+
+/** The file's text, or why it cannot be imported at all (does not parse, not an object, another `version`, no `links` array). The entries are placed later. */
+export function parseLinksFile(text: string): ParseResult {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return { kind: 'bad', why: 'does not parse as JSON' };
+    return { ok: false, reason: 'does not parse as JSON' };
   }
-  if (!isRecord(raw)) return { kind: 'bad', why: 'is not a JSON object' };
-  if (raw.version !== JIRA_LINKS_VERSION) return { kind: 'bad', why: `has version ${JSON.stringify(raw.version)}, not ${JIRA_LINKS_VERSION}` };
-  if (!Array.isArray(raw.links)) return { kind: 'bad', why: 'has no links array' };
-  const seen = new Set<string>();
-  const links: JiraLink[] = [];
-  raw.links.forEach((entry, i) => {
-    const link = readLink(entry, file, i);
-    if (link === null) return;
-    const id = `${link.key}\n${link.sessionId}`;
-    if (seen.has(id)) return; // the pair is the identity; the first wins
-    seen.add(id);
-    links.push(link);
-  });
-  return { kind: 'ok', state: { links, suppressed: readPairs(raw.suppressed), neverLink: readPairs(raw.neverLink) } };
-}
-
-/** The file's state; empty when it is missing or unusable (the latter with one warning — it is set aside at the first save, see the header). Never throws. */
-export function loadLinks(): JiraLinksState {
-  const file = jiraLinksFile();
-  const read = readFile(file);
-  if (read.kind === 'ok') return read.state;
-  if (read.kind === 'bad') console.warn(`${file}: ${read.why} — starting with no links; the file is set aside at the first save`);
-  return EMPTY();
+  if (!isRecord(raw)) return { ok: false, reason: 'is not a JSON object' };
+  if (raw.version !== JIRA_LINKS_VERSION) return { ok: false, reason: `has version ${JSON.stringify(raw.version)}, not ${JIRA_LINKS_VERSION}` };
+  if (!Array.isArray(raw.links)) return { ok: false, reason: 'has no links array' };
+  return { ok: true, raw };
 }
 
 /**
- * Writes the whole state: a bad file already on disk is first renamed to `jira-links.json.bad-<ISO>`, then the state goes through `writeJsonAtomic`. Throws on
- * an I/O failure — the caller decides that a link that could not be saved must not fail a launch.
+ * The entries of a parsed file, validated one by one: the usable ones in file order (the first of a repeated identity wins) and every other entry set aside
+ * with its reason, for `importUnplaced`. `raw` is what `parseLinksFile` accepted — and what a test's seed hands `MigrationService.importFromValue`.
  */
-export function saveLinks(state: JiraLinksState): void {
-  const file = jiraLinksFile();
-  if (existsSync(file) && readFile(file).kind === 'bad') renameSync(file, `${file}.bad-${new Date().toISOString()}`);
-  writeJsonAtomic(file, { version: JIRA_LINKS_VERSION, links: state.links, suppressed: state.suppressed, neverLink: state.neverLink });
+export function placeLinksFile(raw: unknown, file: string = jiraLinksFile()): ParsedLinksFile {
+  const body = isRecord(raw) ? raw : {};
+  const unplaced: UnplacedEntry[] = [];
+  const seen = new Set<string>();
+  const links: JiraLink[] = [];
+  (Array.isArray(body.links) ? body.links : []).forEach((entry, i) => {
+    const link = readLink(entry, `${file}: link #${i}`);
+    if (link === null) {
+      unplaced.push({ entry, reason: 'not a usable link' });
+      return;
+    }
+    const id = `${link.key}\n${link.sessionId}`;
+    if (seen.has(id)) {
+      unplaced.push({ entry, reason: 'a second link for the same (key, session id); the first wins' });
+      return;
+    }
+    seen.add(id);
+    links.push(link);
+  });
+  const pairs = (list: unknown, kind: string): JiraLinkPair[] => {
+    if (!Array.isArray(list)) return [];
+    const out: JiraLinkPair[] = [];
+    const ids = new Set<string>();
+    for (const p of list) {
+      const pair = readPair(p);
+      const id = pair === null ? '' : `${pair.key}\n${pair.sessionId}`;
+      if (pair === null || ids.has(id)) {
+        unplaced.push({ entry: p, reason: pair === null ? `not a usable ${kind} pair` : `a second ${kind} pair for the same key and session` });
+      } else {
+        ids.add(id);
+        out.push(pair);
+      }
+    }
+    return out;
+  };
+  return { links, suppressed: pairs(body.suppressed, 'suppressed'), neverLink: pairs(body.neverLink, 'neverLink'), unplaced };
 }

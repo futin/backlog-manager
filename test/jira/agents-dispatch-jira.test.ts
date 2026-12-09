@@ -176,6 +176,7 @@ async function build(opts: { failNext?: FailNext; mentions?: string[] } = {}): P
   app = moduleRef.createNestApplication();
   await app.init();
   await readyStore(app, 'jira', jiraRaw);
+  await readyStore(app, 'jira-links');
   await listenLoopback(app);
   await app.get(JiraPollerService).tick();
   fake.failNext = null;

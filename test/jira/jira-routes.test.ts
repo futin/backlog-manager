@@ -70,6 +70,7 @@ async function build(boards: boolean): Promise<void> {
   app = moduleRef.createNestApplication();
   await app.init();
   await readyStore(app, 'jira', boot ?? {});
+  await readyStore(app, 'jira-links');
   boot = undefined;
   await listenLoopback(app);
   poller = app.get(JiraPollerService);

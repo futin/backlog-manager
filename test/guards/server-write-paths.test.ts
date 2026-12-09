@@ -18,7 +18,8 @@ import { syncConfigFile } from '../../server/src/tracker/sync-config.util';
 /**
  * Every file the server writes must sit in a directory the compose stack mounts READ-WRITE. `~/.backlog-manager` is mounted `:ro` and only its `settings/`
  * subtree read-write, so a writer that defaults anywhere else fails every save in the stack with EROFS — and the store that hit this (`jira-links.json`,
- * 2026-11-04) caught and logged the error by contract, so for its whole life it was memory only and every restart dropped every link and unlink.
+ * 2026-11-04) caught and logged the error by contract, so for its whole life it was memory only and every restart dropped every link and unlink. (That store is
+ * in Mongo now; its file is only the first-boot import's source, which the migration row below covers.)
  *
  * Two halves, so neither a moved mount nor a new writer can slip past: the table below resolves each writer's DEFAULT path (no override variable set) and
  * checks the most specific `docker-compose.yml` mount covering it is read-write; and a scan of `server/src` fails on any file that writes (`writeJsonAtomic`,
@@ -40,7 +41,6 @@ const WRITERS: Record<string, string[]> = {
     timeZoneFile({}),
     syncConfigFile({})
   ],
-  'jira/links.store.ts': [jiraLinksFile({})],
   'jira/mentions.store.ts': [jiraMentionsFile({})],
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],
   'settings/review-config.util.ts': [reviewFile({})],

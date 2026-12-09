@@ -89,6 +89,7 @@ async function build(): Promise<void> {
     await app.get(MigrationService).run();
   }
   else await readyStore(app, 'jira', {});
+  await readyStore(app, 'jira-links');
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   await poller.tick();

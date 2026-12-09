@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * A fresh `BM_JIRA_LINKS_FILE` before every test (a `setupFilesAfterEnv` entry, so `beforeEach` exists). The link store is persisted, and a suite builds a new
- * `JiraLiveService` per case: with one file for the whole process the second case would load the first case's links. Registered before any suite hook, so a
- * suite that sets the variable itself in its own `beforeEach` still wins. The directory does not exist yet; `saveLinks` makes it.
+ * A fresh `BM_JIRA_LINKS_FILE` before every test (a `setupFilesAfterEnv` entry, so `beforeEach` exists). The file is only the link store's first-boot import source
+ * now (the store is Mongo), but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's file to
+ * whichever case imports next. Registered before any suite hook, so a suite that sets the variable itself in its own `beforeEach` still wins. The directory does
+ * not exist yet: a missing file is a recorded `none`, and a case that wants a file makes the directory itself. This helper opens no connection.
  */
 const base = mkdtempSync(join(tmpdir(), 'bm-jira-links-'));
 let n = 0;

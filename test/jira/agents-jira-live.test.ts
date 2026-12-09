@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import type { JiraPollerService, JiraResult } from '../../server/src/jira/poller.service';
-import { jiraLinksFile } from '../../server/src/jira/links.store';
+import { fakeLinksStore } from '../helpers/jira-links-fake';
+import type { FakeLinksStore } from '../helpers/jira-links-fake';
 import { RUN_META } from '../helpers/jira';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
@@ -34,6 +35,7 @@ const KEYS = ['BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN'] as const;
 
 let saved: Record<string, string | undefined>;
 let live: JiraLiveService;
+let store: FakeLinksStore;
 let reconciler: JiraLiveReconciler;
 let cfg: FakeJiraConfig;
 let reads: string[];
@@ -60,7 +62,8 @@ beforeEach(() => {
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
-  live = new JiraLiveService();
+  store = fakeLinksStore();
+  live = store.make();
   cfg = fakeJiraConfig();
   freshPoller();
   reconciler = new JiraLiveReconciler(live, poller as JiraPollerService, cfg.repo);
@@ -456,9 +459,10 @@ describe('after a restart', () => {
     reattachedAt: null
   });
   const restart = (links: unknown[]) => {
-    mkdirSync(dirname(jiraLinksFile()), { recursive: true });
-    writeFileSync(jiraLinksFile(), JSON.stringify({ version: 1, links, suppressed: [], neverLink: [] }));
-    live = new JiraLiveService();
+    // The old file was overwritten by the restart's own: a store of its own, holding only these links.
+    store = fakeLinksStore();
+    store.seed(links);
+    live = store.make();
     reconciler = new JiraLiveReconciler(live, poller as JiraPollerService, cfg.repo);
   };
 

@@ -128,7 +128,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `GET /api/jira/sessions` is every link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each carries `state` (`sessionState`,
   `shared/jira-sessions.ts`, derived and never stored), the dashboard's `row` for a live one the dashboard lists (`null` for an ended or an unlisted one) and
   `stateSince`. It is memory only — it dials neither Jira nor the
-  dashboard, so an unconfigured server answers it too, with no 503 — and `?open=1` (the Jira section's own read, never the rail badge's) tells the reconciler a
+  dashboard, so an unconfigured server answers it too, with no 503 — while the link store has not loaded from Mongo it answers 503 `database unavailable` — and `?open=1` (the Jira section's own read, never the rail badge's) tells the reconciler a
   page is open; a read that OPENS the page (`pageOpen` was false) fires `JiraLiveService.onPageOpened`, and the reconciler drops a pending 60 s timer for a 15 s one.
   The Run gate is `run`-only and quiet-only. The dispatch RESERVES the key (`starting`, memory only, never written, dropped by a restart) before its first Jira
   write, and `reserve` is a synchronous check-and-set refusing while a reservation holds the key — so of two Starts exactly one passes, the other 409s `<KEY> is

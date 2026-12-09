@@ -15,8 +15,10 @@ import {
   jiraRepoSchema,
   jiraSkillSchema
 } from './jira-config.schemas';
+import { JIRA_LINK_MODEL, JIRA_LINK_PAIR_MODEL, jiraLinkPairSchema, jiraLinkSchema } from './jira-links.schemas';
 import { JiraController } from './jira.controller';
 import { JiraWriteController } from './jira-write.controller';
+import { JiraLinksRepository } from './links.repository';
 import { JiraLiveService } from './live.service';
 import { JiraMentionsController } from './mentions.controller';
 import { JiraMentionsStore } from './mentions.store';
@@ -42,8 +44,8 @@ import { JiraPollerService } from './poller.service';
  * never imports `AgentsModule`. A Jira seam that reached back into the dispatcher would make the read side depend on the thing that acts on it, and a
  * cycle between two modules that both own a timer is the one place Nest's forward references would hide a start-up ordering bug.
  *
- * `JiraLiveService` (phase 5) is the in-memory key → live-session map and is exported for the same one-way reason: `AgentsModule`'s dispatch route and reconciler
- * reserve, confirm, release and read it. It is pure memory, so providing it here adds no import in either direction; the controller composes it into `live` and
+ * `JiraLiveService` (phase 5) is the key → live-session map, held in memory and written through to Mongo (`JiraLinksRepository`), and is exported for the same
+ * one-way reason: `AgentsModule`'s dispatch route and reconciler reserve, confirm, release and read it. It adds no import in either direction; the controller composes it into `live` and
  * `session`, and the poller never sees it.
  *
  * `JiraMentionsController` (Jira › Mentions) is the third controller: the mentions payload, its check-now, dismiss and restore, and the modal's thread read.
@@ -60,11 +62,13 @@ import { JiraPollerService } from './poller.service';
       { name: JIRA_BOARD_MODEL, schema: jiraBoardSchema },
       { name: JIRA_REPO_MODEL, schema: jiraRepoSchema },
       { name: JIRA_REPO_DEFAULTS_MODEL, schema: jiraRepoDefaultsSchema },
-      { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema }
+      { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema },
+      { name: JIRA_LINK_MODEL, schema: jiraLinkSchema },
+      { name: JIRA_LINK_PAIR_MODEL, schema: jiraLinkPairSchema }
     ])
   ],
   controllers: [JiraController, JiraWriteController, JiraMentionsController],
-  providers: [JiraConfigRepository, JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
-  exports: [JiraConfigRepository, JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
+  providers: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
+  exports: [JiraConfigRepository, JiraLinksRepository, JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
 })
 export class JiraModule {}

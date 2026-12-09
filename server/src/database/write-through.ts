@@ -34,17 +34,53 @@ export class WriteThrough<T> {
   /** Key -> the caller's latest item and its JSON. */
   private latest = new Map<string, { item: T; json: string }>();
   private flight: Promise<Error | null> | null = null;
+  /** True from `start` until `drain` has made its LAST diff — not until the flight's promise settles, which is a few microtasks later (see `start`). */
+  private draining = false;
   private timer: NodeJS.Timeout | null = null;
   private error: { message: string; at: string } | null = null;
+  private disposed = false;
 
   constructor(private readonly opts: WriteThroughOptions<T>) {}
 
-  /** Never throws and never awaits: the caller's memory change has already happened. */
+  /**
+   * Never throws and never awaits: the caller's memory change has already happened. A `key()` or an item that cannot be turned into JSON (a cycle, a BigInt)
+   * is a bug in the caller's data, not a reason to fail its change: it is recorded as `lastError`, nothing is sent for this call, and the previous state stands.
+   */
   sync(current: T[]): void {
+    if (this.disposed) return;
     const next = new Map<string, { item: T; json: string }>();
-    for (const item of current) next.set(this.opts.key(item), { item, json: stableJson(item) });
+    try {
+      for (const item of current) next.set(this.opts.key(item), { item, json: stableJson(item) });
+    } catch (e) {
+      this.error = { message: e instanceof Error ? e.message : String(e), at: new Date().toISOString() };
+      return;
+    }
     this.latest = next;
     this.start();
+  }
+
+  /**
+   * Teardown: cancels the retry timer and turns every later `sync` into a no-op, so nothing calls a connection the owner is about to close. A flight already
+   * running is left to finish (its result is still recorded) but cannot re-arm the timer, and `drain` stops looping once its state is as sent.
+   */
+  dispose(): void {
+    this.disposed = true;
+    this.disarm();
+  }
+
+  /**
+   * Records what Mongo is already known to hold — the documents the boot load just read — as both the sent snapshot and the caller's current state, so the
+   * first `sync` after the load sends only what the owner changed since (a retention trim then becomes removes, not a re-upload of every document).
+   */
+  prime(items: T[]): void {
+    this.sent.clear();
+    this.latest = new Map();
+    for (const item of items) {
+      const key = this.opts.key(item);
+      const json = stableJson(item);
+      this.sent.set(key, json);
+      this.latest.set(key, { item, json });
+    }
   }
 
   /** Resolves once nothing is dirty; rejects with the error of the attempt it awaited if that attempt failed. */
@@ -72,8 +108,11 @@ export class WriteThrough<T> {
 
   private start(): void {
     // A running flight re-diffs when its batch ends, so it will see this state; a second one would interleave batches.
-    if (this.flight) return;
+    // `draining`, not `flight`: a drain with nothing to send returns without awaiting, yet `flight` stays set until its `finally` runs — and a sync in that gap
+    // would be told "a flight will re-diff this" by a flight that already has.
+    if (this.draining || this.disposed) return;
     this.disarm();
+    this.draining = true;
     this.flight = this.drain().finally(() => {
       this.flight = null;
     });
@@ -84,6 +123,7 @@ export class WriteThrough<T> {
       const { upserts, removes } = this.diff();
       if (upserts.length === 0 && removes.length === 0) {
         this.error = null;
+        this.draining = false;
         return null;
       }
       let attempting: string[] = [];
@@ -109,7 +149,8 @@ export class WriteThrough<T> {
         for (const key of attempting) this.sent.set(key, WriteThrough.UNKNOWN);
         const err = e instanceof Error ? e : new Error(String(e));
         this.error = { message: err.message, at: new Date().toISOString() };
-        this.arm();
+        this.draining = false;
+        if (!this.disposed) this.arm();
         return err;
       }
     }

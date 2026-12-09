@@ -121,12 +121,12 @@ describe('writeJsonAtomic', () => {
 describe('the atomic write has one home under server/src', () => {
   const src = join(__dirname, '..', '..', 'server', 'src');
 
-  // The `renameSync`s that are not this write: `saveLinks` and the mentions store's `save` set a file they could not parse aside as `.bad-<ISO>`, and the
+  // The `renameSync`s that are not this write: the mentions store's `save` sets a file it could not parse aside as `.bad-<ISO>` (the link store did the same
+  // until it moved to Mongo, and its entry went with `saveLinks`), and the
   // migration service's `renameFile` moves an imported file to `.migrated-<ISO>` once its import has committed. Each moves an existing file and writes
   // nothing, so there is no temp file to strand and nothing to share. The match is on the import line and the exact call line rather than the file, so a
   // hand copy of the atomic write (a temp file, a write, a rename of the temp) added to any of them still fails.
   const SET_ASIDE_CALLS: Record<string, (line: string) => boolean> = {
-    [join('jira', 'links.store.ts')]: (line) => line.includes('renameSync(file, `${file}.bad-'),
     [join('jira', 'mentions.store.ts')]: (line) => line.includes('renameSync(file, `${file}.bad-'),
     [join('database', 'migration.service.ts')]: (line) => line.trim() === 'renameSync(from, to);'
   };

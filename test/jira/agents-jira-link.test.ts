@@ -133,6 +133,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await readyStore(app, 'jira');
+  await readyStore(app, 'jira-links');
   await listenLoopback(app);
   live = app.get(JiraLiveService);
   poller = app.get(JiraPollerService);

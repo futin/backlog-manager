@@ -158,6 +158,8 @@ export class JiraDispatchService {
   private readonly branchHolds = new Map<string, BranchHold>();
 
   async dispatch(req: JiraDispatchRequest & { choice: JiraBranchChoice }): Promise<JiraDispatchResult> {
+    // The link store holds the Run gate: until it has loaded from Mongo an empty memory would let a second Run pass a live one. 503, before anything else.
+    this.live.assertReady();
     if (!jiraEnv().configured) throw new HttpException({ error: 'Jira is not configured' }, 503);
     // A gate: a store that cannot be read answers the 503 through the global filter, before anything is reserved or written.
     const config = await this.jiraConfig.read();
@@ -618,6 +620,7 @@ export class JiraDispatchService {
    * `repo` is its launch folder, `''` when the dashboard sent none.
    */
   async link(key: string, sessionId: string): Promise<{ ok: true; linked: 'added' | 'exists' }> {
+    this.live.assertReady();
     const cfg = readAgentsConfig();
     if (!cfg.enabled) {
       throw new HttpException({ error: environmentBlock(await this.agents.status()) ?? 'dispatch is off — set BM_AGENTS=on for the API' }, 409);
@@ -652,6 +655,7 @@ export class JiraDispatchService {
    * only Stop ends one; a `reply` link refuses too (409), its Stop being the mention's. `missing` is a pair the store does not hold, 404.
    */
   unlink(key: string, sessionId: string): { ok: true } {
+    this.live.assertReady();
     const id8 = sessionId.slice(0, 8);
     switch (this.live.unlink(key, sessionId)) {
       case 'run':

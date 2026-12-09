@@ -1,11 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import type { OnModuleDestroy } from '@nestjs/common';
+
+import { MigrationService } from '../database/migration.service';
+import { WriteThrough } from '../database/write-through';
 
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import type { RunBlockPhrase } from '../../../shared/jira-sessions';
 import { jiraSessionName } from '../../../shared/types';
 import type { DashboardRow, JiraEndReason, JiraLink, JiraLiveSession, JiraMentionReplySession, JiraSaveError } from '../../../shared/types';
-import { loadLinks, saveLinks } from './links.store';
-import type { JiraLinkPair } from './links.store';
+import { JiraLinksRepository, linkId } from './links.repository';
+import type { LoadedLinks, SeqPair } from './links.repository';
+import type { JiraPairKind } from './jira-links.schemas';
 
 /** At most this many LIVE entries are remembered; one more evicts the oldest confirmed one (spec §3, C6). */
 export const JIRA_LIVE_CAP = 100;
@@ -35,11 +40,11 @@ interface Starting {
 /** A Jira page whose last read is this recent counts as open: the reconciler then ticks every 15 s instead of every 60 s (spec §6). Inclusive at the edge. */
 export const JIRA_PAGE_OPEN_MS = 30_000;
 
-const same = (a: JiraLinkPair, key: string, sessionId: string): boolean => a.key === key && a.sessionId === sessionId;
+const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === key && a.sessionId === sessionId;
 
 /**
  * Which Jira tickets have a session linked to them — live and ended (Jira sessions, spec §5; it grew out of phase 5's memory-only live map). The state is the
- * link store's file (`links.store.ts`, `~/.backlog-manager/settings/jira-links.json`) held in memory: it is loaded once at construction and every change but a
+ * link store (`links.repository.ts`; `~/.backlog-manager/settings/jira-links.json` is only the first-boot import's source) held in memory: it is loaded once at the import's step 5 and every change but a
  * `starting` reservation writes the whole file again. A write that fails is logged and costs nothing else — the memory is the truth for this run of the server,
  * and a launch must never fail because a history file could not be saved. Keeping it free of `agents/` and of the poller means `jira/` gains no new
  * dependency: `AgentsModule` already imports `JiraModule`, so the dispatch reserves, confirms or releases through this provider, the reconciler reads
@@ -75,28 +80,67 @@ const same = (a: JiraLinkPair, key: string, sessionId: string): boolean => a.key
  * keeps its line in the history like any other session that outlived what the reconciler could see.
  */
 @Injectable()
-export class JiraLiveService {
+export class JiraLiveService implements OnModuleDestroy {
   private readonly starting = new Map<string, Starting>();
   private readonly startingReply = new Map<string, Starting>();
-  private entries: JiraLink[];
+  private entries: JiraLink[] = [];
   private readonly reposListeners: (() => void)[] = [];
 
   /** `onPageOpened`'s listeners: told when a Jira page read moves `pageOpen` from false to true, never on a read while it is already open. */
   private readonly pageOpenedListeners: Array<() => void> = [];
-  private suppressed: JiraLinkPair[];
-  private neverLink: JiraLinkPair[];
+  private suppressed: SeqPair[] = [];
+  private neverLink: SeqPair[] = [];
+  /** The next `seq` each pair list hands out: max + 1, so an eviction never renumbers (and so never re-upserts) the pairs that stay. */
+  private nextSeq: Record<JiraPairKind, number> = { suppressed: 0, neverLink: 0 };
   private rows = new Map<string, DashboardRow>();
   private rowsAtMs: number | null = null;
   private up = true;
-  /** The latest save's failure, cleared by the next good save; see `saveError()`. */
-  private lastSaveError: JiraSaveError | null = null;
+  /** The last message `console.warn`ed for a failed write, so a store that fails on every change logs once per distinct message. */
+  private lastLogged: string | null = null;
+  private readonly linkWrites: WriteThrough<JiraLink>;
+  private readonly pairWrites: Record<JiraPairKind, WriteThrough<SeqPair>>;
   private pageReadAt: number | null = null;
 
-  constructor() {
-    const state = loadLinks();
-    this.entries = state.links;
-    this.suppressed = state.suppressed;
-    this.neverLink = state.neverLink;
+  constructor(
+    private readonly repo: JiraLinksRepository,
+    private readonly migration: MigrationService
+  ) {
+    this.linkWrites = new WriteThrough<JiraLink>({
+      key: (l) => linkId(l.key, l.sessionId as string),
+      upsert: (items) => this.logged(() => this.repo.upsertLinks(items)),
+      remove: (ids) => this.logged(() => this.repo.removeLinks(ids))
+    });
+    const pairs = (kind: JiraPairKind): WriteThrough<SeqPair> =>
+      new WriteThrough<SeqPair>({
+        key: (p) => linkId(p.key, p.sessionId),
+        upsert: (items) => this.logged(() => this.repo.upsertPairs(kind, items)),
+        remove: (ids) => this.logged(() => this.repo.removePairs(kind, ids))
+      });
+    this.pairWrites = { suppressed: pairs('suppressed'), neverLink: pairs('neverLink') };
+    // The import's step 5 fills memory from Mongo (and `resetStore` empties it) through these two hooks: the service is built before any module init, so the
+    // repository's importer always finds them bound.
+    this.repo.bind({ fill: (state) => this.fill(state), clear: () => this.clear() });
+  }
+
+  /** Whether the link store has loaded from Mongo. Until it has, memory is empty and is NOT the truth: nothing that reads or changes it may run. */
+  ready(): boolean {
+    return this.migration.isReady('jira-links');
+  }
+
+  /** Throws `DatabaseUnavailableError` (a 503) while the store has not loaded — the first line of every entry point that needs it. */
+  assertReady(): void {
+    this.migration.assertReady('jira-links');
+  }
+
+  /** Stops the retry timers: a closed connection must not be called by a service that is going away. */
+  onModuleDestroy(): void {
+    this.linkWrites.dispose();
+    for (const wt of Object.values(this.pairWrites)) wt.dispose();
+  }
+
+  /** Waits for every write-through to send what is pending and swallows a failure (it is in `saveError()`); for tests and for a clean shutdown. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([this.linkWrites.flush(), ...Object.values(this.pairWrites).map((w) => w.flush())]);
   }
 
   /**
@@ -327,7 +371,7 @@ export class JiraLiveService {
     if (link.how === 'run') return 'run';
     if (link.how === 'reply') return 'reply';
     this.entries = this.entries.filter((l) => l !== link);
-    this.remember(this.suppressed, key, sessionId);
+    this.remember('suppressed', key, sessionId);
     this.persist();
     return 'removed';
   }
@@ -346,7 +390,7 @@ export class JiraLiveService {
   /** Jira answered 404 for `key`: detection never asks about this pair again. */
   markNeverLink(key: string, sessionId: string): void {
     if (this.isNeverLink(key, sessionId)) return;
-    this.remember(this.neverLink, key, sessionId);
+    this.remember('neverLink', key, sessionId);
     this.persist();
   }
 
@@ -426,11 +470,14 @@ export class JiraLiveService {
   }
 
   /**
-   * The latest save's failure, or null once one succeeds (and before any has failed). Memory only — it describes the file, so it cannot be written to it.
+   * The newest write-through failure across the three collections, or null once they all succeed (and before any has failed). Memory only — it describes Mongo, so it cannot be written there.
    * `GET /api/jira/sessions` carries it so the List can say the store is not being kept; see `JiraSessionsPayload.saveError`.
    */
   saveError(): JiraSaveError | null {
-    return this.lastSaveError === null ? null : { ...this.lastSaveError };
+    const errors = [this.linkWrites.lastError(), ...Object.values(this.pairWrites).map((w) => w.lastError())].filter((e): e is JiraSaveError => e !== null);
+    if (errors.length === 0) return null;
+    // The newest across the three: whichever collection failed last is what the person needs to hear about.
+    return { ...errors.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a)) };
   }
 
   /**
@@ -513,8 +560,9 @@ export class JiraLiveService {
     link.quietSince = null;
   }
 
-  private remember(list: JiraLinkPair[], key: string, sessionId: string): void {
-    list.push({ key, sessionId });
+  private remember(kind: JiraPairKind, key: string, sessionId: string): void {
+    const list = this[kind];
+    list.push({ key, sessionId, seq: this.nextSeq[kind]++ });
     if (list.length > JIRA_PAIR_LIST_CAP) list.splice(0, list.length - JIRA_PAIR_LIST_CAP);
   }
 
@@ -566,16 +614,56 @@ export class JiraLiveService {
     this.entries = this.entries.filter((l) => keep.has(l));
   }
 
+  /** Retention first (memory is the truth, so the trim is what Mongo then mirrors), then every collection's write-through is told the whole current state. */
   private persist(): void {
     this.retain();
+    this.mirror();
+  }
+
+  private mirror(): void {
+    this.linkWrites.sync(this.entries.filter((l) => l.sessionId !== null));
+    this.pairWrites.suppressed.sync(this.suppressed);
+    this.pairWrites.neverLink.sync(this.neverLink);
+  }
+
+  /**
+   * The import's step 5: memory takes what Mongo holds, the write-throughs are told Mongo already holds exactly that (`prime`), and THEN retention and the pair
+   * caps run — so a key the file left past its 90 days, or a pair list an import left over the cap, is removed from Mongo too rather than only hidden.
+   */
+  private fill(state: LoadedLinks): void {
+    this.entries = state.links;
+    this.suppressed = state.suppressed;
+    this.neverLink = state.neverLink;
+    this.linkWrites.prime(state.links);
+    for (const kind of ['suppressed', 'neverLink'] as const) {
+      this.pairWrites[kind].prime(this[kind]);
+      this.nextSeq[kind] = this[kind].reduce((m, p) => Math.max(m, p.seq + 1), 0);
+      if (this[kind].length > JIRA_PAIR_LIST_CAP) this[kind].splice(0, this[kind].length - JIRA_PAIR_LIST_CAP);
+    }
+    this.persist();
+  }
+
+  /** `resetStore`'s memory half: Mongo is emptied right after, so the write-throughs start from an empty known state too. */
+  private clear(): void {
+    this.entries = [];
+    this.suppressed = [];
+    this.neverLink = [];
+    this.nextSeq = { suppressed: 0, neverLink: 0 };
+    this.linkWrites.prime([]);
+    for (const wt of Object.values(this.pairWrites)) wt.prime([]);
+    this.persist();
+  }
+
+  /** A write-through call, logged once per distinct failure message and rethrown: the write-through owns the retry and `saveError()` owns the telling. */
+  private async logged(call: () => Promise<void>): Promise<void> {
     try {
-      saveLinks({ links: this.entries, suppressed: this.suppressed, neverLink: this.neverLink });
-      this.lastSaveError = null;
+      await call();
+      this.lastLogged = null;
     } catch (err) {
-      const message = (err as Error).message;
-      // Logged once per distinct message, not per save: a store that cannot be written fails on every change, and the List already says so on screen.
-      if (this.lastSaveError?.message !== message) console.warn(`jira links not saved: ${message}`);
-      this.lastSaveError = { message, at: new Date().toISOString() };
+      const message = err instanceof Error ? err.message : String(err);
+      if (this.lastLogged !== message) console.warn(`jira links not saved: ${message}`);
+      this.lastLogged = message;
+      throw err;
     }
   }
 }

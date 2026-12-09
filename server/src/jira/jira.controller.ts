@@ -70,18 +70,22 @@ export class JiraController {
   @Get()
   async status(): Promise<JiraStatusPayload> {
     const status = await this.poller.status();
+    // The link store has not loaded: `live` would read empty memory as "no Run anywhere". The page answers, saying why, as it does for an unreadable config.
+    if (!this.live.ready()) return { ...status, configUnreadable: 'database unavailable', live: {} };
     return status.configured ? { ...status, live: this.live.snapshot() } : status;
   }
 
   /**
    * `GET /api/jira/sessions` — every link, live and ended, with its derived state (spec §6). Memory only: the links and the rows are what the reconciler left
    * in `JiraLiveService`, and nothing here dials the dashboard or Jira, so it is answered whether or not Jira is configured (an unconfigured server has no
-   * links and no read yet, which is `{ links: [], reachable: true, rowsAt: null, saveError: null }` by itself — no 503, the client learns "nothing to show" the same way).
+   * links and no read yet, which is `{ links: [], reachable: true, rowsAt: null, saveError: null }` by itself — no 503, the client learns "nothing to show" the same way). The one 503 is the link store not having loaded from Mongo yet.
    * `?open=1` is the Jira section's own hook saying a page is on screen, which is what quickens the reconciler to ~15 s (spec §5, "while a Jira page is
    * open"); the rail badge's read does not send it, so a configured Jira with the section closed never holds the reconciler at the fast rate.
    */
   @Get('sessions')
   sessions(@Query('open') open?: string): JiraSessionsPayload {
+    // Not loaded is a 503, not an empty list: an empty page would read as "nothing is linked" and a person would start a second Run beside a live one.
+    this.live.assertReady();
     const now = Date.now();
     if (open === '1') this.live.notePageRead(now);
     const reachable = this.live.reachable();

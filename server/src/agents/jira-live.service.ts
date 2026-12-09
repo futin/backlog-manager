@@ -197,6 +197,9 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
   }
 
   private async reconcile(): Promise<void> {
+    // The link store has not loaded from Mongo: memory is empty and is not the truth, so a tick that ended, re-attached or detected anything would act on nothing.
+    // No timer change either — the chain carries on and the first tick after the load does the work.
+    if (!this.live.ready()) return;
     const cfg = readAgentsConfig();
     await this.refreshMapped();
     if (!cfg.enabled || !this.watchable()) return;
