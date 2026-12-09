@@ -1,3 +1,4 @@
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { WriteThrough } from '../../server/src/database/write-through';
 
 interface Doc {
@@ -248,12 +249,33 @@ describe('WriteThrough', () => {
       expect(upserts).toHaveLength(1);
     });
 
-    it('makes later syncs no-ops', async () => {
+    it('makes later syncs send nothing, and a flush then refuses rather than report the unsent item as written', async () => {
       const { wt, upserts } = harness();
       wt.dispose();
       expect(() => wt.sync([{ id: 'a', v: 1 }])).not.toThrow();
-      await wt.flush();
+      await expect(wt.flush()).rejects.toBeInstanceOf(DatabaseUnavailableError);
       expect(upserts).toEqual([]);
+    });
+
+    it('a flush after dispose resolves only while nothing is dirty', async () => {
+      const { wt, upserts } = harness();
+      wt.sync([{ id: 'a', v: 1 }]);
+      await wt.flush();
+      wt.dispose();
+      await wt.flush();
+      // The reply path's shape: a mark set in memory after teardown, then flushed before acting on it. Resolving here would let the caller act on a write
+      // that never happened.
+      wt.sync([{ id: 'a', v: 1 }, { id: 'b', v: 1 }]);
+      await expect(wt.flush()).rejects.toBeInstanceOf(DatabaseUnavailableError);
+      expect(upserts).toEqual([[{ id: 'a', v: 1 }]]);
+    });
+
+    it('a flush after dispose refuses while a failed write is still owed', async () => {
+      const { wt } = harness({ upsert: () => Promise.reject(new Error('down')) });
+      wt.sync([{ id: 'a', v: 1 }]);
+      await expect(wt.flush()).rejects.toThrow('down');
+      wt.dispose();
+      await expect(wt.flush()).rejects.toBeInstanceOf(DatabaseUnavailableError);
     });
 
     it('lets a flight already in progress finish, without re-arming a timer when it fails', async () => {

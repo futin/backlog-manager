@@ -1,3 +1,5 @@
+import { DatabaseUnavailableError } from './database-unavailable.error';
+
 export interface WriteThroughOptions<T> {
   key(t: T): string;
   upsert(items: T[]): Promise<void>;
@@ -47,9 +49,10 @@ export class WriteThrough<T> {
   /**
    * Never throws and never awaits: the caller's memory change has already happened. A `key()` or an item that cannot be turned into JSON (a cycle, a BigInt)
    * is a bug in the caller's data, not a reason to fail its change: it is recorded as `lastError`, nothing is sent for this call, and the previous state stands.
+   * After `dispose` the state is still RECORDED, only never sent: `flush` judges "is everything written" from the diff, and a sync dropped on the floor would
+   * leave a diff that says yes about a change Mongo never saw.
    */
   sync(current: T[]): void {
-    if (this.disposed) return;
     const next = new Map<string, { item: T; json: string }>();
     try {
       for (const item of current) next.set(this.opts.key(item), { item, json: stableJson(item) });
@@ -62,8 +65,8 @@ export class WriteThrough<T> {
   }
 
   /**
-   * Teardown: cancels the retry timer and turns every later `sync` into a no-op, so nothing calls a connection the owner is about to close. A flight already
-   * running is left to finish (its result is still recorded) but cannot re-arm the timer, and `drain` stops looping once its state is as sent.
+   * Teardown: cancels the retry timer and makes every later `sync` record without sending, so nothing calls a connection the owner is about to close. A
+   * flight already running is left to finish (its result is still recorded) but cannot re-arm the timer, and `drain` stops looping once its state is as sent.
    */
   dispose(): void {
     this.disposed = true;
@@ -85,11 +88,17 @@ export class WriteThrough<T> {
     }
   }
 
-  /** Resolves once nothing is dirty; rejects with the error of the attempt it awaited if that attempt failed. */
+  /**
+   * Resolves once nothing is dirty; rejects with the error of the attempt it awaited if that attempt failed. After `dispose` nothing more will ever be sent,
+   * so a flush that would otherwise resolve over dirty entries — `start` returns early, there is no flight to await — rejects with
+   * `DatabaseUnavailableError` instead: a caller that flushes BEFORE acting (the mention reply persists its `uncertain` mark, then POSTs) must not be told a
+   * write landed when shutdown means it never will.
+   */
   async flush(): Promise<void> {
     this.start();
     const failure = this.flight ? await this.flight : null;
     if (failure) throw failure;
+    if (this.disposed && this.dirtyCount() > 0) throw new DatabaseUnavailableError();
   }
 
   dirtyCount(): number {

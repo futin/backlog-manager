@@ -1005,6 +1005,14 @@ describe('reply marks in Mongo', () => {
     expect(commentPosts()).toHaveLength(1);
   });
 
+  it('a reply that lands after the marks write-through was disposed (shutdown) is 503 with NO POST: its mark could not be persisted', async () => {
+    await build();
+    (poller as unknown as { marks: { dispose(): void } }).marks.dispose();
+    expect((await reply('SUP-208').expect(503)).body).toEqual({ error: 'database unavailable' });
+    expect(commentPosts()).toHaveLength(0);
+    expect(maps().uncertain.has('SUP-208')).toBe(false);
+  });
+
   it('a refused write puts the PREVIOUS mark back: the safety net is never lost to a failed replacement', async () => {
     await build();
     timeOutPost();
