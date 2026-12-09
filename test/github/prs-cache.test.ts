@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
+import { ACTIONS_CONCURRENCY, PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
 import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { CHECKS_REFUSED, FAKE_REPO, FakeGithub } from '../helpers/github';
@@ -725,6 +725,34 @@ describe('PullRequestsService — checks from Actions when the rollup is refused
     clock = NOW + PR_TTL_MS;
     expect(seven(await prs.list(clock))?.checks).toBe('unknown');
     expect(gh.matching('/repos/futin/x/actions/runs')).toHaveLength(sent);
+  });
+
+  // The list answers only once every refused row is filled, so one row at a time made the first read past the TTL wait one round trip per open PR.
+  it('reads the first refused row alone, then the rest up to ACTIONS_CONCURRENCY at a time', async () => {
+    const { gh, prs } = refusedRig();
+    for (const n of [20, 21, 22, 23, 24, 25]) gh.addPr(FAKE_REPO, { number: n });
+    const numbersIn = [7, 9, 20, 21, 22, 23, 24, 25];
+    for (const n of numbersIn) gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, n).headRefOid, { jobs: [{ name: `job-${n}` }] });
+    const original = GithubClient.prototype.workflowRuns;
+    let inFlight = 0;
+    const peaks: number[] = [];
+    jest.spyOn(GithubClient.prototype, 'workflowRuns').mockImplementation(async function (this: GithubClient, ...args) {
+      if (args[0] !== FAKE_REPO) return original.apply(this, args); // futin/y's own fallback runs beside it, in its own read
+      inFlight += 1;
+      peaks.push(inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      try {
+        return await original.apply(this, args);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+    const out = view((await prs.list(NOW)).repos, FAKE_REPO);
+    expect(peaks).toHaveLength(numbersIn.length);
+    expect(peaks[0]).toBe(1); // the probe row went out alone
+    expect(Math.max(...peaks)).toBe(ACTIONS_CONCURRENCY);
+    expect(out.prs.filter((p) => numbersIn.includes(p.number)).every((p) => p.checks === 'success')).toBe(true);
+    expect(out.checksDetail).toBeNull();
   });
 
   it("a write's re-read and the one-PR read fill a refused row's checks the same way", async () => {

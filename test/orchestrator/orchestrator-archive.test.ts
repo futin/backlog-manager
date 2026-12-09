@@ -157,12 +157,12 @@ describe('OrchestratorService.archive', () => {
     rmSync(tmpRoot, { recursive: true, force: true });
   });
 
-  it('lists current and archived runs with correct flags', () => {
+  it('lists current and archived runs with correct flags', async () => {
     const project = '/abs/project-a';
     writeCurrent(orchHome, makeRun({ project, runId: 'run-20260901-150701', status: 'done' }));
     writeArchived(orchHome, project, 'run-20260831-211011.json', makeRun({ project, runId: 'run-20260831-211011' }));
 
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs).toHaveLength(2);
 
     const current = result.runs.find((r) => r.runId === 'run-20260901-150701');
@@ -171,7 +171,7 @@ describe('OrchestratorService.archive', () => {
     expect(archived?.current).toBe(false);
   });
 
-  it('strips verification tails but keeps cmd and ok', () => {
+  it('strips verification tails but keeps cmd and ok', async () => {
     const project = '/abs/project-b';
     writeCurrent(
       orchHome,
@@ -181,53 +181,53 @@ describe('OrchestratorService.archive', () => {
       })
     );
 
-    const result = service.archive();
+    const result = await service.archive();
     const entry = result.runs[0].queue[0].verification[0];
     expect(entry).toEqual({ cmd: 'pnpm test', ok: true });
     expect('tail' in entry).toBe(false);
   });
 
-  it("sorts a project's runs newest first including suffix collisions", () => {
+  it("sorts a project's runs newest first including suffix collisions", async () => {
     const project = '/abs/project-c';
     writeCurrent(orchHome, makeRun({ project, runId: 'run-20260901-150701' }));
     writeArchived(orchHome, project, 'a.json', makeRun({ project, runId: 'run-20260901-112815' }));
     writeArchived(orchHome, project, 'b.json', makeRun({ project, runId: 'run-20260901-112815-2' }));
     writeArchived(orchHome, project, 'c.json', makeRun({ project, runId: 'run-20260901-073202' }));
 
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs.map((r) => r.runId)).toEqual(['run-20260901-150701', 'run-20260901-112815-2', 'run-20260901-112815', 'run-20260901-073202']);
   });
 
-  it('skips an unreadable archived file without failing the payload', () => {
+  it('skips an unreadable archived file without failing the payload', async () => {
     const project = '/abs/project-d';
     writeArchived(orchHome, project, 'garbage.json', 'not json');
     writeArchived(orchHome, project, 'good.json', makeRun({ project, runId: 'run-20260901-100000' }));
 
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0].runId).toBe('run-20260901-100000');
   });
 
-  it('skips an implausible archived file', () => {
+  it('skips an implausible archived file', async () => {
     const project = '/abs/project-e';
     writeArchived(orchHome, project, 'run-20260901-000000.json', { hello: 1 });
 
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs).toHaveLength(0);
   });
 
-  it('returns empty runs for a missing state dir', () => {
+  it('returns empty runs for a missing state dir', async () => {
     // No writes at all in this case — beforeEach never creates orchHome
     // itself (see its own comment), so this is already the "state directory
     // does not exist" condition without any extra setup.
-    expect(service.archive()).toEqual({ runs: [] });
+    expect(await service.archive()).toEqual({ runs: [] });
   });
 
-  it('a project with runs/ but no run.json still lists its archive', () => {
+  it('a project with runs/ but no run.json still lists its archive', async () => {
     const project = '/abs/project-f';
     writeArchived(orchHome, project, 'run-20260901-090000.json', makeRun({ project, runId: 'run-20260901-090000' }));
 
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0].current).toBe(false);
   });
@@ -237,7 +237,7 @@ describe('OrchestratorService.archive', () => {
   // as "unreadable or not valid JSON, skipping" — once per archived run, per
   // request, on a route the Runs view fetches on mount and on every window
   // focus. The payload staying correct is necessary but not sufficient.
-  it("ignores a run's archived sidecar directory sitting beside its run file, silently", () => {
+  it("ignores a run's archived sidecar directory sitting beside its run file, silently", async () => {
     const project = '/abs/project-g';
     const runId = 'run-20260901-090000';
     writeCurrent(orchHome, makeRun({ project, runId: 'run-20260902-100000', status: 'running' }));
@@ -246,7 +246,7 @@ describe('OrchestratorService.archive', () => {
 
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const result = service.archive();
+      const result = await service.archive();
       expect(result.runs.map((r) => r.runId).sort()).toEqual(['run-20260901-090000', 'run-20260902-100000']);
       expect(warnSpy).not.toHaveBeenCalled();
     } finally {
@@ -491,28 +491,28 @@ describe('a queue item without a well-formed verification array', () => {
     return { ...makeRun({ project, runId }), queue: [queueItem({ id: 'bug-1' }), bare] };
   }
 
-  it('archives a current run.json whose item lacks the key: 200-shaped, that item [] and the other intact', () => {
+  it('archives a current run.json whose item lacks the key: 200-shaped, that item [] and the other intact', async () => {
     writeRunFile(orchHome, project, legacyRun('run-20260901-150701'));
-    const result = service.archive();
+    const result = await service.archive();
     expect(result.runs).toHaveLength(1);
     expect(result.runs[0].queue.map((q) => q.verification)).toEqual([[{ cmd: 'pnpm test', ok: true }], []]);
   });
 
-  it('archives the same file under runs/, and its detail carries verification []', () => {
+  it('archives the same file under runs/, and its detail carries verification []', async () => {
     writeArchived(orchHome, project, 'run-20260831-211011.json', legacyRun('run-20260831-211011'));
-    expect(service.archive().runs[0].queue[1].verification).toEqual([]);
+    expect((await service.archive()).runs[0].queue[1].verification).toEqual([]);
     const detail = service.archivedRun(project, 'run-20260831-211011');
     expect(detail?.queue[1].verification).toEqual([]);
     expect(detail?.queue[0].verification).toEqual([verification()]);
   });
 
-  it.each([['a string', 'x'], ['a malformed row', [{ cmd: 1 }]]])('%s becomes []', (_label, value) => {
+  it.each([['a string', 'x'], ['a malformed row', [{ cmd: 1 }]]])('%s becomes []', async (_label, value) => {
     writeRunFile(orchHome, project, { ...makeRun({ project }), queue: [{ ...queueItem(), verification: value }] });
-    expect(service.archive().runs[0].queue[0].verification).toEqual([]);
+    expect((await service.archive()).runs[0].queue[0].verification).toEqual([]);
   });
 
-  it('drops a null queue entry and renders the rest', () => {
+  it('drops a null queue entry and renders the rest', async () => {
     writeRunFile(orchHome, project, { ...makeRun({ project }), queue: [null, queueItem({ id: 'bug-9' })] });
-    expect(service.archive().runs[0].queue.map((q) => q.id)).toEqual(['bug-9']);
+    expect((await service.archive()).runs[0].queue.map((q) => q.id)).toEqual(['bug-9']);
   });
 });

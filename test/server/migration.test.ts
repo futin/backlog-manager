@@ -530,6 +530,22 @@ describe('MigrationService gate', () => {
     expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
   });
 
+  // A refused store stays not-ready for the life of the process, and `GET /api/jira/issue/:key` asks `whenReady` on every request: a resolver per call
+  // grew without bound, so every caller shares the store's one promise.
+  it('whenReady on a store that is not ready hands every caller the same promise, settles it once the store opens, and starts afresh after', async () => {
+    const b = await build({ text: '{ not json', badRule: 'refuse' });
+    await b.connection.asPromise();
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(false);
+    const first = b.mig.whenReady('timezone');
+    for (let i = 0; i < 50; i++) expect(b.mig.whenReady('timezone')).toBe(first);
+    writeFileSync(b.file, '[{"key":"a"}]');
+    await b.mig.run();
+    await expect(first).resolves.toBeUndefined();
+    expect(b.mig.whenReady('timezone')).not.toBe(first);
+    await expect(b.mig.whenReady('timezone')).resolves.toBeUndefined();
+  });
+
   it('seedStore goes through the importer, and resetStore leaves the store ready and empty', async () => {
     const b = await build({ text: null });
     await b.mig.whenReady('timezone');

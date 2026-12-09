@@ -21,7 +21,12 @@ interface StoreState {
    * threw): the 503 copy `assertReady` throws, naming the step that failed but never the raw error or a path. Cleared by a success or a refusal.
    */
   failure: string | undefined;
-  waiters: (() => void)[];
+  /**
+   * The one promise every `whenReady` caller of a not-yet-ready store shares, and its resolver; both unset until the first caller asks, and cleared when the
+   * store becomes ready. One per store rather than one resolver per call: `GET /api/jira/issue/:key` asks on every request, and a store refused for a bad
+   * file stays not-ready for the life of the process, so a per-call resolver grew the list by one closure per issue opened and freed none of them.
+   */
+  pending: { promise: Promise<void>; resolve: () => void } | undefined;
 }
 
 /** First retry delay after a failed pass; doubles per consecutive failure. 2 s is `DbStateService`'s reopen cadence, the other "try again" in this module. */
@@ -80,7 +85,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   register(importer: StoreImporter): void {
-    this.stores.set(importer.store, { importer, ready: false, refusal: undefined, failure: undefined, waiters: [] });
+    this.stores.set(importer.store, { importer, ready: false, refusal: undefined, failure: undefined, pending: undefined });
     // A store registered after bootstrap (a test module's provider) would otherwise wait for the next reconnect.
     if (this.bootstrapped) void this.run();
   }
@@ -116,7 +121,12 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     const state = this.stores.get(store);
     if (!state) return Promise.reject(new Error(`no importer registered for store '${store}'`));
     if (state.ready) return Promise.resolve();
-    return new Promise((resolve) => state.waiters.push(resolve));
+    if (!state.pending) {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => (resolve = r));
+      state.pending = { promise, resolve };
+    }
+    return state.pending.promise;
   }
 
   /** Runs one pass: indexes first, then each store not yet ready. Resolves when this pass (and any pass it queued) is done; never rejects. */
@@ -400,6 +410,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     state.ready = true;
     state.refusal = undefined;
     state.failure = undefined;
-    for (const resolve of state.waiters.splice(0)) resolve();
+    state.pending?.resolve();
+    state.pending = undefined;
   }
 }

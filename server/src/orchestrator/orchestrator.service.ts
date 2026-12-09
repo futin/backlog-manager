@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Injectable } from '@nestjs/common';
@@ -225,39 +226,69 @@ function countPastRuns(runsDir: string): number {
  * the harmless answer to its own question rather than as a problem.
  */
 function readOneRun(path: string, label: string, expectMiss = false): OrchestratorRun | null {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    return unreadableRun(e, label, expectMiss);
+  }
+  return parseOneRun(text, label);
+}
+
+/**
+ * `readOneRun` for `archive()`, the one caller that reads every run file ever archived: the same answers and warnings, but the file read yields the event
+ * loop. The archive grows with every run and nothing prunes run files (only sidecar directories, `pruneArchivedSidecars`), so a synchronous read of all of
+ * them — 288 files, ~2.8 MB on one machine — held every other request, the 5 s runs poll included, for as long as it took. Still read fresh per request.
+ */
+async function readOneRunAsync(path: string, label: string): Promise<OrchestratorRun | null> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (e) {
+    return unreadableRun(e, label, false);
+  }
+  return parseOneRun(text, label);
+}
+
+function parseOneRun(text: string, label: string): OrchestratorRun | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
+    parsed = JSON.parse(text);
   } catch (e) {
-    // `.code`, not `e instanceof Error`: a plain property read survives
-    // across the realm boundary Jest's node test environment puts between a
-    // built-in fs error (constructed in Node's own realm) and this module's
-    // `Error` global (rebound inside the test VM context) — `instanceof`
-    // does not, so it silently evaluates false here for every fs error, the
-    // same reason the fallback branch below (`String(e)`, not `e.message`)
-    // already fires in this suite's own warning output. Guarding with
-    // `typeof e === 'object'` first, not just casting straight to
-    // ErrnoException, is what keeps this safe for the JSON.parse branch too:
-    // a SyntaxError has no `.code` at all, so `code === 'ENOENT'` is simply
-    // false for it rather than throwing on a read from `null`/`undefined`.
-    const code = typeof e === 'object' && e !== null ? (e as NodeJS.ErrnoException).code : undefined;
-    const isExpectedMiss = expectMiss && code === 'ENOENT';
-    if (!isExpectedMiss) {
-      // Covers both "not valid JSON" and "doesn't exist at all" (a missing
-      // run.json reads as ENOENT here, same as runs() treats it) — a project
-      // dir that only ever has runs/ and no current run.json is a legitimate
-      // shape (a crashed-then-cleaned run), so this is skip-and-warn, not a
-      // reason to fail the whole payload.
-      const message = e instanceof Error ? e.message : String(e);
-      console.warn(`orchestrator: ${label} is unreadable or not valid JSON, skipping (${message})`);
-    }
-    return null;
+    return unreadableRun(e, label, false);
   }
   if (!isPlausibleRun(parsed)) {
     console.warn(`orchestrator: ${label} parsed but is not a run, skipping`);
     return null;
   }
   return sanitizeQueue(sanitizeMergeFields(parsed));
+}
+
+/** A run file that could not be read or did not parse: `null`, with a warning unless it is the absence an `expectMiss` caller asked about. */
+function unreadableRun(e: unknown, label: string, expectMiss: boolean): null {
+  // `.code`, not `e instanceof Error`: a plain property read survives
+  // across the realm boundary Jest's node test environment puts between a
+  // built-in fs error (constructed in Node's own realm) and this module's
+  // `Error` global (rebound inside the test VM context) — `instanceof`
+  // does not, so it silently evaluates false here for every fs error, the
+  // same reason the fallback branch below (`String(e)`, not `e.message`)
+  // already fires in this suite's own warning output. Guarding with
+  // `typeof e === 'object'` first, not just casting straight to
+  // ErrnoException, is what keeps this safe for the JSON.parse branch too:
+  // a SyntaxError has no `.code` at all, so `code === 'ENOENT'` is simply
+  // false for it rather than throwing on a read from `null`/`undefined`.
+  const code = typeof e === 'object' && e !== null ? (e as NodeJS.ErrnoException).code : undefined;
+  const isExpectedMiss = expectMiss && code === 'ENOENT';
+  if (!isExpectedMiss) {
+    // Covers both "not valid JSON" and "doesn't exist at all" (a missing
+    // run.json reads as ENOENT here, same as runs() treats it) — a project
+    // dir that only ever has runs/ and no current run.json is a legitimate
+    // shape (a crashed-then-cleaned run), so this is skip-and-warn, not a
+    // reason to fail the whole payload.
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn(`orchestrator: ${label} is unreadable or not valid JSON, skipping (${message})`);
+  }
+  return null;
 }
 
 /**
@@ -480,7 +511,7 @@ export class OrchestratorService {
    * flattened into one list with tails stripped so the payload's size
    * tracks run count rather than run count times average test-output size.
    */
-  archive(): OrchestratorArchivePayload {
+  async archive(): Promise<OrchestratorArchivePayload> {
     const root = orchHome();
     let entries: string[];
     try {
@@ -501,7 +532,7 @@ export class OrchestratorService {
       // archived history left, or one whose only run never finished
       // writing this file) — readOneRun already skip-and-warns on it, so
       // there is nothing further to do here beyond checking for null.
-      const current = readOneRun(join(dir, 'run.json'), `run.json for "${name}"`);
+      const current = await readOneRunAsync(join(dir, 'run.json'), `run.json for "${name}"`);
       if (current) projectRuns.push(toArchiveEntry(current, true));
 
       // runs/ — every run this project has archived, one file per
@@ -511,7 +542,7 @@ export class OrchestratorService {
       // also holds each archived run's sidecar DIRECTORY since task-31,
       // which archivedRunFiles is what filters back out — see its comment.
       for (const file of archivedRunFiles(join(dir, 'runs'))) {
-        const archived = readOneRun(join(dir, 'runs', file), `runs/${file} for "${name}"`);
+        const archived = await readOneRunAsync(join(dir, 'runs', file), `runs/${file} for "${name}"`);
         if (archived) projectRuns.push(toArchiveEntry(archived, false));
       }
 
