@@ -14,4 +14,6 @@ paths: ["scripts/**", "package.json", "pnpm-workspace.yaml", "docker-compose*.ym
   not "simplify" `test` back to bare jest: jest's `testMatch` can never reach `skills/*/tools/*.test.mjs`, the whole of this repo's single-writer tooling. The
   two named scripts stay the single copy of what each runner runs; neither runner short-circuits the other; the script has no test of its own on purpose. Why:
   [invariants.md](docs/subsystems/invariants.md#pnpm-test-is-the-union-of-both-runners)
+- **The compose `mongo` service is a one-member replica set, published on loopback only, and `server` never waits for it** (`depends_on` is `service_started`).
+  Why: [invariants.md](docs/subsystems/invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it)
 - **`allowBuilds` in `pnpm-workspace.yaml` lists `esbuild`**; a skipped build surfaces as Vite failing to start.

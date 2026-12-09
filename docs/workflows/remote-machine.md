@@ -2,12 +2,12 @@
 
 Run this once per extra machine you want a card or an Orchestrate run to start on from this board (multi-dashboard). A remote machine is a second computer that
 already runs its own `claude-agents-dashboard` and its own backlog-manager board; this board never spawns anything there itself — it asks that machine's
-dashboard to, and reads that machine's board for where the project lives. Nothing is needed for a single-machine setup: with no `dashboards.json` the board is
+dashboard to, and reads that machine's board for where the project lives. Nothing is needed for a single-machine setup: with no stored machine list the board is
 home-only, draws no picker and makes no request to anywhere else.
 
 The design is [the multi-dashboard spec](../superpowers/specs/2026-10-22-multi-dashboard-design.md); the reasoning for the file's single writer and for tokens
 living in the environment is in
-[invariants.md](../subsystems/invariants.md#dashboardsjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced), and the routes
+[invariants.md](../subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced), and the routes
 in [api.md](../subsystems/api.md#launching-on-another-machine).
 
 ## On a tailnet: the short path
@@ -55,7 +55,7 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 5. **Add the entry:** Settings › Dashboards › Add dashboard. Name (a letter, then letters and digits, at most 24, unique ignoring case, never `home`)
    and the dashboard `url` are required. The board `bmUrl` and the `host` from step 1 are optional: blank stores `http://<url's host>:5177` and the name. An
    account label, and a models or efforts list if the remote should run only some of them (leave every box ticked for "all"), are optional too. At most eight
-   remotes. Save writes `~/.backlog-manager/settings/dashboards.json` (or `$BM_DASHBOARDS_FILE`).
+   remotes. Save writes the `dashboards` settings document in MongoDB (a `dashboards.json` from before the state store is imported once, at first boot, from `~/.backlog-manager/settings/` or `$BM_DASHBOARDS_FILE`).
 
 ## Verification
 
@@ -68,8 +68,8 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 
 ## Failure modes
 
-**Every write on the card answers 409.** `dashboards.json` exists and cannot be read — a hand edit left it malformed or unreadable. The board treats the remotes
-as absent (home-only) and refuses to overwrite the file; fix or remove it by hand. A missing file is not this: it is just home-only.
+**Every write on the card answers 503.** Either MongoDB is unreachable (`database unavailable`), or a `dashboards.json` the first-boot import could not read — malformed, or a version this code does not know —
+is still there: the message names the file, and nothing is replaced. Fix the file and restart the server; the import is retried at every boot. No machine list at all is not this: it is just home-only. A save that loses a race twice answers 409.
 
 **The remote card is disabled with a reason.** The offers read is judged afresh each time, with a 5 s timeout per remote: a dashboard that is unreachable or has
 dispatch off, a board that is unreachable, a repo not registered on the remote's board, a files project, and a repo whose sync is off there each read as that

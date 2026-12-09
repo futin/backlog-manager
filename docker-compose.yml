@@ -181,16 +181,14 @@ services:
       # throughout EXCEPT settings/ below: the server never writes anything
       # else here — backlog.mjs and orchestrate.mjs do, on the host.
       - ${HOME}/.backlog-manager:${HOME}/.backlog-manager:ro
-      # The one directory the server itself writes to — watchdog.json
-      # (watchdog-config.util.ts), each project's pause or stop request under
-      # orchestrator-control/ (pause-control.util.ts), tracker-sync.json
-      # (tracker/sync-config.util.ts), gitlab-sync.json
-      # (gitlab/sync-config.util.ts), jira.json (jira/config.util.ts),
-      # tick.json (tick/tick-breaker.util.ts), dashboards.json
-      # (agents/dashboards/dashboards-file.util.ts), jira-links.json
-      # (jira/links.store.ts), jira-mentions.json (jira/mentions.store.ts), timezone.json
-      # (settings/timezone-config.util.ts) and review.json
-      # (settings/review-config.util.ts). The whole directory has to stay
+      # The one directory the server itself writes files in — each project's
+      # pause or stop request under orchestrator-control/
+      # (pause-control.util.ts), tick.json (tick/tick-breaker.util.ts),
+      # review.json (settings/review-config.util.ts) and headless.json, plus
+      # the first-boot import's rename of every file whose state moved to
+      # MongoDB (watchdog, tracker-sync, gitlab-sync, jira, jira-links,
+      # jira-mentions, dashboards and timezone .json to <name>.migrated-<ISO>;
+      # the server no longer writes those). The whole directory has to stay
       # read-write, not any one file in it. A nested mount of a whole directory,
       # deliberately not of the file: a bind mount of a path that does not
       # exist yet on the host is created as a directory, never as a file, so
@@ -203,7 +201,7 @@ services:
       # The second project root, for the repos a Jira ticket's Run is mapped to (Setup → Repositories): the Timify repos live under
       # ~/Documents/timify-projects, which the container cannot see until it is mounted. Read-only for the same reason the line above is: the server READS
       # their branches and worktrees (jira/refs.util.ts, always through runGit) and never writes a ref — `jira.mjs worktree` does that, on the host, in the
-      # session. Same path on both sides, because jira.json names repos by absolute host path.
+      # session. Same path on both sides, because the stored Jira settings name repos by absolute host path.
       # A path that does not exist on the host is CREATED by this bind mount, as an empty directory (root-owned on Linux) — so on a machine without
       # ~/Documents/timify-projects, set BM_JIRA_REPO_ROOT in .env to a directory that already exists rather than let Docker make one.
       - ${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:ro

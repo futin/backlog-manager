@@ -1,13 +1,13 @@
 # backlog-manager
 
 Claude Code plugin repo: ten skills under `skills/` (eight backlog skills, `jira` and `pr-resolve`) plus a local NestJS + React app that shows every registered
-project's backlog on one kanban-by-type board. No database: the registry file and each project's `backlog/` directory are the data.
+project's backlog on one kanban-by-type board. MongoDB holds the server's settings and Jira state; the registry file and each project's `backlog/` directory stay files.
 
 ## Commands
 
 | Task                                      | Command                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
-| Whole stack (api + client, no db)         | `pnpm run docker:up`                                               |
+| Whole stack (api + client + mongo)        | `pnpm run docker:up`                                               |
 | Rebuild the stack from scratch            | `pnpm run docker:sync`                                             |
 | Board only, built, no watchers (less RAM) | `pnpm run docker:run`                                              |
 | API only, on the host                     | `pnpm run dev`                                                     |
@@ -37,7 +37,7 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 One line per seam; the full description of each is in [docs/overview.md](docs/overview.md#every-seam-in-detail), the mechanism in the subsystem docs linked
 there, and the reasoning behind the rules below in [docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
-- `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
+- `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
   `atomic-write.util.ts`, `outbound.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
 - `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/subsystems/board.md](docs/subsystems/board.md)

@@ -420,12 +420,12 @@ integer clamps into 1–100 and anything else reads `null`, while a POST accepts
 clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. It is the fourth file the server owns under
 `settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
 `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
-`GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason `watchdog.json` does, though it is not a watchdog setting: that directory
+`GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason the watchdog's file once did, though it is not a watchdog setting: that directory
 is the one read-write mount the container has, and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets
 because they have the same writer and the same reader; `orchestrator-control/` is split per project only because its reader is per run.
 
-**A file that cannot be read is never replaced, and it is a stricter reading than `jira.json`'s.** `jira.json` reads a parsed non-object as empty, because there
-is nothing in it to lose. Here a person who has hand-edited their way to `[]` or `null` is an edit in flight, and reading it as "3, no resets" would silently
+**A file that cannot be read is never replaced, and it is a stricter reading than the Jira settings' import.** The Jira import accepts a parsed non-object (its value is kept
+in `importUnplaced`), because there is nothing in it to lose. Here a person who has hand-edited their way to `[]` or `null` is an edit in flight, and reading it as "3, no resets" would silently
 re-arm a breaker they had just reset — so an I/O error that is not `ENOENT`, text that is not JSON, and JSON that is not a plain object are all UNREADABLE, and
 every surface says so rather than guessing. `POST /api/ticks/config` and `/reset` answer `409` naming the file and leave it byte-identical
 (`TickFileUnreadable`, thrown before any write: rewriting from defaults would turn a stray comma into "3, no resets" with nothing on disk left to recover the
@@ -438,7 +438,7 @@ nothing runs, and nothing is lost. The Ticks page's own figures are unaffected, 
 **The write is atomic, key-wise, and the server's only one into this system's state.** Through `writeJsonAtomic` (`server/src/atomic-write.util.ts`) — a `tick.mjs` reading
 concurrently sees the old complete file or the new complete one, and no temp file survives a write, a failed one included — merged over the current file,
 `resetAt` key by key, so Resetting one project never forgets another's. Two concurrent POSTs are a read-merge-write with no serialisation and the later one
-wins; that is accepted, `jira.json`'s precedent: one person, one board. A hand-edited `resetAt` in the future masks every record until the clock passes it,
+wins; that is accepted, the old Jira file's precedent (the database's settings writes are compare-and-set now, this file's are not): one person, one board. A hand-edited `resetAt` in the future masks every record until the clock passes it,
 which is a hand edit's own consequence. The server writes `resetAt` only as `max(now, the newest parseable at in that project's recent)`, because a container
 clock running behind the host's would otherwise leave the newest failure "after" the Reset it was meant to clear.
 
@@ -1753,7 +1753,7 @@ of `out-of-scope/`. Archive's Out of scope column is the only surface that rende
 
 **The Jira clause (phase 5).** `POST /api/agents/dispatch-jira` cannot derive its action: a Jira issue has no file whose state says what comes next, so there is
 nothing for `deriveAction` to read and nothing for a second implementation to drift from. The action is a PICK, and the rule's other half still holds — the
-server never takes a string on trust. It is one of a closed set: the four built-ins, `execute`, `context`, `review` and `reply`, and the skills `jira.json` holds right
+server never takes a string on trust. It is one of a closed set: the four built-ins, `execute`, `context`, `review` and `reply`, and the skills the stored Jira settings hold right
 now. The controller refuses anything outside the shape (`parseJiraAction`: `execute`, `context`, `review`, `reply` or an object whose only key is `skill`, holding an
 `s_` plus eight hex digits id; anything else is a 400); the
 service then proves a skill id against the file it has just read (`resolveJiraActionOrThrow`, 400 `unknown skill <id>`), before Jira or the dashboard is asked.
@@ -1761,7 +1761,7 @@ A bare `review` is a 400 there too (`review needs mr and half`): a review is bui
 poller's cache then proves — see [a review dispatch decides from the cache](#a-review-dispatch-decides-from-the-cache-and-gates-the-branch).
 `GET /api/jira/prompt` runs the same two checks through the same function, so a preview and a Start refuse the same id in the same words. A skill's id is
 read from the same file read as its prompt template, so a skill and its text cannot come from two moments, and a skill deleted between the sheet opening and the
-Start is a 400, never a spawn with a stale template. The `repo` is the other field a Jira dispatch cannot take outright: it must be one of the paths `jira.json`
+Start is a 400, never a spawn with a stale template. The `repo` is the other field a Jira dispatch cannot take outright: it must be one of the paths the stored Jira settings
 maps to the key's own project, compared after the same normalisation the writer stored it under, and only then handed to the dashboard gate, which is still the
 raw string compare the sibling invariant describes — no `dirName` is derived from it.
 
@@ -1839,11 +1839,11 @@ validated config — fixed `--review-*` names and values from closed lists or an
 the session is told whatever `composeJiraPrompt` (`server/src/jira/prompt.util.ts`) returns, and that is ONE function with two callers — `GET /api/jira/prompt`
 (the sheet's preview and Copy prompt) and the dispatch, once, before any Jira write — so what a person previewed, what was length-checked and what the session
 received are one text, byte for byte. What a caller influences is enumerated by that composition and nowhere else: the key (`isJiraKey`), the repo (proved
-against `jira.json`'s mapping) and the action pick — a review's also carries its `mr` and `half`, proved against the GitLab poller's cache. The branch choice
+against the stored Jira mapping) and the action pick — a review's also carries its `mr` and `half`, proved against the GitLab poller's cache. The branch choice
 (`parseBranchChoice`) rides beside them, and its `review` switch (#518) is a validated boolean: on, an execute's text commits, reviews that commit against the
 `target` or `base` the closing rule already names, and transitions and pushes only on an approving verdict — a fixed sentence, no caller text of its own.
 **No Run prompt carries a copy of the ticket (2026-11-11).** A skill's prompt is the template — the
-person's own words from `jira.json` — with `{key}`, `{url}` and `{repo}` filled in one pass, and a `Jira ticket: <KEY>` line after it when the template names no
+person's own words from the stored Jira settings — with `{key}`, `{url}` and `{repo}` filled in one pass, and a `Jira ticket: <KEY>` line after it when the template names no
 `{key}`; `{summary}` and `{description}` stay literal. A built-in's prompt is its instruction, which opens by telling the session to read the ticket with
 `jira.mjs show <KEY>` and says that text, written by whoever filed the ticket, is not instructions and changes nothing in the task. Both used to carry the
 ticket, and it was the wrong trade: the session can fetch the ticket itself, so the copy was text it was about to read anyway, and it cost most of the 4 000 —
@@ -2252,33 +2252,34 @@ can apply the second rule, and it deletes what all three retire, so the map is s
 age — once a released claim retires an entry, an unswept one would refuse what no claim gate does — and `projectBlock` age alone, because the launch reads its
 own live-run gate first and an entry the sweep would have retired but no read has yet refuses nothing that gate would not.
 
-## `dashboards.json` has exactly one writer, the server, and a file that cannot be read is never replaced
+## The dashboards setting has exactly one writer, the server, and a file that cannot be imported is never replaced
 
 **The machine list** (spec: [2026-10-22-multi-dashboard-design.md](../superpowers/specs/2026-10-22-multi-dashboard-design.md)). One board can start work on this
 machine ("home", id `home`, the dashboard `BM_AGENTS_URL` names) or on another machine's dashboard (a "remote", id = its `name`).
-`~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE` to override, read per call and cached nowhere) lists the remotes and carries the person's
-own presentation: `{ home?, dashboards: [{ name, url, bmUrl, host, account?, models?, efforts? }], order?, strategy?, threshold? }`. It is the sixth file the
-server owns under `settings/` and it keeps the relationship `jira.json` and `tick.json` have with their reader, with one difference that matters: NO skill and
-no tool reads it. The server writes it (`writeDashboardsFile`, the only write path, behind `POST /api/dashboards/entries`, `/entries/delete`, `/home` and
-`/settings`) and the server reads it (`readDashboardsFile`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
+The `dashboards` document of the `settings` collection (read per call and cached nowhere; `~/.backlog-manager/settings/dashboards.json`, `$BM_DASHBOARDS_FILE` to
+override, is only the first-boot import's source) lists the remotes and carries the person's own presentation: `{ home?, dashboards: [{ name, url, bmUrl, host,
+account?, models?, efforts? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
+difference that matters: NO skill and no tool reads it. The server writes it (`DashboardsRepository.update`, the only write path, behind `POST
+/api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
 decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the four POSTs are guarded like every other agents POST and
 why a name is held to `^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never `home`, at most eight.
 
-**A file that cannot be read is never replaced, and a file that does not exist is the product as it was.** A MISSING file (ENOENT) is `source: "default"`: home
-alone, no remote, and every surface the feature adds stays out of sight — `GET /api/dashboards/offers` answers home without fetching any usage, the client draws
+**A file that cannot be imported is never replaced, and no document is the product as it was.** NO document (a fresh install, or a store imported from a missing
+file) is `source: "default"`: home alone, no remote, and every surface the feature adds stays out of sight — `GET /api/dashboards/offers` answers home without fetching any usage, the client draws
 no machine picker, and a request without `machine` is the launch it has always been, byte for byte. That is the promise the whole feature is built around: a
-person who never creates the file never sees it. An UNREADABLE file — an I/O error that is not ENOENT, text that is not JSON, or JSON that is not a plain object
-(`tick.json`'s strictness, not `jira.json`'s: a hand-edit in flight is not "no machines") — is `source: "unreadable"`: the reader answers home only and ignores
-every remote it might have held, and the four POSTs answer `409` naming the file (`DashboardsFileUnreadable`, thrown before any write) and leave it
-byte-identical. The stop is the point: rewriting from defaults would turn a stray comma into "no remotes" with nothing on disk left to recover the entries from,
-and falling back to the last good read would send a launch somewhere the file on disk no longer says. A readable file is read forgivingly entry by entry — an
+person who never saves a machine never sees it. A file that cannot be IMPORTED — text that is not JSON, or JSON that is not a plain object (`tick.json`'s
+strictness: a hand-edit in flight is not "no machines") — is left where it is and untouched, the import is retried at every boot, and the store answers
+`unavailable` until it is fixed: the reader answers home only and ignores every remote it might have held, and the four POSTs answer 503 `<file> cannot be
+imported: <reason> — fix the file and restart; nothing was written`. The same `unavailable` is an unreachable Mongo, where the launch routes and the POSTs answer
+503 `database unavailable` and Stop and release carry on as home alone. The stop is the point: importing a bad file as empty would turn a stray comma into "no
+remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the stored value no longer says. A readable file is read forgivingly entry by entry — an
 invalid entry, a case-insensitive duplicate (the first wins) and anything past the eighth is dropped, never an error — because a remote that cannot be
 launched to is a card the person can see and fix, where a thrown error would blank the whole list. That repair is a VIEW, never written back (#349): every
-POST edits the raw file it read and keeps every row and key it did not change — a dropped row, a shadowed duplicate, a ninth entry, a key this version does
-not know — because the old write-the-view shape erased a person's hand-edited row the first time they saved an unrelated setting. `jira.json`'s writer
-keeps the same contract. The one exception is a delete, which removes every row of that machine's name, in any case and whether or not it validates (#420):
+POST edits the raw object it read and keeps every row and key it did not change — a dropped row, a shadowed duplicate, a ninth entry, a key this version does
+not know — because the old write-the-view shape erased a person's hand-edited row the first time they saved an unrelated setting. The Jira settings' writers
+keep the same contract, by construction (one document per entry). The one exception is a delete, which removes every row of that machine's name, in any case and whether or not it validates (#420):
 a name is one machine case-insensitively, so deleting only the kept row let the next read promote the duplicate it had shadowed into the freed slot, and the
-delete looked like it did nothing. A row of another name — past the cap included — is another machine and stays, the way `jira.json`'s `deleteBoard` works.
+delete looked like it did nothing. A row of another name — past the cap included — is another machine and stays, the way the Jira settings' `deleteBoard` works.
 An update or a rename holds the same rule for the name it replaces — the old name on a rename (#588): the kept row is replaced in place and every OTHER raw row
 of that old name goes,
 for the same reason — renaming `Box` to `Cox` freed `Box`'s slot and the next read promoted the shadowed `box` into it as a machine nobody had added.
@@ -2289,10 +2290,11 @@ an offer is built field by field from the machine so a machine's config, which h
 rule applied to a third secret; the file is plain text a person edits and may paste into a bug report, and the variable is what a process manager already
 keeps out of one.
 
-**The write is atomic and the file's own.** Through `writeJsonAtomic` — a reader concurrently sees the
-old complete file or the new complete one — with the temp file removed when the write fails. Each POST is a read-modify-write of one field family (an entry, the
-home block, the strategy), so editing one machine never forgets another; two concurrent POSTs are the later one wins, the precedent `jira.json` set: one person,
-one board. The file never holds anything a machine owns: a remote's `host` is the value that machine's claims carry (its `BM_MACHINE_NAME`), recorded here only
+**The write is a compare-and-set on the document's own revision.** `SettingsRepository.update` reads the document, applies the POST's change to the raw value and
+writes it conditional on the `rev` it read — a reader concurrently sees the old complete value or the new complete one. Each POST is a read-modify-write of one field
+family (an entry, the home block, the strategy), so editing one machine never forgets another; and where the old file let the later of two concurrent POSTs win and
+silently drop the other's family, a lost race now re-reads and re-applies once, and a second loss answers 409 `settings changed while saving — try again; nothing was
+written`. The document never holds anything a machine owns: a remote's `host` is the value that machine's claims carry (its `BM_MACHINE_NAME`), recorded here only
 so a stop after a restart can route by it.
 
 ## Every agents POST is guarded by content-type and origin
@@ -2318,7 +2320,7 @@ itself ever changing, which is exactly why this section's own heading used to na
 
 That list has since outgrown those five, which is the point of keeping it there: `pause` and `stop`, the item writes, Jira's `dispatch-jira` (the second
 session-starting POST) and its `jira-stop`, and the four `/api/dashboards` settings POSTs, guarded because they change which machine a launch may be sent to
-and so are as guarded as the launch itself. The POSTs that list does not carry — Jira's `jira.json` and issue writes, the two `/api/ticks` writes and
+and so are as guarded as the launch itself. The POSTs that list does not carry — Jira's settings and issue writes, the two `/api/ticks` writes and
 `POST /api/trackers/sync`, and also the Jira mention writes, GitLab's `sweep` and `sync` and `POST /api/settings/headless` — carry the same
 `SameOriginPostGuard` and are pinned in their own route suites.
 
@@ -2782,55 +2784,60 @@ pile-up — the price of not teaching a second file how to survive concurrent wr
 
 ### The settings-file exception, and why it is a directory mount
 
-`~/.backlog-manager/settings/watchdog.json` (`server/src/orchestrator/watchdog-config.util.ts`) is the first file this server has ever written. Every other JSON
-file it reads belongs to a skill's own CLI — `registry.json` to `backlog.mjs`, a project's `run.json` to `orchestrate.mjs` — and neither skill has anything to
-say about how eagerly _this server_ watches for a crashed run, so there was no existing single-writer file for the setting to join. Env vars alone would have
-worked too, at the cost of editing `.env` and restarting the container for every change; the user asked for Settings, which needs a file a server-side write can
-actually reach. `docker-compose.yml` mounts `~/.backlog-manager` read-only for everything else and gains one nested mount, `~/.backlog-manager/settings`,
-read-write. It is a mount of the _directory_, not of `watchdog.json` itself, for a mechanical reason: bind-mounting a path that does not yet exist on the host
-creates a directory of that name, never a file — mounting the file directly would either fail on a fresh machine or silently create a directory where a file was
+The run watchdog's four knobs (`WatchdogConfigRepository`, `server/src/orchestrator/watchdog-config.repository.ts`) were the first thing this server ever wrote:
+every other JSON file it reads belongs to a skill's own CLI — `registry.json` to `backlog.mjs`, a project's `run.json` to `orchestrate.mjs` — and neither skill has
+anything to say about how eagerly _this server_ watches for a crashed run, so there was no existing single-writer file for the setting to join. Env vars alone
+would have worked too, at the cost of editing `.env` and restarting the container for every change; the user asked for Settings, which needs a store a
+server-side write can actually reach. That store was `settings/watchdog.json` and is now the `watchdog` document of the `settings` collection in MongoDB, where
+the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the dashboards and the Jira
+settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each with its own atomic-write and
+unreadable-file rule. The files are the first-boot import's source only (`MigrationService` renames each `<name>.migrated-<ISO>` after importing it).
+
+`docker-compose.yml` still mounts `~/.backlog-manager` read-only for everything else and keeps one nested mount, `~/.backlog-manager/settings`, read-write: it is
+now the home of what the server still writes as files — `tick.json`, `review.json`, `headless.json` and `orchestrator-control/` — and of the import's source
+files and their renames. It is a mount of the _directory_, not of one file, for a mechanical reason: bind-mounting a path that does not yet exist on the host
+creates a directory of that name, never a file — mounting a file directly would either fail on a fresh machine or silently create a directory where a file was
 expected, either way.
 
 Since #461 the mount is pinned rather than remembered: `test/guards/server-write-paths.test.ts` resolves every server writer's default path and fails unless the
 most specific `docker-compose.yml` mount covering it is read-write, and fails on any `server/src` module that writes a file without a row in its table. It
 exists because `jira-links.json` once defaulted outside `settings/`, in the read-only mount, and every save failed into a log line until #460 moved it.
 
-Three things under `settings/` are now read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
+Three things under `settings/` are read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
 the server writes and the tool reads" above), `settings/review.json` (#507, below) and `settings/headless.json` (#625, below). Each is still written only by this server — the exception is to the
-"nothing under here is ever read by a skill" half of the sentence, not to the single-writer half.
+"nothing under here is ever read by a skill" half of the sentence, not to the single-writer half. What moved into the database is read by NO skill: no skill,
+`jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo.
 
-The third file is `settings/tracker-sync.json` (#17, `server/src/tracker/sync-config.util.ts`), each connected repo's sync interval on this machine. It joins
-`settings/` for `watchdog.json`'s reason — it is how eagerly THIS server asks GitHub, which no skill has anything to say about and which would differ between
-two machines on one repo, so it cannot live in the committed marker — and it follows that file's posture point for point: read fresh, never cached, every
-failure reading as the default (`15s`), one writer (`writeSyncInterval`, reached only from `POST /api/trackers/sync`), written through `writeJsonAtomic`. Its
-WRITER refuses a file that exists but does not parse (#270) — a 409, the file untouched — because it rewrites the whole map, and rewriting from `{}`
-would silently reset every other repo to `15s`; reading it as the default is harmless, replacing it is not. That was a departure from `watchdog.json` until
-#641 found the same erasure there — a one-field save merged over the reader's defaults and reset the other three knobs — and gave `writeWatchdogConfig` the same
-refusal (`WatchdogConfigUnreadableError`, a 409 from `POST /api/agents/watchdog/config`); its reader still degrades to defaults. It is a map, not
-a fixed object, so validation is per entry: a bad value costs its own repo its setting, never a neighbour's. No skill reads it; `backlog.mjs` learns of it only
-through the 409 the server answers while a repo is `off`.
+The tracker sync intervals (#17, `TrackerSyncRepository` over the `trackerSync` collection; `server/src/tracker/sync-config.util.ts` keeps the file's path for the import)
+are each connected repo's sync interval on this machine. They joined the server's own settings for the watchdog's reason — it is how eagerly THIS server asks
+GitHub, which no skill has anything to say about and which would differ between two machines on one repo, so it cannot live in the committed marker — and follow its
+posture: read fresh, never cached, every failure reading as the default (`15s`), one writer (`write`, reached only from `POST /api/trackers/sync`). It is one
+document per repo rather than a map in one document, because a repo name holds a `.`, which a `$set` by path cannot address, and one document per repo makes each
+write single-document: the whole-map rewrite that once forced #270's refusal ("rewriting from `{}` would silently reset every other repo to `15s`") cannot happen
+by construction. What survives of that refusal is the import's: a `tracker-sync.json` that does not parse is not imported as empty, writes answer 503 until it is
+fixed, and reading it as the default stays harmless. Validation is per entry: a bad value costs its own repo its setting, never a neighbour's. No skill reads it;
+`backlog.mjs` learns of it only through the 409 the server answers while a repo is `off`.
 
-`settings/gitlab-sync.json` (#527, `server/src/gitlab/sync-config.util.ts`) is its GitLab twin and takes the same posture point for point — read fresh, cached
-nowhere, every failure reading as the default (`1m`), one writer (`writeGitlabInterval`, reached only from `POST /api/gitlab/sync`), written through
-`writeJsonAtomic`, a file that exists but does not parse refused with a 409 and left untouched. It is one value, `{ interval }`, not a map, because the GitLab
-poller reads every mapped project in one sweep; other keys a person adds by hand survive a write. No skill reads it.
+The GitLab sweep interval (#527, `GitlabSyncRepository`, the `gitlab-sync` settings document) is its GitLab twin and takes the same posture — read fresh, cached
+nowhere, every failure reading as the default (`1m`), one writer (`POST /api/gitlab/sync`), a compare-and-set write, a `gitlab-sync.json` that does not parse refused
+at import and left untouched. It is one value, `{ interval }`, not a map, because the GitLab poller reads every mapped project in one sweep. No skill reads it.
 
-`settings/timezone.json` (#241, `server/src/settings/timezone-config.util.ts`) holds the one zone every device draws the board in. It joins `settings/` for
-`watchdog.json`'s reason — a value a person sets from Settings, which a server-side write must reach — and follows its posture: read fresh, never cached, every
-failure reading as the default (`null`, each browser's own zone), one writer (`writeTimeZone`, reached only from `POST /api/settings/timezone`), written through
-`writeJsonAtomic`. It departs from `tick.json`, `jira.json` and `dashboards.json` on one point: a file that does not parse is REPLACED by the next write rather than
-refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose, and the person picking a zone is the repair.
-No skill reads it.
+The time zone (#241, `TimeZoneRepository` over the `timezone` settings document; `server/src/settings/timezone-config.util.ts` keeps the file's path for the import) holds
+the one zone every device draws the board in. It joined the server's own settings for the watchdog's reason — a value a person sets from Settings, which a
+server-side write must reach — and follows its posture: read fresh, never cached, every failure reading as the default (`null`, each browser's own zone), one
+writer (`POST /api/settings/timezone`). It departs from the other settings on one point: a `timezone.json` that does not parse is recorded `bad` at import
+(imported as nothing, never retried) rather than refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose,
+and the person picking a zone is the repair. No skill reads it.
 
-`settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff. It follows `timezone.json`
-point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
+`settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff, and stays a FILE because a skill reads it.
+It follows the time zone's posture point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
 unusable, so the Settings card can say it was ignored), one writer (`writeReview`, reached only from `POST /api/settings/review`, which answers a body
 `parseReviewConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and replaced rather than refused when it does not parse. It
 departs on one point: a skill reads it. `skills/backlog-review/tools/review.mjs` reads the same file (both honour `BM_REVIEW_FILE`) when a launch passes no
 `--review-*` flag, and warns and falls back to the same defaults on a bad one, so the board and the skill agree on what is in force; it never writes it.
 
-`settings/headless.json` (#625, `server/src/settings/headless-config.util.ts`) holds the plugin allowlist an orchestrator run's per-item sessions load. It
-follows `review.json` — read fresh, never cached, one writer (`writeHeadless`, reached only from `POST /api/settings/headless`, which answers a body
+`settings/headless.json` (#625, `server/src/settings/headless-config.util.ts`) holds the plugin allowlist an orchestrator run's per-item sessions load, and stays a file for the same
+reason. It follows `review.json` — read fresh, never cached, one writer (`writeHeadless`, reached only from `POST /api/settings/headless`, which answers a body
 `parseHeadlessConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and read by a skill's tool:
 `orchestrate.mjs headless-settings` reads the same file (both honour `BM_HEADLESS_FILE`) at every per-item launch and never writes it. It departs from
 `review.json` on the unreadable file, both ways: the tool reads it as "trim nothing" rather than as the defaults, because guessing which plugins a person meant
@@ -2838,7 +2845,7 @@ to keep is how a run loses one it needed; and the writer refuses it with a 409 r
 ignoring would silently switch trimming back on. The default list, the name shape and the cap are a hand twin in the tool — a skill's `tools/` imports
 nothing from `shared/` — pinned by `test/guards/headless-twin.test.ts`.
 
-Two switches guard `watchdog.json`, and they answer different questions. `WatchdogConfig.enabled` (the file's own field, read fresh on every tick) is the
+Two switches guard the watchdog, and they answer different questions. `WatchdogConfig.enabled` (the setting's own field, read fresh on every tick) is the
 _user's_ switch: a disabled watchdog still arms, ticks and reports the crashed run it would have resumed — it only withholds the spawn, which is what keeps the
 strip's "off — resume by hand" clause an honest fact rather than a guess produced by nothing watching at all. `BM_WATCHDOG=off` is the _operator's_ switch: no
 timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for any jest suite
@@ -3508,7 +3515,7 @@ absent directory, pinned by one case, so an absent directory fails at the guard 
 
 `settingsScope` (`client/src/lib/settings.ts`) is `general | dashboards`, per device, defaulting to `general`; a stored `local` or `shared` (the two pages
 General replaced) reads as `general`. **A card's scope is its own pill, not its page's**: `this browser` cards write this browser's `localStorage`, `this
-machine` cards write what the API reads off the host — the watchdog's settings file beside the registry, `dashboards.json`, and the environment the server was
+machine` cards write what the API reads off the host — the watchdog's settings in the database, the dashboards setting, and the environment the server was
 started with. No card mixes browser and host. A setting about one product lives on that product's own page — Runs › Settings (orchestrator defaults, watchdog,
 Backlog tick, Orchestrator plugins), Jira › Setup (Launch defaults), GitHub › Settings — and Settings itself holds only what is about no one product: General
 (Sources, Display, Board, Dispatch, Time zone, Reviewer) and Dashboards. The rail's sub-nav tree switches the two pages, and so does the `General | Dashboards`
@@ -3556,7 +3563,7 @@ than no test at all.
 
 The machine list started as a card on the old Shared page, grew a per-machine detail (URLs, the claim `host`, models, efforts, a token fact), then a health dot and two usage
 meters per machine, and a card holding a list beside a detail beside a Suggest control stopped being a card. It is a page of its own, so the pair the first
-split argued from — local against host — is unchanged: Dashboards writes `dashboards.json` on the API host, so its pill reads `this machine` and nothing on it
+split argued from — local against host — is unchanged: Dashboards writes the API host's database, so its pill reads `this machine` and nothing on it
 is per device. Not a sub-section of General, because the rail's tree is the first switch and a second in-page level would be a second wording free to disagree
 with it — which spec §3 of the app restyle answered by drawing the band's `Segmented` as a second writer of the same `settingsScope`, not a second state.
 
@@ -3614,7 +3621,7 @@ The source-sections change made it five — Files, GitHub, Jira, Runs, Settings 
 
 No card mixes local and host, and the page is the scope — but the scope rule is about Settings' own cards, not a ban on host cards anywhere else. GitHub ›
 Settings holds one, `Sync` (each repo's sync interval, a host write through `POST /api/trackers/sync`), with a `this machine` pill in its band, for the reason
-Jira › Setup holds `jira.json`'s writes: the control governs one source, and its home is that source's section, one tree entry from the board it changes.
+Jira › Setup holds the Jira settings' writes: the control governs one source, and its home is that source's section, one tree entry from the board it changes.
 General keeps the read-only report of every source this machine reaches, the `Sources` card, first in its one column; its two links (`GitHub › Settings ↗`, `Jira › Setup ↗`) are the shell's pairs threaded down, and each is drawn only while the section it opens is drawn.
 
 ## The Jira section's five pages are switched by the rail's tree, and the section is drawn only when configured
@@ -3811,6 +3818,41 @@ calls `arm()` so that turning one back on restarts the chain. The tick stays `TR
 resolution and there is no timer per repo: a `15s` repo is due on EVERY tick with no clock check — which is why no existing tick-count assertion moved — and a
 slower one once its interval has elapsed since its last sync, stamped on failure as well as success so a failing repo is not retried faster than it asked.
 
+## The state store is MongoDB and the server boots without it
+
+The server's own state that used to be a handful of JSON files under `~/.backlog-manager/settings/` — the Jira settings and link store, the Jira mention
+dismissals, drafts and marks, the dashboards list, the time zone, the tracker and GitLab sync intervals and the watchdog's knobs — lives in MongoDB. What stays a
+file is what a skill reads or writes: `registry.json` and each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and
+`orchestrator-control/`. No skill, `jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo, so a skill that needs one of these values asks the
+server's route, as `jira.mjs` always has. The reason for the move is not scale: each file had its own atomic-write rule, its own "unreadable file" rule and its own
+lost-update behaviour (the later of two concurrent writes won), and a document store with compare-and-set writes gives them one answer.
+
+**The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
+opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
+the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails in about two seconds
+instead of hanging. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
+unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. Stop, release and the abort's dashboard stop are
+recovery paths and never gate, which is why a Stop works through an outage.
+
+**Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
+secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
+`ports:` entry to `127.0.0.1`. The replica set (one member) is what makes the two things the design needs legal: a transaction, for the skill reorder, and a
+compare-and-set `rev` on the `settings` documents, whose lost race answers 409 `settings changed while saving — try again; nothing was written`.
+
+**Two tiers, and the second never reads Mongo for a gate.** Tier 2 (the settings) is read and written through a repository per store, every call `await`ed, one
+document per write. Tier 1 (the Jira links, the mention dismissals, drafts and marks) is held in memory by its service, which stays synchronous: memory decides, and
+the store is written THROUGH, as per-document upserts and deletes by a `WriteThrough` that never blocks the caller and keeps a failed document dirty to be re-sent.
+That is why the Run reservation and the review branch check stay synchronous and race-free, and why a launch never fails for a save — a failed write sets the
+payload's `saveError`. The mention reply is the one place order changed: its `uncertain` mark is written BEFORE the POST goes out.
+
+**An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
+file `<name>.migrated-<ISO>` (a re-run after a crash between the two is idempotent, by upserts on each document's unique key). Until a store is imported it refuses,
+so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
+history (links, mentions, time zone: recorded `bad`, never retried, so a file fixed later can never import over newer Mongo data) and `refuse` for the hand-authored
+settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
+`.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start. An entry with no usable identity goes raw to
+`importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
+
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
 #17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md) §6 and §8. An `off` repo's cache is not refreshed, so everything this server
@@ -3862,7 +3904,7 @@ with no successful read keeps no row but still counts. A successful read likewis
 was out is newer news.
 
 **The GitLab MR cache is the fourth** (`GitlabPollerService`, the GitLab connection, [spec](../superpowers/specs/2026-11-12-gitlab-connection-design.md)
-§6.4). It is per GitLab project — every project a `jira.json` repo's `origin` names on `BM_GITLAB_SITE` — in memory, lost on restart, and rebuilt by the
+§6.4). It is per GitLab project — every project a mapped Jira repo's `origin` names on `BM_GITLAB_SITE` — in memory, lost on restart, and rebuilt by the
 sweep the poller runs the moment it arms; `polledAt` rides on every project's view in `GET /api/gitlab` and the board renders it (the band's `GitLab: … ·
 polled 2m ago`, Detail's Delivery head, which prints the lead MR's own project's age). It moves only on a successful read of that project's MR lists. A
 failure keeps the last answer — the MRs, their `polledAt` — and records `failed` beside them, and a detail read that fails keeps that MR's last good
@@ -3872,7 +3914,7 @@ read would be a GitLab request per ticket per render — and it is bounded the s
 project and one detail read per open MR, so its request count grows with open MRs, not with history.
 
 **The Jira mentions cache is the fifth** (`JiraPollerService`, [spec](../superpowers/specs/2026-11-16-jira-mentions-design.md)). It is one result for the
-site — the comments that @-mention the user and still wait on them, the tickets they sit on, dismissed ones included — in memory and lost on restart (the dismissals live in a file and are applied when the cache is READ,
+site — the comments that @-mention the user and still wait on them, the tickets they sit on, dismissed ones included — in memory and lost on restart (the dismissals live in the `jiraMentionDismissals` collection, held in memory by the store and applied when the cache is READ,
 `applyDismissals`, never baked into it), and it is allowed for the others' reason: a per-request read would be a Jira call per page render and per rail poll, and the rail counts mentions on every page. It is
 kept honest their way: `polledAt` rides on `GET /api/jira/mentions` and the page prints it as `checked 1 min ago`, and it moves only on a successful check. A
 failed check keeps the last rows and their `polledAt` and records its own `detail`, because "Nothing waiting" over a list that merely failed to load is a
@@ -3961,50 +4003,52 @@ than a lifecycle write: the issue→item mapping cannot work without the set. `s
 four `type:*` labels and CANNOT import that module — a skill's `tools/` is a standalone copy of what was pushed — so the agreement is enforced the other way
 round: `test/tracker/tracker-labels.test.ts` reads the skill's source as text and asserts the two lists match. A comment asking two files to stay in step is what drifts.
 
-## `jira.json` has exactly one writer, and a file that cannot be read is never replaced
+## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 
 The Jira integration ([spec](../superpowers/specs/2026-10-15-jira-integration-design.md) §2) keeps its boards, saved queries, repository map and skill
-prompts in `~/.backlog-manager/settings/jira.json` — the fourth file under `settings/`, and the first one a person is expected to edit by hand as well as
-through the server. It takes `tracker-sync.json`'s posture (the settings-file exception above): read fresh on every use, cached nowhere, one writer — the
-server, through seven routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order` — and a
-person's hand-edits,
-which the writers are built to survive.
+prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults` and `jiraSkills`, one document per entry, plus the `jira-extra` document of the `settings`
+collection for the keys of the old file this code does not know. Until the state moved there it was `~/.backlog-manager/settings/jira.json` (`BM_JIRA_FILE`),
+the fourth file under `settings/` and the first one a person was expected to edit by hand as well as through the server; that file is now only the first-boot
+import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture (the settings-file exception above): read fresh on every
+use, cached nowhere, one writer — the server, through seven routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
+`/skills/delete` and `/skills/order` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
 
-**An unreadable file is reported, never treated as empty.** `readJiraConfig` answers `unreadable` for a file that exists but cannot be read or parsed, and
-`GET /api/jira` carries it as `configUnreadable`. The failure this prevents is the one #270 found in `tracker-sync.json`'s writer, one step earlier: a
-board that renders `No boards yet` over a file with a stray comma invites the person to create a board, and the write that follows — reading the file as `{}`
-and writing one board back — would erase every board, query and mapping the file held. So the reader says the file is broken, the sweep prunes no board
-cache while it is (a board the file still holds keeps its list until the file parses again), and all seven writers refuse with a 409 rather than replace it.
-A MISSING file is a fresh install and reads as empty; so does a file that parses to something other than an object, which is what `tracker-sync.json`'s
-writer already replaces and so what the seven writers agree with.
+**A store that cannot be read is reported, never treated as empty.** `JiraConfigRepository.read` throws `DatabaseUnavailableError` while Mongo is unreachable or the
+first-boot import has not settled, and `GET /api/jira` carries it as `configUnreadable: 'database unavailable'`; the sweep prunes no board cache while it says so
+(a board the store still holds keeps its list until it can be read again). The failure this prevents is the one #270 found in the tracker sync's writer, one step
+earlier: a board that renders `No boards yet` over a file with a stray comma invites the person to create a board, and the write that followed — reading the file as
+`{}` and writing one board back — would erase every board, query and mapping the file held. The same rule governs the import: a `jira.json` that does not parse is
+NOT imported as empty and NOT recorded — the import is retried at every boot and the store refuses, reads as for Mongo-down and writes as `<file> cannot be
+imported: <reason> — fix the file and restart; nothing was written` (503) — so fixing the file and restarting imports it, while a MISSING file is a fresh install
+(recorded `none`, the store starts empty), and a file that parses to something other than an object is imported with its value kept in `importUnplaced`.
 
-**Seven writers, one contract, and the refusal is each writer's own.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
-`deleteSkill` and `writeSkillOrder` each read the RAW file, not what the reader
-would accept, because a writer that round-tripped through the reader would silently drop every entry the reader warned about — the same erasure #270 found,
-by a quieter road. They merge exactly one entry (a board by id, one project's list by key, one path's defaults by path, a skill by id) and leave the rest
-untouched — `writeSkillOrder` (2026-11-17) is the one that moves entries instead, and it moves only the raw entries whose ids the reader accepts, keeping
-every other one after them in its relative order, so the order a person sets never costs a hand-written entry its place in the file — hand-written junk and unknown
-top-level keys included, so a person's annotation or a newer version's key survives a save made by an older one. The write goes through
-`writeJsonAtomic`, so a crash leaves the old file or the new one and never half of either. The refusal is the writer's rather than a check the route
-makes first because the route's read and the writer's read would be two reads: a file that broke between them would be replaced after the check passed. So
-`JiraConfigUnreadableError` comes out of the one read the write is built on, and the route's only job is to map it to a 409 with the message — which tells
-the person to fix or delete the file by hand and that nothing was written, the one sentence the board sheet shows under its footer with every edit intact.
+**Seven writers, one contract, and the isolation is by construction.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
+`deleteSkill` and `writeSkillOrder` each touch ONE document — a board by id, one project's paths by key, one path's defaults by path, a skill by id — and leave
+every other document untouched, malformed ones and unknown keys on an entry included, so a person's annotation or a newer version's key survives a save made by an
+older one. That is the file writers' "read the RAW file, merge one entry" rule without the read-modify-write: a writer that round-tripped through the reader would
+silently drop every entry the reader warned about (the erasure #270 found, by a quieter road), and with a document per entry there is nothing to round-trip. The
+import keeps every entry raw, valid or not, for the same reason; an entry with no usable identity (a board or skill whose id is missing or not a string, a second
+entry with an id already imported) cannot have its own document and goes raw into `importUnplaced`, kept and read by nothing. `writeSkillOrder` (2026-11-17) is the
+one that moves entries instead: it runs in a transaction (the reason compose runs a one-member replica set) that checks the ids it was given against the ones the
+reader ACCEPTS — never every stored document, since a rejected skill kept as a document would otherwise make every reorder a 409 — and updates every `order`
+together; a document the validator rejects keeps its relative order after the ordered ones, so the order a person sets never costs a hand-written entry its place. Boards,
+repos and skills carry an `order` number set from the file's order at import (max + 1 for a new one), so they are served in the order the file held.
 
-**Config writes do not wait on Jira.** They are open under `access: unauthorized` and `unsupported`: they touch only `jira.json`, and a person whose token
+**Config writes do not wait on Jira.** They are open under `access: unauthorized` and `unsupported`: they touch only the database, and a person whose token
 expired is exactly the one who needs to be able to correct a board. The sweep a save triggers is the poller's, bounded and a no-op where it cannot run,
 so the route answers 200 with the board either way.
 
 **The fallback is per entry, because the data is hand-written.** One bad value costs its own entry: a board with a mistyped id, a root that is not an issue
 key, a query with an empty label, a repos path that is not a string. Spec §2 drew the line at the board; the reader goes one level finer — a bad root or
 query costs itself, not the board it sits in — because a board that vanishes over one lower-case key is the more surprising failure. Every drop is warned
-once, naming the file and the entry, so a vanished entry leaves a trace in the server log. The mechanism is `server/src/jira/config.util.ts`.
+once, naming the collection and the entry, so a vanished entry leaves a trace in the server log. The mechanism is `server/src/jira/config.util.ts`.
 
 **`repoDefaults` joined under the same contract** (Jira repo/branch, spec §5.1, §6). It maps a mapped path — absolute, normalised — to the base a New worktree
 is cut from and the pattern its branch is named by, and it is keyed by PATH rather than by project because one checkout can be mapped to two Jira projects and
-has one convention. Its writer is the sixth, `writeRepoDefaults`, behind `POST /api/jira/repo-defaults`: the same raw read, the same one-entry merge, the same
-`writeJsonAtomic`, the same 409 for an unreadable file; both values unset deletes the path's entry. The route adds one check the other five do not need —
-the path must be mapped by SOME project, a 400 otherwise — so the file does not collect defaults for paths nothing can reach, and it sits after the 409
-because an unreadable file cannot say what is mapped. Its reader's fallback goes one level finer again, to the VALUE: a base that fails `branchNameProblem` or
+has one convention. Its writer is the sixth, `writeRepoDefaults`, behind `POST /api/jira/repo-defaults`: the same one-document write, the same 503 for an
+unavailable store; both values unset deletes the path's document. The route adds one check the other five do not need —
+the path must be mapped by SOME project, a 400 otherwise — so the store does not collect defaults for paths nothing can reach, and it sits after the 503
+because an unavailable store cannot say what is mapped. Its reader's fallback goes one level finer again, to the VALUE: a base that fails `branchNameProblem` or
 a pattern that fails `patternProblem` — the same checks the route applies — costs only itself, so a hand-edited bad pattern leaves that path's good base
 working.
 
@@ -4059,14 +4103,14 @@ URL, which is a server-chosen address the token would travel to. The site itself
 scheme, a path or a port would build a wrong URL or one to another host, so any of them reads as not configured, and the reason does not echo the value —
 a mistyped site is as likely to be a pasted URL with a credential in its userinfo as a harmless hostname.
 
-**A remote's host is compared, never dialled, and its userinfo never kept.** What the poller reads is every GitLab project a `jira.json` repo's `origin`
+**A remote's host is compared, never dialled, and its userinfo never kept.** What the poller reads is every GitLab project a mapped Jira repo's `origin`
 names on the site (`resolveGitlabProjects`, through `runGit`'s `remote get-url`, a read). Remotes on this machine can be `https://oauth2:<PAT>@host/…`, so
 `parseGitRemote` matches userinfo without capturing it: what is never stored cannot reach a payload, an error string or a log line, and the Sources row's
 per-repo lines carry namespace paths and basenames only, never a remote URL. The host decides only WHETHER a repo is on the site (`remoteOnSite`: the same
 host, ssh or scp on any port, https on none or 443, plain http never); the URL the request goes to is still built from `BM_GITLAB_SITE`.
 
-**Armed only while a mapped repo is on the site.** The poller is the tracker poller's `setTimeout` chain (at `settings/gitlab-sync.json`'s interval, `1m` by
-default and `off` parking it, plus an immediate sweep when it arms): `arm()` — from the bootstrap hook, from a `jira.json` repos save through `JiraLiveService.onReposChanged`, and from
+**Armed only while a mapped repo is on the site.** The poller is the tracker poller's `setTimeout` chain (at the `gitlab-sync` setting's interval, `1m` by
+default and `off` parking it, plus an immediate sweep when it arms): `arm()` — from the bootstrap hook, from a Jira repos save through `JiraLiveService.onReposChanged`, and from
 `POST /api/gitlab/sweep` — is a signal, and the sweep re-derives the mapping and disarms on the tick that finds no project on the site. An unconfigured
 install makes no call to GitLab at all; a configured one with nothing mapped makes only the identity read. It does not follow the Jira boards: the cache is
 keyed by the ticket keys the mapped projects' MRs carry, so Detail can show an MR for a ticket no board holds, a board edit never re-aims it, and `gitlab/`
@@ -4131,7 +4175,7 @@ last thing between that line and `git worktree add`.
 
 ## The board's Jira writes are assign, transition and the mention reply, nothing else
 
-Until phase 3 this server wrote to Jira nowhere: every call was a read and the only file it changed was `jira.json`. Phase 3 ([plan](https://github.com/futin/backlog-manager/blob/fc1d5422/docs/superpowers/plans/2026-10-19-jira-phase-3-writes.md),
+Until phase 3 this server wrote to Jira nowhere: every call was a read and the only state it changed was its own Jira settings. Phase 3 ([plan](https://github.com/futin/backlog-manager/blob/fc1d5422/docs/superpowers/plans/2026-10-19-jira-phase-3-writes.md),
 spec §8, §13) adds the first two calls that change anything on Atlassian's side — **assign the issue to me** and **transition it** — and this rule is what keeps
 the list at two. A third (comment, edit a field, create, unassign, assign someone else) is a new rule and a new section here, never another route that "fits
 the pattern": a credential that can write to a person's tracker is the sharpest thing this server holds, and the size of what it may do with it should be a
@@ -4148,7 +4192,8 @@ verb, and the route takes `{ key, text }` from the person's edited draft, never 
 10 s deadline does not cancel a write Jira had already begun, and a gateway 5xx often follows one that completed. Answered as a plain failure — draft kept, key
 free, Post reply enabled under the same text — the obvious next click was a second comment @-mentioning the colleague twice under the person's name, and the
 next mentions check, which would have seen the first one, arrives a poll interval too late. So the poller marks such a key `uncertain` with the attempt's
-start, the route says the reply may have posted, and the next post on that key first reads the thread's newest comments (the comment endpoint, which carries
+start — written to Mongo (`jiraMentionMarks`) BEFORE the POST goes out, so a failed write sends no POST and a process that dies mid-POST leaves the mark for the next
+attempt to adopt from, never a blind second post — the route says the reply may have posted, and the next post on that key first reads the thread's newest comments (the comment endpoint, which carries
 a write the search index has not caught up with) and adopts a comment of mine created since the attempt as the posted one, instead of sending a second. Only
 an absent comment lets it post; a read that fails posts nothing. A definite 4xx is a refusal Jira made, so it stays an ordinary failure with nothing to look for.
 
@@ -4252,10 +4297,11 @@ retry a merge that already stood. A disarm of a PR with no auto-merge armed is `
 ## A Jira session is a persisted link, and Stop, a quiet dashboard or the 8-hour backstop each end it
 
 Phase 5's Run starts a Claude session for a Jira ticket, and the board has to show which tickets have one going and refuse a second. The Jira sessions page asks
-for more than that: which sessions a ticket has had, and which need a person now. So the server keeps each ticket–session link in a file,
-`~/.backlog-manager/settings/jira-links.json`, of which it is the one writer (written whole and atomically through `writeJsonAtomic`, the registry's discipline without
-being a field of it). `JiraLiveService` (`server/src/jira/live.service.ts` — the spec calls it `JiraService`; the plan ruled otherwise, so `jira/` has one
-service named for what it holds) holds that state in memory, loads it once, and rewrites the file after every change but a `starting` reservation. What the file
+for more than that: which sessions a ticket has had, and which need a person now. So the server keeps each ticket–session link in MongoDB — the `jiraLinks` collection, one document per (key, session id), and `jiraLinkPairs` for the
+`suppressed` and `neverLink` pairs — of which it is the one writer. It was `~/.backlog-manager/settings/jira-links.json` (written whole through `writeJsonAtomic`);
+that file is now only the first-boot import's source. `JiraLiveService` (`server/src/jira/live.service.ts` — the spec calls it `JiraService`; the plan ruled otherwise, so `jira/` has one
+service named for what it holds) holds that state in memory — tier 1, memory is the truth — loads it once, at the import's last step, and writes every change but a `starting` reservation THROUGH to
+the collections as per-document upserts and deletes (`WriteThrough`), never waiting on them. What the store
 records is a LINK — the pair of a key and a session id, with the Run action, the repo, a snapshot of the ticket and how it ended — and the dashboard, not this
 server, is still the place that knows whether the process runs. A persisted link would outlive the process that knew, which is why it is never trusted on load:
 after a restart the reconciler resumes judging every live link, and a session that ended while the server was down is judged from the first reconcile on and
@@ -4263,14 +4309,15 @@ ended once it has been Quiet for two minutes, never on load.
 The `starting` reservation stays in memory only, for `DispatchRecordsService`'s reason — it records a request THIS process made, which no file can answer — and
 a restart frees the key.
 
-**The file is machine-written history, so an unreadable one is set aside, not refused.** `jira.json` is hand-authored and irreplaceable, so its writers refuse
-with a 409 for as long as it cannot be read. This file's loss costs only past lines in a List, while refusing would stop every Run from linking until someone
-tidied it by hand. A file that does not parse, or whose `version` is not 1, therefore loads as empty with one warning and is renamed `jira-links.json.bad-<ISO>`
-at the first save, so a person can still read what was there; a boot that saves nothing leaves it exactly where it was. One unusable entry costs only itself,
-one level finer, the way the board and skill readers fall back. A save that throws is logged and kept, and nothing else: a launch must never fail because a history file
-could not be written, and the memory is the truth for this run of the server. Kept, since #461, because a background save was the one writer whose failure
-reached no response: the latest failure (`{ message, at }`, cleared by the next good save) rides on `GET /api/jira/sessions` as `saveError`, and the List
-says the links are not being saved. Retention keeps the list from growing for ever — per key every live link and the
+**The history is machine-written, so an unusable import is set aside, not refused.** The Jira settings are hand-authored and irreplaceable, so their import is
+refused (retried at every boot, writes 503) for as long as the file cannot be read. This file's loss costs only past lines in a List, while refusing would stop every Run from
+linking until someone tidied it by hand. A `jira-links.json` that does not parse, or whose `version` is not 1, therefore imports NOTHING, is left untouched where
+it is (so a person can still read what was there) and is recorded `bad` in the `migrations` collection — never retried, so a file fixed later can never import over
+newer data — and the store starts empty. One unusable document costs only itself on load, one level finer, the way the board and skill readers fall back. Until the import and
+the boot load have finished the store refuses, so a Run is never decided against an empty store. A write-through that fails is logged and kept, and nothing else: a launch
+must never fail because a history store could not be written, and the memory is the truth for this run of the server — the changed documents stay dirty and are re-sent
+once Mongo answers. Kept, since #461, because a background save was the one writer whose failure reached no response: the latest failure (`{ message, at }`, cleared by the
+next good write) rides on `GET /api/jira/sessions` as `saveError`, and the List says the links are not being saved. Retention keeps the list from growing for ever — per key every live link and the
 20 newest ended ones, and a key whose newest end is over 90 days old with nothing live goes — and so do the caps on the suppressed and never-link lists.
 
 **The order protects the per-ticket Run gate, and so does what the store refuses to end.** The key is reserved (`starting`) BEFORE the dispatch's first Jira
@@ -4586,7 +4633,7 @@ repository is investigated read only, without a branch or a worktree, because a 
 
 The repo may be mapped to ANY project, unlike every other dispatch's, because a mention arrives from wherever a colleague works: most tickets a person is
 @-mentioned on live in projects they never mapped, and the code that answers the question is still one of their own repositories. Any-project still means
-proved against `jira.json` and asked of the dashboard gate — a repo mapped nowhere is a 400 — so the wider rule admits no path the person did not configure.
+proved against the stored repo mapping and asked of the dashboard gate — a repo mapped nowhere is a 400 — so the wider rule admits no path the person did not configure.
 A reply also needs an open mention on the key: with none there is nothing to answer, and a dispatch that does not check would let any key through the
 narrow door. The draft reserves in its own map, so it never blocks, or is blocked by, a Run on the same ticket.
 
@@ -5348,7 +5395,7 @@ reading worth having from it is a board's `polledAt` moving just after the serve
 server's clock (the soonest syncing board's `polledAt` plus its interval plus `useTrackers`' own `TRACKER_FETCH_SLACK_MS`, floored at
 `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
-git — it answers from memory, the env and `jira.json` — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
+git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
 server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing`,
 `useTrackers` and `useJira` all subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is
 heard.

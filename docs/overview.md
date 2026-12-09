@@ -2,8 +2,8 @@
 
 A Claude Code plugin that publishes eight backlog skills — capture, groom, execute, orchestrate, retro, tick, review and a read-only board printer — and a
 `jira` skill that reads and moves a Jira ticket through the local API, and a `pr-resolve` skill that merges a conflicting GitHub PR's base into its head,
-together with a local web app that shows every registered project's backlog on one board. There is no database: the registry file and each project's `backlog/`
-directory _are_ the data, and everything the app displays is derived from them on the way out.
+together with a local web app that shows every registered project's backlog on one board. MongoDB holds the server's settings and Jira state; the registry file and each project's `backlog/`
+directory _are_ the data, and everything the app displays about a backlog is derived from them on the way out.
 
 The plugin half and the app half share one rule that explains most of the design: **the skills write, everything else reads.** The server and the client never
 touch an item file, and each file that holds state has exactly one writer. The one place the server writes items is a TRACKER project (task-46), whose items
@@ -56,22 +56,19 @@ Eight artefacts hold everything, and the single-writer column is the load-bearin
 
 The `settings/` row is the one exception to the direction of travel: everything else under `~/.backlog-manager` flows tool → server, and the control file — one
 per project, holding a pause request or a stop request (bug-39) — flows server → tool. The retro home travels nowhere at all — one tool writes it and the same tool reads it back on the next sweep. The run file's own single-writer
-guarantee is untouched by it. `settings/` also holds `jira.json`, which the server reads and writes through seven guarded config routes (`POST /api/jira/boards`, `/boards/delete`,
-`/repos`, `/skills`, `/skills/delete`, `/skills/order` and `/repo-defaults`), and a hand edit still lands ([subsystems/jira.md](subsystems/jira.md)), and `dashboards.json`, the
-list of other machines a launch can go to, which the server alone reads and writes through four guarded routes under `/api/dashboards` — no skill reads it
-([workflows/remote-machine.md](workflows/remote-machine.md)). And it holds `tick.json`, the tick breaker's halt threshold, the tick's default plan-review and open-PR caps (a job's
+guarantee is untouched by it. `settings/` holds what the server writes for a tool to read: `tick.json`, the tick breaker's halt threshold, the tick's default plan-review and open-PR caps (a job's
 `--max-plans` / `--max-prs` flag still wins) and per-project resets, which travels
 server → tool like the control file: the server writes it through two guarded routes (`POST /api/ticks/config` and `/reset`), and `tick.mjs` only reads it.
-Last, `timezone.json`, the board's one shared time zone, which the server alone reads and writes through `POST /api/settings/timezone`; every reading
-of it is the client's, and no skill reads it. In `settings/` too sits `review.json`, which model and effort review a change, written by the server alone
+In `settings/` too sits `review.json`, which model and effort review a change, written by the server alone
 through `POST /api/settings/review` and read by `review.mjs` — server → tool, like `tick.json` ([subsystems/api.md](subsystems/api.md#settings--the-reviewer)).
 And `headless.json`, the plugin allowlist an orchestrator run's per-item sessions load, written by the server alone through `POST /api/settings/headless`
 and read by `orchestrate.mjs headless-settings` at every launch — server → tool too ([subsystems/api.md](subsystems/api.md#settings--the-orchestrators-plugin-allowlist)).
-In `settings/` too sits `jira-links.json`, which links each Jira ticket to the agent sessions working it: the
-server alone
-reads and writes it, whole and atomically, and no skill reads it ([subsystems/jira.md](subsystems/jira.md#the-link-store)).
-In `settings/` too sits `jira-mentions.json`, the mentions the reader dismissed: the server alone writes it, through `POST /api/jira/mentions/dismiss`,
-`/mentions/restore` and, for a ticket's reply draft, `/mentions/draft` and `/mentions/draft/discard`, and no skill reads it ([subsystems/jira.md](subsystems/jira.md#mentions-jira-mentions-phase-1-spec)).
+Everything else the server owns is MongoDB, not a file, and no skill ever talks to it: the Jira settings (seven guarded config routes, `POST /api/jira/boards`, `/boards/delete`,
+`/repos`, `/skills`, `/skills/delete`, `/skills/order` and `/repo-defaults`, [subsystems/jira.md](subsystems/jira.md)), the machine list a launch can go to (four guarded routes under
+`/api/dashboards`, [workflows/remote-machine.md](workflows/remote-machine.md)), the board's one shared time zone (`POST /api/settings/timezone`), the tracker and GitLab sync
+intervals, the watchdog's config, the Jira link store that links each ticket to the agent sessions working it ([subsystems/jira.md](subsystems/jira.md#the-link-store)) and the
+mentions the reader dismissed, their reply drafts and marks ([subsystems/jira.md](subsystems/jira.md#mentions-jira-mentions-phase-1-spec)). The files those used to be
+are read once, at first boot, and renamed `.migrated-<ISO>` ([subsystems/api.md](subsystems/api.md#database--the-state-store)).
 
 ### The API — [full doc](subsystems/api.md)
 
@@ -94,7 +91,7 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   unless `BM_AGENTS` says otherwise; every POST here is additionally guarded by content-type and `Origin`, because loopback is no boundary against a page in
   this machine's own browser (the `Host` allowlist above is what covers the rebinding case those two checks do not). The run watchdog lives here too, armed only
   while some run file says `running`. Its `dashboards/` folder is what lets a launch go to ANOTHER machine's dashboard instead — the outbound destinations are
-  then the remote dashboards and the remote boards named in `~/.backlog-manager/settings/dashboards.json`, still this one module, and with no such file nothing
+  then the remote dashboards and the remote boards named in the stored machine list (the `dashboards` settings document), still this one module, and with none nothing
   about a launch changes ([setup](workflows/remote-machine.md)).
 - **`tracker/`** — the second of four outbound-calling modules: a GitHub client, a poller armed only while a project is connected and `BM_GITHUB_TOKEN` is set,
   the in-memory issue cache the `github` adapter answers from (one of the five caches in this server whose age is rendered, as `polledAt`), the PRs page's
@@ -102,21 +99,21 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   — what a claim IS, and why the lowest live comment id wins), and a read-only `trackers` route for Settings. The token is read per call from the
   environment and reaches no payload.
 - **`jira/`** — the third outbound-calling module, and only while `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` are all set: a Jira Cloud client on
-  Atlassian's gateway, a poller that sweeps the boards in `~/.backlog-manager/settings/jira.json` into in-memory caches (the second cache whose age is
+  Atlassian's gateway, a poller that sweeps the boards in the stored Jira settings into in-memory caches (the second cache whose age is
   rendered), a mentions cache of the open comments that @-mention you (the fifth), and fourteen read routes under `/api/jira` (`/prompt` composes a Run
   session's prompt; `/refs` and `/worktrees` read a mapped repo's git; `/sessions` lists the linked sessions; `/mentions` is the cached list and
-  `/issue/:key/thread` a fresh read of one ticket's comments), plus seventeen guarded POSTs — seven config writes to `jira.json` (`/boards`,
+  `/issue/:key/thread` a fresh read of one ticket's comments), plus seventeen guarded POSTs — seven config writes to the Jira settings (`/boards`,
   `/boards/delete`, `/repos`, since phase 5a
-  `/skills`, `/skills/delete`, `/repo-defaults`, and since the skill-order work `/skills/order`), the two sweeps `/boards/sweep` and `/sweep`, six for mentions (`/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard`, which write `~/.backlog-manager/settings/jira-mentions.json`, and `/mentions/reply`) and, since phase 3, two writes to Jira itself
+  `/skills`, `/skills/delete`, `/repo-defaults`, and since the skill-order work `/skills/order`), the two sweeps `/boards/sweep` and `/sweep`, six for mentions (`/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard`, which write the mentions collections in MongoDB, and `/mentions/reply`) and, since phase 3, two writes to Jira itself
   (`/issue/assign` `{ key }` and `/issue/transition` `{ key, transitionId }`), plus the reply comment `/mentions/reply` posts on a person's click, the only writes this server makes to Jira. A link store of Jira sessions (several
   per ticket, kept in
-  `~/.backlog-manager/settings/jira-links.json`) sits here too, driven from
+  MongoDB) sits here too, driven from
   `agents/` by `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link` and `/jira-unlink` — part of the
   [Jira integration](superpowers/specs/2026-10-15-jira-integration-design.md); [full doc](subsystems/jira.md).
 - **`gitlab/`** — the fourth outbound-calling module, and only while `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are both set: a read-only GitLab client that
   never follows a redirect, and a poller armed only while a repo Jira › Setup maps has its `origin` on the site, sweeping those projects' merge requests
   into an in-memory cache (the fourth cache whose age is rendered); `GET /api/gitlab`, one guarded `POST /api/gitlab/sweep` and one guarded
-  `POST /api/gitlab/sync`. It writes nothing to GitLab, and to disk only its sweep interval, `settings/gitlab-sync.json` (#527) — part of the
+  `POST /api/gitlab/sync`. It writes nothing to GitLab, and to the database only its sweep interval, the `gitlab-sync` setting (#527) — part of the
   [GitLab connection](superpowers/specs/2026-11-12-gitlab-connection-design.md); [full doc](subsystems/gitlab.md).
 - **`registry/`** — read-only view of the registry file.
 - **`hub/`** — four read-only Lookout widgets (open work, projects, this machine's run state, open PRs per repo) at `/api/hub/widgets`, served through
@@ -131,7 +128,9 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   `state.json`, `lock` and `last-decide.json`) and never writes under it, and the two guarded POSTs that write `tick.json`. Not an outbound-calling module.
 - **`releases/`** — `GET /api/releases`, this checkout's own `vX.Y.Z` tags for the rail's version chip, read through release-kit's reader with every git call
   going through `runGit`. Read-only and git only, so not an outbound-calling module either; [full doc](subsystems/releases.md).
-- **`settings/`** — `GET` and a guarded `POST /api/settings/timezone`, the reader and writer of `settings/timezone.json`, the zone every clock, day group
+- **`database/`** — the state store: one global module that connects to MongoDB (`BM_MONGO_URL`, a one-member replica set), answers 503 `database unavailable` through one exception filter while it is down, and
+  imports the old settings files once at first boot. Not an outbound-calling module; the server boots without it. → [docs/subsystems/api.md](subsystems/api.md#database--the-state-store).
+- **`settings/`** — `GET` and a guarded `POST /api/settings/timezone`, the reader and writer of the `timezone` setting, the zone every clock, day group
   and date on the board is drawn in (#241). The server only stores, validates and canonicalises the IANA id; it never formats a date itself. Not an
   outbound-calling module. Beside it, `GET` and a guarded `POST /api/settings/review`, the reader and writer of `settings/review.json` — which model and
   effort review a change, read by `review.mjs` too. And `GET` and a guarded `POST /api/settings/headless`, the reader and writer of `settings/headless.json`,
@@ -189,34 +188,34 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   anybody's items), `agents/` (the dashboard calls — the item `abort` among them — plus the run watchdog, `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link` and `/jira-unlink`,
   and the 15 s / 60 s reconciler that keeps the Jira link store honest, the board's PR conflict resolve — `POST /api/agents/dispatch-pr-resolve`, which starts
   a `pr-resolve` session, and `GET /api/agents/pr-resolve`, which reads that skill's outcome files back — and
-  `agents/dashboards/` — `dashboards.json`'s reader/writer, the machine offers, health
+  `agents/dashboards/` — the machine list's reader/writer, the machine offers, health
   and
   usage reads, and a card's or an Orchestrate run's launch and stop on another machine, whose outbound calls go to remote dashboards and remote boards and are
   part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its in-memory cache, the label bootstrap,
-  the read-only `trackers` route and `tracker-sync.json`'s reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
+  the read-only `trackers` route and the tracker sync intervals' reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
   guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
   cache, the fourteen read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions`, `/issue/:key/thread`, `/statuses`
-  and `/issue/:key/transitions` among them — `jira.json`'s seven guarded write routes, `POST /api/jira/boards`,
+  and `/issue/:key/transitions` among them — the Jira settings' seven guarded write routes, `POST /api/jira/boards`,
   `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order`, in `jira-write.controller.ts`, the mentions POSTs `POST
   /api/jira/mentions/sweep` (which only checks now and writes nothing),
-  `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard` (which write `settings/jira-mentions.json`), beside the writes to Jira itself,
+  `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard` (which write the mentions collections), beside the writes to Jira itself,
   `POST /api/jira/issue/assign`, `/issue/transition` and `/mentions/reply` (the reply comment, on a person's click), and the persisted link store `JiraLiveService` (every session linked to a ticket key, live and ended,
   kept across a restart),
   → [docs/subsystems/jira.md](subsystems/jira.md)), `gitlab/` (the read-only GitLab client, the MR poller and its cache, `GET /api/gitlab`,
   `POST /api/gitlab/sweep` and `POST /api/gitlab/sync`, → [docs/subsystems/gitlab.md](subsystems/gitlab.md)) — those four are the outbound-calling
   modules, and the ONLY four —
   `orchestrator/` (a read-only
-  view of the run-state directory, plus the in-memory watchdog and starting-run records, the remote-run derivation over the tracker cache, the two files the
-  server does write, and `POST /api/trackers/sync`, which writes the third), `hub/` (four read-only Lookout widgets at `/api/hub/widgets` via
+  view of the run-state directory, plus the in-memory watchdog and starting-run records, the remote-run derivation over the tracker cache, the one file the
+  server does write, `pause-control.util.ts`'s, and `POST /api/trackers/sync`, which writes the database), `hub/` (four read-only Lookout widgets at `/api/hub/widgets` via
   `lookout-widgets`, no actions), `releases/` (`GET /api/releases`, this checkout's release tags for the rail's version chip — read-only, git only — not an
   outbound-calling module), `tick/` (`tick.json`'s reader/writer and the three `/api/ticks` routes — read-only on `~/.backlog-manager/tick/`, not an
-  outbound-calling module either), `settings/` (`settings/timezone.json`'s reader/writer and `GET`/`POST /api/settings/timezone`, the board's one shared
+  outbound-calling module either), `settings/` (the `timezone` setting's reader/writer and `GET`/`POST /api/settings/timezone`, the board's one shared
   time zone, `settings/review.json`'s through `GET`/`POST /api/settings/review`, the reviewer, and `settings/headless.json`'s through
   `GET`/`POST /api/settings/headless`, the orchestrator's plugin allowlist),
   `registry/`, `static.ts` (serves `client/dist` only when built), `security.ts`, `allowed-hosts.ts` (the Host allowlist every
   route is gated by), `origin.guard.ts` (`SameOriginPostGuard`, the content-type and origin check every module's POSTs carry),
   `git-run.util.ts` (`runGit`, the one way this server runs git), `atomic-write.util.ts`
-  (`writeJsonAtomic`, the one way this server replaces a JSON file it owns), `outbound.util.ts` (`numberHeader`, `transportMessage` and `boundedWait`, the
+  (`writeJsonAtomic`, the one way this server replaces a JSON file it owns — now `tick.json`, `review.json`, `headless.json` and the control files), `outbound.util.ts` (`numberHeader`, `transportMessage` and `boundedWait`, the
   request helpers the GitHub, Jira and GitLab clients and pollers share, plus `startDeadline`/`raceDeadline`, the one request deadline those three clients,
   the remote board and the usage reader race against, and `releaseBody`, the one way an unread response body gives its socket back — pure, with no `fetch`
   of its own, so not an outbound-calling module).

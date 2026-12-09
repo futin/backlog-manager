@@ -61,7 +61,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   machine`. No card mixes browser and host — which is why `Claude Agents` was two cards and why `open dashboard ↗` sits beside the per-device field supplying its
   href. The `General | Dashboards` `Segmented` in the band writes the same `settingsScope` as the rail's tree (spec §3 overrides "the rail is the only switch" for
   this page, and only this one; Runs' four pages — History, Watchdog, Ticks, Settings — and Jira's are still the rail's alone). `Opens on` is a `Segmented`, not a select (decision 64). A host
-  card may also sit on a source's own settings page — GitHub › Settings' `Sync` (each repo's sync interval), as Jira › Setup holds `jira.json`'s — and `.set-cols`
+  card may also sit on a source's own settings page — GitHub › Settings' `Sync` (each repo's sync interval), as Jira › Setup holds the Jira settings' — and `.set-cols`
   survives only on GitHub › Settings, Jira › Setup and Runs › Settings. One `RailTree` renders every tree — Files, GitHub, Jira, Runs and Settings, five call sites; `SECTIONS`/`Section`
   live in `client/src/lib/sections.ts` because the rail reading `useSettings` closed a cycle with `lib/settings.ts`. Why:
   [invariants.md](docs/subsystems/invariants.md#settings-is-two-pages-the-card-is-the-scope)

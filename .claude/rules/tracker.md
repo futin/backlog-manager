@@ -88,7 +88,8 @@ paths: ["server/src/tracker/**"]
   hook, from `GithubSource.list` and from `POST /api/trackers/sync`. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
   cold-boot sync (`live`); `sweep` syncs only DUE repos (`due`) — `15s` every tick with no clock check, `1m`/`5m` once the interval has elapsed since
   `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(repo)`, read fresh per call from
-  `settings/tracker-sync.json` (`sync-config.util.ts`, `BM_TRACKER_SYNC_FILE`), every missing or invalid entry reading `15s`. Why:
+  the `trackerSync` collection (`TrackerSyncRepository`, one document per repo; `settings/tracker-sync.json`, `sync-config.util.ts`, `BM_TRACKER_SYNC_FILE`, is only
+  the first-boot import's source), every missing or invalid entry — and an unavailable database — reading `15s`, so the poller keeps sweeping (a sweep reads GitHub). Why:
   [invariants.md](docs/subsystems/invariants.md#the-github-token-never-leaves-the-server-and-the-poller-is-armed-only-while-something-is-connected)
 - **The tracker, Jira, pull-request, GitLab and Jira-mentions caches are the five caches in this server whose age is a rendered value.**
   In memory, per repo, lost on restart, rebuilt by the first sync; it
@@ -147,8 +148,10 @@ paths: ["server/src/tracker/**"]
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
   in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry exists — then
-  writes, `arm()`s and returns `summary(repo)`. The write itself answers one more 409, for any interval: a `tracker-sync.json` that exists but does not parse
-  is refused (`SyncConfigUnreadableError`) and left untouched, never replaced by the one key being written (#270); a MISSING file is still written fresh. `RemoteRunsService` drops `off` repos before deriving. Why:
+  writes, `arm()`s and returns `summary(repo)`. The sync check answers 503 `database unavailable` — never the 409 `sync is off …` sentence, because the repo is not
+  known to be off — on every tracker write path and from `plan()` (the item goes to `blocked` with that reason); the write itself answers one more 503 for any
+  interval while the import of a `tracker-sync.json` that exists but does not parse is refused (`<file> cannot be imported: <reason> — fix the file and restart;
+  nothing was written`, #270), and one document per repo keeps a repo name's `.` addressable. `RemoteRunsService` drops `off` repos before deriving. Why:
   [invariants.md](docs/subsystems/invariants.md#a-repo-whose-sync-is-off-refuses-every-write-path-and-cannot-be-switched-off-under-a-live-or-paused-run)
 - **The board's pull-request writes are merge, auto-merge and update-branch, nothing else, and each re-reads the PR.** `PullsController`
   (`server/src/tracker/pulls.controller.ts`) serves `GET /api/prs` (unguarded), `POST /api/prs/refresh` `{ repo? }` (guarded, a READ that forces the named repo, or every repo the list reads, past its TTL through `forceRefresh` — joined when a read is out, not past a `graphql` sleep, 400 → 404 → no token → read) and `POST /api/prs/merge` `{ repo, number, method, headSha }`, `/auto-merge`

@@ -77,11 +77,10 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 ### What the container mounts
 
 `~/.backlog-manager` and the project tree come in **read-only**, at their host paths, because the registry stores absolute host paths and they have to mean the
-same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only place the server itself writes — the watchdog config, the pause
-or stop request a live run reads back, and each tracker repo's sync interval (`tracker-sync.json`). The image also carries `git` and a system-config
-`safe.directory` — see Failure modes. The server's other settings files —
-`gitlab-sync.json`, `jira.json`, `jira-links.json`, `jira-mentions.json`, `tick.json`, `dashboards.json`, `timezone.json`, `review.json` and `headless.json` —
-live in that same directory, for the same reason. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
+same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause
+or stop request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state moved to
+MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git` and a system-config
+`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. The three files above live in that directory, for the same reason. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
 for both the server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →

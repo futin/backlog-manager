@@ -222,7 +222,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   only the card reads it, as `queuedReading`'s `'live' | 'stale' | null`. A `files` project makes no label call on any path. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratorqueued-is-a-plan-never-a-claim)
 - **The server's `orchestrator/` module is a read-only view of the run-state directory**, save the two files it writes there (`pause-control.util.ts`,
-  `watchdog-config.util.ts`) and the third, which `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
+  `watchdog-config.util.ts`) and, in the database, the tracker sync intervals `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
   `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads first. `trackerCandidates` never calls it. The
   sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427),
