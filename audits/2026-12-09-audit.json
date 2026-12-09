@@ -1,0 +1,2135 @@
+{
+  "schema": 1,
+  "runId": "20261209T201954-a724999",
+  "repo": "/Users/andrejajevtic/Documents/custom-projects/backlog-manager",
+  "scope": ".",
+  "commit": "a7249997f06d188077034c0a10b869c4ea2703cf",
+  "date": "2026-12-09",
+  "tier": "deep",
+  "serial": false,
+  "mode": {
+    "runtime": {
+      "mode": "delta"
+    }
+  },
+  "dims": {
+    "run": [
+      "runtime"
+    ],
+    "skipped": [
+      {
+        "dim": "architecture",
+        "reason": "not requested"
+      },
+      {
+        "dim": "fe-be",
+        "reason": "not requested"
+      },
+      {
+        "dim": "db",
+        "reason": "not requested"
+      },
+      {
+        "dim": "tests",
+        "reason": "not requested"
+      },
+      {
+        "dim": "docs",
+        "reason": "not requested"
+      },
+      {
+        "dim": "bugs",
+        "reason": "not requested"
+      },
+      {
+        "dim": "security",
+        "reason": "not requested"
+      }
+    ]
+  },
+  "priorReport": "/Users/andrejajevtic/.audit-manager/improve/20261209T201846-runtime-a724999/wt-r1/audits/2026-12-06-audit.md",
+  "reportPath": "/Users/andrejajevtic/.audit-manager/improve/20261209T201846-runtime-a724999/wt-r1/audits/2026-12-09-audit.md",
+  "overall": {
+    "grade": "B",
+    "bump": false,
+    "score": 75
+  },
+  "census": {
+    "files": 1250,
+    "loc": {
+      "total": 349139,
+      "source": 107052,
+      "docs": 10134
+    },
+    "topLanguages": [
+      [
+        "ts",
+        138164
+      ],
+      [
+        "tsx",
+        86611
+      ],
+      [
+        "mjs",
+        50934
+      ],
+      [
+        "md",
+        40979
+      ],
+      [
+        "json",
+        14009
+      ]
+    ],
+    "deadCode": {
+      "applicable": true,
+      "tools": {
+        "knip": "ran",
+        "jscpd": "ran"
+      }
+    },
+    "stamps": []
+  },
+  "notCovered": [
+    "architecture, fe-be, db, tests, docs, bugs, security: not requested (this run audited runtime only)",
+    "62 prior findings carried `not re-checked — dimension not run`",
+    "Monorepo (pnpm workspace): audited the whole repo root, not one package"
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "runtime": {
+      "grade": "B",
+      "score": 75,
+      "C": 0,
+      "I": 1,
+      "M": 4,
+      "buckets": {
+        "inScope": 513,
+        "changed": 513,
+        "dependents": 0,
+        "sample": 0,
+        "skipped": 0,
+        "dispatched": 513,
+        "read": 24,
+        "listed": 287,
+        "changedNotRead": 202,
+        "neverCovered": 168,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.111,
+        "sampleOldest": null
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261205T154112-11f01ec-1",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog-retro/tools/lib/paths.mjs",
+      "line": 81,
+      "claim": "A fix reached one copy of a rule and missed the other. Two skill tools find a session's transcript under ~/.claude/projects. backlog.mjs's transcriptFiles (:1637) checks every project directory, on purpose: its comment (:1612-1620) says the slug rule \"is undocumented and Claude Code owns it\". The retro's readDriver (driver.mjs:45) instead builds the directory name with claudeProjectKey, which swaps only `/` and `.` for `-`. On this machine the name it builds does not exist, so every run's driver cost comes back `not-found`.",
+      "evidence": "Claude Code also turns `_` into `-`. `ls ~/.claude/projects` shows `-home-futin-ubuntu-custom-projects-backlog-manager`, and no directory containing `futin_ubuntu` exists. claudeProjectKey('/home/futin_ubuntu/custom-projects/backlog-manager') gives `-home-futin_ubuntu-…`. driver.mjs:50-54 then reads the ENOENT as \"a run driven from another machine, or one Claude Code has pruned\". retro-lib.test.mjs:20-21 tests only paths without underscores. The two copies also disagree on the config root: backlog.mjs:1669 honours CLAUDE_CONFIG_DIR, and retro paths.mjs:50 does not.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/lib/paths.mjs",
+          "v": "adafd3d51f62642a2777f483d43d3fb772dc6604"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-1",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/pulls.service.ts",
+      "line": 541,
+      "claim": "When the 60 s TTL has run out, `GET /api/prs` (and the hub `prs` tile, which uses the same `list()`) waits on `checksFromActions`. That function awaits `readActions` for each refused-rollup row one after another, so the request takes one GitHub round trip per open PR on a fine-grained PAT. With a stalled GitHub it takes up to `GITHUB_TIMEOUT_MS` per row. The #709 ETag memo removed the rate-limit cost but not the wait.",
+      "evidence": "`build` awaits `refresh` → `read`, and `read` awaits `checksFromActions` at :713 before it answers. The loop at :530-546 awaits each row's `readActions` (parallel `workflowRuns`+`commitStatus`, then `runJobs`) before the next row starts. Even a 304 is a full round trip. The list reads up to 100 PRs, and the comment at :495 says every row on a private repo with a fine-grained PAT takes this path. At 25 open PRs and about 250 ms per round trip, the `PullRequestsProvider` poll that lands after the TTL takes about 6 s. With GitHub stalled it takes up to 25 × 10 s (github.client.ts:46). The serial order is there only to stop at the first limit (`stopped`). A small concurrency pool that keeps that stop flag would keep the stop.",
+      "failureScenario": "With a fine-grained PAT on a private repo and ~25 open PRs, the first PR-list poll after the 60 s TTL waits ~6 s (one GitHub round trip per PR, serially); if REST stalls while GraphQL answers, up to 25 × 10 s.",
+      "verification": "`list()`/hub `prs` → `build` awaits `refresh` → `read` (pulls.service.ts:229-237, 666-677), and no stale copy is served while the refresh runs. `read` awaits `checksFromActions` at :713 before it stores rows, and that loop (:530-546, documented as \"Sequential across rows\") awaits each refused row's `readActions` before the next starts: parallel `workflowRuns`+`commitStatus` (304s are still round trips), then `runJobs`. So latency after the TTL is N serial round trips. A timeout gives status 0, which is 'failed', not 'limited', so it doesn't set `stopped`, and each row can take up to GITHUB_TIMEOUT_MS = 10 s (github.client.ts:46). One caveat: the 25×10 s worst case needs the GraphQL list read to succeed while REST stalls. A full GitHub stall fails the list read first and returns early.",
+      "status": "new",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/tracker/pulls.service.ts",
+          "v": "9a2b20d33721616adb97f070f2aaba0d91b0f9a2"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-2",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 1632,
+      "claim": "POST /api/agents/stop removes the label from each queue item one at a time and waits for all of them before it spawns the `--abort` session. So the time until the run actually ends grows with queue length times GitHub latency, and each step can wait up to the GitHub client's 10 s deadline.",
+      "evidence": "`unqueue` runs `for (const entry of run.queue) { … await lookup.writer.queue(…) }` with one `removeLabel` call per never-claimed item (each bounded by `GITHUB_TIMEOUT_MS = 10_000`, github.client.ts:46), and `stop()` waits for it at :1594 before `spawnAbort` at :1596. A tracker run that drains the whole groomed queue (no `--max`) with 20 unclaimed items takes about 20 × ~0.5 s ≈ 10 s on a healthy API. During a GitHub slowdown or outage it takes up to 20 × 10 s ≈ 200 s. All that time the person's Stop request hangs and the driver keeps working, even though the docblock (:1622) says the `--abort` session repeats this same sweep anyway.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts",
+          "v": "7ab00769471940245fb5aa53be3728ad4877557b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-3",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/pulls.service.ts",
+      "line": 650,
+      "claim": "Every PR list read past the 60 s TTL runs the Actions fallback (`checksFromActions`, :502-525) again for every row whose rollup was refused. It works through the rows one at a time and caches nothing per headSha, so a PR whose head has not moved is read again every minute. The comment at :495 says the rollup is refused to every fine-grained PAT on a private repo, so on that setup every open PR takes this path. That hits `GET /api/prs` and the hub `prs` tile, which the shell's `PullRequestsProvider` polls every 60 s on every page while a GitHub project is registered.",
+      "evidence": "Each refused row costs `workflowRuns` + `commitStatus` + one `runJobs` per (workflow, event) pair (`readActions`, :545-548), and the list reads up to 100 PRs (`pullRequests(first: 100)`, pulls.query.ts:89). With 25 open PRs and 2 workflows each that is about 100 REST requests a minute, or about 6,000 an hour. That is over GitHub's 5,000/h REST budget, which the issue poller and merge/update-branch also spend, so the REST pool runs out and those calls get refused. The `GET` itself also gets slower with every PR, about 2 GitHub round trips each, and up to 2×`GITHUB_TIMEOUT_MS` (10 s) per row when GitHub stalls.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/pulls.service.ts",
+          "v": "9a2b20d33721616adb97f070f2aaba0d91b0f9a2"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-4",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 504,
+      "claim": "Archived runs and their sidecars (`logs/` transcripts, `reviews/`, `verify/`, `prompts/`) are moved under `<projectDir>/runs/<stem>/` at every `init`. Nothing prunes them and there is no retention setting, so the orchestrator home grows with every run. It stops only when the disk is full, and then `init`'s `writeRunAtomic` and the server's settings writes start failing.",
+      "evidence": "`archiveSidecars` only moves and renames; no `rmSync` touches `runs/` anywhere in the file. Measured on this machine: `~/.backlog-manager/orchestrator` is 213 MB, and backlog-manager's own `runs/` is 143 MB for 20 runs from 2026-09-19 to 2026-10-30, about 7 MB per run (largest single `logs/` is 3.8 MB).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "d6026f4ade63b3ee2fd2a5c697bc577605bd60d0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-5",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/api.md",
+      "line": 261,
+      "claim": "api.md says there are \"Twelve read routes under `/api/jira`\" and lists them without `GET /api/jira/statuses` or `GET /api/jira/issue/:key/transitions`. There are now fourteen. docs/overview.md:106, docs/overview.md:198 and README.md:542 repeat \"twelve\"",
+      "evidence": "server/src/jira/jira.controller.ts has 12 @Get routes, including statuses (:122, added in #679) and issue/:key/transitions (:159, last changed in #684). server/src/jira/mentions.controller.ts adds 2 more, mentions (:71) and issue/:key/thread (:187). No in-scope doc mentions /statuses or /transitions",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/api.md"
+        },
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-6",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/archive/ArchiveView.tsx",
+      "line": 159,
+      "claim": "A fix reached one copy and missed the other. BoardView and ArchiveView each keep their own copy of the same item-surface derivations, with no shared home in lib/, even though .claude/rules/board.md:248 says \"Every derivation has one home in lib/\". One fix has already landed on the Board copy and missed the Archive copy.",
+      "evidence": "The \"re-find the open item in the fresh payload\" rule (`const openItem = open === null ? null : (all.find(...) ?? open)`) was added to BoardView in #368 (89449e00). ArchiveView did not get it until #383 (e46e79fb, \"fresh Archive modal\"), and #383 needed a new test because Archive's modal kept showing the stale snapshot. ArchiveView.tsx:156-158 itself calls it \"BoardView's #367 rule, applied to the second surface\". Other derivations are still restated in both files with no shared home: the fail-open `projectValue` (Board:228 / Archive:173), the title search needle (Board:303 / Archive:194), the `unreachable: ${p.name} — no backlog/ at ${p.path}` warnings line (Board:422 / Archive:217), `runBlockFor` = `runClaimBlock(...) ?? itemSyncOff(...)` (Board:513 / Archive:233), `hues` (Board:221 / Archive:166) and the COLUMNS table. The next rule change to any of them has to be made in both places by hand.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/components/archive/ArchiveView.tsx",
+          "v": "0878f3d360632079143ffacacc58edc2908daf68"
+        },
+        {
+          "path": ".claude/rules/board.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-7",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/App.tsx",
+      "line": 266,
+      "claim": "Bug traced to structure. The rules for which section the shell shows (the provisional settle, the source-row fall, the Jira fall, and dropping the ticket from the address) live as separate passive effects inside AppShell, not in one reducer or lib function. They have already raced a reader's click, and each effect now has to remember the same hand-copied guard.",
+      "evidence": "test/ui/section-settle-race.test.tsx:7-12 records a real bug: a Runs click that landed between the projects answer's commit and its settle effect lost to the effect's stale-closure `change('files')` (18 of 40 runs under parallel load). The fix is the `intent` ref (App.tsx:233), and its staleness check is now repeated in three effects: :266 (settle), :306 (Jira fall) and :343 (address rule, added in #580). An earlier bug in the same effects was #435 (\"guessed github section key persisted\"). Because the rules sit in effects, the only way to test them is to mount AppShell, and the race suite has to swap React's scheduler for `scheduler/unstable_mock`. A future effect that forgets the `intent.current` check brings the race back.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/App.tsx",
+          "v": "600cc5a68a7f422c04fba902a2d49d10a90c4a9e"
+        },
+        {
+          "path": "test/ui/section-settle-race.test.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261129T000000-nogit-12",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/ui/TreeMark.tsx",
+      "line": 19,
+      "claim": "A fix reached some copies and missed others. The path-basename helper `projectLabel` (lib/project-label.ts:18) was lifted into lib to end hand copies, and RepoMark has since been moved onto it after its own copy drew an empty chip for `/` (#644, RepoMark.tsx:9). Three hand copies still remain, and no guard stops more from appearing.",
+      "evidence": "TreeMark.tsx:19-21 `dirName` is a byte-identical copy of `projectLabel`. JiraLaunchSheet.tsx:387 (`baseOf`) and lib/jira-branch-choice.ts:32 (`launchFootLine`) each re-derive it with `.replace(/\\/+$/, '').split('/').pop() \\|\\| p`. test/guards/one-home.test.ts RULES (#658) pins the POST init, clipboard, review label and settings error row, but not the path tail, so the copy that already caused the RepoMark bug is not guarded. This breaks board.md's \"Every derivation has one home in lib/\". (was client/src/components/ui/RepoMark.tsx:13)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-11-29",
+      "cited": [
+        {
+          "path": "client/src/components/ui/TreeMark.tsx",
+          "v": "6b3922ebfea539c608a799f5165fa4333e291709"
+        },
+        {
+          "path": "client/src/components/ui/RepoMark.tsx",
+          "v": "465efeba81646d8c81996ad0c76a9ca0aa31150c"
+        }
+      ]
+    },
+    {
+      "id": "F-20261129T000000-nogit-27",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/review-copy.ts",
+      "line": 131,
+      "claim": "Dead code. reviewButtonLabel has had no production caller since #579, but the suite still tests it, so a wording change to it passes while the live labels come from somewhere else",
+      "evidence": "Repo-wide grep: the only references are its own definition and test/gitlab/review-copy.test.ts:90-99. The three components (NextRow.tsx:127, ReviewMenu.tsx:152, JiraLaunchSheet.tsx:373) now call reviewHalfLabel, so the hand-copied ternary half of the original claim is fixed. The dead export is unchanged since last report. (was client/src/lib/review-copy.ts:119)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-11-29",
+      "cited": [
+        {
+          "path": "client/src/lib/review-copy.ts",
+          "v": "95751d594eeec1d67e5ccc268129d8d2714a6393"
+        },
+        {
+          "path": "test/gitlab/review-copy.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-8",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/tracker.ts",
+      "line": 252,
+      "claim": "Dead code. The whole POLL-meter cluster has had no production caller since the #473 restyle removed the chip meters, yet comments still describe it as live and later work kept it in sync",
+      "evidence": "Callers: rowReading, sweepReading and sweepProgress (tracker.ts:123-257) and jiraPollReading and boardPollReading (client/src/lib/jira-boards.ts:92-110) appear only in test/tracker/tracker-lib.test.ts and test/jira/jira-lib.test.ts. `git log -S` shows 9cd26821 (#473) deleted their last component calls. The `.fraction` from callsReading and JIRA_SWEEP_CALL_CEILING (client/src/lib/jira.ts:26) are likewise read by no component. Wrong comments: tracker.ts:65 says \"the chip's bar fraction, its overdue threshold ... all read this\", and jira-boards.ts:101 says \"The chip's POLL meter is this reading on soonestBoard\". Neither meter exists, but #657 still re-derived constants for these readers.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/tracker.ts",
+          "v": "a1a508a546ecdcfd24a20c13cd051df3ace21508"
+        },
+        {
+          "path": "client/src/lib/jira-boards.ts",
+          "v": "729a13ccd3b565b82add7b11689e978098974364"
+        },
+        {
+          "path": "client/src/lib/jira.ts",
+          "v": "917adb2720b99c71fbc87ad03286b4344c400cbb"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-9",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/jira-list.ts",
+      "line": 254,
+      "claim": "A fix reached one twin and missed the other. A fix to runLabel was not carried into runOptionLabel, so the List's Run filter names a session differently from the row it filters",
+      "evidence": "runLabel (client/src/lib/jira-sessions.ts:251-262, the List row's label at JiraSessionList.tsx:324) prefers link.skillAtSpawn, reads a missing skill as 'deleted skill' (\"its bare s_… id told a person nothing\"), and labels triggerOnly reviews. runOptionLabel (jira-list.ts:254-262, used at :309) has none of these. A deleted skill's filter option shows the raw s_… id, and a renamed skill's option shows today's name while its rows show the name it had at spawn. No test ties the two functions together.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/jira-list.ts",
+          "v": "71e4d9e954f3375cc1863726495b3cee2e3148d6"
+        },
+        {
+          "path": "client/src/lib/jira-sessions.ts",
+          "v": "0a53e50a1620d3dab386595adfbc6aac78c1f08b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-10",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/jira-boards.ts",
+      "line": 35,
+      "claim": "A twin with no guard tying the copies. The Connection card hard-codes the Jira poller's tick as the literal \"15 s\" twice, and #661 (\"tie every hand-copied twin to its original by a shared home or a guard\") missed both",
+      "evidence": "jira-boards.ts:35 has `${armed ? 'every 15 s' : 'idle'}` and client/src/components/jira/JiraConnectionGroup.tsx:59 has `data.armed ? '15 s' : 'idle'`. Both restate JIRA_POLL_MS (shared/types.ts:605, = TRACKER_POLL_MS), which useJira's floor now derives from. test/jira/jira-lib.test.ts:867-870 pins the literal string itself, not the constant, so if the server tick changes the card misreports its cadence and no test fails.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/jira-boards.ts",
+          "v": "729a13ccd3b565b82add7b11689e978098974364"
+        },
+        {
+          "path": "client/src/components/jira/JiraConnectionGroup.tsx",
+          "v": "2f33c981763727bcdbfdb468fe3ff0fab31c590a"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "9b53d54bc647ebf4cb462b7ce965445831763a07"
+        },
+        {
+          "path": "test/jira/jira-lib.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-11",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/gitlab/gitlab.client.ts",
+      "line": 125,
+      "claim": "A fix reached some copies and missed another. The setTimeout/AbortController deadline race is still hand-copied in five clients, even though #655 moved the other outbound helpers into server/src/outbound.util.ts. The \"release an unread body, it holds its socket\" fix (#643) went into two of the copies but not into GitLab's refused-redirect path.",
+      "evidence": "The five copies are jira.client.ts:232, gitlab.client.ts:103, tracker/github.client.ts:459, agents/dashboards/usage.service.ts:74 and agents/dashboards/remote-board.util.ts:47. outbound.util.ts:5-7 says copies drifted and \"a fourth hand copy would reproduce that\", but it exports only numberHeader, transportMessage and boundedWait, not the deadline. usage.service.ts:85-87 and remote-board.util.ts:57-59 call `await res.body?.cancel()` before throwing. gitlab.client.ts:125 (`text: redirected ? '' : await res.text()`, under `redirect: 'manual'`) neither reads nor cancels a 3xx body. The poller records that redirect as unanswered (poller.service.ts:596/666/694) and asks again on every sweep. So a configured site that redirects, for example to a sign-in page or another canonical host, leaves one socket held until GC on each call of every sweep.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/gitlab/gitlab.client.ts",
+          "v": "947dcb2f277acf386ba93a43dcd24155187e45cc"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-12",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 1582,
+      "claim": "orchestrate.mjs keeps its own private copy of extractSection, even though it already imports from the drift-lib.mjs beside it, which exports an identical extractSection. So the gate (gateTask :1600, gateBug :1623, Done when :1726/:2799/:6370, Outcome :638) and the plan hash/drift (planSection in drift-lib) read `## Plan` / `## Fix` through two separate functions that nothing ties together. A change to one can again leave the gate and the hash disagreeing, which is the drift the 2026-10 Important finding reported.",
+      "evidence": "Line 40 already has `import { planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs'`, and drift-lib.mjs:57 `export function extractSection` has the same body as orchestrate.mjs:1582-1590. The header's \"standalone\" reason (lines 20-28) only covers skills/backlog/tools/, not the copy beside this file. The two have already drifted once: before #639/#648, both had to be patched (commit d032c745 \"in the gate and drift\") after the gate refused `## plan` items that the board called groomed. drift-lib.test.mjs:213 tests only drift-lib's copy and orchestrate.test.mjs:1506 tests only the gate's. No test checks one against the other, unlike the byte-equality guard drift-lib.test.mjs keeps on its own two copies.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "d6026f4ade63b3ee2fd2a5c697bc577605bd60d0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-13",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog-retro/tools/retro.mjs",
+      "line": 423,
+      "claim": "Dead code. retro.mjs re-exports orchHome, retroHome, registryFile and claudeProjectsRoot \"so the CLI's own contract … is visible from one import in tests and in later tasks' modules\", but no module imports retro.mjs.",
+      "evidence": "A repo-wide search finds retro.mjs only as a spawned script: retro.test.mjs:14 uses it as SCRIPT, and backlog.test.mjs:3814 lists it as a CLI source. retro-lib.test.mjs:11 imports the same four functions straight from ./lib/paths.mjs. The comment describes a contract that nothing uses.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/retro.mjs",
+          "v": "4bf7f5fe00d3229fd5fd5d144473b49da0ebbf22"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-14",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/agents.ts",
+      "line": 409,
+      "claim": "The response of POST /api/items/review is typed by hand as { id: string; inReview: boolean } on both sides instead of in shared/types.ts. Its twin route POST /api/items/plan-review uses the shared ItemPlanReviewResult on both sides. This is the same pattern as the dispatch-pr-resolve response that was fixed since the last report.",
+      "evidence": "client/src/lib/agents.ts:409-410 is liftReview(): Promise<{ id: string; inReview: boolean }> with unwrap<{ id: string; inReview: boolean }>. server/src/items/items-write.controller.ts:282 is review(): Promise<{ id: string; inReview: boolean }>. Compare items-write.controller.ts:301 planReview(): Promise<ItemPlanReviewResult> and agents.ts approvePlan(): Promise<ItemPlanReviewResult>. Also reported by a second shard: items-write.controller.ts:282 declares `Promise<{ id: string; inReview: boolean }>` and `liftReview` (agents.ts:409-411) repeats `{ id: string; inReview: boolean }`. Its twin route `plan-review` uses the shared `ItemPlanReviewResult` on both sides (items-write.controller.ts:301, agents.ts:388).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/agents.ts",
+          "v": "21383bac387e43e268e4512f06bf4aa48ec4db51"
+        },
+        {
+          "path": "server/src/items/items-write.controller.ts",
+          "v": "115565fe93a17ead70339dbe08afd92caf24b721"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-15",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/jira-api.ts",
+      "line": 412,
+      "claim": "The client does not use the shared JiraMentionReplyAnswer for POST /api/jira/mentions/reply. It re-declares the posted shape { id: string; url: string } by hand, in the postJiraReply return type and again at client/src/hooks/useJiraMentions.ts:39 (JiraReplyWrite). If the server renames or widens `posted`, the compiler on the client does not catch it; it only shows at runtime as 'malformed response'.",
+      "evidence": "shared/types.ts:1502 exports JiraMentionReplyAnswer = JiraMentionsConfigured & { posted: { id: string; url: string } }, and server/src/jira/mentions.controller.ts:149 returns it. grep finds no import of JiraMentionReplyAnswer anywhere in client/src. jira-api.ts:412 and :416-420 rebuild { id, url } with hand-written field checks.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/jira-api.ts",
+          "v": "18eda5427c382f2c0e20b110be7355c5d6921c47"
+        },
+        {
+          "path": "client/src/hooks/useJiraMentions.ts",
+          "v": "a31cdfcc47df6df75cfecab0e0b26144efb70e15"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "9b53d54bc647ebf4cb462b7ce965445831763a07"
+        },
+        {
+          "path": "server/src/jira/mentions.controller.ts",
+          "v": "3894b05df87a152a7e7198f4557ffd09da6997f4"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-16",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/headless-plugins.ts",
+      "line": 9,
+      "claim": "The plugin that is always kept in headless sessions is a client literal, HEADLESS_LOCKED_PLUGIN = 'backlog-manager', separate from the tool's const HEADLESS_ALWAYS_KEPT = 'backlog-manager' in skills/backlog-orchestrate/tools/orchestrate.mjs:7602. It is not in shared/agent.ts beside the other headless constants, so test/guards/headless-twin.test.ts does not pin it. If the kept plugin is renamed in one place, the Settings card shows a locked chip for a plugin that headlessDenyMap really switches off, or lets a person remove the one that is kept.",
+      "evidence": "shared/agent.ts:1147-1157 shares DEFAULT_HEADLESS_PLUGINS, HEADLESS_PLUGIN_SHAPE and HEADLESS_PLUGINS_MAX with the twin guard, but has no always-kept constant. orchestrate.mjs:7643 headlessDenyMap skips `name === HEADLESS_ALWAYS_KEPT`. headless-plugins.ts:12-30 draws it first, locked, and never removes it.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/headless-plugins.ts",
+          "v": "a4263f21abd97ab0898d88d23422f90dd8523dfd"
+        },
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "d6026f4ade63b3ee2fd2a5c697bc577605bd60d0"
+        },
+        {
+          "path": "shared/agent.ts",
+          "v": "3c9ec77f562d422000aab32c3422efc07225afde"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-17",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/review-lift.ts",
+      "line": 15,
+      "claim": "The Lift review confirmation spells the branch name `execute/${n}` by hand. That makes a fourth copy of the name, and the twin guard does not check it",
+      "evidence": "server/src/items/held.util.ts:12-18 says `executeBranchName` has exactly three copies (\"a change to all three files\"), pinned by test/guards/execute-held-twin.test.ts. That test does not read client/. `ItemHeld` (shared/types.ts:4079) returns only `{ branch, tree }` booleans and not the name it probed, so renaming the branch would leave the dialog naming a branch the server never checked (review-lift.ts:15,17,20,22).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/review-lift.ts",
+          "v": "cef55d4057ad25e38868c97873ae6d5fa381f2f8"
+        },
+        {
+          "path": "server/src/items/held.util.ts",
+          "v": "b71faa47ea44b963293159fb234a7e3e81c4d32c"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "9b53d54bc647ebf4cb462b7ce965445831763a07"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-18",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/config.util.ts",
+      "line": 333,
+      "claim": "The request bodies for `POST /api/jira/boards` and `/api/jira/skills` (`JiraBoardWrite`, `JiraSkillWrite`) are defined only on the server, and the client builds both by hand without a type",
+      "evidence": "JiraBoardSheet.tsx:160-166 posts `{ id, name, interval, roots, queries }` and JiraSkillsGroup.tsx:185,194 posts `{ id, name, prompt, group }` as plain literals through `postJson`. If the server renames or adds a field, both sides still compile and the mismatch only shows up as a 400 at runtime. Every response type on these routes is already in shared/types.ts.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/jira/config.util.ts",
+          "v": "900d2b561daa84246921fed991d9c20a33252741"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-19",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/hub/hub-widgets.ts",
+      "line": 93,
+      "claim": "The hub's `run` tile re-derives the \"crashed\" rule inline (`run.status === 'running' && !run.fresh`) instead of sharing the board's predicate",
+      "evidence": "It duplicates client/src/lib/run-watchdog.ts:84 `isCrashed`, which `runStatusChip` (client/src/lib/run-stage.ts:289) reads. Neither copy is in shared/, so the server cannot import the client's. If the rule changes, the Lookout Orchestrator tile and the Runs page will label the same run differently.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/hub/hub-widgets.ts",
+          "v": "91f31e38c45aa14802eb047471c7642ec781f397"
+        },
+        {
+          "path": "client/src/lib/run-watchdog.ts",
+          "v": "01749d8b7c0e868d9f9d04f796b0ce90b976594d"
+        },
+        {
+          "path": "client/src/lib/run-stage.ts",
+          "v": "4cd67394e037e76abd71bba056ca76166df9684e"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-2",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/database/migration.service.ts",
+      "line": 119,
+      "claim": "`whenReady()` adds a resolver to `state.waiters` on every call, and the array only empties when the store becomes ready (:403). GET /api/jira/issue/:key calls it once per request, through `JiraLiveService.whenReady()`, so while the `jira-links` store stays not-ready every issue open leaves behind a resolver that never runs. An import refused for a bad file stays not-ready for the rest of the process's life, because `scheduleRetry` (:157) skips refused stores and the refusal text says \"fix the file and restart\".",
+      "evidence": "jira/jira.controller.ts:162 runs `await Promise.race([this.live.whenReady(), read...])` on every issue-detail request. jira/live.service.ts:133 is `return this.migration.whenReady('jira-links')`, with no caching of the promise. migration.service.ts:119 is `return new Promise((resolve) => state.waiters.push(resolve))`. The only place that drains it is `finish()`, at :403 `state.waiters.splice(0)`. While the store is refused, or Mongo is down, the array grows by one closure plus a Promise.race reaction per request and is never freed. The likely fix is to store one promise per store instead of one waiter per call.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/database/migration.service.ts",
+          "v": "294fafe145646e278e9efcd3efe80b752133ed4c"
+        },
+        {
+          "path": "jira/jira.controller.ts"
+        },
+        {
+          "path": "jira/live.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-26",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/poller.service.ts",
+      "line": 1169,
+      "claim": "After each restart, the first tracker sweep downloads every issue and every comment the repo has ever had, including closed issues. It reads one page at a time and one repo at a time, and nothing caps how long this takes. Until the sweep reaches a repo, that repo's board items, claims and remote runs stay empty.",
+      "evidence": "Unchanged in substance. A cold sync passes `sinceFor(state.hwm)` and `sinceFor(state.commentsHwm)`, both null (:1169, :1229). `issues()` asks for `state=all` (github.client.ts:190). The page loops at :1194-1203 and :1233-1241 run until GitHub has no next page, and the comment at :1166 now says this is \"unbounded on purpose (#712)\". `sweep()` syncs repos one after another. The comment at :456 cites the 2¾-minute restart. Memory is now reduced: `cachedComment` (:186) blanks every body except claim and attention ones. (was server/src/tracker/poller.service.ts:1051)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/poller.service.ts",
+          "v": "1138765a16978382b00cee904e20ff9bc14808c6"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-3",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/remote-runs.service.ts",
+      "line": 77,
+      "claim": "Every open board polls `GET /api/orchestrator/runs` every 5 s, and each poll rebuilds the remote-runs list from scratch. It lists every project's archived-run directory and re-parses every claim and attention comment in every connected repo's cache. The cost grows with all run and claim history, never shrinks, and is paid again per poll per tab with no cache.",
+      "evidence": "orchestrator.controller.ts:94 calls `remoteRuns.list(now)` on every runs read. :77 calls `orchestrator.localRunIds()`, which runs `readdirSync`/`readFileSync` on each project's run.json and lists `runs/` (orchestrator.service.ts:446-472). :88 sends `poller.comments(repo)`, which holds every claim comment since the cold sync, through `deriveRemoteRuns` → `claimsByIssue` → `parseClaim` per comment (claim.ts:327-339). It then scans the comments again for attention entries (remote-runs.util.ts:383-391). Nothing is memoised on a cache version or `polledAt`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/remote-runs.service.ts",
+          "v": "cb45f6032bccaebd088a44ec9359d51df730a455"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-4",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 514,
+      "claim": "`GET /api/orchestrator/archive` reads and parses every archived run file in full, tails included, with synchronous `readFileSync` + `JSON.parse` on the request thread. It strips the tails only afterwards. The work grows with every run ever archived, nothing prunes the archive, and while it runs the single-threaded server answers no other request.",
+      "evidence": "`archive()` (:483) loops over every project's `archivedRunFiles` and calls `readOneRun` → `readFileSync` (:230) for each one before `toArchiveEntry` drops the tails. Measured locally: 288 archived run JSONs totalling about 2.8 MB, inside a 241 MB orchestrator home. The client fetches this on mount and on every window focus (client/src/hooks/useOrchestratorArchive.ts:28).",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts",
+          "v": "8e93731ec095eeab211ea019ec209def74a10795"
+        },
+        {
+          "path": "client/src/hooks/useOrchestratorArchive.ts",
+          "v": "4849f7904508d33ffddd94dc7210617ffcd408a3"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-20",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/items/items.service.ts",
+      "line": 158,
+      "claim": "Each board load, and every 15 s tick while any tracker project is syncing, re-reads every files project's whole store twice, synchronously and with no cache. GET /api/items (index, :121) and GET /api/projects (:158) each call scanProject on every registered project, so the same files are read twice per load.",
+      "evidence": "client/src/hooks/useBoard.ts:84 fetches both routes as one pair. The pair is re-polled every TRACKER_POLL_MS = 15_000 (shared/types.ts:598) whenever hasSyncingTracker is true. scan.util.ts:52-56 does readdirSync plus readFileSync for every .md in all nine leaves, done/ and out-of-scope/ included, on the event loop. Only the git dates are memoised (git-dates.util.ts:145). The cost grows with total archived history across all projects, and none of it changes because of the tracker poll that triggers it.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/items/items.service.ts",
+          "v": "c71ce182fcf5687f65231669c37a48c060e4b549"
+        },
+        {
+          "path": "client/src/hooks/useBoard.ts",
+          "v": "74872d60327fb5e30172ab2529e52b8bbebc9eef"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "9b53d54bc647ebf4cb462b7ce965445831763a07"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-21",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/items/sources/files.source.ts",
+      "line": 96,
+      "claim": "FilesSource.find rescans the full store of every registered project to look up one item, including projects that cannot contain the ref. It runs on each item dispatch (agents.service.ts:364 and :551 via findItem).",
+      "evidence": "resolveAllowed (:94) has already proved which project's backlog/ the real path is under. The loop still calls scanProject(project) for every registry entry until it finds a match, each time doing a synchronous read and parse of that project's whole store, done/ included, plus a fingerprint stat and possibly a git log spawn. One dispatch costs O(all items in all projects) of synchronous file I/O.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/items/sources/files.source.ts",
+          "v": "50f15790d6ef46616aff204fc16bfd14d7c47db5"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-22",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/agents/pr-resolve.service.ts",
+      "line": 156,
+      "claim": "The pr-resolve home grows by one outcome file per PR ever resolved, and nothing removes them. GET /api/agents/pr-resolve reads and parses every file on every call.",
+      "evidence": "pr-resolve-lib.mjs:40 writes `<home>/<owner>__<repo>__<N>.json` per PR. The tool deletes outcome files nowhere (only locks are rmSync'd, at :91), and the server only reads them. list() does readdirSync(home) and then readOutcome (a readFileSync plus JSON.parse) for each file. client/src/hooks/usePullRequests.ts:72 calls it on each Pull Requests refresh, so the route's cost grows linearly and without limit as PRs are resolved over time. Also reported by a second shard: pr-resolve.service.ts:156-166 does `readdirSync(home)` and then `readOutcome` + `states.set` for every `*.json`; skills/pr-resolve/tools/pr-resolve-lib.mjs's only `rmSync` calls (:91, :116, :132, :146) remove locks and temp files, never an outcome; client/src/hooks/usePullRequests.ts:31 asks this route on the 60 s PR tick",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/agents/pr-resolve.service.ts",
+          "v": "aba2f290755bfb671f57ce4fb72a80a0eaf6345f"
+        },
+        {
+          "path": "client/src/hooks/usePullRequests.ts",
+          "v": "09793b373a13dc8e9e94ae46d0beb4f66b1969f5"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-23",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/items/git-dates.util.ts",
+      "line": 113,
+      "claim": "The commit-date memo is keyed on the mtime of `index` as well as `logs/HEAD`. In an active repo, a `git add` or git's opportunistic index refresh changes that mtime without changing any backlog commit date, so `/api/items` and `/api/projects` rerun `git log --name-only -- backlog` and wait out the whole recompute. `ItemsService.index()`/`projects()` await each project in turn, so a cold read costs the sum across all registered projects.",
+      "evidence": "git-dates.util.ts:113-121 builds the fingerprint from `['index','logs/HEAD']` mtimes; :134 measures 84–396 ms per project (~1.0 s for five); items.service.ts:100-121 and :130-158 do `await source.list(...)` inside a sequential `for` over the registry with no `Promise.all`",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/items/git-dates.util.ts",
+          "v": "41dfcac313bc657ec9741a9555713da2bb5a0fac"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-24",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/hub/hub-widgets.ts",
+      "line": 185,
+      "claim": "On each 60 s refresh, the `open-total` and `projects` hub tiles each call `items.projects()`. That is a full scan of every registered project's item files, and it runs twice per poll. `projects()` also reads and parses every `done/` item just to skip it, so the cost grows with all backlog history, not with open work.",
+      "evidence": "hub-widgets.ts:185-186 both have `load: async () => …(await sources.projects())` with `refreshSeconds: 60`; hub.module.ts:31 wires `projects: () => items.projects()`; items.service.ts:158-161 lists every item and then does `if (it.status === 'done') continue;`; scan.util.ts:23-29 includes the `*/done` dirs and :56 reads each file with `readFileSync`",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/hub/hub-widgets.ts",
+          "v": "91f31e38c45aa14802eb047471c7642ec781f397"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-25",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/agents/dashboard-sessions.util.ts",
+      "line": 44,
+      "claim": "Dashboard reads throw on a non-ok answer without cancelling the response body. This is the #643 socket-holding hazard the repo already fixed in usage.service.ts:87 and remote-board.util.ts:59. The Jira reconciler calls `/api/sessions` every 15–60 s, so a dashboard stuck answering 5xx leaves one unread body per tick, each holding its socket until GC.",
+      "evidence": "dashboard-sessions.util.ts:44 `if (!res.ok) throw new HttpException(...)` with no `res.body?.cancel()`; the same at :113-114 (404 return and non-ok throw in `dashboardSessionRow`, which pr-resolve's `isLive` calls on every 60 s list poll) and dashboard-status.service.ts:210 (`if (!res.ok) throw new Error(...)`)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/agents/dashboard-sessions.util.ts",
+          "v": "6c41f7c28181a9a6fb1e27fd514f2e826f4f9448"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-27",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/tracker.controller.ts",
+      "line": 66,
+      "claim": "`POST /api/github/sweep` bounds the poller's sweep at `GITHUB_SWEEP_WAIT_MS` (20 s, #643), but then awaits `prs.refreshNow(...)` with no bound. A stalled GitHub therefore holds the Sync-now press well past the 20 s it promises: up to 10 s for `readPullList` plus up to about 20 s for each refused-checks row, taken one after another.",
+      "evidence": ":65 `await this.poller.sweepNow(repo)` has the 20 s `boundedWait`. :69 `await this.prs.refreshNow(...)` has none. `refreshNow` → `refresh` → `read` → `checksFromActions` makes its per-row GitHub calls one after another, each bounded only by `GITHUB_TIMEOUT_MS` = 10_000 (github.client.ts:46).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/tracker.controller.ts",
+          "v": "e88cd20fed8137c70500d8bbed8bfe16e2673a5f"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-28",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/jira/JiraBoardSheet.tsx",
+      "line": 199,
+      "claim": "`Delete board` is tested only on the success path. Nothing covers a refused or dropped delete, which should show the error and keep the sheet open.",
+      "evidence": "The suite's fetch stub always answers the delete with `answer({ ok: true })` (test/jira/jira-setup.test.tsx:216), and no test file contains \"was not deleted\". Neither `the board was not deleted — the server did not answer` (:197) nor `the board was not deleted (HTTP n)` (:199) is ever drawn. Only a refused save has a test (jira-setup.test.tsx:582).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraBoardSheet.tsx",
+          "v": "d7f3cc42d1d58e7b0fd832f7d1f1de71e64062a7"
+        },
+        {
+          "path": "test/jira/jira-setup.test.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-29",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/headless-plugins.ts",
+      "line": 25,
+      "claim": "Two branches of the client's add rule are never tested: the `At most 32 plugins.` cap, and the case where adding a name already on the list (or the locked `backlog-manager`) does nothing.",
+      "evidence": "No test calls `addHeadlessPlugin`. test/settings/settings-headless.test.tsx has 6 cases (:51-:108), and they cover only a successful add, a remove, an invalid shape, switching off, an unreadable file and a refused save. The cap is tested only on the server side (test/settings/headless-config.test.ts:30, test/guards/headless-twin.test.ts:25).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/headless-plugins.ts",
+          "v": "a4263f21abd97ab0898d88d23422f90dd8523dfd"
+        },
+        {
+          "path": "test/settings/headless-config.test.ts"
+        },
+        {
+          "path": "test/guards/headless-twin.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-30",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-review/tools/review.mjs",
+      "line": 779,
+      "claim": "merge's own input refusals are untested: (1) a `--manifest` that parses as JSON but is not a scope manifest (the twin of the `--previous` shape check that #589 added a test for), (2) a `.g<n>.md` report for a group the manifest does not have (:992), and (3) one finding checked twice (:1033). If any of these refusals were removed, merge would quietly build a report from a damaged round and the suite would still pass.",
+      "evidence": "review.test.mjs:1180-1186 tests only `oops.md`, `--bogus` and unparseable `{nope`, and checks only exit status. The test at :1312 covers just a badly named check file and `F99`. No test contains \"is not a scope manifest\" for merge, \"has no group\" or \"checked twice\".",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-review/tools/review.mjs",
+          "v": "41e3b642ee440cbc16901218374e5a38f2975569"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-31",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-retro/tools/retro.mjs",
+      "line": 336,
+      "claim": "`record` validation is tested only for the enum fields (label, status, kind) and for a missing path. Four refusals are never run: a sweep with no `generatedAt` (:318), invalid JSON input (:277), an empty candidate `title`/`project` (:301-303), and `--json` with `--text` (:112). The untested sweep path also hides a crash: a `--sweep` file containing `null` gets past `readJsonInput`, then `sweep.generatedAt` throws a TypeError. That is not a RetroError, so `main` rethrows it and you get a stack trace instead of the exit-1 sentence.",
+      "evidence": "retro.test.mjs:976-1018 covers only the label/status/kind enum refusals and the missing `--labels`/`--sweep` path. Nothing checks that `sweep` is an object before `recordStem(sweep.generatedAt)` at :336.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/retro.mjs",
+          "v": "4bf7f5fe00d3229fd5fd5d144473b49da0ebbf22"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-32",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 3870,
+      "claim": "`stage <id> ungroomed --plan-stale` is tested only for the wrong stage, `--note`, and a missing marker line. `currentPlanHash` can also refuse three ways, all supposed to happen before `cmdStage` writes anything, and none is tested: no item file in a files project (:3870), no open item in the tracker cache (:3864), and a refused tracker body read (exit 9, :3866). So nothing pins that an item renamed or closed mid-run leaves run.json and the stale-marks file untouched.",
+      "evidence": "orchestrate-pr.test.mjs:941-962 exercises only \"does not open with a `Plan no longer holds:` line\", the wrong stage and `--note`. No test file contains \"no item file for\" or \"no open item\".",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "d6026f4ade63b3ee2fd2a5c697bc577605bd60d0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-33",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog/tools/drift-lib.mjs",
+      "line": 158,
+      "claim": "Three of planDrift's four `unknown` exits are never run by a test: no plan to measure (line 158: `## Plan`/`## Fix` absent, empty, or the literal `unknown`), a base that does not resolve (:162), and no groomed-at with no commit before created: (:188). Each is run against both byte-identical copies. A wrong status or a crash on these inputs would still pass.",
+      "evidence": "drift-lib.test.mjs reaches `unknown` only through case 12 (a groomed-at sha the repo lacks, asserted only as `/^unknown — /`) and case 13 (a plan that names no path). Searching every *.test.mjs for \"to measure\", \"does not resolve in this\" or \"no commit before created\" finds nothing.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/drift-lib.mjs",
+          "v": "53815ceac02794845e1c61666638cc803e7a9b60"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-34",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/agents/dashboards/remote-board.util.ts",
+      "line": 40,
+      "claim": "remoteProject's check that skips a half-shaped entry is never tested: a matching github entry whose `path` is missing or empty is skipped rather than handed to a dashboard as the session's working directory. Its other refusals are untested too: a body that is not an array (:33) and a non-2xx answer from the board (:57-60). The offers route reaches these lines, so if the skip were dropped a remote launch could get an empty path and the suite would stay green.",
+      "evidence": "dashboards-offers.test.ts drives the board only through boardEntry() (which always carries REMOTE_PATH), `interval: null`, a board that lacks the repo, a refused port (deadUrl) and 'hang'. No case serves `path: ''`, a non-array body, or a numeric status for /api/projects.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/agents/dashboards/remote-board.util.ts",
+          "v": "dff93346b998ee2c1b3dccb6a3d68a15849aa526"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-35",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/agents/agents-dispatch-remote.test.ts",
+      "line": 280,
+      "claim": "The remote dispatch's model/effort block tests only the refusals and the no-pick default. No case sends a model or effort that is in Pro's list and checks that it reaches Pro's /api/spawn body. agents.service.ts:752 `pickFrom(opts.model, remote.models) ?? remoteDefaultModel(remote)` could drop or swap a valid pick and every case would still pass.",
+      "evidence": "The 'model and effort' describe holds only 400 cases (haiku, gpt-9, effort max), a home-only drop, and a no-model default asserted as 'sonnet'. A valid pick reaching the spawn is checked only for orchestrate (agents-orchestrate-remote.test.ts:207), not for item dispatch.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "test/agents/agents-dispatch-remote.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-36",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/jira/jira-mentions-judge.test.ts",
+      "line": 55,
+      "claim": "Mirror-case gap on the \"whichever is later\" rule. `judgeComments` folds `answeredAfter` into the user's latest own comment with `Math.max` (server/src/jira/mentions.util.ts:84-87). The only case has `answeredAfter` later than the own comment. No case has an own comment later than an older `answeredAfter`, and none passes an unparseable `answeredAfter`. So a change that lets `answeredAfter` replace the own-comment stamp would stay green, and mentions the user already answered in-thread would come back on the board.",
+      "evidence": "`grep answeredAfter test/` finds only this one case (judge(comments, { answeredAfter: '2026-11-16T10:30:00Z' }) with the own comment at 09:00). The reverse ordering and the NaN fallback (mentions.util.ts:85) are never tested.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "test/jira/jira-mentions-judge.test.ts"
+        },
+        {
+          "path": "server/src/jira/mentions.util.ts",
+          "v": "99da35d46905c2bc915748b9236b688465002366"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-37",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/jira-sessions.ts",
+      "line": 240,
+      "claim": "`stripTitle` has no test. It is the hover title on the session state strip in four components (JiraAgentDeck.tsx:103, JiraSessionList.tsx:369, JiraCard.tsx:258, JiraSessionCard.tsx:113), and nothing checks its output for any state. If its `quiet`/`permission`/`lost` branches are dropped or swapped, the suite stays green.",
+      "evidence": "No test imports `stripTitle`. No test contains its 'A permission dialog is answered where the session runs…' or 'The dashboard did not answer…' strings, and no component test checks the strip's `title` attribute. QUIET_TITLE is checked only as a constant (test/jira/jira-sessions-state.test.ts:137), never through `stripTitle`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/lib/jira-sessions.ts",
+          "v": "0a53e50a1620d3dab386595adfbc6aac78c1f08b"
+        },
+        {
+          "path": "test/jira/jira-sessions-state.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-38",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/settings/settings-dashboards.test.tsx",
+      "line": 238,
+      "claim": "Mirror-case gap on the usage-meter thresholds. `usageTone` (client/src/lib/dashboards.ts:236) turns amber at `p >= 75` and red at `p >= 90`, but every fixture sits clear of both bounds (12, 30, 64, 76, 81, 91, 130). If `>=` became `>`, a window at exactly 75 % or 90 % would draw one tone too calm and every test would still pass. Nothing calls `usageTone` or `usagePercent` directly; the rounding in `usagePercent` (74.6 rounds to 75 and turns amber) is untested too.",
+      "evidence": "client/src/lib/dashboards.ts:236 `return p >= 90 ? 'red' : p >= 75 ? 'amber' : 'green';`, and the test at :238 covers only 76 → amber and 91 → red.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "test/settings/settings-dashboards.test.tsx"
+        },
+        {
+          "path": "client/src/lib/dashboards.ts",
+          "v": "c59b380efe033aeea66af678654c7896c250ac88"
+        }
+      ]
+    },
+    {
+      "id": "F-20261123T000000-nogit-27",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "CLAUDE.md",
+      "line": 53,
+      "claim": "CLAUDE.md says \"a merged plan and every review report leave\" docs/superpowers/, but all nine files in docs/superpowers/plans/ belong to PRs that have already merged and are still tracked",
+      "evidence": "Each plan's last commit is its merged feature PR: #615, #610, #614, #660, #671, #676, #675, #673 and #678. docs/superpowers/README.md says plans are kept \"only while in flight\", and docs/overview.md:283 repeats the same claim as CLAUDE.md",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-11-23",
+      "cited": [
+        {
+          "path": "CLAUDE.md"
+        },
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-39",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/invariants.md",
+      "line": 4231,
+      "claim": "Dead link: the review-gate-mr-changes spec is linked as `superpowers/specs/2026-11-30-review-gate-mr-changes-design.md`, which resolves to docs/subsystems/superpowers/specs/… and does not exist",
+      "evidence": "The link is missing its `../` prefix. The file is at docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md, and docs/subsystems/jira.md:619 links the same spec correctly as `../superpowers/specs/…`",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/invariants.md"
+        },
+        {
+          "path": "docs/subsystems/jira.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-40",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 70,
+      "claim": "The module table says `jira.controller.ts` holds \"the ten read routes\" and lists them, but it leaves out `GET /statuses` and `GET /issue/:key/transitions`. The controller now serves twelve.",
+      "evidence": "server/src/jira/jira.controller.ts has 12 `@Get` decorators (:68, :81, :108, :122, :137, :159, :170, :179, :190, :220, :312, :329). `statuses` (#679) and `issue/:key/transitions` (#684) are in the doc's own route table (:110, :113) but missing from this count. The intro at :6-7 also stops at ten.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-41",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 45,
+      "claim": "The Scopes section says `backlog-manager.jira-page` holds `board Two lines down, the same Scopes section also undercounts the stored Jira filters: The doc says \"the Board page's four panel filters\" are stored under `backlog-manager.jira-filters`, and :372 names them as type, status, assignee and sprint. The stored set is five filters and includes `delivery`.",
+      "evidence": "sessions | setup`. The store has five pages, and the same doc says so at :337. | client/src/lib/jira-page.ts:16-19 has `JiraPage = 'board' | 'sessions' | 'mentions' | 'setup' | 'ticket'` and `JIRA_PAGE_KEY = 'backlog-manager.jira-page'`. Line :337 of the doc lists all five, so the doc contradicts itself. client/src/lib/jira-filters.ts:42-45 has `/** The five panel filters — the part of JiraBoardFilters that is stored. */` and `NO_JIRA_PANEL_FILTERS = { type, assignee, sprint, statuses, delivery }`. `clampJiraPanelFilters` (:64-73) stores `delivery` under `JIRA_FILTERS_KEY` (:58).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        },
+        {
+          "path": "client/src/lib/jira-page.ts",
+          "v": "11d671de623d3adb42382c2d15174cb3c280a930"
+        },
+        {
+          "path": "client/src/lib/jira-filters.ts",
+          "v": "e6651bd1df9873a12bee68eb466fc15e1c346c79"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-42",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 115,
+      "claim": "The doc gives `GET /api/jira/prompt`'s action refusal as 400 `action must be execute, context, review, reply or { skill: <id> }`, and repeats it at :536. The route actually answers with different text.",
+      "evidence": "server/src/jira/jira.controller.ts:241 throws `'action must be execute, context, review, reply or skill:<id>'`. Only dispatch uses the `{ skill: <id> }` wording (server/src/agents/jira-agents.controller.ts:46). A caller matching on the documented sentence will miss the real one.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        },
+        {
+          "path": "server/src/jira/jira.controller.ts",
+          "v": "e94ae96a215e6b0f6042647fc550a83b1545bdf7"
+        },
+        {
+          "path": "server/src/agents/jira-agents.controller.ts",
+          "v": "77c6861a837f30ef5671b04b75ecbc8085e668d9"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-43",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 536,
+      "claim": "The ordered refusal list for `/prompt` leaves out four live refusals: the reply-shape 400, a skill's `half is the review bot's only`, a skill's `mr must be { project, iid, url, source, target }`, and the reply rule `<repo> is not mapped to any Jira project`. A reader cannot rebuild the actual order from it.",
+      "evidence": "server/src/jira/jira.controller.ts:257 (`half is the review bot's only`), :260 (the five-field mr shape), :265-266 (`REPLY_SHAPE_ERROR`), :281 (`anyProjectRepoOrThrow` for `reply`). None of these is in the :536-538 list or the :115 table row.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        },
+        {
+          "path": "server/src/jira/jira.controller.ts",
+          "v": "e94ae96a215e6b0f6042647fc550a83b1545bdf7"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-44",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 472,
+      "claim": "The `jira.mjs` command table (`show`, `transitions`, `transition`, `assign`, `status`, `worktree`) is missing four of the CLI's ten commands.",
+      "evidence": "skills/jira/tools/jira.mjs:841 has `const COMMANDS = { show, transitions, transition, assign, link, unlink, thread, draft, status, worktree }`. `link`, `unlink`, `thread` and `draft` (routes `/api/agents/jira-link|jira-unlink`, `GET /issue/:key/thread`, `POST /mentions/draft`, at jira.mjs:803 and :835) have no row. The doc mentions them only in passing at :289 and :650.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        },
+        {
+          "path": "skills/jira/tools/jira.mjs",
+          "v": "96f8124ad4e1491424888fb2ae632b33d859ddea"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-45",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 356,
+      "claim": "The doc says the `lib/jira*.ts` modules were \"split by job since #696\", but the split landed in #699.",
+      "evidence": "`git log` shows `11f01ec4 refactor(client): split lib/jira.ts into single-purpose lib/jira-*.ts modules (#699)`. #696 is not in the history, and the same wrong number is in client/src/lib/jira.ts:13.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        },
+        {
+          "path": "client/src/lib/jira.ts",
+          "v": "917adb2720b99c71fbc87ad03286b4344c400cbb"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-46",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 845,
+      "claim": "The docs-sync stamp still reads `verified: 9c97cc60`, but 9 later commits under its `server/src/jira` source were already worked into the text without moving the stamp. `/docs-sync` will report drift that is already fixed and re-diff sections that are already correct.",
+      "evidence": "`git log 9c97cc60..HEAD -- server/src/jira` lists #683, #684, #679, #661, #660, #656, #655, #654, #653. The doc already describes #684's transitions route (:110), #679's statuses route (:113) and #683's `parentId` threading (:296-298), and it was last edited in 11f01ec4 with the stamp left as it was.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261123T000000-nogit-30",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/README.md",
+      "line": 9,
+      "claim": "The README says plans/ is kept \"only while in flight\" and that a plan leaves once its PR merges. Every plan in docs/superpowers/plans/ belongs to a PR that has already merged, so the stated rule and the tree disagree.",
+      "evidence": "All 9 plans still in the tree have merged PRs in git log: #615, #610, #614, #660, #671, #673, #675, #676, #678. The prune in #689 only removed docs older than 30 days. The reviews/ half of this finding no longer holds, because git ls-files docs/superpowers/reviews is now empty.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-11-23",
+      "cited": [
+        {
+          "path": "docs/superpowers/README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-47",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/skills.md",
+      "line": 379,
+      "claim": "The references/ section says backlog-orchestrate keeps recovery.md, rationale.md and tracker.md, plus \"four failure paths\" (questions.md, stopping.md, merge-failures.md, check-failures.md). It leaves out usage-limit.md, the fifth file read on a trigger, added by #667.",
+      "evidence": "skills/backlog-orchestrate/references/usage-limit.md exists. skills/backlog-orchestrate/SKILL.md:94 sends exit `12` to \"read `references/usage-limit.md`\". #667 changed skills.md but did not add the file to this list, and the doc's docs-sync stamp (9c97cc60) is older than #667.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/skills.md"
+        },
+        {
+          "path": "skills/backlog-orchestrate/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-48",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/skills.md",
+      "line": 176,
+      "claim": "The text before the backlog.mjs API-mode verb table promises \"the five that exist only here\". The table below it marks six verbs as \"new\" and API-only: heartbeat, abort, comment, body, review and plan-review.",
+      "evidence": "Rows at skills.md:186-193 each start \"new —\" and say \"Files mode: exit `1`\". The \"five\" wording dates from #326, and the plan-review row (#330) was added later without updating the count.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/subsystems/skills.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-49",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md",
+      "line": 29,
+      "claim": "The three-tiers spec still says every linked rule has its headline in CLAUDE.md. It has no note that docs/superpowers/specs/2026-11-02-claude-md-floor-design.md replaced that model, and its status line still reads \"spec under review\". Code comments cite it as the current design.",
+      "evidence": "Lines 29 and 37 say \"Every rule that today has a `Why:` link is stated at three depths\" and \"every session knows every rule EXISTS\". In fact CLAUDE.md:79 says \"Only the rules that matter whichever file is touched live here … Every other rule lives only in its rule file\", and test/helpers/rule-tiers.ts:10 says \"tier one became a subset of tier two in … 2026-11-02-claude-md-floor-design.md\". test/guards/claude-rules.test.ts:24 still points readers to this spec (\"The split is docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md\"), but the spec has no Superseded/Amended line. Other specs do carry one, e.g. 2026-10-16-jira-grouped-board-design.md:3 and 2026-09-05-watchdog-monitor-design.md:7.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md"
+        },
+        {
+          "path": "test/helpers/rule-tiers.ts"
+        },
+        {
+          "path": "test/guards/claude-rules.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-50",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-10-22-backlog-tick-design.md",
+      "line": 25,
+      "claim": "The tick spec says no plan a tick wrote is ever executed until the user approves it (goal at :25, anti-goal at :46, decision 3 at :58). Shipped code now contradicts that, and the spec has no amendment note, even though code and docs still point readers to it as \"the design\".",
+      "evidence": "tick.mjs:568-569 skips the `plan-review` mark for a tracker item with `filedByUs` (`--own-item`). .claude/rules/skills.md says such a groom \"writes none\". tick.mjs:17, skills/backlog-tick/SKILL.md:14, docs/subsystems/skills.md:270 and invariants.md:234 all cite this spec.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-10-22-backlog-tick-design.md"
+        },
+        {
+          "path": "skills/backlog-tick/SKILL.md"
+        },
+        {
+          "path": "docs/subsystems/skills.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-51",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-10-21-execute-pr-mode-design.md",
+      "line": 3,
+      "claim": "The spec says \"shipped in #326\" and describes the per-project `backlog/config.json` finish mode and a `backlog.mjs` reader/setter (:66-78). The finish-picker spec removed both. This spec has no \"superseded\" pointer, unlike the repo's own convention, and pr-mode.md still sends readers to it.",
+      "evidence": "`backlog.mjs` has no `config` verb and no `CONFIG_FILE` (grep finds nothing). Execute now takes `--finish`/`--base` from the trigger (finishClause, shared/agent.ts:1040). 2026-10-21-execute-finish-picker-design.md:3-5 deletes the config file. skills/backlog-execute/references/pr-mode.md:366 calls this spec the record of \"the decisions this file follows\". The convention is visible in 2026-10-29-prs-layouts-design.md:5 and 2026-10-16-jira-grouped-board-design.md:3.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-10-21-execute-pr-mode-design.md"
+        },
+        {
+          "path": "shared/agent.ts",
+          "v": "3c9ec77f562d422000aab32c3422efc07225afde"
+        },
+        {
+          "path": "skills/backlog-execute/references/pr-mode.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-52",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-11-13-jira-review-gate-design.md",
+      "line": 68,
+      "claim": "The spec says a Continue Run with Open MR off is always reviewed against the default branch, because `target` is sent only with `openMr`, and calls widening that out of scope. The code it is cited from now sends `target` whenever review is on.",
+      "evidence": "server/src/jira/prompt.util.ts:116 says \"a Continue's `target`, which the sheet sends whenever review or the MR is on, so it names the review base with the MR off too (#567)\". prompt.util.ts:27 and :112 still name this spec as the design. The spec has no amendment note.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-11-13-jira-review-gate-design.md"
+        },
+        {
+          "path": "server/src/jira/prompt.util.ts",
+          "v": "4c3a4854294f08c62b51e6f8fe309c6dddeedd28"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-53",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-10-22-multi-dashboard-design.md",
+      "line": 128,
+      "claim": "The spec says the dashboard list is added and edited on Shared Settings. It moved to its own Settings › Dashboards page, and this spec has no pointer to that, while server comments still cite this spec's \"Settings\" section for the routes that serve the page.",
+      "evidence": "2026-10-23-dashboards-settings-page-design.md:19,31 moves the card off Shared. server/src/agents/dashboards/dashboards.controller.ts:12 cites (\"Settings\") and dashboards.service.ts:47 cites (\"Settings\" and \"Left to the builder\").",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-10-22-multi-dashboard-design.md"
+        },
+        {
+          "path": "server/src/agents/dashboards/dashboards.controller.ts",
+          "v": "2f72cd118b2142cc52b007a22e9575e65b161edf"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-54",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-11-24-execute-low-risk-auto-merge-design.md",
+      "line": 3,
+      "claim": "The status still says \"design, awaiting approval\", but the feature shipped in #615 (d8022e96, \"backlog-execute --low-risk-auto-merge\"). Shipped code cites this spec as its rationale.",
+      "evidence": "Line 3: \"Date: 2026-11-24. Status: design, awaiting approval.\"; the spec is cited by skills/backlog-execute/tools/low-risk.mjs and skills/backlog-execute/references/pr-mode.md",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-11-24-execute-low-risk-auto-merge-design.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-55",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md",
+      "line": 3,
+      "claim": "The status still says \"draft\", but the design shipped in #660 (ba690598). invariants.md cites its §3 as the rule now in force, so a reader can't tell whether the cited rule was approved.",
+      "evidence": "Line 3: \"Status: draft, 2026-11-30.\"; docs/subsystems/invariants.md:4231 and :4477 cite \"review-gate-mr-changes spec §3\"",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md"
+        },
+        {
+          "path": "docs/subsystems/invariants.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-56",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-12-02-hub-open-prs-widget-design.md",
+      "line": 3,
+      "claim": "Two shipped specs still say \"draft\": hub-open-prs-widget (shipped in #671, dfa4bb78) and tick-skip-plan-review-for-own-items (shipped in #673, 4c00e25b).",
+      "evidence": "hub-open-prs-widget-design.md:3 \"Status: draft.\"; 2026-12-02-tick-skip-plan-review-for-own-items-design.md:3 \"Status: draft, 2026-12-02.\"; the design was built as written: `filedByUs` is in server/src/tracker/map-issue.ts and skills/backlog-tick/tools/tick.mjs",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-12-02-hub-open-prs-widget-design.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-57",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-12-02-jira-board-dnd-design.md",
+      "line": 59,
+      "claim": "After the lib/jira.ts split (#699), shipped Jira specs still point at the old code locations. A reader following them lands on the wrong file, or on a line past the end of the file.",
+      "evidence": "jira-board-dnd:59 and :179 say the zone derivation lives in `client/src/lib/jira.ts` \"beside `transitionOptions`\", but both `transitionOptions` and `transitionZones` are now in client/src/lib/jira-moves.ts:18 and :33. 2026-12-02-jira-deck-offboard-parent-design.md:34 cites `jira.ts:456`, but client/src/lib/jira.ts has 206 lines.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-12-02-jira-board-dnd-design.md"
+        },
+        {
+          "path": "client/src/lib/jira-moves.ts",
+          "v": "b693ee5c9acf0079d4430bcdf2e93f091b864f8f"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-58",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-11-19-jira-detail-tabs-design.md",
+      "line": 3,
+      "claim": "The status line points to a plan file that no longer exists. It was deleted by the docs prune in #603 (272a21d5).",
+      "evidence": "Line 3: \"plan `docs/superpowers/plans/2026-11-19-jira-detail-tabs.md`\"; that path is missing on disk",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-11-19-jira-detail-tabs-design.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-59",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 236,
+      "claim": "The list of the server's other settings files leaves out `headless.json`. The server writes this file into the same read-write `settings/` mount, so a reader auditing what the container writes misses it.",
+      "evidence": "Lines 235-236 list gitlab-sync, jira, jira-links, jira-mentions, tick, dashboards, timezone and review .json. But server/src/settings/headless-config.util.ts:24 resolves `~/.backlog-manager/settings/headless.json`, and that file is written by `POST /api/settings/headless` (header, line 12).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md"
+        },
+        {
+          "path": "server/src/settings/headless-config.util.ts",
+          "v": "6782430d2a0da6aa9e76bb33b096fb3a2ea2565a"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-60",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/jira/JiraSkillsGroup.tsx",
+      "line": 159,
+      "claim": "The ↑/↓ post-move hold is skipped when the Jira status was already unreadable at landing, so a second arrow click posts an order built from the pre-move list and undoes or re-posts the move",
+      "evidence": "stale = movedAgainst !== null && data === movedAgainst && !unreadable — an error predating the write (useJira keeps error set until a read succeeds) ends the hold at once while reload() is un-awaited and busy has cleared; JiraReposGroup.tsx:81 fixed this exact case with a readable-at-landing flag (!(unreadable && wroteAgainst.readable)) that Skills lacks",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraSkillsGroup.tsx",
+          "v": "753a993eeb325fb8131b76b93c09a00ef8492221"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-61",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useSubagents.ts",
+      "line": 46,
+      "claim": "When an open Subagents disclosure's sessionId changes, it keeps showing the old session's subagents for up to 10 s before the new session's are fetched",
+      "evidence": "`load` is rebuilt with the new `sessionId` (deps line 44), but `useRefreshing` fetches only on mount, on window focus and on its 10 s timer, so a changed `load` triggers no fetch, and `state.data` is never reset. In RunDetail.tsx:684, `<SubagentDisclosure sessionId={row.sessionId} />` stays mounted when a resume gives the row a new sessionId, so for up to 10 s it shows the old session's subagents as current.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSubagents.ts",
+          "v": "4c39808ea88a311665e11699cc0233d0d1c12d3d"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-62",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 888,
+      "claim": "Home orchestrate has no reservation between its lock check and its spawn. Two POSTs for the same project (two tabs, or a retried click) can both pass homeOrchestrateLocks and both spawn a /backlog-orchestrate session.",
+      "evidence": "The lock at :888 reads runs/starting, then awaits projectMap, resolveIds and the spawn (:907). The starting entry is marked only after that await returns (agents.controller.ts:254). No synchronous set happens before the first await, unlike resume's resumeSpawnAt and pr-resolve's reservation. So the second session goes ahead and is refused only later by orchestrate.mjs init's lock, which wastes a headless session.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts",
+          "v": "7ab00769471940245fb5aa53be3728ad4877557b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-63",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/tailnet.mjs",
+      "line": 78,
+      "claim": "readEnvVar does not strip an inline comment from a .env value that docker compose accepts. A line like `BM_WEB_PORT=5180 # web` makes `pnpm run tailnet` fail with \"BM_WEB_PORT is not a usable port\", while compose binds 5180 from the same file.",
+      "evidence": "The value is `trimmed.slice(eq + 1).trim().replace(/^['\"]\\|['\"]$/g, '')` and nothing removes ` # …`. Number(\"5180 # web\") is NaN, so resolveWebPort throws. A quoted value with a trailing comment (`\"5180\" # x`) also keeps its closing quote and fails the same way. docker-compose.yml:229 reads the same .env through compose's parser, which strips the comment.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "scripts/tailnet.mjs",
+          "v": "8ccfafaa8299578fa3001c896d27a0989813c62f"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-64",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/jira/poller.service.ts",
+      "line": 1141,
+      "claim": "sweep() wraps run() in try/finally with no catch, so any throw from run() skips `if (this.owed()) this.schedule()` (line 1149). The Jira poll chain then stops until restart, and the rejection escapes through `void this.tick()` (lines 415, 1063) as an unhandled rejection.",
+      "evidence": "Lines 1141-1149: `try { await this.run(env, config, seen); } finally { this.sweepCalls = ... }` then `if (this.owed()) this.schedule();`. Compare server/src/gitlab/poller.service.ts:451-458, which catches (\"keep the chain alive and let the next sweep re-decide\") and reschedules. No concrete throw source was proven (JiraClient.request and readJiraConfig never throw), so this is defence only: one unexpected throw, such as a mapping or cache bug, silently ends board sweeps and mentions checks.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/jira/poller.service.ts",
+          "v": "ea8072038dc4c048c67d2fbcf6e40c0f05e8e5fc"
+        },
+        {
+          "path": "server/src/gitlab/poller.service.ts",
+          "v": "3aaa0502dd923aeefa95641e30ed59873c41b432"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-65",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/items/scan.util.ts",
+      "line": 52,
+      "claim": "readdirSync(dir) sits outside the per-file try, so one unreadable section directory rejects the whole project scan, and with it every project in the index.",
+      "evidence": "`for (const name of readdirSync(dir).sort())` is guarded only by `existsSync(dir)`. If one project's backlog/bugs/open has mode 000 (EACCES) or is a file rather than a directory (ENOTDIR), scanProject throws. ItemsService.index()/projects() (server/src/items/items.service.ts:121, 158) have no per-project catch, so GET /api/items and /api/projects return 500 for all projects, not one error row for the bad directory.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/items/scan.util.ts",
+          "v": "76306f930002776e537a469aa94bc24f188f0568"
+        },
+        {
+          "path": "server/src/items/items.service.ts",
+          "v": "c71ce182fcf5687f65231669c37a48c060e4b549"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-66",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/tracker/poller.service.ts",
+      "line": 546,
+      "claim": "`sweepNow(repo)` answers `done` without syncing the pressed repo when a timer sweep is in flight or ended less than `SWEEP_FLOOR_MS` ago, because that sweep may have skipped the repo as not due",
+      "evidence": "The join branch (546-549) and the floor branch (550) return before `forceNow.add` (553). A timer sweep picks repos with `forced.has(repo) \\|\\| this.due(...)` (line 980), and `due` is false for a `1m`/`5m` repo whose interval has not elapsed. Scenario: repo A syncs every `15s` and repo B every `5m`. A press of B's `Sync now` that lands during a timer sweep, or within 5 s after it, gets `{kind:'done'}`, but B was never fetched. B's cache and `polledAt` stay up to 5 min old.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/poller.service.ts",
+          "v": "1138765a16978382b00cee904e20ff9bc14808c6"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-67",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog-review/tools/review.mjs",
+      "line": 713,
+      "claim": "A `--previous` fix-loop round carries the earlier Minors only when the branch state's `to` equals the previous manifest's `to`. If the previous round's `merge` was incomplete, it wrote no state, so this round carries nothing. The next complete `merge` then rewrites the state with only its own fresh Minors, and the earlier ones are lost (the same loss #589 fixed, in a narrower case).",
+      "evidence": "`const prior = readState(stateFile); if (prior !== null && prior.to === previous.manifest.to) { carry = splitCarriedMinor(...) }`, and otherwise `carry` stays `{ carriedMinor: [], droppedMinor: [] }` (line 704).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-review/tools/review.mjs",
+          "v": "41e3b642ee440cbc16901218374e5a38f2975569"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-68",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog-retro/tools/lib/reviews.mjs",
+      "line": 129,
+      "claim": "readVerifyStatus reads an empty or whitespace-only `verify/<id>.status` as exit code 0 (proof passed), because `Number('')` is 0. The retro then reports a verify that is unfinished or was cut off mid-write as a pass.",
+      "evidence": "`const code = Number(text.trim()); return Number.isFinite(code) ? code : null;`. The writer is `echo $? > \"$BM_RUN_DIR/verify/<id>.status\"` (skills/backlog-orchestrate/SKILL.md:925), and the shell truncates the file before it writes. retro.mjs:217 stores the result as `item.verifyStatus`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/lib/reviews.mjs",
+          "v": "2944419412c135eab118f14e137fbcc197f07041"
+        },
+        {
+          "path": "skills/backlog-orchestrate/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-69",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 1446,
+      "claim": "writeItemFile rewrites an existing item file in place with a non-atomic `fs.writeFileSync` for every `start` and `stop`. A server read during the truncate window sees an empty or partial file, and the board reports a frontmatter error. A process killed in that window leaves the item empty, so the body and its banked elapsed and token counters are lost. The registry write in the same file already moved to temp+rename to close this same torn read.",
+      "evidence": "`fs.writeFileSync(absPath, \\`${renderFrontmatter({ ...data, updated: stamp })}\\n${body}\\`)` compared with `writeRegistryAtomic` (lines 119-125), whose comment says a plain writeFileSync opens \"the truncated window\".",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs",
+          "v": "997ede467e080ea773f3447c2fcd1ded30e758a3"
+        }
+      ]
+    }
+  ],
+  "cost": {
+    "agents": 7,
+    "auditors": {
+      "inputTotal": 4946509,
+      "input": 192,
+      "cacheRead": 4511990,
+      "cacheCreation": 434327,
+      "output": 31224,
+      "messages": 92
+    },
+    "skeptics": {
+      "inputTotal": 105365,
+      "input": 8,
+      "cacheRead": 80646,
+      "cacheCreation": 24711,
+      "output": 1349,
+      "messages": 4
+    }
+  },
+  "state": {
+    "basis": [
+      "20260906T000000-nogit",
+      "20261015T000000-nogit",
+      "20261015T000001-nogit",
+      "20261024T000000-nogit",
+      "20261031T000000-nogit",
+      "20261123T000000-nogit",
+      "20261129T000000-nogit",
+      "20261205T154112-11f01ec",
+      "20261209T201954-a724999"
+    ],
+    "overall": {
+      "grade": "C",
+      "score": 63,
+      "heldBy": "docs"
+    },
+    "dims": {
+      "architecture": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 72,
+        "grade": "C",
+        "C": 0,
+        "I": 1,
+        "M": 10,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 480,
+        "readShare": 0.042,
+        "changedSince": 191
+      },
+      "fe-be": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 95,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 6,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 447,
+        "readShare": 0.103,
+        "changedSince": 177
+      },
+      "tests": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 90,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 11,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 886,
+        "readShare": 0.055,
+        "changedSince": 251
+      },
+      "docs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 48,
+        "grade": "D",
+        "C": 0,
+        "I": 1,
+        "M": 23,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 98,
+        "readShare": 0.235,
+        "changedSince": 10
+      },
+      "bugs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 91,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 10,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 480,
+        "readShare": 0.188,
+        "changedSince": 191
+      },
+      "security": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 100,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 0,
+        "runId": "20261205T154112-11f01ec",
+        "commit": "11f01ec42f5d6642ccdafdb24f9d99c6fd7f66d2",
+        "tier": "deep",
+        "inScope": 480,
+        "readShare": 0.029,
+        "changedSince": 191
+      },
+      "runtime": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 75,
+        "grade": "B",
+        "C": 0,
+        "I": 1,
+        "M": 4,
+        "runId": "20261209T201954-a724999",
+        "commit": "a7249997f06d188077034c0a10b869c4ea2703cf",
+        "tier": "deep",
+        "inScope": 513,
+        "readShare": 0.111,
+        "changedSince": 0
+      },
+      "db": {
+        "status": "not-applicable",
+        "reason": "no datastore in scope; queryHits were grep false positives",
+        "runId": "20261205T154112-11f01ec"
+      }
+    }
+  }
+}
