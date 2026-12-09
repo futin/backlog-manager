@@ -161,9 +161,17 @@ const keysOf = (list: { key: string }[]) => list.map((i) => i.key);
 /** Step past the floor of the last mentions check, so the next press is a real check. */
 const pastFloor = () => (now += SWEEP_FLOOR_MS + 1_000);
 
-/** Turn the event loop until `cond` holds — for a request started without awaiting it, until it has reached the point the case needs. */
-async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !cond(); i++) await new Promise((r) => setImmediate(r));
+/**
+ * Turn the event loop until `cond` holds — for a request started without awaiting it, until it has reached the point the case needs. Bounded by wall-clock
+ * time, not by a count of turns: a request now crosses Mongo (the store gates, the settings reads) before it reaches the poller, and on a loaded CI runner
+ * that round trip outlasted 500 `setImmediate` turns. `performance.now()`, because `Date.now` is this suite's mocked clock. The fast turns come first, so an
+ * idle machine settles as quickly as before; after them the loop sleeps 5 ms a turn rather than spinning.
+ */
+async function until(cond: () => boolean, ms = 10_000): Promise<void> {
+  const deadline = performance.now() + ms;
+  for (let i = 0; !cond() && performance.now() < deadline; i++) {
+    await new Promise((r) => (i < 500 ? setImmediate(r) : setTimeout(r, 5)));
+  }
   if (!cond()) throw new Error('until: condition never held');
 }
 
