@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { HttpException, Injectable } from '@nestjs/common';
 
@@ -41,6 +41,32 @@ export class PrResolveService {
 
   /** `<repo>#<number>` → the entry. Only `dispatch` adds and only a judged-dead or failed one is removed. */
   private readonly live = new Map<string, Entry>();
+
+  /**
+   * Outcome file path → its parsed outcome, keyed on the file's stat (#747). `list` used to read and parse every outcome file ever written on every call, and
+   * the board polls it. The tool writes an outcome only by temp file + rename (`writeOutcome`), so a rewrite is always a new inode, and `ino` + `size` +
+   * `mtimeMs` moves whenever the answer can. A stat failure is "no outcome", as a read failure always was. `list` drops every path its directory read did
+   * not see, so a pruned or hand-removed file does not linger. The route's payload is unchanged.
+   */
+  private readonly outcomes = new Map<string, { key: string; outcome: PrResolveOutcome | null }>();
+
+  /** `readOutcome` through the memo; `null` for a missing, unreadable or malformed file, exactly as `readOutcome` answers. */
+  private outcomeOf(home: string, name: string): PrResolveOutcome | null {
+    const file = join(home, name);
+    let key: string;
+    try {
+      const st = statSync(file);
+      key = `${st.ino}:${st.size}:${st.mtimeMs}`;
+    } catch {
+      this.outcomes.delete(file);
+      return null;
+    }
+    const hit = this.outcomes.get(file);
+    if (hit !== undefined && hit.key === key) return hit.outcome;
+    const outcome = readOutcome(file);
+    this.outcomes.set(file, { key, outcome });
+    return outcome;
+  }
 
   /**
    * The ladder, in the spec's order; every refusal is an `HttpException({ error }, status)`. Rungs 1–5 reserve nothing. Rung 6 is the only synchronous
@@ -130,7 +156,7 @@ export class PrResolveService {
    * second click cannot slip through an outage.
    */
   private async isLive(entry: Entry, repo: string, number: number, now: number, cfg: AgentsConfig): Promise<boolean> {
-    const outcome = readOutcome(join(prResolveHome(), `${fileKey(repo, number)}.json`));
+    const outcome = this.outcomeOf(prResolveHome(), `${fileKey(repo, number)}.json`);
     if (entry.sessionId !== null && outcome?.sessionId === entry.sessionId) return false;
     if (now - entry.startedAt < JIRA_LIVE_GRACE_MS) return true;
     if (entry.sessionId === null) return true;
@@ -143,8 +169,8 @@ export class PrResolveService {
   }
 
   /**
-   * Every outcome file under the home plus every live entry, one state per PR. The home is scanned per call (a missing directory is no outcomes), a file that
-   * is not a key or does not parse is skipped, and the dashboard lookups for all the live entries run in one `Promise.all` so the route answers within one
+   * Every outcome file under the home plus every live entry, one state per PR. The home is scanned per call (a missing directory is no outcomes), each file is
+   * parsed only when its stat moved (`outcomeOf`), a file that is not a key or does not parse is skipped, and the dashboard lookups for all the live entries run in one `Promise.all` so the route answers within one
    * lookup's budget however many there are. An entry judged dead is deleted — but only if it is still the map's, since a dispatch may have replaced it
    * while the lookup was out.
    */
@@ -157,11 +183,13 @@ export class PrResolveService {
     } catch {
       names = [];
     }
+    const listed = new Set(names.map((name) => join(home, name)));
+    for (const file of [...this.outcomes.keys()]) if (!listed.has(file)) this.outcomes.delete(file);
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const target = parseFileKey(name.slice(0, -'.json'.length));
       if (target === null) continue;
-      const outcome: PrResolveOutcome | null = readOutcome(join(home, name));
+      const outcome: PrResolveOutcome | null = this.outcomeOf(home, name);
       if (outcome === null) continue;
       states.set(`${target.repo}#${target.number}`, { ...target, live: null, outcome });
     }

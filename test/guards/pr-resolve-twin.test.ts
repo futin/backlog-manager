@@ -74,7 +74,8 @@ describe('pr-resolve twin: the server copies agree with the skill tool', () => {
     expect(prResolveHome({})).toBe(join(homedir(), '.backlog-manager', 'pr-resolve'));
   });
 
-  // Case 3. The server lists outcome files by splitting a name back into a target; the tool has no inverse, so its keys are what that split must undo.
+  // Case 3. The server lists outcome files by splitting a name back into a target; the tool's keys are what that split must undo. (The tool has an inverse of
+  // its own since #747, `parseKey`, for its prune — case 3b holds the two inverses together.)
   it('parseFileKey inverts the key the tool writes', () => {
     const rows: [string, NodeJS.ProcessEnv][] = [
       ['acme/my__lib#12', envWith(mkdtempSync(join(tmpdir(), 'pr-resolve-twin-')), true)],
@@ -105,6 +106,16 @@ describe('pr-resolve twin: the server copies agree with the skill tool', () => {
 
   // Case 5. The server drops an outcome file whose `outcome` is not on its list, so a value the tool learns to write and the server does not reads as no
   // outcome at all. Typecheck cannot see this: the tool is plain JavaScript.
+  // Case 3b (#747). The tool's outcome prune decides "is this an outcome file" with `parseKey`, a twin of the server's `parseFileKey`. If they disagreed the
+  // tool could prune a file the server lists, or leave one it never would. The lib is ESM and this suite is not, so it is run in a child, over the same names.
+  it("the tool's parseKey agrees with parseFileKey on keys and non-keys alike", () => {
+    const names = ['acme__web__7', 'acme__my__lib__12', 'notes', 'acme__web', '__web__1', 'acme__web__0', 'acme__web__x', 'ac_me__web__1', 'a__b__01'];
+    const script = `import { parseKey } from ${JSON.stringify(LIB)}; console.log(JSON.stringify(${JSON.stringify(names)}.map((n) => { const t = parseKey(n); return t === null ? null : { repo: t.repo, number: t.number }; })));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual(names.map((n) => parseFileKey(n)));
+  });
+
   it('the outcome list agrees with the one the outcome command checks', () => {
     const source = readFileSync(CLI, 'utf8');
     const m = /!\[([^\]]*)\]\.includes\(values\.outcome\)/.exec(source);

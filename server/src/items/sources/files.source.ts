@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { Injectable } from '@nestjs/common';
 
 import { buildAllowlist, resolveAllowed } from '../allow.util';
@@ -15,9 +16,12 @@ import type { BacklogItem, Registry, RegistryProject } from '../../../../shared/
  * reader lifted out of `ItemsService` with its behaviour unchanged down to
  * which failures return `null`.
  *
- * Deliberately no caching, no state and no constructor dependencies: this
- * class exists to give the files source the same shape a tracker will have,
- * not to change what the files source does.
+ * Deliberately no state and no constructor dependencies: this class exists to
+ * give the files source the same shape a tracker will have, not to change what
+ * the files source does. The one memo the files source has (#747) lives in
+ * `scanProject`, keyed on each item file's stat, so every caller of that
+ * function — `list` and `find` here, the hub tiles through `ItemsService` —
+ * shares it and this adapter stays stateless.
  */
 @Injectable()
 export class FilesSource implements ItemSource {
@@ -93,7 +97,16 @@ export class FilesSource implements ItemSource {
   async find(ref: string, registry: Registry): Promise<BacklogItem | null> {
     const real = resolveAllowed(ref, buildAllowlist(registry));
     if (real === null || !real.endsWith('.md')) return null;
-    for (const project of registry.projects) {
+    // Only the projects whose store can contain the file (#747). Scanning every registered project to find one item cost a stat — before the scan memo, a
+    // read and a parse — of every item file on the machine per dispatch, when at most one store (more only for nested registrations) holds the path.
+    // `real` is already a realpath, so each store is compared as one too; a project with no `backlog/`, or one whose realpath throws, cannot hold it and
+    // is skipped. Longest store first, so a nested registration answers before the one it sits inside, whatever the registry's order. The `samePath`
+    // compare below is unchanged: narrowing drops projects, never matches.
+    const owners = registry.projects
+      .map((project) => ({ project, dir: realStore(project.path) }))
+      .filter((o): o is { project: RegistryProject; dir: string } => o.dir !== null && (real === o.dir || real.startsWith(o.dir + sep)))
+      .sort((a, b) => b.dir.length - a.dir.length);
+    for (const { project } of owners) {
       for (const candidate of (await scanProject(project)).items) {
         // Both sides through realpath: resolveAllowed already resolved
         // symlinks, scanProject did not, and on macOS the temp roots the test
@@ -102,6 +115,15 @@ export class FilesSource implements ItemSource {
         if (samePath(candidate.path, real)) return candidate;
       }
     }
+    return null;
+  }
+}
+
+/** `<projectPath>/backlog` through realpath, or `null` when it does not exist or cannot be resolved. */
+function realStore(projectPath: string): string | null {
+  try {
+    return realpathSync(join(projectPath, 'backlog'));
+  } catch {
     return null;
   }
 }

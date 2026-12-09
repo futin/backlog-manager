@@ -1,9 +1,11 @@
-import { rmSync } from 'node:fs';
+import { realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { ItemsService } from '../../server/src/items/items.service';
+import { __resetScanMemo, __scanReadCount } from '../../server/src/items/scan.util';
 import { FilesSource } from '../../server/src/items/sources/files.source';
 import type { ItemSource, SourceSummary } from '../../server/src/items/sources/source';
 import type { RegistryService } from '../../server/src/registry/registry.service';
-import { makeProject } from '../helpers/store';
+import { item, makeProject } from '../helpers/store';
 
 /**
  * The adapter map `ItemsService` builds in its constructor (task-43). Two
@@ -114,5 +116,61 @@ describe('ItemsService.sourceOf', () => {
   it('answers null for a project the registry does not hold', () => {
     const { service } = serviceWith(undefined);
     expect(service.sourceOf('/not/registered')).toBeNull();
+  });
+});
+
+/**
+ * `FilesSource.find` (#747): it used to scan every registered project to look one item up, so a dispatch read every item file on the machine. Now only the
+ * projects whose `backlog/` holds the ref are scanned; the read counter is what proves the other project's files were never touched.
+ */
+describe('FilesSource.find', () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  beforeEach(() => __resetScanMemo());
+
+  function two(): { a: string; b: string; registry: { projects: { name: string; path: string; createdAt: string }[] } } {
+    const a = makeProject('find-a', [
+      { leaf: 'bugs/open', filename: 'bug-1.md', content: item('bug-1', 'A one', 'x') },
+      { leaf: 'tasks/open', filename: 'task-1.md', content: item('task-1', 'A two', 'x') },
+      { leaf: 'ideas/open', filename: 'idea-1.md', content: item('idea-1', 'A three', 'x') }
+    ]);
+    const b = makeProject('find-b', [
+      { leaf: 'bugs/open', filename: 'bug-1.md', content: item('bug-1', 'B one', 'x') },
+      { leaf: 'tasks/open', filename: 'task-2.md', content: item('task-2', 'B two', 'x') }
+    ]);
+    dirs.push(a, b);
+    return {
+      a,
+      b,
+      registry: {
+        projects: [
+          { name: 'a', path: a, createdAt: '2026-01-01' },
+          { name: 'b', path: b, createdAt: '2026-01-01' }
+        ]
+      }
+    };
+  }
+
+  it("finds an item in B without reading any of A's files", async () => {
+    const { b, registry } = two();
+    const found = await new FilesSource().find(join(b, 'backlog/tasks/open/task-2.md'), registry);
+    expect(found?.title).toBe('B two');
+    expect(found?.project).toBe('b');
+    // B holds two items and A three: two reads is B alone.
+    expect(__scanReadCount()).toBe(2);
+  });
+
+  it('resolves a ref spelled through the temp root symlink (/var → /private/var on macOS) the same way', async () => {
+    const { a, registry } = two();
+    const ref = join(realpathSync(a), 'backlog/bugs/open/bug-1.md');
+    expect((await new FilesSource().find(ref, registry))?.title).toBe('A one');
+  });
+
+  it('answers null for an unknown file inside a store and for a path outside every store', async () => {
+    const { a, registry } = two();
+    expect(await new FilesSource().find(join(a, 'backlog/bugs/open/bug-404.md'), registry)).toBeNull();
+    expect(await new FilesSource().find(join(a, 'README.md'), registry)).toBeNull();
   });
 });

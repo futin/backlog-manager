@@ -230,8 +230,8 @@ describe('uncommittedItemPaths', () => {
   // --- case 10 ----------------------------------------------------------
   //
   // Guards Decision 1 against a future memo. `lastCommitDates`' memo is keyed
-  // on the mtimes of `index` and `logs/HEAD`, and the edit below moves
-  // NEITHER — so a memo copied over from that module would answer "clean"
+  // on the commit HEAD points at (its fallback, on the mtimes of `index` and
+  // `logs/HEAD`), and the edit below moves NONE of them — so a memo copied over from that module would answer "clean"
   // here forever after the first call, which is precisely the false negative
   // this feature exists to remove.
   it('case 10: caches nothing — a working-tree edit after a first call is reported by the second', async () => {
