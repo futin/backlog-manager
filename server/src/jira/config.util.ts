@@ -1,9 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeJsonAtomic } from '../atomic-write.util';
 import { defaultBaseProblem, patternProblem } from '../../../shared/jira-branch';
 import {
   DEFAULT_JIRA_INTERVAL,
@@ -22,38 +20,18 @@ import {
 } from '../../../shared/types';
 
 /**
- * config.util.ts — ~/.backlog-manager/settings/jira.json: the readers (spec §2, phase 1) and the writers (spec §5, phase 2).
+ * config.util.ts — the Jira configuration's validators, write-side parsers, id helpers and errors. The data itself lives in Mongo (`JiraConfigRepository`);
+ * `~/.backlog-manager/settings/jira.json` is only the first-boot import's source (`jiraConfigFile`, `BM_JIRA_FILE` overriding it).
  *
- * This is the fourth file the server writes, after `watchdog.json`, the pause-control files and `tracker-sync.json`, and the writers sit on
- * `writeSyncInterval`'s contract: read the RAW parsed file, change exactly ONE entry (a board by id, one project's repo list by key), keep everything else —
- * malformed entries and unknown top-level keys included, because the file is hand-edited and a writer that re-serialised only what it understood would
- * delete the rest — and write the result through `writeJsonAtomic`, so a reader never sees half a file.
- * A file that exists and cannot be read or parsed is REPORTED by the reader (`unreadable`, which becomes `configUnreadable` on the status payload) and
- * REFUSED by every writer (`JiraConfigUnreadableError`, a 409 at the route), never replaced: rewriting it from `{}` would turn one stray comma, or a file
- * truncated by a full disk, into a file holding only the entry being written — every board, saved query and repo path gone, with nothing on disk left to
- * recover them from (#270 is the same failure in `tracker-sync.json`). The Board page can then say `jira.json cannot be read` rather than the false, and
- * later destructive, `No boards yet`. A parsed NON-object (`[1, 2]`, `null`, a bare string) has nothing in it to preserve and is replaced; a MISSING file is
- * written fresh.
- *
- * It restates `sync-config.util.ts`'s argument for a per-ENTRY fallback. The file holds hand-edited, user-authored data — boards, saved JQL, repo paths, skill
- * prompts — and one stray value must cost only its own entry, never its neighbours: a board with a mistyped id is not a reason to lose the next board, and a
- * `boards` key that is not an array is not a reason to lose `repos`. Spec §2 draws the line at the ENTRY (a board, a skill, one project's list). This reader
- * goes one level finer, by design and recorded here as the deviation it is: a bad ROOT costs the root and a bad QUERY costs the query, not the board they sit
- * in, because a board that loses its whole contents over one lower-case key is the more surprising failure of the two.
- *
- * Read fresh on every call and cached nowhere — the file is edited by hand and by the writers, and a cache would be a second copy that disagrees with
- * the disk for as long as it lives. A parsed non-object folds into "nothing" and is NOT unreadable, exactly as `sync-config.util.ts`'s `readRaw` does, so this
- * reader and the writers (which replace a parsed non-object, as `writeSyncInterval` does) agree on what such a file means. A MISSING file is also nothing, not
- * unreadable: a fresh install has no `jira.json` and has done nothing wrong.
- *
- * One validating function per entry kind (`readBoard`, `readQuery`, `readRepos`, `readSkill`); the write-side parsers (`parseBoardWrite`, `parseReposWrite`)
- * validate with the same helpers (`isJiraKey`, `isSyncInterval`, `JIRA_PROJECT_KEY_RE`, `JIRA_JQL_MAX_CHARS`) and add spec §5's stricter WRITE-time rules
- * (lengths, counts) on top — the reader accepts whatever is well-formed, because refusing a long-but-valid entry on read would make a hand-edit that the
- * writers would also have accepted vanish from the board. Each dropped entry is warned about once, naming the file and the entry's index or id, so a vanished
- * entry leaves a trace in the server log.
+ * The fallback is per ENTRY, one level finer than spec §2 by design: a board with a mistyped id is not a reason to lose the next one, and a bad ROOT costs the
+ * root and a bad QUERY the query, not the board they sit in. `readBoard`, `readQuery`, `readRepos`, `readRepoDefaults` and `readSkill` each validate one
+ * entry kind and warn once per dropped entry, naming the collection and the entry's id (the first argument is the label a warning prints, which was the file's
+ * path when these read a file). The write-side parsers (`parseBoardWrite`, `parseReposWrite`, …) validate with the same helpers (`isJiraKey`,
+ * `isSyncInterval`, `JIRA_PROJECT_KEY_RE`, `JIRA_JQL_MAX_CHARS`) and add spec §5's stricter WRITE-time rules (lengths, counts) on top — the reader accepts
+ * whatever is well-formed, because refusing a long-but-valid entry on read would make a hand-edit the writers would also have accepted vanish from the board.
  */
 
-/** The file, or `BM_JIRA_FILE` when set — `syncConfigFile()`'s shape, `env` a parameter for the same reason. */
+/** The import's source file, or `BM_JIRA_FILE` when set — `syncConfigFile()`'s shape, `env` a parameter for the same reason. */
 export function jiraConfigFile(env: NodeJS.ProcessEnv = process.env): string {
   return env.BM_JIRA_FILE || join(homedir(), '.backlog-manager', 'settings', 'jira.json');
 }
@@ -93,8 +71,6 @@ export interface JiraConfig {
   /** Normalised repo path → its default base and name pattern, each already past Table A / Table E; a path with neither is absent. */
   repoDefaults: Record<string, JiraRepoDefaults>;
   skills: JiraSkill[];
-  /** `null`, or why the file exists but could not be read or parsed — in which case every other field is empty and nothing may replace the file. */
-  unreadable: string | null;
 }
 
 function nonEmptyString(value: unknown): value is string {
@@ -236,65 +212,9 @@ function isSkillGroup(value: unknown): value is JiraSkillGroup {
   return value === 'run' || value === 'review';
 }
 
-function readList<T>(raw: unknown, file: string, kind: string, read: (value: unknown, file: string, where: string) => T | null): T[] {
-  if (!Array.isArray(raw)) return [];
-  const out: T[] = [];
-  raw.forEach((entry, i) => {
-    const item = read(entry, file, `${kind} #${i}`);
-    if (item !== null) out.push(item);
-  });
-  return out;
-}
-
-export function readJiraConfig(file: string = jiraConfigFile()): JiraConfig {
-  const empty = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ...empty, unreadable: null };
-    console.warn(`${file}: cannot be read (${(e as Error).message})`);
-    return { ...empty, unreadable: 'cannot be read' };
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    console.warn(`${file}: exists but does not parse as JSON`);
-    return { ...empty, unreadable: 'does not parse as JSON' };
-  }
-  if (!isRecord(raw)) {
-    console.warn(`${file}: parsed but is not an object — read as empty`);
-    return { ...empty, unreadable: null };
-  }
-  return {
-    boards: readList(raw.boards, file, 'board', readBoard),
-    repos: readRepos(raw.repos, file),
-    repoDefaults: readRepoDefaults(raw.repoDefaults, file),
-    skills: readList(raw.skills, file, 'skill', readSkill),
-    unreadable: null
-  };
-}
-
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
-// Writers (phase 2). Called by the seven config POST routes under `/api/jira` (boards, boards/delete, repos, repo-defaults, skills, skills/delete,
-// skills/order) and nothing else.
+// Write-side errors and parsers. The writers themselves are `JiraConfigRepository`'s, called by the seven config POST routes under `/api/jira` and nothing else.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
-
-/**
- * Thrown by every writer when `jira.json` EXISTS but cannot be read as JSON (or cannot be read at all, for any reason other than not existing), and mapped to a
- * 409 by the routes. A class rather than a bare `Error` so a route can tell this refusal — a state of the file the user has to repair by hand — from an I/O
- * failure in the write itself, which stays a 500. `SyncConfigUnreadableError`'s twin.
- */
-export class JiraConfigUnreadableError extends Error {
-  constructor(
-    readonly file: string,
-    reason: string
-  ) {
-    super(`settings/jira.json ${reason} — fix or delete it by hand; nothing was written`);
-    this.name = 'JiraConfigUnreadableError';
-  }
-}
 
 /**
  * Thrown by `writeBoard` (an update), `deleteBoard`, `writeSkill` (an update) and `deleteSkill` when the file holds no entry of that kind with the id; the
@@ -476,211 +396,7 @@ export function parseRepoDefaultsWrite(body: unknown, home: string): Parsed<Jira
   return { ok: true, value: { path, base: body.base, namePattern: body.namePattern } };
 }
 
-/** A fresh id of one kind: the prefix and eight lower-case hex digits from four random bytes. Uniqueness within a file is `mintUnique`'s job. */
+/** A fresh id of one kind: the prefix and eight lower-case hex digits from four random bytes. Uniqueness among the stored ids is `JiraConfigRepository`'s job. */
 export function mintJiraId(kind: 'b' | 'q' | 's'): string {
   return `${kind}_${randomBytes(4).toString('hex')}`;
-}
-
-function mintUnique(kind: 'b' | 'q' | 's', taken: Set<string>): string {
-  let id = mintJiraId(kind);
-  while (taken.has(id)) id = mintJiraId(kind);
-  taken.add(id);
-  return id;
-}
-
-/**
- * The raw parsed file for a writer, as an object it may spread from. A missing file is `{}`; a parsed non-object is `{}` too (nothing in it to keep); a file
- * that does not parse, or cannot be read for any reason but ENOENT, throws `JiraConfigUnreadableError` — we cannot know what is in a file we could not read, so
- * we must not replace it. See the header.
- */
-function readRawForWrite(file: string): Record<string, unknown> {
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    console.warn(`${file}: cannot be read (${(e as Error).message}) — refusing to overwrite it`);
-    throw new JiraConfigUnreadableError(file, 'cannot be read');
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    console.warn(`${file}: exists but does not parse as JSON — refusing to overwrite it, so nothing in it is lost`);
-    throw new JiraConfigUnreadableError(file, 'does not parse as JSON');
-  }
-  return isRecord(raw) ? raw : {};
-}
-
-/** Every id the file already holds — boards, their queries and skills, malformed entries' ids included — so a minted id can never collide with one. */
-function idsIn(current: Record<string, unknown>): Set<string> {
-  const ids = new Set<string>();
-  const take = (entry: unknown): void => {
-    if (isRecord(entry) && typeof entry.id === 'string') ids.add(entry.id);
-  };
-  for (const board of Array.isArray(current.boards) ? current.boards : []) {
-    take(board);
-    if (isRecord(board) && Array.isArray(board.queries)) board.queries.forEach(take);
-  }
-  if (Array.isArray(current.skills)) current.skills.forEach(take);
-  return ids;
-}
-
-/**
- * Create a board (`input.id === null`) or update the one holding `input.id`, and return it as stored. A create ignores every id the client sent and mints
- * fresh ones for the board and each query (no stored board holds them). An update keeps a query's id only when the STORED board holds it — once each; a
- * query's identity is never inferred from its label or JQL — and mints for every other query, so a client cannot choose an id. The board keeps its position in
- * `boards`; every other entry, malformed ones included, and every other top-level key survive untouched. An update whose id the file does not hold (or holds
- * only as an entry the reader would drop) throws `JiraUnknownIdError` before anything is written.
- */
-export function writeBoard(input: JiraBoardWrite, file: string = jiraConfigFile()): JiraBoard {
-  const current = readRawForWrite(file);
-  const boards = Array.isArray(current.boards) ? [...current.boards] : [];
-  const taken = idsIn(current);
-  let index = -1;
-  let held = new Set<string>();
-  if (input.id !== null) {
-    // Matched on the id first and read second, so a neighbouring malformed entry is not warned about on every update.
-    index = boards.findIndex((entry) => isRecord(entry) && entry.id === input.id);
-    const stored = index < 0 ? null : readBoard(boards[index], file, `board "${input.id}"`);
-    if (stored === null) throw new JiraUnknownIdError(input.id);
-    held = new Set(stored.queries.map((q) => q.id));
-  }
-  // What a client sent is reserved even when it is not kept, so the id minted for such a query is provably not the one it asked for.
-  for (const q of input.queries) if (q.id !== null) taken.add(q.id);
-  const kept = new Set<string>();
-  const queries: JiraQuery[] = input.queries.map((q) => {
-    const id = q.id !== null && held.has(q.id) && !kept.has(q.id) ? q.id : mintUnique('q', taken);
-    kept.add(id);
-    return { id, label: q.label, jql: q.jql };
-  });
-  const board: JiraBoard = {
-    id: input.id !== null ? input.id : mintUnique('b', taken),
-    name: input.name,
-    roots: input.roots,
-    queries,
-    interval: input.interval
-  };
-  if (index >= 0) boards[index] = { ...(boards[index] as Record<string, unknown>), ...board };
-  else boards.push(board);
-  writeJsonAtomic(file, { ...current, boards });
-  return board;
-}
-
-/**
- * Remove every raw entry whose `id` is `id` (a board a hand-edit duplicated goes in one call), keeping the rest in order. An id the file does not hold throws
- * `JiraUnknownIdError`, nothing written. Matched on the raw entries, not on what the reader accepts: removing a half-broken entry by its id is harmless.
- */
-export function deleteBoard(id: string, file: string = jiraConfigFile()): void {
-  const current = readRawForWrite(file);
-  const boards = Array.isArray(current.boards) ? current.boards : [];
-  const rest = boards.filter((entry) => !(isRecord(entry) && entry.id === id));
-  if (rest.length === boards.length) throw new JiraUnknownIdError(id);
-  writeJsonAtomic(file, { ...current, boards: rest });
-}
-
-/**
- * Set one path's defaults, or remove its entry when `value` holds neither. The entry is REPLACED whole — the route's body carries both fields, `null` meaning
- * unset — and every other path's entry survives, a hand-written invalid one included; a `repoDefaults` that is not an object (an array, say) is replaced by one
- * holding only this path. The key stays, as `{}`, when the last entry goes: `repos` does the same, and nothing reads a present-but-empty map differently.
- */
-export function writeRepoDefaults(path: string, value: JiraRepoDefaults, file: string = jiraConfigFile()): void {
-  const current = readRawForWrite(file);
-  const repoDefaults: Record<string, unknown> = isRecord(current.repoDefaults) ? { ...current.repoDefaults } : {};
-  if (value.base === undefined && value.namePattern === undefined) delete repoDefaults[path];
-  else {
-    const entry: JiraRepoDefaults = {};
-    if (value.base !== undefined) entry.base = value.base;
-    if (value.namePattern !== undefined) entry.namePattern = value.namePattern;
-    repoDefaults[path] = entry;
-  }
-  writeJsonAtomic(file, { ...current, repoDefaults });
-}
-
-/**
- * Set one project's repository list, or remove its key when `paths` is empty. `paths` arrive normalised and deduplicated (`parseReposWrite`). Every other key
- * of `repos` survives, a hand-written invalid one included; a `repos` that is not an object (an array, say) is replaced by one holding only this key.
- */
-export function writeRepos(project: string, paths: string[], file: string = jiraConfigFile()): void {
-  const current = readRawForWrite(file);
-  const repos: Record<string, unknown> = isRecord(current.repos) ? { ...current.repos } : {};
-  if (paths.length === 0) delete repos[project];
-  else repos[project] = paths;
-  writeJsonAtomic(file, { ...current, repos });
-}
-
-/**
- * Create a skill (`input.id` absent) or update the one holding `input.id`, and return it as stored. `writeBoard`'s rule exactly: a create mints a fresh `s_` id
- * (unique across every id the file holds, so it can collide with no board, query or skill); an update keeps the id and the position and replaces `name` and
- * `prompt` (trimmed again here, so what is stored is trimmed whoever called); every other entry — malformed ones included — and every other top-level key survives untouched. An update whose id the file does not hold, or
- * holds only as an entry the reader would drop, throws `JiraUnknownIdError('skill')` before anything is written. A skill save never touches the poller.
- */
-export function writeSkill(input: JiraSkillWrite, file: string = jiraConfigFile()): JiraSkill {
-  const current = readRawForWrite(file);
-  const skills = Array.isArray(current.skills) ? [...current.skills] : [];
-  let index = -1;
-  if (input.id !== undefined) {
-    // Matched on the id first and read second, so a neighbouring malformed entry is not warned about on every update.
-    index = skills.findIndex((entry) => isRecord(entry) && entry.id === input.id);
-    if (index < 0 || readSkill(skills[index], file, `skill "${input.id}"`) === null) throw new JiraUnknownIdError(input.id, 'skill');
-  }
-  const id = input.id !== undefined ? input.id : mintUnique('s', idsIn(current));
-  const fields = { id, name: input.name.trim(), prompt: input.prompt.trim() };
-  if (index < 0) {
-    // A create always writes its group out, `run` included, so the file never depends on the reader's default for a skill this writer made.
-    const skill: JiraSkill = { ...fields, group: input.group ?? 'run' };
-    skills.push(skill);
-    writeJsonAtomic(file, { ...current, skills });
-    return skill;
-  }
-  // An update spreads `group` only when the write carries one: injecting a default here would flip a stored review skill to run on every rename.
-  const merged = { ...(skills[index] as Record<string, unknown>), ...fields, ...(input.group !== undefined ? { group: input.group } : {}) };
-  skills[index] = merged;
-  writeJsonAtomic(file, { ...current, skills });
-  return { ...fields, group: merged.group === 'review' ? 'review' : 'run' };
-}
-
-/**
- * Remove every raw entry whose `id` is `id`, keeping the rest in order — `deleteBoard`'s contract, for skills: matched on the raw entries, so a half-broken
- * entry can be removed by its id, and an id the file does not hold throws `JiraUnknownIdError('skill')` with nothing written.
- */
-export function deleteSkill(id: string, file: string = jiraConfigFile()): void {
-  const current = readRawForWrite(file);
-  const skills = Array.isArray(current.skills) ? current.skills : [];
-  const rest = skills.filter((entry) => !(isRecord(entry) && entry.id === id));
-  if (rest.length === skills.length) throw new JiraUnknownIdError(id, 'skill');
-  writeJsonAtomic(file, { ...current, skills: rest });
-}
-
-/**
- * Put the skills in the order `ids` names (2026-11-17 skill-order spec) — the seventh writer, and the only one that rewrites the array's ORDER rather than
- * merging one entry. `ids` must be exactly the distinct ids of the entries `readSkill` ACCEPTS, which is what `GET /api/jira` showed the page: an entry the
- * reader drops (a hand-edit with an empty name, a bad id) is never asked for, so it can never wedge the route behind a "reload" the page cannot act on. Any
- * other set is `JiraSkillOrderStaleError`, nothing written.
- *
- * The rewrite works on the RAW entries, as `deleteSkill` does: for each id, every raw entry holding it (a hand-edit can duplicate an id, and the reader keeps
- * both) goes there in its relative order; every remaining raw entry — no id, or one the reader drops — follows, in its own order, untouched. An order that is
- * already the stored one writes nothing — no rename, and no file created where there was none.
- */
-export function writeSkillOrder(ids: string[], file: string = jiraConfigFile()): void {
-  const current = readRawForWrite(file);
-  const raw = Array.isArray(current.skills) ? current.skills : [];
-  const stored: string[] = [];
-  raw.forEach((entry, i) => {
-    const skill = readSkill(entry, file, `skill #${i}`);
-    if (skill !== null && !stored.includes(skill.id)) stored.push(skill.id);
-  });
-  if (ids.length !== stored.length || !ids.every((id) => stored.includes(id))) throw new JiraSkillOrderStaleError();
-  if (ids.every((id, i) => id === stored[i])) return;
-  const placed = new Set<unknown>();
-  const ordered: unknown[] = [];
-  for (const id of ids) {
-    for (const entry of raw) {
-      if (isRecord(entry) && entry.id === id) {
-        ordered.push(entry);
-        placed.add(entry);
-      }
-    }
-  }
-  writeJsonAtomic(file, { ...current, skills: [...ordered, ...raw.filter((entry) => !placed.has(entry))] });
 }

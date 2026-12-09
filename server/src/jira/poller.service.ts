@@ -32,7 +32,9 @@ import {
 } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
 import { adfToMarkdown, replyDoc } from './adf';
-import { readJiraConfig, type JiraConfig } from './config.util';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import { type JiraConfig } from './config.util';
+import { JiraConfigRepository } from './jira-config.repository';
 import { jiraEnv } from './env.util';
 import { JIRA_RATE_LIMIT_DEFAULT_MS, accessOf } from './errors.util';
 import { JiraBootState } from './identity';
@@ -385,6 +387,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    */
   constructor(
     private readonly client: JiraClient,
+    private readonly config: JiraConfigRepository,
     @Optional() @Inject(JiraMentionsStore) private readonly store: JiraMentionsStore | null = null
   ) {}
 
@@ -469,7 +472,16 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       return { kind: 'done' };
     }
     if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
-    for (const board of readJiraConfig().boards) if (board.interval !== 'off') this.forced.set(board.id, ++this.forceSeq);
+    // The one read a press needs before it can name the boards to force: a store that is down answers 503 (nothing was asked of Jira), where the sweep itself
+    // degrades. The await is the one place this method yields before forcing, so a second press that slipped in meanwhile joins the sweep it started.
+    const config = await this.config.read();
+    if (this.inFlight !== null) {
+      await this.bounded(this.inFlight);
+      return { kind: 'done' };
+    }
+    // A press that slipped in meanwhile may have run its whole sweep inside this read: the floor is judged again, on the clock as it is now.
+    if (this.lastSweepEndAt !== null && Date.now() - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
+    for (const board of config.boards) if (board.interval !== 'off') this.forced.set(board.id, ++this.forceSeq);
     this.mentionsForced = true;
     await this.bounded(this.tick());
     return { kind: 'done' };
@@ -515,8 +527,12 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.forced.delete(id);
   }
 
-  /** `GET /api/jira`. No outbound call: everything here is memory, the env and `jira.json`. The credentials never appear (§10). */
-  status(): JiraStatusPayload {
+  /**
+   * `GET /api/jira`. No outbound call: everything here is memory, the env and the Jira settings in the database. The credentials never appear (§10). A store
+   * that cannot be read (Mongo down, or `jira.json` refused at import) answers `configUnreadable: 'database unavailable'` with no boards, repos, defaults or
+   * skills — the page still renders, which is the decorating half of spec "Mongo unavailable".
+   */
+  async status(): Promise<JiraStatusPayload> {
     const env = jiraEnv();
     if (!env.configured) {
       return {
@@ -540,7 +556,14 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       };
     }
     this.expireWindow(Date.now());
-    const config = readJiraConfig();
+    let config: JiraConfig = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    let configUnreadable: string | null = null;
+    try {
+      config = await this.config.read();
+    } catch (e) {
+      if (!(e instanceof DatabaseUnavailableError)) throw e;
+      configUnreadable = 'database unavailable';
+    }
     const boards = config.boards.map((board) => {
       const cache = this.caches.get(board.id);
       return {
@@ -553,7 +576,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     });
     return {
       configured: true,
-      configUnreadable: config.unreadable,
+      configUnreadable,
       site: env.site,
       // Shown only once the boot is whole: an identity beside a board that cannot be swept yet (the sprint field still missing) would read as a working
       // connection. The boot state keeps the answer, so the retry asks only what is still missing.
@@ -709,17 +732,15 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   /** A board's cached list: `null` for a board `jira.json` does not hold, an empty list with `polledAt: null` for one not swept yet. */
-  boardIssues(id: string): JiraBoardIssuesPayload | null {
-    if (!readJiraConfig().boards.some((b) => b.id === id)) return null;
+  async boardIssues(id: string): Promise<JiraBoardIssuesPayload | null> {
+    if (!(await this.config.read()).boards.some((b) => b.id === id)) return null;
     const cache = this.caches.get(id);
     return cache === undefined ? { issues: [], polledAt: null } : { issues: cache.issues, polledAt: cache.polledAt };
   }
 
   /** The ids of the boards (in `jira.json` order) whose cache holds `key`. Read against the config so a deleted board stops answering at once. */
-  boardsHolding(key: string): string[] {
-    return readJiraConfig()
-      .boards.filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false)
-      .map((b) => b.id);
+  async boardsHolding(key: string): Promise<string[]> {
+    return (await this.config.read()).boards.filter((b) => this.caches.get(b.id)?.issues.some((i) => i.key === key) ?? false).map((b) => b.id);
   }
 
   /**
@@ -777,7 +798,8 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         description: adfToMarkdown(fields.description).markdown,
         children: children.issues,
         transitions,
-        boards: this.boardsHolding(key),
+        // A display field: a store that cannot be read costs the issue its board chips, not the whole answer.
+        boards: await this.boardsHolding(key).catch(() => []),
         session: null
       }
     };
@@ -860,7 +882,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * the board. While the board holds no issues every type counts — the alternative is no chips at all.
    */
   async boardStatuses(id: string): Promise<JiraResult<JiraBoardStatusesPayload> | null> {
-    const board = readJiraConfig().boards.find((b) => b.id === id);
+    const board = (await this.config.read()).boards.find((b) => b.id === id);
     if (board === undefined) return null;
     const issues = this.caches.get(id)?.issues ?? [];
     const projects = [...new Set([...issues.map((i) => i.key), ...board.roots].filter(isJiraKey).map(projectOf))].sort().slice(0, JIRA_STATUSES_PROJECT_CAP);
@@ -1126,12 +1148,15 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     // Unconfigured is the whole "off" state; `unsupported` is final (P5). Neither schedules a successor.
     if (!env.configured || this.boot.access === 'unsupported') return;
 
-    const config = readJiraConfig();
-    // Taken next to the read: a force whose generation is at most this was set before the file was read, so this sweep sees the save it asked for.
+    // Taken BEFORE the read: a force whose generation is at most this was set before the read began, so this sweep sees the save it asked for; one that lands
+    // while the read is out is newer and waits for the next sweep.
     const seen = this.forceSeq;
-    // Memory hygiene only — every reader filters by the config anyway. An unreadable file prunes nothing: it reads as no boards, and the caches of the
-    // boards it still holds must survive until it parses again.
-    if (config.unreadable === null) {
+    const read = await this.readConfigOrNull();
+    // A store that cannot be read reads as no boards and prunes nothing (today's unreadable file): the caches of the boards it still holds must survive until
+    // it answers again, and the sweep carries on so the board-less mentions check keeps going.
+    const config: JiraConfig = read ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    // Memory hygiene only — every reader filters by the config anyway.
+    if (read !== null) {
       for (const id of [...this.caches.keys()]) if (!config.boards.some((b) => b.id === id)) this.caches.delete(id);
       for (const id of [...this.forced.keys()]) if (!config.boards.some((b) => b.id === id)) this.forced.delete(id);
     }
@@ -1253,7 +1278,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     const me = this.boot.me;
     if (me === null) return;
     // Read once for the whole check, not once per ticket: up to a hundred tickets ask it, and none of them needs a fresher copy than the check's start.
-    const config = readJiraConfig();
+    const config = (await this.readConfigOrNull()) ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
     const result = await runMentionsCheck({
       client: this.client,
       auth,
@@ -1280,6 +1305,28 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       return;
     }
     this.mentions = { ...this.mentions, detail: detailOf(res) };
+  }
+
+  /** The message of the last read failure this poller logged, so a store that stays broken is one line in the log, not one per sweep. */
+  private configFailure: string | null = null;
+
+  /**
+   * The configuration for a read that DEGRADES (a sweep, the mentions check): `null` when it cannot be read, for any reason. A down store is the routine case
+   * and is silent; anything else is a bug or a bad document and is logged once per distinct message, so the chain survives and the cause is not lost.
+   */
+  private async readConfigOrNull(): Promise<JiraConfig | null> {
+    try {
+      const config = await this.config.read();
+      this.configFailure = null;
+      return config;
+    } catch (e) {
+      if (!(e instanceof DatabaseUnavailableError)) {
+        const message = e instanceof Error ? e.message : String(e);
+        if (message !== this.configFailure) console.warn(`jira config could not be read: ${message}`);
+        this.configFailure = message;
+      }
+      return null;
+    }
   }
 
   /** The NAMES of the boards (in `jira.json` order) whose cache holds `key` — `boardsHolding`'s ids, named, for the mention row's board chips. */

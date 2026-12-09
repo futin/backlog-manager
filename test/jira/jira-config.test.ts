@@ -1,33 +1,29 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { JIRA_ID_RE, JIRA_JQL_MAX_CHARS, JIRA_PROJECT_KEY_RE, isJiraId, jiraConfigFile } from '../../server/src/jira/config.util';
+import { configFromRaw } from '../helpers/jira-config';
 
-import { JIRA_ID_RE, JIRA_JQL_MAX_CHARS, JIRA_PROJECT_KEY_RE, isJiraId, jiraConfigFile, readJiraConfig } from '../../server/src/jira/config.util';
+// The validators every stored entry still goes through (`configFromRaw` runs the real per-entry readers over file-shaped raw data, as the repository does for
+// each stored document and as the importer does for a file). Nothing here touches a file or the database; the repository's own cases are in jira-config-repository.
+// The reader warns once per dropped entry; each case that expects drops counts that warning rather than letting it litter the run.
 
-// Spec §2: jira.json is read per ENTRY. Every case writes its own file under a fresh temp directory and hands the path to the reader, so nothing here depends
-// on (or can touch) the real ~/.backlog-manager/settings/jira.json. The reader warns once per dropped entry; each case that expects drops silences and counts
-// that warning rather than letting it litter the run.
-
-let dir: string;
-let file: string;
 let warn: jest.SpyInstance;
+let current: unknown = {};
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-config-'));
-  file = join(dir, 'jira.json');
+  current = {};
   warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   warn.mockRestore();
-  rmSync(dir, { recursive: true, force: true });
 });
 
-const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [], unreadable: null };
+const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
 
 function put(value: unknown): void {
-  writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  current = typeof value === 'string' ? JSON.parse(value) : value;
 }
+
+const readJiraConfig = (): ReturnType<typeof configFromRaw> => configFromRaw(current);
 
 const validBoard = {
   id: 'b_0123abcd',
@@ -37,17 +33,12 @@ const validBoard = {
   interval: '1m'
 };
 
-describe('readJiraConfig — the file as a whole', () => {
-  it('reads a missing file as empty, not unreadable', () => {
-    expect(readJiraConfig(file)).toEqual(EMPTY);
-    expect(warn).not.toHaveBeenCalled();
-  });
-
+describe('config entries — the file as a whole', () => {
   it('reads {} and a file with only unknown keys as empty', () => {
     put({});
-    expect(readJiraConfig(file)).toEqual(EMPTY);
+    expect(readJiraConfig()).toEqual(EMPTY);
     put({ boards: [], other: 1 });
-    expect(readJiraConfig(file)).toEqual(EMPTY);
+    expect(readJiraConfig()).toEqual(EMPTY);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -55,40 +46,23 @@ describe('readJiraConfig — the file as a whole', () => {
     const repos = { PAY: ['/w/payments-api', '/w/payments-web'] };
     const skills = [{ id: 's_0123abcd', name: 'Groom', prompt: '/jira-groom {key}', group: 'run' }];
     put({ boards: [validBoard], repos, skills });
-    expect(readJiraConfig(file)).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills, unreadable: null });
+    expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills });
     expect(warn).not.toHaveBeenCalled();
   });
-
-  it('reads a file that changed between two reads as the second content — cached nowhere', () => {
-    put({ skills: [{ id: 's_0123abcd', name: 'one', prompt: 'p' }] });
-    expect(readJiraConfig(file).skills.map((s) => s.name)).toEqual(['one']);
-    put({ skills: [{ id: 's_0123abcd', name: 'two', prompt: 'p' }] });
-    expect(readJiraConfig(file).skills.map((s) => s.name)).toEqual(['two']);
-  });
 });
 
-describe('readJiraConfig — unreadable', () => {
-  it('reports a file that does not parse, with no boards', () => {
-    put('{not json');
-    expect(readJiraConfig(file)).toEqual({ ...EMPTY, unreadable: 'does not parse as JSON' });
-  });
-
-  it('reports a path that cannot be read (a directory)', () => {
-    mkdirSync(file);
-    expect(readJiraConfig(file)).toEqual({ ...EMPTY, unreadable: 'cannot be read' });
-  });
-
-  it('folds a parsed non-object into nothing, not into unreadable — the writers replace it the way writeSyncInterval does', () => {
+describe('config entries — a parsed value that is not an object', () => {
+  it('folds a parsed non-object into nothing', () => {
     put([1, 2]);
-    expect(readJiraConfig(file)).toEqual(EMPTY);
-    put('null');
-    expect(readJiraConfig(file)).toEqual(EMPTY);
+    expect(readJiraConfig()).toEqual(EMPTY);
+    put(null);
+    expect(readJiraConfig()).toEqual(EMPTY);
     put('"x"');
-    expect(readJiraConfig(file)).toEqual(EMPTY);
+    expect(readJiraConfig()).toEqual(EMPTY);
   });
 });
 
-describe('readJiraConfig — boards', () => {
+describe('config entries — boards', () => {
   it('drops a bad entry and keeps its neighbours, defaulting an unknown or missing interval', () => {
     put({
       boards: [
@@ -101,7 +75,7 @@ describe('readJiraConfig — boards', () => {
         { ...validBoard, id: 'b_0000bbbb', interval: '2h' }
       ]
     });
-    const { boards } = readJiraConfig(file);
+    const { boards } = readJiraConfig();
     expect(boards.map((b) => [b.id, b.interval])).toEqual([
       ['b_0123abcd', '1m'],
       ['b_0000aaaa', '1m'],
@@ -112,7 +86,7 @@ describe('readJiraConfig — boards', () => {
 
   it('keeps a valid interval other than the default', () => {
     put({ boards: [{ ...validBoard, interval: '15s' }] });
-    expect(readJiraConfig(file).boards[0].interval).toBe('15s');
+    expect(readJiraConfig().boards[0].interval).toBe('15s');
   });
 
   it('drops a bad root or query and keeps its board, even when both lists end empty', () => {
@@ -131,7 +105,7 @@ describe('readJiraConfig — boards', () => {
         { id: 'b_0000cccc', name: 'all bad', roots: ['nope'], queries: [{}] }
       ]
     });
-    const { boards } = readJiraConfig(file);
+    const { boards } = readJiraConfig();
     expect(boards[0].roots).toEqual(['PAY-1', 'PAY-3']);
     expect(boards[0].queries).toEqual([{ id: 'q_0123abcd', label: 'ok', jql: 'x' }]);
     expect(boards[1]).toEqual({ id: 'b_0000cccc', name: 'all bad', roots: [], queries: [], interval: '1m' });
@@ -139,7 +113,7 @@ describe('readJiraConfig — boards', () => {
 
   it('reads a board whose roots or queries are missing or not arrays as having none', () => {
     put({ boards: [{ id: 'b_0000dddd', name: 'bare' }, { id: 'b_0000eeee', name: 'odd', roots: 'PAY-1', queries: {} }] });
-    expect(readJiraConfig(file).boards.map((b) => [b.roots, b.queries])).toEqual([
+    expect(readJiraConfig().boards.map((b) => [b.roots, b.queries])).toEqual([
       [[], []],
       [[], []]
     ]);
@@ -147,23 +121,22 @@ describe('readJiraConfig — boards', () => {
 
   it('reads a non-array "boards" as none and still reads the rest of the file — one bad key never costs the others', () => {
     put({ boards: {}, repos: { PAY: ['/a'] }, skills: [{ id: 's_0123abcd', name: 'ok', prompt: 'p' }] });
-    const config = readJiraConfig(file);
+    const config = readJiraConfig();
     expect(config.boards).toEqual([]);
-    expect(config.unreadable).toBeNull();
     expect(config.repos).toEqual({ PAY: ['/a'] });
     expect(config.skills).toHaveLength(1);
   });
 });
 
-describe('readJiraConfig — repos', () => {
+describe('config entries — repos', () => {
   it('dedups, drops bad keys, non-arrays, non-string and empty paths, and emptied lists', () => {
     put({ repos: { PAY: ['/a', '/a', '/b'], 'bad key': ['/x'], OPS: '/y', AM: ['/z', 7, ''], EMPTY: [] } });
-    expect(readJiraConfig(file).repos).toEqual({ PAY: ['/a', '/b'], AM: ['/z'] });
+    expect(readJiraConfig().repos).toEqual({ PAY: ['/a', '/b'], AM: ['/z'] });
   });
 
   it('skips __proto__ as a key without touching the result prototype', () => {
     put('{ "repos": { "__proto__": ["/evil"], "PAY": ["/a"] } }');
-    const { repos } = readJiraConfig(file);
+    const { repos } = readJiraConfig();
     expect(repos).toEqual({ PAY: ['/a'] });
     expect(Object.getPrototypeOf(repos)).toBe(Object.prototype);
     expect(Object.prototype.hasOwnProperty.call(repos, '__proto__')).toBe(false);
@@ -171,11 +144,11 @@ describe('readJiraConfig — repos', () => {
 
   it('reads an array "repos" as none', () => {
     put({ repos: [] });
-    expect(readJiraConfig(file).repos).toEqual({});
+    expect(readJiraConfig().repos).toEqual({});
   });
 });
 
-describe('readJiraConfig — repoDefaults', () => {
+describe('config entries — repoDefaults', () => {
   it('keeps a path with a base and a pattern, and one with only one of them', () => {
     const repoDefaults = {
       '/r': { base: 'develop', namePattern: 'feature/{key}-{slug}' },
@@ -183,7 +156,7 @@ describe('readJiraConfig — repoDefaults', () => {
       '/only-pattern': { namePattern: '{KEY}_{slug}' }
     };
     put({ repoDefaults });
-    expect(readJiraConfig(file).repoDefaults).toEqual(repoDefaults);
+    expect(readJiraConfig().repoDefaults).toEqual(repoDefaults);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -198,45 +171,40 @@ describe('readJiraConfig — repoDefaults', () => {
         '/keep': { base: 'develop' }
       }
     });
-    expect(readJiraConfig(file).repoDefaults).toEqual({ '/keep': { base: 'develop' } });
+    expect(readJiraConfig().repoDefaults).toEqual({ '/keep': { base: 'develop' } });
     expect(warn).toHaveBeenCalledTimes(5);
   });
 
   it('drops a pattern that fails Table E but keeps that entry\'s valid base, and the reverse', () => {
     put({ repoDefaults: { '/a': { base: 'develop', namePattern: '{slug}' }, '/b': { base: '-x', namePattern: '{key}-{slug}' } } });
-    expect(readJiraConfig(file).repoDefaults).toEqual({ '/a': { base: 'develop' }, '/b': { namePattern: '{key}-{slug}' } });
+    expect(readJiraConfig().repoDefaults).toEqual({ '/a': { base: 'develop' }, '/b': { namePattern: '{key}-{slug}' } });
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('drops a hand-written origin/ base the write route would refuse, keeping that entry\'s pattern', () => {
     put({ repoDefaults: { '/a': { base: 'origin/develop', namePattern: '{key}-{slug}' } } });
-    expect(readJiraConfig(file).repoDefaults).toEqual({ '/a': { namePattern: '{key}-{slug}' } });
+    expect(readJiraConfig().repoDefaults).toEqual({ '/a': { namePattern: '{key}-{slug}' } });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('drops an entry left with no value, and one that is not an object, and a non-string value', () => {
     put({ repoDefaults: { '/a': { base: 'a b' }, '/b': 'develop', '/c': [], '/d': { base: 7, namePattern: null }, '/e': {}, '/f': { base: 'ok' } } });
-    expect(readJiraConfig(file).repoDefaults).toEqual({ '/f': { base: 'ok' } });
+    expect(readJiraConfig().repoDefaults).toEqual({ '/f': { base: 'ok' } });
   });
 
   it('skips __proto__ without touching the result prototype, and reads a non-object repoDefaults as none', () => {
     put('{ "repoDefaults": { "__proto__": { "base": "x" }, "/a": { "base": "develop" } } }');
-    const { repoDefaults } = readJiraConfig(file);
+    const { repoDefaults } = readJiraConfig();
     expect(repoDefaults).toEqual({ '/a': { base: 'develop' } });
     expect(Object.getPrototypeOf(repoDefaults)).toBe(Object.prototype);
     put({ repoDefaults: [] });
-    expect(readJiraConfig(file).repoDefaults).toEqual({});
+    expect(readJiraConfig().repoDefaults).toEqual({});
     put({ repoDefaults: 'x' });
-    expect(readJiraConfig(file).repoDefaults).toEqual({});
-  });
-
-  it('is empty, not an error, for an unreadable file', () => {
-    put('{ nope');
-    expect(readJiraConfig(file)).toMatchObject({ repoDefaults: {}, unreadable: 'does not parse as JSON' });
+    expect(readJiraConfig().repoDefaults).toEqual({});
   });
 });
 
-describe('readJiraConfig — skills', () => {
+describe('config entries — skills', () => {
   it('keeps only a skill with a valid id, a name and a prompt, and reads a non-array as none', () => {
     put({
       skills: [
@@ -246,9 +214,9 @@ describe('readJiraConfig — skills', () => {
         { id: 'b_0123abcf', name: 'wrong kind', prompt: 'p' }
       ]
     });
-    expect(readJiraConfig(file).skills).toEqual([{ id: 's_0123abcd', name: 'ok', prompt: 'p', group: 'run' }]);
+    expect(readJiraConfig().skills).toEqual([{ id: 's_0123abcd', name: 'ok', prompt: 'p', group: 'run' }]);
     put({ skills: 'x' });
-    expect(readJiraConfig(file).skills).toEqual([]);
+    expect(readJiraConfig().skills).toEqual([]);
   });
 
   it('reads an entry without a group as run, keeps review, and drops (warned) a group that is not run or review while its siblings stay', () => {
@@ -261,7 +229,7 @@ describe('readJiraConfig — skills', () => {
         { id: 's_0123abc1', name: 'explicit', prompt: 'p', group: 'run' }
       ]
     });
-    expect(readJiraConfig(file).skills.map((s) => [s.name, s.group])).toEqual([
+    expect(readJiraConfig().skills.map((s) => [s.name, s.group])).toEqual([
       ['old', 'run'],
       ['rev', 'review'],
       ['explicit', 'run']

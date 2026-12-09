@@ -22,7 +22,8 @@ import type {
 } from '../../../shared/types';
 import { renderTicketBlock } from './block';
 import { REPLY_SHAPE_ERROR, parseBranchChoice, replyChoiceIsNarrow, resolveWorkspace } from './branch-choice.util';
-import { JIRA_JQL_MAX_CHARS, isJiraId, normaliseRepoPath, readJiraConfig } from './config.util';
+import { JIRA_JQL_MAX_CHARS, isJiraId, normaliseRepoPath } from './config.util';
+import { JiraConfigRepository } from './jira-config.repository';
 import { jiraEnv, repoRoots } from './env.util';
 import { JiraLiveService } from './live.service';
 import { JIRA_SEARCH_MAX_CHARS, JiraPollerService } from './poller.service';
@@ -58,7 +59,8 @@ export class JiraController {
 
   constructor(
     private readonly poller: JiraPollerService,
-    private readonly live: JiraLiveService
+    private readonly live: JiraLiveService,
+    private readonly config: JiraConfigRepository
   ) {}
 
   /**
@@ -66,8 +68,8 @@ export class JiraController {
    * stays unaware of it. `snapshot()` is the live `run` entries alone: a detected or hand-made link is in the store but has no reader here until the List arrives. An unconfigured server keeps the poller's `{}` — it has no sessions to show, and no run can have started without credentials.
    */
   @Get()
-  status(): JiraStatusPayload {
-    const status = this.poller.status();
+  async status(): Promise<JiraStatusPayload> {
+    const status = await this.poller.status();
     return status.configured ? { ...status, live: this.live.snapshot() } : status;
   }
 
@@ -106,10 +108,10 @@ export class JiraController {
    * the caller has no business learning which.
    */
   @Get('boards/:id/issues')
-  boardIssues(@Param('id') id: string): JiraBoardIssuesPayload {
+  async boardIssues(@Param('id') id: string): Promise<JiraBoardIssuesPayload> {
     if (!isJiraId('b', id)) throw new HttpException({ error: 'unknown board' }, 404);
     this.requireConfigured();
-    const board = this.poller.boardIssues(id);
+    const board = await this.poller.boardIssues(id);
     if (board === null) throw new HttpException({ error: 'unknown board' }, 404);
     return board;
   }
@@ -202,7 +204,7 @@ export class JiraController {
    * issue key`), `action` (400), `repo` present (400 `repo is required`), for a skill a `half` (400 `half is the review bot's only`) and then the MR's shape
    * (400 `mr must be { project, iid, url, source, target }`), the branch choice's shape (400, `parseBranchChoice` — the same sentences
    * `dispatch-jira` answers; `mode` is required, so a caller that sends none is refused rather than guessed at), configured (503 — after the three parameters,
-   * as everywhere in this file), `jira.json` readable (409 — a skill or a mapping read out of a file we cannot read would be a guess), the skill exists (400
+   * as everywhere in this file), the Jira settings readable (503 `database unavailable` — a skill or a mapping we cannot read would be a guess), the skill exists (400
    * `unknown skill <id>`, before Jira is asked; then the group/MR pairing, which needs the skill — `<name> is a review skill and needs an MR` / `<name> is a
    * run skill and takes no MR`), the issue read (`unwrapJira`'s §8 mapping), the repo mapped for the ISSUE'S project (400) — for `reply`,
    * mapped to ANY project (400 `<repo> is not mapped to any Jira project`, `anyProjectRepoOrThrow`), whose branch fields R2 narrowed to mode `none` before
@@ -268,10 +270,7 @@ export class JiraController {
     const choice = parseBranchChoice({ mode, branch, base, openMr, review: reviewFlag, target }, key, action);
     if (!choice.ok) throw new HttpException({ error: choice.error }, 400);
     this.requireConfigured();
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
+    const config = await this.config.read();
     const composeAction: JiraComposeAction =
       review !== null ? { kind: 'review', half: review.half, mr: review.mr } : resolveJiraActionOrThrow(action, config.skills, skillMr);
     const detail = unwrapJira(await this.poller.issueDetail(key));
@@ -301,7 +300,7 @@ export class JiraController {
   /**
    * `GET /api/jira/refs?repo&key` — one mapped repo's branches, local and `origin/` folded, for the launch sheet's picker (spec §4 and §5.2). The order of the
    * refusals is the prompt's: `repo` (400 `repo is required`), `key` when sent (400 `invalid issue key` — absent is fine and leaves `ticket` false everywhere;
-   * an empty value is NOT absent), configured (503), `jira.json` readable (409 — a mapping read out of a file we cannot read would be a guess), then the repo
+   * an empty value is NOT absent), configured (503), the Jira settings readable (503 `database unavailable` — a mapping we cannot read would be a guess), then the repo
    * mapped to SOME project (400 `<repo> is not mapped`, quoting the repo as sent). Any project, not the key's: there is no Jira read here to learn the key's
    * project from, and the route reads git, not Jira — the mapping check only keeps it from being a way to list any directory the container can see.
    *
@@ -314,7 +313,7 @@ export class JiraController {
     if (typeof repo !== 'string' || repo.trim() === '') throw new HttpException({ error: 'repo is required' }, 400);
     if (key !== undefined && !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     this.requireConfigured();
-    const config = this.requireReadableConfig();
+    const config = await this.config.read();
     const normalised = normaliseRepoPath(repo, homedir());
     const mapped = Object.values(config.repos).some((paths) => paths.includes(normalised ?? ''));
     if (normalised === null || !mapped) throw new HttpException({ error: `${repo} is not mapped` }, 400);
@@ -329,7 +328,7 @@ export class JiraController {
   @Get('worktrees')
   async worktrees(): Promise<JiraWorktreesPayload> {
     this.requireConfigured();
-    const config = this.requireReadableConfig();
+    const config = await this.config.read();
     const paths = [...new Set(Object.values(config.repos).flat())];
     const roots = repoRoots();
     const read = await Promise.all(paths.map(async (path) => ({ path, result: await readWorktrees(path, roots) })));
@@ -339,15 +338,6 @@ export class JiraController {
       else payload.worktrees.push(...result);
     }
     return payload;
-  }
-
-  /** `jira.json` as the routes read it, or the 409 every route that depends on a mapping or a skill answers when the file cannot be read. */
-  private requireReadableConfig(): ReturnType<typeof readJiraConfig> {
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
-    return config;
   }
 
   private requireConfigured(): void {

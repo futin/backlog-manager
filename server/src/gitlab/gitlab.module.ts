@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { SettingsModule } from '../settings/settings.module';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraModule } from '../jira/jira.module';
+import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { GitlabClient } from './gitlab.client';
 import { GitlabController } from './gitlab.controller';
 import { GitlabSyncRepository } from './gitlab-sync.repository';
@@ -22,9 +23,9 @@ import { GitlabPollerService } from './poller.service';
     GitlabSyncRepository,
     {
       provide: GitlabPollerService,
-      useFactory: (client: GitlabClient, live: JiraLiveService, sync: GitlabSyncRepository) =>
-        new GitlabPollerService(client, live, { interval: () => sync.readInterval() }),
-      inject: [GitlabClient, JiraLiveService, GitlabSyncRepository]
+      useFactory: (client: GitlabClient, live: JiraLiveService, sync: GitlabSyncRepository, jira: JiraConfigRepository) =>
+        new GitlabPollerService(client, live, { interval: () => sync.readInterval(), repos: async () => (await jira.read()).repos }),
+      inject: [GitlabClient, JiraLiveService, GitlabSyncRepository, JiraConfigRepository]
     }
   ],
   // Review dispatch (`agents/`) reads the poller's cache through `findMr` / `reposFor` and never makes a GitLab call of its own.

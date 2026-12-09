@@ -40,7 +40,6 @@ const WRITERS: Record<string, string[]> = {
     timeZoneFile({}),
     syncConfigFile({})
   ],
-  'jira/config.util.ts': [jiraConfigFile({})],
   'jira/links.store.ts': [jiraLinksFile({})],
   'jira/mentions.store.ts': [jiraMentionsFile({})],
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],

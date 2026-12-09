@@ -1024,12 +1024,63 @@ describe('GitlabPollerService — the interval store is down', () => {
     expect(down).toHaveBeenCalled();
   });
 
-  it('any other failure of the interval read is not swallowed', async () => {
+  it('any other failure of the interval read is the default too, and is logged once', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const svc = new GitlabPollerService(
       new GitlabClient(new FakeGitlab().fetch),
       { onReposChanged: () => undefined },
       { env: () => ({}), interval: async () => Promise.reject(new Error('bug')) }
     );
-    await expect(svc.payload()).rejects.toThrow('bug');
+    expect((await svc.payload()).status.interval).toBe('1m');
+    expect((await svc.payload()).status.interval).toBe('1m');
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('bug'))).toHaveLength(1);
+    warn.mockRestore();
+  });
+});
+
+describe('GitlabPollerService — the repos store is down or broken', () => {
+  const sweeps = (h: Harness): number =>
+    h.fake.calls.filter((c) => new URL(c.url).pathname === listPath(MS)).length;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['Date', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  async function stopped(failure: Error): Promise<void> {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const h = setup({ interval: '1m' });
+    let broken = true;
+    const read = jest.fn(async () => {
+      if (broken) throw failure;
+      return { TIMIFY: ['/repos/microservice'] };
+    });
+    // The harness passes a sync reader; swap in the failing async one through a fresh poller sharing its fake and clock.
+    const svc = new GitlabPollerService(
+      new GitlabClient(h.fake.fetch),
+      { onReposChanged: () => undefined },
+      { repos: read, readOrigin: async (p) => ORIGINS[p] ?? null, env: () => ({ BM_GITLAB_SITE: SITE, BM_GITLAB_TOKEN: TOKEN }), now: () => h.clock.now, interval: () => '1m' }
+    );
+    made.push(svc);
+    // arm(), not the bootstrap hook: the boot fires its own identity read (spec 5.2), which is not a sweep.
+    svc.arm();
+    await svc.tick();
+    await settle();
+    // No outbound call at all: the identity GET is behind the repos read.
+    expect(h.fake.calls.length).toBe(0);
+    expect(read).toHaveBeenCalled();
+    // The chain survived and reschedules at the GitLab interval: a minute later the sweep runs once the store answers.
+    broken = false;
+    await jest.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(sweeps(h)).toBeGreaterThan(0);
+    warn.mockRestore();
+  }
+
+  it('a DatabaseUnavailableError from the repos read skips the sweep with no outbound call and retries at 1m', async () => {
+    await stopped(new DatabaseUnavailableError());
+  });
+
+  it('a non-DB error from the repos read skips the sweep the same way and the chain survives (R11)', async () => {
+    await stopped(new Error('boom'));
   });
 });

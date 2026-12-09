@@ -1,17 +1,22 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
+import type { Connection } from 'mongoose';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { JiraClient } from '../../server/src/jira/jira.client';
+import { JiraConfigRepository } from '../../server/src/jira/jira-config.repository';
+import { MigrationService } from '../../server/src/database/migration.service';
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraStatusPayload } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 import { FakeJira, makeRawIssue } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
 
@@ -24,13 +29,15 @@ import { makeRegistry } from '../helpers/store';
 
 const EMAIL = 'ada@example.com';
 const TOKEN = 't0k3n-SECRET';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE', 'BM_MONGO_URL'] as const;
 const SKILL = { name: 'Review', prompt: 'Review {key}: {summary}' };
 const BOARD = { name: 'Payments', roots: ['PAY-120'], queries: [], interval: '1m' };
 
 let saved: Record<string, string | undefined>;
 let dir: string;
 let file: string;
+/** A database of its own per case that boots from a file: the import records a store once per database. */
+let dbN = 0;
 let fake: FakeJira;
 let app: INestApplication;
 let poller: JiraPollerService;
@@ -41,12 +48,28 @@ function configure(on: boolean): void {
   process.env.BM_JIRA_TOKEN = on ? TOKEN : '';
 }
 
-/** A fresh fake and a fresh `jira.json` path per describe; `content` is written there first when given. */
+const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+const config = () => app.get(JiraConfigRepository).read();
+/** Nothing was written: the Jira settings still read as the empty ones every describe starts from. */
+const untouched = async (): Promise<void> => expect(await config()).toEqual(EMPTY);
+
+/**
+ * A fresh fake per describe. `content` is written to this describe's own `jira.json`, which the first boot IMPORTS (a case that needs the file path to be
+ * real: the refused import); every other describe leaves `BM_JIRA_FILE` at the suite default, which holds no file, and starts from the empty settings.
+ */
 function prepare(name: string, opts: { on?: boolean; content?: string } = {}): void {
   configure(opts.on ?? true);
   file = join(dir, `${name}.json`);
-  process.env.BM_JIRA_FILE = file;
-  if (opts.content !== undefined) writeFileSync(file, opts.content);
+  // Every describe starts from the suite's own file path and database; only a describe with `content` moves off them.
+  process.env.BM_JIRA_FILE = saved.BM_JIRA_FILE;
+  process.env.BM_MONGO_URL = saved.BM_MONGO_URL;
+  if (opts.content !== undefined) {
+    process.env.BM_JIRA_FILE = file;
+    writeFileSync(file, opts.content);
+    const url = new URL(testMongoUrl());
+    url.pathname = `${url.pathname}-w${dbN++}`;
+    process.env.BM_MONGO_URL = url.toString();
+  }
   fake = new FakeJira();
   fake.issues.set('PAY-120', makeRawIssue({ key: 'PAY-120', fields: { issuetype: { name: 'Epic', hierarchyLevel: 1, subtask: false } } }));
 }
@@ -60,6 +83,12 @@ async function build(): Promise<void> {
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  // A suite file's cases share one database, so a describe that boots from no file starts from the empty settings; one that boots from a file lets its import run.
+  if (process.env.BM_JIRA_FILE === file) {
+    await app.get<Connection>(getConnectionToken()).asPromise();
+    await app.get(MigrationService).run();
+  }
+  else await readyStore(app, 'jira', {});
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   await poller.tick();
@@ -99,20 +128,20 @@ describe('the guard, on all six config routes and the board sweep', () => {
     'POST %s with no content type is 403, and nothing is written',
     async (path) => {
       await request(app.getHttpServer()).post(`/api/jira${path}`).send('{}').expect(403);
-      expect(existsSync(file)).toBe(false);
+      await untouched();
     }
   );
 
   it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order']])('POST %s from another origin is 403', async (path) => {
     await post(path, {}).set('origin', 'http://evil.test').expect(403);
-    expect(existsSync(file)).toBe(false);
+    await untouched();
   });
 
   it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order']])(
     'POST %s to a Host the allowlist does not know is 403',
     async (path) => {
       await post(path, {}).set('host', 'evil.example:4322').expect(403);
-      expect(existsSync(file)).toBe(false);
+      await untouched();
     }
   );
 });
@@ -146,9 +175,9 @@ describe('unconfigured', () => {
     ['/skills', SKILL],
     ['/skills/delete', { id: 's_0123abcd' }],
     ['/skills/order', { ids: [] }]
-  ])('answers a valid POST %s with 503 Jira is not configured, and creates no file', async (path, body) => {
+  ])('answers a valid POST %s with 503 Jira is not configured, and writes nothing', async (path, body) => {
     expect((await post(path, body).expect(503)).body).toEqual({ error: 'Jira is not configured' });
-    expect(existsSync(file)).toBe(false);
+    await untouched();
     expect(fake.calls).toEqual([]);
   });
 });
@@ -167,7 +196,7 @@ describe('configured, against a healthy Jira', () => {
     expect(searches().some((jql) => jql.includes('PAY-120'))).toBe(true);
     const body = await status();
     expect(body.boards).toEqual([expect.objectContaining({ id: res.body.id, name: 'Payments', polledAt: expect.any(String) })]);
-    expect(JSON.parse(readFileSync(file, 'utf8')).boards).toEqual([res.body]);
+    expect((await config()).boards).toEqual([res.body]);
   });
 
   it('an interval of off still has a polledAt right after the 200', async () => {
@@ -205,17 +234,17 @@ describe('configured, against a healthy Jira', () => {
   });
 
   describe('POST /boards/sweep', () => {
-    it('sweeps the named board before answering — an off board included — and writes nothing to jira.json', async () => {
+    it('sweeps the named board before answering — an off board included — and writes nothing to the settings', async () => {
       const created = (await post('/boards', { ...BOARD, name: 'Manual', interval: 'off' }).expect(200)).body;
       const before = (await status()).boards.find((b) => b.id === created.id)?.polledAt;
-      const fileBefore = readFileSync(file, 'utf8');
+      const configBefore = await config();
       const searchesBefore = searches().length;
       await new Promise((resolve) => setTimeout(resolve, 5));
       expect((await post('/boards/sweep', { id: created.id }).expect(200)).body).toEqual({ ok: true });
       expect(searches().slice(searchesBefore).some((jql) => jql.includes('PAY-120'))).toBe(true);
       const after = (await status()).boards.find((b) => b.id === created.id)?.polledAt;
       expect(Date.parse(after as string)).toBeGreaterThan(Date.parse(before as string));
-      expect(readFileSync(file, 'utf8')).toBe(fileBefore);
+      expect(await config()).toEqual(configBefore);
     });
 
     it.each([['b_0123abcd'], ['x']])('the id %s, which the file does not hold, is 404 unknown board and asks Jira nothing', async (id) => {
@@ -236,13 +265,13 @@ describe('configured, against a healthy Jira', () => {
   });
 
   describe('skills', () => {
-    const skillsOnDisk = (): unknown[] => JSON.parse(readFileSync(file, 'utf8')).skills;
+    const skillsOnDisk = async (): Promise<unknown[]> => (await config()).skills;
 
     it('POST /skills creates a skill: 200, a minted s_ id, trimmed, read back by GET /api/jira, and the poller is not asked to sweep', async () => {
       const before = searches().length;
       const res = await post('/skills', { name: '  Review  ', prompt: '  Review {key}  ' }).expect(200);
       expect(res.body).toEqual({ id: expect.stringMatching(/^s_[0-9a-f]{8}$/), name: 'Review', prompt: 'Review {key}', group: 'run' });
-      expect(skillsOnDisk()).toContainEqual(res.body);
+      expect(await skillsOnDisk()).toContainEqual(res.body);
       expect((await status()).skills).toContainEqual(res.body);
       expect(searches().length).toBe(before);
     });
@@ -322,10 +351,10 @@ describe('configured, against a healthy Jira', () => {
       expect(read.filter((s) => [a, b, c].includes(s.id)).map((s) => s.group)).toEqual(['run', 'review', 'run']);
     });
 
-    it('POST /skills with a bad group is 400 group must be run or review and the file is unchanged', async () => {
-      const before = readFileSync(file, 'utf8');
+    it('POST /skills with a bad group is 400 group must be run or review and the settings are unchanged', async () => {
+      const before = await config();
       expect((await post('/skills', { ...SKILL, group: 'nope' }).expect(400)).body).toEqual({ error: 'group must be run or review' });
-      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(await config()).toEqual(before);
     });
 
     it('POST /skills/order missing a stored id is 409 saying the list changed, and nothing moves', async () => {
@@ -351,7 +380,7 @@ describe('configured, against a healthy Jira', () => {
   describe('POST /repo-defaults', () => {
     const MAPPED = '/work/pay';
     const defaults = (path: string, base: string | null, namePattern: string | null) => post('/repo-defaults', { path, base, namePattern });
-    const stored = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const stored = async () => await config();
 
     beforeAll(async () => {
       await post('/repos', { project: 'PAY', paths: [MAPPED] }).expect(200);
@@ -360,14 +389,14 @@ describe('configured, against a healthy Jira', () => {
     it('echoes the path normalised and the values as stored, null for unset, and the status payload carries them', async () => {
       const res = await defaults(`${MAPPED}/`, 'develop', null).expect(200);
       expect(res.body).toEqual({ path: MAPPED, base: 'develop', namePattern: null });
-      expect(stored().repoDefaults).toEqual({ [MAPPED]: { base: 'develop' } });
+      expect((await stored()).repoDefaults).toEqual({ [MAPPED]: { base: 'develop' } });
       expect((await status()).repoDefaults).toEqual({ [MAPPED]: { base: 'develop' } });
       const both = await defaults(MAPPED, 'release/1', 'feature/{key}-{slug}').expect(200);
       expect(both.body).toEqual({ path: MAPPED, base: 'release/1', namePattern: 'feature/{key}-{slug}' });
       expect((await status()).repoDefaults).toEqual({ [MAPPED]: { base: 'release/1', namePattern: 'feature/{key}-{slug}' } });
     });
 
-    it('both null deletes the path\'s entry, and every other key of the file survives', async () => {
+    it('both null deletes the path\'s entry, and every other entry survives', async () => {
       await defaults(MAPPED, 'develop', null).expect(200);
       expect((await defaults(MAPPED, null, null).expect(200)).body).toEqual({ path: MAPPED, base: null, namePattern: null });
       expect((await status()).repoDefaults).toEqual({});
@@ -387,9 +416,9 @@ describe('configured, against a healthy Jira', () => {
     });
 
     it('400 <path> is not mapped for a path in no project\'s list, and writes nothing', async () => {
-      const before = readFileSync(file, 'utf8');
+      const before = await config();
       expect((await defaults('/work/elsewhere', 'develop', null).expect(400)).body).toEqual({ error: '/work/elsewhere is not mapped' });
-      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(await config()).toEqual(before);
     });
 
     it('does not check that the base exists — it may live only on origin', async () => {
@@ -449,6 +478,7 @@ describe('configured, access unauthorized (§8)', () => {
 
 describe('configured, a jira.json that does not parse (Review Focus 2)', () => {
   const BROKEN = '{ "boards": [';
+  const REFUSAL = () => `${file} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written`;
 
   beforeAll(async () => {
     prepare('broken', { content: BROKEN });
@@ -466,16 +496,51 @@ describe('configured, a jira.json that does not parse (Review Focus 2)', () => {
     ['/skills', { ...SKILL, id: 's_0123abcd' }],
     ['/skills/delete', { id: 's_0123abcd' }],
     ['/skills/order', { ids: ['s_0123abcd'] }]
-  ])('POST %s is 409, names jira.json and says nothing was written, and leaves the file byte-identical', async (path, body) => {
-    const res = await post(path, body).expect(409);
-    expect(res.body.error).toContain('jira.json');
-    expect(res.body.error).toContain('nothing was written');
+  ])('POST %s is 503 with the import copy naming the file, and leaves the file byte-identical', async (path, body) => {
+    const res = await post(path, body).expect(503);
+    expect(res.body.error).toBe(REFUSAL());
     expect(readFileSync(file, 'utf8')).toBe(BROKEN);
   });
 
-  it('POST /repo-defaults for an unmapped path is 409 too, not 400 — the file cannot say what is mapped', async () => {
-    const res = await post('/repo-defaults', { path: '/never/mapped', base: null, namePattern: null }).expect(409);
-    expect(res.body.error).toMatch(/^settings\/jira\.json does not parse as JSON .* nothing was written$/);
+  it('GET /api/jira says the settings are unreadable, and the file stays in place', async () => {
+    expect((await status()).configUnreadable).toBe('database unavailable');
     expect(readFileSync(file, 'utf8')).toBe(BROKEN);
+  });
+
+  it('a fixed file is imported by the next boot', async () => {
+    writeFileSync(file, JSON.stringify({ boards: [{ id: 'b_0123abcd', ...BOARD }], repos: { ZED: ['/z'], ABC: ['/a'] } }));
+    await app.close();
+    await build();
+    expect((await status()).configUnreadable).toBeNull();
+    const read = await config();
+    expect(read.boards.map((b) => b.id)).toEqual(['b_0123abcd']);
+    expect(Object.keys(read.repos)).toEqual(['ZED', 'ABC']);
+  });
+});
+
+describe('configured, the database down', () => {
+  beforeAll(async () => {
+    prepare('db-down');
+    await build();
+  });
+  afterAll(() => app.close());
+
+  it.each([
+    ['/boards', BOARD],
+    ['/boards/delete', { id: 'b_0123abcd' }],
+    ['/repos', { project: 'PAY', paths: ['/a/b'] }],
+    ['/skills', SKILL],
+    ['/skills/delete', { id: 's_0123abcd' }],
+    ['/skills/order', { ids: [] }]
+  ])('POST %s is 503 database unavailable', async (path, body) => {
+    await withMongoDown(app, async () => {
+      expect((await post(path, body).expect(503)).body).toEqual({ error: 'database unavailable' });
+    });
+  });
+
+  it('GET /api/jira still answers, reading configUnreadable: database unavailable with no boards', async () => {
+    await withMongoDown(app, async () => {
+      expect(await status()).toMatchObject({ configUnreadable: 'database unavailable', boards: [], skills: [] });
+    });
   });
 });

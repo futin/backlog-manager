@@ -9,6 +9,7 @@ import request from 'supertest';
 import { AppModule } from '../../server/src/app.module';
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { readyStore } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
 
@@ -23,7 +24,7 @@ import { makeRegistry } from '../helpers/store';
  */
 
 const REPO = '/work/pay';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN', 'BM_ORCH_HOME'] as const;
 
 let saved: Record<string, string | undefined>;
 let dir: string;
@@ -96,7 +97,7 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE']) delete process.env[k];
+  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN']) delete process.env[k];
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
@@ -106,6 +107,7 @@ beforeEach(async () => {
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira');
   await listenLoopback(app);
   live = app.get(JiraLiveService);
   stubDashboard();

@@ -6,6 +6,7 @@ import { JiraLiveService } from '../../server/src/jira/live.service';
 import type { JiraPollerService, JiraResult } from '../../server/src/jira/poller.service';
 import { jiraLinksFile } from '../../server/src/jira/links.store';
 import { RUN_META } from '../helpers/jira';
+import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
 import { readAgentsConfig } from '../../server/src/agents/config.util';
 import { mainCheckoutOf } from '../../server/src/agents/worktree-main.util';
@@ -34,17 +35,16 @@ const KEYS = ['BM_AGENTS', 'BM_AGENTS_URL', 'BM_AGENTS_TOKEN'] as const;
 let saved: Record<string, string | undefined>;
 let live: JiraLiveService;
 let reconciler: JiraLiveReconciler;
+let cfg: FakeJiraConfig;
 let reads: string[];
 let issueAnswers: Map<string, JiraResult<JiraIssue>>;
 let poller: Pick<JiraPollerService, 'issueSummary'>;
 let urls: string[];
 let sessions: { status: number; body: unknown } | 'reject';
-let savedJiraFile: string | undefined;
 const realFetch = global.fetch;
 
 beforeAll(() => {
   saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
-  savedJiraFile = process.env.BM_JIRA_FILE;
 });
 
 afterAll(() => {
@@ -52,8 +52,6 @@ afterAll(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  if (savedJiraFile === undefined) delete process.env.BM_JIRA_FILE;
-  else process.env.BM_JIRA_FILE = savedJiraFile;
 });
 
 beforeEach(() => {
@@ -63,8 +61,9 @@ beforeEach(() => {
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
   live = new JiraLiveService();
+  cfg = fakeJiraConfig();
   freshPoller();
-  reconciler = new JiraLiveReconciler(live, poller as JiraPollerService);
+  reconciler = new JiraLiveReconciler(live, poller as JiraPollerService, cfg.repo);
   urls = [];
   sessions = { status: 200, body: { sessions: [] } };
   global.fetch = jest.fn((input: RequestInfo | URL) => {
@@ -76,7 +75,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.env.BM_JIRA_FILE = savedJiraFile;
   reconciler.onApplicationShutdown();
   jest.useRealTimers();
   global.fetch = realFetch;
@@ -148,11 +146,10 @@ function issueFor(key: string): JiraIssue {
 }
 const failure = (status: number): JiraResult<JiraIssue> => ({ ok: false, response: { status, data: null, message: null, retryAfter: null } });
 
-/** Points `jira.json` at a file mapping `PAY` to one repo, so Setup "maps a repo". */
-function mapRepo(): void {
-  const file = join(mkdtempSync(join(tmpdir(), 'bm-jira-live-')), 'jira.json');
-  writeFileSync(file, JSON.stringify({ repos: { PAY: [REPO] } }));
-  process.env.BM_JIRA_FILE = file;
+/** Maps `PAY` to one repo in the settings double, so Setup "maps a repo", and lets the reconciler see it (its map is a cache the settings read refreshes). */
+async function mapRepo(): Promise<void> {
+  cfg.set({ repos: { PAY: [REPO] } });
+  await reconciler.refreshMapped();
 }
 
 describe('tick — which entries stay', () => {
@@ -305,7 +302,7 @@ describe('tick — re-attach (C5)', () => {
   });
 
   it('a re-attached run is judged afresh: quiet again for 120 s before it ends, however old its startedAt', async () => {
-    mapRepo(); // nothing else is live, so only a mapped repo makes the tick read the list at all
+    await mapRepo(); // nothing else is live, so only a mapped repo makes the tick read the list at all
     seed('PAY-1', 's1', 10 * 60_000);
     live.end('PAY-1', 's1', 'idle');
     list({ id: 's1', status: 'working' });
@@ -383,7 +380,7 @@ describe('tick — what it leaves alone', () => {
   });
 
   it('asks once for an empty store when Setup maps a repo — the rows are what detection will read', async () => {
-    mapRepo();
+    await mapRepo();
     await reconciler.tick();
     expect(urls).toHaveLength(1);
   });
@@ -462,7 +459,7 @@ describe('after a restart', () => {
     mkdirSync(dirname(jiraLinksFile()), { recursive: true });
     writeFileSync(jiraLinksFile(), JSON.stringify({ version: 1, links, suppressed: [], neverLink: [] }));
     live = new JiraLiveService();
-    reconciler = new JiraLiveReconciler(live, poller as JiraPollerService);
+    reconciler = new JiraLiveReconciler(live, poller as JiraPollerService, cfg.repo);
   };
 
   it('a persisted live run is not ended on load; the quiet clock starts at the first tick and ends it 120 s after', async () => {
@@ -589,7 +586,7 @@ describe('the timer — armed while a link is live or a repo is mapped', () => {
   /* Rewritten from "disarms when nothing is confirmed" for the other half of the new rule: a mapped repo keeps the chain going on an empty store, because
      detection has something to find there. */
   it('stays armed on an empty store while a repo is mapped', async () => {
-    mapRepo();
+    await mapRepo();
     reconciler.arm();
     await jest.advanceTimersByTimeAsync(3 * JIRA_RECONCILE_MS);
     expect(urls).toHaveLength(3);
@@ -636,9 +633,10 @@ describe('the timer — armed while a link is live or a repo is mapped', () => {
   });
 
   describe('on boot', () => {
-    it('arms with an empty store when a repo is mapped', () => {
-      mapRepo();
+    it('arms with an empty store when a repo is mapped', async () => {
+      cfg.set({ repos: { PAY: [REPO] } });
       reconciler.onApplicationBootstrap();
+      await jest.advanceTimersByTimeAsync(0); // the boot reads the settings after their import settles, then arms
       expect(jest.getTimerCount()).toBe(1);
     });
 
@@ -767,11 +765,7 @@ describe('mainCheckoutOf', () => {
 describe('branch detection (Jira sessions §5)', () => {
   let main: string;
   let other: string;
-  const mapped = (project = 'PAY', repo = main): void => {
-    const file = join(mkdtempSync(join(tmpdir(), 'bm-jira-detect-')), 'jira.json');
-    writeFileSync(file, JSON.stringify({ repos: { [project]: [repo] } }));
-    process.env.BM_JIRA_FILE = file;
-  };
+  const mapped = (project = 'PAY', repo = main): void => cfg.set({ repos: { [project]: [repo] } });
   /** A linked worktree of `repo` at `<repo>/.worktrees/<name>`, with the `.git` file git writes. */
   const worktreeOf = (repo: string, name: string): string => {
     const wt = join(repo, '.worktrees', name);
@@ -961,9 +955,7 @@ describe('branch detection (Jira sessions §5)', () => {
   });
 
   it('with no repo mapped nothing is detected and nothing is asked of Jira', async () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'bm-jira-detect-')), 'jira.json');
-    writeFileSync(file, '{}');
-    process.env.BM_JIRA_FILE = file;
+    cfg.set({});
     rows(row('s1', 'PAY-151-x', main));
     await reconciler.tick();
     expect(reads).toEqual([]);
@@ -972,23 +964,21 @@ describe('branch detection (Jira sessions §5)', () => {
 
 describe('arming when Setup maps a repo while the server runs', () => {
   it('an empty store with no mapped repo is not ticking; a repos save arms the reconciler', async () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'bm-jira-arm-')), 'jira.json');
-    writeFileSync(file, '{}');
-    process.env.BM_JIRA_FILE = file;
+    cfg.set({});
     reconciler.arm();
     expect(jest.getTimerCount()).toBe(0);
-    writeFileSync(file, JSON.stringify({ repos: { PAY: [REPO] } }));
+    cfg.set({ repos: { PAY: [REPO] } });
     live.reposChanged();
+    await jest.advanceTimersByTimeAsync(0); // the listener re-reads the settings, then arms
     expect(jest.getTimerCount()).toBe(1);
     await jest.advanceTimersByTimeAsync(JIRA_RECONCILE_MS);
     expect(urls).toHaveLength(1);
   });
 
-  it('a save that maps nothing arms nothing', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'bm-jira-arm-')), 'jira.json');
-    writeFileSync(file, '{}');
-    process.env.BM_JIRA_FILE = file;
+  it('a save that maps nothing arms nothing', async () => {
+    cfg.set({});
     live.reposChanged();
+    await jest.advanceTimersByTimeAsync(0);
     expect(jest.getTimerCount()).toBe(0);
   });
 });

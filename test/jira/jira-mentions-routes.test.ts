@@ -16,6 +16,7 @@ import { replyUnconfirmed } from '../../server/src/jira/mentions.controller';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
 import { JIRA_POLL_MS, JiraPollerService, SWEEP_FLOOR_MS } from '../../server/src/jira/poller.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { readyStore } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, type SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -29,7 +30,7 @@ import { makeRegistry } from '../helpers/store';
  * at once (spec "Poller arming"), so every case starts with one mentions search made, at `T0`.
  */
 
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 const T0 = Date.parse('2026-11-16T12:00:00Z');
 const MIN = 60_000;
 const ME = { accountId: 'acc-1', displayName: 'Ada Lovelace' };
@@ -102,9 +103,6 @@ async function build({ boards = [], on = true, beforeInit, awaitBoot = true }: B
   process.env.BM_JIRA_SITE = on ? 'acme.atlassian.net' : '';
   process.env.BM_JIRA_EMAIL = on ? 'ada@example.com' : '';
   process.env.BM_JIRA_TOKEN = on ? 't0k3n-SECRET' : '';
-  const file = join(dir, `jira-${seq}-${Math.random().toString(36).slice(2)}.json`);
-  process.env.BM_JIRA_FILE = file;
-  writeFileSync(file, JSON.stringify({ boards }));
   fake = new FakeJira();
   for (const key of ['PAY-120', 'PAY-999']) {
     fake.issues.set(key, makeRawIssue({ key, fields: { issuetype: { name: 'Epic', hierarchyLevel: 1, subtask: false } } }));
@@ -119,6 +117,7 @@ async function build({ boards = [], on = true, beforeInit, awaitBoot = true }: B
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira', { boards });
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   if (awaitBoot) await poller.tick();

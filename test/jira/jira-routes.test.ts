@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -14,6 +13,7 @@ import { JiraPollerService } from '../../server/src/jira/poller.service';
 import * as refsUtil from '../../server/src/jira/refs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraIssueDetail, JiraIssueTransitions, JiraRepoRefs, JiraStatusPayload, JiraWorktree } from '../../shared/types';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -29,10 +29,9 @@ import { makeRegistry } from '../helpers/store';
 const EMAIL = 'ada@example.com';
 const TOKEN = 't0k3n-SECRET';
 const B1 = 'b_0123abcd';
-const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN', 'BM_JIRA_FILE'] as const;
+const KEYS = ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN'] as const;
 
 let saved: Record<string, string | undefined>;
-let dir: string;
 let fake: FakeJira;
 let app: INestApplication;
 let poller: JiraPollerService;
@@ -56,11 +55,12 @@ function seed(f: FakeJira): void {
   f.transitions.set('PAY-131', [{ id: '31', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } }]);
 }
 
+/** What the Jira settings hold when the next app is built (a describe's `beforeAll` sets it, `build` seeds it after `app.init()` and clears it). */
+let boot: unknown;
+
 /** Builds the app on `fake` and waits for the boot tick, so a case starts from a settled poller. */
 async function build(boards: boolean): Promise<void> {
-  if (boards) {
-    writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ boards: [{ id: B1, name: 'Payments', roots: ['PAY-120'], queries: [], interval: '1m' }] }));
-  }
+  if (boards) boot = { boards: [{ id: B1, name: 'Payments', roots: ['PAY-120'], queries: [], interval: '1m' }] };
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(makeRegistry([]))
@@ -69,6 +69,8 @@ async function build(boards: boolean): Promise<void> {
     .compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  await readyStore(app, 'jira', boot ?? {});
+  boot = undefined;
   await listenLoopback(app);
   poller = app.get(JiraPollerService);
   await poller.tick();
@@ -76,7 +78,6 @@ async function build(boards: boolean): Promise<void> {
 
 beforeAll(() => {
   saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
-  dir = mkdtempSync(join(tmpdir(), 'bm-jira-routes-'));
 });
 
 afterAll(() => {
@@ -84,13 +85,11 @@ afterAll(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
-  rmSync(dir, { recursive: true, force: true });
 });
 
 /** A fresh fake and a fresh `jira.json` path per describe. */
 function prepare(name: string, on = true): void {
   configure(on);
-  process.env.BM_JIRA_FILE = join(dir, `${name}.json`);
   fake = new FakeJira();
   seed(fake);
 }
@@ -524,7 +523,7 @@ describe('GET /api/jira/prompt', () => {
 
   beforeAll(async () => {
     prepare('prompt');
-    writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] }));
+    boot = { repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] };
     await build(false);
   });
   afterAll(() => app.close());
@@ -562,18 +561,13 @@ describe('GET /api/jira/prompt', () => {
     }
   });
 
-  it('409 when jira.json cannot be read, ahead of an unknown skill and of any Jira call', async () => {
-    const file = process.env.BM_JIRA_FILE!;
-    const good = JSON.stringify({ repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] });
-    writeFileSync(file, '{ not json');
+  it('503 database unavailable when the Jira settings cannot be read, ahead of an unknown skill and of any Jira call', async () => {
     const calls = fake.calls.length;
-    try {
-      const res = await get(q({ ...NONE, action: 'skill:s_ffffffff' })).expect(409);
-      expect(res.body.error).toMatch(/jira\.json does not parse as JSON/);
+    await withMongoDown(app, async () => {
+      const res = await get(q({ ...NONE, action: 'skill:s_ffffffff' })).expect(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
       expect(fake.calls.length).toBe(calls);
-    } finally {
-      writeFileSync(file, good);
-    }
+    });
   });
 
   it('400 unknown skill <id> for a well-formed id the file does not hold, before Jira is asked', async () => {
@@ -683,13 +677,13 @@ describe('GET /api/jira/prompt', () => {
 
   it('matches a ~ spelling against the absolute path stored for it, and quotes the caller\'s spelling when it does not match', async () => {
     const stored = join(homedir(), 'proj');
-    writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ repos: { PAY: [stored] }, skills: [SKILL] }));
+    await readyStore(app, 'jira', { repos: { PAY: [stored] }, skills: [SKILL] });
     try {
       await get(q({ ...ok, repo: '~/proj' })).expect(200);
       await get(q({ ...ok, repo: stored })).expect(200);
       expect((await get(q({ ...ok, repo: '~/other' })).expect(400)).body).toEqual({ error: '~/other is not mapped to PAY' });
     } finally {
-      writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] }));
+      await readyStore(app, 'jira', { repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] });
     }
   });
 
@@ -768,16 +762,15 @@ describe('GET /api/jira/prompt', () => {
   });
 
   it('400 prompt too long when the template and the facts alone are over the cap, with nothing left to trim', async () => {
-    const file = process.env.BM_JIRA_FILE!;
     // A template whose every placeholder is the ticket's url: filled, it is far past 4 000, and a skill's prompt has nothing to trim.
     const tpl = { ...SKILL, prompt: '{url}'.repeat(300) };
     fake.issues.set('PAY-600', makeRawIssue({ key: 'PAY-600', fields: { summary: 'S'.repeat(300) } }));
-    writeFileSync(file, JSON.stringify({ repos: { PAY: [REPO] }, skills: [tpl] }));
+    await readyStore(app, 'jira', { repos: { PAY: [REPO] }, skills: [tpl] });
     try {
       const res = await get(q({ key: 'PAY-600', action: `skill:${SKILL.id}`, repo: REPO, mode: 'none' })).expect(400);
       expect(res.body).toEqual({ error: 'prompt too long' });
     } finally {
-      writeFileSync(file, JSON.stringify({ repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] }));
+      await readyStore(app, 'jira', { repos: { PAY: [REPO] }, skills: [SKILL, REVIEW_SKILL] });
     }
   });
 });
@@ -805,7 +798,7 @@ describe('GET /api/jira/refs and /api/jira/worktrees', () => {
 
   beforeAll(async () => {
     prepare('refs');
-    writeFileSync(process.env.BM_JIRA_FILE!, JSON.stringify({ repos: { PAY: [PAY, SHARED], OPS: [SHARED, OTHER] }, repoDefaults: { [OTHER]: { base: 'release/9' } } }));
+    boot = { repos: { PAY: [PAY, SHARED], OPS: [SHARED, OTHER] }, repoDefaults: { [OTHER]: { base: 'release/9' } } };
     await build(false);
   });
   afterAll(() => app.close());
@@ -867,20 +860,15 @@ describe('GET /api/jira/refs and /api/jira/worktrees', () => {
     expect((await get(q({ repo: PAY })).expect(200)).body).toEqual(down);
   });
 
-  it('409 when jira.json cannot be read, on both routes', async () => {
-    const file = process.env.BM_JIRA_FILE!;
-    const good = JSON.stringify({ repos: { PAY: [PAY, SHARED], OPS: [SHARED, OTHER] } });
-    writeFileSync(file, '{ not json');
-    try {
+  it('503 database unavailable when the Jira settings cannot be read, on both routes', async () => {
+    await withMongoDown(app, async () => {
       for (const path of [q({ repo: PAY }), '/worktrees']) {
-        const res = await get(path).expect(409);
-        expect(res.body.error).toMatch(/^settings\/jira\.json does not parse as JSON/);
+        const res = await get(path).expect(503);
+        expect(res.body).toEqual({ error: 'database unavailable' });
       }
-      expect(refs).not.toHaveBeenCalled();
-      expect(trees).not.toHaveBeenCalled();
-    } finally {
-      writeFileSync(file, good);
-    }
+    });
+    expect(refs).not.toHaveBeenCalled();
+    expect(trees).not.toHaveBeenCalled();
   });
 
   it('/worktrees reads every distinct mapped path once, even when two projects map it, and reports an unavailable one', async () => {
@@ -892,14 +880,13 @@ describe('GET /api/jira/refs and /api/jira/worktrees', () => {
   });
 
   it('/worktrees is an empty payload when nothing is mapped', async () => {
-    const file = process.env.BM_JIRA_FILE!;
-    const good = JSON.stringify({ repos: { PAY: [PAY, SHARED], OPS: [SHARED, OTHER] } });
-    writeFileSync(file, '{}');
+    const good = { repos: { PAY: [PAY, SHARED], OPS: [SHARED, OTHER] } };
+    await readyStore(app, 'jira', {});
     try {
       expect((await get('/worktrees').expect(200)).body).toEqual({ worktrees: [], unavailable: [] });
       expect(trees).not.toHaveBeenCalled();
     } finally {
-      writeFileSync(file, good);
+      await readyStore(app, 'jira', good);
     }
   });
 });

@@ -19,7 +19,8 @@ import type {
 import { GitlabPollerService } from '../gitlab/poller.service';
 import { resolveWorkspace } from '../jira/branch-choice.util';
 import type { JiraBranchChoice } from '../jira/branch-choice.util';
-import { normaliseRepoPath, readJiraConfig } from '../jira/config.util';
+import { normaliseRepoPath } from '../jira/config.util';
+import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { jiraEnv, repoRoots } from '../jira/env.util';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraPollerService } from '../jira/poller.service';
@@ -144,7 +145,8 @@ export class JiraDispatchService {
     private readonly poller: JiraPollerService,
     private readonly live: JiraLiveService,
     private readonly reconciler: JiraLiveReconciler,
-    private readonly gitlab: GitlabPollerService
+    private readonly gitlab: GitlabPollerService,
+    private readonly jiraConfig: JiraConfigRepository
   ) {}
 
   /**
@@ -157,10 +159,8 @@ export class JiraDispatchService {
 
   async dispatch(req: JiraDispatchRequest & { choice: JiraBranchChoice }): Promise<JiraDispatchResult> {
     if (!jiraEnv().configured) throw new HttpException({ error: 'Jira is not configured' }, 503);
-    const config = readJiraConfig();
-    if (config.unreadable !== null) {
-      throw new HttpException({ error: `settings/jira.json ${config.unreadable} — fix or delete it by hand` }, 409);
-    }
+    // A gate: a store that cannot be read answers the 503 through the global filter, before anything is reserved or written.
+    const config = await this.jiraConfig.read();
     // A review's compose action is built below from the CACHED MR, never from the request's spelling; `resolveJiraActionOrThrow` refuses a bare review. A
     // skill gets the MR the controller shaped (`ReviewSkillMr`, the only kind it rebuilds for a skill), so the group/MR pairing refuses here in the preview's
     // words; a review skill's composition is then rebuilt from the cache in step 3a.

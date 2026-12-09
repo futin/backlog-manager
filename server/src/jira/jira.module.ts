@@ -1,6 +1,20 @@
 import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+
+import { SettingsModule } from '../settings/settings.module';
 
 import { JiraClient } from './jira.client';
+import { JiraConfigRepository } from './jira-config.repository';
+import {
+  JIRA_BOARD_MODEL,
+  JIRA_REPO_DEFAULTS_MODEL,
+  JIRA_REPO_MODEL,
+  JIRA_SKILL_MODEL,
+  jiraBoardSchema,
+  jiraRepoDefaultsSchema,
+  jiraRepoSchema,
+  jiraSkillSchema
+} from './jira-config.schemas';
 import { JiraController } from './jira.controller';
 import { JiraWriteController } from './jira-write.controller';
 import { JiraLiveService } from './live.service';
@@ -35,11 +49,22 @@ import { JiraPollerService } from './poller.service';
  * `JiraMentionsController` (Jira › Mentions) is the third controller: the mentions payload, its check-now, dismiss and restore, and the modal's thread read.
  * It writes the one `JiraMentionsStore` the poller reads its dismissals from — one instance, so a Dismiss is in the next payload without a reload.
  *
- * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. `jira.json` is read straight from its own file.
+ * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. The Jira configuration is `JiraConfigRepository`'s four collections (boards,
+ * repos, repo defaults, skills) plus the `jira-extra` settings document, which is why `SettingsModule` is imported; the repository is exported for the GitLab
+ * poller and the agents module, which read the same configuration.
  */
 @Module({
+  imports: [
+    SettingsModule,
+    MongooseModule.forFeature([
+      { name: JIRA_BOARD_MODEL, schema: jiraBoardSchema },
+      { name: JIRA_REPO_MODEL, schema: jiraRepoSchema },
+      { name: JIRA_REPO_DEFAULTS_MODEL, schema: jiraRepoDefaultsSchema },
+      { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema }
+    ])
+  ],
   controllers: [JiraController, JiraWriteController, JiraMentionsController],
-  providers: [JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
-  exports: [JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
+  providers: [JiraConfigRepository, JiraPollerService, JiraLiveService, JiraMentionsStore, { provide: JiraClient, useFactory: () => new JiraClient() }],
+  exports: [JiraConfigRepository, JiraPollerService, JiraClient, JiraLiveService, JiraMentionsStore]
 })
 export class JiraModule {}

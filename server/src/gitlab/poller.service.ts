@@ -19,7 +19,6 @@ import {
   DEFAULT_GITLAB_INTERVAL
 } from '../../../shared/types';
 import { REVIEW_REREAD_MS, reviewState } from '../../../shared/review';
-import { readJiraConfig } from '../jira/config.util';
 import type { JiraLiveService } from '../jira/live.service';
 import { runGit } from '../git-run.util';
 import { boundedWait } from '../outbound.util';
@@ -58,8 +57,11 @@ import { DatabaseUnavailableError } from '../database/database-unavailable.error
 export type GitlabSweepResult = { kind: 'done' } | { kind: 'not-armed' } | { kind: 'wait'; retryAt: number };
 
 export interface GitlabPollerDeps {
-  /** Jira project key → repo paths; `readJiraConfig().repos`, read fresh per sweep so a `jira.json` edit lands on the next poll. */
-  repos?: () => Record<string, string[]>;
+  /**
+   * Jira project key → repo paths; `JiraConfigRepository.read().repos`, read fresh per sweep so a repos save lands on the next poll. A throw (the database is
+   * down, or anything else) skips that sweep with no outbound call and keeps the chain alive — see `readRepos`.
+   */
+  repos?: () => Record<string, string[]> | Promise<Record<string, string[]>>;
   /** A repo's `origin` URL, `null` for any failure; `runGit`'s `remote get-url`, the one git call this module makes (a read). */
   readOrigin?: (repoPath: string) => Promise<string | null>;
   env?: () => NodeJS.ProcessEnv;
@@ -144,7 +146,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   /** The last finished sweep's first unanswered call, or `null` when it had none — the precedence rule's `unreachable` from a sweep. */
   private sweepUnanswered: Unanswered | null = null;
 
-  private readonly repos: () => Record<string, string[]>;
+  private readonly repos: () => Record<string, string[]> | Promise<Record<string, string[]>>;
   private readonly readOrigin: (repoPath: string) => Promise<string | null>;
   private readonly env: () => NodeJS.ProcessEnv;
   private readonly now: () => number;
@@ -155,7 +157,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     live: Pick<JiraLiveService, 'onReposChanged'>,
     deps: GitlabPollerDeps = {}
   ) {
-    this.repos = deps.repos ?? (() => readJiraConfig().repos);
+    this.repos = deps.repos ?? (() => ({}));
     this.readOrigin = deps.readOrigin ?? ((repoPath) => runGit(['-C', repoPath, 'remote', 'get-url', 'origin']));
     this.env = deps.env ?? (() => process.env);
     this.now = deps.now ?? Date.now;
@@ -234,9 +236,31 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     try {
       return await this.readIntervalRaw();
     } catch (e) {
-      if (e instanceof DatabaseUnavailableError) return DEFAULT_GITLAB_INTERVAL;
-      throw e;
+      // ANY failure reads as the default (R11): a throw here would escape `schedule()` and end the chain. Only a non-DB one is news worth a line.
+      this.logOnce('interval', e);
+      return DEFAULT_GITLAB_INTERVAL;
     }
+  }
+
+  /** The repos mapping, or `null` when it cannot be read — the sweep then skips, asking GitLab nothing. Never throws. */
+  private async readRepos(): Promise<Record<string, string[]> | null> {
+    try {
+      return await this.repos();
+    } catch (e) {
+      this.logOnce('repos', e);
+      return null;
+    }
+  }
+
+  /** Last non-DB failure message per read, so a persistent fault logs once rather than every minute. A down database is expected and silent. */
+  private readonly lastFailure = new Map<string, string>();
+
+  private logOnce(what: string, e: unknown): void {
+    if (e instanceof DatabaseUnavailableError) return;
+    const message = (e as Error)?.message ?? String(e);
+    if (this.lastFailure.get(what) === message) return;
+    this.lastFailure.set(what, message);
+    console.warn(`gitlab ${what} read failed: ${message}`);
   }
 
   /** One sweep — the running one when there is one, so an older sweep can never write the cache after a newer one (spec §6.3). */
@@ -484,9 +508,13 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     const { site, token } = env;
     const startedAt = this.now();
 
+    // The repos are read BEFORE the identity call: a sweep that cannot read them skips with no outbound call at all, and keeps its chain (the successor
+    // reschedules at the GitLab interval, `1m` while the database is down).
+    const repos = await this.readRepos();
+    if (repos === null) return true;
     // The identity (when due) and the mapping are independent: asked together. The sweep waits for the identity so the state it leaves is decided.
     const identity = this.ensureIdentity(site, token, startedAt, false);
-    const mapping = await resolveGitlabProjects(this.repos(), site, this.readOrigin);
+    const mapping = await resolveGitlabProjects(repos, site, this.readOrigin);
     if (identity !== null) await identity;
     this.mapping = { ...mapping, site };
     const mapped = new Set(mapping.projects.map((p) => p.path));
