@@ -70,6 +70,8 @@ Spec: "Runtime and connection", "Mongo unavailable" (first paragraph, `GET /api/
   `server/src/health/health.controller.ts`
 - Modify: `docker-compose.yml` (mongo service, named volume, `server.depends_on`, `BM_MONGO_URL` topology value), `.env.example` (`BM_MONGO_PORT`, `BM_MONGO_URL`)
 - Modify: `test/helpers/global-setup.ts`, `test/helpers/global-teardown.ts`, `test/helpers/env.ts`
+- Modify: `.github/workflows/ci.yml` — cache the downloaded `mongod` binary (`~/.cache/mongodb-binaries`, keyed on the `mongodb-memory-server` version in
+  `pnpm-lock.yaml`), so CI does not download it on every run (spec "Testing")
 - Modify: `.claude/rules/security.md` (one bullet: Mongo is unauthenticated, loopback-only, never published by `tailnet`), `CLAUDE.md` only if the
   `claude-rules` guard demands a headline (it should not: the rule is path-scoped)
 - Test: `test/server/database.test.ts`, `test/guards/compose-env.test.ts` (extend), `test/guards/test-mongo.test.ts` (new)
@@ -80,7 +82,10 @@ Spec: "Runtime and connection", "Mongo unavailable" (first paragraph, `GET /api/
   `MongoNetworkError`, `MongoNotConnectedError`, `MongoNetworkTimeoutError`, and for any operation attempted while `connection.readyState !== 1`);
   `asUnavailable<T>(op: () => Promise<T>): Promise<T>` (runs `op`, rethrows driver-unavailable errors as `DatabaseUnavailableError`, anything else as is);
   `DbStateService.connected(): boolean`; `DatabaseModule` (global, exports `DbStateService`); health payload `{ ok: true; bootedAt: string; db: 'connected' | 'unavailable' }`.
-- Produces (tests): `test/helpers/mongo.ts` — `testMongoUrl(): string` (this suite file's own database on the run's replica set).
+- Produces (tests): `test/helpers/mongo.ts` — `testMongoUrl(): string` (this suite file's own database on the run's replica set);
+  `withMongoDown<T>(app: INestApplication, fn: () => Promise<T>): Promise<T>` — closes THIS app's Mongoose connection (`getConnectionToken()`), runs `fn`,
+  then reopens it on `testMongoUrl()` and waits for `connected`, also when `fn` throws. It is the only "Mongo down, then back" mechanism in this plan: no
+  suite ever stops the shared memory server, which every worker uses.
 
 - [ ] **Step 1: Write failing tests** in `test/server/database.test.ts`:
   - `mongoUrl({})` → `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true`; `mongoUrl({ BM_MONGO_URL: 'mongodb://x:1/y' })` → that value.
@@ -94,13 +99,15 @@ Spec: "Runtime and connection", "Mongo unavailable" (first paragraph, `GET /api/
   `--replSet rs0` and `--bind_ip_all` only inside the container; `docker-compose.run.yml` declares no `mongo` service (it inherits).
 - [ ] **Step 3: New guard `test/guards/test-mongo.test.ts`:** in a jest worker, `process.env.BM_MONGO_URL` is set and does not contain `:27018`; all eight
   `BM_JIRA_FILE`, `BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_DASHBOARDS_FILE`, `BM_TIMEZONE_FILE`, `BM_TRACKER_SYNC_FILE`, `BM_GITLAB_SYNC_FILE`,
-  `BM_WATCHDOG_FILE` are set and none resolves under `os.homedir()`'s real `.backlog-manager` (compare against the home captured in `global-setup`, since
+  `BM_WATCHDOG_FILE` are set and none resolves under `os.homedir()`'s real `.backlog-manager`; and `BM_MONGO_URL` starts with
+  `process.env.BM_TEST_MONGO_BASE` (so an exported URL on any port, not just `:27018`, fails the guard) (compare against the home captured in `global-setup`, since
   a suite may change `HOME`).
 - [ ] **Step 4: Run** `pnpm exec jest test/server/database.test.ts test/guards/compose-env.test.ts test/guards/test-mongo.test.ts` — expect FAIL (modules missing).
 - [ ] **Step 5: Implement.**
   - `global-setup.ts` starts one `MongoMemoryReplSet` (`replSet: { count: 1 }`), exports its base URI into `process.env.BM_TEST_MONGO_BASE` (inherited by
     forked workers, the same mechanism as `TZ` — see that file's header); `global-teardown.ts` stops it.
-  - `env.ts` sets `BM_MONGO_URL` to `testMongoUrl()` — base URI + a database name unique per suite file (`bm-<worker id>-<random>`) — and adds temp
+  - `env.ts` sets `BM_MONGO_URL` with `=`, not `||=` (the reasoning of its token block at `:112-117`: a developer's exported value is exactly the one
+    that must not reach a test), to `testMongoUrl()` — base URI + a database name unique per suite file (`bm-<worker id>-<random>`) — and adds temp
     defaults for `BM_DASHBOARDS_FILE`, `BM_WATCHDOG_FILE`, `BM_TIMEZONE_FILE`, `BM_JIRA_MENTIONS_FILE` beside the four it already has, each with the
     same header style ("its untouched default is the developer's real …, which the import would RENAME").
   - `DatabaseModule`: `MongooseModule.forRootAsync` reading `mongoUrl()` via `ConfigService`, with the Global Constraints options; `DbStateService` reads
@@ -121,7 +128,11 @@ Spec: "First-boot import" (all of it), "The import keeps every entry raw", "Mong
 - Create: `server/src/database/migration.service.ts`, `server/src/database/store-importer.ts` (types), `server/src/database/migration.schemas.ts`
   (`migrations`, `importUnplaced`)
 - Modify: `server/src/database/database.module.ts` (provide and export `MigrationService`)
-- Create: `test/helpers/mongo.ts` additions — `seedStore(app: INestApplication, store: StoreName, raw: unknown): Promise<void>`, `resetStore(app, store): Promise<void>`
+- Create: `test/helpers/mongo.ts` additions — `seedStore(target: INestApplication | Connection, store: StoreName, raw: unknown): Promise<void>`,
+  `resetStore(target: INestApplication | Connection, store): Promise<void>`. The `Connection` form serves code with no Nest app:
+  `test/helpers/jira-links-env.ts`'s global `beforeEach` opens one worker connection on `testMongoUrl()` lazily and calls `resetStore` for `jira-links`
+  and `jira-mentions` (dropping their collections and `migrations` rows) instead of minting file paths; the suites that build `new JiraLiveService(`
+  directly (`test/jira/jira-live.test.ts`, `test/jira/agents-jira-live.test.ts`) pass it a links repository built on that same connection (Task 7).
 - Test: `test/server/migration.test.ts`
 
 **Interfaces:**
@@ -141,6 +152,15 @@ one transaction; the rename comes after the commit (a crash between commit and r
 skips it). Lost volume: no record, no live file, one or more `<name>.migrated-*` files → import the newest by name (ISO sorts), warn naming it, and do NOT
 rename it again.
 
+Indexes: the connection runs with `autoIndex: false`; on every `connected` event, BEFORE any import, the service calls `createIndexes()` on every model the
+registered importers declare (`StoreImporter.models(): Model<unknown>[]`). With `bufferCommands: false`, Mongoose's own boot-time index build would fail
+on a Mongo-down boot and never retry; this handler is what builds them after a late connect. A failed index build leaves the store not ready.
+
+Guard: this service renames files, so `test/guards/server-write-paths.test.ts`'s `WRITERS` table (`:31-45`) gains `database/migration.service.ts` with the
+eight default store paths. Each of Tasks 3–8 removes the row of the util it stops writing from (Task 3: `gitlab/sync-config.util.ts`,
+`settings/timezone-config.util.ts`; Task 4: `orchestrator/watchdog-config.util.ts`; Task 5: `agents/dashboards/dashboards-file.util.ts`,
+`tracker/sync-config.util.ts`; Task 6: `jira/config.util.ts`; Task 7: `jira/links.store.ts`; Task 8: `jira/mentions.store.ts`) and runs that guard.
+
 - [ ] **Step 1: Write failing tests** with a fake importer (store `'timezone'`, a JSON file in a temp dir):
   - missing file → record `{ status: 'none', imported: 0 }`, store ready.
   - good file → documents written, record `imported` with the count and `from` = the path, file renamed to `<name>.migrated-<ISO>` (assert by regex
@@ -157,6 +177,9 @@ rename it again.
     not the same thing — instead, call the service's reconnect handler directly after swapping the connection in the test module (implementer picks the
     seam; the assertion is: not ready → handler fires on `connected` → ready, no restart).
   - an `importUnplaced` row is written for an entry the fake importer rejects, with `{ store, reason }` and the raw entry.
+  - indexes after a late connect: an app booted down, then connected through `withMongoDown`'s reopen, has the fake importer's unique index (assert via
+    `collection.indexes()`), and a duplicate insert then fails.
+  - `server-write-paths.test.ts` passes with the `migration.service.ts` row.
 - [ ] **Step 2: Run** `pnpm exec jest test/server/migration.test.ts` — FAIL.
 - [ ] **Step 3: Implement** the service and the test helper. `seedStore` replaces a suite's old "write `BM_*_FILE` before boot" pattern: it calls
   `importFromValue`, so seeded data goes through the SAME importer as a real file.
@@ -181,6 +204,8 @@ is `empty`, gitlab-sync is `refuse`).
   `SettingsRepository.update<T>(id: SettingsId, apply: (raw: unknown) => T): Promise<T>` — read, `apply` to the raw value, `findOneAndUpdate({ _id, rev },
   { value, rev: rev + 1 })` (upsert with `rev: 1` when absent); no match → re-read and re-apply ONCE, then throw `SettingsConflictError` (409, the Global
   Constraints copy). `type SettingsId = 'timezone' | 'dashboards' | 'watchdog' | 'gitlab-sync' | 'jira-extra'`. Every call goes through `assertReady`.
+- Produces: the 409 mapping — `SettingsConflictError` is answered `409 { error: 'settings changed while saving — try again; nothing was written' }` by
+  Task 1's global filter, extended here to catch it (one filter, two error types).
 - Produces: `TimeZoneRepository.read(): Promise<string | null>`, `.write(zone: string | null): Promise<string | null>`;
   `GitlabSyncRepository.readInterval(): Promise<SyncInterval>`, `.writeInterval(i: SyncInterval): Promise<void>`. Both throw `DatabaseUnavailableError` on
   Mongo-down; the GitLab POLLER catches it and uses `DEFAULT_GITLAB_INTERVAL` (`1m`), the route answers 503.
@@ -191,8 +216,8 @@ is `empty`, gitlab-sync is `refuse`).
   `update` before the store is ready throws `DatabaseUnavailableError`.
 - [ ] **Step 2: Failing tests** in the converted time-zone suite: a seeded `{ timeZone: 'Europe/Belgrade' }` reads back; `POST /api/settings/timezone`
   writes and `GET` returns it; a bad `timezone.json` at boot → record `bad`, `GET` answers `timeZone: null`, a POST then writes normally; Mongo-down →
-  `GET` and `POST` answer 503. GitLab suite: seeded `5m` reads `5m`; Mongo-down → poller schedules with `1m`; the GitLab controller's `@Get()` (which carries the
-  interval) answers the interval as `1m` only if it is a decorating read today — else 503 — state which in the commit body; `@Post('sync')` answers 503; a bad `gitlab-sync.json` refuses with the import copy.
+  `GET` and `POST` answer 503. GitLab suite: seeded `5m` reads `5m`; Mongo-down → the poller's interval read (`gitlab/poller.service.ts:158`, used by
+  `schedule()`) degrades to `1m`; `GET /api/gitlab` (`@Get()`, `poller.payload()` from memory) answers 200 and reads no Mongo; `@Post('sync')` answers 503; a bad `gitlab-sync.json` refuses with the import copy.
 - [ ] **Step 3: Run** these suites — FAIL. **Step 4: Implement**; change the TimeZoneGroup line to `Stored in the API host's database — ` + the rest of
   the existing sentence unchanged; update the client suite that asserts that text, if any (`grep -rl "timezone.json" test/`).
 - [ ] **Step 5: Run** the suites plus `grep -l "readTimeZone\|writeTimeZone\|readGitlabInterval\|writeGitlabInterval" -r test/` hits — PASS.
@@ -206,7 +231,10 @@ Spec: Collections → `settings`; "Mongo unavailable" → Watchdog bullet; "Read
 - Modify: `server/src/orchestrator/watchdog-config.util.ts` (keep `watchdogFile`, `watchdogEnvOff`, `clampWatchdogConfig`, the defaults; read/write move to
   `server/src/orchestrator/watchdog-config.repository.ts` + importer); callers `server/src/agents/watchdog.service.ts:214,321,406`,
   `server/src/agents/agents.controller.ts`, `server/src/orchestrator/watchdog-state.service.ts:332,380`, `server/src/orchestrator/pause-control.util.ts`
-  (comment only), `server/src/tick/tick.service.ts`
+  (comment only), `server/src/orchestrator/orchestrator.service.ts:397` (`annotate()` caller); `server/src/tick/tick.service.ts` is NOT touched — it
+  injects only `RegistryService` (`:114`) and names the watchdog reader in a comment (`:11`)
+- Modify: `test/guards/server-layering.test.ts:103-107` — the `writeWatchdogConfig` assertion becomes: `watchdog.service.ts` holds the config write (through
+  `WatchdogConfigRepository`), `agents.controller.ts` does not
 - Modify: `client/src/components/settings/WatchdogGroup.tsx:283`
 - Test: the existing `test/watchdog/*` suites that write `BM_WATCHDOG_FILE` (convert to `seedStore`), plus new cases below
 
@@ -217,13 +245,15 @@ Spec: Collections → `settings`; "Mongo unavailable" → Watchdog bullet; "Read
 
 Per call site (the spec asks the plan to list each): sweep (`watchdog.service.ts:321`) — gate: on `DatabaseUnavailableError` spawn nothing, log
 `watchdog: settings unavailable (database unavailable) — no spawns this sweep` once per outage (reset on the next successful read), keep the timer;
-`status()` (`:214`) — decorates `GET` watchdog status: 503; settings POST — gate: 503; `watchdog-state.service.ts:380` — classify by what it feeds (if
-spawn: gate as the sweep; if display: 503), and state the call in the commit body; `tick.service.ts` builds `GET /api/ticks` — it reads the watchdog
-config for display: 503 for the route.
+`status()` (`:214`) — decorates `GET` watchdog status: 503; settings POST — gate: 503; `watchdog-state.service.ts:380` is `annotate()`, which decorates
+each run in the runs payload (`orchestrator.service.ts:397`): degrade — the runs request reads the config ONCE and passes it in (`annotate(run, config |
+null)`, keeping the one-read rule its comment at `:376-379` gives), `null` on a throwing read, and `annotate` then returns `undefined` for every run (no
+watchdog strip); the runs route answers 200. `GET /api/ticks` does not read the watchdog config and answers 200 throughout.
 
 - [ ] **Step 1: Failing tests:** seeded config round-trips; POST patch persists (two field families in parallel both land, via Task 3's repository);
   Mongo-down during a sweep with a crashed run present → no spawn call is made, one warn line, and after Mongo answers the next sweep spawns; `GET` status
-  and `GET /api/ticks` answer 503 while down; a bad `watchdog.json` → refuse copy.
+  answers 503 while down; the runs route answers 200 with no `watchdog` field on the crashed run while down, and with it once Mongo answers; `GET
+  /api/ticks` answers 200 while down; a bad `watchdog.json` → refuse copy. Use `withMongoDown` (Task 1) for every "while down" case.
 - [ ] **Step 2–4:** run (FAIL) → implement; WatchdogGroup copy becomes `These values live on the API host, in its database — not this browser's storage.`
   with the rest of the sentence unchanged → run the watchdog suites plus `grep -l "readWatchdogConfig\|spawningEnabled" -r test/` hits (PASS).
 - [ ] **Step 5: Commit** `feat(watchdog): watchdog settings in mongo, sweep spawns nothing while down`.
@@ -254,13 +284,22 @@ Spec: Collections → `settings` (`dashboards`) and `trackerSync`; "Mongo unavai
   over that map. `syncOffBlock(projectPath)` becomes async, answering `string | null` as today OR throwing `DatabaseUnavailableError` (→ 503 at every
   route); `plan()` catches it per item and blocks the item with reason `database unavailable`.
 - Tracker poller: reads the map once per tick; on down it uses `15s` for every repo (today's unreadable branch) and keeps sweeping.
+- Per tracker call site — degrade (catch, use an empty map, so `intervalFor` answers `15s`): `tracker/poller.service.ts:618,954,1037,1059` (timing),
+  `:891-901` (the items list's interval display), `orchestrator/remote-runs.service.ts:51` (the runs route's sync display); gate (503):
+  `syncOffBlock` (`:913-917`) and every caller of it (`tracker/pulls.service.ts:408,424,778`, the items write paths), `tracker-sync.controller.ts` POST.
+- Bad-file rule: `dashboards` and `tracker-sync` are `refuse` stores — every write answers the import refusal copy (503) until the file is fixed; the
+  import is retried at each boot.
 
 - [ ] **Step 1: Failing tests:** dashboards — two concurrent POSTs to `/api/dashboards/home` and `/api/dashboards/settings` both land; a seeded file with a
   malformed remote entry and an unknown top-level key round-trips both after an unrelated POST (the #349/#420/#588 rule); Mongo-down → a launch to a
   remote answers 503 and makes no outbound call, a Stop of a run dispatched home succeeds, a Stop of a run whose record names a remote answers
   `<id> was dispatched to <machine>, which is no longer configured` (409). Tracker — a repo named `acme/web.app` (dot) round-trips; seeded `off` makes the
   item write paths answer today's sync-off 409; Mongo-down → the same write answers 503 `database unavailable` (not 409), `plan()` blocks the item with
-  reason `database unavailable`, the poller still sweeps at `15s`; a bad `tracker-sync.json` → refuse copy.
+  reason `database unavailable`, the poller still sweeps at `15s`; a bad `tracker-sync.json` → refuse copy. While down (`withMongoDown`): the runs route
+  and the items list answer 200 with `15s` for a repo seeded `off`. Dashboards: a bad `dashboards.json` → every dashboards write answers the refuse copy,
+  the file is byte-identical, and a fixed file is imported at the next boot; a release of a run dispatched home succeeds while down. Settings 409 at the
+  route: two POSTs to `/api/dashboards/settings` racing a writer that bumps `rev` between every read and write → `409 { error: 'settings changed while
+  saving — try again; nothing was written' }`.
 - [ ] **Step 2–4:** run (FAIL) → implement → run the converted suites plus `grep -l "syncOffBlock\|intervalFor\|readDashboardsFile" -r test/` hits (PASS).
 - [ ] **Step 5: Commit** `feat(server): dashboards and tracker sync in mongo`.
 
@@ -293,13 +332,17 @@ Spec: Collections → `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills
 - The Jira poller's `tick()` treats a throwing read as today's `unreadable` (no boards, prunes nothing, mentions check still runs, chain on `JIRA_POLL_MS`).
   The other poller sites (`:472` force-all, `:713/:720/:863` per-board lookups behind routes) — gate or decorate per the spec's rule; a route behind them
   answers 503.
+- `gitlab/poller.service.ts:154` (the GitLab sweep's repo list, read from the Jira config): a throwing read skips that sweep — no outbound call, the next
+  `schedule()` unchanged (spec "Mongo unavailable", GitLab poller bullet).
 
 - [ ] **Step 1: Failing tests:** import of a `jira.json` with boards `[b_2, b_1]`, an entry with no id, a duplicate `b_2` and an unknown top-level key
   `extraKey` → boards read back in order `b_2, b_1`; the id-less entry and the duplicate are in `importUnplaced` with reasons; `jira-extra` holds
-  `{ extraKey }`; after `writeBoard` of a new board it reads last. Skill reorder: stored `[s_a, s_b]` plus an invalid skill document → reorder
+  `{ extraKey }`; after `writeBoard` of a new board it reads last; repos `[r_9, r_3]` in the file read back in that order. GitLab: with
+  the Jira read failing (`withMongoDown`), one GitLab sweep makes no outbound call and the poller reschedules on its interval. Skill reorder: stored `[s_a, s_b]` plus an invalid skill document → reorder
   `[s_b, s_a]` succeeds (the invalid one is ignored), then reads `s_b, s_a, <invalid kept, still skipped on read>`; reorder `[s_a]` → `JiraSkillOrderStaleError`
   (409) and nothing changed. Concurrent `writeRepos` for two different project keys both land. A malformed `jira.json` at boot → every Jira write answers
-  the refuse copy with the file's path, `GET /api/jira` answers `configUnreadable` = that copy, the file is byte-identical, and after fixing it a new boot
+  the refuse copy with the file's path, `GET /api/jira` answers `configUnreadable: 'database unavailable'` (a refusing store's reads answer as for
+  Mongo-down, spec "First-boot import" step 3), the file is byte-identical, and after fixing it a new boot
   imports it. Mongo-down → every config write 503, `GET /api/jira` `configUnreadable: 'database unavailable'`, the Jira poller still runs the mentions check
   (spy) and reschedules on `JIRA_POLL_MS`. Client: each of the four rendering sites shows `Jira settings cannot be read — database unavailable` (or the
   no-reason form at `JiraSessionsView.tsx:70`). `jira.mjs status` prints `Jira settings: cannot be read — database unavailable` for a payload with
@@ -335,17 +378,20 @@ Spec: Goals (tier-1 memory truth), Collections → `jiraLinks`, `jiraLinkPairs`;
   `JiraLiveService.saveError()` (`:433`) returns the links' and pairs' `lastError` (the newest of them). `persist()` keeps calling `retain()` first.
 - Not loaded yet: `JiraLiveService` exposes `ready(): boolean` (from `MigrationService.isReady('jira-links')`); Run / review / link / unlink throw
   `DatabaseUnavailableError` when not ready; the reconciler tick and the mentions check return early (no throw, no timer change); `GET /api/jira/sessions`
-  → 503; `GET /api/jira` → `live` empty.
+  → 503; `GET /api/jira` → 200 with `live` empty and `configUnreadable: 'database unavailable'`.
 
 - [ ] **Step 1: Failing tests (`write-through.test.ts`):** sync of `[a, b]` upserts both; sync of `[a']` upserts `a'` and removes `b`; `upsert` rejecting →
   `dirtyCount()` 1, `lastError()` set, memory caller unaffected (no throw from `sync`); the next sync after `upsert` recovers sends the pending item and
   clears `lastError`; two `sync` calls during one in-flight flush send the latest state once more, never interleaved.
-- [ ] **Step 2: Failing tests (links):** import of a links file with 25 ended links on key `ABC-1` and one live → load keeps the live one and the 20 newest
-  ended, and Mongo holds exactly those 21 after the first `persist`; a key whose newest ended link is 91 days old and which has a live link is kept whole;
-  a key with nothing live and newest ended 91 days old is dropped from memory AND Mongo; 1,001 `suppressed` pairs → the oldest by `seq` is evicted and a
-  reload returns the remaining 1,000 in `seq` order; Mongo-down at `addLink` → `added` (the launch is not refused), `GET /api/jira` payload `saveError` set
+- [ ] **Step 2: Failing tests (links):** import of a links file with 25 ended links on key `ABC-1` and one live, plus 3 ended links on key `XYZ-2` → load
+  keeps `ABC-1`'s live one and its 20 newest ended, and all 3 of `XYZ-2`'s, and Mongo holds exactly those 24 after the first `persist` (a global "20
+  newest" fails this); a key whose newest ended link is 91 days old and which has a live link is kept whole;
+  a key with nothing live and newest ended 91 days old is dropped from memory AND Mongo; 1,001 `suppressed` pairs plus 5 `neverLink` pairs → the oldest
+  `suppressed` by `seq` is evicted, all 5 `neverLink` stay, and a reload returns 1,000 `suppressed` and 5 `neverLink`, each kind in its own `seq` order (a
+  cap or `seq` shared across kinds fails this); Mongo-down at `addLink` → `added` (the launch is not refused), `GET /api/jira` payload `saveError` set
   to the driver message, and after Mongo answers the link is in Mongo and `saveError` is `null`; boot with Mongo down → `POST` dispatch-jira, jira-link,
-  jira-unlink answer 503, `GET /api/jira/sessions` 503, reconciler tick no-ops; Mongo comes up → `link store serves after a late load`: the same requests
+  jira-unlink answer 503, `GET /api/jira/sessions` 503, `GET /api/jira` 200 with `live: []` and `configUnreadable: 'database unavailable'`, reconciler
+  tick no-ops; Mongo comes up → `link store serves after a late load`: the same requests
   succeed without a restart; a bad `jira-links.json` → record `bad`, store empty and ready. Two concurrent Runs on one key with links loaded → exactly one
   starts (today's case, unchanged — keep it green).
 - [ ] **Step 3–5:** run (FAIL) → implement → run converted suites plus `grep -l "loadLinks\|saveLinks\|saveError\|JiraLiveService" -r test/` hits (PASS).
@@ -397,15 +443,16 @@ Spec: "Mongo unavailable" (every route), "Testing" → outage bullet, "Docs to u
   stamps exist on the touched docs
 - Test: `test/guards/claude-rules.test.ts`, `test/guards/one-home.test.ts`, `test/guards/server-layering.test.ts`, `test/guards/server-write-paths.test.ts`
 
-- [ ] **Step 1: Write `outage.test.ts`:** one app booted with stores ready, then the connection closed (`mongoose.connection.close()` or the memory server's
-  instance stopped — implementer's choice; restart it in `afterAll`). Assert, with the Jira and GitHub HTTP stubs recording calls: every config write
+- [ ] **Step 1: Write `outage.test.ts`:** one app booted with stores ready, then every case below runs inside `withMongoDown` (Task 1) — never by stopping
+  the shared memory server, which other workers are using. Assert, with the Jira and GitHub HTTP stubs recording calls: every config write
   route (Jira boards/repos/repo-defaults/skills/order, dashboards ×4, time zone, GitLab sync, tracker sync, watchdog) → 503 `database unavailable`; a Jira
   Run on a loaded store still answers as it does today and sets `saveError`; tracker item write → 503 and no GitHub call; dashboards launch to a remote →
   503 and no outbound call; Stop → succeeds; `GET /api/health` → `db: 'unavailable'`; no request takes longer than 3 s.
 - [ ] **Step 2: Run** it — it should PASS if Tasks 3–8 are right; any failure is a missed call site: fix it in the store's module, not in the test.
 - [ ] **Step 3: Update the docs and rule files** listed above. Grep for leftovers: `grep -rn "jira-links.json\|jira-mentions.json\|dashboards.json\|timezone.json\|tracker-sync.json\|gitlab-sync.json\|watchdog.json\|jira\.json" docs/subsystems docs/overview.md .claude/rules CLAUDE.md client/src`
   — every remaining hit either describes the import (source file) or is fixed.
-- [ ] **Step 4: Run** the four guards plus `pnpm run typecheck` and `pnpm run build` — PASS.
+- [ ] **Step 4: Run** the four guards plus `pnpm run typecheck` and `pnpm run build` — PASS. (`server-write-paths` and `server-layering` were edited in
+  Tasks 2–8 as each writer moved; here they only confirm the final table.)
 - [ ] **Step 5: Commit** `docs: mongo state store across overview, subsystems and rules`.
 
 ### Task 10: End-to-end check on a scratch home
