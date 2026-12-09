@@ -28,7 +28,8 @@ import { makeRegistry } from '../helpers/store';
  */
 
 const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const iso = (agoMs: number): string => new Date(Date.now() - agoMs).toISOString();
 const savedUrl = process.env.BM_MONGO_URL;
 const savedAgents = process.env.BM_AGENTS;
@@ -203,15 +204,70 @@ describe('boot with Mongo down', () => {
     }
     expect((await request(app.getHttpServer()).get('/api/jira/sessions')).status).toBe(503);
     const status = await request(app.getHttpServer()).get('/api/jira').expect(200);
-    expect(status.body.live).toEqual({});
+    expect(status.body).toMatchObject({ configUnreadable: 'database unavailable', live: {} });
+    // Make the tick WANT to act (something live, the agents on): only the not-loaded gate then stands between it and the dashboard fetch and the `end` verdicts.
+    jest.spyOn(live, 'hasLive').mockReturnValue(true);
     const fetched = jest.spyOn(global, 'fetch');
+    const unreachable = jest.spyOn(live, 'markUnreachable');
     await app.get(JiraLiveReconciler).tick();
     expect(fetched).not.toHaveBeenCalled();
+    expect(unreachable).not.toHaveBeenCalled();
+    jest.mocked(live.hasLive).mockRestore();
 
     process.env.BM_MONGO_URL = good; // DbStateService's background reopen picks this up
     await Promise.race([app.get(MigrationService).whenReady('jira-links'), new Promise((_r, rej) => setTimeout(() => rej(new Error('never ready')), 10_000))]);
     expect(live.ready()).toBe(true);
     expect((await request(app.getHttpServer()).get('/api/jira/sessions')).status).toBe(200);
     expect((await post('jira-unlink', { key: 'PAY-1', sessionId: 'sess-1' })).status).not.toBe(503);
+  }, 30_000);
+});
+
+describe('round trip through real Mongo', () => {
+  it('reloads every field of a live and an ended link and one pair of each kind, equal to what was written', async () => {
+    const first = await build();
+    await readyStore(first.app, 'jira-links');
+    const full: JiraLink = {
+      key: 'PAY-7',
+      sessionId: 'sess-full',
+      how: 'run',
+      action: 'review',
+      name: 'Review PAY-7',
+      repo: '/work/pay',
+      branch: 'pay-7-fix',
+      surface: 'dashboard',
+      model: 'opus',
+      effort: 'high',
+      snapshot: { summary: 'Fix the thing', type: 'Bug', parentKey: 'PAY-1' },
+      startedAt: iso(HOUR),
+      endedAt: null,
+      endReason: null,
+      quietSince: iso(HOUR / 4),
+      reattachedAt: iso(HOUR / 2),
+      skillAtSpawn: { name: 'Deep review', group: 'review' },
+      triggerOnly: true
+    };
+    const { triggerOnly: _t, ...rest } = full;
+    const ended: JiraLink = { ...rest, key: 'PAY-8', sessionId: 'sess-ended', startedAt: iso(3 * HOUR), endedAt: iso(2 * HOUR), endReason: 'idle', quietSince: null, reattachedAt: null };
+    // A `run` link is written by confirm(), whose reservation dance is not what is under test; push the entries and persist() so the bytes go the way every
+    // change goes: retain, then WriteThrough, then the repository's bulkWrite.
+    const inner = first.live as unknown as { entries: JiraLink[]; persist(): void };
+    inner.entries.push(full, ended);
+    addBranch(first.live, 'PAY-9', 'sess-sup');
+    first.live.unlink('PAY-9', 'sess-sup');
+    first.live.markNeverLink('PAY-6', 'sess-never');
+    inner.persist();
+    await first.live.settled();
+    expect(first.live.saveError()).toBeNull();
+
+    const second = await build(first.good);
+    await second.app.get(MigrationService).whenReady('jira-links');
+    expect(second.live.ready()).toBe(true);
+    const byId = (a: JiraLink, b: JiraLink): number => a.sessionId!.localeCompare(b.sessionId!);
+    expect([...second.live.links()].sort(byId)).toEqual([ended, full].sort(byId));
+    const loaded = await second.app.get(JiraLinksRepository).loadAll();
+    expect(loaded.suppressed).toEqual([{ key: 'PAY-9', sessionId: 'sess-sup', seq: expect.any(Number) }]);
+    expect(loaded.neverLink).toEqual([{ key: 'PAY-6', sessionId: 'sess-never', seq: expect.any(Number) }]);
+    expect(second.live.isSuppressed('PAY-9', 'sess-sup')).toBe(true);
+    expect(second.live.isNeverLink('PAY-6', 'sess-never')).toBe(true);
   }, 30_000);
 });

@@ -312,3 +312,30 @@ describe('WriteThrough sync right after a drain that found nothing', () => {
     expect(upserts).toEqual([[{ id: 'a', v: 1 }]]);
   });
 });
+
+describe('WriteThrough overlapping flights', () => {
+  // A flight clears `flight` in its own `finally`, a few microtasks after its last diff. A sync landing in that gap starts a SECOND flight, and the first one's
+  // `finally` then used to null the second out: `flush` saw no flight and resolved while an item was still dirty. How many microtasks the gap sits after the
+  // first batch settles depends on the wrappers around the store call, so the sync is tried at every distance from 0 to 12 and each must come out clean.
+  it.each(Array.from({ length: 13 }, (_v, k) => k))('flush waits for the second flight when a sync lands %i microtasks after the first batch settles', async (k) => {
+    const gate = deferred();
+    let n = 0;
+    const { wt, upserts } = harness({
+      upsert: async () => {
+        n += 1;
+        if (n === 1) await gate.promise;
+        else await new Promise((r) => setTimeout(r, 20));
+      }
+    });
+    wt.sync([{ id: 'a', v: 1 }]);
+    gate.resolve();
+    let hop = Promise.resolve();
+    for (let i = 0; i < k; i += 1) hop = hop.then(() => undefined);
+    void hop.then(() => wt.sync([{ id: 'a', v: 2 }]));
+    // Let every microtask run (the first flight's `finally` among them) but not the second batch's 20 ms: `flush` must then find a flight to wait for.
+    for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    await wt.flush();
+    expect(wt.dirtyCount()).toBe(0);
+    expect(upserts.at(-1)).toEqual([{ id: 'a', v: 2 }]);
+  });
+});

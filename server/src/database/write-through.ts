@@ -17,9 +17,11 @@ function stableJson(value: unknown): string {
 
 /**
  * The tier-1 write-through: memory is the truth and the caller never waits on Mongo. `sync(current)` records the caller's whole current state; what is
- * dirty is always derived by diffing that state against the last snapshot a batch SENT successfully — never against what was merely attempted — so a failed
- * batch needs no bookkeeping of its own: its items are still different from the sent snapshot and the next attempt picks them up, together with anything
- * newer. There is deliberately no queue of operations to replay (a replayed stale upsert could overwrite a newer one).
+ * dirty is always derived by diffing that state against `sent`, the snapshot of what Mongo is known to hold. A batch that succeeds advances `sent` for its
+ * keys. A batch that FAILS cannot say what Mongo now holds (a timeout may follow a commit), so every key of the failed call is marked UNKNOWN: a snapshot no
+ * JSON ever equals. An attempted upsert therefore stays dirty and is re-sent; a key memory drops meanwhile is still in `sent`, so a remove is produced for
+ * it; and a key that returns after an attempted remove is upserted even when its JSON equals the old one. There is deliberately no queue of operations to
+ * replay (a replayed stale upsert could overwrite a newer one).
  *
  * Single-flight: one batch at a time, so batches never interleave. A `sync` during a flight only replaces the latest state; the flight re-diffs when its
  * batch ends and sends what changed meanwhile as one more batch.
@@ -113,9 +115,12 @@ export class WriteThrough<T> {
     if (this.draining || this.disposed) return;
     this.disarm();
     this.draining = true;
-    this.flight = this.drain().finally(() => {
-      this.flight = null;
+    // A sync can land after this drain's last diff but before this `finally` and start the NEXT flight; only clear `flight` if it is still this one, or the
+    // newer flight is forgotten and `flush` resolves with an item still dirty.
+    const f: Promise<Error | null> = this.drain().finally(() => {
+      if (this.flight === f) this.flight = null;
     });
+    this.flight = f;
   }
 
   private async drain(): Promise<Error | null> {
