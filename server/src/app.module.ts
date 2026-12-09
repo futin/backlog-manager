@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 
+import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
 import { ItemsModule } from './items/items.module';
 import { AgentsModule } from './agents/agents.module';
@@ -18,6 +19,7 @@ import { clientDistModules } from './static';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    DatabaseModule,
     ItemsModule,
     AgentsModule,
     OrchestratorModule,

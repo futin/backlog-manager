@@ -1,0 +1,142 @@
+import { Controller, Get } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { mongo } from 'mongoose';
+import request from 'supertest';
+
+import { DatabaseModule } from '../../server/src/database/database.module';
+import { DatabaseUnavailableError, asUnavailable } from '../../server/src/database/database-unavailable.error';
+import { DEFAULT_MONGO_URL, mongoUrl } from '../../server/src/database/mongo-url.util';
+import { HealthController } from '../../server/src/health/health.controller';
+import { listenLoopback } from '../helpers/app';
+import { testMongoUrl, withMongoDown } from '../helpers/mongo';
+
+/** A route that does nothing but let the error propagate — the filter, not the route, owns the 503. */
+@Controller('api/boom')
+class BoomController {
+  @Get()
+  boom(): never {
+    throw new DatabaseUnavailableError();
+  }
+}
+
+async function build(): Promise<INestApplication> {
+  const moduleRef = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule],
+    controllers: [HealthController, BoomController]
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  await app.init();
+  await listenLoopback(app);
+  return app;
+}
+
+describe('mongoUrl', () => {
+  it('defaults to the compose mongo service on its loopback-published port', () => {
+    expect(mongoUrl({})).toBe('mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true');
+    expect(DEFAULT_MONGO_URL).toBe(mongoUrl({}));
+  });
+
+  it('takes BM_MONGO_URL when set, and treats a blank value as unset', () => {
+    expect(mongoUrl({ BM_MONGO_URL: 'mongodb://x:1/y' })).toBe('mongodb://x:1/y');
+    expect(mongoUrl({ BM_MONGO_URL: '  ' })).toBe(DEFAULT_MONGO_URL);
+  });
+});
+
+describe('asUnavailable', () => {
+  it('turns a driver server-selection failure into DatabaseUnavailableError', async () => {
+    const failure = new mongo.MongoServerSelectionError('no server', {} as never);
+    await expect(asUnavailable(() => Promise.reject(failure))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  it('turns a Mongoose "not connected, buffering is off" refusal into DatabaseUnavailableError', async () => {
+    const refusal = new Error('Cannot call `items.find()` before initial connection is complete if `bufferCommands = false`.');
+    Object.setPrototypeOf(refusal, (await import('mongoose')).MongooseError.prototype);
+    await expect(asUnavailable(() => Promise.reject(refusal))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  it('passes any other error through unchanged', async () => {
+    const bug = new TypeError('a bug');
+    await expect(asUnavailable(() => Promise.reject(bug))).rejects.toBe(bug);
+  });
+
+  it('returns the operation\'s value when nothing fails', async () => {
+    await expect(asUnavailable(() => Promise.resolve(7))).resolves.toBe(7);
+  });
+});
+
+describe('with the test Mongo up', () => {
+  let app: INestApplication;
+  beforeAll(async () => {
+    app = await build();
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('answers 503 { error } for a route that throws DatabaseUnavailableError', async () => {
+    const res = await request(app.getHttpServer()).get('/api/boom');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+  });
+
+  it('reports db: connected on /api/health', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, db: 'connected' });
+    expect(typeof res.body.bootedAt).toBe('string');
+  });
+
+  it('reports unavailable inside withMongoDown and connected after, and reopens when fn throws', async () => {
+    const health = async (): Promise<string> => (await request(app.getHttpServer()).get('/api/health')).body.db;
+
+    await expect(withMongoDown(app, health)).resolves.toBe('unavailable');
+    await expect(health()).resolves.toBe('connected');
+
+    await expect(
+      withMongoDown(app, () => {
+        throw new Error('fn failed');
+      })
+    ).rejects.toThrow('fn failed');
+    await expect(health()).resolves.toBe('connected');
+  });
+
+  it('keeps one database per suite file', () => {
+    expect(testMongoUrl()).toBe(process.env.BM_MONGO_URL);
+    expect(testMongoUrl()).toBe(testMongoUrl());
+  });
+});
+
+describe('with Mongo unreachable at boot', () => {
+  const saved = process.env.BM_MONGO_URL;
+  let app: INestApplication;
+  beforeAll(() => {
+    process.env.BM_MONGO_URL = 'mongodb://127.0.0.1:1/x?directConnection=true';
+  });
+  afterAll(async () => {
+    await app?.close();
+    process.env.BM_MONGO_URL = saved;
+  });
+
+  it('still boots, and /api/health answers db: unavailable inside 3 seconds', async () => {
+    const started = Date.now();
+    app = await build();
+    const res = await request(app.getHttpServer()).get('/api/health');
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, db: 'unavailable' });
+  });
+
+  it('keeps retrying in the background and connects once the database is reachable (a failed first attempt is never retried by Mongoose itself)', async () => {
+    // The retry re-reads BM_MONGO_URL when it fires, so pointing it at the real test Mongo stands in for "Mongo came up".
+    process.env.BM_MONGO_URL = saved;
+    const deadline = Date.now() + 8000;
+    let db = 'unavailable';
+    while (db !== 'connected' && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      db = (await request(app.getHttpServer()).get('/api/health')).body.db;
+    }
+    expect(db).toBe('connected');
+  }, 15_000);
+});

@@ -38,7 +38,15 @@ services:
     build: .
     command: pnpm run dev
     restart: unless-stopped
+    # `service_started`, never `service_healthy`: the server must boot with Mongo down and reconnect in the background (spec "Runtime and connection"), so it
+    # waits for the container to exist, not for the replica set to elect.
+    depends_on:
+      mongo:
+        condition: service_started
     environment:
+      # By topology, not by the host's .env: inside the network Mongo is `mongo:27017`, whatever `BM_MONGO_URL` says on the host. Same database name and
+      # replica-set parameters as the host default, so a dev server on the host and this one see the same data.
+      BM_MONGO_URL: 'mongodb://mongo:27017/backlog-manager?replicaSet=rs0'
       # pnpm 11 wants a TTY to fix a node_modules/lockfile disagreement and
       # crash-loops in compose without one. CI=true is pnpm's documented
       # non-interactive answer.
@@ -200,6 +208,30 @@ services:
       # ~/Documents/timify-projects, set BM_JIRA_REPO_ROOT in .env to a directory that already exists rather than let Docker make one.
       - ${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:${BM_JIRA_REPO_ROOT:-${HOME}/Documents/timify-projects}:ro
 
+  # The state store. No auth and no secrets in it (tokens stay in `.env`), so the PUBLISH is the access control: loopback only, never `0.0.0.0` — and
+  # `pnpm run tailnet` publishes the web port alone, never this one. `--bind_ip_all` is the container's own interface, behind that publish; a replica set
+  # (one member) because the server uses transactions and compare-and-swap writes, which a standalone mongod refuses.
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    # For humans and `docker ps`; the server does not wait on it. `rs.initiate()` is idempotent here: it only runs while no config exists, and names the
+    # member `mongo:27017` so in-network clients resolve it (the host URL uses directConnection and does not need that name).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }" | grep -q 1 &&
+          mongosh --quiet --eval "db.hello().isWritablePrimary" | grep -q true
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+    ports:
+      - '127.0.0.1:${BM_MONGO_PORT:-27018}:27017'
+    volumes:
+      - mongo-data:/data/db
+
   client:
     build: .
     command: pnpm run dev:web
@@ -232,4 +264,5 @@ services:
       - backlog-manager-node-modules:/app/node_modules
 
 volumes:
+  mongo-data:
   backlog-manager-node-modules:

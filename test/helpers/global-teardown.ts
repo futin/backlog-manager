@@ -1,3 +1,4 @@
+import { stopTestMongo } from './global-setup';
 import { releaseTmpRoot } from './tmp-root';
 
 /**
@@ -7,4 +8,5 @@ import { releaseTmpRoot } from './tmp-root';
 export default async function globalTeardown(): Promise<void> {
   const root = process.env.BM_JEST_TMP_ROOT;
   if (root) releaseTmpRoot(root);
+  await stopTestMongo();
 }

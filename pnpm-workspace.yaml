@@ -5,7 +5,8 @@
 #   esbuild   downloads and links the platform binary Vite compiles with;
 #             without it `vite` dies at startup.
 #
-# guide-manager also allows mongodb-memory-server here; this repo has no
-# database, so esbuild is the only entry.
+#   mongodb-memory-server   downloads the `mongod` binary the jest suites run against (test/helpers/global-setup.ts); without it the first run downloads it
+#             instead, so this only moves the download to install time.
 allowBuilds:
   esbuild: true
+  mongodb-memory-server: true

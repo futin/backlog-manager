@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,3 +149,26 @@ process.env.BM_JIRA_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira
  * links into the next case's `new JiraLiveService()`.
  */
 process.env.BM_JIRA_LINKS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-links-')), 'jira-links.json');
+
+/**
+ * `BM_DASHBOARDS_FILE`, `BM_WATCHDOG_FILE`, `BM_TIMEZONE_FILE`, `BM_JIRA_MENTIONS_FILE` — the four remaining settings files the Mongo import reads. Each untouched
+ * default is the developer's real `~/.backlog-manager/settings/…`, which the import would RENAME the first time a suite booted `AppModule` (it moves a file
+ * aside once it has imported it), so `pnpm test` could consume a real settings file. A path under a fresh temp directory that does not exist yet reads as that
+ * store's empty state. `||=`, like the sync and Jira file blocks above: a suite that points one at a fixture keeps its own value.
+ */
+process.env.BM_DASHBOARDS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-dashboards-')), 'dashboards.json');
+process.env.BM_WATCHDOG_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-watchdog-')), 'watchdog.json');
+process.env.BM_TIMEZONE_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-timezone-')), 'timezone.json');
+process.env.BM_JIRA_MENTIONS_FILE ||= join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
+
+/**
+ * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the
+ * reason the credential block above gives: a developer's exported `BM_MONGO_URL` is exactly the value that must not reach a test, and the untouched default
+ * is the real compose database on `127.0.0.1:27018`. The name is unique per suite file (`bm-<worker>-<random>`) so two suites never see each other's
+ * documents; env.ts runs once per file, so every app one suite builds lands in the same database — which is what lets `testMongoUrl()` just read this back.
+ */
+const mongoBase = process.env.BM_TEST_MONGO_BASE;
+if (mongoBase) {
+  const dbName = `bm-${process.env.JEST_WORKER_ID ?? '0'}-${randomBytes(4).toString('hex')}`;
+  process.env.BM_MONGO_URL = `${mongoBase}${dbName}?${process.env.BM_TEST_MONGO_QUERY ?? ''}`;
+}
