@@ -85,6 +85,11 @@ import {
  *  per repo and a second tab costs nothing. */
 export const PR_TTL_MS = 60_000;
 
+/** How many refused rows' Actions reads `checksFromActions` keeps in flight at once, after the first row has answered alone. The list read answers only once
+ *  every refused row is filled, so one at a time made the first `GET /api/prs` past the TTL wait one GitHub round trip per open PR — ~6 s at 25 PRs, and up
+ *  to `GITHUB_TIMEOUT_MS` per row while REST stalled. Small on purpose: GitHub's secondary limits punish bursts of concurrent requests from one token. */
+export const ACTIONS_CONCURRENCY = 4;
+
 /** The two primary rate-limit pools a PR request spends from — GitHub counts them apart (ruling R1). */
 type PrPool = 'rest' | 'graphql';
 
@@ -519,32 +524,34 @@ export class PullRequestsService {
    * while `rest` is asleep, and a limit one meets sleeps that pool through `noteSleep` and stops the rest of this read's fallback. A row the reads could
    * not finish keeps `unknown`. `answered` is false when any refused row's reads failed or were not sent — the token may still lack those permissions —
    * and true when each was answered, including an answer with nothing to count (the row then stays `unknown`, but there is no permission left to name).
-   * Sequential across rows, parallel within one, and only on a read the TTL already allowed. Conditional per head (#709, `readActions`): two requests per
-   * refused head carrying the ETags of its last answer — a head nothing has happened to answers two `304`s — plus a jobs read only for each newest run that
-   * was not `completed` on the same attempt when last read.
+   * The first refused row is read alone — it probes the pool, so a limit it meets costs one head's requests, never a burst — and the rest go out up to
+   * `ACTIONS_CONCURRENCY` at a time, parallel within one row too, and only on a read the TTL already allowed. A limit met mid-way stops every row not yet
+   * sent; the reads already in flight finish, and their answers are kept. Rows keep the list's order whatever order the reads land in. Conditional per head
+   * (#709, `readActions`): two requests per refused head carrying the ETags of its last answer — a head nothing has happened to answers two `304`s — plus a
+   * jobs read only for each newest run that was not `completed` on the same attempt when last read.
    */
   private async checksFromActions(repo: string, rows: PullRequestRow[], token: string, now: number): Promise<{ rows: PullRequestRow[]; answered: boolean }> {
     let answered = true;
     let stopped = false;
-    const out: PullRequestRow[] = [];
-    for (const row of rows) {
-      if (row.checks !== 'unknown') {
-        out.push(row);
-        continue;
-      }
+    const out: PullRequestRow[] = rows.slice();
+    const refused = rows.flatMap((row, i) => (row.checks === 'unknown' ? [i] : []));
+    const fill = async (i: number): Promise<void> => {
       if (stopped || this.sleepingUntil(repo, now, 'rest') !== null) {
         stopped = true;
         answered = false;
-        out.push(row);
-        continue;
+        return;
       }
-      const read = await this.readActions(repo, row.headSha, token, now);
+      const read = await this.readActions(repo, rows[i].headSha, token, now);
       if (read === 'limited') stopped = true;
-      if (read === 'limited' || read === 'failed') {
-        answered = false;
-        out.push(row);
-      } else out.push(read === null ? row : { ...row, ...read });
-    }
+      if (read === 'limited' || read === 'failed') answered = false;
+      else if (read !== null) out[i] = { ...rows[i], ...read };
+    };
+    if (refused.length > 0) await fill(refused[0]);
+    let next = 1;
+    const worker = async (): Promise<void> => {
+      while (next < refused.length) await fill(refused[next++]);
+    };
+    await Promise.all(Array.from({ length: Math.max(0, Math.min(ACTIONS_CONCURRENCY, refused.length - 1)) }, worker));
     return { rows: out, answered };
   }
 

@@ -110,7 +110,7 @@ export class OrchestratorController {
   }
 
   @Get('archive')
-  archive(): OrchestratorArchivePayload {
+  archive(): Promise<OrchestratorArchivePayload> {
     return this.orchestrator.archive();
   }
 
