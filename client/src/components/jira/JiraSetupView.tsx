@@ -36,8 +36,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * `JIRA_BOARD_KEY` and then calls `onOpenJiraPage('board')`, the rail's own navigation threaded down from `App` (so it means what the tree's `Board` entry
  * means, by construction — this page draws no page switch of its own, the Runs/Settings rule), and `Edit`, which opens `JiraBoardSheet`. From the sixth
  * board (`JIRA_BOARD_FILTER_FROM`) a filter field sits above the rows, a case-insensitive substring of the name, per mount and never persisted. A
- * `jira.json` the server cannot read says so in the card, in the Board page's own words, never as `No boards yet` (Review Focus 2) — an empty card would
- * invite a person to recreate boards that are still in the file.
+ * Jira config the server cannot read says so in the card, in the Board page's own words, never as `No boards yet` (Review Focus 2) — an empty card would
+ * invite a person to recreate boards that are still stored.
  *
  * The pick is written straight to `localStorage` rather than through a `usePersistedState` of this page's own: that hook writes in an effect, and this page
  * unmounts in the same commit `onOpenJiraPage` causes, so its effect would never run — while the Board page's `usePersistedState` reads the key in its
@@ -67,7 +67,7 @@ export function JiraSetupView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraPage
     <div className="set jira-setup">
       <Band
         title="Setup"
-        sub="the boards this machine follows, and where each Jira project's code lives · ~/.backlog-manager/settings/jira.json, gitlab-sync.json · launch defaults in this browser"
+        sub="the boards this machine follows, and where each Jira project's code lives · stored on the API host · launch defaults in this browser"
       />
       <JiraConnectionGroup />
       <div className="set-cols">
@@ -141,7 +141,7 @@ function BoardsGroup({
     >
       {unreadable !== null ? (
         <div className="set-row">
-          <span className="set-error">jira.json cannot be read — {unreadable}</span>
+          <span className="set-error">Jira settings cannot be read — {unreadable}</span>
         </div>
       ) : sorted.length === 0 ? (
         <div className="set-row">

@@ -1103,10 +1103,10 @@ describe('the shapes that are not a board', () => {
 
   // Review Focus 2: a `jira.json` that stopped parsing is not an empty site. The status still says `configured: true` (the credentials are in `.env`), with
   // no boards because none could be read — and the page must say WHY rather than invite a reader to create a board the server would refuse to write.
-  it('an unreadable jira.json reads `jira.json cannot be read — <reason>`, never `No boards yet`, and draws no picker', async () => {
-    statusAnswer = status({ boards: [], configUnreadable: 'does not parse as JSON' });
+  it('an unreadable config reads `Jira settings cannot be read — <reason>`, never `No boards yet`, and draws no picker', async () => {
+    statusAnswer = status({ boards: [], configUnreadable: 'database unavailable' });
     renderPage();
-    await screen.findByText('jira.json cannot be read — does not parse as JSON');
+    await screen.findByText('Jira settings cannot be read — database unavailable');
     expect(screen.queryByText('No boards yet')).toBeNull();
     expect(screen.queryByRole('button', { name: /Pick a Jira board/ })).toBeNull();
     expect(boardRequests()).toEqual([]);

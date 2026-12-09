@@ -50,7 +50,7 @@ export function JiraSessionsView({
   // The Board page's states, in its precedence: a config that cannot be read hides everything, no board comes next, then the list's own loading/failure.
   const unavailable =
     unreadable !== null ? (
-      `jira.json cannot be read — ${unreadable}`
+      `Jira settings cannot be read — ${unreadable}`
     ) : board === null ? (
       <>
         No boards yet
@@ -67,7 +67,7 @@ export function JiraSessionsView({
   // is the one place left that says the board is down (spec: "The band still says what is wrong with the board").
   const sub =
     unreadable !== null ? (
-      'jira.json cannot be read'
+      'Jira settings cannot be read'
     ) : board === null || shown === null ? (
       'no board to scope to'
     ) : (

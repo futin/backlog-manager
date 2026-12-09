@@ -79,7 +79,7 @@ const NO_WROTE = (): void => {};
  * shows when it matches, a header when it or anything under it does, and nothing is ringed — no issue is hidden under another any more. The List reads the
  * same filtered lanes, so a filter narrows its rows per issue too.
  *
- * **The shapes that are not a board.** `configUnreadable` → `jira.json cannot be read — <reason>` (Review Focus 2): the credentials are in `.env`, so the
+ * **The shapes that are not a board.** `configUnreadable` → `Jira settings cannot be read — <reason>` (Review Focus 2): the credentials are in `.env`, so the
  * status still says `configured`, but the boards could not be read, and `No boards yet` would invite the reader to create a board the server would refuse to
  * write. No picker then, and no chip: Setup cannot fix a file that does not parse. No boards at all → `No boards yet`, with a chip to Setup that is
  * `onOpenJiraPage('setup')` — the rail's own navigation threaded down from `App`, so it means what the tree's `Setup` entry means by construction and is not a
@@ -236,7 +236,7 @@ export function JiraBoardView({
       <div className="board">
         <Band title="Jira" />
         {unreadable !== null ? (
-          <div className="board-empty">jira.json cannot be read — {unreadable}</div>
+          <div className="board-empty">Jira settings cannot be read — {unreadable}</div>
         ) : (
           <div className="board-empty">
             No boards yet

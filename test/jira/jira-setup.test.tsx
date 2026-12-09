@@ -341,10 +341,10 @@ describe('the Boards card', () => {
     expect(within(boardsCard()).getByText(/No boards yet/)).toBeInTheDocument();
   });
 
-  it('an unreadable jira.json reads `jira.json cannot be read — <reason>` in the card', async () => {
-    statusAnswer = status({ boards: [], configUnreadable: 'Unexpected token } in JSON at position 12' });
+  it('an unreadable config reads `Jira settings cannot be read — <reason>` in the card', async () => {
+    statusAnswer = status({ boards: [], configUnreadable: 'database unavailable' });
     await renderSetup();
-    expect(within(boardsCard()).getByText('jira.json cannot be read — Unexpected token } in JSON at position 12')).toBeInTheDocument();
+    expect(within(boardsCard()).getByText('Jira settings cannot be read — database unavailable')).toBeInTheDocument();
     expect(within(boardsCard()).queryByText(/No boards yet/)).toBeNull();
   });
 
@@ -2145,11 +2145,11 @@ describe('the GitLab card', () => {
     expect(pressed()).toEqual(['5m']);
   });
 
-  it('names both files the page writes in the band’s sub-line (case 34)', async () => {
+  it('says the settings are stored on the API host, naming no file, in the band’s sub-line (case 34)', async () => {
     await renderSetupWithGitlab(gitlabValue(gitlabPayload()));
     const sub = screen.getByText(/the boards this machine follows/);
-    expect(sub.textContent).toContain('jira.json');
-    expect(sub.textContent).toContain('gitlab-sync.json');
+    expect(sub.textContent).toContain('stored on the API host');
+    expect(sub.textContent).not.toContain('.json');
   });
 });
 
@@ -2257,6 +2257,9 @@ describe('the Launch defaults card', () => {
     await renderSetup();
     const sub = screen.getByText(/the boards this machine follows/);
     expect(sub.textContent?.endsWith(' · launch defaults in this browser')).toBe(true);
+    expect(sub.textContent).toBe(
+      "the boards this machine follows, and where each Jira project's code lives · stored on the API host · launch defaults in this browser",
+    );
     const band = sub.closest('.ui-band') ?? sub.parentElement?.parentElement;
     expect(band?.textContent ?? '').not.toContain('this machine ·');
     expect(within(band as HTMLElement).queryByText('this machine')).toBeNull();

@@ -49,7 +49,7 @@ import { SettingsRow } from '../ui/SettingsRow';
  *   without it) and a row per query: label `.set-text`, JQL `.sheet-prompt` textarea, and the check line.
  *
  * **Every refusal keeps the sheet.** Save and Delete leave it open on any answer but a 200, with every edit where the person left it and the server's own
- * `error` sentence under the footer (Review Focus 2: a `jira.json` that stopped parsing while the sheet was open answers 409, and the sentence says what
+ * `error` sentence under the footer (Review Focus 2: a config the database could not serve while the sheet was open answers 503, and the sentence says what
  * to do about it — nothing was written, so nothing here may pretend it was). Validation is the server's alone (`parseBoardWrite`, which names the field);
  * the sheet repeats only the one rule a person cannot miss — a name and at least one root or query — as the disabled action, because a button that is
  * clickable and then refuses for an empty form teaches nothing.

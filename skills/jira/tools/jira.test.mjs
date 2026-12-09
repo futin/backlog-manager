@@ -140,7 +140,7 @@ test('formatStatus: configured and ok is four lines and exit 0', () => {
   })
 })
 
-test('formatStatus: no identity, an access detail, and an unreadable jira.json', () => {
+test('formatStatus: no identity, an access detail, and unreadable Jira settings', () => {
   const connecting = formatStatus({ ...STATUS_OK, me: null, detail: 'connecting' })
   assert.match(connecting.stdout, /^signed in as: no identity$/m)
   // `access: ok` with no identity is a boot still connecting: every issue call meets the server's `connecting` 502 until `me` lands, so `status && …` must
@@ -149,9 +149,9 @@ test('formatStatus: no identity, an access detail, and an unreadable jira.json',
   const bad = formatStatus({ ...STATUS_OK, access: 'unauthorized', detail: 'Jira rejected the credentials' })
   assert.match(bad.stdout, /^access: unauthorized — Jira rejected the credentials$/m)
   assert.equal(bad.code, 3)
-  const unreadable = formatStatus({ ...STATUS_OK, configUnreadable: 'does not parse as JSON' })
-  assert.equal(unreadable.stdout.split('\n')[4], 'jira.json: cannot be read — does not parse as JSON')
-  assert.equal(unreadable.code, 0, 'an unreadable jira.json does not change the exit by itself')
+  const unreadable = formatStatus({ ...STATUS_OK, configUnreadable: 'database unavailable' })
+  assert.equal(unreadable.stdout.split('\n')[4], 'Jira settings: cannot be read — database unavailable')
+  assert.equal(unreadable.code, 0, 'unreadable Jira settings do not change the exit by itself')
 })
 
 test('formatStatus: not configured is stderr only and exit 3, with the dash only when there is a detail', () => {

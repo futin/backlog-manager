@@ -123,7 +123,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   five `{mr.*}` names.
  *
  * **Every landed write reloads `GET /api/jira`** and the card draws only what that says is stored, never its own optimistic copy, the rule
- * `JiraReposGroup` follows. A refusal (400 with the field's sentence, 404 for a skill another tab removed, 409 for a `jira.json` that cannot be read) is
+ * `JiraReposGroup` follows. A refusal (400 with the field's sentence, 404 for a skill another tab removed, 503 while the Jira settings cannot be read) is
  * shown under the add row in the server's words and changes nothing locally: the typed name and template stay in their fields, and a refused `×` removes
  * no row. A landed write reloads even if this page has gone (`reload` is the shell's, which outlives it), for the reason `JiraBoardSheet`'s save does.
  */
