@@ -7,8 +7,9 @@ import { runGit } from '../git-run.util';
  *
  * Per request and memoised nowhere, the way `uncommitted.util.ts` reads git
  * per request, and explicitly NOT joining `git-dates.util.ts`'s memo one file
- * over: that memo is keyed on the mtimes of `index` and `logs/HEAD`, and
- * neither of them moves when somebody adds or re-points a remote. A remote is
+ * over: that memo is keyed on the commit HEAD points at (falling back to the
+ * mtimes of `index` and `logs/HEAD`, #747), and none of those moves when
+ * somebody adds or re-points a remote. A remote is
  * exactly the kind of fact those keys do not cover, so a value cached against
  * them would be stale in the one case that matters.
  *

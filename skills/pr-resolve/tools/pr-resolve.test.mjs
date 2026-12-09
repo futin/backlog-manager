@@ -1,13 +1,13 @@
 // Cases for `pr-resolve.mjs` and its lib — target parsing, the per-PR lock and the outcome file. Every case works in a throwaway directory used as
 // `BM_PR_RESOLVE_HOME`, so nothing here touches a real `~/.backlog-manager/pr-resolve`.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { claimStale, fileKey, parseTarget, paths, prResolveHome, releaseLock, takeLock, writeOutcome } from './pr-resolve-lib.mjs';
+import { claimStale, fileKey, parseKey, parseTarget, paths, prResolveHome, releaseLock, takeLock, writeOutcome } from './pr-resolve-lib.mjs';
 
 const CLI = fileURLToPath(new URL('./pr-resolve.mjs', import.meta.url));
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
@@ -134,6 +134,54 @@ test('writeOutcome writes the exact shape and leaves no temp file', (t) => {
     sessionId: 's1', outcome: 'pushed', reason: 'ok', fromSha: 'aaa', headSha: 'bbb', at: new Date(NOW).toISOString(),
   });
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['k.json']);
+});
+
+// #747: the home's one writer prunes month-old outcomes, best-effort, and nothing else.
+function aged(file, ageMs) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{}\n');
+  const at = new Date(NOW - ageMs);
+  fs.utimesSync(file, at, at);
+}
+const DAY = 24 * 60 * 60 * 1000;
+
+test('parseKey inverts fileKey and refuses anything that is not a key', () => {
+  assert.deepEqual(parseKey(fileKey('acme/my__lib', 12)), parseTarget('acme/my__lib#12'));
+  for (const bad of ['notes', 'acme__web', '__web__1', 'acme__web__0', 'acme__web__x', 'ac_me__web__1']) assert.equal(parseKey(bad), null, bad);
+});
+
+test('writeOutcome prunes only other outcomes older than 30 days, leaving locks, temp and unparseable files alone', (t) => {
+  const home = tmp(t);
+  const old = path.join(home, `${fileKey('acme/web', 1)}.json`);
+  const fresh = path.join(home, `${fileKey('acme/web', 2)}.json`);
+  const lock = path.join(home, 'locks', `${fileKey('acme/web', 1)}.lock`);
+  const notes = path.join(home, 'notes.json');
+  const temp = path.join(home, `.${fileKey('acme/web', 3)}.json.1-ab.tmp`);
+  aged(old, 31 * DAY);
+  aged(fresh, 1 * DAY);
+  aged(lock, 90 * DAY);
+  aged(notes, 90 * DAY);
+  aged(temp, 90 * DAY);
+  const mine = path.join(home, `${fileKey('acme/web', 9)}.json`);
+  writeOutcome(mine, { sessionId: 's1', outcome: 'pushed', reason: 'ok', fromSha: 'a', headSha: 'b', now: NOW });
+  assert.equal(fs.existsSync(old), false);
+  for (const kept of [fresh, lock, notes, temp, mine]) assert.equal(fs.existsSync(kept), true, kept);
+  assert.equal(JSON.parse(fs.readFileSync(mine, 'utf8')).reason, 'ok');
+});
+
+test('writeOutcome still succeeds when a prune unlink fails', (t) => {
+  const home = tmp(t);
+  const old = path.join(home, `${fileKey('acme/web', 1)}.json`);
+  aged(old, 31 * DAY);
+  const unlink = mock.method(fs, 'unlinkSync', () => {
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  });
+  t.after(() => unlink.mock.restore());
+  const mine = path.join(home, `${fileKey('acme/web', 9)}.json`);
+  assert.doesNotThrow(() => writeOutcome(mine, { sessionId: 's1', outcome: 'pushed', reason: 'ok', fromSha: 'a', headSha: 'b', now: NOW }));
+  assert.equal(unlink.mock.callCount(), 1);
+  assert.equal(fs.existsSync(mine), true);
+  assert.equal(fs.existsSync(old), true);
 });
 
 test('CLI parse', (t) => {

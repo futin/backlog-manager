@@ -133,7 +133,46 @@ export function releaseLock(lockFile, sessionId) {
   return true;
 }
 
-// Temp file in the same directory plus `rename`, so the server never reads half a record.
+// An outcome file older than this is pruned by the next `writeOutcome` into the same home (#747). The board shows an outcome only while its PR still sits at
+// the head the outcome names, so a month-old one on a PR nobody touched is a note nobody can see, and without a prune the home only ever grew — the server
+// re-read every one of them on every poll.
+const OUTCOME_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+// A file's base name back to a target, `null` for anything that is not a key — the inverse of `fileKey`, split the way the server's `parseFileKey` splits it
+// (the FIRST `__` ends the owner, the LAST starts the number) and then held to `TARGET` through `parseTarget`, so the prune below can never take a hand-made
+// file for an outcome. A twin of `parseFileKey` in `server/src/agents/pr-resolve.util.ts`.
+export function parseKey(base) {
+  const first = base.indexOf('__');
+  const last = base.lastIndexOf('__');
+  if (first <= 0 || last <= first + 1) return null;
+  return parseTarget(`${base.slice(0, first)}/${base.slice(first + 2, last)}#${base.slice(last + 2)}`);
+}
+
+// Best-effort: every OTHER `<key>.json` in the outcome file's directory whose key parses and whose mtime is older than `OUTCOME_TTL_MS` is unlinked. Each
+// unlink is its own `try` and a failure is ignored — a prune that could fail the write would trade a missing outcome for a tidy directory. `locks/`, temp
+// files (dot-prefixed, `.tmp`) and anything not named like a key are left alone. Here, at the home's one writer, because the server only reads the home.
+function pruneOutcomes(outcomeFile, now) {
+  const dir = path.dirname(outcomeFile);
+  const own = path.basename(outcomeFile);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name === own || !name.endsWith('.json') || parseKey(name.slice(0, -'.json'.length)) === null) continue;
+    const file = path.join(dir, name);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && now - st.mtimeMs > OUTCOME_TTL_MS) fs.unlinkSync(file);
+    } catch {
+      // Gone already, or not ours to remove: leave it.
+    }
+  }
+}
+
+// Temp file in the same directory plus `rename`, so the server never reads half a record. A write that landed then prunes the home's month-old outcomes.
 export function writeOutcome(outcomeFile, { sessionId, outcome, reason, fromSha, headSha, now }) {
   const dir = path.dirname(outcomeFile);
   fs.mkdirSync(dir, { recursive: true });
@@ -145,4 +184,5 @@ export function writeOutcome(outcomeFile, { sessionId, outcome, reason, fromSha,
   } finally {
     fs.rmSync(tmp, { force: true });
   }
+  pruneOutcomes(outcomeFile, now);
 }

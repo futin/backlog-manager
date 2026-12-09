@@ -40,10 +40,11 @@ import type { UncommittedItems } from '../../../shared/types';
  * Three decisions a later reader will otherwise "fix", all deliberate:
  *
  * 1. **Nothing here is memoised, and this must never join `lastCommitDates`'
- *    memo** (git-dates.util.ts). That memo is keyed on the mtimes of `index`
- *    and `logs/HEAD` — the files git rewrites when the answer to *its*
- *    question can change. Editing an item file in the working tree, which is
- *    the exact event this module reports, moves NEITHER, so a memo on that
+ *    memo** (git-dates.util.ts). That memo is keyed on the commit HEAD points
+ *    at (falling back to the mtimes of `index` and `logs/HEAD`, #747) — what
+ *    moves when the answer to *its* question can change. Editing an item file
+ *    in the working tree, which is the exact event this module reports, moves
+ *    NONE of them, so a memo on that
  *    key would answer "clean" forever after its first hit: it would
  *    reintroduce the false negative this feature exists to remove. The cost
  *    is affordable without one — the two original spawns together measured
