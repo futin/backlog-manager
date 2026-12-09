@@ -1,7 +1,6 @@
 # Running the app while you work on it
 
-Run this when you want the board in front of you — either the whole stack in Docker or the two processes on the host. There is no database to start and no
-fixture to load: the registry file and each registered project's `backlog/` directory _are_ the data, so a working checkout plus a registered project is the
+Run this when you want the board in front of you — either the whole stack in Docker or the two processes on the host. The compose stack starts its own MongoDB for the settings; there is no fixture to load: the registry file and each registered project's `backlog/` directory _are_ the backlog data, so a working checkout plus a registered project is the
 whole setup.
 
 Two processes, always. The Nest API serves `/api` and, once built, the client bundle; Vite serves the client in development and proxies `/api` through to the

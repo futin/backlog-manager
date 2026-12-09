@@ -99,7 +99,7 @@ pause, resume or stop the run afterwards.
 
 ### What the app writes, and what it does not
 
-- **No auth, no database.** The registry file and each project's `backlog/` directory ARE the data; there is nothing here to log into.
+- **No auth, one database.** The registry file and each project's `backlog/` directory ARE the backlog data; MongoDB holds only the server's settings and Jira state; there is nothing here to log into.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
   pause, resume or stop a run, and save its own server-side settings under `~/.backlog-manager/settings/` (the run watchdog's, the tick breaker's, the remote
@@ -228,7 +228,7 @@ cp .env.example .env
 pnpm run docker:up
 ```
 
-That brings up two containers — the Nest API on `:4322` and the Vite dev server on `:5177` — with no database service. Open whichever suits you:
+That brings up two containers — the Nest API on `:4322` and the Vite dev server on `:5177` — plus a MongoDB container for the settings. Open whichever suits you:
 
 | URL                     | What it is                                                                  |
 | ----------------------- | --------------------------------------------------------------------------- |
@@ -254,7 +254,7 @@ pnpm run dev      # the API, in one shell
 pnpm run dev:web  # the client, in another
 ```
 
-No database to start first.
+The compose stack starts its own MongoDB (`mongo`) first; the server boots without it and answers 503 until it is up.
 
 ### 5. Optional: back a project with GitHub issues
 
@@ -475,7 +475,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_GITLAB_SYNC_FILE`  | `~/.backlog-manager/settings/gitlab-sync.json`      | Import source only: read once at first boot into the `gitlab-sync` setting, then renamed `.migrated-<ISO>`. The interval (`15s`, `1m`, `5m` or `off`; `1m` when absent) is the one control on Jira › Setup's GitLab card. Not in `.env.example` |
 | `BM_JIRA_FILE`         | `~/.backlog-manager/settings/jira.json`             | Import source only: the per-machine Jira settings (`{ boards, repos, repoDefaults, skills }`) are read once at first boot into MongoDB, the file renamed `.migrated-<ISO>`; the server then writes them through seven guarded routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order`. Not in `.env.example` |
 | `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
-| `BM_DASHBOARDS_FILE`   | `~/.backlog-manager/settings/dashboards.json`       | Import source only: the other machines' dashboards this board can start work on, plus the strategy, threshold and prefer order its machine suggestion reads, imported once: read once at first boot into MongoDB (Settings › Dashboards writes it there); a file that cannot be imported is never replaced and refuses every write until it is fixed. No machine list means home-only. Not in `.env.example` |
+| `BM_DASHBOARDS_FILE`   | `~/.backlog-manager/settings/dashboards.json`       | Import source only: the other machines' dashboards this board can start work on, plus the strategy, threshold and prefer order its machine suggestion reads, imported once, at first boot, into MongoDB (Settings › Dashboards writes it there); a file that cannot be imported is never replaced and refuses every write until it is fixed. No machine list means home-only. Not in `.env.example` |
 | `BM_TICK_HOME`         | `~/.backlog-manager/tick/`                          | Where `tick.mjs` keeps each project's `state.json` and lock — its one writer. The server only reads it, per call, for Runs › Ticks and a project's halt; a Reset is written to `tick.json`, never here. Not in `.env.example` |
 | `BM_JIRA_LINKS_FILE`   | `~/.backlog-manager/settings/jira-links.json`       | Import source only: which Jira ticket each agent session is linked to; read once at first boot into MongoDB, then renamed `.migrated-<ISO>`. Not in `.env.example` |
 | `BM_JIRA_MENTIONS_FILE` | `~/.backlog-manager/settings/jira-mentions.json` | Import source only: the Jira mentions you dismissed and your unsent reply drafts (Jira › Mentions); read once at first boot into MongoDB, then renamed `.migrated-<ISO>`. Not in `.env.example` |
@@ -502,7 +502,7 @@ that command, see [Read it from your phone](#8-optional-read-it-from-your-phone)
 
 | Task                                    | Command                                         |
 | --------------------------------------- | ----------------------------------------------- |
-| Whole stack (api + client, no database) | `pnpm run docker:up`                            |
+| Whole stack (api + client + mongo) | `pnpm run docker:up`                            |
 | Rebuild the stack from scratch          | `pnpm run docker:sync`                          |
 | Board only, built, no watchers          | `pnpm run docker:run`                           |
 | Stop the stack                          | `pnpm run docker:down`                          |

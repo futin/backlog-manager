@@ -4,8 +4,8 @@
 #
 # The Nest API on :4322 and the Vite dev server on :5177. Open
 # http://localhost:5177 — that is the one with hot reload; its proxy sends
-# /api through to the API container. No database service: the registry file
-# and the project stores ARE the data, mounted read-only from the host.
+# /api through to the API container. One `mongo` service holds the server's settings and Jira state;
+# the registry file and the project stores stay files, mounted read-only from the host.
 #
 # Only the host side of each published port is configurable. Set
 # BM_WEB_PORT / BM_API_PORT in .env to move them.

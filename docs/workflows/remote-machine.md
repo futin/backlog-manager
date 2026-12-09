@@ -68,7 +68,7 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 
 ## Failure modes
 
-**Every write on the card answers 503.** Either MongoDB is unreachable (`database unavailable`), or a `dashboards.json` the first-boot import could not read — malformed, or a version this code does not know —
+**Every write on the card answers 503.** Either MongoDB is unreachable (`database unavailable`), or a `dashboards.json` the first-boot import could not read — malformed or not an object —
 is still there: the message names the file, and nothing is replaced. Fix the file and restart the server; the import is retried at every boot. No machine list at all is not this: it is just home-only. A save that loses a race twice answers 409.
 
 **The remote card is disabled with a reason.** The offers read is judged afresh each time, with a 5 s timeout per remote: a dashboard that is unreachable or has

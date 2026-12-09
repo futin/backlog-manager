@@ -170,8 +170,7 @@ Two entries differ from the design spec's §12.2 table on purpose, and both are 
 than composing `ProgressRow` (the spec listed it as a composer), and `NumberField` has **one composer, and a late one** — the watchdog's three numeric
 policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
-Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: the card can show the stored figure while the
-database is unavailable but cannot save one.
+Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is refused or in flight must not take a new figure.
 
 The last three rows are the exception to the table's opening rule, and on purpose. `Fact` (hoisted out of `ItemModal`) and `SettingsRow`/`SettingsGroup`
 (promoted from `settings/`) moved into `ui/` in Jira phase 2 because a second surface now draws each — the Jira Detail dialog's facts column, the Jira Setup
@@ -466,7 +465,7 @@ failed read keeps the previous answer. Selection is page state, never stored: th
 dashboard does not trust this machine` (a tailnet-trusting dashboard takes a call with no token, so unset is the common case, not a fault); there is no field to
 type one into, because the env var is the only place the server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`, one at a time) rather than a
 form in place; Remove stays an inline `Confirm`. A same-name Add is held at the sheet (the server treats it as an update), every box ticked is sent as no list,
-and an unavailable database (or a `dashboards.json` the import refused) answers 503 on every write with nothing written — the page then disables every control and says so in a banner
+and an unavailable database (or a `dashboards.json` the import refused) answers 503 on every write with nothing written — the refusal shows under the control that sent it, and a read that answers 503 draws the page's `Unavailable` placeholder (`Could not read the dashboards — …`) until it answers again
 ([invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)). The RunOn group's Settings
 link and the deep link `/?section=settings&settings=dashboards` land on this page: `settings=general|dashboards` (`local` and `shared` read as `general`) is read only beside `section=settings`.
 

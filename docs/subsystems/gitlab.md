@@ -35,7 +35,7 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 
 ## Mapping
 
-Each sweep reads `readJiraConfig().repos` (`{ JIRA_KEY: [repo paths] }`) fresh, reads every repo's `origin` with `runGit remote get-url` — the module's one
+Each sweep reads `JiraConfigRepository.read().repos` (`{ JIRA_KEY: [repo paths] }`) fresh, reads every repo's `origin` with `runGit remote get-url` — the module's one
 git call, a read — and keeps the remotes on the site. Two Jira keys on one repo, or two checkouts of one project, collapse to one target carrying both keys,
 so a project is polled once. A remote that parsed but is on another host lands in `foundHosts` (the Sources row's "no mapped repository is on <site> —
 found github.com"); one that could not be read or parsed is an `origin` problem, named by the repo's basename only.
@@ -51,10 +51,10 @@ that lands mid-sweep re-arms after it. One sweep is in flight at a time and ever
 
 **The cadence is a setting** (#527): the `gitlab-sync` settings document (`GitlabSyncRepository`; `settings/gitlab-sync.json` is only the first-boot import's source), `{ "interval": "15s" | "1m" | "5m" | "off" }` — `SYNC_INTERVALS`, the same four tokens
 GitHub's sync and a Jira board use — picked on Jira › Setup's `GitLab` card and `DEFAULT_GITLAB_INTERVAL` (`1m`) when nothing is stored, the database is unavailable or the value is
-anything else. One value per machine, not per repo, because one sweep reads every mapped project. `schedule()` reads it fresh (`GitlabSyncRepository.read`) every time it sets the next timer, so a change takes effect at the next sweep; an open 429 window still pushes the timer past
+anything else. One value per machine, not per repo, because one sweep reads every mapped project. `schedule()` reads it fresh (`GitlabSyncRepository.readInterval`) every time it sets the next timer, so a change takes effect at the next sweep; an open 429 window still pushes the timer past
 `retryAt`. `off` sets no timer and marks the poller `parked`: still armed, so `Sync now` and a repos save still sweep (the cold-boot sweep still runs
 too, since `arm()` sweeps before it schedules), and the status keeps reading `connected` — only the automatic sweeps stop. `POST /api/gitlab/sync`
-`{ interval }` is the setting's one writer (`GitlabSyncRepository.write`, a compare-and-set: a lost race is a 409, an unavailable database or a refused import a 503, nothing written); after a write it calls `reschedule()`, which drops a pending timer (or the parked mark) and schedules again from the new value, so a change
+`{ interval }` is the setting's one writer (`GitlabSyncRepository.writeInterval`, a compare-and-set: a lost race is a 409, an unavailable database or a refused import a 503, nothing written); after a write it calls `reschedule()`, which drops a pending timer (or the parked mark) and schedules again from the new value, so a change
 takes effect now, not after the old interval runs out. It does nothing while a sweep is in flight (that sweep's `finally` schedules from the new value) or
 while the poller is disarmed. The status carries the effective value as `interval`, in every state.
 

@@ -54,7 +54,8 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | file                 | what it holds                                                                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `env.util.ts`        | `jiraEnv()` — the three variables, read per call, trimmed, never cached; `JIRA_ENV` is their one spelling and `isJiraHostname` the site check; `repoRoots()` reads `BM_REPO_ROOTS` (`REPO_ROOTS_ENV`), `null` on a host-run API |
-| `config.util.ts`     | `readJiraConfig()` and the per-entry readers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, the seven writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults` (with `parseRepoDefaultsWrite`), `writeSkill`, `deleteSkill` (with `parseSkillWrite`), `writeSkillOrder` (with `parseSkillOrder`), and their three refusals `JiraConfigUnreadableError`, `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`), `JiraSkillOrderStaleError` |
+| `config.util.ts`     | the per-entry readers and parsers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`) the repository and the import share; `jiraConfigFile` (the import's source); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half's validators — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, `parseRepoDefaultsWrite`, `parseSkillWrite`, `parseSkillOrder` — and the refusals `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`) and `JiraSkillOrderStaleError` |
+| `jira-config.repository.ts` | `JiraConfigRepository` — `read()` and the seven writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder`, over the Jira collections; the first-boot import |
 | `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`), plus since the mention reply a third, `addComment`; the gateway, the one auth header, the call counter, the deadline; `jqlString` |
 | `errors.util.ts`     | `accessOf` and `jiraHttpError` — the one mapping from a Jira response to an access state and to an HTTP error (spec §8)                        |
 | `identity.ts`        | `JiraBootState` — the four boot answers, the token kind, the site-level `access`/`detail`, the 429 window and the 15 s → 5 min back-off        |
@@ -171,8 +172,8 @@ holds it, and every other query is minted a fresh `q_` id — a query's identity
 absolute with no empty, `.` or `..` segment (400 `path must be absolute and normalised: <path>`), one trailing `/` dropped, duplicates removed after
 normalising — the dashboard compares paths as raw strings, so the server stores exactly one spelling.
 
-The two refusals are the writers' own, mapped once: `JiraConfigUnreadableError` is a 409 carrying its message (the file exists and does not read; nothing
-was written), `JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Why the writers read the raw file, merge one entry and write by temp-file-and-rename is
+The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, or an import the server refused) is a 503 through the global filter, a lost compare-and-set twice a 409 (`SettingsConflictError`),
+`JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Why each writer touches one document and never replaces the whole store is
 [invariants.md](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
 
 ### The issue writes (phase 3)
@@ -313,7 +314,7 @@ non-empty string of at most `JIRA_REPLY_MAX_CHARS` (8 000), else 400 `text must 
 ## The Jira settings' reader and writers
 
 `JiraConfigRepository` (`jira-config.repository.ts`) reads the MongoDB collections fresh on every use, never cached. Nothing stored: empty. A database that cannot be
-reached, or a `jira.json` the first-boot import refused: empty with `unreadable` set (`database unavailable`, or the refusal copy), carried on the payload as
+reached, or a `jira.json` the first-boot import refused: empty with `unreadable` set (`database unavailable`), carried on the payload as
 `configUnreadable`, and nothing written — every config route answers 503. Everything else falls back per entry, exactly as the file's reader did, because a document is imported
 raw — a board needs a `b_` id and a name; a root must pass `isJiraKey`; a query
 needs a `q_` id, a label and JQL; a repos key must be a project key and each path a non-empty string; a skill needs an `s_` id, a name and a prompt; a

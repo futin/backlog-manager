@@ -3829,15 +3829,14 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 
 **The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
-the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails in about two seconds
-instead of hanging. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
+the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of hanging, and a connect attempt gives up after two seconds. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
 unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. Stop, release and the abort's dashboard stop are
 recovery paths and never gate, which is why a Stop works through an outage.
 
 **Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
 secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
-`ports:` entry to `127.0.0.1`. The replica set (one member) is what makes the two things the design needs legal: a transaction, for the skill reorder, and a
-compare-and-set `rev` on the `settings` documents, whose lost race answers 409 `settings changed while saving — try again; nothing was written`.
+`ports:` entry to `127.0.0.1`. The replica set (one member) is what makes the transactions legal — the import's, and the skill reorder's. The compare-and-set `rev` on the
+`settings` documents needs none: its second lost race answers 409 `settings changed while saving — try again; nothing was written`.
 
 **Two tiers, and the second never reads Mongo for a gate.** Tier 2 (the settings) is read and written through a repository per store, every call `await`ed, one
 document per write. Tier 1 (the Jira links, the mention dismissals, drafts and marks) is held in memory by its service, which stays synchronous: memory decides, and
@@ -3846,7 +3845,7 @@ That is why the Run reservation and the review branch check stay synchronous and
 payload's `saveError`. The mention reply is the one place order changed: its `uncertain` mark is written BEFORE the POST goes out.
 
 **An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
-file `<name>.migrated-<ISO>` (a re-run after a crash between the two is idempotent, by upserts on each document's unique key). Until a store is imported it refuses,
+file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one transaction, so a crash leaves nothing or both; a crash after the commit leaves the file un-renamed and unread). Until a store is imported it refuses,
 so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
 history (links, mentions, time zone: recorded `bad`, never retried, so a file fixed later can never import over newer Mongo data) and `refuse` for the hand-authored
 settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
@@ -4114,7 +4113,7 @@ default and `off` parking it, plus an immediate sweep when it arms): `arm()` —
 `POST /api/gitlab/sweep` — is a signal, and the sweep re-derives the mapping and disarms on the tick that finds no project on the site. An unconfigured
 install makes no call to GitLab at all; a configured one with nothing mapped makes only the identity read. It does not follow the Jira boards: the cache is
 keyed by the ticket keys the mapped projects' MRs carry, so Detail can show an MR for a ticket no board holds, a board edit never re-aims it, and `gitlab/`
-never imports `jira/`'s poller (it reads `readJiraConfig().repos` per sweep and hears a save through the callback list that exists so `jira/` names nobody
+never imports `jira/`'s poller (it reads `JiraConfigRepository.read().repos` per sweep and hears a save through the callback list that exists so `jira/` names nobody
 who listens). A 429 opens one stored window every caller checks — the Jira poller's — and the next sweep is scheduled past its end.
 
 **Identity is independent of arming.** `GET /user` is asked at bootstrap and whenever the (site, token) pair changes, whether or not the poller is armed,

@@ -41,14 +41,14 @@ Deliberately not tracked, and each for a stated reason in [`.docs-sync.yml`](.do
 
 ### The data plane
 
-Eight artefacts hold everything, and the single-writer column is the load-bearing part:
+MongoDB holds the server's settings and Jira state (api.md's Database section); eight file artefacts hold everything else, and the single-writer column is the load-bearing part:
 
 | artefact                                             | one writer                                         | read by                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `~/.backlog-manager/registry.json`                   | `skills/backlog/tools/backlog.mjs`                 | the server, per request, never cached                                                                       |
 | each project's `backlog/**/*.md`                     | the skills                                         | the server's scan; the client renders it                                                                    |
 | `~/.backlog-manager/orchestrator/<project>/run.json` | `skills/backlog-orchestrate/tools/orchestrate.mjs` | `server/src/orchestrator/`, fresh per request                                                               |
-| `~/.backlog-manager/settings/`                       | the server                                         | the watchdog config and the tracker sync intervals it wrote, and — for the control file — `orchestrate.mjs`, and — for `tick.json` — `tick.mjs`, and — for `review.json` — `review.mjs`, and — for `headless.json` — `orchestrate.mjs` |
+| `~/.backlog-manager/settings/`                       | the server                                         | the control file — for it — `orchestrate.mjs`, and — for `tick.json` — `tick.mjs`, and — for `review.json` — `review.mjs`, and — for `headless.json` — `orchestrate.mjs` |
 | `~/.backlog-manager/retro/`                          | `skills/backlog-retro/tools/retro.mjs record`      | `retro.mjs sweep`, read-only, for the deltas against the newest record of the same scope                    |
 | `~/.backlog-manager/tick/`                           | `skills/backlog-tick/tools/tick.mjs`               | the server's `tick/` module, read-only, for `GET /api/ticks`                                                |
 | `~/.backlog-manager/reviews/`                        | `skills/backlog-review/tools/review.mjs`           | `review.mjs` alone, the next `scope` on the same branch, for an incremental re-review                      |

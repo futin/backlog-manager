@@ -14,7 +14,7 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
   zero projects on the site disarms. The identity (`GET /user`) is read apart from arming, keyed by a SHA-256 fingerprint of (site, token) held in memory —
   never the token itself. Why:
   [invariants.md](docs/subsystems/invariants.md#the-gitlab-token-never-leaves-the-server-never-follows-a-redirect-and-the-poller-is-armed-only-while-a-mapped-repo-is-on-the-site)
-- **`gitlab/` never imports `jira/`'s poller.** It reads `readJiraConfig().repos` fresh per sweep, hears a repos save through
+- **`gitlab/` never imports `jira/`'s poller.** It reads `JiraConfigRepository.read().repos` fresh per sweep, hears a repos save through
   `JiraLiveService.onReposChanged` (never awaited by the save), and keys its cache by the ticket keys its MRs carry, not by a board's keys — so a board edit
   never re-aims it and Detail can show an MR for a ticket no board holds. `GitlabModule` imports `JiraModule` for that listener list alone.
 - **A failed read keeps the last good answer.** A project whose MR list read fails keeps its MRs and `polledAt` and records `failed` (or `cannotRead` on a
@@ -52,8 +52,8 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
   session must agree on which ticket a branch belongs to: `timify-1234-x` is never `TIMIFY-123`. An MR naming none of its project's mapped keys is dropped.
 - **The state's precedence is identity first: `checking`, `rejected` (401/403 on `/user`), `unreachable`, then `idle` (zero projects) or `connected`.** A
   403/404 on one project is that project's problem line, not the state. One 429 `retryAt` is stored and expired where it is read, never by a timer.
-- **The sweep cadence is the `gitlab-sync` settings document's `interval`, read fresh by every `schedule()`; `POST /api/gitlab/sync` is its one writer.**
-  `GitlabSyncRepository` writes it by compare-and-set (a lost race 409, an unavailable database 503); `settings/gitlab-sync.json` is only the import's source. A
-  failed read schedules `DEFAULT_GITLAB_INTERVAL`; a failed repos read skips the sweep. `off` parks: armed, no timer, so `Sync now` still sweeps.
+- **The sweep cadence is the `gitlab-sync` document's `interval`, read fresh by every `schedule()`; `POST /api/gitlab/sync` is its one writer.**
+  `GitlabSyncRepository` writes by compare-and-set (a second lost race 409, no database 503; the import's source file is `gitlab-sync.json`). Failed read:
+  `DEFAULT_GITLAB_INTERVAL`; failed repos read: no sweep. `off` parks, armed, no timer: `arm()` sweeps once, `Sync now` and a repos save sweep; a 429 pushes the timer past `retryAt`.
 - **`POST /api/gitlab/sweep` is `SameOriginPostGuard`ed, calls `arm()` and then `sweepNow()`**: `not-armed` is a 409, an open 429 window a 429 carrying
   `retryAt`, anything else a 200 — a 401 or 5xx inside the sweep is the status's to show, not the request's. `GET /api/gitlab` answers from memory.

@@ -5,7 +5,7 @@ them (the files on disk, or a polled GitHub repo), reading the orchestrator's ru
 boards the Jira settings in MongoDB define (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
 (`gitlab/`), serving the Hub's four read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
 by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
-file and no run file. Its own state is MongoDB (`database/`, [below](#database)): the Jira settings and link store, the Jira mentions' dismissals, drafts and marks, the
+file and no run file. Its own state is MongoDB (`database/`, [below](#database--the-state-store)): the Jira settings and link store, the Jira mentions' dismissals, drafts and marks, the
 machine list, the board's one time zone, the tracker and GitLab sync intervals and the watchdog's config. The only bytes it still owns as files are under
 `~/.backlog-manager/settings/` — the per-project control file, `tick.json` for the tick breaker, `review.json` for the reviewer and `headless.json` for the
 orchestrator's plugin allowlist — each of which a skill's tool reads. Its writes to
@@ -168,8 +168,8 @@ missing — the module's one write to GitHub. `map-issue.ts` is the pure issue �
 the platform's `hasToken`/`login`, its rate limit, and one row per registered project — **never the token**, which is read per call from the environment and
 leaves this process in no payload, log line or URL.
 
-**Each repo on its own interval** (#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md)). `sync-config.util.ts` owns
-the `trackerSync` collection (`TrackerSyncRepository`, one document per repo; `~/.backlog-manager/settings/tracker-sync.json`, `BM_TRACKER_SYNC_FILE`, is only the
+**Each repo on its own interval** (#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md)). `TrackerSyncRepository` owns
+the `trackerSync` collection (`tracker-sync.repository.ts`, one document per repo; `~/.backlog-manager/settings/tracker-sync.json`, `BM_TRACKER_SYNC_FILE`, is only the
 first-boot import's source): each `owner/name → '15s' | '1m' | '5m' | 'off'` (`SYNC_INTERVALS`, `shared/types.ts`), read fresh per call, every missing or invalid
 entry — and an unavailable database — reading `15s`, written by the repository's `write` alone. The tick stays
 `TRACKER_POLL_MS`; `sweep` syncs only the repos that are DUE — a `15s` repo every tick with no clock check, a slower one once its interval has elapsed since
@@ -625,8 +625,7 @@ file's one writer (`writeReview`, through `writeJsonAtomic`); `review.mjs` only 
 client's pickers, the launch routes' `review` override and this route share: exactly the five top-level keys and exactly `model`/`effort` in each pair, `mode`
 `same` or `split`, a model from `REVIEW_MODELS` and an effort from `REVIEW_EFFORTS` or `null` (the agent's own default), and `smallMaxLines` an integer
 1–10000 — a number sent as a string is refused, not coerced. Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
-that failed, file untouched. As with the time zone, a file that cannot be read is replaced by the next write: it holds one value and the write replaces it
-whole. The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
+that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read at import loses nothing a write could have kept. The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
 
 ### `settings/` — the orchestrator's plugin allowlist
@@ -692,7 +691,7 @@ whose `version` is not one this code reads, imports nothing and is left untouche
 time zone) records `status: 'bad'` — never retried — and starts empty, and `refuse` (the Jira settings, dashboards, tracker sync, GitLab sync and watchdog) records
 nothing, retries at every boot and answers every read as unavailable and every write 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was
 written`. 4. Otherwise the importer upserts each document on its unique key and writes the `migrations` row (`{ status: 'imported', at, from, imported, unplaced }`) in one
-transaction, and only then renames the file `<name>.migrated-<ISO>` — so a crash between the two re-runs idempotently. An entry with no usable identity (a board or
+transaction, and only then renames the file `<name>.migrated-<ISO>` — one commit, so a crash leaves either nothing or both; a crash after it skips the store at the next boot and leaves the file un-renamed, which nothing reads again. An entry with no usable identity (a board or
 skill whose id is missing or not a string, a repeated id, a link without a key or session id) goes raw into `importUnplaced` (`{ store, entry, reason, at }`), is counted in
 the row, warned once and read by nothing. Every other entry is imported raw, valid or not, so the read-side validators keep skipping the invalid ones exactly as they did
 for the file. 5. Tier-1 stores then load their collections into memory; until that load ends they refuse. The import never deletes a file, and `review.json`, `tick.json`,
