@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -14,6 +16,7 @@ import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 import type { ItemsIndex, ProjectSummary, TrackersPayload } from '../../shared/types';
 
@@ -87,7 +90,7 @@ function fakeFetch(issues: unknown[] = ISSUES): typeof fetch {
 }
 
 async function build(registryFile: string, fetchImpl: typeof fetch = fakeFetch()): Promise<INestApplication> {
-  const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(registryFile)
     .overrideProvider(GithubClient)
@@ -96,6 +99,7 @@ async function build(registryFile: string, fetchImpl: typeof fetch = fakeFetch()
   const app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
   return app;
 }
 

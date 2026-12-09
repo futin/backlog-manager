@@ -1,4 +1,6 @@
 import { rmSync } from 'node:fs';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -11,6 +13,7 @@ import { TrackerPollerService, WRITER_RETRY_MS, WRITER_TTL_MS, permissionVerdict
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, type FakeComment } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
 import type { ClaimRecord, ItemsIndex } from '../../shared/types';
 
@@ -42,7 +45,7 @@ async function build(): Promise<void> {
   trackerPath = makeProject('gamma', [], GITHUB_MARKER);
   dirs.push(trackerPath);
   const registryFile = makeRegistry([{ name: 'gamma', path: trackerPath }]);
-  const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(registryFile)
     .overrideProvider(GithubClient)
@@ -51,6 +54,7 @@ async function build(): Promise<void> {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
   await sync();
 }
@@ -224,7 +228,7 @@ describe('the poller asks, and only as often as it must (#595)', () => {
     expect(permissionCalls()).toHaveLength(1);
     expect(poller().writer(REPO, 'alice')).toBeUndefined();
     expect(poller().writer(REPO, 'bob')).toBeUndefined();
-    expect(poller().summary(REPO)?.access).not.toBe('rate-limited');
+    expect((await poller().summary(REPO))?.access).not.toBe('rate-limited');
 
     await sync();
     expect(permissionCalls()).toEqual([]);
@@ -251,7 +255,7 @@ describe('the poller asks, and only as often as it must (#595)', () => {
     expect(permissionCalls()).toHaveLength(1);
     expect(poller().writer(REPO, 'alice')).toBeUndefined();
     expect(poller().writer(REPO, 'bob')).toBeUndefined();
-    expect(poller().summary(REPO)?.access).toBe('rate-limited');
+    expect((await poller().summary(REPO))?.access).toBe('rate-limited');
   });
 
   it('keeps a read-only MEMBER’s claim out of what the board maps, and draws a writing member’s', async () => {

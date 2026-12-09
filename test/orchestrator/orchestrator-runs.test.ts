@@ -619,7 +619,7 @@ describe('GET /api/orchestrator/runs', () => {
         // here — bug-57's rule is that NO remote run retires a local placeholder, whatever host it carries.
         host: 'pro-mac'
       };
-      jest.spyOn(app.get(RemoteRunsService), 'list').mockReturnValue([remote]);
+      jest.spyOn(app.get(RemoteRunsService), 'list').mockResolvedValue([remote]);
 
       const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
       expect(res.body.remote).toHaveLength(1);
@@ -747,7 +747,7 @@ describe('GET /api/orchestrator/runs', () => {
         repo: 'owner/repo',
         host: 'pro-mac'
       };
-      jest.spyOn(app.get(RemoteRunsService), 'list').mockReturnValue([remote]);
+      jest.spyOn(app.get(RemoteRunsService), 'list').mockResolvedValue([remote]);
 
       const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
       expect(res.body.remoteStarting).toEqual([]);

@@ -8,16 +8,17 @@ import request from 'supertest';
 import { AppModule } from '../../server/src/app.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { renderClaim } from '../../server/src/tracker/claim';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
-import { readyStore } from '../helpers/mongo';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import type { OrchestratorRun } from '../../shared/types';
+import type { ClaimRecord, OrchestratorRun, ProjectSummary } from '../../shared/types';
 
 /**
  * What `off` refuses (#17, spec §8 with plan amendment 2): the nine `/api/items/*` write routes, dispatch, orchestrate and resume — each a 409 carrying
@@ -109,6 +110,7 @@ beforeEach(async () => {
   await app.init();
   await listenLoopback(app);
   await readyStore(app, 'dashboards');
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
 
   const poller = app.get(TrackerPollerService);
@@ -117,7 +119,7 @@ beforeEach(async () => {
   spawned = [];
   gh.calls.length = 0;
   // Switched off AFTER the seeding tick, so the cache holds #31 exactly as a repo turned off mid-session would.
-  writeSyncInterval(FAKE_REPO, 'off');
+  await app.get(TrackerSyncRepository).write(FAKE_REPO, 'off');
 });
 
 afterEach(async () => {
@@ -154,7 +156,7 @@ describe('the item write routes', () => {
   });
 
   it('reads the value, not the file: the same repo at 1m creates', async () => {
-    writeSyncInterval(FAKE_REPO, '1m');
+    await app.get(TrackerSyncRepository).write(FAKE_REPO, '1m');
     await post('/api/items/create', { project: trackerPath, section: 'bugs', title: 't', body: 'b' }).expect(201);
   });
 });
@@ -198,5 +200,85 @@ describe('dispatch, orchestrate and resume', () => {
       permissionMode: 'acceptEdits'
     }).expect(201);
     expect(didSpawn()).toBe(true);
+  });
+});
+
+/**
+ * The degrade-versus-gate split (#270): a read that only paces or displays answers as if every repo were on the default, and a decision that would act on
+ * the setting answers 503 `database unavailable` — never the sync-off 409, which would claim a setting nobody could read. The repo here is stored `off`, so
+ * a `15s` anywhere below can only be the degrade.
+ */
+describe('with Mongo down', () => {
+  const GATED: [string, string, () => Record<string, unknown>][] = [
+    ['an item write', '/api/items/create', () => ({ project: trackerPath, section: 'bugs', title: 't', body: 'b' })],
+    ['dispatch', '/api/agents/dispatch', () => ({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits' })],
+    ['orchestrate', '/api/agents/orchestrate', () => ({ project: trackerPath })]
+  ];
+
+  it.each(GATED)('%s answers 503 database unavailable, not the sync-off 409, with no GitHub request and no spawn', async (_label, path, body) => {
+    const res = await withMongoDown(app, () => post(path, body()));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    expect(gh.calls).toEqual([]);
+    expect(didSpawn()).toBe(false);
+  });
+
+  it('plan blocks the item with `database unavailable`, so the sheet offers nothing dispatch would refuse', async () => {
+    const res = await withMongoDown(app, () => post('/api/agents/plan', { itemPath: `gh:${FAKE_REPO}#31` }));
+    expect(res.status).toBe(201);
+    expect(res.body.blocked).toBe('database unavailable');
+  });
+
+  it('the projects list still answers 200, and reads the stored-off repo as 15s', async () => {
+    const down = await withMongoDown(app, () => request(app.getHttpServer()).get('/api/projects'));
+    expect(down.status).toBe(200);
+    expect((down.body as ProjectSummary[]).find((p) => p.name === 'gamma')?.interval).toBe('15s');
+    const up = await request(app.getHttpServer()).get('/api/projects').expect(200);
+    expect((up.body as ProjectSummary[]).find((p) => p.name === 'gamma')?.interval).toBe('off');
+  });
+
+  it('the poller still sweeps the repo at 15s, while the same repo stored off is not swept again', async () => {
+    const issueReads = (): number => gh.calls.filter((c) => c.method === 'GET' && c.url.includes(`/repos/${FAKE_REPO}/issues?`)).length;
+    const real = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => real + 20_000);
+    try {
+      const poller = app.get(TrackerPollerService);
+      await poller.tick();
+      expect(issueReads()).toBe(0); // off: its cold attempt was the seeding tick's
+      await withMongoDown(app, () => poller.tick());
+      expect(issueReads()).toBe(1);
+    } finally {
+      clock.mockRestore();
+      app.get(TrackerPollerService).disarm();
+    }
+  });
+
+  it('the runs route includes the repo\'s remote run, which is dropped once Mongo answers again', async () => {
+    const heartbeat = new Date().toISOString();
+    const record: ClaimRecord = {
+      v: 1,
+      session: 'linux-driver',
+      phase: 'execute',
+      at: heartbeat,
+      heartbeat,
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 },
+      run: { runId: 'run-20260928-115900', startedAt: heartbeat, mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' }
+    };
+    app.get(TrackerPollerService).absorbComment(FAKE_REPO, {
+      id: 100,
+      issue_url: `https://api.github.com/repos/${FAKE_REPO}/issues/5`,
+      body: renderClaim(record),
+      html_url: `https://github.com/${FAKE_REPO}/issues/5#issuecomment-100`,
+      user: { login: 'futin' },
+      created_at: heartbeat,
+      updated_at: heartbeat
+    });
+    const runIds = (body: { remote: { runId: string }[] }): string[] => body.remote.map((r) => r.runId);
+
+    const down = await withMongoDown(app, () => request(app.getHttpServer()).get('/api/orchestrator/runs'));
+    expect(down.status).toBe(200);
+    expect(runIds(down.body)).toEqual(['run-20260928-115900']);
+    const up = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    expect(runIds(up.body)).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import { queuedStripFor, type LiveBar } from '../../client/src/lib/live-bar';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { pickProject, pickStatus } from '../helpers/filter-bar';
 import { BOARD_TRACKER_POLL_MS } from '../../client/src/hooks/useBoard';
-import { TRACKER_POLL_MS } from '../../server/src/tracker/poller.service';
+import { TRACKER_POLL_MS } from '../../shared/types';
 import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { settle } from '../helpers/settle';

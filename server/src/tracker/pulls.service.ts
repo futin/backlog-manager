@@ -405,7 +405,7 @@ export class PullRequestsService {
     if (token === null) return { ok: false, status: 503, error: NO_TOKEN };
     return this.serialise(`${repo}#${number}`, async () => {
       const now = at ?? Date.now();
-      const off = this.poller.syncOffBlock(path);
+      const off = await this.poller.syncOffBlock(path);
       if (off !== null) return { ok: false, status: 409, error: off };
       const asleep = this.asleepDetail(repo, now, pool);
       if (asleep !== null) return { ok: false, status: 429, error: asleep };
@@ -418,10 +418,10 @@ export class PullRequestsService {
    * write ladder's sentence when none is, then `409` with `syncOffBlock`'s sentence, its one home, when sync is off for it. Throws `registryProjectsOr503`'s
    * 503 for a registry that cannot be read, exactly as every write does. Nothing here is outbound.
    */
-  projectFor(repo: string): { ok: true; path: string } | { ok: false; status: 404 | 409; error: string } {
+  async projectFor(repo: string): Promise<{ ok: true; path: string } | { ok: false; status: 404 | 409; error: string }> {
     const path = this.registeredRepos().get(repo);
     if (path === undefined) return { ok: false, status: 404, error: `${repo} is not the repo of a registered GitHub project` };
-    const off = this.poller.syncOffBlock(path);
+    const off = await this.poller.syncOffBlock(path);
     if (off !== null) return { ok: false, status: 409, error: off };
     return { ok: true, path };
   }
@@ -757,7 +757,7 @@ export class PullRequestsService {
     return entry;
   }
 
-  private view(repo: string, path: string, now: number): PrRepoView {
+  private async view(repo: string, path: string, now: number): Promise<PrRepoView> {
     const entry = this.entries.get(repo);
     let access: Access = entry?.access ?? 'ok';
     let detail = entry?.detail ?? null;
@@ -775,7 +775,7 @@ export class PullRequestsService {
       polledAt: entry?.polledAt == null ? null : new Date(entry.polledAt).toISOString(),
       access,
       detail,
-      syncOff: this.poller.syncOffBlock(path),
+      syncOff: await this.poller.syncOffBlock(path),
       methods: entry?.methods ?? [],
       autoMergeAllowed: entry?.autoMergeAllowed ?? false,
       checksDetail: entry?.checksDetail ?? null,

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -7,6 +7,7 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { readyStore } from '../helpers/mongo';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
@@ -38,9 +39,6 @@ async function build(opts: { token?: boolean; repos?: string[] } = {}): Promise<
   else process.env[GITHUB_TOKEN_ENV] = 'tok';
   process.env.BM_WATCHDOG = 'off';
   process.env.BM_ORCH_HOME = join(root, 'orchestrator');
-  mkdirSync(join(root, 'settings'));
-  process.env.BM_TRACKER_SYNC_FILE = join(root, 'settings', 'tracker-sync.json');
-  writeFileSync(process.env.BM_TRACKER_SYNC_FILE, JSON.stringify({ [B]: 'off' }));
   gh = new FakeGithub();
   gh.addPr(A, { number: 7 });
   gh.addPr(B, { number: 12 });
@@ -56,6 +54,7 @@ async function build(opts: { token?: boolean; repos?: string[] } = {}): Promise<
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync', { [B]: 'off' });
   // The poller arms itself at bootstrap; settle that first sweep, then forget its calls so every count below is the press's own.
   await app.get(TrackerPollerService).tick();
   gh.calls.length = 0;

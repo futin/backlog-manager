@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import type { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
+import { fakeSyncStore } from '../helpers/tracker-sync';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { pullRefs, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
@@ -67,7 +68,7 @@ function fakeFetch(rules: [string, Canned | ((call: number) => Canned)][]): { fe
 function poller(rules: [string, Canned | ((call: number) => Canned)][], project = githubProject()): { poller: TrackerPollerService; client: GithubClient; calls: Call[] } {
   const { fetch, calls } = fakeFetch([...rules, ['/labels', LABELS_PRESENT]]);
   const client = new GithubClient(fetch);
-  return { poller: new TrackerPollerService(registryOf(project), client), client, calls };
+  return { poller: new TrackerPollerService(registryOf(project), client, fakeSyncStore().repo), client, calls };
 }
 
 const LABELS_PRESENT: Canned = { status: 200, body: TRACKER_LABELS.map((l) => ({ name: l.name })) };
@@ -339,8 +340,8 @@ describe('reviewLifted', () => {
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
     // One PR's answer says nothing about the repo the issues and comments reads just proved readable (#421).
-    expect(p.summary('futin/x').access).toBe('ok');
-    expect(p.summary('futin/x').detail).toBeNull();
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    expect((await p.summary('futin/x')).detail).toBeNull();
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(true);
     expect(pullCalls(calls)).toHaveLength(2);
@@ -355,7 +356,7 @@ describe('reviewLifted', () => {
     ]);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
-    expect(p.summary('futin/x').access).toBe('rate-limited');
+    expect((await p.summary('futin/x')).access).toBe('rate-limited');
     expect(pullCalls(calls)).toHaveLength(1);
     expect(labelCalls(calls)).toHaveLength(0);
     p.disarm();
@@ -368,7 +369,7 @@ describe('reviewLifted', () => {
       ['/issues?', { status: 200, body: [issue(266), issue(267), pr(362, 'Refs #266', MERGED), pr(363, 'Refs #267', MERGED)] }]
     ]);
     await p.tick();
-    expect(p.summary('futin/x').access).toBe('rate-limited');
+    expect((await p.summary('futin/x')).access).toBe('rate-limited');
     expect(pullCalls(calls)).toHaveLength(1);
     expect(labelCalls(calls)).toHaveLength(0);
     p.disarm();
@@ -398,7 +399,7 @@ describe('reviewLifted', () => {
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
     expect(p.reviewLifted('futin/x', 267)).toBe(true);
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     expect(pullCalls(calls).map((c) => c.url.split('/pulls/')[1])).toEqual(['362', '363']);
     p.disarm();
   });
@@ -416,7 +417,7 @@ describe('reviewLifted', () => {
     ]);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(true);
     expect(pullCalls(calls)).toHaveLength(2);
@@ -431,7 +432,7 @@ describe('reviewLifted', () => {
     ]);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     p.disarm();
   });
 
@@ -442,7 +443,7 @@ describe('reviewLifted', () => {
     ]);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
-    expect(p.summary('futin/x').access).toBe('ok');
+    expect((await p.summary('futin/x')).access).toBe('ok');
     p.disarm();
   });
 

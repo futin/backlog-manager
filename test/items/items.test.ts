@@ -1,6 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -9,6 +11,7 @@ import { ItemsModule } from '../../server/src/items/items.module';
 import { scanProject } from '../../server/src/items/scan.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 import type { BacklogItem, ItemsIndex, ProjectSummary } from '../../shared/types';
 
@@ -129,13 +132,14 @@ describe('GET /api/items and /api/projects', () => {
       { name: 'sourceless', path: sourceless },
       { name: 'epsilon', path: epsilon }
     ]);
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(registry)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   });
 
   afterAll(async () => {
@@ -412,13 +416,14 @@ describe('planReview on a files item', () => {
 
   beforeAll(async () => {
     const root = makeProject('planreview', [bug(1, 'plan-review: true\n'), bug(2, 'plan-review: yes\n'), bug(3, 'plan-review: false\n'), bug(4, ''), bug(5, 'plan-review: FALSE\n')]);
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(makeRegistry([{ name: 'planreview', path: root }]))
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   });
 
   afterAll(async () => {
@@ -476,13 +481,14 @@ describe('malformed registry entries and unreadable item paths', () => {
       })
     );
 
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(registry)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   });
 
   afterAll(async () => {
@@ -511,13 +517,14 @@ describe('a registry that cannot be read (#349)', () => {
 
   beforeAll(async () => {
     registry = join(mkdtempSync(join(tmpdir(), 'bm-brokenreg-')), 'registry.json');
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(registry)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   });
 
   beforeEach(() => {
@@ -572,13 +579,14 @@ describe('an unreadable section directory (#719)', () => {
       { name: 'broken', path: broken },
       { name: 'healthy', path: healthy }
     ]);
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(registry)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
   });
 
   afterAll(async () => {

@@ -124,6 +124,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
     await readyStore(app, 'dashboards', seed);
     app.get(TrackerPollerService).disarm();
     arm = jest.spyOn(app.get(WatchdogService), 'arm').mockImplementation(() => undefined);
@@ -355,7 +356,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   it("a live remote run on Pro's host 409s a Pro orchestrate, and does not block home", async () => {
     await start();
-    jest.spyOn(app!.get(RemoteRunsService), 'list').mockReturnValue([remoteRun('pro-mac')]);
+    jest.spyOn(app!.get(RemoteRunsService), 'listFrom').mockReturnValue([remoteRun('pro-mac')]);
     await post({ project: trackerPath, machine: 'Pro' }).expect(409, { error: `a run of ${FAKE_REPO} is live on Pro` });
     expect(spawnsOf(pro)).toEqual([]);
     await post({ project: trackerPath }).expect(201, { sessionId: 'sess-home' });
@@ -363,7 +364,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   it("a remote run on ANOTHER machine's host does not block a Pro orchestrate", async () => {
     await start();
-    jest.spyOn(app!.get(RemoteRunsService), 'list').mockReturnValue([remoteRun('a@x'), remoteRun(null)]);
+    jest.spyOn(app!.get(RemoteRunsService), 'list').mockResolvedValue([remoteRun('a@x'), remoteRun(null)]);
     await post({ project: trackerPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
   });
 

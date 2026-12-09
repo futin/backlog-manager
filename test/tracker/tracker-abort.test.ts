@@ -11,7 +11,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
-import { writeSyncInterval } from '../../server/src/tracker/sync-config.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { parseClaim } from '../../server/src/tracker/claim';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
@@ -174,6 +174,7 @@ beforeEach(async () => {
   await app.init();
   await listenLoopback(app);
   await readyStore(app, 'dashboards');
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
 });
 
@@ -205,8 +206,7 @@ describe('case A — the board dispatched the holding session', () => {
      refusal with the claim still live. The refusal comes first, before the dashboard or GitHub is asked anything. */
   it('refuses on a repo whose sync is off BEFORE stopping the session, and edits nothing', async () => {
     await seedDispatched({ session: 'sess-1' });
-    process.env.BM_TRACKER_SYNC_FILE = join(mkdtempSync(join(tmpdir(), 'bm-abort-sync-')), 'tracker-sync.json');
-    writeSyncInterval(FAKE_REPO, 'off');
+    await app.get(TrackerSyncRepository).write(FAKE_REPO, 'off');
 
     const res = await abort().expect(409);
 
@@ -480,41 +480,19 @@ describe('stop routed to the machine', () => {
     expect(claimIn(100)?.released).toBeUndefined();
   });
 
-  // While Mongo is down the machine list reads as home alone (the old unreadable-file posture), so Stop and release of what THIS machine started still work and
-  // a card dispatched to a remote is refused in today's words — never sent to a machine the list cannot vouch for.
-  describe('with the machine list unavailable', () => {
-    it('stops and releases a run dispatched home', async () => {
+  // While Mongo is down the machine list reads as home alone, but the sync-interval gate (`syncOffBlock`) cannot be answered at all, and it runs before the
+  // dashboard is asked: an abort of a tracker item answers 503 and stops and releases nothing, rather than guessing that sync is on (#270).
+  describe('with Mongo down', () => {
+    it('answers 503 database unavailable and stops and releases nothing', async () => {
       await seed({ session: 'sess-home' });
       recordFor('sess-home', 'home');
 
       const res = await withMongoDown(app, () => abort());
 
-      expect(res.status).toBe(201);
-      expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
-      expect(stopCalls()).toEqual([{ method: 'POST', url: 'http://dash.test:4173/api/sessions/sess-home/stop' }]);
-      expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
-    });
-
-    it('refuses a run whose record names a remote with the no-longer-configured 409, and touches nothing', async () => {
-      await seed({ session: 'sess-pro', host: 'pro-mac' });
-      recordFor('sess-pro', 'Pro');
-
-      const res = await withMongoDown(app, () => abort());
-
-      expect(res.status).toBe(409);
-      expect(res.body).toEqual({ error: '#31 was dispatched to Pro, which is no longer configured' });
-      expect(dashCalls).toEqual([]);
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
+      expect(stopCalls()).toEqual([]);
       expect(claimIn(100)?.released).toBeUndefined();
-    });
-
-    it('releases a stale claim with no dispatch record', async () => {
-      await seed({ session: 'old', host: 'elsewhere', heartbeat: new Date(Date.now() - CLAIM_STALE_MS - 60_000).toISOString() });
-
-      const res = await withMongoDown(app, () => abort());
-
-      expect(res.status).toBe(201);
-      expect(res.body).toEqual({ id: '#31', released: true, stopped: false });
-      expect(claimIn(100)?.released).toMatchObject({ reason: 'stale', by: 'board' });
     });
   });
 });

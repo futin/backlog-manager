@@ -1,4 +1,6 @@
 import { rmSync } from 'node:fs';
+import { ConfigModule } from '@nestjs/config';
+import { DatabaseModule } from '../../server/src/database/database.module';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -10,8 +12,10 @@ import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService, bodyHash } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { parseClaim, renderClaim } from '../../server/src/tracker/claim';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
+import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
 import { CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
@@ -66,7 +70,7 @@ async function build(): Promise<void> {
     { name: 'gamma', path: trackerPath }
   ]);
 
-  const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(registryFile)
     .overrideProvider(GithubClient)
@@ -75,6 +79,7 @@ async function build(): Promise<void> {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
   // The poller arms itself at bootstrap (a github project is registered and a
   // token is present), so a case that asserted `gh.calls` was empty would be
@@ -156,7 +161,7 @@ describe('the project gate', () => {
     const gitlab = project('delta', JSON.stringify({ kind: 'gitlab', repo: 'a/b' }));
     const file = makeRegistry([{ name: 'delta', path: gitlab }]);
     await app.close();
-    const moduleRef = await Test.createTestingModule({ imports: [ItemsModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(file)
       .overrideProvider(GithubClient)
@@ -165,6 +170,7 @@ describe('the project gate', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
 
     const res = await post('create', { project: gitlab, section: 'bugs', title: 't', body: 'b' }).expect(400);
     expect(res.body.error).toMatch(/unsupported source kind "gitlab"/);
@@ -1174,6 +1180,8 @@ describe('claim', () => {
   });
 
   it('lets writes to two different items interleave', async () => {
+    // Each write reads the sync map first; from memory, both chains start in the same microtask round, which is the overlap this case measures.
+    jest.spyOn(app.get(TrackerSyncRepository), 'readAll').mockResolvedValue(new Map());
     gh.issue({ number: 31 });
     gh.issue({ number: 32 });
     await sync();

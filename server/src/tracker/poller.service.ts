@@ -7,6 +7,8 @@ import { claimsByIssue, writerLogins, type WriterLookup } from './claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
+import { TrackerSyncRepository } from './tracker-sync.repository';
+import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { githubToken } from './token.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
@@ -490,8 +492,31 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   constructor(
     private readonly registry: RegistryService,
-    private readonly client: GithubClient
+    private readonly client: GithubClient,
+    private readonly syncStore: TrackerSyncRepository
   ) {}
+
+  /** Set after a non-database failure of `intervals()` was logged, cleared by the next good read — so a persistent fault logs once, not every tick. */
+  private intervalsFailureLogged = false;
+
+  /**
+   * Every repo's stored interval, for the call sites that DEGRADE: any failure of the read — Mongo down, the import not ready, or a bug — answers the empty map,
+   * so `intervalFor` reads every repo as `15s` and the sweep keeps its schedule (a throw here would end the chain). A database outage is the expected case and
+   * silent; anything else is logged once. The gate (`syncOffBlock`) reads the repository itself and lets the outage through as a 503.
+   */
+  private async intervals(): Promise<Map<string, SyncInterval>> {
+    try {
+      const map = await this.syncStore.readAll();
+      this.intervalsFailureLogged = false;
+      return map;
+    } catch (err) {
+      if (!(err instanceof DatabaseUnavailableError) && !this.intervalsFailureLogged) {
+        this.intervalsFailureLogged = true;
+        console.warn(`tracker sync intervals could not be read, every repo syncs at 15s: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return new Map();
+    }
+  }
 
   /** A tick is scheduled. False while idle and — briefly — inside a tick,
    *  which has already cleared its own timer and not yet made the next one.
@@ -503,7 +528,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   onApplicationBootstrap(): void {
-    this.arm();
+    void this.arm();
   }
 
   onApplicationShutdown(): void {
@@ -520,9 +545,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * repo connected after this process booted is polled from the first board
    * read that touches it, with no restart.
    */
-  arm(): void {
+  async arm(): Promise<void> {
     if (this.stopped) return;
-    if (!this.shouldPoll()) {
+    const intervals = await this.intervals();
+    // Everything after the read is synchronous, so two concurrent arms cannot both pass the timer check below and start two chains.
+    if (this.stopped) return;
+    if (!this.shouldPoll(intervals)) {
       this.clearTimer();
       return;
     }
@@ -568,6 +596,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * across both, never one each (#712).
    */
   async sweepNow(repo?: string): Promise<SweepNowResult> {
+    // Read first, so everything from here to the `await`s below stays synchronous and two presses still see the same `inFlight`.
+    const intervals = await this.intervals();
     const now = Date.now();
     if (this.stopped || (this.timer === null && this.inFlight === null)) return { kind: 'not-armed' };
     if (repo !== undefined) {
@@ -582,7 +612,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         return { kind: 'done' };
       }
       // An `off` repo is not polled (`sweepTargets` drops it), and forcing it here would sync it behind the off switch: join, as before #712.
-      if (this.sweepTargets(repo).length === 0) {
+      if (this.targetsIn(intervals, repo).length === 0) {
         await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
         return { kind: 'done' };
       }
@@ -602,7 +632,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const last = this.repos.get(repo)?.lastSyncAt ?? null;
       if (last !== null && now - last < SWEEP_FLOOR_MS) return { kind: 'done' };
     } else if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
-    const targets = this.sweepTargets(repo);
+    const targets = this.targetsIn(intervals, repo);
     if (targets.length === 0) return { kind: 'done' };
     for (const target of targets) this.forceNow.add(target);
     await boundedWait(this.tick(), GITHUB_SWEEP_WAIT_MS);
@@ -613,9 +643,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * The repos a "Sync now" sweeps: the named one or every connected one, minus any whose sync is `off` (it is not polled and refuses every write path) and
    * any asleep under a limit. The route reads it again after the sweep to name the repos whose PR cache should be re-read.
    */
-  sweepTargets(repo?: string): string[] {
+  async sweepTargets(repo?: string): Promise<string[]> {
+    return this.targetsIn(await this.intervals(), repo);
+  }
+
+  private targetsIn(intervals: ReadonlyMap<string, SyncInterval>, repo?: string): string[] {
     const now = Date.now();
-    return this.connectedRepos().filter((r) => (repo === undefined || r === repo) && intervalFor(r) !== 'off' && this.sleepEnd(r, now) === null);
+    return this.connectedRepos().filter((r) => (repo === undefined || r === repo) && intervalFor(intervals, r) !== 'off' && this.sleepEnd(r, now) === null);
   }
 
   /** Whether the sweep now running still owes `repo` a sync — queued behind another repo, or being read right now. See `owed`. */
@@ -889,16 +923,18 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * environment and restarting is immediately visible, and a stale `ok` from
    * before it was removed would be a lie the card renders.
    */
-  summary(repo: string): SourceSummary {
+  async summary(repo: string): Promise<SourceSummary> {
+    // Degrades: with the store down the card shows the default, never an error — the items list and the Sources card are reads, and the writes gate on their own.
+    const interval = intervalFor(await this.intervals(), repo);
     const state = this.repos.get(repo);
     if (githubToken() === null) {
-      return { repo, polledAt: state?.polledAt ?? null, access: 'no-token', detail: null, interval: intervalFor(repo) };
+      return { repo, polledAt: state?.polledAt ?? null, access: 'no-token', detail: null, interval };
     }
     // A repo with a token and no state yet has not failed at anything — it has
     // simply not been polled, which `polledAt: null` already says. `ok` here
     // is "nothing is wrong", not "we have read it".
-    if (state === undefined) return { repo, polledAt: null, access: 'ok', detail: null, interval: intervalFor(repo) };
-    return { repo, polledAt: state.polledAt, access: state.access, detail: state.detail, interval: intervalFor(repo) };
+    if (state === undefined) return { repo, polledAt: null, access: 'ok', detail: null, interval };
+    return { repo, polledAt: state.polledAt, access: state.access, detail: state.detail, interval };
   }
 
   /**
@@ -910,11 +946,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Why `off` refuses writes at all: the cache is frozen, so a write would be judged against a picture of the issue that may be hours old — a claim race
    * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.
    */
-  syncOffBlock(projectPath: string): string | null {
+  async syncOffBlock(projectPath: string): Promise<string | null> {
     const resolved = resolveSource(projectPath, TRACKER_SOURCE_KINDS);
     if (resolved.kind !== 'tracker') return null;
     const repo = resolved.marker.repo;
-    if (!isRepo(repo) || intervalFor(repo) !== 'off') return null;
+    if (!isRepo(repo)) return null;
+    // The GATE, not a degrade: with the store down (or its file refused) the answer is unknown, and "not off" would let a write through that `off` would refuse.
+    // `DatabaseUnavailableError` propagates to the global filter's 503; a files project never reaches the read.
+    if (intervalFor(await this.syncStore.readAll(), repo) !== 'off') return null;
     return `sync is off for ${repo} — turn it on in GitHub › Settings`;
   }
 
@@ -950,8 +989,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Since #17 "connected" means connected AND on, or still owed its one cold attempt (`live` below) — so every repo `off` after its cold sync reads false
    * here, and `sweep` makes the same judgement before it schedules a successor.
    */
-  private shouldPoll(): boolean {
-    return githubToken() !== null && this.connectedRepos().some((repo) => this.live(repo, intervalFor(repo)));
+  private shouldPoll(intervals: ReadonlyMap<string, SyncInterval>): boolean {
+    return githubToken() !== null && this.connectedRepos().some((repo) => this.live(repo, intervalFor(intervals, repo)));
   }
 
   /** Whether a repo at `interval` will ever be due again: any interval but `off`, or `off` with its cold attempt still unspent. */
@@ -1033,8 +1072,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
     // Due-ness is judged once, up front, against the settings as they read at the top of the tick; a setting changed mid-tick is honoured from the NEXT
     // tick, and a sync already in flight for a repo just switched off finishes normally rather than being abandoned half-absorbed (Review Focus 2).
+    const intervals = await this.intervals();
     const now = Date.now();
-    const run = repos.filter((repo) => forced.has(repo) || this.due(repo, intervalFor(repo), now));
+    const run = repos.filter((repo) => forced.has(repo) || this.due(repo, intervalFor(intervals, repo), now));
     this.sweepRun = new Set(run);
     for (const repo of run) this.owed.add(repo);
     try {
@@ -1056,7 +1096,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
     // No successor when nothing will ever be due again — every repo `off` and its cold attempt spent. That is the disarm; `arm()` restarts the chain the
     // moment a repo is turned back on. The settings are re-read here, after the awaits, so a repo switched off during this tick disarms on this tick.
-    if (!this.connectedRepos().some((repo) => this.live(repo, intervalFor(repo)))) return;
+    const after = await this.intervals();
+    if (!this.connectedRepos().some((repo) => this.live(repo, intervalFor(after, repo)))) return;
     this.schedule();
   }
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -10,7 +10,9 @@ import { StartingRunsService } from '../../server/src/orchestrator/starting-runs
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
+import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun, TrackersPayload } from '../../shared/types';
@@ -27,7 +29,6 @@ const fixture = rawFixture as OrchestratorRun;
 let app: INestApplication;
 let tmpRoot: string;
 let orchHome: string;
-let syncFile: string;
 let trackerPath: string;
 let twinPath: string;
 let filesPath: string;
@@ -45,20 +46,20 @@ async function build(projects: { name: string; path: string }[]): Promise<void> 
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
+  await readyStore(app, 'tracker-sync');
 }
 
 const post = (body: unknown) =>
   request(app.getHttpServer()).post('/api/trackers/sync').set('content-type', 'application/json').send(JSON.stringify(body));
 
-const fileJson = (): unknown => JSON.parse(readFileSync(syncFile, 'utf8'));
+/** What the `trackerSync` collection holds, as the file used to read: `{ repo: interval }`. */
+const stored = async (): Promise<unknown> => Object.fromEntries(await app.get(TrackerSyncRepository).readAll());
 
 beforeEach(async () => {
   delete process.env[GITHUB_TOKEN_ENV];
   tmpRoot = mkdtempSync(join(tmpdir(), 'bm-sync-route-'));
   orchHome = join(tmpRoot, 'orchestrator');
   process.env.BM_ORCH_HOME = orchHome;
-  syncFile = join(tmpRoot, 'settings', 'tracker-sync.json');
-  process.env.BM_TRACKER_SYNC_FILE = syncFile;
   process.env.BM_WATCHDOG = 'off';
   trackerPath = makeProject('alpha', [], JSON.stringify({ kind: 'github', repo: 'a/one' }));
   twinPath = makeProject('alpha-twin', [], JSON.stringify({ kind: 'github', repo: 'a/one' }));
@@ -80,7 +81,7 @@ describe('POST /api/trackers/sync', () => {
     const res = await post({ repo: 'a/one', interval: '5m' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ repo: 'a/one', interval: '5m', polledAt: null });
-    expect(fileJson()).toEqual({ 'a/one': '5m' });
+    expect(await stored()).toEqual({ 'a/one': '5m' });
     const trackers = (await request(app.getHttpServer()).get('/api/trackers')).body as TrackersPayload;
     expect(trackers.projects.find((p) => p.name === 'alpha')?.interval).toBe('5m');
     expect(trackers.projects.find((p) => p.name === 'beta')?.interval).toBeNull();
@@ -96,13 +97,13 @@ describe('POST /api/trackers/sync', () => {
     const res = await post(body);
     expect(res.status).toBe(400);
     expect(typeof res.body.error).toBe('string');
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toEqual({});
   });
 
-  it('answers 404 for a repo no registered project is connected to, and creates no file', async () => {
+  it('answers 404 for a repo no registered project is connected to, and stores nothing', async () => {
     const res = await post({ repo: 'x/unknown', interval: 'off' });
     expect(res.status).toBe(404);
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toEqual({});
   });
 
   it('refuses off while a run is running on the repo, and allows any other interval', async () => {
@@ -111,7 +112,7 @@ describe('POST /api/trackers/sync', () => {
     expect(off.status).toBe(409);
     expect(off.body.error).toContain('alpha');
     expect(off.body.error).toContain('run-20260928-120000');
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toEqual({});
     expect((await post({ repo: 'a/one', interval: '1m' })).status).toBe(200);
   });
 
@@ -120,7 +121,7 @@ describe('POST /api/trackers/sync', () => {
     expect((await post({ repo: 'a/one', interval: 'off' })).status).toBe(409);
     writeRun(trackerPath, 'done');
     expect((await post({ repo: 'a/one', interval: 'off' })).status).toBe(200);
-    expect(fileJson()).toEqual({ 'a/one': 'off' });
+    expect(await stored()).toEqual({ 'a/one': 'off' });
   });
 
   it('refuses off while a starting entry exists for a project on the repo', async () => {
@@ -130,19 +131,24 @@ describe('POST /api/trackers/sync', () => {
     expect(res.body.error).toContain('alpha');
   });
 
-  it('answers 409 and leaves a tracker-sync.json that does not parse untouched (#270)', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      mkdirSync(join(tmpRoot, 'settings'), { recursive: true });
-      const text = '{"a/one":"5m","other/repo":"off",}';
-      writeFileSync(syncFile, text);
-      const res = await post({ repo: 'a/one', interval: '1m' });
-      expect(res.status).toBe(409);
-      expect(res.body.error).toContain('does not parse');
-      expect(readFileSync(syncFile, 'utf8')).toBe(text);
-    } finally {
-      warn.mockRestore();
-    }
+  it('answers 503 database unavailable while Mongo is down, never 409, and writes nothing', async () => {
+    const res = await withMongoDown(app, () => post({ repo: 'a/one', interval: '1m' }));
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    expect(await stored()).toEqual({});
+  });
+
+  it('keeps the default interval as a stored row, like any other value (R5b-2)', async () => {
+    expect((await post({ repo: 'a/one', interval: '15s' })).status).toBe(200);
+    expect(await stored()).toEqual({ 'a/one': '15s' });
+  });
+
+  it('round-trips a repo whose name carries a dot, the key the file format could hold and a Mongo path could not', async () => {
+    const res = await post({ repo: 'acme/web.app', interval: '5m' });
+    // Not a registered project, so the route says so — the dot is proved against the repository below, where no registry stands in the way.
+    expect(res.status).toBe(404);
+    await app.get(TrackerSyncRepository).write('acme/web.app', '5m');
+    expect(await stored()).toEqual({ 'acme/web.app': '5m' });
   });
 
   it('ignores a run on a project connected to a different repo', async () => {
@@ -155,7 +161,7 @@ describe('POST /api/trackers/sync', () => {
     expect(wrongType.status).toBe(403);
     const foreign = await post({ repo: 'a/one', interval: 'off' }).set('origin', 'http://evil.test');
     expect(foreign.status).toBe(403);
-    expect(existsSync(syncFile)).toBe(false);
+    expect(await stored()).toEqual({});
   });
 
   it('calls arm() after the write, so turning a repo back on restarts the poller', async () => {
@@ -183,7 +189,7 @@ describe('two registered projects on one repo (Review Focus 3)', () => {
       ['alpha', '1m'],
       ['alpha-twin', '1m']
     ]);
-    expect(fileJson()).toEqual({ 'a/one': '1m' });
+    expect(await stored()).toEqual({ 'a/one': '1m' });
   });
 
   it('refuses off when the run is on the OTHER checkout of the repo', async () => {

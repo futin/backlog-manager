@@ -82,7 +82,7 @@ export class OrchestratorController {
     const now = Date.now();
     payload.starting = this.starting.list(payload.runs, now);
     this.starting.sweep(payload.runs, now);
-    payload.remote = this.remoteRuns.list(now);
+    payload.remote = await this.remoteRuns.list(now);
     // Multi-dashboard task 6 — the remote launches still on their way, beside `remote` and never in `starting`, for the reason the comment above keeps
     // the starting pair off `remote`: this pair and that one are deliberately blind to each other. `starting` stays local-only (bug-57: no remote run
     // ever retires a local placeholder), and a remote entry retires only on its OWN machine's landing — the claim or the run carrying that machine's

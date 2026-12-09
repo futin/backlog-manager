@@ -46,8 +46,7 @@ const WRITERS: Record<string, string[]> = {
   'orchestrator/pause-control.util.ts': [join(controlHome({}), 'some-project.json')],
   'settings/review-config.util.ts': [reviewFile({})],
   'settings/headless-config.util.ts': [headlessFile({})],
-  'tick/tick-breaker.util.ts': [tickFile({})],
-  'tracker/sync-config.util.ts': [syncConfigFile({})]
+  'tick/tick-breaker.util.ts': [tickFile({})]
 };
 
 /** The one helper every writer goes through; it writes wherever it is told and has no default of its own. */

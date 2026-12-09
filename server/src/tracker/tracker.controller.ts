@@ -72,7 +72,7 @@ export class TrackerController {
     // keeps going behind the answer and lands in the PR cache, exactly as the sweep behind `sweepNow` does; `boundedWait` swallows a rejection.
     const deadline = pressedAt + GITHUB_SWEEP_WAIT_MS;
     await boundedWait(
-      this.prs.refreshNow(this.poller.sweepTargets(repo), Date.now(), repo === undefined ? {} : { pressedAt }),
+      this.prs.refreshNow(await this.poller.sweepTargets(repo), Date.now(), repo === undefined ? {} : { pressedAt }),
       Math.max(0, deadline - Date.now())
     );
     return this.trackers();
@@ -106,7 +106,7 @@ export class TrackerController {
 
       if (resolved.kind === 'tracker' && isRepo(resolved.marker.repo)) {
         row.source = 'github';
-        Object.assign(row, this.poller.summary(resolved.marker.repo));
+        Object.assign(row, await this.poller.summary(resolved.marker.repo));
         row.syncing = this.poller.syncing(resolved.marker.repo);
       } else if (resolved.kind === 'tracker' || resolved.kind === 'unsupported') {
         // A marker that is present and cannot be honoured — malformed, or a

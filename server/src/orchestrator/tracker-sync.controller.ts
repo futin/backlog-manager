@@ -7,7 +7,7 @@ import type { SourceSummary } from '../items/sources/source';
 import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
 import { TrackerPollerService } from '../tracker/poller.service';
-import { SyncConfigUnreadableError, writeSyncInterval } from '../tracker/sync-config.util';
+import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
 import { isSyncInterval } from '../../../shared/types';
 
 /**
@@ -32,7 +32,8 @@ export class TrackerSyncController {
   constructor(
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
-    private readonly orchestrator: OrchestratorService
+    private readonly orchestrator: OrchestratorService,
+    private readonly syncRepo: TrackerSyncRepository
   ) {}
 
   /**
@@ -40,12 +41,12 @@ export class TrackerSyncController {
    * `summary()` — the same fields a `GET /api/trackers` row carries — so GitHub › Settings' Sync card can show the server's value rather than an optimistic one.
    *
    * The checks run in the table's order, each its own status: a malformed request is a 400 before anything is looked up, an unconnected repo a 404 before
-   * any run is read, and the 409 only for `off` — or, for any interval, for a `tracker-sync.json` that exists but does not parse (#270).
+   * any run is read, and the 409 only for `off` — or, for any interval, for a store that cannot be written (503, #270).
    */
   @UseGuards(SameOriginPostGuard)
   @Post('sync')
   @HttpCode(200)
-  sync(@Body() body: unknown): SourceSummary {
+  async sync(@Body() body: unknown): Promise<SourceSummary> {
     const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { repo?: unknown; interval?: unknown }) : null;
     if (b === null || typeof b.repo !== 'string' || !isRepo(b.repo)) throw new HttpException({ error: 'repo must be owner/name' }, 400);
     const repo = b.repo;
@@ -58,17 +59,12 @@ export class TrackerSyncController {
       if (blocker !== null) throw new HttpException({ error: blocker }, 409);
     }
 
-    // A file that exists but does not parse is left alone and answered 409 (#270): replacing it would drop every other repo's setting. The message names
-    // the file and says nothing was written; any other throw is a failed write, and Nest's 500 is the honest answer for that.
-    try {
-      writeSyncInterval(repo, interval);
-    } catch (e) {
-      if (e instanceof SyncConfigUnreadableError) throw new HttpException({ error: e.message }, 409);
-      throw e;
-    }
+    // The store down answers 503 `database unavailable`, and a `tracker-sync.json` that could not be imported answers the import-refusal copy (503) — the file is
+    // left alone either way (#270: replacing it would drop every other repo's setting). Any other throw is a failed write, and Nest's 500 is the honest answer.
+    await this.syncRepo.write(repo, interval);
     // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the
     // last live repo off (`arm()` clears the timer when `shouldPoll` is false).
-    this.poller.arm();
+    await this.poller.arm();
     return this.poller.summary(repo);
   }
 

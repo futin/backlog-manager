@@ -86,7 +86,7 @@ export class ItemsAbortService {
     const w = writable(this.items.writerFor(project));
     // Sync off refuses the release (`GithubSource.writeChain`), so it must refuse here, FIRST: this route's other half is a dashboard stop, and a stop
     // followed by a refused release is a killed session with its claim still live and an error on the screen (#17, final review M2).
-    const syncOff = this.poller.syncOffBlock(project);
+    const syncOff = await this.poller.syncOffBlock(project);
     if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
     const claim = answer(await w.writer.readClaim(w.project, w.marker, id));
     if (claim === null || claim.record.released !== undefined) {
