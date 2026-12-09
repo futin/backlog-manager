@@ -29,6 +29,17 @@ const ROOT = join(__dirname, '..', '..');
 
 /** Each writing module, by path under `server/src`, and the default path(s) it writes to. */
 const WRITERS: Record<string, string[]> = {
+  // The first-boot import renames each imported file to `<name>.migrated-<ISO>`; Tasks 3-8 take the rows of the utils they stop writing out of this table.
+  'database/migration.service.ts': [
+    dashboardsFile({}),
+    gitlabSyncFile({}),
+    jiraConfigFile({}),
+    jiraLinksFile({}),
+    jiraMentionsFile({}),
+    watchdogFile({}),
+    timeZoneFile({}),
+    syncConfigFile({})
+  ],
   'agents/dashboards/dashboards-file.util.ts': [dashboardsFile({})],
   'gitlab/sync-config.util.ts': [gitlabSyncFile({})],
   'jira/config.util.ts': [jiraConfigFile({})],

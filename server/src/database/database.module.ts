@@ -5,6 +5,8 @@ import { MongooseModule } from '@nestjs/mongoose';
 
 import { DatabaseUnavailableFilter } from './database-unavailable.filter';
 import { DbStateService } from './db-state.service';
+import { MigrationService } from './migration.service';
+import { MIGRATION_MODEL, UNPLACED_MODEL, importUnplacedSchema, migrationSchema } from './migration.schemas';
 import { MONGO_CONNECT_OPTIONS, mongoUrl } from './mongo-url.util';
 
 /**
@@ -22,9 +24,13 @@ import { MONGO_CONNECT_OPTIONS, mongoUrl } from './mongo-url.util';
         lazyConnection: true,
         ...MONGO_CONNECT_OPTIONS
       })
-    })
+    }),
+    MongooseModule.forFeature([
+      { name: MIGRATION_MODEL, schema: migrationSchema },
+      { name: UNPLACED_MODEL, schema: importUnplacedSchema }
+    ])
   ],
-  providers: [DbStateService, { provide: APP_FILTER, useClass: DatabaseUnavailableFilter }],
-  exports: [DbStateService]
+  providers: [DbStateService, MigrationService, { provide: APP_FILTER, useClass: DatabaseUnavailableFilter }],
+  exports: [DbStateService, MigrationService]
 })
 export class DatabaseModule {}

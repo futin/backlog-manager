@@ -19,6 +19,7 @@ export function mongoUrl(env: NodeJS.ProcessEnv = process.env): string {
 /**
  * `bufferCommands: false` is what makes "Mongo is down" answerable: with the default buffering, a query issued while disconnected waits ten seconds for a
  * connection that is not coming and then fails, so every route would hang instead of answering 503. `serverSelectionTimeoutMS` bounds the same wait on the
- * driver side. Shared by the module and by `test/helpers/mongo.ts`'s reopen, so a test connection is configured exactly like the real one.
+ * driver side. `autoIndex: false` because Mongoose's own boot-time index build runs once, fails on a Mongo-down boot (nothing buffers) and never retries; `MigrationService`
+ * builds every store's indexes itself, on bootstrap and on each `connected` event. Shared by the module and by `test/helpers/mongo.ts`'s reopen, so a test connection is configured exactly like the real one.
  */
-export const MONGO_CONNECT_OPTIONS: ConnectOptions = { bufferCommands: false, serverSelectionTimeoutMS: 2000 };
+export const MONGO_CONNECT_OPTIONS: ConnectOptions = { bufferCommands: false, autoIndex: false, serverSelectionTimeoutMS: 2000 };

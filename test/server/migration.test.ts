@@ -1,0 +1,322 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Controller, Get, Logger } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { getConnectionToken } from '@nestjs/mongoose';
+import { Test } from '@nestjs/testing';
+import { Schema } from 'mongoose';
+import type { Connection, Model } from 'mongoose';
+import request from 'supertest';
+
+import { DatabaseModule } from '../../server/src/database/database.module';
+import { DatabaseUnavailableError, asUnavailable } from '../../server/src/database/database-unavailable.error';
+import { MIGRATION_MODEL, UNPLACED_MODEL, recordUnplaced } from '../../server/src/database/migration.schemas';
+import type { MigrationDoc } from '../../server/src/database/migration.schemas';
+import { MigrationService } from '../../server/src/database/migration.service';
+import type { StoreImporter } from '../../server/src/database/store-importer';
+import { listenLoopback } from '../helpers/app';
+import { resetStore, seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
+
+interface Entry {
+  key: string;
+  value?: unknown;
+}
+
+const fakeSchema = new Schema({ key: { type: String, required: true, unique: true }, value: Schema.Types.Mixed }, { collection: 'fakeEntries', versionKey: false });
+
+@Controller('api/gated')
+class GatedController {
+  constructor(private readonly migration: MigrationService) {}
+  @Get()
+  get(): { ok: true } {
+    this.migration.assertReady('timezone');
+    return { ok: true };
+  }
+}
+
+interface Built {
+  app: INestApplication;
+  mig: MigrationService;
+  connection: Connection;
+  fake: Model<Entry>;
+  write: jest.Mock;
+  file: string;
+  dir: string;
+}
+
+const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
+let dbN = 0;
+const apps: INestApplication[] = [];
+const savedUrl = process.env.BM_MONGO_URL;
+
+/** The suite's test Mongo, under a database name of its own for this one test: no case sees another's documents or `migrations` rows. */
+function freshUrl(): string {
+  const url = new URL(testMongoUrl());
+  url.pathname = `/${url.pathname.slice(1)}-m${dbN++}`;
+  return url.toString();
+}
+
+async function build(opts: { badRule?: 'empty' | 'refuse'; text?: string | null; url?: string } = {}): Promise<Built> {
+  const dir = mkdtempSync(join(tmpdir(), 'bm-migration-'));
+  const file = join(dir, 'x.json');
+  if (opts.text !== null) writeFileSync(file, opts.text ?? JSON.stringify([{ key: 'a', value: 1 }, { key: 'b', value: 2 }]));
+  const goodUrl = freshUrl();
+  process.env.BM_MONGO_URL = opts.url ?? goodUrl;
+  let fake!: Model<Entry>;
+  const write = jest.fn();
+  const moduleRef = await Test.createTestingModule({
+    imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule],
+    controllers: [GatedController],
+    providers: [
+      {
+        provide: 'FAKE_IMPORTER',
+        inject: [getConnectionToken(), MigrationService],
+        useFactory: (connection: Connection, mig: MigrationService) => {
+          fake = connection.model<Entry>('Fake', fakeSchema);
+          const importer: StoreImporter = {
+            store: 'timezone',
+            file: () => file,
+            badRule: opts.badRule ?? 'empty',
+            parse: (text) => {
+              try {
+                const raw: unknown = JSON.parse(text);
+                return Array.isArray(raw) ? { ok: true, raw } : { ok: false, reason: 'not an array' };
+              } catch {
+                return { ok: false, reason: 'does not parse as JSON' };
+              }
+            },
+            write: async (raw, session) => {
+              write(raw);
+              const unplaced: { entry: unknown; reason: string }[] = [];
+              let imported = 0;
+              for (const entry of raw as Entry[]) {
+                if (!entry || typeof entry.key !== 'string') {
+                  unplaced.push({ entry, reason: 'no usable key' });
+                  continue;
+                }
+                await fake.updateOne({ key: entry.key }, { $set: { value: entry.value } }, { upsert: true, session });
+                imported++;
+              }
+              return { imported, unplaced: await recordUnplaced(connection, 'timezone', unplaced, session) };
+            },
+            models: () => [fake]
+          };
+          mig.register(importer);
+          return importer;
+        }
+      }
+    ]
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  apps.push(app);
+  await app.init();
+  await listenLoopback(app);
+  return { app, mig: app.get(MigrationService), connection: app.get<Connection>(getConnectionToken()), fake, write, file, dir };
+}
+
+const row = (b: Built): Promise<MigrationDoc | null> => b.connection.model<MigrationDoc>(MIGRATION_MODEL).findById('timezone').lean();
+
+let warn: jest.SpyInstance;
+beforeEach(() => {
+  warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  warn.mockRestore();
+  await Promise.all(apps.splice(0).map((a) => a.close()));
+  process.env.BM_MONGO_URL = savedUrl;
+});
+
+describe('MigrationService import', () => {
+  it('records a missing file as none and opens the store', async () => {
+    const b = await build({ text: null });
+    await b.mig.whenReady('timezone');
+    expect(await row(b)).toMatchObject({ _id: 'timezone', status: 'none', imported: 0, from: null });
+    expect(await b.fake.countDocuments()).toBe(0);
+  });
+
+  it('imports a good file, records it, renames it and opens the store', async () => {
+    const b = await build();
+    await b.mig.whenReady('timezone');
+    expect(await b.fake.countDocuments()).toBe(2);
+    expect(await row(b)).toMatchObject({ status: 'imported', imported: 2, unplaced: 0, from: b.file });
+    expect(existsSync(b.file)).toBe(false);
+    const names = readdirSync(b.dir);
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^x\.json\.migrated-\d{4}-\d{2}-\d{2}T/);
+    expect(() => b.mig.assertReady('timezone')).not.toThrow();
+  });
+
+  it('is idempotent across a crash between the commit and the rename', async () => {
+    const b = await build({ text: null });
+    await b.mig.whenReady('timezone');
+    // Fresh store state on the same database: no record, the file back, a rename that fails once after the commit.
+    await b.fake.deleteMany({});
+    await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+    writeFileSync(b.file, JSON.stringify([{ key: 'a', value: 1 }]));
+    const rename = jest
+      .spyOn(b.mig as unknown as { renameFile(a: string, b: string): void }, 'renameFile')
+      .mockImplementationOnce(() => {
+        throw new Error('EIO');
+      });
+    await b.mig.reset('timezone');
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(existsSync(b.file)).toBe(true); // the rename failed, the record committed
+    const before = await b.fake.countDocuments();
+    await b.mig.run();
+    await b.mig.run();
+    expect(await b.fake.countDocuments()).toBe(before);
+    expect(await b.connection.model<MigrationDoc>(MIGRATION_MODEL).countDocuments({ _id: 'timezone' })).toBe(1);
+    expect(b.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("badRule 'empty': imports nothing, records bad, leaves the file byte-identical, opens the store and never retries", async () => {
+    const b = await build({ text: '{ not json', badRule: 'empty' });
+    await b.mig.whenReady('timezone');
+    expect(await row(b)).toMatchObject({ status: 'bad', imported: 0 });
+    expect(readFileSync(b.file, 'utf8')).toBe('{ not json');
+    expect(b.write).not.toHaveBeenCalled();
+  });
+
+  it("badRule 'empty': a later boot does not retry a recorded bad file", async () => {
+    const b = await build({ text: '{ not json', badRule: 'empty' });
+    await b.mig.whenReady('timezone');
+    writeFileSync(b.file, '[{"key":"late"}]');
+    await b.mig.run();
+    await b.mig.run();
+    expect(b.write).not.toHaveBeenCalled();
+    expect(await b.fake.countDocuments()).toBe(0);
+  });
+
+  it("badRule 'refuse': records nothing, leaves the file, refuses with the copy, and imports once the file is fixed", async () => {
+    const b = await build({ text: '{ not json', badRule: 'refuse' });
+    await b.connection.asPromise();
+    await b.mig.run();
+    expect(await row(b)).toBeNull();
+    expect(readFileSync(b.file, 'utf8')).toBe('{ not json');
+    expect(b.mig.isReady('timezone')).toBe(false);
+    expect(() => b.mig.assertReady('timezone')).toThrow(
+      new DatabaseUnavailableError(`${b.file} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written`)
+    );
+    // The global filter puts the refusal copy in the body, not `database unavailable`.
+    const res = await request(b.app.getHttpServer()).get('/api/gated');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: `${b.file} cannot be imported: does not parse as JSON — fix the file and restart; nothing was written` });
+
+    writeFileSync(b.file, '[{"key":"a"}]');
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await b.fake.countDocuments()).toBe(1);
+    expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
+  });
+
+  it('lost volume: no record, no file, two migrated copies — imports the newest by name, warns once naming it, renames neither', async () => {
+    const b = await build({ text: null });
+    await b.mig.whenReady('timezone');
+    await b.fake.deleteMany({});
+    await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+    writeFileSync(`${b.file}.migrated-2026-01-01T00-00-00.000Z`, '[{"key":"january"}]');
+    const february = `${b.file}.migrated-2026-02-01T00-00-00.000Z`;
+    writeFileSync(february, '[{"key":"february"}]');
+    warn.mockClear();
+    await b.mig.reset('timezone');
+    expect((await b.fake.find().lean()).map((d) => d.key)).toEqual(['february']);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: february });
+    expect(readdirSync(b.dir).sort()).toEqual(['x.json.migrated-2026-01-01T00-00-00.000Z', 'x.json.migrated-2026-02-01T00-00-00.000Z']);
+    const naming = warn.mock.calls.filter((c) => String(c[0]).includes(february));
+    expect(naming).toHaveLength(1);
+  });
+
+  it('files an entry with no usable identity in importUnplaced, raw, with its store and reason, and counts it', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a' }, { nokey: true }]) });
+    await b.mig.whenReady('timezone');
+    expect(await b.fake.countDocuments()).toBe(1);
+    const rows = await b.connection.model(UNPLACED_MODEL).find().lean();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ store: 'timezone', reason: 'no usable key', entry: { nokey: true } });
+    expect(await row(b)).toMatchObject({ imported: 1, unplaced: 1 });
+  });
+});
+
+describe('MigrationService gate', () => {
+  it("assertReady throws DatabaseUnavailableError('database unavailable') before the import ran; whenReady resolves after it", async () => {
+    const b = await build();
+    // `app.init()` does not await the import, and a lazy connection is not up yet: the gate is closed until the first pass finishes.
+    expect(b.mig.isReady('timezone')).toBe(false);
+    expect(() => b.mig.assertReady('timezone')).toThrow(new DatabaseUnavailableError('database unavailable'));
+    const res = await request(b.app.getHttpServer()).get('/api/gated');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    await b.mig.whenReady('timezone');
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect((await request(b.app.getHttpServer()).get('/api/gated')).status).toBe(200);
+  });
+
+  it('seedStore goes through the importer, and resetStore leaves the store ready and empty', async () => {
+    const b = await build({ text: null });
+    await b.mig.whenReady('timezone');
+    await seedStore(b.app, 'timezone', [{ key: 'seeded', value: 9 }]);
+    expect((await b.fake.find().lean()).map((d) => d.key)).toEqual(['seeded']);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: null, imported: 1 });
+    await resetStore(b.app, 'timezone');
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await b.fake.countDocuments()).toBe(0);
+    expect(await row(b)).toMatchObject({ status: 'none' });
+  });
+});
+
+describe('MigrationService indexes', () => {
+  it("on a normal boot, the importer's unique index exists before the first request", async () => {
+    const b = await build();
+    await b.mig.whenReady('timezone');
+    const names = (await b.fake.collection.indexes()).map((i) => i.name);
+    expect(names).toContain('key_1');
+    await expect(b.fake.create({ key: 'a' })).rejects.toThrow(/duplicate key/);
+  });
+
+  it('a connected event after a reopen rebuilds a missing index, and a duplicate insert then fails', async () => {
+    const b = await build();
+    await b.mig.whenReady('timezone');
+    await b.mig.run(); // a `connected` event during the boot pass queues one more pass; let it finish so it cannot rebuild what is dropped next
+    await b.fake.collection.dropIndex('key_1');
+    await withMongoDown(b.app, async () => undefined);
+    // `connected` fires inside `openUri`, so the pass it starts is already running here; joining it makes "the index is rebuilt" a settled fact (a listing
+    // taken mid-build shows the index before it enforces anything).
+    await b.mig.run();
+    expect((await b.fake.collection.indexes()).map((i) => i.name)).toContain('key_1');
+    await expect(b.fake.create({ key: 'a' })).rejects.toThrow(/duplicate key/);
+  });
+});
+
+describe('MigrationService resumes on reconnect', () => {
+  it('a boot against an unreachable Mongo has every store not ready, then imports and builds indexes with no restart once DbStateService reopens it', async () => {
+    const good = freshUrl();
+    const b = await build({ url: UNREACHABLE });
+    await b.mig.run(); // not connected: returns at once, imports nothing
+    expect(b.mig.isReady('timezone')).toBe(false);
+    expect(() => b.mig.assertReady('timezone')).toThrow(DatabaseUnavailableError);
+    expect(existsSync(b.file)).toBe(true);
+
+    // DbStateService re-reads BM_MONGO_URL when its retry fires; pointing it at the test Mongo stands in for "Mongo came up".
+    process.env.BM_MONGO_URL = good;
+    await Promise.race([b.mig.whenReady('timezone'), new Promise((_r, rej) => setTimeout(() => rej(new Error('never became ready')), 10_000))]);
+    expect(await b.fake.countDocuments()).toBe(2);
+    expect((await b.fake.collection.indexes()).map((i) => i.name)).toContain('key_1');
+    expect(existsSync(b.file)).toBe(false);
+  }, 20_000);
+});
+
+describe('isDriverUnavailable against a real Mongoose call', () => {
+  it('maps a model call on a closed connection to DatabaseUnavailableError', async () => {
+    const b = await build({ text: null });
+    await b.mig.whenReady('timezone');
+    await withMongoDown(b.app, async () => {
+      await expect(asUnavailable(() => b.fake.find().lean().exec())).rejects.toBeInstanceOf(DatabaseUnavailableError);
+      await expect(asUnavailable(() => b.fake.updateOne({ key: 'a' }, { $set: { value: 1 } }, { upsert: true }).exec())).rejects.toBeInstanceOf(
+        DatabaseUnavailableError
+      );
+    });
+  });
+});
