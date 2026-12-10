@@ -1,13 +1,19 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Body, Controller, Logger, Post } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
-import type { Model } from 'mongoose';
+import type { Connection, Model } from 'mongoose';
 import request from 'supertest';
 
 import { DatabaseModule } from '../../server/src/database/database.module';
 import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
+import { MIGRATION_MODEL } from '../../server/src/database/migration.schemas';
+import type { MigrationDoc } from '../../server/src/database/migration.schemas';
 import { MigrationService } from '../../server/src/database/migration.service';
 import { SettingsConflictError } from '../../server/src/settings/settings-conflict.error';
 import { settingsImporter } from '../../server/src/settings/settings-importer';
@@ -38,7 +44,7 @@ const apps: INestApplication[] = [];
  * `dashboards` is the stand-in store: a settings-backed document nobody else in this task registers, so every case controls it alone. The importer is the
  * shared `settingsImporter`, i.e. the code every real settings store uses.
  */
-async function build(url?: string): Promise<{ app: INestApplication; repo: SettingsRepository; model: Model<SettingsDoc> }> {
+async function build(url?: string, file = '/nonexistent/dashboards.json'): Promise<{ app: INestApplication; repo: SettingsRepository; model: Model<SettingsDoc> }> {
   if (url) process.env.BM_MONGO_URL = url;
   const moduleRef = await Test.createTestingModule({
     imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, SettingsModule],
@@ -52,7 +58,7 @@ async function build(url?: string): Promise<{ app: INestApplication; repo: Setti
             settingsImporter({
               store: 'dashboards',
               id: 'dashboards',
-              file: () => '/nonexistent/dashboards.json',
+              file: () => file,
               badRule: 'empty',
               parse: (text) => ({ ok: true, raw: JSON.parse(text) }),
               model: repo.model
@@ -176,5 +182,53 @@ describe('SettingsRepository', () => {
       expect(res.status).toBe(503);
       expect(res.body).toEqual({ error: 'database unavailable' });
     });
+  });
+});
+
+describe('settingsImporter.holdsData (bug #757)', () => {
+  it('answers for its own document only: another store’s document in the shared settings collection is not this store’s data', async () => {
+    const { app, model } = await build();
+    await resetStore(app, 'dashboards');
+    const importer = settingsImporter({
+      store: 'dashboards',
+      id: 'dashboards',
+      file: () => '/nonexistent/dashboards.json',
+      badRule: 'empty',
+      parse: (text) => ({ ok: true, raw: JSON.parse(text) }),
+      model
+    });
+    await model.replaceOne({ _id: 'timezone' }, { _id: 'timezone', value: { tz: 'UTC' }, rev: 1 }, { upsert: true });
+    try {
+      expect(await importer.holdsData?.()).toBe(false);
+      await model.replaceOne({ _id: 'dashboards' }, { _id: 'dashboards', value: { a: 1 }, rev: 1 }, { upsert: true });
+      expect(await importer.holdsData?.()).toBe(true);
+    } finally {
+      await model.deleteOne({ _id: 'timezone' });
+    }
+  });
+});
+
+describe('a settings store after a lost volume, then a save (bug #757)', () => {
+  it('boots with the post-loss rev 1 document, records none, and warns once naming the migrated copy it skipped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bm-settings-757-'));
+    const file = join(dir, 'dashboards.json');
+    const copy = `${file}.migrated-2026-12-01T00-00-00.000Z`;
+    writeFileSync(copy, JSON.stringify({ stale: 'copy' }));
+    try {
+      // The volume was lost (no `dashboards` row, no document), then a Settings save wrote a fresh rev-1 document before this boot.
+      const { app: first, model } = await build();
+      await first.get<Connection>(getConnectionToken()).model<MigrationDoc>(MIGRATION_MODEL).deleteOne({ _id: 'dashboards' });
+      await model.replaceOne({ _id: 'dashboards' }, { _id: 'dashboards', value: { fresh: 'after the loss' }, rev: 1 }, { upsert: true });
+      await first.close();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const { app, repo } = await build(undefined, file);
+      expect(await repo.get('dashboards')).toEqual({ value: { fresh: 'after the loss' }, rev: 1 });
+      const row = await app.get<Connection>(getConnectionToken()).model<MigrationDoc>(MIGRATION_MODEL).findById('dashboards').lean();
+      expect(row).toMatchObject({ status: 'none', from: null, imported: 0, unplaced: 0 });
+      const naming = warn.mock.calls.filter((c) => String(c[0]).includes(copy));
+      expect(naming).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

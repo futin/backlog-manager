@@ -26,7 +26,9 @@ export function settingsImporter(opts: {
       await model.replaceOne({ _id: id }, { _id: id, value: raw, rev: 1 }, { upsert: true, session });
       return { imported: 1, unplaced: 0 };
     },
-    models: () => [model]
+    models: () => [model],
+    // `settings` holds one document per store: "the collection is not empty" would be true of every store but the first to import after a lost volume.
+    holdsData: async () => (await model.exists({ _id: id })) !== null
   };
 }
 

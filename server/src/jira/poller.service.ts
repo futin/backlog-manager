@@ -409,7 +409,17 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       remove: (keys) => this.loggedMarks(() => repo?.removeMarks(keys) ?? Promise.resolve())
     });
     // The import's step 5 fills the maps from Mongo (and `resetStore` empties them) through these hooks; the poller is built before any module init.
-    repo?.bindMarks({ fill: (docs) => this.fillMarks(docs), clear: () => this.fillMarks([]) });
+    repo?.bindMarks({ fill: (docs) => this.fillMarks(docs), clear: () => this.fillMarks([]), resync: () => this.resyncMarks() });
+  }
+
+  /**
+   * Mongo lost the marks while the server ran (`MigrationService.repairLost`): `prime([])` empties the write-through's snapshot of what Mongo holds, so every
+   * current mark is dirty again, and the flush resolves once all of them landed — or rejects, which the repair needs to see.
+   */
+  private async resyncMarks(): Promise<void> {
+    this.marks.prime([]);
+    this.syncMarks();
+    await this.marks.flush();
   }
 
   /** Replaces both mark maps with what Mongo holds and tells the write-through that is what it holds, so the first sync sends only what changes after. */

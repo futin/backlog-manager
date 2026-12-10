@@ -47,6 +47,10 @@ interface Built {
   dir: string;
   /** The database this app booted on: a `restart` boots its second app on the same one. */
   url: string;
+  /** Tier 1 only (`BuildOpts.tier1`): the store's memory, filled by `load` and re-sent whole by `resync`. */
+  memory: Entry[];
+  /** How many times `load` ran. */
+  loads: () => number;
 }
 
 interface BuildOpts {
@@ -59,6 +63,11 @@ interface BuildOpts {
   file?: string;
   /** Leaves the file's directory at mode 000 (unsearchable): `stat` on the file fails with EACCES, not ENOENT. Restored in `afterEach`. */
   locked?: boolean;
+  /**
+   * Makes the store tier 1: `load` fills `Built.memory` from the collection and `resync` re-sends all of it. `resyncError.message` set makes `resync` reject for
+   * as long as the case leaves it set.
+   */
+  tier1?: { resyncError?: { message: string | null } };
 }
 
 const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
@@ -90,6 +99,20 @@ async function build(opts: BuildOpts = {}): Promise<Built> {
   process.env.BM_MONGO_URL = url;
   let fake!: Model<Entry>;
   const write = jest.fn();
+  const memory: Entry[] = [];
+  let loads = 0;
+  const tier1: Pick<StoreImporter, 'load' | 'resync'> = opts.tier1
+    ? {
+        load: async () => {
+          loads++;
+          memory.splice(0, memory.length, ...(await fake.find().sort({ key: 1 }).lean()).map((d) => ({ key: d.key, value: d.value })));
+        },
+        resync: async () => {
+          if (opts.tier1?.resyncError?.message) throw new Error(opts.tier1.resyncError.message);
+          for (const e of memory) await fake.updateOne({ key: e.key }, { $set: { value: e.value } }, { upsert: true });
+        }
+      }
+    : {};
   const moduleRef = await Test.createTestingModule({
     imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule],
     controllers: [GatedController],
@@ -127,7 +150,8 @@ async function build(opts: BuildOpts = {}): Promise<Built> {
               }
               return { imported, unplaced: await recordUnplaced(connection, 'timezone', unplaced, session) };
             },
-            models: () => [fake]
+            models: () => [fake],
+            ...tier1
           };
           mig.register(importer);
           return importer;
@@ -139,7 +163,18 @@ async function build(opts: BuildOpts = {}): Promise<Built> {
   apps.push(app);
   await app.init();
   await listenLoopback(app);
-  return { app, mig: app.get(MigrationService), connection: app.get<Connection>(getConnectionToken()), fake, write, file, dir, url };
+  return {
+    app,
+    mig: app.get(MigrationService),
+    connection: app.get<Connection>(getConnectionToken()),
+    fake,
+    write,
+    file,
+    dir,
+    url,
+    memory,
+    loads: () => loads
+  };
 }
 
 /**
@@ -156,6 +191,27 @@ async function restart(b: Built, opts: Omit<BuildOpts, 'url' | 'file'> = {}): Pr
 const entries = async (b: Built): Promise<[string, unknown][]> => (await b.fake.find().sort({ key: 1 }).lean()).map((d) => [d.key, d.value]);
 
 const row = (b: Built): Promise<MigrationDoc | null> => b.connection.model<MigrationDoc>(MIGRATION_MODEL).findById('timezone').lean();
+
+/** Polls until `done()` holds; the retry runs on its own timer, so no `run()` here may stand in for it. */
+async function until(done: () => boolean | Promise<boolean>, ms: number): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!(await done())) {
+    if (Date.now() > deadline) throw new Error('condition never held');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+/** The newest `.migrated-*` copy the boot import left beside `b.file`. */
+const migratedCopy = (b: Built): string => {
+  const names = readdirSync(b.dir).filter((n) => n.startsWith('x.json.migrated-')).sort();
+  return join(b.dir, names[names.length - 1]);
+};
+
+/** "Mongo lost its data while the server ran": the store's documents and its `migrations` row are gone, and the app's memory still says ready. */
+async function loseVolume(b: Built): Promise<void> {
+  await b.fake.deleteMany({});
+  await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+}
 
 let warn: jest.SpyInstance;
 beforeEach(() => {
@@ -369,6 +425,24 @@ describe('MigrationService import', () => {
     15_000
   );
 
+  it('lost volume, then writes: no record and no file, but the collection already holds a document written since — keeps it, records none, skips the copy', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'stale', value: 'copy' }]) });
+    await b.mig.whenReady('timezone');
+    const copy = migratedCopy(b);
+    // Lost while the server ran, then a save landed in the empty database before the restart (a post-loss Settings save is a fresh `rev: 1` document).
+    await loseVolume(b);
+    await b.fake.create({ key: 'fresh', value: 'after the loss' });
+    warn.mockClear();
+    const c = await restart(b);
+    await c.mig.whenReady('timezone');
+    expect(await entries(c)).toEqual([['fresh', 'after the loss']]);
+    expect(await row(c)).toMatchObject({ status: 'none', from: null, imported: 0, unplaced: 0 });
+    expect(c.write).not.toHaveBeenCalled();
+    const naming = warn.mock.calls.filter((call) => String(call[0]).includes(copy));
+    expect(naming).toHaveLength(1);
+    expect(String(naming[0][0])).toContain('keeping them, not importing');
+  });
+
   it('files an entry with no usable identity in importUnplaced, raw, with its store and reason, and counts it', async () => {
     const b = await build({ text: JSON.stringify([{ key: 'a' }, { nokey: true }]) });
     await b.mig.whenReady('timezone');
@@ -383,15 +457,6 @@ describe('MigrationService import', () => {
 describe('MigrationService retries a failed import while Mongo stays connected', () => {
   const failedCopy = (reason: string) =>
     `database unavailable — the timezone import failed (${reason}) and is retried on its own; the server log has the cause`;
-
-  /** Polls until `done()` holds; the retry runs on its own timer, so no `run()` here may stand in for it. */
-  async function until(done: () => boolean | Promise<boolean>, ms: number): Promise<void> {
-    const deadline = Date.now() + ms;
-    while (!(await done())) {
-      if (Date.now() > deadline) throw new Error('condition never held');
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
 
   it('a file that cannot be read is retried on a timer, with no reconnect and no restart, and the 503 names the cause but not the path', async () => {
     const b = await build({ asDir: true, badRule: 'empty' });
@@ -513,6 +578,99 @@ describe('MigrationService retries a failed import while Mongo stays connected',
   it('the backoff doubles from 2 s and is bounded at 5 minutes', () => {
     const mig = Object.create(MigrationService.prototype) as { retryDelayMs(attempt: number): number };
     expect([0, 1, 2, 3, 7, 8, 50].map((n) => mig.retryDelayMs(n))).toEqual([2_000, 4_000, 8_000, 16_000, 256_000, 300_000, 300_000]);
+  });
+});
+
+describe('MigrationService repairs a ready store whose record vanished under a running server', () => {
+  it('tier 2: the next connected pass re-imports the store from its migrated copy, and the store answers the copy', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a', value: 1 }]) });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    const copy = migratedCopy(b);
+    await loseVolume(b);
+    warn.mockClear();
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await entries(b)).toEqual([['a', 1]]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: copy });
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('its import record is gone'))).toHaveLength(1);
+  });
+
+  it('tier 2: a document written after the loss is kept, and the copy is not imported over it', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a', value: 1 }]) });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    await loseVolume(b);
+    await b.fake.create({ key: 'fresh', value: 2 });
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await entries(b)).toEqual([['fresh', 2]]);
+    expect(await row(b)).toMatchObject({ status: 'none' });
+  });
+
+  it('tier 1: memory is re-sent whole and recorded restored; the copy never replaces memory', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'stale', value: 'copy' }]), tier1: {} });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    // Memory moved on since the import (the copy still says `stale`), as a tier-1 store's memory does.
+    b.memory.splice(0, b.memory.length, { key: 'mem-1', value: 1 }, { key: 'mem-2', value: 2 });
+    await loseVolume(b);
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await entries(b)).toEqual([
+      ['mem-1', 1],
+      ['mem-2', 2]
+    ]);
+    expect(await row(b)).toMatchObject({ status: 'restored', from: null, unplaced: 0 });
+    expect(b.memory.map((e) => e.key)).toEqual(['mem-1', 'mem-2']);
+    expect(b.loads()).toBe(1);
+  });
+
+  it('tier 1: a resend that rejects records nothing, keeps the store ready, and is retried by the timer with no reconnect', async () => {
+    const delay = jest.spyOn(MigrationService.prototype as unknown as { retryDelayMs(attempt: number): number }, 'retryDelayMs').mockReturnValue(20);
+    try {
+      const resyncError = { message: 'write concern timed out' as string | null };
+      const b = await build({ tier1: { resyncError } });
+      await b.mig.whenReady('timezone');
+      await b.mig.run();
+      await loseVolume(b);
+      warn.mockClear();
+      await withMongoDown(b.app, async () => undefined);
+      await b.mig.run();
+      expect(await row(b)).toBeNull();
+      expect(b.mig.isReady('timezone')).toBe(true);
+      // Retried on the timer: still failing, still one warning for the detection and one for the failure, not one per attempt.
+      await new Promise((r) => setTimeout(r, 150));
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('its import record is gone'))).toHaveLength(1);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('resend after a lost volume failed'))).toHaveLength(1);
+
+      resyncError.message = null;
+      await until(async () => (await row(b)) !== null, 8_000);
+      expect(await row(b)).toMatchObject({ status: 'restored' });
+      expect(await entries(b)).toEqual([
+        ['a', 1],
+        ['b', 2]
+      ]);
+    } finally {
+      delay.mockRestore();
+    }
+  });
+
+  it('register refuses a store that has load() but no resync()', async () => {
+    const b = await build();
+    const importer: StoreImporter = {
+      store: 'watchdog',
+      file: () => b.file,
+      badRule: 'empty',
+      parse: () => ({ ok: true, raw: [] }),
+      write: async () => ({ imported: 0, unplaced: 0 }),
+      load: async () => undefined,
+      models: () => []
+    };
+    expect(() => b.mig.register(importer)).toThrow("store 'watchdog' has load() but no resync()");
   });
 });
 

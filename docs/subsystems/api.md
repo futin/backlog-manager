@@ -694,7 +694,9 @@ with the connection down.
 
 **The first-boot import** (`MigrationService`, once per store, after the connection is up and again on each reconnect until every store has settled). Until a store's
 import is recorded it refuses. 1. A `migrations` document for the store means skip. 2. A missing file records the store `none` — unless a `<name>.migrated-*` sits
-beside it (the volume was lost after an earlier import), in which case the newest such file is imported and a warning names it. 3. A file that does not parse, or
+beside it (the volume was lost after an earlier import), in which case the newest such file is imported and a warning names it — unless the store's collections
+already hold documents (`holdsData`; a settings store asks for its own `_id` only, since `settings` is one shared collection), written since the loss: those are
+kept, the store is recorded `none` and a warning says the copy was not imported (#757). 3. A file that does not parse, or
 whose `version` is not one this code reads, imports nothing and is left untouched; the store's `badRule` decides the rest: `empty` (the links, the mentions and the
 time zone) records `status: 'bad'` — never retried — and starts empty, and `refuse` (the Jira settings, dashboards, tracker sync, GitLab sync and watchdog) records
 nothing, retries at every boot and answers every read as unavailable and every write 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was
@@ -706,7 +708,11 @@ for the file. 5. Tier-1 stores then load their collections into memory; until th
 while the connection stays up — a file that cannot be read, a write the database refuses, a load that throws, an index build, or a primary that stepped down
 mid-import — arms one retry pass, because a connection that stays up sends no `connected` event; on a backoff that doubles from 2 s to a 5-minute bound,
 unref'd, cleared on module destroy, through the same serialised `run()`, and never capped, since a transient fault and a deterministic one look alike and each
-retry re-reads the file. A refused store arms none. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
+retry re-reads the file. A refused store arms none. **A connected pass also repairs a store that is ready but whose `migrations` row has vanished** — Mongo lost
+its data while the server ran (a volume removed under a live container), and `connected` alone never re-imports a store that already settled (#757). A tier-2
+store goes un-ready and is imported again through steps 2–4 above; a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
+store's write-through and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the same
+retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails skips the repair for that pass. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
 `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
 
 **The stores.**

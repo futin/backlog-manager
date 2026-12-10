@@ -24,8 +24,20 @@ export interface StoreImporter {
   write(raw: unknown, session: ClientSession): Promise<{ imported: number; unplaced: number }>;
   /** Tier 1 only: fills memory from the collections, after the import is recorded. Until it resolves the store refuses. */
   load?(): Promise<void>;
+  /**
+   * Tier 1 only: re-sends the whole of memory to Mongo, resolving once it landed; called when the store's record vanished under a running server. Required
+   * beside `load` (`MigrationService.register` refuses a store with one and not the other): without it a tier-1 store whose volume was lost would take the
+   * tier-2 repair, and the re-import's `load` would replace the memory that is the truth with a stale `.migrated-*` copy.
+   */
+  resync?(): Promise<void>;
   /** Tier 1 only: empties that memory — `resetStore` in tests re-imports into a clean slate. */
   clearMemory?(): void;
+  /**
+   * Whether Mongo already holds any document of THIS store — the import's step 2 asks before it imports a `.migrated-*` copy, and keeps what is there instead.
+   * Defaults to "any document in any of `models()`". A store that shares a collection with others (every `settingsImporter` store is one document of
+   * `settings`) must answer for its own documents only, or one store's import would make the next one skip its copy.
+   */
+  holdsData?(): Promise<boolean>;
   /** Every Mongoose model the store owns; the service builds their collections and indexes before any import. */
   models(): Model<any>[];
 }
