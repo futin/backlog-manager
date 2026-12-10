@@ -193,7 +193,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   usage reads, and a card's or an Orchestrate run's launch and stop on another machine, whose outbound calls go to remote dashboards and remote boards and are
   part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its in-memory cache, the label bootstrap,
   the read-only `trackers` route and the tracker sync intervals' reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
-  guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
+  guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`, and the guarded read `POST /api/prs/refresh`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
   cache, the fourteen read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions`, `/issue/:key/thread`, `/statuses`
   and `/issue/:key/transitions` among them — the Jira settings' seven guarded write routes, `POST /api/jira/boards`,
   `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order`, in `jira-write.controller.ts`, the mentions POSTs `POST
@@ -238,7 +238,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   cite its subsection in a header comment. Not a `.claude/rules/` file — those hold the mechanism tier for a path scope, every bullet anchored into
   `invariants.md`.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (`deriveAction`, `dispatchGate`, the item-block ladder `itemLadderBlock`,
-  `DEFAULT_REVIEW_CONFIG`, `parseHeadlessConfig` and the run/watchdog predicates both sides must agree on), `theme.css`
+  `DEFAULT_REVIEW_CONFIG`, `parseHeadlessConfig`, `executeBranchName` and the run/watchdog predicates — `isCrashed`, `claimHeartbeatLive` — both sides must agree on), `theme.css`
   (five theme palettes), `jira-branch.ts` (a Jira Run's branch-naming rules, which server and launch sheet both import; `jira.mjs` keeps its one hand copy),
   `jira-sessions.ts` (a linked Jira session's state, derived — never stored — so server and client cannot disagree on a row) and `review.ts` (a GitLab MR's
   CodeRabbit review state, derived from the cached facts against the clock).
@@ -270,8 +270,9 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   (`pnpm test`, → [docs/workflows/development.md](workflows/development.md)), `test-tmpdir.mjs` (the per-run temp root `test:skills` runs `node --test`
   inside, same doc), `tailnet.mjs` (`pnpm run tailnet` — the `tailscale serve` wrapper) and `ci-scope.mjs` (CI's one check command — what a PR's diff can
   break, → [docs/workflows/ci.md](workflows/ci.md#scoped-checks)).
-- `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a merged plan and every
-  review report leave it ([README](superpowers/README.md)).
+- `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a plan is kept only while it
+  is in flight and leaves in a later removal commit once its PR has merged (it stays readable in git), and review reports are never tracked
+  ([README](superpowers/README.md)).
 
 <!-- docs-sync:
   sources:
@@ -285,5 +286,5 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

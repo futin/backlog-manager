@@ -26,7 +26,7 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 | `env.util.ts`           | `gitlabEnv()`, `GITLAB_ENV` — the pair, read per call; the not-set and malformed-site sentences; `gitlabReviewBot()`, `GITLAB_REVIEW_PAGES`  |
 | `remote.util.ts`        | `parseGitRemote` (scp-style and URL remotes; drops userinfo, keeps a port and nested groups), `remoteOnSite`, `gitlabProjectId`, `isGitlabProjectPath` |
 | `gitlab.client.ts`      | `GitlabClient` — `GET /user`, `GET /projects/:id/merge_requests`, `…/merge_requests/:iid`, `…/merge_requests/:iid/discussions`; `redirect: 'manual'`, 10 s |
-| `review.util.ts`        | `foldReview` — discussions into `GitlabReview` facts; `isTrigger`, `parseSeverity`, `countAddedCommits`. Pure, no clock                 |
+| `review.util.ts`        | `foldReview` — discussions into `GitlabReview` facts; `isTrigger`, `parseSeverity`, `countAddedCommits`; `parseMrChanges` — an MR detail read into `{ files, capped }`, `null` when unusable. Pure, no clock |
 | `mapping.util.ts`       | `resolveGitlabProjects` (Jira repos → GitLab projects via `origin`, and per Jira key the checkouts that did: `repos`), `mrKeys`, `foldPipeline`, `foldMrState` |
 | `poller.service.ts`     | `GitlabPollerService` — the MR cache, the identity, the state, the 429 window, `payload()`, `sweepNow()`, `findMr`, `reposFor`             |
 | `gitlab-sync.repository.ts` | `GitlabSyncRepository` — the `gitlab-sync` settings document, the sweep cadence; `sync-config.util.ts` keeps `gitlabSyncFile` and the interval parse, the import's source |
@@ -36,7 +36,7 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 ## Mapping
 
 Each sweep reads `JiraConfigRepository.read().repos` (`{ JIRA_KEY: [repo paths] }`) fresh, reads every repo's `origin` with `runGit remote get-url` — the module's one
-git call, a read — and keeps the remotes on the site. Two Jira keys on one repo, or two checkouts of one project, collapse to one target carrying both keys,
+git call, a read — and keeps the remotes on the site. A repos read that fails (the store down) makes the sweep skip before any request to GitLab, keeping its chain. Two Jira keys on one repo, or two checkouts of one project, collapse to one target carrying both keys,
 so a project is polled once. A remote that parsed but is on another host lands in `foundHosts` (the Sources row's "no mapped repository is on <site> —
 found github.com"); one that could not be read or parsed is an `origin` problem, named by the repo's basename only.
 
@@ -102,7 +102,7 @@ click, so a review is decided on the age of the last read and the sheet's half i
 
 ## Routes
 
-- **`GET /api/gitlab`** → `GitlabPayload { status, jiraProjects, mrs }`, built from memory. `status` is `GitlabStatus` (state, site, user, `armed`,
+- **`GET /api/gitlab`** → `GitlabPayload { status, jiraProjects, mrs }`, built from memory after one settings read (the interval, which falls back to the default). `status` is `GitlabStatus` (state, site, user, `armed`,
   `retryAt`, `mappedRepos`, `foundHosts`, `problems`, `interval`); `jiraProjects` maps each Jira key to its `GitlabProjectView`s (`path`, `repo`, `polledAt`,
   `capped`, `failed`, `repos` — the review candidates); `mrs` is every cached `GitlabMr` with its `keys`, `review` and `changes` (`{ files, capped }` from the
   open MR's detail read, `null` when not read or merged/closed). Each also carries `headSha`, GitLab's `sha` from the MR list (`null` when the payload omits
@@ -143,5 +143,5 @@ suites that mount `SettingsView` (whose Sources card needs the provider) without
   sources:
     - server/src/gitlab
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

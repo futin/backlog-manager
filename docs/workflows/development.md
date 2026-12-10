@@ -132,7 +132,8 @@ directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `tes
 So a new suite can keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's
 inodes and broke every `Bash` call on the machine (#243).
 
-The same `globalSetup` starts one in-memory MongoDB replica set (`MongoMemoryReplSet`, one member) for the whole jest run, and each suite file gets its own
+The same `globalSetup` starts one in-memory MongoDB replica set (`MongoMemoryReplSet.create({ replSet: { count: 1 } })`, in `test/helpers/global-setup.ts`)
+for the whole jest run, because the code under test uses transactions and the settings writer's compare-and-swap, and each suite file gets its own
 database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It needs a `mongod` binary: the first jest run on a machine downloads one into
 `~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it), because `pnpm-workspace.yaml` turns off `mongodb-memory-server`'s install-time download. So the
 first `pnpm test` on a fresh machine pauses on that download, and offline it fails in `globalSetup` before any suite runs; every later run reuses the cache.
@@ -209,5 +210,5 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - scripts/test-all.mjs
     - server/src/main.ts
   kind: workflow
-  verified: 513fd3919a8c6cfc7d8a9c78d5ee735885b593ae
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

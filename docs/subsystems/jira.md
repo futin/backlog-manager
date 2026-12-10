@@ -56,6 +56,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `env.util.ts`        | `jiraEnv()` — the three variables, read per call, trimmed, never cached; `JIRA_ENV` is their one spelling and `isJiraHostname` the site check; `repoRoots()` reads `BM_REPO_ROOTS` (`REPO_ROOTS_ENV`), `null` on a host-run API |
 | `config.util.ts`     | the per-entry readers and parsers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`) the repository and the import share; `jiraConfigFile` (the import's source); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half's validators — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, `parseRepoDefaultsWrite`, `parseSkillWrite`, `parseSkillOrder` — and the refusals `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`) and `JiraSkillOrderStaleError` |
 | `jira-config.repository.ts` | `JiraConfigRepository` — `read()` and the seven writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder`, over the Jira collections; the first-boot import |
+| `jira-config.schemas.ts`, `jira-links.schemas.ts`, `mentions.schemas.ts` | the Mongoose schemas and model names behind the config collections, the link store's two and the mentions' three (the `jiraMentionDismissals`, `jiraMentionDrafts` and `jiraMentionMarks` collections) |
 | `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`), plus since the mention reply a third, `addComment`; the gateway, the one auth header, the call counter, the deadline; `jqlString` |
 | `errors.util.ts`     | `accessOf` and `jiraHttpError` — the one mapping from a Jira response to an access state and to an HTTP error (spec §8)                        |
 | `identity.ts`        | `JiraBootState` — the four boot answers, the token kind, the site-level `access`/`detail`, the 429 window and the 15 s → 5 min back-off        |
@@ -78,7 +79,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `mentions.util.ts` | the mentions' shared shapes and helpers (the excerpt, the ADF walk's output, the summary) |
 | `mentions.store.ts` | the dismissals' and reply drafts' in-memory store (the marks are `JiraPollerService`'s), written to MongoDB through `mentions.repository.ts` (`mentions-file.ts` keeps the import's file format, `BM_JIRA_MENTIONS_FILE`); the server is its one writer, no skill reads it |
 | `session-id.util.ts` | `isSessionId`, `SESSION_ID_RE` — the shape a session id must have to be compared, named and put in the dashboard's stop URL; here so the draft route and store can use it, re-exported by `agents/jira-agents.controller.ts` |
-| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`, all four exported for `AgentsModule` to import, never the reverse |
+| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`; it imports `SettingsModule` and registers the nine Mongoose models; `JiraConfigRepository`, `JiraLinksRepository` and `JiraMentionsRepository` are providers, the first two exported beside the poller, the client, `JiraLiveService` and `JiraMentionsStore` for `AgentsModule` and `GitlabModule` to import, never the reverse |
 
 `agents/` holds the other half of Run, in `jira-agents.controller.ts` (five POSTs: `dispatch-jira`, `jira-stop`, `jira-link`, `jira-unlink` and
 `jira-open-desktop`), `jira-dispatch.service.ts` (`JiraDispatchService`: dispatch, stop, link, unlink and the desktop hand-over),
@@ -855,5 +856,5 @@ another's links.
   sources:
     - server/src/jira
   kind: subsystem
-  verified: f73968e82cbfae9858012b3c3ee8204b46dce551
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

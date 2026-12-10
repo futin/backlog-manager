@@ -517,7 +517,7 @@ the tracker's and a machine's reset clocks, a card's created date for a full sta
 clock for one run. It is read once per page load by the shell's `TimeZoneProvider` and handed out by `useTimeZone()`; `lib/time-zone.ts` is the one home of the
 zone math, and `test/guards/time-zone-guard.test.ts` refuses a `Date`'s local getters and setters and the locale date/time formatters in every other client file.
 
-The `Reviewer` card (`ReviewerGroup`) closes General, with the same `this machine` pill: which model and effort review a change, `Same for all groups`
+The `Reviewer` card (`ReviewerGroup`) follows the Time zone card and closes General, with the same `this machine` pill: which model and effort review a change, `Same for all groups`
 (one `Model` and `Effort`) or `Big and small groups` (two pairs and the changed-line limit under which a group takes the small pair). It reads and writes
 `settings/review.json` through `GET`/`POST /api/settings/review` (`useReviewSetting`), saving on every change; the edit shows at once from an optimistic copy,
 saves go one POST at a time with edits made meanwhile coalesced into one queued POST (the server writes in arrival order, bug #508),
@@ -591,8 +591,8 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   A repo the token cannot read (`forbidden` or `not-found`, `splitReach` in `lib/pr-layouts.ts`) is handed to no layout and left out of
   the band's `N open in M repos · polled <age>`: the toolbar says `N repos hidden — no access` and links `GitHub › Settings` (`onOpenSettings`, threaded from `App`), whose `Access` card
   (`GithubAccessGroup`, the hook's second mount) lists each with GitHub's `detail` and the token fix; a repo the token reads whose checks it may not
-  (`checksDetail`, a `FORBIDDEN` on `statusCheckRollup` alone) is drawn like any other with every PR's `checks` `unknown` and listed on that card under
-  `Checks not readable`; a rate-limited or `error` repo is transient, keeps its rows and is said once below the list as `Can't read · <repo> — <detail>` in
+  (`checksDetail`: a `FORBIDDEN` on `statusCheckRollup` alone, which the server's Actions and commit-statuses fallback could not read either) is drawn like any
+  other with every PR's `checks` `unknown` and listed on that card under `Checks not readable`; a rate-limited or `error` repo is transient, keeps its rows and is said once below the list as `Can't read · <repo> — <detail>` in
   every layout, never as a row.
   The layout is a `Segmented` in the band's trailing slot (`.prs-switch`, after the `Refresh` chip) offering `List` and `Cards` at every width
   (`PR_LAYOUT_OPTIONS`), stored per device (`PR_LAYOUT_KEY`; `parseLayout` reads anything but `cards` — an unknown word or a retired `inbox` or `matrix` — as
@@ -889,5 +889,5 @@ with the failure each one encodes. Not restated here.
     - client/src
     - shared/types.ts
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->
