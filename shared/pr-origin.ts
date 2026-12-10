@@ -42,6 +42,7 @@ export function parseOriginStamp(body: string | null): PrOrigin | null {
   let session: string | null = null;
   let sessionSeen = false;
   let machine: string | null = null;
+  let machineSeen = false;
   const items: PrOrigin['items'] = [];
   const seen = new Set<string>();
   for (const token of last.split(/\s+/)) {
@@ -55,7 +56,10 @@ export function parseOriginStamp(body: string | null): PrOrigin | null {
       sessionSeen = true;
       session = SESSION_ID.test(value) ? value : null;
     } else if (key === 'machine') {
-      if (machine === null && MACHINE.test(value)) machine = value;
+      // Same ambiguity as a second session key, whether or not either value is valid.
+      if (machineSeen) return null;
+      machineSeen = true;
+      machine = MACHINE.test(value) ? value : null;
     } else if (key === 'item') {
       if (seen.size >= MAX_ITEMS) continue;
       const parts = value.split(':');

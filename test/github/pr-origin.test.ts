@@ -44,6 +44,12 @@ describe('parseOriginStamp', () => {
   it('duplicate session key voids', () => {
     expect(parseOriginStamp(stamp('session=a session=b'))).toBeNull();
   });
+  it('duplicate machine key voids, both values valid', () => {
+    expect(parseOriginStamp(stamp('session=s1 machine=a machine=b'))).toBeNull();
+  });
+  it('duplicate machine key voids, first value invalid', () => {
+    expect(parseOriginStamp(stamp('session=s1 machine=a@b machine=b'))).toBeNull();
+  });
   it('token with no = is ignored', () => {
     expect(parseOriginStamp(stamp('session=s1 junk machine=linux'))).toEqual({ session: 's1', machine: 'linux', items: [] });
   });
