@@ -131,8 +131,9 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   stopped the Run, and nothing changed — never `2`, `3`, `5` or `6`.
 - `skills/backlog-retro/tools/retro.mjs` — `backlog-retro`'s own CLI, and the only writer of `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`). It is the one
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
-  recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
-  them, once, refusing to overwrite.
+  recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`, else `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`; found by the session id —
+  one probe of the derived project slug, then a scan of every project directory, #707 — never by the slug alone), and its `record` command writes a sweep, the
+  session's labels and the report beside them, once, refusing to overwrite.
 - `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope`
   snapshots the tree (HEAD plus uncommitted and untracked work, without touching the index), diffs it against the merge base or — incrementally — against the
   last complete review of the branch, skips lockfiles and generated files, partitions the rest into groups with a reviewer model and effort each, and writes
@@ -471,5 +472,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: c75442aac888b5095ae6ddfc98abacfbd1581d99
 -->

@@ -71,6 +71,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `live.service.ts`    | `JiraLiveService` — the ticket–session link store, in memory and written through to MongoDB (`jiraLinks` and `jiraLinkPairs`, through `JiraLinksRepository`; phase 5a's map, persisted since the Jira sessions work, → [the link store](#the-link-store)); not `JiraService`, the spec's name for it |
 | `links.store.ts`     | the link store's FILE FORMAT — the version, the per-entry validators `readLink` and `readPair`, `parseLinksFile`, `jiraLinksFile` (`BM_JIRA_LINKS_FILE`), the first-boot import's source; no rule about what is kept |
 | `links.repository.ts` | the link store's MongoDB side — `jiraLinks` and `jiraLinkPairs`, the import, the load and the write-through |
+| `*.schemas.ts` | the Mongoose schemas beside each repository, no logic: `jira-config.schemas.ts` (`jiraBoards` and `jiraSkills`, `strict: false` with an `order`, plus the repo and repo-defaults models), `jira-links.schemas.ts` (the link store's two collections) and `mentions.schemas.ts` (dismissals, drafts, marks) |
 | `jira.controller.ts` | the twelve read routes (six, phase 5's `GET /prompt`, the repo/branch work's `GET /refs` and `GET /worktrees`, the sessions page's `GET /sessions`, and the board's `GET /statuses` (#679) and `GET /issue/:key/transitions` (#684)) — the other two of `/api/jira`'s fourteen reads are in `mentions.controller.ts` |
 | `jira-write.controller.ts` | the eleven POST routes — seven config writes (three in phase 2, the two skills routes in 5a, `/repo-defaults` in the repo/branch work, `/skills/order` in the skill-order work), the two sweeps that write nothing (`/sweep`, `/boards/sweep`) and the two issue writes (phase 3), each behind `SameOriginPostGuard` |
 | `mentions.controller.ts` | the mentions routes: `GET /mentions`, `GET /issue/:key/thread` and the six POSTs `/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft`, `/mentions/draft/discard` and `/mentions/reply` (→ [Mentions](#mentions-jira-mentions-phase-1-spec)) |
@@ -855,5 +856,5 @@ another's links.
   sources:
     - server/src/jira
   kind: subsystem
-  verified: f73968e82cbfae9858012b3c3ee8204b46dce551
+  verified: c75442aac888b5095ae6ddfc98abacfbd1581d99
 -->

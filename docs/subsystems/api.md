@@ -661,6 +661,12 @@ rebinding, which satisfies that guard with two matching lies. Global rather than
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
 module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
 
+`outbound.util.ts` is the request helpers the outbound-calling modules (`agents/`, `tracker/`, `jira/`, `gitlab/`) share, so a fix lands once and not per hand
+copy: `numberHeader` and `transportMessage` (a negative `retry-after` read as absent; undici's `cause` appended to a bare `fetch failed`), `boundedWait` (a
+sweep route's bound — it answers whether the sweep settled in time and never rejects), `startDeadline` + `raceDeadline` (the one timer-and-`AbortController`
+race the five outbound clients each used to copy: the signal aborts first, then `expired` rejects with the caller's own `makeError()`) and `releaseBody` (hands
+a socket back from a response nobody will read). Pure — no Nest and no `fetch` of its own — and not a fifth outbound-calling module.
+
 ### `database/` — the state store
 
 Not an outbound-calling module: it connects to the one MongoDB the compose stack runs (or a host `mongod`) and nothing else. Mongoose through `@nestjs/mongoose`; one
@@ -761,5 +767,5 @@ origin guard, the derive-never-accept rule for dispatch, and the watchdog's armi
   sources:
     - server/src
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: c75442aac888b5095ae6ddfc98abacfbd1581d99
 -->

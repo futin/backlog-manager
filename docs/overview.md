@@ -56,8 +56,9 @@ MongoDB holds the server's settings and Jira state (api.md's Database section); 
 
 The `settings/` row is the one exception to the direction of travel: everything else under `~/.backlog-manager` flows tool → server, and the control file — one
 per project, holding a pause request or a stop request (bug-39) — flows server → tool. The retro home travels nowhere at all — one tool writes it and the same tool reads it back on the next sweep. The run file's own single-writer
-guarantee is untouched by it. `settings/` holds what the server writes for a tool to read: `tick.json`, the tick breaker's halt threshold, the tick's default plan-review and open-PR caps (a job's
-`--max-plans` / `--max-prs` flag still wins) and per-project resets, which travels
+guarantee is untouched by it. `settings/` holds what the server writes for a tool to read: `tick.json`, the tick breaker's halt threshold, the tick's default
+plan-review, open-PR and five-hour usage caps (a job's `--max-plans` / `--max-prs` / `--max-usage` flag still wins), the low-risk auto-merge switch
+and per-project resets, which travels
 server → tool like the control file: the server writes it through two guarded routes (`POST /api/ticks/config` and `/reset`), and `tick.mjs` only reads it.
 In `settings/` too sits `review.json`, which model and effort review a change, written by the server alone
 through `POST /api/settings/review` and read by `review.mjs` — server → tool, like `tick.json` ([subsystems/api.md](subsystems/api.md#settings--the-reviewer)).
@@ -183,7 +184,8 @@ Moved from CLAUDE.md on 2026-11-02, which now keeps one line per seam.
 
 The mechanism lives in the subsystem docs linked below, the reasoning behind every rule in [docs/subsystems/invariants.md](subsystems/invariants.md).
 
-- `server/src/` — Nest, every route under `/api`: `health/`, `items/` (items, projects, item bodies, `uncommitted`, the read-only claim and `held` lookups, the item-source
+- `server/src/` — Nest, every route under `/api`: `health/`, `database/` (the MongoDB state store: connection, the 503 `database unavailable` filter, the
+  one-time import of the old settings files), `items/` (items, projects, item bodies, `uncommitted`, the read-only claim and `held` lookups, the item-source
   adapters, and the ten guarded write routes in `items-write.controller.ts`, which with `abort` (in `agents/`) are the ONLY writes this server makes to
   anybody's items), `agents/` (the dashboard calls — the item `abort` among them — plus the run watchdog, `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link` and `/jira-unlink`,
   and the 15 s / 60 s reconciler that keeps the Jira link store honest, the board's PR conflict resolve — `POST /api/agents/dispatch-pr-resolve`, which starts
@@ -285,5 +287,5 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: c75442aac888b5095ae6ddfc98abacfbd1581d99
 -->
