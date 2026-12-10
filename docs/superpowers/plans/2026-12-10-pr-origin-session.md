@@ -96,13 +96,16 @@ unchanged: no URL is ever written to GitHub. The spec's §2 now says this (spec 
 - [ ] **Step 1: Failing tests** in `backlog.test.mjs` (spawn the CLI with an explicit env, as the file's other env-sensitive cases do):
   - `pr-stamp prints the stamp` — env `CLAUDE_CODE_SESSION_ID=s1`, `BM_MACHINE_NAME=linux` → stdout `'\n<!-- backlog-manager:origin session=s1 machine=linux -->\n'`.
   - `pr-stamp appended to a body with no final newline still parses as its own line` — `'## What\'s new\n\n- x'` + stdout: the last line is the stamp.
-  - `pr-stamp without a session prints nothing` — stdout `''`, exit 0.
+  - `pr-stamp without a session prints nothing` — `CLAUDE_CODE_SESSION_ID` unset, run outside any git repo → stdout `''`, exit 0 (no request, no
+    project root, never the `sessionIdentity()` fallback).
+  - `pr-stamp with an out-of-charset session prints nothing` — `CLAUDE_CODE_SESSION_ID='andreja@mac'` → stdout `''`.
   - `pr-stamp --item 7:s7` — stdout ends `item=7:s7 -->\n`.
   - `pr-stamp --item bad` — exit 1, stderr names the usage.
 - [ ] **Step 2: Run** them — FAIL.
 - [ ] **Step 3: Implement** the verb. In both `pr-mode.md` files, add one line to the body recipe: after writing `<tmp>/pr.md`, run
   `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md` — last, after every section, with one sentence on why (the board's
-  PR card links to the session; the line is an HTML comment and carries only the session id and `BM_MACHINE_NAME`). Document the verb in `skills.md`.
+  PR card links to the session; the line is an HTML comment and carries only the session id and `BM_MACHINE_NAME`), and: any non-zero exit → open the PR
+  unstamped. Document the verb in `skills.md`.
 - [ ] **Step 4: Run** `node --test skills/backlog/tools/backlog.test.mjs` — PASS.
 - [ ] **Step 5: Commit** `feat(skills): execute and groom stamp their PR with the session`.
 
@@ -166,6 +169,8 @@ Resolution rule (spec §2): `view === null` → `null`. `origin.machine` non-nul
   - `no session key` — `<!-- backlog-manager:origin machine=linux -->` → `null`.
   - `bad item is dropped, the rest kept` — `item=3:s/3 item=5:s5` → `items: [{ id: '5', session: 's5' }]`.
   - `parser caps and dedupes items` — 52 `item=` keys, ids `0`…`50` plus a second `item=7:other` → 50 items, `7` carries its first session.
+  - `duplicate session key voids` — `session=a session=b` → `null`.
+  - `token with no = is ignored` — `… session=s1 junk machine=linux -->` → `{ session: 's1', machine: 'linux', items: [] }`.
   - `invalid machine dropped, stamp kept` — `machine=a b` is not one token, so use `machine=a@b` → `{ session, machine: null, … }`.
   - `65-char item id dropped` — `item=<65 a's>:s` → `items: []`.
   - `malformed last stamp voids` — a valid stamp, then a later stamp line with `session=a/b` → `null`.

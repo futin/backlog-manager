@@ -41,7 +41,10 @@ One line, appended last to the PR body:
 Grammar, written and parsed alike: a session id (`session`, and an item's) is `[A-Za-z0-9-]{1,128}`; `machine` is `[A-Za-z0-9._-]{1,64}`; an item id is
 `[A-Za-z0-9-]{1,64}`; at most 50 `item=` keys, a duplicate item id keeps its first. The writer omits a `machine` or `item` value outside its charset; the
 parser rejects the whole stamp (`null`) when `session` is missing or outside its charset, and drops an invalid `machine` or `item` key. A PR body is
-public and anyone can write one, so nothing outside these shapes ever reaches an `href`.
+public and anyone can write one, so nothing outside these shapes ever reaches an `href`. More parser rules: a duplicate `session=` or `machine=` key →
+`null`; past 50 `item=` keys the rest are dropped; a token with no `=` or an unknown key is ignored; key order is free; the LAST whole-line stamp outside a
+fence is the one parsed, and when it is malformed the answer is `null`, never an earlier stamp. The writer emits no stamp at all when `session` fails its
+charset, and reads `CLAUDE_CODE_SESSION_ID` directly — never `backlog.mjs`'s `sessionIdentity()`, which falls back to `<user>@<hostname>`.
 
 - `session` — the session that opened the PR: `CLAUDE_CODE_SESSION_ID` of the execute/groom session. For an orchestrate run PR, the run file's
   `run.driver.sessionId`, else `CLAUDE_CODE_SESSION_ID` of whichever session runs `pr-draft` (it runs lease-free, from an aborting session too).
@@ -55,7 +58,9 @@ public and anyone can write one, so nothing outside these shapes ever reaches an
   stamp's grammar needs a `session`. A merged item whose `sessionId` is `null` is left out; a retried item carries the id the run file holds now.
 
 **One format, two byte-identical copies.** `skills/backlog/tools/origin-stamp.mjs` writes the line; a `backlog.mjs pr-stamp [--item <id>:<session>…]`
-verb prints it, and `backlog-execute` / `backlog-groom`'s `pr-mode.md` append its output to `<tmp>/pr.md` before `gh pr create`. A skill's `tools/` may
+verb prints it, and `backlog-execute` / `backlog-groom`'s `pr-mode.md` append its output to `<tmp>/pr.md` before `gh pr create`. The verb makes no
+request and needs no project root: it prints `\n<stamp>\n` and exits 0, or prints nothing and exits 0 when there is no stamp; a usage error exits 1.
+`pr-mode.md` treats any non-zero exit as "open the PR unstamped" — the stamp never blocks a PR. A skill's `tools/` may
 never import another's (`.claude/rules/tracker.md`), so `skills/backlog-orchestrate/tools/origin-stamp.mjs` is a TWIN — byte-identical, pinned equal by
 a node test, as `drift-lib.mjs` is (`docs/subsystems/skills.md`) — and `orchestrate.mjs`'s `prBody` calls it in process. No child process, so no failure
 mode beyond the module's own.
@@ -95,7 +100,9 @@ F futin · ⑂ execute/109 → main · opened 25m ago · session ↗ (Home)
 ```
 
 - Link text: `session ↗` when the view lists no remote; `session ↗ (<label>)` otherwise — `view.home.label` (default `Home`) or the remote's `name`. The
-  client decides from the dashboards view it already holds.
+  GitHub page mounts `useDashboards()` (`client/src/hooks/useDashboards.ts`, today mounted by Settings, the board and Runs) once in `PullRequestsView`
+  and passes its `view` down. Until the first read lands — and whenever it has never succeeded — `view` is `null` and the row draws the unresolved plain
+  text; the link appears on the next render once it loads. No separate loading state: the plain text is already the honest answer.
 - Machine unresolved → plain text `session <short>` where `<short>` is `shortSession(id)` (`client/src/lib/tracker.ts`, the first 8 characters), with
   `title` exactly `session <full id> on <machine>` — or `session <full id>, machine not recorded` when `machine` is `null`.
 - Orchestrate run PR with `items` → the link opens the driver; a disclosure lists one `item <id> ↗` per item, the id as the stamp holds it (`item 109 ↗`,
