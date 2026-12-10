@@ -85,6 +85,17 @@ describe('callStats', () => {
     expect(current?.tallies).toEqual([{ route: 'GET /repos/:repo/labels', repo: 'futin/x', calls: 1, notModified: 0 }]);
   });
 
+  it('keeps one window while the reset wobbles by a second, as GitHub does', async () => {
+    const resets = [1_000, 1_001, 1_000, 1_001];
+    const impl = (async () =>
+      new Response('[]', { status: 200, headers: { 'x-ratelimit-remaining': '10', 'x-ratelimit-reset': String(resets.shift()) } })) as unknown as typeof fetch;
+    const client = new GithubClient(impl);
+    for (let i = 0; i < 4; i++) await client.issues('futin/x', { token: TOKEN });
+    const { current, previous } = client.callStats().rest;
+    expect(previous).toBeNull();
+    expect(current?.total).toBe(4);
+  });
+
   it('counts nothing for a transport failure: no request reached GitHub', async () => {
     const client = new GithubClient((async () => {
       throw new Error('boom');

@@ -593,7 +593,10 @@ export class GithubClient {
   private tally(method: string, url: string, pool: Pool, status: number): void {
     const rate = pool === 'graphql' ? this.lastGraphqlRate : this.lastRate;
     const slot = this.windows[pool];
-    if (slot.current === null || (rate.reset !== null && slot.current.reset !== rate.reset)) {
+    // A new window only when the reset moves FORWARD by more than `WINDOW_JITTER_S`: GitHub's `x-ratelimit-reset` wobbles by a second between answers
+    // inside one window (…664, …665, …664 on 2026-12-10), and rotating on any difference threw the tally away on every wobble.
+    const fresh = rate.reset !== null && (slot.current?.reset ?? null) !== null && rate.reset > (slot.current!.reset as number) + WINDOW_JITTER_S;
+    if (slot.current === null || fresh) {
       if (slot.current !== null) slot.previous = slot.current;
       slot.current = { reset: rate.reset, limit: rate.limit, remaining: rate.remaining, total: 0, tallies: new Map() };
       slot.warned = false;
@@ -620,6 +623,9 @@ export class GithubClient {
     }
   }
 }
+
+/** How far GitHub's `x-ratelimit-reset` may drift inside one window, in seconds, before `tally` reads it as a new window. Windows are an hour apart. */
+export const WINDOW_JITTER_S = 60;
 
 /** A pool's rate window as `tally` keeps it; `CallWindow` is its read-only view. */
 interface Window {
