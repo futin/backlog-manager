@@ -1,0 +1,1011 @@
+{
+  "schema": 1,
+  "runId": "20261210T150732-1986933",
+  "repo": "/Users/andrejajevtic/Documents/custom-projects/backlog-manager",
+  "scope": ".",
+  "commit": "1986933b4d89983ce0857a7b5dbb89ab42777e4f",
+  "date": "2026-12-10",
+  "tier": "deep",
+  "serial": false,
+  "mode": {
+    "docs": {
+      "mode": "delta"
+    }
+  },
+  "dims": {
+    "run": [
+      "docs"
+    ],
+    "skipped": [
+      {
+        "dim": "architecture",
+        "reason": "not requested"
+      },
+      {
+        "dim": "fe-be",
+        "reason": "not requested"
+      },
+      {
+        "dim": "db",
+        "reason": "not requested"
+      },
+      {
+        "dim": "runtime",
+        "reason": "not requested"
+      },
+      {
+        "dim": "tests",
+        "reason": "not requested"
+      },
+      {
+        "dim": "bugs",
+        "reason": "not requested"
+      },
+      {
+        "dim": "security",
+        "reason": "not requested"
+      }
+    ]
+  },
+  "priorReport": "/Users/andrejajevtic/.audit-manager/improve/20261210T135454-docs-3ab4e21/wt-r3/audits/2026-12-10-audit-2.md",
+  "reportPath": "/Users/andrejajevtic/.audit-manager/improve/20261210T135454-docs-3ab4e21/wt-r3/audits/2026-12-10-audit-3.md",
+  "overall": {
+    "grade": "C",
+    "bump": false,
+    "score": 72
+  },
+  "census": {
+    "files": 1257,
+    "loc": {
+      "total": 357569,
+      "source": 107101,
+      "docs": 10160
+    },
+    "topLanguages": [
+      [
+        "ts",
+        138447
+      ],
+      [
+        "tsx",
+        86611
+      ],
+      [
+        "mjs",
+        50934
+      ],
+      [
+        "md",
+        40717
+      ],
+      [
+        "json",
+        22418
+      ]
+    ],
+    "deadCode": {
+      "applicable": true,
+      "tools": {
+        "knip": "ran",
+        "jscpd": "ran"
+      }
+    },
+    "stamps": []
+  },
+  "notCovered": [
+    "Only `docs` was requested (improve loop round 3); the other seven dimensions were not run, and their 22 prior findings are carried `not re-checked — dimension not run`.",
+    "deep delta: docs skipped 1 file covered at its current version, not re-read this run",
+    "docs scope follows docs/.docs-sync.yml: 13 planned, 5 out-of-scope entries",
+    "docs layout (info, not graded): unaccounted: .github/pull_request_template.md is neither planned nor covered by an out-of-scope entry",
+    "docs layout (info, not graded): unaccounted: docs/workflows/remote-machine.md is neither planned nor covered by an out-of-scope entry"
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "docs": {
+      "grade": "C",
+      "score": 72,
+      "C": 0,
+      "I": 0,
+      "M": 4,
+      "buckets": {
+        "inScope": 13,
+        "changed": 10,
+        "dependents": 1,
+        "sample": 1,
+        "skipped": 1,
+        "dispatched": 12,
+        "read": 8,
+        "listed": 0,
+        "changedNotRead": 4,
+        "neverCovered": 4,
+        "oldestCoverage": "2026-12-10",
+        "readShare": 0.692,
+        "sampleOldest": "2026-12-10"
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261210T122521-7b97e6c-1",
+      "severity": "Important",
+      "dimensions": [
+        "db"
+      ],
+      "file": "server/src/database/migration.service.ts",
+      "line": 232,
+      "claim": "If Mongo comes back empty while the server keeps running, stores that were already ready are never re-imported, re-checked or re-sent. Data that only the server's memory still holds never reaches Mongo again, and at the next restart writes made after the loss get overwritten by the older `.migrated-*` copy",
+      "evidence": "`pass()` only imports `all.filter((s) => !s.ready)`. On a `connected` event after the volume is lost it rebuilds indexes for every store (comment at :233-235) but leaves `ready` stores alone, so the missing `migrations` row is not noticed. The links, pairs and mention-mark `WriteThrough`s (write-through.ts:84 `prime`, called only from the `load` hooks run by `finish` :406) keep a `sent` snapshot that says Mongo already holds every document, so `diff()` re-sends only what changed. Scenario: `docker compose down -v && up` while the host server runs. Jira links and dismissals that do not change afterwards are never rewritten. A later Settings save (watchdog, dashboards) creates a fresh `rev:1` document. At the next boot `importOne` finds no record and imports the newest `.migrated-*` copy (:291-299). `settingsImporter`'s `replaceOne(... rev: 1, upsert)` (settings-importer.ts:26) then silently reverts that save, and the unchanged links and dismissals are gone.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/database/migration.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-2",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/jira.ts",
+      "line": 26,
+      "claim": "Dead code left behind by the #742 cleanup. That PR deleted the POLL-meter cluster but kept the Jira calls meter's `fraction` and its ceiling constant. No component reads either one, and the tests still pin them, so a change to the ceiling changes nothing on screen and still passes",
+      "evidence": "JIRA_SWEEP_CALL_CEILING (jira.ts:26) is read only by callsReading (client/src/lib/jira-boards.ts:23). The only production caller of callsReading, jira-boards.ts:47, reads `.red` alone. `.fraction` and the constant are checked only in test/jira/jira-lib.test.ts:488-490. A grep of client/src/components and client/src/hooks finds no Meter fed from callsReading. The comment at tracker.ts:61,65 still says \"the chip's bar fraction, its overdue threshold ... all read\" TRACKER_CYCLE_MS, but its only readers are useTrackers.ts:94-153 and syncCycleMs (tracker.ts:82). (Follow-up to the fixed tracker.ts:252 finding.)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/jira.ts"
+        },
+        {
+          "path": "client/src/lib/jira-boards.ts"
+        },
+        {
+          "path": "test/jira/jira-lib.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-3",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 61,
+      "claim": "The module header states an invariant that no longer holds. It says this is \"the only file in this app that makes an outbound call\", and launch() says the /api/spawn call must not split into \"two slightly different tellings\". Yet a second /api/spawn caller exists, and it maps statuses differently: a bad BM_AGENTS_TOKEN reaches the browser as a 401 from one route and is kept as the dashboard's own 401 on the other",
+      "evidence": "`fetch(` appears in 7 files under server/src/agents: agents.service.ts:1814, jira-dispatch.service.ts:593, dashboard-sessions.util.ts:41/114/219, session-stop.util.ts:19, dashboard-status.service.ts:204, dashboards/usage.service.ts:78 and dashboards/remote-board.util.ts:51. jira-dispatch.service.ts:593-606 (openDesktop) POSTs /api/spawn again and throws with `res.status` unchanged. agents.service.ts:1840 limits pass-through to 400-499 and maps every other status to 502. Its own comment says a relayed dashboard 401 \"reads as the reader's problem\", and openDesktop's docstring lists 501/400/409/429/500 but never mentions 401.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-4",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 823,
+      "claim": "Two hand-kept copies of `apiRequest` handle a connection that dies mid-body differently. jira.mjs's copy calls itself \"A copy of backlog.mjs's `apiRequest`\" and turns this case into exit 3, because a POST may already have landed. backlog.mjs re-throws the raw error. Each `cmd*` catch re-throws anything that is not a BacklogError (e.g. :1145, :2166), so `await main()` (:3892) rejects. Node then prints a stack trace and exits 1, and this file reserves exit 1 for \"the store said no\" (:745). So a calling skill reads a write that may have landed as a refusal it can retry. No test or guard ties the two copies together.",
+      "evidence": "backlog.mjs:820-824: `text = await res.text()` / `catch (e) { if (isAbortTimeout(e)) throw new BacklogError(...API_TIMEOUT_CODE); throw e }`. jira.mjs:141-147 has the same block, but it ends `throw unreadable(res)` (exit 3), with the comment \"The request reached the server — a POST may already have landed — so this is `3`, never `5` (\"not running\") or `1`\". api-call.mjs:165 (`if (!isTimeout(e)) throw e;`) is a third copy that behaves like backlog.mjs. backlog.mjs:745-746 says 1 means \"the store said no\". `grep \"mid-body|res.text()\"` finds nothing in backlog.test.mjs or jira.test.mjs, and no test/guards/*-twin suite covers apiRequest.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-5",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/service-status.ts",
+      "line": 100,
+      "claim": "The client ignores `GitlabStatus.reason` for the `unconfigured` state and writes its own copy of the server's setup sentences, so the two sides can drift apart",
+      "evidence": "server/src/gitlab/env.util.ts:24-25 builds NOT_SET_DETAIL and MALFORMED_SITE_DETAIL from `GITLAB_ENV`, and poller.service.ts:350 sends them as `reason: env.detail`. service-status.ts:100 hard-codes the same two strings ('set BM_GITLAB_SITE and BM_GITLAB_TOKEN in .env and restart' / 'BM_GITLAB_SITE must be a hostname…'), so renaming a variable in GITLAB_ENV leaves the Sources row telling the user to set a variable that no longer exists",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/service-status.ts"
+        },
+        {
+          "path": "server/src/gitlab/env.util.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-6",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/service-status.ts",
+      "line": 65,
+      "claim": "`jiraDown` and `githubDown` type the access value as plain `string` instead of the shared unions, so a renamed access member compiles cleanly and silently changes the pill colour",
+      "evidence": "`jiraDown = (access: string)` (line 65) and `githubDown(…, accesses: readonly (string | null)[])` (line 59) compare against the literals 'ok' and 'rate-limited'. The shared `JiraAccess` (shared/types.ts:955) and `ProjectSummary['access']` (shared/types.ts:501) are not used, so renaming 'rate-limited' in shared/types.ts would not fail typecheck: a rate-limited source would show red (\"down\") instead of amber",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/service-status.ts"
+        },
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-7",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/tracker/tracker.controller.ts",
+      "line": 67,
+      "claim": "`POST /api/github/sweep` uses two different refusal-body keys on one route: `{ message }` for 409/429 and `{ error }` for 400/404. No shared type defines the refusal shape, so the client has to special-case it by hand",
+      "evidence": "tracker.controller.ts:67,69 throw `{ message: ... }` while :62,:68 throw `{ error: ... }`, and every other write route here answers `{ error }`. client/src/lib/sweep.ts:24-25 reads `message` first, then falls back to `errorOf` (which only reads `error`). Any other client caller that uses `errorOf` alone would replace the 409 \"GitHub is not being polled\" text with a generic fallback",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/tracker/tracker.controller.ts"
+        },
+        {
+          "path": "client/src/lib/sweep.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-8",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/ticks.ts",
+      "line": 15,
+      "claim": "The `POST /api/ticks/config` request shape `TickConfigPatch` is written out separately on the client and the server instead of living in `shared/types.ts`, and the controller keeps a third, separate copy of the key list. A key added on the client side typechecks but the server silently drops it",
+      "evidence": "client/src/lib/ticks.ts:15 and server/src/tick/tick.service.ts:22 each declare `type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge' | 'maxUsage'>>`. server/src/tick/tick.controller.ts:24-28 lists the accepted keys a third time, and per tick.controller.ts:18 \"an unknown key beside a known one is ignored\", so the save answers 200 with nothing changed",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/ticks.ts"
+        },
+        {
+          "path": "server/src/tick/tick.service.ts"
+        },
+        {
+          "path": "server/src/tick/tick.controller.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-9",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/jira-write.controller.ts",
+      "line": 236,
+      "claim": "The request bodies for `POST /api/jira/issue/assign` (`{ key }`), `/issue/transition` (`{ key, transitionId }`), `/repos` (`{ project, paths }`, config.util.ts:356) and `/skills/order` (`{ ids }`) are defined only by the server's inline parsing. None of them has a shared type, unlike `JiraBoardWrite`/`JiraSkillWrite`",
+      "evidence": "client/src/lib/jira-api.ts:179 `postJiraWrite(path, body: Record<string, string>)` accepts any keys. useJiraMoves.ts:108 and JiraTicketBody.tsx:212 build `{ key, transitionId }` by hand, JiraReposGroup.tsx:105 posts a plain `{ project: key, paths }`, and JiraSkillsGroup.tsx:230 posts `{ ids }`. If a field is misspelled (`transitionID`) or the server renames one, both sides still compile, and the mismatch shows up only as a runtime 400 (`transitionId must be a non-empty string`).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/jira/jira-write.controller.ts"
+        },
+        {
+          "path": "client/src/lib/jira-api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-10",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/mentions.controller.ts",
+      "line": 233,
+      "claim": "The bodies of the mentions write routes (dismiss/restore `{ key, commentIds }`, draft/discard `{ key }`) are untyped on both sides. The server reads `commentIds` through an inline cast, and the client sends `body: object`",
+      "evidence": "client/src/lib/jira-api.ts:399 `postJiraMentions(path, body: object)` and client/src/hooks/useJiraMentions.ts:183 `write(path, body: object)` let any object through. `JIRA_MENTIONS_DISMISS_MAX` is already in shared/types.ts, but the body shape it bounds is not. If the field is renamed on either side, nothing fails at compile time, and Dismiss only fails at runtime with a 400 `commentIds must be 1 to N comment ids`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/jira/mentions.controller.ts"
+        },
+        {
+          "path": "client/src/lib/jira-api.ts"
+        },
+        {
+          "path": "client/src/hooks/useJiraMentions.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-11",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/DashboardSheet.tsx",
+      "line": 94,
+      "claim": "The Dashboards sheet's Label and Account fields don't know the server's length limits, so a save that is too long only fails after the POST",
+      "evidence": "The limits `LABEL_MAX = 24` and `ACCOUNT_MAX = 40` exist only on the server (server/src/agents/dashboards/dashboards-file.util.ts:36-37; checked at dashboards.service.ts:253,259 and dashboards-file.util.ts:119). The Label/Account `Field`s (DashboardSheet.tsx:94-107 and the remote sheet's Account field at ~214) have no maxLength, and the `why`/`canSave` gates (lines 64, 133-140) check only models and efforts. So typing a 25-character label enables Save and gets back a 400 \"label must be 1–24 characters\". Other settings cards avoid this by reading their limits from shared files (REVIEW_SMALL_MAX_LINES_* in ReviewerFields.tsx:4, TICK_USAGE_LIMITS in TickGroup.tsx:156).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/components/settings/DashboardSheet.tsx"
+        },
+        {
+          "path": "server/src/agents/dashboards/dashboards-file.util.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-12",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 4768,
+      "claim": "The `worktree` verb's `git worktree add` (and the base-tree create at :4560) runs with no `timeout`, so a stalled checkout leaves the unattended orchestrator driver blocked with no end. This is the drain job that runs one item per worktree, and it fails on the first item whose checkout stalls, whatever the data size.",
+      "evidence": "`spawnSync('git', ['-C', root, ...addArgs], { encoding: 'utf8' })` sets no timeout. A worktree checkout runs the repo's post-checkout hook and any smudge filter, such as a git-lfs download over the network. If either hangs (dead LFS remote, credential prompt), this synchronous process blocks forever while it holds the run's driver lease. The same file bounds its other network-touching git calls: `PULL_TIMEOUT_MS` 60 s at :3278, `LS_REMOTE_TIMEOUT_MS` 15 s at :3351 with `GIT_TERMINAL_PROMPT: '0'`, and `API_CALL_SPAWN_TIMEOUT_MS` at :141.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-13",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/hooks/useCoalescedFetch.ts",
+      "line": 39,
+      "claim": "Every board poll (items/projects, GitLab, Jira board, agents, orchestrator runs) stops for good after one request that never settles, because no client fetch has a timeout and the next poll is only scheduled once the current request finishes",
+      "evidence": "The poller wraps `task` with no abort or deadline. lib/coalesced-poll.ts schedules the next timer only in `settled` after `p.then(settled, settled)`, and while `flight` is still out every mount, focus or refresh trigger queues behind it. A grep of client/src finds no `AbortSignal` or `signal:` anywhere. So one request that never answers (for example a phone on the Tailnet publish whose connection drops silently) leaves that hook's data frozen with no error shown until the page is reloaded. This applies at any data size.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/hooks/useCoalescedFetch.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-14",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/hooks/useJiraMentions.ts",
+      "line": 109,
+      "claim": "The Mentions poll stops when one GET /api/jira/mentions never answers: its single timer is set again only inside the fetch's then/catch, and focus does not help because `reload` only starts another unbounded fetch",
+      "evidence": "Lines 113-115 and 120-121 are the only places that call `setTimeout(reload, …)`, and both run after `fetchJiraMentions()` settles. That fetch has no deadline, so a request that never answers means no more mentions refresh and no 15 s reply-draft re-read (JIRA_REPLY_REREAD_MS). The modal can then show \"Drafting a reply\" indefinitely. This applies at any data size.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/hooks/useJiraMentions.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-26",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/poller.service.ts",
+      "line": 1169,
+      "claim": "After each restart, the first tracker sweep downloads every issue and every comment the repo has ever had, including closed issues. It reads one page at a time and one repo at a time, and nothing caps how long this takes. Until the sweep reaches a repo, that repo's board items, claims and remote runs stay empty.",
+      "evidence": "Unchanged since last report. On a cold start `sinceFor(state.hwm)` and `sinceFor(state.commentsHwm)` are both null (:1169, :1229). `issues()` asks for `state=all` (github.client.ts:190). The page loops at :1195 and :1234 run until GitHub sends no next page, and the comment at :1166 says this is \"unbounded on purpose (#712)\".",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/poller.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-15",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 509,
+      "claim": "Each time someone opens the orchestrator archive view (`GET /api/orchestrator/archive`), the server reads and JSON-parses every run file ever archived, one file at a time, with no cache and no cap. Nothing deletes archived run files, so the view gets slower with every run for as long as the install lives.",
+      "evidence": "`archive()` loops over every project dir and calls `readOneRunAsync` once per `runs/*.json` file (:532-547). The comment at :239-241 says \"The archive grows with every run and nothing prunes run files (only sidecar directories, `pruneArchivedSidecars`) … 288 files, ~2.8 MB on one machine … Still read fresh per request.\" The 5 s runs poll also lists the same growing `runs/` dirs with synchronous `readdirSync`, through `countPastRuns` (:198, :444) and `localRunIds` (:497).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-3",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/remote-runs.service.ts",
+      "line": 77,
+      "claim": "Every open board polls `GET /api/orchestrator/runs` every 5 s, and each poll rebuilds the remote-runs list from scratch. It lists every project's archived-run directory and re-parses every claim and attention comment in every connected repo's cache. The cost grows with all run and claim history, never shrinks, and is paid again per poll per tab with no cache.",
+      "evidence": "orchestrator.controller.ts:94 calls `remoteRuns.list(now)` on every runs read. :77 calls `orchestrator.localRunIds()`, which runs `readdirSync`/`readFileSync` on each project's run.json and lists `runs/` (orchestrator.service.ts:446-472). :88 sends `poller.comments(repo)`, which holds every claim comment since the cold sync, through `deriveRemoteRuns` → `claimsByIssue` → `parseClaim` per comment (claim.ts:327-339). It then scans the comments again for attention entries (remote-runs.util.ts:383-391). Nothing is memoised on a cache version or `polledAt`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/remote-runs.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-16",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/runs/runs-mode.test.ts",
+      "line": 10,
+      "claim": "Mirror-case gap on the stored-mode guard. The test \"accepts exactly the three modes\" checks only 'runs', 'watchdog' and 'ticks', but the union now has four members. Nothing asserts `isRunsMode('settings') === true`, so a guard that drops 'settings' (for example a hard-coded three-item list replacing the `RUNS_MODES.includes` call) would pass every test. With that change, `useRunsMode`'s persisted store (client/src/hooks/useRunsMode.ts:23) would quietly send someone who left the page on Settings back to 'runs'.",
+      "evidence": "client/src/lib/runs-mode.ts:35 `RUNS_MODES = ['runs', 'watchdog', 'ticks', 'settings']`; test lines 11-13 call isRunsMode only on runs/watchdog/ticks; line 25 pins the array but never runs the guard on 'settings'.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "test/runs/runs-mode.test.ts"
+        },
+        {
+          "path": "client/src/lib/runs-mode.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-17",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/orchestrator/pause-control.test.ts",
+      "line": 81,
+      "claim": "Mirror-case gap on how readPauseRequest reads `kind`. `kind` is passed through only when it is 'stop' or 'pause'. Any other value is dropped so the file reads as a pause instead of being refused (server/src/orchestrator/pause-control.util.ts:139). No test writes a control file with an unrecognised `kind`, and the only well-formed read case (:81) has no `kind` at all. So a change that refuses the whole file, which turns a hand-edited request into no request, would stay green.",
+      "evidence": "In pause-control.test.ts, `kind` appears only in the writer's expectation (:136-139). No test anywhere writes a `kind` other than 'stop' or 'pause' (grep finds none), and test/agents/agents-stop.test.ts only round-trips the two valid words.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "test/orchestrator/pause-control.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T150732-1986933-1",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 61,
+      "claim": "Under \"Host only\", the doc says the host ports move through `BM_API_PORT` / `BM_WEB_PORT` in `.env`. A host-run `pnpm run dev` / `pnpm run dev:web` never reads those two variables. Following the doc to move the API off 4322 changes nothing on the host.",
+      "evidence": "server/src/main.ts:7 `const PORT = Number(process.env.PORT) || 4322;` and vite.config.ts:4,13 read `PORT` / `WEB_PORT`. `BM_API_PORT` / `BM_WEB_PORT` appear only in docker-compose.yml:175,259 publish mappings (and scripts/tailnet.mjs:105); .env.example:29-30 itself calls them \"Host-side ports for `docker compose up`\".",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md",
+          "v": "41de58b1a67e485d4756d08995d47e1ace951a7e"
+        },
+        {
+          "path": "server/src/main.ts"
+        },
+        {
+          "path": "vite.config.ts"
+        },
+        {
+          "path": "docker-compose.yml"
+        },
+        {
+          "path": "scripts/tailnet.mjs"
+        },
+        {
+          "path": ".env.example"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T150732-1986933-2",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 22,
+      "claim": "The doc says \"Everything in `.env.example` is commented out and documents its own default\". It is not: the file sets `PORT` live, so `cp .env.example .env` pins the API port.",
+      "evidence": ".env.example:5 `PORT=4322` (uncommented), which server/src/main.ts:7 and vite.config.ts:4 read.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md",
+          "v": "41de58b1a67e485d4756d08995d47e1ace951a7e"
+        },
+        {
+          "path": ".env.example"
+        },
+        {
+          "path": "server/src/main.ts"
+        },
+        {
+          "path": "vite.config.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T150732-1986933-3",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/releases.md",
+      "line": 4,
+      "claim": "The doc says the release workflow cuts tags \"on every releasing merge into `main`\". The workflow is a nightly rollup plus manual dispatch, and a merge releases nothing by itself. This contradicts ci.md §Releases.",
+      "evidence": ".github/workflows/release.yml triggers only on `schedule: cron '17 4 * * *'` and `workflow_dispatch`, with `mode: rollup`. docs/workflows/ci.md:101 says \"A merge into `main` releases nothing by itself\", and ci.md:106 says \"One version per run\".",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/releases.md",
+          "v": "87471ba12cb5b8a96953fa677f854d1bb9551e21"
+        },
+        {
+          "path": "docs/workflows/ci.md",
+          "v": "7f2d5bbbe4832873c72c9a91bf92d17d63197919"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T150732-1986933-4",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 852,
+      "claim": "The Tests section says `jira-links-env.ts` gives each test its own `BM_JIRA_LINKS_FILE` \"so … no case inherits another's links\". That is the pre-Mongo rationale that development.md:121-124 was already corrected away from. It also leaves out that the helper now isolates `BM_JIRA_MENTIONS_FILE` too.",
+      "evidence": "test/helpers/jira-links-env.ts:6-7 says \"The file is only the link store's first-boot import source now (the store is Mongo), but the import reads it and renames it once imported\". :19 also sets `process.env.BM_JIRA_MENTIONS_FILE`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md",
+          "v": "5edb7ba6064d392b3fd61ee47628796e4450224e"
+        },
+        {
+          "path": "test/helpers/jira-links-env.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-24",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 433,
+      "claim": "README's Core table lists `BM_MONGO_PORT` and `BM_MONGO_URL` twice, and the two copies describe the same keys differently, so a reader cannot tell which row is current",
+      "evidence": "README.md:430-431 adds rows for `BM_MONGO_URL` (\"Compose sets its own (`mongo:27017`)\") and `BM_MONGO_PORT` (\"Move `BM_MONGO_URL` with it\"). README.md:433-434 repeats both keys in the opposite order with different wording (\"compose sets its own, `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`\", \"Set it only when `27018` is taken\"). Commits #766 and #768 each appear to have added one pair while fixing the same earlier finding (was README.md:403)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "51c9882b9606e93c87d32c2ebbdf2d87f2c7eed4"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T144140-870e04c-1",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 122,
+      "claim": "The Verification section says `test/helpers/jira-links-env.ts` points `BM_JIRA_LINKS_FILE` at a fresh temp path \"because the Jira link store is persisted and a second case would otherwise load the first case's links\". Since #749 the link store is MongoDB, and the file is only the first-boot import source. The doc also leaves out that the helper now isolates `BM_JIRA_MENTIONS_FILE` as well.",
+      "evidence": "test/helpers/jira-links-env.ts:6-8 says \"The file is only the link store's first-boot import source now (the store is Mongo), but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's file to whichever case imports next\". :17 also sets `process.env.BM_JIRA_MENTIONS_FILE`. docs/subsystems/jira.md:561-562 agrees that `settings/jira-links.json` is \"only the first-boot import's source\".",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md",
+          "v": "41de58b1a67e485d4756d08995d47e1ace951a7e"
+        },
+        {
+          "path": "test/helpers/jira-links-env.ts"
+        },
+        {
+          "path": "docs/subsystems/jira.md",
+          "v": "5edb7ba6064d392b3fd61ee47628796e4450224e"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T144140-870e04c-2",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 710,
+      "claim": "The client half of Run says the Escape section counts \"nine dialogs\". The Escape stack now holds ten dialogs, because `JiraReplyEditor` (#571) composes `ui/Modal`.",
+      "evidence": "test/guards/dialog-count-docs.test.ts:16-18 says \"The reply editor moved it to ten\", and :48 says \"the Escape rule reads ten dialogs\". docs/subsystems/invariants.md:2385 says \"all ten dialogs\", and docs/subsystems/board.md:279 says \"are the ten dialogs on the escape stack\". `git log -S\"nine dialogs\"` dates the jira.md wording from #532 (mentions page), which came before #571.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md",
+          "v": "5edb7ba6064d392b3fd61ee47628796e4450224e"
+        },
+        {
+          "path": "test/guards/dialog-count-docs.test.ts"
+        },
+        {
+          "path": "docs/subsystems/invariants.md",
+          "v": "7b4e7aad853b48aad2eef6c2ab2c3f0f621d6595"
+        },
+        {
+          "path": "docs/subsystems/board.md",
+          "v": "371f62d4899c9cc71538032acd93f41483705ba1"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T144140-870e04c-3",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/ci.md",
+      "line": 92,
+      "claim": "The ruleset section says publishing.md's \"commit, on main\" then `git push` becomes a PR. publishing.md no longer says that: its steps already commit on a branch and open a PR. The two docs now disagree about what publishing.md tells the reader.",
+      "evidence": "docs/workflows/publishing.md:14-20 reads \"# 1. commit, on a branch — main refuses a direct push (ci.md §The ruleset)\" and \"# 2. push the branch, open a PR, and squash-merge it once CI is green\". The quoted phrase \"commit, on main\" appears nowhere in publishing.md.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/workflows/ci.md",
+          "v": "7f2d5bbbe4832873c72c9a91bf92d17d63197919"
+        },
+        {
+          "path": "docs/workflows/publishing.md",
+          "v": "86b8137c4608e8a16c62117a97b9673c04030ef4"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-39",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 2745,
+      "claim": "In a tracker project, `move <id> done --outcome` with the file path missing, or with the flag misspelled (`--outcom f.md`), still closes the issue. It closes with no Outcome comment and exits 0. On a tracker that comment is the only place the verification record can go, so it is lost with nothing said.",
+      "evidence": "`outcomeFile = argv[i + 1]` is taken with no check that a value is there, and any other token is ignored without a word. Then `if (outcomeFile) payload.outcome = readTextFile(...)` (line 2758) skips the outcome when it is undefined, and `apiPost('state', payload)` closes the issue anyway. Other flags in the same file go through `readTextFile` exactly so that \"none of them silently sends an empty body\" (line 972).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-40",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 411,
+      "claim": "`runs()` treats every entry under `orchHome()` as a project dir, so the machine-wide `usage-hold.json` that `orchestrate.mjs` keeps in the same directory triggers a `run.json ... is unreadable` warning on every runs poll, forever",
+      "evidence": "The loop at 399-403 reads `join(root, name, 'run.json')` for every `readdirSync(root)` entry with no `isDirectory` filter. `usage-hold.util.ts:22` and `orchestrate.mjs:5924` both put `usage-hold.json` directly in `orchHome()`, and nothing deletes it (the only writer is the `renameSync` at orchestrate.mjs:6007). After the first usage-limit hold, each 5 s `runs()` call hits ENOTDIR and logs `orchestrator: run.json for \"usage-hold.json\" is unreadable or not valid JSON, skipping`. `archive()` warns the same way through `readOneRunAsync`, so the server log fills with a false corruption warning.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-41",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog-execute/tools/low-risk.mjs",
+      "line": 78,
+      "claim": "`isBookkeeping` drops every path under `backlog/` from the low-risk classification, including the config files `backlog/verify.json` and `backlog/source.json`, so a branch that changes them can still be called low-risk and auto-merged",
+      "evidence": "`classify` filters with `!isBookkeeping(entry)` (line 83) before the binary, deny, docs and test rules run, and the rule matches anything starting with `backlog/`. `backlog/verify.json` is the list of verification commands that orchestrate.mjs reads (1725, 6441). Scenario: a session removes a check from `backlog/verify.json` and edits a README. The diff is classified `{lowRisk:true, category:'docs'}`, and with `lowRiskAutoMerge` on it merges without review.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog-execute/tools/low-risk.mjs"
+        }
+      ]
+    }
+  ],
+  "cost": {
+    "agents": 2,
+    "auditors": {
+      "inputTotal": 4660187,
+      "input": 126,
+      "cacheRead": 4381404,
+      "cacheCreation": 278657,
+      "output": 23743,
+      "messages": 62
+    },
+    "skeptics": {
+      "inputTotal": 0,
+      "input": 0,
+      "cacheRead": 0,
+      "cacheCreation": 0,
+      "output": 0,
+      "messages": 0
+    }
+  },
+  "state": {
+    "basis": [
+      "20260906T000000-nogit",
+      "20261015T000000-nogit",
+      "20261015T000001-nogit",
+      "20261024T000000-nogit",
+      "20261031T000000-nogit",
+      "20261123T000000-nogit",
+      "20261129T000000-nogit",
+      "20261205T154112-11f01ec",
+      "20261209T201954-a724999",
+      "20261209T204836-002be80",
+      "20261210T122521-7b97e6c",
+      "20261210T144140-870e04c",
+      "20261210T150732-1986933"
+    ],
+    "overall": {
+      "grade": "B",
+      "score": 87,
+      "heldBy": "docs"
+    },
+    "dims": {
+      "architecture": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 97,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 3,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 512,
+        "readShare": 0.051,
+        "changedSince": 0
+      },
+      "fe-be": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 94,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 7,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 479,
+        "readShare": 0.123,
+        "changedSince": 0
+      },
+      "tests": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 98,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 2,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 782,
+        "readShare": 0.074,
+        "changedSince": 0
+      },
+      "docs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 72,
+        "grade": "C",
+        "C": 0,
+        "I": 0,
+        "M": 4,
+        "runId": "20261210T150732-1986933",
+        "commit": "1986933b4d89983ce0857a7b5dbb89ab42777e4f",
+        "tier": "deep",
+        "inScope": 13,
+        "readShare": 0.692,
+        "changedSince": 0
+      },
+      "bugs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 97,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 3,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 512,
+        "readShare": 0.195,
+        "changedSince": 0
+      },
+      "security": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 100,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 0,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 512,
+        "readShare": 0.025,
+        "changedSince": 0
+      },
+      "runtime": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 95,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 6,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 513,
+        "readShare": 0.144,
+        "changedSince": 0
+      },
+      "db": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 77,
+        "grade": "B",
+        "C": 0,
+        "I": 1,
+        "M": 0,
+        "runId": "20261210T122521-7b97e6c",
+        "commit": "7b97e6c32ff25eb759919a87de780605eea58613",
+        "tier": "deep",
+        "inScope": 512,
+        "readShare": 0.043,
+        "changedSince": 0
+      }
+    }
+  }
+}
