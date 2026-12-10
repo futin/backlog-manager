@@ -386,9 +386,9 @@ export function dispatchReply(
 
 // ── Mentions (moved here from `jira-mentions.ts`, #696, so this stays the one module that calls the network) ─────────────────────────────────────────────────
 
-/** `GET /api/jira/mentions`. Rejects with a `JiraMentionsFailure`. */
-export async function fetchJiraMentions(): Promise<JiraMentionsPayload> {
-  const res = await fetch('/api/jira/mentions');
+/** `GET /api/jira/mentions`. Rejects with a `JiraMentionsFailure` — or, when `signal` aborts (the caller's deadline, #758), with the abort's reason. */
+export async function fetchJiraMentions(signal?: AbortSignal): Promise<JiraMentionsPayload> {
+  const res = await fetch('/api/jira/mentions', { signal });
   if (!res.ok) throw failureOfMentions(res.status, await res.json().catch(() => null), `Jira answered ${res.status}`);
   const body: unknown = await res.json().catch(() => null);
   if (!isJiraMentionsPayload(body)) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;

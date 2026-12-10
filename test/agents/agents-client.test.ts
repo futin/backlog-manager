@@ -92,13 +92,15 @@ afterEach(() => {
 describe('the agents client', () => {
   it('reads status from the same-origin API', async () => {
     // A full, real-shaped body — this test is about the request
-    // (URL, no init), not the response, but `fetchAgentsStatus` now validates
+    // (URL, and an init carrying only the caller's signal), not the response, but `fetchAgentsStatus` now validates
     // the shape before returning it (see the test below), so a partial body
     // here would throw before either assertion below ever ran.
     const calls = stub({ ok: true, body: AGENTS_STATUS_BODY });
-    await fetchAgentsStatus();
+    const signal = new AbortController().signal;
+    await fetchAgentsStatus(signal);
     expect(calls[0].url).toBe('/api/agents/status');
-    expect(calls[0].init).toBeUndefined();
+    // The poller's deadline (#758) reaches `fetch`, and nothing else does: still a plain GET.
+    expect(calls[0].init).toEqual({ signal });
   });
 
   // `unwrap`'s cast to `AgentsStatus` is compile-time only; nothing before
@@ -215,9 +217,10 @@ describe('the orchestrator calls', () => {
   it('reads runs from the same-origin API', async () => {
     const body: OrchestratorRunsPayload = { runs: [{ ...fixture, fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [], usageHold: null };
     const calls = stub({ ok: true, body });
-    await expect(fetchOrchestratorRuns()).resolves.toEqual(body);
+    const signal = new AbortController().signal;
+    await expect(fetchOrchestratorRuns(signal)).resolves.toEqual(body);
     expect(calls[0].url).toBe('/api/orchestrator/runs');
-    expect(calls[0].init).toBeUndefined();
+    expect(calls[0].init).toEqual({ signal });
   });
 
   /* task-14's own half of that same guard, which is deliberately asymmetric:

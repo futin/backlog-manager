@@ -38,9 +38,10 @@ export function useAgents(): { status: AgentsStatus | null; reload: () => Promis
 
   const mounted = useMountedRef();
 
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch below.
   const load = useCallback(
-    () =>
-      fetchAgentsStatus()
+    (signal: AbortSignal) =>
+      fetchAgentsStatus(signal)
         .then((fresh) => {
           if (mounted.current) setStatus(fresh);
           return fresh;

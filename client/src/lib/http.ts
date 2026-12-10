@@ -1,5 +1,6 @@
 /**
- * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, and how a JSON write goes out.
+ * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a JSON write goes out, and the deadline a
+ * polled GET carries (#758).
  *
  * Both used to live where they were first needed — `errorOf` and `postJson` were exported from `components/jira/JiraBoardSheet.tsx` and imported by three
  * sibling components, while `failureOf` (lib/jira-api.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
@@ -40,4 +41,43 @@ export function sendJson(url: string, body: unknown): Promise<Response> {
 export async function postJson(url: string, body: unknown): Promise<{ ok: boolean; status: number; body: unknown }> {
   const res = await sendJson(url, body);
   return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
+}
+
+/**
+ * How long a polled GET may go unanswered before the board gives up on it (#758): the deadline `lib/coalesced-poll.ts` puts on every flight, and the one
+ * `useJira`, `useTrackers` and `useJiraMentions` put on their own reads.
+ *
+ * Why there is a deadline at all. Every board poll is a timer chain re-armed only when the previous request SETTLES (#277), so a request that never settles
+ * — a Tailnet phone whose connection dropped silently, a half-open socket, a proxy holding the response — is a chain that never re-arms: the board stops
+ * refreshing for good, and every focus or explicit refresh queues behind the hung flight. The deadline aborts the request (releasing one of the browser's
+ * ~6 connections to the origin, which several hung polls would otherwise starve) and settles the poll through its existing failure branch, which re-arms.
+ *
+ * Why 60 s. It must sit well above a slow-but-alive answer — the server bounds its git reads at 10 s, and the 2026-10-15 stall saw `/api/health` take 23 s
+ * — because a deadline that fires on a live answer turns a slow board into an erroring one. A hung poll recovering a minute late costs little by comparison.
+ */
+export const POLL_FETCH_TIMEOUT_MS = 60_000;
+
+/** The error a deadline aborts with: named `TimeoutError`, as `AbortSignal.timeout`'s is, so a reader can tell it from any other failure. */
+export function timeoutError(ms: number): Error {
+  const message = `no answer in ${Math.round(ms / 1000)} s`;
+  if (typeof DOMException === 'function') return new DOMException(message, 'TimeoutError');
+  const e = new Error(message);
+  e.name = 'TimeoutError';
+  return e;
+}
+
+/** An abort signal that fires `ms` from now, and the `clear` that cancels it — call it as soon as the request settles. */
+export interface Deadline {
+  signal: AbortSignal;
+  clear: () => void;
+}
+
+/**
+ * A deadline of `ms` for one request: pass `signal` to `fetch`, call `clear` when it settles. Built on `setTimeout` rather than `AbortSignal.timeout` so
+ * jest's fake timers drive it — the suites that pin the hung-poll recovery advance fake time, which `AbortSignal.timeout`'s internal clock ignores.
+ */
+export function deadline(ms: number): Deadline {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(timeoutError(ms)), ms);
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }

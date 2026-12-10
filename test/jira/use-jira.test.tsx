@@ -10,6 +10,7 @@ import { JIRA_STATUS_FLOOR_MS, useJira } from '../../client/src/hooks/useJira';
 import { useJiraBoard } from '../../client/src/hooks/useJiraBoard';
 import { dispatchJira, stopJira } from '../../client/src/lib/jira-api';
 import { TRACKER_FETCH_SLACK_MS } from '../../client/src/hooks/useTrackers';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import type { JiraBoardStatus, JiraIssue, JiraLiveSession, JiraStatusPayload, SyncInterval } from '../../shared/types';
 
 /**
@@ -61,6 +62,13 @@ function deferred() {
   return { promise, resolve };
 }
 
+/** A GET that never answers until its `signal` aborts — what a fetch does on a dropped link, given the poll's deadline (#758). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
+}
+
 let fetchMock: jest.Mock;
 
 function Probe() {
@@ -101,11 +109,29 @@ afterEach(() => {
 });
 
 describe('useJira', () => {
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS, raises error, and reads again at the floor (#758)', async () => {
+    fetchMock.mockImplementation(hungUntilAborted);
+    render(<Probe />);
+    await flush();
+    expect(jiraCalls()).toBe(1);
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(screen.getByTestId('p')).toHaveTextContent('none|false|true');
+    await advance(1);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    expect(screen.getByTestId('p')).toHaveTextContent('none|true|false');
+    fetchMock.mockImplementation(() => answer(status([boardPolled(10_000)])));
+    await advance(JIRA_STATUS_FLOOR_MS - 1);
+    expect(jiraCalls()).toBe(1);
+    await advance(1);
+    expect(jiraCalls()).toBe(2);
+    expect(screen.getByTestId('p')).toHaveTextContent('|false|false');
+  });
+
   it('fetches /api/jira once on mount', async () => {
     render(<Probe />);
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/jira');
+    expect(fetchMock).toHaveBeenCalledWith('/api/jira', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByTestId('p')).toHaveTextContent('x.atlassian.net|false|false');
   });
 
@@ -376,7 +402,7 @@ describe('useJiraBoard', () => {
     render(<BoardProbe id="b_1" interval="1m" />);
     await flush();
     expect(boardFetch).toHaveBeenCalledTimes(1);
-    expect(boardFetch).toHaveBeenCalledWith(boardUrl('b_1'));
+    expect(boardFetch).toHaveBeenCalledWith(boardUrl('b_1'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByTestId('b')).toHaveTextContent('B_1-1|stamp|false|false');
     await advance(BOARD_TRACKER_POLL_MS - 1);
     expect(boardFetch).toHaveBeenCalledTimes(1);
@@ -408,7 +434,7 @@ describe('useJiraBoard', () => {
     boardFetch.mockImplementation(() => slow.promise);
     rerender(<BoardProbe id="b_2" interval="1m" />);
     await flush();
-    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_2'));
+    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_2'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByTestId('b')).toHaveTextContent('empty|null|true|false');
     await act(async () => {
       slow.resolve({ ok: true, status: 200, json: () => Promise.resolve(listFor('b_2')) } as Response);
@@ -428,7 +454,7 @@ describe('useJiraBoard', () => {
       old.resolve({ ok: true, status: 200, json: () => Promise.resolve(listFor('b_1')) } as Response);
     });
     await flush();
-    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_2'));
+    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_2'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByTestId('b')).toHaveTextContent('B_2-1|stamp|false|false');
   });
 
@@ -451,7 +477,7 @@ describe('useJiraBoard', () => {
     rerender(<BoardProbe id="b_1" interval="off" nudge={1} />);
     await flush();
     expect(boardFetch).toHaveBeenCalledTimes(2);
-    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_1'));
+    expect(boardFetch).toHaveBeenLastCalledWith(boardUrl('b_1'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it('fetches nothing for a re-render that leaves nudge where it was', async () => {
@@ -490,7 +516,7 @@ describe('useJiraBoard', () => {
   it('asks for an id percent-encoded, as the modal does', async () => {
     render(<BoardProbe id="b/1 x" interval="1m" />);
     await flush();
-    expect(boardFetch).toHaveBeenCalledWith('/api/jira/boards/b%2F1%20x/issues');
+    expect(boardFetch).toHaveBeenCalledWith('/api/jira/boards/b%2F1%20x/issues', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   // A 404 is a board deleted in another browser: the shell's status is re-read at once (so the page falls to the next board), and a plain failure is not.

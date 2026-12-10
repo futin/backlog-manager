@@ -12,6 +12,7 @@ import { useRefreshing } from '../../client/src/hooks/useRefreshing';
 import { SUBAGENTS_POLL_MS, useSubagents } from '../../client/src/hooks/useSubagents';
 import { TICKS_POLL_MS, useTicks } from '../../client/src/hooks/useTicks';
 import { useWatchdog, WATCHDOG_IDLE_POLL_MS, WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { AgentsStatus, GitlabPayload, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, TicksPayload, WatchdogPhase, WatchdogStatus } from '../../shared/types';
@@ -227,13 +228,20 @@ afterEach(() => {
   global.fetch = realFetch;
 });
 
+/**
+ * How far a "hung" request may run in these cases: up to, never past, the poller's deadline. Past it the flight is abandoned and the chain re-arms (#758)
+ * — pinned by its own case below — so "nothing new starts while a request hangs" holds for exactly that long, and a case advancing further would be
+ * asserting the bug back in.
+ */
+const hang = (ms: number): number => Math.min(ms, POLL_FETCH_TIMEOUT_MS - 1);
+
 describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (subject) => {
   const period = subject.periodMs as number;
 
-  it('asks once while its first request never resolves, however far the clock runs', async () => {
+  it('asks once while its first request never resolves, however far the clock runs short of the deadline', async () => {
     const f = controlledFetch(subject);
     subject.mount();
-    await advance(3 * period);
+    await advance(hang(3 * period));
 
     expect(f.fn).toHaveBeenCalledTimes(subject.perRequest);
   });
@@ -248,10 +256,29 @@ describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (s
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
 
     // The tick hangs. On a wall-clock interval this is where three more requests would pile up.
-    await advance(3 * period);
+    await advance(hang(3 * period));
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
 
     await f.answer('live');
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+    await advance(period - 1);
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+    await advance(1);
+    expect(f.fn).toHaveBeenCalledTimes(3 * subject.perRequest);
+  });
+
+  it('abandons a request that never answers at POLL_FETCH_TIMEOUT_MS and asks again one period later (#758)', async () => {
+    const f = controlledFetch(subject);
+    subject.mount();
+    // Answered live first, so each hook's own `armed` condition holds; then the tick hangs.
+    await f.answer('live');
+    await advance(period);
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+    // The deadline ends the flight; the chain re-arms from it as from any failed answer — a whole period later, not at once.
+    await advance(1);
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
     await advance(period - 1);
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
@@ -318,7 +345,7 @@ describe.each(SUBJECTS)('$name — focus coalesces (#277 case 8)', (subject) => 
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
 
     // The follow-up is itself a flight: a further focus folds into the NEXT one rather than racing it, and nothing else starts while it hangs.
-    await advance(3 * (subject.periodMs ?? 5_000));
+    await advance(hang(3 * (subject.periodMs ?? 5_000)));
     expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
 
     await f.answer('live');
@@ -497,7 +524,7 @@ describe('useWatchdog — an idle sweeper slows the clock instead of stopping it
     await advance(1);
     expect(f.fn).toHaveBeenCalledTimes(2);
 
-    await advance(10 * WATCHDOG_IDLE_POLL_MS);
+    await advance(hang(10 * WATCHDOG_IDLE_POLL_MS));
     expect(f.fn).toHaveBeenCalledTimes(2);
   });
 

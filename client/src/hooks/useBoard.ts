@@ -35,8 +35,8 @@ export interface BoardState {
  * board showed "nothing registered yet": the one message that sends you off to
  * run a backlog skill when the actual problem is on the server.
  */
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
   return (await res.json()) as T;
 }
@@ -79,9 +79,10 @@ export function useBoard(): BoardState {
   // never in flight twice. `items` and `projects` are one request for that purpose: the follow-up re-reads both, together, once.
   // That is also what keeps an older answer from landing over a newer one (#270): with one pair in the air, the last to settle is always the newest
   // asked, so a read started before a claim was released can no longer paint it back after the read started after it.
+  // `signal` is the poller's deadline (#758): a pair that never answers is aborted, and the catch below raises `error` and lets the chain re-arm.
   const load = useCallback(
-    () =>
-      Promise.all([fetchJson<ItemsIndex>('/api/items'), fetchJson<ProjectSummary[]>('/api/projects')])
+    (signal: AbortSignal) =>
+      Promise.all([fetchJson<ItemsIndex>('/api/items', signal), fetchJson<ProjectSummary[]>('/api/projects', signal)])
         .then(([items, projects]) => {
           if (mounted.current) setState({ items, projects, loading: false, error: false });
         })

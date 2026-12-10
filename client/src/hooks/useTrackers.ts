@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { errorOf, sendJson } from '../lib/http';
+import { deadline, errorOf, POLL_FETCH_TIMEOUT_MS, sendJson } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
 import type { SyncInterval, TrackersPayload } from '../../../shared/types';
 import { useWindowFocus } from './useWindowFocus';
@@ -35,7 +35,8 @@ import { useWindowFocus } from './useWindowFocus';
  *   up, a just-saved interval's pill snaps back), re-aim the timer from them, and, had it failed, raise `error` over a good answer. Each read takes a
  *   sequence number and a superseded one does nothing at all when it settles. The newest always settles and arms its own timer, so the one-timer rule
  *   holds. A counter rather than an `AbortController`: an abort rejects the fetch, and `catch` would then have to tell a superseded read from a real
- *   failure or every overlap would raise `error` and arm a cycle-long retry.
+ *   failure or every overlap would raise `error` and arm a cycle-long retry. The one controller here is the read's DEADLINE (`POLL_FETCH_TIMEOUT_MS`,
+ *   #758), never supersession: a read with no answer in that time IS a failure, and the timer — set only once a read settles — needs it to re-arm.
  *
  * A failed fetch keeps whatever is in state and raises `error`, exactly as `useBoard` does: a card that emptied itself on one failed poll would report
  * "no trackers" for a network blip, which is a stronger claim than the failure supports.
@@ -123,12 +124,17 @@ export function useTrackers(): TrackersState {
       if (ms === null || !mounted.current) return;
       timer.current = setTimeout(reload, ms);
     };
-    fetch('/api/trackers')
+    // The deadline (#758): the timer is set only once a read settles, so one that never answered would stop this poll for good. Aborted, it lands in
+    // the catch below like any other failed read and re-arms there.
+    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
+    fetch('/api/trackers', { signal: limit.signal })
       .then((res) => {
         if (!res.ok) throw new Error(String(res.status));
         return res.json() as Promise<unknown>;
       })
       .then((data) => {
+        // Cleared once the BODY is in, not at the headers: a body that never finishes is the same hang.
+        limit.clear();
         // Checked here rather than trusted in the readers: both map over the
         // two arrays, so a wrong-shaped 200 would throw inside a render and
         // take the page down with it. A malformed body lands on the same
@@ -148,6 +154,7 @@ export function useTrackers(): TrackersState {
         arm(nextDelay(data, Date.now()));
       })
       .catch(() => {
+        limit.clear();
         if (!current()) return;
         setState((prev) => ({ data: prev.data, loading: false, error: true }));
         arm(TRACKER_CYCLE_MS);

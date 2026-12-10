@@ -1,4 +1,5 @@
 import { createCoalescedPoll } from '../../client/src/lib/coalesced-poll';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 
 /**
  * `createCoalescedPoll` (#277) — the scheduling core of the board's three interval pollers and `useAgents`' refresh, tested on its own with fake timers and
@@ -341,6 +342,115 @@ describe('createCoalescedPoll', () => {
       second.page.hidden = false;
       second.poll.wake();
       expect(second.t.calls).toBe(1);
+    });
+  });
+
+  describe('the deadline (#758)', () => {
+    /** A task that never settles on its own, records the signal each run was handed, and — like `fetch` — rejects with the abort's reason. */
+    function hungTask(honoursSignal: boolean) {
+      const signals: AbortSignal[] = [];
+      const fn = (signal: AbortSignal): Promise<string> => {
+        signals.push(signal);
+        return new Promise<string>((_, reject) => {
+          if (honoursSignal) signal.addEventListener('abort', () => reject(signal.reason));
+        });
+      };
+      return { signals, fn };
+    }
+
+    it('aborts a task that never settles at timeoutMs, rejects its trigger with a TimeoutError, and asks again one interval later', async () => {
+      const t = hungTask(true);
+      const poll = createCoalescedPoll(t.fn, { timeoutMs: 5_000 });
+      poll.start();
+      poll.schedule(true, 1_000);
+      const answer = poll.trigger();
+      const outcome = answer.catch((e: unknown) => e);
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(t.signals[0].aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(t.signals[0].aborted).toBe(true);
+      expect(await outcome).toMatchObject({ name: 'TimeoutError', message: 'no answer in 5 s' });
+
+      expect(t.signals).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(t.signals).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(t.signals).toHaveLength(2);
+      expect(t.signals[1].aborted).toBe(false);
+    });
+
+    it('ends the flight for a task that ignores its signal too — the race, not the task, re-arms the chain', async () => {
+      const t = hungTask(false);
+      const poll = createCoalescedPoll(t.fn, { timeoutMs: 5_000 });
+      poll.start();
+      poll.schedule(true, 1_000);
+      void poll.trigger();
+
+      await jest.advanceTimersByTimeAsync(5_000 + 999);
+      expect(t.signals).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(t.signals).toHaveLength(2);
+    });
+
+    it('runs a trigger made during the hung flight as the follow-up right after the deadline, and only once', async () => {
+      const t = hungTask(true);
+      const poll = createCoalescedPoll(t.fn, { timeoutMs: 5_000 });
+      poll.start();
+      void poll.trigger().catch(() => {});
+      await jest.advanceTimersByTimeAsync(2_000);
+      void poll.trigger().catch(() => {});
+      void poll.trigger().catch(() => {});
+      expect(t.signals).toHaveLength(1);
+
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(t.signals).toHaveLength(2);
+      // Unarmed, so nothing else may start — however long the follow-up itself takes short of its own deadline.
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(t.signals).toHaveLength(2);
+    });
+
+    it('clears the deadline when the task settles first: its signal never aborts and only the re-arm timer is left', async () => {
+      const t = controlledTask();
+      const seen: AbortSignal[] = [];
+      const poll = createCoalescedPoll(
+        (signal) => {
+          seen.push(signal);
+          return t.fn();
+        },
+        { timeoutMs: 5_000 }
+      );
+      poll.start();
+      poll.schedule(true, 1_000);
+      const answer = poll.trigger();
+      expect(jest.getTimerCount()).toBe(1);
+      t.resolve(0, 'a');
+      await expect(answer).resolves.toBe('a');
+      await settle();
+      expect(jest.getTimerCount()).toBe(1);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(seen[0].aborted).toBe(false);
+    });
+
+    it('defaults to POLL_FETCH_TIMEOUT_MS, and timeoutMs 0 puts no deadline on a flight', async () => {
+      const def = hungTask(true);
+      const withDefault = createCoalescedPoll(def.fn);
+      withDefault.start();
+      void withDefault.trigger().catch(() => {});
+      await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS - 1);
+      expect(def.signals[0].aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(def.signals[0].aborted).toBe(true);
+
+      const none = hungTask(true);
+      const without = createCoalescedPoll(none.fn, { timeoutMs: 0 });
+      without.start();
+      without.schedule(true, 1_000);
+      void without.trigger();
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(10 * POLL_FETCH_TIMEOUT_MS);
+      expect(none.signals).toHaveLength(1);
+      expect(none.signals[0].aborted).toBe(false);
     });
   });
 });

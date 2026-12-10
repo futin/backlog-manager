@@ -113,7 +113,7 @@ describe('useOrchestratorRuns', () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/orchestrator/runs');
+    expect(fetchMock).toHaveBeenCalledWith('/api/orchestrator/runs', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(result.current.runs).toEqual(payload(true).runs);
   });
 

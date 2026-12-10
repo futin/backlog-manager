@@ -18,8 +18,8 @@ function isPayload(data: unknown): data is GitlabPayload {
   return typeof d === 'object' && d !== null && typeof d.status === 'object' && d.status !== null && typeof d.jiraProjects === 'object' && Array.isArray(d.mrs);
 }
 
-async function fetchGitlab(): Promise<GitlabPayload> {
-  const res = await fetch('/api/gitlab');
+async function fetchGitlab(signal?: AbortSignal): Promise<GitlabPayload> {
+  const res = await fetch('/api/gitlab', { signal });
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
     throw new Error(errorOf(body, `could not read GitLab (${res.status})`));
@@ -54,9 +54,10 @@ export function useGitlab(): { data: GitlabPayload | null; error: string | null;
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async (): Promise<GitlabPayload | null> => {
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
+  const load = useCallback(async (signal: AbortSignal): Promise<GitlabPayload | null> => {
     try {
-      const fresh = await fetchGitlab();
+      const fresh = await fetchGitlab(signal);
       if (!mountedRef.current) return null;
       setData(fresh);
       setError(null);

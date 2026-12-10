@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
+import { deadline, POLL_FETCH_TIMEOUT_MS } from '../lib/http';
 import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../lib/jira-api';
 import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload, type JiraPostedComment } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
@@ -16,7 +17,9 @@ import { useWindowFocus } from './useWindowFocus';
  * - **Focus refetches at once** and re-arms; the pending timer is cleared first, so there is never more than one.
  * - **Newest read wins** (#231, the same counter as `useJira`): a superseded read writes nothing. A POST's answer also takes a sequence number when it
  *   settles, so a GET that started before it cannot land over it.
- * - A failed read keeps `data`, raises `error` and retries at the floor.
+ * - A failed read keeps `data`, raises `error` and retries at the floor. **A read with no answer in `POLL_FETCH_TIMEOUT_MS` is aborted** (#758) and takes
+ *   that same path: the timer is set only once a read settles, so one read that never did would otherwise stop the poll for good. The controller is the
+ *   DEADLINE only — a superseded read is never aborted; the counter below stays the supersession rule.
  * - **While any ticket's reply-draft session is live** the same timer is shortened to `JIRA_REPLY_REREAD_MS` (phase 2), so a draft shows within 15 s.
  *
  * - **`enabled` (default true)** gates all of the above: while false there is no read on mount, no timer, and focus is a no-op, but `data` is kept; the
@@ -106,8 +109,10 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     clear();
     const seq = ++latest.current;
     const current = (): boolean => mounted.current && seq === latest.current;
-    fetchJiraMentions()
+    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
+    fetchJiraMentions(limit.signal)
       .then((data) => {
+        limit.clear();
         if (!current()) return;
         setState({ data, loading: false, error: null });
         const ms = nextDelay(data, Date.now());
@@ -115,6 +120,7 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
         if (ms !== null && enabledRef.current) timer.current = setTimeout(reload, ms);
       })
       .catch((e: unknown) => {
+        limit.clear();
         if (!current()) return;
         setState((prev) => ({ data: prev.data, loading: false, error: asMentionsFailure(e) }));
         clear();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { deadline, POLL_FETCH_TIMEOUT_MS } from '../lib/http';
 import { isJiraStatusPayload } from '../lib/jira-api';
 import { soonestBoard } from '../lib/jira-boards';
 import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, JIRA_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
@@ -25,7 +26,8 @@ import { useWindowFocus } from './useWindowFocus';
  * - **Focus refetches at once** and re-arms from that answer; the pending timer is cleared first, so there is never more than one.
  * - **Only the newest read may write** (#231, the same rule and the same counter as `useTrackers`). The focus read, the timer's read and a save's reload
  *   can be in flight together and settle out of order; a superseded read does nothing at all when it settles — no state, no timer, no `error`. A counter
- *   rather than an `AbortController`, because an abort rejects the fetch and `catch` would then have to tell a superseded read from a real failure.
+ *   rather than an `AbortController`, because an abort rejects the fetch and `catch` would then have to tell a superseded read from a real failure. The
+ *   one controller here is the read's DEADLINE (`POLL_FETCH_TIMEOUT_MS`, #758), never supersession: a read with no answer in that time IS a failure.
  *
  * A failed read — a network error, a non-2xx, or a 200 that is not a status payload — keeps whatever is in state, raises `error` and retries at the floor:
  * there is no stamp in a failed answer to aim at, and a page that emptied itself on one blip would claim `No boards yet`, a stronger statement than a
@@ -88,12 +90,17 @@ export function useJira(): JiraState {
       if (ms === null || !mounted.current) return;
       timer.current = setTimeout(reload, ms);
     };
-    fetch('/api/jira')
+    // The deadline (#758): the timer is set only once a read settles, so one that never answered would stop this poll for good. Aborted, it lands in
+    // the catch below like any other failed read and re-arms there.
+    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
+    fetch('/api/jira', { signal: limit.signal })
       .then((res) => {
         if (!res.ok) throw new Error(String(res.status));
         return res.json() as Promise<unknown>;
       })
       .then((data) => {
+        // Cleared once the BODY is in, not at the headers: a body that never finishes is the same hang.
+        limit.clear();
         // Checked here rather than trusted in the readers: they map over the collections, so a wrong-shaped 200 would throw inside a render and take the
         // page down with it. A malformed body lands on the same `error` path an unreachable API does.
         if (!isJiraStatusPayload(data)) throw new Error('malformed /api/jira response');
@@ -102,6 +109,7 @@ export function useJira(): JiraState {
         arm(nextDelay(data, Date.now()));
       })
       .catch(() => {
+        limit.clear();
         if (!current()) return;
         setState((prev) => ({ data: prev.data, loading: false, error: true }));
         arm(JIRA_STATUS_FLOOR_MS);

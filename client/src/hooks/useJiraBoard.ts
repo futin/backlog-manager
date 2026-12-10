@@ -69,11 +69,12 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
   // The shell status's stamp for this board — see "A newer sweep in the status asks at once" in the header.
   const statusPolledAt = id === null ? null : (status?.boards.find((b) => b.id === id)?.polledAt ?? null);
 
-  const load = useCallback(async (): Promise<void> => {
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
+  const load = useCallback(async (signal: AbortSignal): Promise<void> => {
     const asked = idRef.current;
     if (asked === null) return;
     try {
-      const res = await fetch(`/api/jira/boards/${encodeURIComponent(asked)}/issues`);
+      const res = await fetch(`/api/jira/boards/${encodeURIComponent(asked)}/issues`, { signal });
       if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
       if (!res.ok) throw new Error(String(res.status));
       const parsed = parseJiraBoardIssues(await res.json());

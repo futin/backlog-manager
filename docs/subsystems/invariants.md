@@ -5387,6 +5387,18 @@ anything. The watchdog's is the one condition that is not "something is moving":
 alone and the sweeper's phase picks only the period — `WATCHDOG_POLL_MS` while armed, `WATCHDOG_IDLE_POLL_MS` otherwise — because the phase change it
 waits for has no event on the page.
 
+**An answer that never comes is ended by a deadline (#758).** Arming on the answer has one hole: a request that never settles — a Tailnet phone whose link
+dropped silently, a half-open socket, a proxy holding the response — is a chain that never re-arms, and every mount, focus and refresh after it queues
+behind the hung flight, so the board stops refreshing for good with nothing on screen to say so. Every flight therefore carries `POLL_FETCH_TIMEOUT_MS`
+(`lib/http.ts`): the poller hands the task an `AbortSignal` that fires then, and races the task against it. The abort releases the connection (one of the
+browser's ~6 per origin, which a few hung polls would otherwise starve) for a task that passes the signal to `fetch`; the race ends the flight even for a
+task that ignores it. Either way the existing settle path runs and re-arms — no new scheduling rule. The race gates only the scheduling: a trigger's
+caller still receives the task's own promise, so hooks whose task swallows its failures keep resolving, and a mount or focus trigger that discards its
+promise never meets an unhandled timeout. The value is 60 s because a deadline that fires on a slow-but-alive answer turns a slow board into an erroring
+one — the server bounds its git reads at 10 s, and the 2026-10-15 stall saw `/api/health` take 23 s. The three hooks below that schedule their own
+timers have the same hole (their timer is set only inside the read's `then`/`catch`) and carry the same deadline; there it is the read's deadline only,
+never supersession, which stays their sequence counter's job.
+
 **A hidden tab parks the timer; it never parks a trigger.** When the timer fires while `document.visibilityState` is `hidden`, the poller starts
 nothing and does not re-arm: nobody can see the answer, and a board left in a background tab all afternoon would otherwise keep every armed poll ticking
 for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no poller that checked visibility). The skipped tick is owed, not lost:
