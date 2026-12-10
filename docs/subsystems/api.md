@@ -153,7 +153,7 @@ drops pull requests, and sleeps a rate-limited repo until its reset. A repo's fi
 `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, and no later sync logs anything (#332). Since bug-55 a tick also makes one conditional per-issue comments read for every issue the
 cache holds an UNRELEASED claim on — none at all when nothing is held — and lets that list be the truth for that issue, because the repo-wide `since` read can
 never report a deletion and a loser deleted by another machine's server otherwise stayed cached as a phantom claim. Since #411 a tick also makes one
-`GET /pulls/<n>` for each merged PR that could lift an `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
+`GET /pulls/<n>` for each merged PR that could lift an OPEN issue's `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
 learned, is never asked again, so a quiet repo spends nothing there; a limit stops the asking for that tick, and any other failure is that one PR's alone, which
 leaves the repo's `access` as it read and the next sync asks again (#441). Since #595 a sync also makes one
 `GET /repos/{repo}/collaborators/{login}/permission` per distinct `MEMBER`/`COLLABORATOR` login among its issues and comments whose verdict is missing or older
