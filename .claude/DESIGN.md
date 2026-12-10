@@ -1267,8 +1267,8 @@ wrapped title made a Cards row three times its neighbours' height), wrapping aga
 two shown repos share it), the author (`ghost` for a deleted account) led by a 16 px initials disc (`.prs-av`: one uppercase letter, computed in JS because
 guard 4 allows one `text-transform` rule; the Jira card's magenta tint on `--strip`, 11 px at 600; `aria-hidden`), the branches led by the `branch` glyph
 (`aria-hidden`), the age from `createdAt` to match the sort, the `session ↗` a `prs-textlink` to the session that opened the PR on the dashboard its stamp names (`PrOrigin`; the label only when more than one dashboard exists, the short id as plain text when none can be named, an `N items` disclosure of item links on an orchestrate run's PR), each `·` trailing inside the item before it so a wrap never strands one — with the run warning as a
-warn `Pill` at its end (in the List the meta line is one line too, ellipsised, as `E-List.dc.html` draws it, so every List row is two lines tall; it wraps
-again under 700 px); then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
+warn `Pill` at its end (in the List the meta line is one line too, ellipsised, as `E-List.dc.html` draws it, so every unstamped List row is two lines tall; a row whose PR carries an origin stamp wraps its meta line at every width, because the
+ellipsis hid the `session ↗` link and clipped an opened items disclosure; every row wraps again under 700 px); then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
 and the one pill left, the run warning, is not a fact about the PR.
 **Where the keys sit** (`PrRow`'s `actions`, required so no layout inherits the other's): `title` — Cards — puts the actions at the end of the title line
 (`.prs-row-top`), the next-move split and the GitHub chip pushed to the trailing edge, so the 4-cell track spans the whole text column under the title at full
