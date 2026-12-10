@@ -1263,10 +1263,10 @@ pull-request mark) — the track says the rest, so the tile only gives the glanc
 a new tab with no referrer, underlined on hover) beside the title at 15/500 `--ink` — one line, ellipsised, the full title on its `title` (both mocks' `.ttl`; a
 wrapped title made a Cards row three times its neighbours' height), wrapping again only under 700 px where the row stacks; the **track** (above); the meta line
 (`.prs-line`) at 13 px `--ink2`,
-`[repo ·] author · head → base · opened <age>` — the repo only in the List (`showRepo`, `repoShortName`: the last `/` segment, the full `owner/name` only where
+`[repo ·] author · head → base · opened <age> · session ↗ [(<label>)]` — the repo only in the List (`showRepo`, `repoShortName`: the last `/` segment, the full `owner/name` only where
 two shown repos share it), the author (`ghost` for a deleted account) led by a 16 px initials disc (`.prs-av`: one uppercase letter, computed in JS because
 guard 4 allows one `text-transform` rule; the Jira card's magenta tint on `--strip`, 11 px at 600; `aria-hidden`), the branches led by the `branch` glyph
-(`aria-hidden`), the age from `createdAt` to match the sort, each `·` trailing inside the item before it so a wrap never strands one — with the run warning as a
+(`aria-hidden`), the age from `createdAt` to match the sort, the `session ↗` a `prs-textlink` to the session that opened the PR on the dashboard its stamp names (`PrOrigin`; the label only when more than one dashboard exists, the short id as plain text when none can be named, an `N items` disclosure of item links on an orchestrate run's PR), each `·` trailing inside the item before it so a wrap never strands one — with the run warning as a
 warn `Pill` at its end (in the List the meta line is one line too, ellipsised, as `E-List.dc.html` draws it, so every List row is two lines tall; it wraps
 again under 700 px); then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
 and the one pill left, the run warning, is not a fact about the PR.

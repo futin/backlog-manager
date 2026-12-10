@@ -4137,6 +4137,10 @@ button.rail-count { cursor: pointer }
   border: 0; background: none; padding: 0; font: inherit; color: var(--ink2); text-decoration: underline; text-underline-offset: 2px; cursor: pointer
 }
 .prs-textlink:hover { color: var(--ink) }
+/* The origin session item on the meta line (`PrOrigin`): the link, its dashboard label, and a disclosure of an orchestrate run's item sessions that opens inline. */
+.prs-origin { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px }
+.prs-origin-items { display: inline-flex; flex-wrap: wrap; gap: 0 8px }
+.prs-origin-items > summary { cursor: pointer; color: var(--ink2) }
 .prs-notes { display: flex; flex-direction: column; gap: 4px }
 .prs-notes-line { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 

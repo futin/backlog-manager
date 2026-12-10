@@ -87,6 +87,7 @@ function props(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}): PrLayout
     resolves: new Map(),
     gateFor: () => null,
     resolve: jest.fn(() => Promise.resolve()),
+    dashboards: null,
     ...over
   };
 }

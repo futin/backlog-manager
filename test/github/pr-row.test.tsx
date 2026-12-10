@@ -12,7 +12,7 @@ import type { MergeRecord } from '../../client/src/lib/pr-merge-flow';
 import type { PrOutcome } from '../../client/src/lib/prs';
 import { TRACK_CELLS, trackCells } from '../../client/src/lib/pr-track';
 import { mainOf, moreOf, openOf } from '../helpers/pr-keys';
-import type { MergeMethod, OrchestratorRun, ProjectSummary, PrRepoView, PrResolveState, PullRequestRow, RunQueueItem } from '../../shared/types';
+import type { DashboardsView, MergeMethod, OrchestratorRun, ProjectSummary, PrRepoView, PrResolveState, PullRequestRow, RunQueueItem } from '../../shared/types';
 
 /**
  * One PR row as both layouts draw it (spec `2026-12-02-prs-track-redesign-design.md` §4.1, §4.2, §4.4, §4.3 step 2): the status tile, the `#n` link and title,
@@ -90,6 +90,7 @@ function props(over: Partial<PrLayoutProps> = {}): PrLayoutProps {
     resolves: new Map(),
     gateFor: () => null,
     resolve: async () => {},
+    dashboards: null,
     ...over
   };
 }
@@ -402,5 +403,99 @@ describe('PrRow — the sub-line stack', () => {
     expect(subs.children[2]).toHaveTextContent('GitHub refused the merge');
     // The stack is the row's, not the strip's: the key strip draws none of the three.
     expect(keysOf(row).querySelector('.prs-why, [data-testid="pr-outcome"]')).toBeNull();
+  });
+});
+
+/**
+ * The origin item on the meta line: `session ↗` for the session that opened the PR, resolved to a dashboard by `resolveOrigin` (its own suite pins the rules),
+ * and the plain short id when no dashboard can be named. The default Settings `linkBase` is `http://127.0.0.1:5174`.
+ */
+describe('PrRow — the origin session', () => {
+  const SID = '7f3c2b1a-0d4e-4c55-9a1e-3b2f6c8d9e01';
+  const view = (over: { label?: string; machine?: string | null; remotes?: Array<{ name: string; host: string; url: string }> } = {}): DashboardsView =>
+    ({
+      home: { label: over.label ?? 'Home', machine: over.machine === undefined ? 'mac' : over.machine },
+      dashboards: over.remotes ?? []
+    }) as unknown as DashboardsView;
+  const remote = { name: 'linux', host: 'linux-box', url: 'http://linux.tail:5174' };
+  const origin = (over: Partial<NonNullable<PullRequestRow['origin']>> = {}): PullRequestRow['origin'] => ({ session: 's1', machine: 'mac', items: [], ...over });
+  const metaOf = (row: HTMLElement) => row.querySelector('.prs-meta') as HTMLElement;
+
+  it('home origin links through linkBase, with no label', () => {
+    const row = draw({ p: pr({ origin: origin() }), layout: { dashboards: view() } });
+    const a = within(row).getByRole('link', { name: 'session ↗' });
+    expect(a).toHaveAttribute('href', 'http://127.0.0.1:5174/?session=s1');
+    expect(a).toHaveAttribute('target', '_blank');
+    expect(a).toHaveAttribute('rel', 'noreferrer');
+    expect(a).toHaveClass('prs-textlink');
+    expect(row).not.toHaveTextContent('(Home)');
+  });
+
+  it('home origin with a remote configured is labelled', () => {
+    const row = draw({ p: pr({ origin: origin() }), layout: { dashboards: view({ label: 'Studio', remotes: [remote] }) } });
+    expect(row.querySelector('.prs-origin')).toHaveTextContent('session ↗ (Studio)');
+    expect(within(row).getByRole('link', { name: 'session ↗' })).toHaveAttribute('href', 'http://127.0.0.1:5174/?session=s1');
+  });
+
+  it('remote origin links to that dashboard, labelled', () => {
+    const row = draw({ p: pr({ origin: origin({ machine: 'linux-box' }) }), layout: { dashboards: view({ remotes: [remote] }) } });
+    expect(within(row).getByRole('link', { name: 'session ↗' })).toHaveAttribute('href', 'http://linux.tail:5174/?session=s1');
+    expect(row.querySelector('.prs-origin')).toHaveTextContent('session ↗ (linux)');
+  });
+
+  it('an unresolved origin is plain text with the full id and machine on hover', () => {
+    const row = draw({ p: pr({ origin: origin({ session: SID, machine: 'gone' }) }), layout: { dashboards: view({ remotes: [remote] }) } });
+    expect(within(row).queryByRole('link', { name: /session/ })).toBeNull();
+    const el = row.querySelector('.prs-origin') as HTMLElement;
+    expect(el).toHaveTextContent('session 7f3c2b1a');
+    expect(el).toHaveAttribute('title', `session ${SID} on gone`);
+  });
+
+  it('a stamp with no machine, beside a remote, stays unresolved and says so', () => {
+    const row = draw({ p: pr({ origin: origin({ session: SID, machine: null }) }), layout: { dashboards: view({ remotes: [remote] }) } });
+    expect(row.querySelector('.prs-origin')).toHaveAttribute('title', `session ${SID}, machine not recorded`);
+  });
+
+  it('a missing dashboards view draws the plain-text id', () => {
+    const row = draw({ p: pr({ origin: origin({ session: SID }) }), layout: { dashboards: null } });
+    expect(row.querySelector('.prs-origin')).toHaveTextContent('session 7f3c2b1a');
+    expect(within(row).queryByRole('link', { name: /session/ })).toBeNull();
+  });
+
+  it('sits after the age and before the run-warning pill', () => {
+    const runCtx: PrLayoutProps['ctx'] = {
+      ...EMPTY_CTX,
+      projects: [{ name: 'x', path: '/p/x', repo: 'futin/x' }] as unknown as ProjectSummary[],
+      runs: [{ runId: 'r1', project: '/p/x', status: 'running', base: 'main', queue: [{ id: '42', title: 't', stage: 'pending' } as RunQueueItem] } as OrchestratorRun]
+    };
+    const row = draw({ p: pr({ head: 'backlog/42', origin: origin() }), layout: { ctx: runCtx, dashboards: view() } });
+    const meta = metaOf(row);
+    const items = [...meta.children];
+    const at = items.findIndex((el) => el.textContent?.includes('session ↗'));
+    expect(items[at - 1]).toHaveTextContent('opened 3h ago');
+    expect(items[at + 1]).toHaveTextContent('run in progress on this machine');
+  });
+
+  it('an orchestrate PR adds a disclosure of its item sessions', () => {
+    const row = draw({
+      p: pr({ origin: origin({ items: [{ id: '3', session: 'i3' }, { id: '5', session: 'i5' }] }) }),
+      layout: { dashboards: view() }
+    });
+    const details = row.querySelector('details') as HTMLElement;
+    expect(within(details).getByRole('link', { name: 'item 3 ↗', hidden: true })).toHaveAttribute('href', 'http://127.0.0.1:5174/?session=i3');
+    expect(within(details).getByRole('link', { name: 'item 5 ↗', hidden: true })).toHaveAttribute('href', 'http://127.0.0.1:5174/?session=i5');
+    expect(within(row).getByRole('link', { name: 'session ↗' })).toHaveAttribute('href', 'http://127.0.0.1:5174/?session=s1');
+  });
+
+  it('draws no disclosure for an unresolved origin, or one without items', () => {
+    const items = [{ id: '3', session: 'i3' }];
+    expect(draw({ p: pr({ origin: origin({ items }) }), layout: { dashboards: null } }).querySelector('details')).toBeNull();
+    document.body.innerHTML = '';
+    expect(draw({ p: pr({ origin: origin() }), layout: { dashboards: view() } }).querySelector('details')).toBeNull();
+  });
+
+  it('no origin leaves the meta line as it was', () => {
+    const row = draw({ layout: { dashboards: view() } });
+    expect([...row.querySelectorAll('.prs-meta-item')].map((el) => el.textContent)).toEqual(['Aana·', 'feature/5 → main·', 'opened 3h ago']);
   });
 });
