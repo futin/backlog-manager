@@ -8,7 +8,8 @@ export const UNPLACED_MODEL = 'ImportUnplaced';
 
 export interface MigrationDoc {
   _id: StoreName;
-  status: 'imported' | 'none' | 'bad';
+  /** `restored`: a tier-1 store whose record vanished under a running server, re-sent from memory rather than imported from any file. */
+  status: 'imported' | 'none' | 'bad' | 'restored';
   at: string;
   from: string | null;
   imported: number;
@@ -19,7 +20,7 @@ export interface MigrationDoc {
 export const migrationSchema = new Schema<MigrationDoc>(
   {
     _id: { type: String, required: true },
-    status: { type: String, enum: ['imported', 'none', 'bad'], required: true },
+    status: { type: String, enum: ['imported', 'none', 'bad', 'restored'], required: true },
     at: { type: String, required: true },
     from: { type: String, default: null },
     imported: { type: Number, required: true },

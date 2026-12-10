@@ -12,7 +12,8 @@ import { MigrationService } from '../../server/src/database/migration.service';
 import type { MigrationDoc } from '../../server/src/database/migration.schemas';
 import { MIGRATION_MODEL } from '../../server/src/database/migration.schemas';
 import { JiraMentionsRepository } from '../../server/src/jira/mentions.repository';
-import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL } from '../../server/src/jira/mentions.schemas';
+import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL } from '../../server/src/jira/mentions.schemas';
+import { JiraPollerService } from '../../server/src/jira/poller.service';
 import { JiraMentionsStore, PRUNE_GRACE_MS, jiraMentionsFile } from '../../server/src/jira/mentions.store';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
@@ -310,6 +311,39 @@ describe('JiraMentionsStore concurrent writes', () => {
     expect(results[1].status).toBe('fulfilled');
     expect(store.dismissed().map((d) => d.commentId)).toEqual(['2']);
     expect(ids(await dismissalDocs(conn))).toEqual(['2']);
+  });
+});
+
+describe('JiraMentionsStore after a lost volume (bug #757)', () => {
+  it('dismissals, drafts and marks deleted from Mongo under a running app are all back after resync, and a dismissal saved meanwhile lands once', async () => {
+    const { app, store, conn } = await build();
+    await store.dismiss([entry('1')]);
+    await store.setDraft('ABC-1', draft('kept'));
+    const poller = app.get(JiraPollerService) as unknown as { answeredAt: Map<string, string>; syncMarks(): void; marks: { flush(): Promise<void> } };
+    const answered = iso(0);
+    poller.answeredAt.set('ABC-9', answered);
+    poller.syncMarks();
+    await poller.marks.flush();
+
+    // The volume goes; memory, the truth, does not.
+    await conn.model(JIRA_MENTION_DISMISSAL_MODEL).deleteMany({});
+    await conn.model(JIRA_MENTION_DRAFT_MODEL).deleteMany({});
+    await conn.model(JIRA_MENTION_MARK_MODEL).deleteMany({});
+
+    await Promise.all([app.get(JiraMentionsRepository).resync(), store.dismiss([entry('2')])]);
+    expect(store.dismissed().map((d) => d.commentId).sort()).toEqual(['1', '2']);
+    expect(ids(await dismissalDocs(conn))).toEqual(['1', '2']);
+    const back = await reloaded(app);
+    expect(back.dismissed.map((d) => d.commentId).sort()).toEqual(['1', '2']);
+    expect(back.drafts.map((d) => [d.key, d.text])).toEqual([['ABC-1', 'kept']]);
+    expect(back.marks).toEqual([{ key: 'ABC-9', answeredAt: answered }]);
+  });
+
+  it('a resend that fails rejects, so the repair records nothing', async () => {
+    const { app, store } = await build();
+    await store.dismiss([entry('1')]);
+    jest.spyOn(app0(store), 'writeDismissals').mockRejectedValueOnce(new Error('boom'));
+    await expect(app.get(JiraMentionsRepository).resync()).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 });
 

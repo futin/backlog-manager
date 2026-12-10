@@ -69,8 +69,22 @@ export class JiraMentionsStore {
       clear: () => {
         this.list = [];
         this.drafts = [];
-      }
+      },
+      resync: () => this.resync()
     });
+  }
+
+  /**
+   * Mongo lost the store's documents while the server ran (`MigrationService.repairLost`): sends every dismissal and every draft memory holds, as upserts with
+   * no removes. Each list goes through its own write chain, so the resend never interleaves with a live save, and it reads memory when its turn comes — a
+   * dismissal queued before it is in what it sends, one queued after it sends its own document. A failure rejects (the repair then records nothing and retries)
+   * and changes no memory.
+   */
+  async resync(): Promise<void> {
+    await Promise.all([
+      this.queued('dismissals', () => this.send(() => this.repo.writeDismissals(this.list, []))),
+      this.queued('drafts', () => this.send(() => this.repo.writeDrafts(this.drafts, [])))
+    ]);
   }
 
   /** Whether the store has loaded from Mongo. Until it has, memory is empty and is NOT the truth. */

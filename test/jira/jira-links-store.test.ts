@@ -277,3 +277,38 @@ describe('round trip through real Mongo', () => {
     expect(second.live.isNeverLink('PAY-6', 'sess-never')).toBe(true);
   }, 30_000);
 });
+
+describe('after a lost volume (bug #757)', () => {
+  it('resync sends every link and pair memory holds back to Mongo once its documents are gone under a running app', async () => {
+    const { app, live, conn } = await build();
+    await readyStore(app, 'jira-links');
+    addBranch(live, 'PAY-1', 'sess-a');
+    addBranch(live, 'PAY-2', 'sess-b');
+    addBranch(live, 'PAY-9', 'sess-sup');
+    live.unlink('PAY-9', 'sess-sup');
+    live.markNeverLink('PAY-6', 'sess-never');
+    await live.settled();
+    const before = await app.get(JiraLinksRepository).loadAll();
+    expect(before.links).toHaveLength(2);
+
+    await conn.model(JIRA_LINK_MODEL).deleteMany({});
+    await conn.model(JIRA_LINK_PAIR_MODEL).deleteMany({});
+    expect((await app.get(JiraLinksRepository).loadAll()).links).toEqual([]);
+
+    await live.resync();
+    const after = await app.get(JiraLinksRepository).loadAll();
+    const byId = (l: JiraLink) => `${l.key}/${l.sessionId}`;
+    expect(after.links.map(byId).sort()).toEqual(before.links.map(byId).sort());
+    expect(after.suppressed).toEqual(before.suppressed);
+    expect(after.neverLink).toEqual(before.neverLink);
+  });
+
+  it('a resend that fails rejects, so the repair records nothing', async () => {
+    const { app, live } = await build();
+    await readyStore(app, 'jira-links');
+    addBranch(live, 'PAY-1', 'sess-a');
+    await live.settled();
+    jest.spyOn(app.get(JiraLinksRepository), 'upsertLinks').mockRejectedValue(new Error('boom'));
+    await expect(live.resync()).rejects.toThrow('boom');
+  });
+});

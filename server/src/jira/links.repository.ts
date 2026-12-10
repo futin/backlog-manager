@@ -26,10 +26,14 @@ export interface LoadedLinks {
   neverLink: SeqPair[];
 }
 
-/** The service's two hooks into the import's step 5: fill memory from a load, and empty it (`resetStore` in tests). */
+/**
+ * The service's hooks into the import: fill memory from a load (step 5), empty it (`resetStore` in tests), and re-send the whole of it when the store's record
+ * vanished under a running server (`MigrationService.repairLost`).
+ */
 export interface LinksMemory {
   fill(state: LoadedLinks): void;
   clear(): void;
+  resync(): Promise<void>;
 }
 
 /** One (key, session) as a single string: the write-through's key and the id `removeLinks` takes back apart. */
@@ -69,6 +73,7 @@ export class JiraLinksRepository implements OnModuleInit {
       parse: parseLinksFile,
       write: (raw, session) => this.importFile(placeLinksFile(raw, jiraLinksFile()), session),
       load: async () => this.memory?.fill(await this.loadAll()),
+      resync: async () => this.memory?.resync(),
       clearMemory: () => this.memory?.clear(),
       models: () => [this.links, this.pairs]
     });
