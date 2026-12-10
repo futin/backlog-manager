@@ -256,6 +256,10 @@ A plan is written against one commit and executed against a later one. Four piec
   plan's backticked tokens that look like paths and that git knows at the anchor or the base; the answer is `none`, `drifted` (commits since the anchor touching
   them, counted distinct, or a path gone) or `unknown` with a reason. `orchestrate.mjs plan` prints it as a `~` line under each row that is not `none`, and
   `--json` carries it as `drift`. Drift is never a verdict.
+- **`backlog.mjs pr-stamp [--item <id>:<session>]…`.** Prints `\n<!-- backlog-manager:origin session=<id> [machine=<name>] [item=<id>:<session>…] -->\n` from
+  `CLAUDE_CODE_SESSION_ID` and `BM_MACHINE_NAME` alone (grammar in `origin-stamp.mjs`, a byte-identical copy beside `orchestrate.mjs`, pinned by
+  `origin-stamp.test.mjs`) — no repo, API or registry, and never the transcript fallback. No usable session prints nothing and exits `0`; a malformed `--item`
+  is exit `1`. Execute's and groom's `pr`-mode references append it to the PR body last (`>> pr.md`); any non-zero exit opens the PR unstamped.
 - **The marker.** `backlog-execute`'s Task path runs `drift` before `executing-plans`. On `drifted`/`unknown` it checks every step: minor drift is adapted and
   listed under `Plan adapted:` in the Outcome; a plan that no longer holds changes no code and writes an Outcome whose first line is exactly
   `Plan no longer holds: <what broke>`, on the existing "nothing moves" path.

@@ -34,6 +34,7 @@ import {
 
 // Groom drift (#322): the `groomed-at` anchor and `planDrift`. A module of its own because `orchestrate.mjs` needs the same function and may not import
 // this file — so it imports a byte-identical copy beside itself, and `drift-lib.test.mjs` holds the two together. See that module's header.
+import { stampFromEnv } from './origin-stamp.mjs'
 import { headSha, stampGroomedAt, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
 
 // The sections whose plan a `groomed-at` anchor dates: the two `backlog-execute` works. An idea, a refactor or an out-of-scope item has no plan to drift.
@@ -2232,6 +2233,7 @@ commands:
   start       mark an open bug or task as in progress
   stop        clear the in-progress marker
   drift       how far the base has moved under the paths a bug's or task's plan names
+  pr-stamp    print the origin stamp a skill appends to the body of a PR it opens
   connect     point this project's backlog at a tracker (github)
   import      move this project's item files onto a tracker (github)
   unregister  drop a project from the board registry by path
@@ -2253,6 +2255,8 @@ const NEW_USAGE = `usage: backlog.mjs new <section> <title> [--from <id>]
        backlog.mjs new <section> <title> --body <file> [--from <id>] [--kind chore|debt] [--runner-fix] [--plan-review]   (tracker projects)
 
 sections: bugs, ideas, tasks, refactors, out-of-scope`
+
+const PR_STAMP_USAGE = `usage: backlog.mjs pr-stamp [--item <id>:<session>]…`
 
 const DRIFT_USAGE = `usage: backlog.mjs drift <id> [--base <ref>] [--json]`
 
@@ -2672,6 +2676,27 @@ export async function main(argv) {
 
     console.log(item.path)
     console.log(frontmatterBlock(fs.readFileSync(item.path, 'utf8')))
+    return 0
+  }
+
+  /* `pr-stamp [--item <id>:<session>]…` — the origin stamp a PR-opening skill appends to its body (`>> pr.md`), so the board's PR card can link back to the
+     session. It reads ONLY the environment: no request, no project root, no registry, and never `sessionIdentity()`'s transcript fallback — a stamp built from
+     a guessed session would link to the wrong one, so no session in the env means no output. The leading newline makes the append safe when the body has no
+     final newline, and a blank line before an HTML comment renders nothing. Exit `0` with empty stdout when `stampFromEnv` refuses (no or unusable session);
+     `1` is a malformed `--item`, as it is every usage error here (`2` is "no .git", which this verb never reaches). The grammar lives in `origin-stamp.mjs`. */
+  if (cmd === 'pr-stamp') {
+    const items = []
+    for (let i = 1; i < argv.length; i++) {
+      const colon = argv[i + 1] === undefined ? -1 : argv[i + 1].indexOf(':')
+      if (argv[i] !== '--item' || colon < 1 || colon === argv[i + 1].length - 1) {
+        console.error(PR_STAMP_USAGE)
+        return 1
+      }
+      items.push({ id: argv[i + 1].slice(0, colon), session: argv[i + 1].slice(colon + 1) })
+      i++
+    }
+    const stamp = stampFromEnv(process.env, items)
+    if (stamp) process.stdout.write(`\n${stamp}\n`)
     return 0
   }
 

@@ -268,6 +268,8 @@ The PR body, written to `<tmp>/pr.md`:
   section's comment, follow it. The section ends at the next `## ` heading, so everything below goes under a `## Outcome` heading;
 - the Outcome summary — what was done, the verification command and the lines of its output that show it passing, the `Contract sweep:` and `Red proof:`
   lines, and the `Verify <n>:` lines (or `Verify: none on item`);
+- last, after every section, the origin stamp: `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md`. It appends one HTML comment (invisible when rendered) carrying only this
+  session's id and `BM_MACHINE_NAME`, which is how the board's PR card links back to the session that opened the PR. Any non-zero exit: open the PR unstamped.
 - the review verdict, the number of fix rounds, and the one-line summary of every Critical/Important finding the rounds fixed — never a local report path;
 - tracker only: `Closes #<n>` when `<base>` is the repository's default branch, otherwise `Refs #<n>` — GitHub only auto-closes from a PR into the default
   branch. The default branch is `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` with its `origin/` prefix stripped (it prints `origin/main`,
