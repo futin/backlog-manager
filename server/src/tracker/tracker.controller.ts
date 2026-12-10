@@ -5,7 +5,7 @@ import { SameOriginPostGuard } from '../origin.guard';
 import { originRepo } from './origin.util';
 import { TrackerPollerService } from './poller.service';
 import { PullRequestsService } from './pulls.service';
-import { isRepo } from './github.client';
+import { GithubClient, isRepo, type CallWindow } from './github.client';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import { boundedWait } from '../outbound.util';
@@ -38,8 +38,18 @@ export class TrackerController {
   constructor(
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
-    private readonly prs: PullRequestsService
+    private readonly prs: PullRequestsService,
+    private readonly github: GithubClient
   ) {}
+
+  /**
+   * `GET /api/github/calls` — what this server sent GitHub, per route and repo, in each pool's current and previous rate window
+   * (`GithubClient.callStats`). Read-only and token-free; it exists to answer "who spent the hourly budget" when the Sources card says it is gone.
+   */
+  @Get('github/calls')
+  calls(): Record<'rest' | 'graphql', { current: CallWindow | null; previous: CallWindow | null }> {
+    return this.github.callStats();
+  }
 
   /**
    * `POST /api/github/sweep` — the popover head's `Sync now`, or one repo's with `{ repo }` (a row's sync icon, or the PRs page after its own merge). It

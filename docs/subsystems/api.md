@@ -192,6 +192,8 @@ known to be off) before any request to GitHub or the dashboard: the ten
 `resume` in `AgentsService`, and `ItemsAbortService.abort` as its first check after the files refusal — before its dashboard stop, not only before its release. `plan()` names the same sentence as its `blocked`, so the launch sheet never offers what dispatch refuses. `backlog.mjs` prints
 the `error` verbatim and exits `1` through its generic non-2xx path — not `5`: the stack is up, the setting is the refusal.
 
+`GET /api/github/calls` (`tracker.controller.ts`) is read-only and token-free: what THIS server sent GitHub, per route template and repo (`GET /repos/:repo/issues` on `futin/x`), in each pool's current and previous rate window (`GithubClient.callStats`, in memory, gone on restart). The hourly budget is the token owner's and every `gh` on the machine draws on it, so `total` beside `limit - remaining` says whether this server spent it. The first REST answer of a window with `remaining: 0` also logs the top ten rows once (`GitHub REST budget exhausted`), so the record outlives the process.
+
 `POST /api/github/sweep` (`tracker.controller.ts`, guarded like the agents POSTs) is the GitHub popover head's `Sync now`, every repo or one with `{ repo }`. It
 writes nothing: it asks `TrackerPollerService.sweepNow` for one sweep of `sweepTargets` — the named repo or every connected one, less any `off` or asleep —
 regardless of their intervals, joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one. A press naming
