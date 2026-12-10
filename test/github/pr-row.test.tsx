@@ -65,6 +65,7 @@ function pr(over: Partial<PullRequestRow> = {}): PullRequestRow {
     checkCounts: { total: 9, failing: 0, running: 0 },
     autoMerge: null,
     canUpdateBranch: true,
+    origin: null,
     ...over
   };
 }

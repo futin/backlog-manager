@@ -69,6 +69,7 @@ function pr(over: Partial<PullRequestRow> = {}): PullRequestRow {
     checkCounts: null,
     autoMerge: null,
     canUpdateBranch: true,
+    origin: null,
     ...over
   };
 }

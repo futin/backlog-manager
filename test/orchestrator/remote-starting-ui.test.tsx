@@ -26,7 +26,7 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
 const VIEW: DashboardsView = {
   source: 'file',
   file: '/x/dashboards.json',
-  home: { label: 'Home', url: 'http://127.0.0.1:4310', account: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
+  home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
   dashboards: [
     { name: 'Pro', url: 'http://pro:4310', bmUrl: 'http://pro:4322', host: 'pro-mac', tokenVar: 'BM_AGENTS_TOKEN_PRO', tokenSet: true, models: [], efforts: [] }
   ],

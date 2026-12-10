@@ -1,3 +1,4 @@
+import { parseOriginStamp } from '../../../shared/pr-origin';
 import { MERGE_METHODS, type MergeMethod, type PullRequestRow } from '../../../shared/types';
 import {
   GithubClient,
@@ -43,6 +44,7 @@ const PR_FIELDS = `
   isDraft
   headRefName
   headRefOid
+  body
   baseRefName
   isCrossRepository
   maintainerCanModify
@@ -125,6 +127,8 @@ export interface GqlPullRequest {
   isDraft: boolean;
   headRefName: string;
   headRefOid: string;
+  /** Only `toRow` reads it, to parse the origin stamp; it never reaches the row. */
+  body: string | null;
   baseRefName: string;
   isCrossRepository: boolean;
   maintainerCanModify: boolean;
@@ -479,6 +483,8 @@ export function toRow(node: GqlPullRequest, checksRefused = false): PullRequestR
     checkCounts: rollup === null ? null : (latest ?? checkCounts(rollup)),
     autoMerge: auto === null || method === null ? null : { method, enabledAt: auto.enabledAt ?? '' },
     // GitHub's own answer (verified against the public schema, 2026-10-29): false when the head is already up to date OR this token cannot update it.
-    canUpdateBranch: node.viewerCanUpdateBranch
+    canUpdateBranch: node.viewerCanUpdateBranch,
+    // The body is dropped here on purpose: it can be long and is not the page's to draw, so only the parsed stamp travels.
+    origin: parseOriginStamp(node.body)
   };
 }

@@ -29,6 +29,7 @@ const SECRET = 'tok-do-not-render-9f3a';
 
 const HOME: DashboardsView['home'] = {
   label: 'Home',
+  machine: null,
   url: 'http://127.0.0.1:4310',
   account: null,
   models: ['opus', 'sonnet', 'haiku', 'fable'],

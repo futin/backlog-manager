@@ -27,6 +27,7 @@ export function row(over: Partial<PullRequestRow> = {}): PullRequestRow {
     checkCounts: null,
     autoMerge: null,
     canUpdateBranch: false,
+    origin: null,
     ...over
   };
 }

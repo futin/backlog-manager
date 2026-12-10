@@ -89,6 +89,7 @@ function pr(over: Partial<PullRequestRow> & Pick<PullRequestRow, 'number'>): Pul
     checkCounts: null,
     autoMerge: null,
     canUpdateBranch: true,
+    origin: null,
     ...over
   };
 }
