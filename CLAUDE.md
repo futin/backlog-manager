@@ -43,7 +43,7 @@ there, and the reasoning behind the rules below in [docs/subsystems/invariants.m
 - `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/subsystems/board.md](docs/subsystems/board.md)
 - [`.claude/DESIGN.md`](.claude/DESIGN.md) — the client's visual language. Not a `.claude/rules/` file.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (the predicates both sides must agree on), `theme.css`, `jira-branch.ts`, `jira-sessions.ts`,
-  `review.ts`.
+  `review.ts`, `pr-origin.ts`.
 - `skills/` — the ten skills this repo publishes, one directory each, with their CLIs under `tools/`.
   → [docs/subsystems/skills.md](docs/subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
@@ -179,5 +179,5 @@ happened.
     - vite.config.ts
     - pnpm-workspace.yaml
   kind: index
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->

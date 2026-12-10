@@ -567,7 +567,7 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
 | `agents/`  | The plugin's two agents: the reviewer every review dispatches, and the finding checker that confirms or refutes a fix-driving finding ([doc](docs/subsystems/skills.md)) |
 | `server/`  | Nest API — items, projects, item bodies, the registry reader, the agents module, the run reader, the tracker poller, the tick breaker's routes, the release tags reader, the remote dashboards ([doc](docs/subsystems/api.md)), the Jira routes ([doc](docs/subsystems/jira.md)), the read-only GitLab poller ([doc](docs/subsystems/gitlab.md))                               |
 | `client/`  | React SPA — side rail, Files and GitHub boards and archives, GitHub › PRs, runs, Jira, settings, What's new ([doc](docs/subsystems/board.md))                                                                                       |
-| `shared/`  | Types, the derivations both sides must agree on (`agent.ts`), the Jira branch-name rule (`jira-branch.ts`), the Jira session state (`jira-sessions.ts`), the CodeRabbit review state (`review.ts`), theme tokens                                                                                                                                                               |
+| `shared/`  | Types, the derivations both sides must agree on (`agent.ts`), the Jira branch-name rule (`jira-branch.ts`), the Jira session state (`jira-sessions.ts`), the CodeRabbit review state (`review.ts`), the PR origin stamp (`pr-origin.ts`), theme tokens                                                                                                                         |
 | `backlog/` | This repo's own backlog marker — its items are GitHub issues since the repo connected itself to a tracker                                                                                                                                |
 | `scripts/` | `sync-plugin.mjs` ([doc](docs/workflows/publishing.md)), `test-all.mjs` and `test-tmpdir.mjs`, the per-run temp root `test:skills` runs through ([doc](docs/workflows/development.md)), `tailnet.mjs`, the `tailscale serve` wrapper, and `ci-scope.mjs`, CI's one check command ([doc](docs/workflows/ci.md)) |
 | `test/`    | Jest suites, one directory per feature; many read the client or server tree and pin its shape ([doc](docs/workflows/development.md))                                                                                                                         |
@@ -589,5 +589,5 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->
