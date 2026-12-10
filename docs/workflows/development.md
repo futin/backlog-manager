@@ -19,7 +19,8 @@ pnpm install
 cp .env.example .env
 ```
 
-Everything in [`.env.example`](../../.env.example) is commented out and documents its own default; the file matters for six things — moving the host-side
+Everything in [`.env.example`](../../.env.example) but `PORT=4322` is commented out and documents its own default — `PORT` is set live, to the same 4322
+`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for six things — moving the host-side
 ports, pointing the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that
 isn't `~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its
 `BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, and giving the GitLab connection its two.
@@ -58,8 +59,11 @@ pnpm run dev      # Nest API, watch mode
 pnpm run dev:web  # Vite
 ```
 
-Ports are API **4322** and Vite **5177** (guide-manager holds 4321/5175/5176 on this machine). Only the host side moves, through `BM_API_PORT` / `BM_WEB_PORT`
-in `.env`; inside the compose stack both are fixed, and the published port is what changes.
+Ports are API **4322** and Vite **5177** (guide-manager holds 4321/5175/5176 on this machine). A host run moves them with `PORT` and `WEB_PORT`, not the `BM_*`
+pair: the API reads `PORT` (`server/src/main.ts`, from `.env` through `@nestjs/config` or from the shell), and Vite reads `WEB_PORT` for itself and `PORT` for
+its `/api` proxy target from the shell only — `vite.config.ts` does not load `.env`. `BM_API_PORT` / `BM_WEB_PORT` in `.env` move only the compose stack's
+published host ports (inside the stack both are fixed), and `BM_API_PORT` is also the port the skills dial (`skills/backlog/tools/backlog.mjs`), so a host API
+moved with `PORT` needs `BM_API_PORT` set to the same number for a tracker project's skills to reach it.
 
 ### What binds where
 

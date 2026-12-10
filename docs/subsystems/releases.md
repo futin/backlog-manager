@@ -1,8 +1,8 @@
 # Releases
 
 The board shows its own release history: a version chip at the foot of the side rail, and behind it a **What's new** drawer listing every release, newest
-first. The record is the checkout's annotated `vX.Y.Z` tags, which the release workflow cuts on every releasing merge into `main`
-([ci](../workflows/ci.md) §Releases). Design: [the release versioning spec](../superpowers/specs/2026-10-16-release-versioning-design.md), which adopts the
+first. The record is the checkout's annotated `vX.Y.Z` tags, which the release workflow cuts in its nightly rollup (or on a manual
+dispatch), one tag per run for every releasing PR merged into `main` since the last tag — a merge alone releases nothing ([ci](../workflows/ci.md) §Releases). Design: [the release versioning spec](../superpowers/specs/2026-10-16-release-versioning-design.md), which adopts the
 dashboard's release pipeline and its chip and drawer; the look is `.claude/DESIGN.md` §8.7 (the drawer shell) and §8.10.
 
 Code: `server/src/releases/` (the route, and the service wiring release-kit's reader to `runGit`), `client/src/components/ReleasesDrawer.tsx` (the wrapper

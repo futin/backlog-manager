@@ -849,8 +849,9 @@ ticket's sessions) and the jsdom suites `jira-list` (the Sessions page's session
 (`useJiraSessions`), and widens `rail` (the Needs-you badge), `jira-board` (the agent deck and the parent lanes) and `jira-detail` (the live session cards and
 history; it was `jira-modal` before the dialog was renamed);
 the Sessions-page work then widens `jira-list` (the Sessions page), `jira-board` (the issue List, the shared pick, the Board | List switch), `jira-lib` (`JIRA_PAGES`), `rail` (the badge opens Sessions) and `jira-sections` (the page store);
-`test/helpers/jira-links-env.ts` gives every test its own `BM_JIRA_LINKS_FILE` in a temp directory, so none touches a developer's real one and no case inherits
-another's links.
+`test/helpers/jira-links-env.ts` gives every test its own `BM_JIRA_LINKS_FILE` and `BM_JIRA_MENTIONS_FILE` in a temp directory, so none touches a developer's
+real ones; the link store is Mongo now and the file is only its first-boot import source, but the import renames it once imported, so a shared path would
+hand one case's file to whichever case imports next.
 
 <!-- docs-sync:
   sources:
