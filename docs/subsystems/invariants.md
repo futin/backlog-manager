@@ -1971,7 +1971,7 @@ answer:
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
   merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the eleven guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
-  once per merged PR that could lift a still-labelled issue and cached for the process, a failure leaving the guard on. A latest merge into a feature branch, a
+  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
 - **An execute branch or tree already holds this files item** — `executeHeldBlock` (`server/src/agents/execute-held.util.ts`, #427), right after the in-review rung
   and server-side only: `plan` and `dispatch()` refuse with `an execute branch or worktree already holds this item`, and `DispatchButton` stays enabled because the

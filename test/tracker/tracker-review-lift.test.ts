@@ -213,6 +213,38 @@ describe('reviewLifted', () => {
     p.disarm();
   });
 
+  it('asks nothing for a CLOSED issue still labelled in-review: no gate reads the flag on a done item, and the label is never removed (2026-12-10)', async () => {
+    const { poller: p, calls } = poller([
+      ['/pulls/362', pull(362, 'main')],
+      ['/issues?', { status: 200, body: [issue(266, { state: 'closed', closed_at: MERGED }), pr(362, 'Closes #266', MERGED)] }]
+    ]);
+    await p.tick();
+    expect(pullCalls(calls)).toHaveLength(0);
+    p.disarm();
+  });
+
+  it('asks again once a closed issue is reopened', async () => {
+    const { poller: p, calls } = poller([
+      ['/pulls/362', pull(362, 'main')],
+      [
+        '/issues?',
+        (n) => ({
+          status: 200,
+          body: [
+            issue(266, n === 1 ? { state: 'closed', closed_at: MERGED } : { updated_at: '2026-10-26T00:00:00Z' }),
+            pr(362, 'Closes #266', MERGED)
+          ]
+        })
+      ]
+    ]);
+    await p.tick();
+    expect(pullCalls(calls)).toHaveLength(0);
+    await p.tick();
+    expect(pullCalls(calls)).toHaveLength(1);
+    expect(p.reviewLifted('futin/x', 266)).toBe(true);
+    p.disarm();
+  });
+
   it('is false when the merge went into a non-default base', async () => {
     const { poller: p } = poller([
       ['/pulls/362', pull(362, 'feature/x')],
