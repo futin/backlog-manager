@@ -120,7 +120,7 @@ export class JiraLiveService implements OnModuleDestroy {
     this.pairWrites = { suppressed: pairs('suppressed'), neverLink: pairs('neverLink') };
     // The import's step 5 fills memory from Mongo (and `resetStore` empties it) through these two hooks: the service is built before any module init, so the
     // repository's importer always finds them bound.
-    this.repo.bind({ fill: (state) => this.fill(state), clear: () => this.clear() });
+    this.repo.bind({ fill: (state) => this.fill(state), clear: () => this.clear(), resync: () => this.resync() });
   }
 
   /** Whether the link store has loaded from Mongo. Until it has, memory is empty and is NOT the truth: nothing that reads or changes it may run. */
@@ -647,6 +647,20 @@ export class JiraLiveService implements OnModuleDestroy {
       if (this[kind].length > JIRA_PAIR_LIST_CAP) this[kind].splice(0, this[kind].length - JIRA_PAIR_LIST_CAP);
     }
     this.persist();
+  }
+
+  /**
+   * Mongo lost the store's documents while the server ran (`MigrationService.repairLost`): memory is still the truth, but every write-through's `sent` snapshot
+   * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `prime([])` empties that snapshot — every current document is
+   * dirty again — and `mirror` hands each write-through the whole state to send. Awaited with `Promise.all`, not `settled()`'s `allSettled`: a failure must
+   * reach the repair, which records the store only once the resend landed. A flight already running when `prime` empties `sent` re-adds its keys on success,
+   * so the worst a race costs is one duplicate upsert of an identical document.
+   */
+  async resync(): Promise<void> {
+    this.linkWrites.prime([]);
+    for (const wt of Object.values(this.pairWrites)) wt.prime([]);
+    this.mirror();
+    await Promise.all([this.linkWrites.flush(), ...Object.values(this.pairWrites).map((w) => w.flush())]);
   }
 
   /** `resetStore`'s memory half: Mongo is emptied right after, so the write-throughs start from an empty known state too. */

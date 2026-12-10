@@ -3850,7 +3850,10 @@ file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one trans
 so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
 history (links, mentions, time zone: recorded `bad`, never retried, so a file fixed later can never import over newer Mongo data) and `refuse` for the hand-authored
 settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
-`.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start. An entry with no usable identity goes raw to
+`.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start — unless the store already holds documents written
+since the loss, which are newer than any copy and are kept (#757). A volume lost while the server runs is repaired by the next connected pass, not left for a
+restart: a ready store whose `migrations` row is gone is re-imported (tier 2), or re-sent whole from its memory and recorded `restored` (tier 1), because by then
+the copy is older than what the server has accepted since. An entry with no usable identity goes raw to
 `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades

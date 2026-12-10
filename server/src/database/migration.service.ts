@@ -27,6 +27,12 @@ interface StoreState {
    * file stays not-ready for the life of the process, so a per-call resolver grew the list by one closure per issue opened and freed none of them.
    */
   pending: { promise: Promise<void>; resolve: () => void } | undefined;
+  /**
+   * Tier 1 only: the store's record vanished under a running server and the resend of its memory has not landed yet (`repairLost`). The store stays ready —
+   * memory is the truth and keeps serving — so `scheduleRetry` cannot read "failing" from `ready`; this is what it reads instead. Cleared once the resend and
+   * its `restored` record have both landed.
+   */
+  resyncPending: boolean;
 }
 
 /** First retry delay after a failed pass; doubles per consecutive failure. 2 s is `DbStateService`'s reopen cadence, the other "try again" in this module. */
@@ -85,7 +91,10 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   register(importer: StoreImporter): void {
-    this.stores.set(importer.store, { importer, ready: false, refusal: undefined, failure: undefined, pending: undefined });
+    // A tier-1 store without `resync` would take the tier-2 repair after a lost volume, and the re-import's `load` would overwrite the memory that is the
+    // truth with a stale `.migrated-*` copy. Refused here, at boot, rather than discovered the day a volume is lost.
+    if (importer.load && !importer.resync) throw new Error(`store '${importer.store}' has load() but no resync()`);
+    this.stores.set(importer.store, { importer, ready: false, refusal: undefined, failure: undefined, pending: undefined, resyncPending: false });
     // A store registered after bootstrap (a test module's provider) would otherwise wait for the next reconnect.
     if (this.bootstrapped) void this.run();
   }
@@ -165,10 +174,11 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
    * is bounded: it doubles from 2 s to `RETRY_MAX_MS`, so a fault that never clears costs a read and an aborted transaction every five minutes.
    *
    * "Failing" is any store still not ready and not refused — not only one carrying `failure`. An outage error with the connection still up (a primary
-   * stepping down, which `isDriverUnavailable` reads as unavailable) leaves no `failure` copy, yet no `connected` event follows it either.
+   * stepping down, which `isDriverUnavailable` reads as unavailable) leaves no `failure` copy, yet no `connected` event follows it either. A tier-1 store whose
+   * resend after a lost volume failed is failing too, though it stays ready (`resyncPending`): its record is still missing, so the retried pass finds it again.
    */
   private scheduleRetry(): void {
-    const failing = this.indexesFailed || [...this.stores.values()].some((s) => !s.ready && s.refusal === undefined);
+    const failing = this.indexesFailed || [...this.stores.values()].some((s) => (!s.ready && s.refusal === undefined) || s.resyncPending);
     if (!failing) {
       this.retryAttempt = 0;
       return;
@@ -202,7 +212,9 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   /** Test seam: forgets a store's import (documents, unplaced rows, record, memory) and runs its import again so it is ready on a clean slate. */
   async reset(store: StoreName): Promise<void> {
     const state = this.requireState(store);
-    await this.run(); // let a pass in flight finish, so it cannot re-record what is deleted below
+    // Let a pass in flight finish, so it cannot re-record what is deleted below — but never START one: a case that deleted a ready store's row before calling
+    // this would have that pass repair the store (`repairLost`) and import its copy once more than the case asked for.
+    await this.running;
     state.ready = false;
     state.refusal = undefined;
     state.failure = undefined;
@@ -229,7 +241,6 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   private async pass(): Promise<void> {
     if (this.connection.readyState !== 1) return;
     const all = [...this.stores.values()];
-    const pending = all.filter((s) => !s.ready);
     // Indexes BEFORE any import, and for EVERY registered store, not only the pending ones: a `connected` event after a restart of Mongo (or a lost volume)
     // is exactly when a ready store's indexes may be missing. The import's upserts rely on the unique keys, and a failed build leaves the stores not ready —
     // the next `connected` retries, or, with Mongo still up, the retry timer (`scheduleRetry`).
@@ -240,9 +251,12 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       this.log.warn(`index build failed, stores stay unavailable: ${err instanceof Error ? err.message : String(err)}`);
       const down = this.isOutage(err);
       this.indexesFailed = !down;
-      for (const state of pending) if (!down) state.failure = failureCopy(state.importer.store, 'its indexes could not be built');
+      for (const state of all) if (!down && !state.ready) state.failure = failureCopy(state.importer.store, 'its indexes could not be built');
       return;
     }
+    await this.repairLost(all);
+    // Read after the repair: a tier-2 store it found lost is not ready any more, and imports below like any other.
+    const pending = all.filter((s) => !s.ready);
     for (const state of pending) {
       try {
         await this.importOne(state);
@@ -257,6 +271,55 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
         // gone). Left set, `assertReady` would keep asking for a file fix that is not the problem, and `scheduleRetry` — which skips a refused store — would
         // never retry the failure it has instead.
         state.refusal = undefined;
+      }
+    }
+  }
+
+  /**
+   * A ready store whose `migrations` row is gone lost its data under a running server — the volume was wiped while the server kept running (a `docker compose
+   * down -v && up` beside a host server). Only `importOne`'s step 1 ever read the row, and a ready store never reaches it, so before this nothing noticed: every
+   * store stayed ready with nothing behind it. Riding the `connected` event a restarted Mongo produces, each such store is repaired here, while Mongo is up:
+   *
+   * - Tier 1 (`resync`): memory is the truth and keeps serving. It is re-sent whole, and only THEN recorded `restored` — a crash between the two leaves no
+   *   record, so the next boot's step 2 finds the re-sent documents and keeps them; the other order would record a store whose documents never landed. A resend
+   *   that fails records nothing and sets `resyncPending`, which `scheduleRetry` reads; the record is still missing at the next pass, which tries again.
+   * - Tier 2: the store goes back to not ready (the plain 503, `whenReady` waits) and `pass` imports it as on a first boot — no record, no file, so step 2
+   *   imports the copy, unless documents written since the loss are there, which it keeps. A gate read fails closed meanwhile; answering defaults over a copy
+   *   that exists is the silent-empty state step 2 refuses at boot.
+   *
+   * A database dropped with no disconnect sends no `connected` and is not seen here; step 2 still protects the next boot from it.
+   */
+  private async repairLost(all: StoreState[]): Promise<void> {
+    const ready = all.filter((s) => s.ready);
+    if (ready.length === 0) return;
+    let recorded: Set<string>;
+    try {
+      recorded = new Set((await this.migrations.find({}, { _id: 1 }).lean()).map((d) => String(d._id)));
+    } catch (err) {
+      // Nothing is known about the records, so nothing is repaired; the imports below meet the same fault and report it their own way.
+      this.log.warn(`could not read the import records: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    for (const state of ready) {
+      const { importer } = state;
+      const store = importer.store;
+      if (recorded.has(store)) {
+        state.resyncPending = false;
+        continue;
+      }
+      // Once per detection: a failed resend retried on the timer is the same detection, and repeating the line every pass would only bury the failure's.
+      if (!state.resyncPending) this.log.warn(`${store}: its import record is gone — Mongo lost its data while the server ran; repairing`);
+      if (!importer.resync) {
+        state.ready = false;
+        continue;
+      }
+      try {
+        await importer.resync();
+        await this.record(store, { status: 'restored', from: null, imported: 0, unplaced: 0 });
+        state.resyncPending = false;
+      } catch (err) {
+        if (!state.resyncPending) this.log.warn(`${store}: resend after a lost volume failed: ${err instanceof Error ? err.message : String(err)}`);
+        state.resyncPending = true;
       }
     }
   }
@@ -291,6 +354,16 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       // 2. Missing file. A `.migrated-*` beside it means the Mongo volume was lost after an earlier import: never start silently empty while a copy exists.
       const newest = this.newestMigrated(file);
       if (!newest) {
+        await this.record(store, { status: 'none', from: null, imported: 0, unplaced: 0 });
+        return this.finish(state);
+      }
+      // "No record" means "the collections are empty" only for a volume lost while the server was STOPPED. Lost while it ran, the store went on taking writes
+      // into the empty database (a Settings save is a fresh `rev: 1` document), and importing the older copy now would overwrite them. Any document of the
+      // store means "keep what is there": mixing a copy into collections rewritten since, key by key, is that same stale overwrite.
+      if (await this.holdsData(importer)) {
+        this.log.warn(
+          `${store}: no ${file} and no import record, but its collections already hold documents written since — keeping them, not importing ${newest}`
+        );
         await this.record(store, { status: 'none', from: null, imported: 0, unplaced: 0 });
         return this.finish(state);
       }
@@ -344,6 +417,13 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
       throw new ImportStepError('its file could not be read', `${file} could not be checked, will retry: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** Step 2's test, the importer's own answer when it has one (`StoreImporter.holdsData`). An outage throws, as every other step's read does. */
+  private async holdsData(importer: StoreImporter): Promise<boolean> {
+    if (importer.holdsData) return importer.holdsData();
+    for (const model of importer.models()) if ((await model.exists({})) !== null) return true;
+    return false;
   }
 
   private read(importer: StoreImporter, file: string): ParseResult {

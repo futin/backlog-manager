@@ -128,9 +128,13 @@ export function placeMentionsFile(raw: unknown, file: string = jiraMentionsFile(
   return { dismissed, drafts, unplaced };
 }
 
-/** The store's two hooks into the import's step 5: fill memory from a load, and empty it (`resetStore` in tests). */
+/**
+ * The store's hooks into the import: fill memory from a load (step 5), empty it (`resetStore` in tests), and re-send the whole of it when the store's record
+ * vanished under a running server (`MigrationService.repairLost`).
+ */
 export interface MentionsMemory {
   fill(dismissed: JiraDismissal[], drafts: JiraDraftEntry[]): void;
   clear(): void;
+  resync(): Promise<void>;
 }
 

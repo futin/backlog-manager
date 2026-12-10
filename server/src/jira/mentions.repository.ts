@@ -22,10 +22,11 @@ export function readMark(raw: unknown): JiraMentionMarkDoc | null {
   return out.answeredAt === undefined && out.uncertainSince === undefined ? null : out;
 }
 
-/** The poller's two hooks into the import's step 5: fill its mark maps from a load, and empty them. */
+/** The poller's hooks into the import: fill its mark maps from a load, empty them, and re-send them whole after a lost volume (`resync`). */
 export interface MarksMemory {
   fill(marks: JiraMentionMarkDoc[]): void;
   clear(): void;
+  resync(): Promise<void>;
 }
 
 /**
@@ -72,12 +73,21 @@ export class JiraMentionsRepository implements OnModuleInit {
         this.memory?.fill(loaded.dismissed, loaded.drafts);
         this.marks?.fill(loaded.marks);
       },
+      resync: () => this.resync(),
       clearMemory: () => {
         this.memory?.clear();
         this.marks?.clear();
       },
       models: () => [this.dismissals, this.drafts, this.markDocs]
     });
+  }
+
+  /**
+   * The store's record vanished under a running server (`MigrationService.repairLost`): re-sends the dismissals and drafts memory holds, and the poller's
+   * marks, resolving once all of it landed and rejecting when any part did not — the repair records the store only after this resolves.
+   */
+  async resync(): Promise<void> {
+    await Promise.all([this.memory?.resync(), this.marks?.resync()]);
   }
 
   /** Every document that passes its validator, per-entry like the file did: a bad one is skipped with one warning and the rest load. */
