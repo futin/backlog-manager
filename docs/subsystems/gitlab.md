@@ -31,7 +31,7 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 | `poller.service.ts`     | `GitlabPollerService` — the MR cache, the identity, the state, the 429 window, `payload()`, `sweepNow()`, `findMr`, `reposFor`             |
 | `gitlab-sync.repository.ts` | `GitlabSyncRepository` — the `gitlab-sync` settings document, the sweep cadence; `sync-config.util.ts` keeps `gitlabSyncFile` and the interval parse, the import's source |
 | `gitlab.controller.ts`  | `GET /api/gitlab`, `POST /api/gitlab/sweep`, `POST /api/gitlab/sync`                                                                   |
-| `gitlab.module.ts`      | imports `JiraModule` for `JiraLiveService`'s `onReposChanged` listener list                                                             |
+| `gitlab.module.ts`      | imports `JiraModule` for `JiraLiveService`'s `onReposChanged` listener list and for `JiraConfigRepository` (the per-sweep repos read and the boot's `ready` wait), and `SettingsModule` for `GitlabSyncRepository` |
 
 ## Mapping
 
@@ -45,7 +45,8 @@ with, so the two can never disagree. An MR that names none of its project's keys
 
 ## The poller
 
-A `setTimeout` chain, the tracker poller's shape, with an immediate sweep on `arm()`. `arm()` runs at bootstrap, on every repos save
+A `setTimeout` chain, the tracker poller's shape, with an immediate sweep on `arm()`. `arm()` runs at bootstrap — at once when the poller has no `ready` gate, otherwise through `armWhenReady`, which waits for the Jira settings import to settle,
+so an import that never settles (a refused `jira.json`) leaves the poller unarmed — on every repos save
 (`JiraLiveService.onReposChanged`, never awaited by the save) and from the sweep route; a sweep that maps zero projects on the site disarms, and an `arm()`
 that lands mid-sweep re-arms after it. One sweep is in flight at a time and every caller joins it; `armed` is a timer, a flight or `parked`.
 

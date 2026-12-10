@@ -747,7 +747,8 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **`<BM_GITLAB_SITE>`** — reached only from `gitlab/`, at `https://<site>/api/v4`, with `PRIVATE-TOKEN` read per call from `BM_GITLAB_TOKEN`, redirects
   refused, four `GET` endpoints and nothing else, and never by the browser. A mapped repo's `origin` host is compared with the site, never dialled.
 - **The tick home** — `~/.backlog-manager/tick/`, read fresh per request by `tick/` and never written by this server; its only writer is `tick.mjs`. The one
-  file this server writes for the breaker is `~/.backlog-manager/settings/tick.json`, beside the watchdog config.
+  file this server writes for the breaker is `~/.backlog-manager/settings/tick.json`; the watchdog config that once sat beside it is the `watchdog` document
+  of the Mongo `settings` collection now.
 - **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one.
 - **A Lookout hub** — polls `/api/hub/widgets` server-side over the tailnet, read-only; the existing `.ts.net` Host allowance is what admits it.
 
