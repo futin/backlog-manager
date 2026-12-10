@@ -240,8 +240,9 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (`deriveAction`, `dispatchGate`, the item-block ladder `itemLadderBlock`,
   `DEFAULT_REVIEW_CONFIG`, `parseHeadlessConfig`, `executeBranchName` and the run/watchdog predicates — `isCrashed`, `claimHeartbeatLive` — both sides must agree on), `theme.css`
   (five theme palettes), `jira-branch.ts` (a Jira Run's branch-naming rules, which server and launch sheet both import; `jira.mjs` keeps its one hand copy),
-  `jira-sessions.ts` (a linked Jira session's state, derived — never stored — so server and client cannot disagree on a row) and `review.ts` (a GitLab MR's
-  CodeRabbit review state, derived from the cached facts against the clock).
+  `jira-sessions.ts` (a linked Jira session's state, derived — never stored — so server and client cannot disagree on a row), `review.ts` (a GitLab MR's
+  CodeRabbit review state, derived from the cached facts against the clock) and `pr-origin.ts` (a PR body's origin stamp, parsed on the server and resolved
+  to a session link on the board, [skills.md](subsystems/skills.md#the-pr-origin-stamp)).
 - `skills/backlog/`, `skills/backlog-capture/`, `skills/backlog-groom/`, `skills/backlog-execute/`, `skills/backlog-orchestrate/`, `skills/backlog-retro/`,
   `skills/backlog-tick/`, `skills/backlog-review/`, `skills/jira/`, `skills/pr-resolve/` — the skills this repo publishes.
   `skills/backlog/tools/backlog.mjs` is the registry's only writer;
@@ -286,5 +287,5 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->
