@@ -1,0 +1,233 @@
+# PR origin session Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **This plan specifies behaviour and exact test cases, never literal code** (user rule). Signatures, values and edge cases are binding; bodies are yours.
+> Disagree with the plan where the code proves it wrong, and say so in the task's commit body.
+
+**Goal:** a PR opened by a backlog-manager skill carries a hidden stamp (session id + short machine name); the GitHub page's PR card links to that session.
+
+**Architecture:** the skills write `<!-- backlog-manager:origin … -->` as the last line of the PR body. The tracker's PR query reads `body`, and `toRow` puts the
+parsed stamp on `PullRequestRow.origin`. The client resolves the machine against `GET /api/dashboards` (already fetched by Settings), which gains
+`home.machine` (the server's `BM_MACHINE_NAME`), and builds the link with `sessionUrl`.
+
+**Tech Stack:** Node ESM CLIs (`node --test`), NestJS, React, jest.
+
+**Spec:** `docs/superpowers/specs/2026-12-10-pr-origin-session-design.md`
+
+**Deviation from the spec, decided here:** the spec puts the server-built `href` and the machine label on the PR row. `AgentsModule` imports `TrackerModule`
+(`server/src/agents/agents.module.ts:109`), so the tracker cannot inject `DashboardsService` without a cycle. Instead the row carries the parsed stamp only,
+and the client resolves it against the dashboards view it can already fetch (`client/src/lib/dashboards.ts:105`). The user's rule holds unchanged: no URL is
+ever written to GitHub. Task 7 amends the spec's §2.
+
+## Global Constraints
+
+- The stamp is ONE line, the LAST line of the body: `<!-- backlog-manager:origin session=<id> machine=<name> item=<id>:<session> … -->`. Key order fixed:
+  `session`, then `machine` (omitted when unset), then zero or more `item`.
+- The stamp never carries a URL, host name, port, path or `<user>@<hostname>`. `machine` is `BM_MACHINE_NAME` only, trimmed, and only when it matches
+  `^[A-Za-z0-9._-]{1,64}$`; otherwise the key is omitted.
+- No `CLAUDE_CODE_SESSION_ID` (empty after trim) → no stamp line at all.
+- `## What's new` stays first in every PR body (`ci / pr-title`).
+- `orchestrate.mjs` imports nothing from `skills/backlog/tools/`: the stamp module is two byte-identical copies, pinned equal by a test, as `drift-lib.mjs` is
+  (`docs/subsystems/skills.md:253`).
+- Read `.claude/rules/skills.md`, `tracker.md`, `board.md`, `security.md`, `tests.md` before the tasks touching their paths.
+- New prose wraps at 160 columns; comments explain why, at the repo's density.
+
+## Review Focus
+
+1. **A PR body edited by hand that holds two stamps** — the last one wins (Task 4 test `last stamp wins`).
+2. **A stamp in a fenced code block or quoted in prose** (e.g. this repo's own spec PR, which quotes the format) — only a stamp that is a whole line on its
+   own, outside a fence, counts; the LAST such line wins. A quoted example in backticks must not parse (Task 4 test `inline-quoted stamp is ignored`).
+3. **`BM_MACHINE_NAME` unset on the server while remotes exist** — a stamp with `machine=home-mac` cannot match Home, resolves `null`, and the card shows the
+   plain-text short id, never a wrong machine's link (Task 4 test `unmatched machine with remotes configured`).
+4. **A session id with characters outside `[A-Za-z0-9-]`** in a forged body — the stamp is rejected whole (`null`), so no attacker-shaped string reaches an
+   `href` (Task 4 test `rejects a session id with a slash`).
+5. **The dashboards view failing to load** (store down, 503) — the card still draws, with the plain-text id; the PR list never waits on or errors from it
+   (Task 6 test `dashboards view failure`).
+
+---
+
+### Task 1: The stamp module (two copies)
+
+**Files:**
+- Create: `skills/backlog/tools/origin-stamp.mjs`, `skills/backlog-orchestrate/tools/origin-stamp.mjs` (byte-identical)
+- Test: `skills/backlog/tools/origin-stamp.test.mjs`
+
+**Interfaces:**
+- Produces: `originStamp({ session, machine, items }): string | null` — `session: string | undefined`, `machine: string | undefined`,
+  `items: Array<{ id: string; session: string }>` (default `[]`). Returns the stamp line without a trailing newline, or `null`.
+- Produces: `stampFromEnv(env = process.env, items = []): string | null` — reads `CLAUDE_CODE_SESSION_ID` and `BM_MACHINE_NAME`.
+
+- [ ] **Step 1: Write the failing tests** (`node --test`, both copies run every case, as `drift-lib.test.mjs` does):
+  - `copies are byte-identical` — the two files' bytes are equal.
+  - `full stamp` — `{ session: 'a1b2', machine: 'linux', items: [{ id: '109', session: 's9' }, { id: '112', session: 's12' }] }` →
+    `'<!-- backlog-manager:origin session=a1b2 machine=linux item=109:s9 item=112:s12 -->'`.
+  - `no session` — `session` `undefined`, `''` and `'  '` → `null`.
+  - `machine omitted` — `machine` `undefined`, `''`, `'andreja@mac.local'` (has `@`), `'a b'`, and a 65-char name → line has no `machine=`.
+  - `item with a bad id or session is dropped` — `{ id: '1 2', session: 's' }` and `{ id: '3', session: '' }` are left out; the rest stay.
+  - `session id with a slash` — `'a/b'` → `null`.
+  - `stampFromEnv` — `{ CLAUDE_CODE_SESSION_ID: ' s1 ', BM_MACHINE_NAME: 'home' }` → `'<!-- backlog-manager:origin session=s1 machine=home -->'`; `{}` → `null`.
+
+- [ ] **Step 2: Run** `node --test skills/backlog/tools/origin-stamp.test.mjs` — FAIL (module missing).
+- [ ] **Step 3: Implement** both functions in `skills/backlog/tools/origin-stamp.mjs`; copy the file byte-for-byte to the orchestrate tools directory. Ids
+  and sessions are valid when they match `^[A-Za-z0-9-]{1,128}$`. The header comment names the format, the "no URL, no `user@host`" rule and the spec.
+- [ ] **Step 4: Run** the suite — PASS. Run `pnpm run test:skills` to confirm the node glob picks the suite up.
+- [ ] **Step 5: Commit** `feat(skills): origin stamp for PR bodies`.
+
+### Task 2: `backlog.mjs pr-stamp`, and execute/groom append it
+
+**Files:**
+- Modify: `skills/backlog/tools/backlog.mjs` (new verb beside `drift`, ~line 2682), `skills/backlog-execute/references/pr-mode.md` (~line 262),
+  `skills/backlog-groom/references/pr-mode.md` (~line 217), the `backlog.mjs` usage text, `docs/subsystems/skills.md` (verb list, near line 253)
+- Test: `skills/backlog/tools/backlog.test.mjs`
+
+**Interfaces:**
+- Consumes: `stampFromEnv` (Task 1).
+- Produces: `node backlog.mjs pr-stamp [--item <id>:<session>]…` — prints the stamp line plus `\n` and exits 0; prints nothing and exits 0 when
+  `stampFromEnv` returns `null`. A malformed `--item` (no `:`) exits 2 with usage on stderr.
+
+- [ ] **Step 1: Failing tests** in `backlog.test.mjs` (spawn the CLI with an explicit env, as the file's other env-sensitive cases do):
+  - `pr-stamp prints the stamp` — env `CLAUDE_CODE_SESSION_ID=s1`, `BM_MACHINE_NAME=linux` → stdout `'<!-- backlog-manager:origin session=s1 machine=linux -->\n'`.
+  - `pr-stamp without a session prints nothing` — stdout `''`, exit 0.
+  - `pr-stamp --item 7:s7` — stdout ends `item=7:s7 -->\n`.
+  - `pr-stamp --item bad` — exit 2.
+- [ ] **Step 2: Run** them — FAIL.
+- [ ] **Step 3: Implement** the verb. In both `pr-mode.md` files, add one line to the body recipe: after writing `<tmp>/pr.md`, run
+  `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md` — last, after every section, with one sentence on why (the board's
+  PR card links to the session; the line is an HTML comment and carries only the session id and `BM_MACHINE_NAME`). Document the verb in `skills.md`.
+- [ ] **Step 4: Run** `node --test skills/backlog/tools/backlog.test.mjs` — PASS.
+- [ ] **Step 5: Commit** `feat(skills): execute and groom stamp their PR with the session`.
+
+### Task 3: Orchestrate run PRs carry the driver and every item session
+
+**Files:**
+- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs` — `prBody(run, env = process.env)` (line 7537) and its caller `cmdPrDraft` (line 7620)
+- Test: `skills/backlog-orchestrate/tools/orchestrate-pr.test.mjs`
+
+**Interfaces:**
+- Consumes: `stampFromEnv(env, items)` from `./origin-stamp.mjs` (Task 1 copy).
+- Produces: `prBody(run, env)` — today's body, plus the stamp as the final line when `stampFromEnv` is non-null. `items` = every `merged` queue item whose
+  `sessionId` is a non-empty string, `{ id: item.id, session: item.sessionId }`, in queue order.
+
+- [ ] **Step 1: Failing tests:**
+  - `prBody ends with the stamp` — run with two merged items (`sessionId` `s3`, `s5`) and one `branched`; env `CLAUDE_CODE_SESSION_ID=drv`,
+    `BM_MACHINE_NAME=linux` → last line `'<!-- backlog-manager:origin session=drv machine=linux item=3:s3 item=5:s5 -->'`; body still starts `## What's new`.
+  - `merged item with a null sessionId is left out of the stamp`.
+  - `no driver session → body unchanged` — env `{}` → output equals today's body exactly (snapshot against the existing expected text).
+- [ ] **Step 2: Run** `node --test skills/backlog-orchestrate/tools/orchestrate-pr.test.mjs` — FAIL.
+- [ ] **Step 3: Implement.** The existing `prBody` callers that pass no env keep working via the default.
+- [ ] **Step 4: Run** the suite — PASS. Also `orchestrate-prompts.test.mjs` (it pins `gh pr create` text).
+- [ ] **Step 5: Commit** `feat(orchestrate): stamp run PRs with the driver and item sessions`.
+
+### Task 4: `shared/pr-origin.ts` — parse and resolve
+
+**Files:**
+- Create: `shared/pr-origin.ts`
+- Test: `test/github/pr-origin.test.ts`
+
+No `shared/types.ts` edit here: the row and view fields land in Task 5 with their producers, so every commit typechecks.
+
+**Interfaces:**
+- Produces: `interface PrOrigin { session: string; machine: string | null; items: Array<{ id: string; session: string }> }`.
+- Produces: `parseOriginStamp(body: string | null): PrOrigin | null`.
+- Produces: `interface OriginView { home: { label: string; machine: string | null }; dashboards: Array<{ name: string; host: string; url: string }> }` — the
+  slice of `DashboardsView` the resolver reads, which `DashboardsView` satisfies once Task 5 adds `home.machine`.
+- Produces: `type OriginTarget = { kind: 'home'; label: string } | { kind: 'remote'; label: string; linkBase: string } | null` and
+  `resolveOrigin(origin: PrOrigin, view: OriginView | null): OriginTarget`.
+
+Resolution rule (spec §2, adjusted): `view === null` → `null`. `origin.machine` non-null and equal to `view.home.machine` (both non-empty) → home.
+Else a `view.dashboards` entry with `host === origin.machine` or `name === origin.machine` → remote, `linkBase: entry.url`. Else, `view.dashboards` empty → home
+(Home alone). Else `null`.
+
+- [ ] **Step 1: Failing tests** (`parseOriginStamp`):
+  - `parses a full stamp` — body `"## What's new\n\n- x\n<!-- backlog-manager:origin session=s1 machine=linux item=3:s3 -->\n"` →
+    `{ session: 's1', machine: 'linux', items: [{ id: '3', session: 's3' }] }`.
+  - `no machine` → `machine: null`.
+  - `last stamp wins` — two stamp lines, `session=old` then `session=new` → `'new'`.
+  - `inline-quoted stamp is ignored` — the stamp inside backticks mid-sentence → `null`.
+  - `stamp inside a fenced block is ignored` — the only stamp sits between triple-backtick fences → `null`.
+  - `unknown keys are ignored` — `… session=s1 foo=bar -->` → `{ session: 's1', machine: null, items: [] }`.
+  - `rejects a session id with a slash` — `session=a/b` → `null`.
+  - `null body`, `''`, body with no stamp → `null`.
+- [ ] **Step 2: Failing tests** (`resolveOrigin`):
+  - `matches home by BM_MACHINE_NAME` — `home.machine: 'mac'`, `origin.machine: 'mac'` → `{ kind: 'home', label: view.home.label }`.
+  - `matches a remote by host` — entry `{ name: 'linux', host: 'linux', url: 'http://linux.tail:5174' }` → remote with that `linkBase` and `label: 'linux'`.
+  - `Home alone resolves any stamp to home` — `dashboards: []`, `origin.machine: null` → home.
+  - `unmatched machine with remotes configured` — `home.machine: null`, one remote `linux`, `origin.machine: 'mac'` → `null`.
+  - `null view` → `null`.
+- [ ] **Step 3: Run** `pnpm exec jest test/github/pr-origin.test.ts` — FAIL.
+- [ ] **Step 4: Implement.** A stamp line is a whole trimmed line matching `^<!-- backlog-manager:origin (.*) -->$`; outside a fence means an even count of
+  lines starting with three backticks above it. Validation uses the same charsets as Task 1.
+- [ ] **Step 5: Run** — PASS, and `pnpm run typecheck`.
+- [ ] **Step 6: Commit** `feat(shared): parse and resolve a PR's origin stamp`.
+
+### Task 5: Server — read the body, expose Home's machine name
+
+**Files:**
+- Modify: `shared/types.ts` — `PullRequestRow.origin: PrOrigin | null` (import from `./pr-origin`), `DashboardsView.home.machine: string | null`
+- Modify: `server/src/tracker/pulls.query.ts` — `PR_FIELDS` adds `body`; `GqlPullRequest` gains `body: string | null`; `toRow` sets
+  `origin: parseOriginStamp(node.body)`
+- Modify: `server/src/agents/dashboards/dashboards.service.ts` — `view()` sets `home.machine` from `env.BM_MACHINE_NAME` (trimmed; `''` → `null`)
+- Test: the existing `toRow` suite under `test/github/` or `test/tracker/` (find it with `grep -l "toRow" test/`), and the dashboards view suite under
+  `test/dashboards/`
+
+**Interfaces:**
+- Consumes: `parseOriginStamp`, `PrOrigin`, `DashboardsView.home.machine` (Task 4).
+
+- [ ] **Step 1: Failing tests:**
+  - `toRow carries the origin` — a fixture node with a stamped `body` → `row.origin` equals the parsed value; `body: null` → `origin: null`.
+  - `the PR query selects body` — `PR_FIELDS` contains the word `body` (the suite's existing field-list assertion, extended).
+  - `view() home.machine` — env `BM_MACHINE_NAME=' mac '` → `'mac'`; unset → `null`.
+- [ ] **Step 2: Run** those suites — FAIL.
+- [ ] **Step 3: Implement.** Update every fixture that builds a `GqlPullRequest` or `PullRequestRow` (`grep -rl "headRefOid\|canUpdateBranch" test/`). The body
+  never leaves `toRow` — only `origin` goes on the wire (comment says why: a PR body can be long and is not the page's to draw).
+- [ ] **Step 4: Run** the touched suites, `pnpm run typecheck`, and every suite `grep -l "toRow\|PullRequestRow\|DashboardsView" test/` names — PASS.
+- [ ] **Step 5: Commit** `feat(server): PR rows carry their origin stamp; dashboards view names Home's machine`.
+
+### Task 6: Client — the `session ↗` link on the PR card
+
+**Files:**
+- Modify: `client/src/components/github/PrRow.tsx` (meta line, ~line 140), `client/src/components/github/PullRequestsView.tsx` (fetch the view once, pass it
+  down), `.claude/DESIGN.md` only if a new class is added
+- Test: `test/github/` — the existing `PrRow` render suite (`grep -l "PrRow" test/`)
+
+**Interfaces:**
+- Consumes: `resolveOrigin`, `OriginTarget`, `PullRequestRow.origin` (Tasks 4–5), `fetchDashboards()` (`client/src/lib/dashboards.ts:105`),
+  `sessionUrl(linkBase, id)` (`client/src/lib/agents.ts:510`), Settings `linkBase`.
+- Produces: a `dashboards: DashboardsView | null` prop on `PrRow` (and whatever sits between it and `PullRequestsView`).
+
+Behaviour (spec §3): a meta item after `opened <age>`, styled `prs-textlink` as `PrResolveLine` is, `target="_blank" rel="noreferrer"`.
+
+- [ ] **Step 1: Failing tests:**
+  - `home origin links through linkBase` — origin `{ session: 's1', machine: 'mac' }`, view home machine `mac`, Settings `linkBase` `http://127.0.0.1:5174` →
+    an anchor `session ↗` with `href` `http://127.0.0.1:5174/?session=s1`; no machine label (only Home configured).
+  - `remote origin links to that dashboard, labelled` — remote `linux` at `http://linux.tail:5174` → `href` `http://linux.tail:5174/?session=s1`, text
+    `session ↗ (linux)`.
+  - `unresolved origin is plain text` — text `session s1…` (first 8 chars), no anchor, `title` holds the full id and the machine name.
+  - `orchestrate items` — origin with two items → the driver link plus a disclosure listing `item 3 ↗`, `item 5 ↗`, each `href` `…/?session=<item session>`.
+  - `no origin → meta line unchanged` — the existing snapshot of the meta line still matches.
+  - `dashboards view failure` — `fetchDashboards` rejects → the row still renders and shows the plain-text id.
+- [ ] **Step 2: Run** — FAIL.
+- [ ] **Step 3: Implement.** `PullRequestsView` calls `fetchDashboards()` once on mount, catching failure to `null`; it never gates the PR list on it.
+- [ ] **Step 4: Run** the touched suites, plus every suite `grep -l "PrRow\|PullRequestsView\|fetchDashboards" test/` names (source guards count symbols
+  and callers — CLAUDE.md "Touched includes the source guards") — PASS. `pnpm run typecheck`.
+- [ ] **Step 5: Commit** `feat(client): PR card links to its origin session`.
+
+### Task 7: Docs
+
+**Files:**
+- Modify: `docs/subsystems/board.md` (GitHub page, PR card meta line), `docs/subsystems/api.md` (`PullRequestRow.origin`, `DashboardsView.home.machine`),
+  the spec's §2 (record the deviation above in one paragraph)
+
+- [ ] **Step 1:** Write the sections; cite `docs/subsystems/`, never `docs/superpowers/`, from lasting docs.
+- [ ] **Step 2:** Run `pnpm run test:jest -- test/guards` (doc-link and docs guards) — PASS.
+- [ ] **Step 3: Commit** `docs: PR origin session link`.
+
+### Task 8: `/ui-verify`
+
+- [ ] **Step 1:** Run `/ui-verify` against the spec's §3 sketch: a stamped PR (seed one fixture row, or point the board at a repo with a stamped PR), an
+  unresolved one, an orchestrate PR with items, and an unstamped one. Live data has none until skills ship, so a fixture is expected.
+- [ ] **Step 2:** Fix what it finds, re-run the touched suites, commit.
+
+After merge: `pnpm run plugin:sync` on both machines — skills changes do nothing until then (CLAUDE.md invariant). Set `BM_MACHINE_NAME` on every machine
+whose PRs should resolve when more than one dashboard is configured.
