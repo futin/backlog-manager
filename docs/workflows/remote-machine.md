@@ -30,6 +30,9 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 - Its own board running, reachable the same way. This board reads `GET <bmUrl>/api/projects` there, with no `Authorization`, to learn the project's path on that
   machine; the repo is matched by its identity (the `origin`, case-insensitive), so the same repo must be registered on both boards, and it must be a tracker
   project — a `files` project is refused for a remote launch.
+- **The same name labels the PRs it opens.** Every PR a skill opens there carries a hidden stamp with that session's id and `BM_MACHINE_NAME` (never a URL or
+  host), and this board's PR card links `session ↗` to the remote's dashboard when the label equals the entry's `host` or name. A machine with no
+  `BM_MACHINE_NAME` gets a plain session id, not a link ([skills.md](../subsystems/skills.md#the-pr-origin-stamp)).
 - A name for the machine, set the same way on both sides of its own claims: **`BM_MACHINE_NAME` on the remote must equal the `host` you enter here** (blank
   means the entry's name), because a claim comment records the name the session ran under and the board decides "this card is running over there" by comparing
   that `host` to a configured remote's. Set it in the remote's shell environment (`~/.zshenv`, which `backlog.mjs` and `orchestrate.mjs` read) and in that
