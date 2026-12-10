@@ -141,6 +141,8 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   `incomplete` when a file went unreviewed), counts Minor findings per kind (`bug`, `test`, `docs`, `trivial` — none of them ever changes the verdict),
   writes the merged report, and records the branch's review state under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one directory it owns —
   open Minors included, so the next incremental review — or a fix loop's `--previous` round — carries them forward instead of dropping them.
+  When the branch's state is not the previous round's own — its `merge` was incomplete and wrote none — `scope --previous` carries the earlier Minors that
+  round's manifest recorded instead (#720).
   `config` prints the resolved reviewer config. It writes no git and no repo file.
 
 No skill's tools may import another skill's: one skill's `tools/` directory is not on another's path once installed, so a helper two of them need exists
@@ -256,6 +258,8 @@ A plan is written against one commit and executed against a later one. Four piec
   plan's backticked tokens that look like paths and that git knows at the anchor or the base; the answer is `none`, `drifted` (commits since the anchor touching
   them, counted distinct, or a path gone) or `unknown` with a reason. `orchestrate.mjs plan` prints it as a `~` line under each row that is not `none`, and
   `--json` carries it as `drift`. Drift is never a verdict.
+  The same file's `extractSection` finds the `## Plan` / `## Fix` heading case-insensitively (#639), and `orchestrate.mjs`'s gate imports that one function
+  instead of keeping its own (#705), so a `## plan` the board calls groomed is neither hashed as empty nor refused as a missing heading.
 - **The marker.** `backlog-execute`'s Task path runs `drift` before `executing-plans`. On `drifted`/`unknown` it checks every step: minor drift is adapted and
   listed under `Plan adapted:` in the Outcome; a plan that no longer holds changes no code and writes an Outcome whose first line is exactly
   `Plan no longer holds: <what broke>`, on the existing "nothing moves" path.
@@ -497,5 +501,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

@@ -79,7 +79,7 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause
 or stop request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state moved to
 MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git` and a system-config
-`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. The three files above live in that directory, for the same reason. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
+`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
 for both the server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →
@@ -119,8 +119,10 @@ Suites run on jest's worker pool (one worker per core, less one), on a pinned ti
 wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's
 real orchestrator state directory unless the suite overrode `BM_ORCH_HOME` — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
 have `pnpm test` start a real agent session against the developer's own repo. A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
-`BM_JIRA_LINKS_FILE` at a fresh temp path before every test, because the Jira link store is persisted and a second case would otherwise load the first case's
-links; a suite that sets the variable in its own `beforeEach` still wins. A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
+`BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is
+only its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's
+file to whichever case imports next; a suite that sets the variable in its own `beforeEach` still wins.
+A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
 `not wrapped in act(...)` warning and names the component (#668): a component that fetches on mount gets its mocked answer a microtask later, and a test that
 awaits only what it asserts let that `setState` land after it ended — 114 such warnings from 9 suites on every run, which buried any real race among them. The
 guard fails rather than filters, so a real one cannot be hidden, and touches no other `console.error`. The remedy is to await what the fetch renders, or, when
@@ -131,6 +133,12 @@ directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `tes
 `node --test` with a `bm-nodetest-<pid>-…` root. A run killed before its teardown leaves its root behind, and the next run sweeps every root whose pid is dead.
 So a new suite can keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's
 inodes and broke every `Bash` call on the machine (#243).
+
+The same `globalSetup` starts one in-memory MongoDB replica set (`MongoMemoryReplSet.create({ replSet: { count: 1 } })`, in `test/helpers/global-setup.ts`)
+for the whole jest run, because the code under test uses transactions and the settings writer's compare-and-swap, and each suite file gets its own
+database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It needs a `mongod` binary: the first jest run on a machine downloads one into
+`~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it), because `pnpm-workspace.yaml` turns off `mongodb-memory-server`'s install-time download. So the
+first `pnpm test` on a fresh machine pauses on that download, and offline it fails in `globalSetup` before any suite runs; every later run reuses the cache.
 
 A suite that hands a Nest app to supertest listens once through `listenLoopback` (`test/helpers/app.ts`), never with a bare `app.listen(0)` and never by leaving
 the bind to supertest. A host-less bind lands on the IPv6 wildcard while supertest dials `127.0.0.1`, so another process holding that port on loopback answers
@@ -204,5 +212,5 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - scripts/test-all.mjs
     - server/src/main.ts
   kind: workflow
-  verified: 513fd3919a8c6cfc7d8a9c78d5ee735885b593ae
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

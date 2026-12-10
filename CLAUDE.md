@@ -50,8 +50,8 @@ there, and the reasoning behind the rules below in [docs/subsystems/invariants.m
 - `.claude/rules/` — the path-scoped mechanism files, listed in the next section.
 - `backlog/` — this repo's own backlog, self-registered and tracker-backed: its items are GitHub issues.
 - `scripts/` — `sync-plugin.mjs`, `test-all.mjs`, `test-tmpdir.mjs`, `tailnet.mjs`, `ci-scope.mjs`. → [docs/workflows/](docs/workflows/development.md)
-- `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a merged plan and every
-  review report leave it ([README](docs/superpowers/README.md)).
+- `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a merged plan leaves at the next prune
+  pass (`superpowers-prune`), and a review report is gitignored ([README](docs/superpowers/README.md)).
 
 ## Rule files
 
@@ -179,5 +179,5 @@ happened.
     - vite.config.ts
     - pnpm-workspace.yaml
   kind: index
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->
