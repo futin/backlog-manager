@@ -20,7 +20,11 @@ const COPIES = [
 ]
 
 test('the two origin-stamp copies are byte-identical', () => {
-  assert.equal(fs.readFileSync(COPY_FILE, 'utf8'), fs.readFileSync(HERE_FILE, 'utf8'), 'edit skills/backlog/tools/origin-stamp.mjs, then copy it over the orchestrate copy')
+  assert.equal(
+    fs.readFileSync(COPY_FILE, 'utf8'),
+    fs.readFileSync(HERE_FILE, 'utf8'),
+    'edit skills/backlog/tools/origin-stamp.mjs, then copy it over the orchestrate copy',
+  )
 })
 
 for (const [name, lib] of COPIES) {

@@ -14,7 +14,8 @@
 
 const ITEM_ID = /^[A-Za-z0-9-]{1,64}$/
 const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/
-// A label, not an address: no `@`, no spaces, no dots-and-colons that would let a hostname with a port slip through as a URL.
+// A label, not an address: the class excludes `@`, spaces, colons and slashes, so no `user@host` and no `host:port` or URL can match. Dots stay allowed for
+// names like `home-mac.local`.
 const MACHINE = /^[A-Za-z0-9._-]{1,64}$/
 const MAX_ITEMS = 50
 
