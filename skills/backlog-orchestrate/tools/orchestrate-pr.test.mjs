@@ -617,7 +617,7 @@ test('pr 4.5: prBody counts all seven terminal stages in the fixed order', () =>
   assert.match(body, /: 1 merged, 1 branched, 1 parked, 1 failed, 1 skipped, 1 ungroomed, 1 needs-answers\.$/m);
 });
 
-// The origin stamp (docs/superpowers/specs/2026-12-10-pr-origin-session-design.md): the body's last line.
+// The origin stamp (docs/subsystems/skills.md, "The PR origin stamp"): the body's last line.
 function stampRun(extra = {}) {
   return {
     runId: 'run-x',

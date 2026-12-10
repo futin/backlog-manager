@@ -218,9 +218,10 @@ The PR body, written to `<tmp>/pr.md`: what was groomed — the verdict and the 
 repository-relative path, if one was written; the first lines of `## Plan`; and on a tracker project `Refs #<issue>`. **Never `Closes`:** that issue is the
 item, and it stays open to be executed once the plan is approved.
 
-After writing `<tmp>/pr.md`, append the origin stamp as its very last step: `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md`. It adds one HTML comment (invisible when
-rendered) carrying only this session's id and `BM_MACHINE_NAME`, which is how the board's PR card links back to the session that opened the PR. Any non-zero
-exit: open the PR unstamped.
+After writing `<tmp>/pr.md`, append the origin stamp as its very last step:
+`node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md`.
+It adds one HTML comment (invisible when rendered) carrying only this session's id and `BM_MACHINE_NAME`, which is how the board's PR card links back to the
+session that opened the PR. Any non-zero exit: open the PR unstamped.
 
 ### When a step is refused
 

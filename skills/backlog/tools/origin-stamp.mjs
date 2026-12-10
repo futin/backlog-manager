@@ -10,7 +10,7 @@
 //
 // This file has TWO byte-identical copies, `skills/backlog/tools/` and `skills/backlog-orchestrate/tools/`, because a skill's `tools/` never imports
 // another skill's; `origin-stamp.test.mjs` pins them equal. Edit the backlog copy and copy it over the other. Design:
-// docs/superpowers/specs/2026-12-10-pr-origin-session-design.md.
+// docs/subsystems/skills.md ("The PR origin stamp").
 
 const ITEM_ID = /^[A-Za-z0-9-]{1,64}$/
 const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/
