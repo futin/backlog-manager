@@ -602,6 +602,9 @@ test('pr 4.5: the body lists merged items in queue order, then the run line with
       '## Run',
       '',
       `\`${runId}\` drained onto \`${fx.runBranch}\` from \`main\`: 2 merged, 1 parked, 1 failed, 1 skipped, 1 needs-answers.`,
+      '',
+      // The spawned CLI's session is TEST_SESSION_ID; the run has no merged item sessions here, and BM_MACHINE_NAME is pinned empty by the helper.
+      `<!-- backlog-manager:origin session=${TEST_SESSION_ID} -->`,
       ''
     ].join('\n')
   );
@@ -612,6 +615,52 @@ test('pr 4.5: prBody counts all seven terminal stages in the fixed order', () =>
   const queue = stages.map((stage, i) => ({ id: String(i + 1), title: `t${i + 1}`, stage }));
   const body = orch.prBody({ runId: 'run-x', base: 'backlog/run-2026-10-15-1', prTarget: 'main', queue });
   assert.match(body, /: 1 merged, 1 branched, 1 parked, 1 failed, 1 skipped, 1 ungroomed, 1 needs-answers\.$/m);
+});
+
+// The origin stamp (docs/subsystems/skills.md, "The PR origin stamp"): the body's last line.
+function stampRun(extra = {}) {
+  return {
+    runId: 'run-x',
+    base: 'backlog/run-2026-10-15-1',
+    prTarget: 'main',
+    driver: { sessionId: 'drv' },
+    queue: [
+      { id: '5', title: 'five', stage: 'merged', sessionId: 's5' },
+      { id: '4', title: 'four', stage: 'branched', sessionId: 's4' },
+      { id: '3', title: 'three', stage: 'merged', sessionId: 's3' }
+    ],
+    ...extra
+  };
+}
+
+test('pr stamp: prBody ends with the stamp — driver wins over env, branched left out, queue order kept', () => {
+  const body = orch.prBody(stampRun(), { CLAUDE_CODE_SESSION_ID: 'other', BM_MACHINE_NAME: 'linux' });
+  assert.ok(body.startsWith("## What's new"));
+  assert.equal(body.trimEnd().split('\n').at(-1), '<!-- backlog-manager:origin session=drv machine=linux item=5:s5 item=3:s3 -->');
+});
+
+test('pr stamp: no driver id falls back to the env session', () => {
+  const body = orch.prBody(stampRun({ driver: undefined }), { CLAUDE_CODE_SESSION_ID: 'other' });
+  assert.ok(body.trimEnd().split('\n').at(-1).includes('session=other '));
+});
+
+test('pr stamp: a driver id with an empty env stamps the driver session, no machine (the abort path)', () => {
+  const last = orch.prBody(stampRun(), {}).trimEnd().split('\n').at(-1);
+  assert.equal(last, '<!-- backlog-manager:origin session=drv item=5:s5 item=3:s3 -->');
+});
+
+test('pr stamp: a merged item with a null sessionId is left out of the stamp', () => {
+  const run = stampRun();
+  run.queue[0].sessionId = null;
+  assert.equal(orch.prBody(run, {}).trimEnd().split('\n').at(-1), '<!-- backlog-manager:origin session=drv item=3:s3 -->');
+});
+
+test('pr stamp: no session at all leaves the body unstamped', () => {
+  const run = stampRun({ driver: undefined });
+  const body = orch.prBody(run, {});
+  assert.ok(!body.includes('backlog-manager:origin'));
+  assert.ok(body.trimEnd().split('\n').at(-1).startsWith('Left as branches'));
+  assert.ok(body.endsWith('\n') && !body.endsWith('\n\n'));
 });
 
 // 4.6

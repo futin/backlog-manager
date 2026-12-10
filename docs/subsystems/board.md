@@ -600,9 +600,17 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   in its side column), and every row carries the same four-cell **track** under its title (`PrTrack`, `lib/pr-track.ts`): Checks, Review, Base, Merge, each a
   tone (`ok | warn | bad | run | go | na`) and a short word from `trackCells`, first match winning per cell, so the two layouts cannot word one PR two ways. A
   row is a status `GlyphTile` (`checksTone`, `checksGlyph`; 28 px in both layouts), the `#n` link and title, the track, then `[repo short name ·]
-  author · head → base · opened <age>` (`repoShortName`, the List only; the age is from `createdAt`) with the run warning as the one pill left (`prPills` and
+  author · head → base · opened <age>` (`repoShortName`, the List only; the age is from `createdAt`) then the origin link below, with the run warning as the one pill left (`prPills` and
   `prChips` are gone — every fact they carried has a cell), then the sub-lines (`PrSubLines`: why-line, resolve line, outcome line). The Checks cell is sized by
   `checkTally` (`lib/prs.ts`) from `PullRequestRow.checkCounts`.
+  **The origin link** is ` · session ↗` on that meta line, after the age, when the row's `origin` is not `null` (`PrOrigin` in `PrRow.tsx`; the stamp and its
+  privacy rule, [skills.md](skills.md#the-pr-origin-stamp)). The server sends the parsed stamp only; the page joins it with `useDashboards().view` — one read,
+  made once in `PullRequestsView` and passed down, so the PR list never waits on it — through `resolveOrigin` (`shared/pr-origin.ts`): the stamp's machine
+  equals Home's `home.machine` → Home, whose link is `sessionUrl(settings.linkBase, id)` (Home's own agents URL is Docker-internal, as in `PrResolveLine`);
+  else a remote whose `host` or `name` equals it → that remote's own dashboard URL; a stamp with no machine and no remote configured → Home; anything else is
+  unresolved, and an unresolved origin is the short session id as plain text, never a guessed link, because a wrong one opens another machine's session list.
+  A `(Home)` / `(<remote>)` label follows the link only when there is more than one dashboard to confuse. An orchestrate run's PR also lists its items'
+  sessions behind a `n items` disclosure (`item <id> ↗` each, on the driver's dashboard). No URL is ever read from the PR body.
   **List** (`PrList`, default) is one table across every shown repo, grouped by next move: Ready to merge, Needs you, Update, In motion, Parked (`PR_GROUPS`;
   `prGroup` is the one ordered classifier, and a held row keeps the group it had when Merge was pressed). Rows are oldest first by `createdAt` (`byCreated`)
   across repos; a `Show` `Segmented` filters by group (a second click clears it, no `All`), the head carries a count pill per track column (`trackCounts`:

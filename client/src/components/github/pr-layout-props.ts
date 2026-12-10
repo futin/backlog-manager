@@ -3,7 +3,7 @@ import type { MergeRecord } from '../../lib/pr-merge-flow';
 import type { PrRunContext } from '../../lib/pr-run';
 import type { PrOutcome, UpdateMark } from '../../lib/prs';
 import type { DispatchGate } from '../../../../shared/agent';
-import type { MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../../../shared/types';
+import type { DashboardsView, MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../../../shared/types';
 
 /**
  * What every GitHub › PRs layout is handed by the page (`.claude/DESIGN.md` §8.11; spec `2026-10-29-prs-layouts-design.md`, "What every layout carries"). One
@@ -64,4 +64,9 @@ export interface PrLayoutProps {
    * as an error outcome; a success records none, since the status line says `resolving…` from the re-read on.
    */
   resolve: (key: string, repo: string, number: number) => Promise<void>;
+  /**
+   * The configured dashboards (`useDashboards().view`), for resolving which dashboard a PR's origin session lives on. `null` while unread or after a failed
+   * read, and a row then draws the plain-text id — the PR list is never gated on this.
+   */
+  dashboards: DashboardsView | null;
 }

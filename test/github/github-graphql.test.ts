@@ -171,6 +171,7 @@ const NODE_7: GqlPullRequest = {
   isDraft: true,
   headRefName: 'backlog/31',
   headRefOid: 'a'.repeat(40),
+  body: null,
   baseRefName: 'main',
   isCrossRepository: false,
   maintainerCanModify: false,
@@ -192,6 +193,7 @@ const NODE_12: GqlPullRequest = {
   isDraft: false,
   headRefName: 'contrib/patch',
   headRefOid: 'b'.repeat(40),
+  body: null,
   baseRefName: 'develop',
   isCrossRepository: true,
   maintainerCanModify: false,
@@ -213,6 +215,7 @@ const NODE_19: GqlPullRequest = {
   isDraft: false,
   headRefName: 'execute/44',
   headRefOid: 'c'.repeat(40),
+  body: null,
   baseRefName: 'release',
   isCrossRepository: false,
   maintainerCanModify: true,
@@ -228,6 +231,24 @@ const NODE_19: GqlPullRequest = {
 };
 
 describe('toRow', () => {
+  it('carries the origin parsed from the body, and never the body', () => {
+    const body = 'Why\n\n<!-- backlog-manager:origin session=abc-123 machine=mac -->';
+    const row = toRow({ ...NODE_12, body });
+    expect(row.origin).toEqual({ session: 'abc-123', machine: 'mac', items: [] });
+    expect(row).not.toHaveProperty('body');
+    expect(toRow({ ...NODE_12, body: null }).origin).toBeNull();
+    expect(toRow({ ...NODE_12, body: 'no stamp' }).origin).toBeNull();
+  });
+
+  it('the PR queries select body', async () => {
+    expect(PR_LIST_QUERY).toMatch(/\bbody\b/);
+    const gh = new FakeGithub();
+    gh.addPr(FAKE_REPO, { number: 7 });
+    await readPull(new GithubClient(gh.fetch), FAKE_REPO, 7, { token: TOKEN });
+    const sent = gh.calls[0].body as { query: string };
+    expect(sent.query).toMatch(/\bbody\b/);
+  });
+
   it('maps createdAt from the GraphQL node', () => {
     const row = toRow({ ...NODE_12, createdAt: '2026-11-01T08:00:00Z', updatedAt: '2026-12-01T09:30:00Z' });
     expect(row.createdAt).toBe('2026-11-01T08:00:00Z');
@@ -256,7 +277,8 @@ describe('toRow', () => {
       checks: 'failure',
       checkCounts: null,
       autoMerge: { method: 'squash', enabledAt: '2026-10-21T09:00:00Z' },
-      canUpdateBranch: true
+      canUpdateBranch: true,
+      origin: null
     });
     expect(toRow(NODE_12)).toEqual({
       number: 12,
@@ -277,7 +299,8 @@ describe('toRow', () => {
       checks: 'pending',
       checkCounts: null,
       autoMerge: null,
-      canUpdateBranch: true
+      canUpdateBranch: true,
+      origin: null
     });
     expect(toRow(NODE_19)).toEqual({
       number: 19,
@@ -298,7 +321,8 @@ describe('toRow', () => {
       checks: 'success',
       checkCounts: null,
       autoMerge: { method: 'merge', enabledAt: '2026-10-25T07:20:00Z' },
-      canUpdateBranch: false
+      canUpdateBranch: false,
+      origin: null
     });
   });
 

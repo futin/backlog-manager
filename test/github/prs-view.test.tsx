@@ -89,6 +89,7 @@ function pr(over: Partial<PullRequestRow> & Pick<PullRequestRow, 'number'>): Pul
     checkCounts: null,
     autoMerge: null,
     canUpdateBranch: true,
+    origin: null,
     ...over
   };
 }
@@ -168,6 +169,8 @@ let order: string[];
 let resolveStates: PrResolveState[];
 /** `GET /api/agents/status` — every project visible and dispatch on, so the Resolve conflicts row is drawn unless a case says otherwise. */
 let agentsStatus: AgentsStatus;
+/** `GET /api/dashboards` — null is a failed read, which must never touch the PR list. */
+let dashboardsView: unknown;
 
 /** A fresh copy per answer, as a real `json()` gives: a case that edits `payload` between reads must not edit the answer the page already holds. */
 const respond = (status: number, body: unknown) =>
@@ -203,12 +206,14 @@ beforeEach(() => {
   reloadTrackers = jest.fn();
   order = [];
   resolveStates = [];
+  dashboardsView = null;
   agentsStatus = { enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto', projectPaths: ['/p/x', '/p/y'] };
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     order.push(url);
     const agents = agentsRead(url);
     if (agents !== null) return agents;
+    if (url === '/api/dashboards') return dashboardsView === null ? Promise.reject(new Error('dashboards down')) : respond(200, dashboardsView);
     if (url === '/api/prs' && init?.method !== 'POST') {
       reads += 1;
       return respond(200, payload);
@@ -1432,6 +1437,27 @@ describe('PullRequestsView — run-in-progress warning', () => {
     expect(row('futin/x#7')).not.toHaveTextContent('run in progress');
     expect(action('futin/y#12', 'Merge')).toBeEnabled();
     expect(action('futin/y#12', 'Update')).toBeEnabled();
+  });
+});
+
+describe('PullRequestsView — the origin session link', () => {
+  const SID = '7f3c2b1a-0d4e-4c55-9a1e-3b2f6c8d9e01';
+  beforeEach(() => {
+    storeLayout('cards');
+    payload.repos[1] = repo({ repo: 'futin/y', prs: [{ ...PR12, origin: { session: SID, machine: 'mac', items: [] } }], total: 1 });
+  });
+
+  it('links the session through the dashboards view', async () => {
+    dashboardsView = { source: 'file', file: '', home: { label: 'Home', machine: 'mac' }, dashboards: [], order: [], threshold: 0 };
+    await mount();
+    expect(within(row('futin/y#12')).getByRole('link', { name: 'session ↗' })).toHaveAttribute('href', `http://127.0.0.1:5174/?session=${SID}`);
+  });
+
+  it('a failed dashboards read still draws the list, with the plain-text id', async () => {
+    await mount();
+    expect(keysIn()).toEqual(['pr-row-futin/x#7', 'pr-row-futin/x#9', 'pr-row-futin/y#12']);
+    expect(row('futin/y#12')).toHaveTextContent('session 7f3c2b1a');
+    expect(within(row('futin/y#12')).queryByRole('link', { name: /session/ })).toBeNull();
   });
 });
 

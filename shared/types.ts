@@ -10,6 +10,7 @@
  */
 import type { AgentAction } from './agent';
 import type { JiraSessionState } from './jira-sessions';
+import type { PrOrigin } from './pr-origin';
 
 /** The registry file's shape — written only by skills/backlog/tools/backlog.mjs,
  *  read by the server. */
@@ -682,6 +683,8 @@ export interface PullRequestRow {
   autoMerge: { method: MergeMethod; enabledAt: string } | null;
   /** GitHub's own `viewerCanUpdateBranch`: false when the head is already up to date with its base OR this token may not update it. */
   canUpdateBranch: boolean;
+  /** The session stamp a skill wrote into the PR body, parsed (`parseOriginStamp`), or `null`. Only this goes on the wire: a PR body is public text, can be long, and is not the page's to draw. */
+  origin: PrOrigin | null;
 }
 
 /**
@@ -3116,7 +3119,7 @@ export interface ProjectOffers {
 export interface DashboardsView {
   source: 'file' | 'default';
   file: string;
-  home: { label: string; url: string; account: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
+  home: { label: string; machine: string | null; url: string; account: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
   dashboards: Array<DashboardEntry & { tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
   order: string[];
   strategy: SuggestStrategy;

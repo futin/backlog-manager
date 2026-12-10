@@ -10,6 +10,7 @@ import { Glyph } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { useAgents } from '../../hooks/useAgents';
 import { useBoard } from '../../hooks/useBoard';
+import { useDashboards } from '../../hooks/useDashboards';
 import { useNow } from '../../hooks/useNow';
 import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext';
 import { usePersistedState } from '../../hooks/usePersistedState';
@@ -377,6 +378,8 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   const toolbarNotes = hidden.length > 0 || emptyNote !== null;
   const held = useMemo(() => new Map(flow.held.map((r) => [r.key, r])), [flow.held]);
   const bandBusy = pressing !== null && pressing.repo === null;
+  // Only resolves a PR's origin session to a dashboard; a failed read leaves `view` null and the rows draw the plain id, so nothing here gates the list.
+  const { view: dashboards } = useDashboards();
   const props: PrLayoutProps = {
     repos: shown,
     outcomes,
@@ -393,7 +396,8 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
     onMerge,
     resolves: resolveMap,
     gateFor,
-    resolve
+    resolve,
+    dashboards
   };
 
   return (

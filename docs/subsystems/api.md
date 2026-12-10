@@ -219,7 +219,10 @@ failing repo is retried once a minute too; a failure keeps the last rows and the
 failed request spent, since GitHub counts them apart (#395) — and a secondary one the poller's repo as well (marking it `rate-limited` there too). The list
 read checks `graphql`; merge and update-branch check `rest` and the poller's own REST sleep. A sweep naming the repo makes the entry due at once (above). An accepted update-branch makes the entry due again `PR_UPDATING_MS` (30 s) later, inside the TTL, so the
 page's one re-read after `updating…` reaches GitHub; a list read that lands after a write spliced the repo keeps its attempt time but drops its rows; a
-successful read clears only a `graphql` sleep that has run out. `pulls.controller.ts` serves the routes:
+successful read clears only a `graphql` sleep that has run out. `PullRequestRow.origin` (`PrOrigin | null`) is the PR body's origin stamp, parsed by
+`parseOriginStamp` (`shared/pr-origin.ts`) in `toRow`: the body itself is selected for that and never reaches the wire. The tracker resolves no machine and builds
+no link — `AgentsModule` imports `TrackerModule`, so it cannot inject `DashboardsService` — so the client joins the row with `GET /api/dashboards`
+(`home.machine`, below); the stamp's grammar and its privacy rule are in [skills.md](skills.md#the-pr-origin-stamp). `pulls.controller.ts` serves the routes:
 
 - `GET /api/prs` → `PullRequestsPayload`, one view per distinct registered GitHub repo, `syncOff` a field and never a filter. Unguarded. No token is
   `{ token: false, repos: [] }`; an unreadable registry is the 503 `/api/trackers` answers. `checksDetail` is a field too, and the one partial GraphQL
@@ -445,7 +448,7 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
 `efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
-`tokenSet` and `tokenVar` — never a token; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's account, models and efforts) and
+`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
 (`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. The file's rules are in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).

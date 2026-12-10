@@ -5,6 +5,10 @@ import { Pill } from '../ui/Pill';
 import { PrActions } from './PrActions';
 import { PrSubLines } from './PrSubLines';
 import { PrTrack } from './PrTrack';
+import { useSettings } from '../../hooks/useSettings';
+import { sessionUrl } from '../../lib/agents';
+import { shortSession } from '../../lib/tracker';
+import { resolveOrigin } from '../../../../shared/pr-origin';
 import type { PrLayoutProps } from './pr-layout-props';
 import { mergedLine, type MergeRecord } from '../../lib/pr-merge-flow';
 import { ageText, checksGlyph, checksTone } from '../../lib/pr-layouts';
@@ -138,6 +142,7 @@ export function PrRow({
     )
   });
   if (age !== null) metaItems.push({ key: 'age', node: <span>{`opened ${age}`}</span> });
+  if (pr.origin !== null) metaItems.push({ key: 'origin', node: <PrOrigin origin={pr.origin} dashboards={props.dashboards} /> });
   const write = (call: () => Promise<PrWriteResult>) => props.write(key, repo.repo, pr.headSha, call);
   const keys = (
     <PrActions
@@ -206,5 +211,45 @@ export function PrRow({
       </div>
       {actions === 'side' && keys}
     </li>
+  );
+}
+
+/**
+ * The session that opened the PR (stamp parsed server-side, `resolveOrigin` picks the dashboard). A resolved origin is a `session ↗` text link, as the
+ * resolve line's is: Home's through the per-device Settings `linkBase` (Home's own agents URL is Docker-internal, unreachable from a browser), a remote's
+ * through its entry's `url`. The label names the dashboard only when there is more than one to confuse. Unresolved — no view, an unknown machine, or a
+ * stamp without one beside remotes — is the short id as plain text, never a guessed link: a wrong one opens another machine's session list. An orchestrate
+ * PR's item sessions sit behind a disclosure, since a run's PR can name dozens and the line must stay a line; they live on the driver's dashboard.
+ */
+function PrOrigin({ origin, dashboards }: { origin: NonNullable<PullRequestRow['origin']>; dashboards: PrLayoutProps['dashboards'] }) {
+  const { settings } = useSettings();
+  const target = resolveOrigin(origin, dashboards);
+  if (target === null) {
+    const where = origin.machine === null ? ', machine not recorded' : ` on ${origin.machine}`;
+    return (
+      <span className="prs-origin" title={`session ${origin.session}${where}`}>
+        {`session ${shortSession(origin.session)}`}
+      </span>
+    );
+  }
+  const base = target.kind === 'home' ? settings.linkBase : target.linkBase;
+  const labelled = target.kind === 'remote' || (dashboards !== null && dashboards.dashboards.length > 0);
+  return (
+    <span className="prs-origin">
+      <a className="prs-textlink" href={sessionUrl(base, origin.session)} target="_blank" rel="noreferrer">
+        session ↗
+      </a>
+      {labelled && ` (${target.label})`}
+      {origin.items.length > 0 && (
+        <details className="prs-origin-items">
+          <summary>{`${origin.items.length} item${origin.items.length === 1 ? '' : 's'}`}</summary>
+          {origin.items.map((it) => (
+            <a key={it.id} className="prs-textlink" href={sessionUrl(base, it.session)} target="_blank" rel="noreferrer">
+              {`item ${it.id} ↗`}
+            </a>
+          ))}
+        </details>
+      )}
+    </span>
   );
 }
