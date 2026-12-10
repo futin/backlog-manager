@@ -149,5 +149,5 @@ A dispatch `sha` must be a commit on `main`; any other commit fails with `target
     - .github/pull_request_template.md
     - scripts/ci-scope.mjs
   kind: workflow
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

@@ -242,8 +242,8 @@ the board — widen the mount if you keep backlogs elsewhere.
 `pnpm run docker:down` stops it; `pnpm run docker:sync` tears down and rebuilds — useful after a dependency change, since `node_modules` lives in a named volume
 seeded from the image rather than in the bind mount.
 
-Using the board rather than working on it? `pnpm run docker:run` builds once and runs a single container that serves the built client from the API — same URLs
-(`:5177` and `:4322`), no Nest watcher or Vite, and roughly 700 MiB less resident than the dev stack. It does not reload: rerun it after pulling, or go back to
+Using the board rather than working on it? `pnpm run docker:run` builds once and runs one API container (plus the same `mongo` container) that serves the built client from the API — same
+URLs (`:5177` and `:4322`), no Nest watcher or Vite, and roughly 400 MiB less resident than the dev stack. It does not reload: rerun it after pulling, or go back to
 `pnpm run docker:up` for hot reload. See [`docker-compose.run.yml`](docker-compose.run.yml).
 
 To run the Node processes on the host instead, install the dependencies first — the Docker route never needs this, because the image does its own install:
@@ -368,14 +368,16 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   review, queued for a run) and the one action it allows. A filter picks out the plans a tick groomed that wait for a person's approval (`plan-review`); a
   tracker plan is approved from its modal, a files plan by a prompt the modal copies. Items untouched for 30 days move to Archive on their own ([what leaves the
   Board](docs/subsystems/board.md#what-leaves-the-board)).
-- **GitHub › PRs** — every open pull request on the registered GitHub repos, drawn as Inbox, Matrix or Cards, with chips for draft, review, checks, conflicts,
-  behind-base and auto-merge. Every layout carries the same keys — `Merge`, `Auto-merge`, `Update` and `Open ↗` — and one foot under the row: Merge asks once
-  there, with the method picker inside its confirm, and the outcome line follows (`branch updated` once an update lands). A blocked action is disabled with its
-  reason beside it. On a conflicting PR, Merge's menu also offers **Resolve conflicts**, which starts a `pr-resolve` session that merges the base in and
-  pushes, or stops and says which files need a person; its status line follows on the row. GitHub › Settings holds each repo's sync interval.
-- **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition; Setup holds the boards,
-  the repositories each project maps to, and the skills a Run or a merge request's review can start. A card's Run ▾ starts a session in the ticket's
-  worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
+- **GitHub › PRs** — every open pull request on the registered GitHub repos, drawn as a List grouped by next move (Ready to merge, Needs you, Update, In
+  motion, Parked) or as a Card per repo. Every row carries the same four-cell track — Checks, Review, Base, Merge — and one split button whose main half is the
+  row's next move (merge, auto-merge, update, resolve); its chevron menu holds the merge methods, auto-merge, `Update branch` and `Resolve conflicts`, next to
+  an `Open ↗` link. Merge is one press with no confirm: the row shows a spinner, says `Merged into <base>` in place and then folds away. A blocked move is
+  disabled with its reason beside it. **Resolve conflicts** starts a `pr-resolve` session that merges the base in and pushes, or stops and says which files
+  need a person; its status line follows on the row. A Refresh chip in the band, and one per repo, read GitHub again at once. GitHub › Settings holds each
+  repo's sync interval.
+- **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
+  the repositories each project maps to, the skills a Run or a merge request's review can start, and the launch defaults (default action and permission).
+  A card's Run ▾ starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
   Children & comments), in a modal or on a full ticket page whose address you can reload or share.
   Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before
   finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions
@@ -384,7 +386,8 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills instead.
 - **Runs** — History (live and finished orchestrator runs, their cost, time and rework, with pause, resume and stop), Watchdog (the sweeper that resumes a
   crashed run), Ticks (each project's tick record, its halt, and its Reset) and Settings (the orchestrator's launch defaults, the watchdog policy, the backlog
-  tick's caps and the plugins an orchestrator run's sessions keep).
+  tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and
+  scheduled ticks hold until it resets, and the page says when the hold ends.
 - **Settings** — General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and
   the reviewer's model and effort) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
 
@@ -425,6 +428,8 @@ out, on purpose,
 | `BM_PROJECT_ROOT`             | `~/Documents/custom-projects`      | The tree mounted read-only into the server container |
 | `BM_REPO_ROOTS`               | set by compose                     | Both roots (`BM_PROJECT_ROOT` and `BM_JIRA_REPO_ROOT`), `:`-joined, each with its mount's default — compose sets it for the server container, so do not set it yourself. It lets the server tell a path outside every mount from a missing one; unset on a host-run API, where that check is skipped |
 | `BM_MACHINE_NAME`             | `<user>@<host>`                    | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) only for the board's **Release claim** on a session it did not dispatch, which it refuses unless the claim's host equals this name — or, for a STALE claim, only to ask the dashboard whether a holder on this machine is still working before releasing it or dispatching over it. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname |
+| `BM_MONGO_PORT`               | `27018`                            | Host side of the `mongo` service's publish, loopback only (`127.0.0.1:<port>:27017`; the container side is fixed). Set it only when `27018` is taken |
+| `BM_MONGO_URL`                | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | What a server run on the host connects to; compose sets its own, `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`, inside the network, whatever this says. No auth and no secrets in the store, so never widen the publish |
 
 ### Dispatch and the watchdog
 
@@ -537,7 +542,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 - [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`. Reads the registry, each project's store and the orchestrator's run state; the only
   thing here that can spawn a session, and only when `BM_AGENTS` says so. Its tracker module also holds the GitHub › PRs cache (one GraphQL query per repo, kept
-  60 s, fetched on demand) behind `GET /api/prs` and its three guarded writes.
+  60 s, fetched on demand) behind `GET /api/prs` and its four guarded POSTs (merge, auto-merge, update-branch and a forced refresh).
 - [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail, with most of what you see derived in the browser from whole
   corpora.
 - [**The skills**](docs/subsystems/skills.md) — the ten published skills (`pr-resolve` among them), their CLIs, the reviewer agent every review dispatches per file group, and the finding checker.
@@ -584,5 +589,5 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 25e6812e49d1f06d896f68ae686b9367e2686600
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

@@ -61,7 +61,8 @@ applies those to a fresh read. A session id fills an empty field and never repla
 The same one reader now also covers `runs/`, the archive directory `cmdInit` writes to when a new run supersedes a finished one (`archiveStem`,
 `orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
 own `pastRuns` count. `OrchestratorService.archive()` walks every project directory under `orchHome()`, reading both `run.json` and every `runs/*.json` sibling
-through the same skip-and-warn `readOneRun` helper `runs()` already used for the current file alone, and returns them flattened across all projects with
+through the same skip-and-warn parse `runs()` already used for the current file alone (`readOneRunAsync`, the `readOneRun` twin whose file read yields the event loop,
+#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included; still read fresh per request), and returns them flattened across all projects with
 `current: boolean` marking which entry is the active `run.json` — a run file's own contents say nothing about where it lives (`runId`/`status`/`startedAt` are
 identical in shape whether the file is `run.json` or `runs/<runId>.json`), so the flag is the only way a client can tell "the run still being superseded" from
 "one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
@@ -5339,7 +5340,8 @@ it settles, and an incomplete answer is never memoised. Its git still goes throu
 The synchronous `fs` reads (`readFileSync`, `readdirSync`, `statSync` in `orchestrator.service.ts`, `scan.util.ts`, `resolve.util.ts`) were not converted.
 During the incident `ls -R` of a backlog took 76 ms while git took 38 s; they were not what stalled anything, and converting them is churn with no failure
 behind it. The grep guard is for spawns only, and scoped to `server/src` — the skills' own CLIs (`skills/**/tools/*.mjs`) legitimately `spawnSync`, because
-nothing there serves requests.
+nothing there serves requests. The one later exception is `archive()`'s per-file read (#751):
+it reads every run file ever archived, so it is `fs/promises` (`readOneRunAsync`), while `runs()` and its other readers stay synchronous.
 
 ## The server never writes git
 
@@ -5448,5 +5450,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->

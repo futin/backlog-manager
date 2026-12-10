@@ -15,7 +15,7 @@ Jira itself (phase 3's issue assign and transition, and the mentions' reply comm
 
 ### `items/`
 
-`GET /api/items` — the whole index, every registered project scanned fresh on each request (each item file re-read only when its stat moved, #747); every row carries a `source` naming the adapter that produced it.
+`GET /api/items` — the whole index, every registered project scanned fresh on each request (each item file re-read only when its stat moved, #747; a status directory that cannot be listed is one path-prefixed scan error and the scan moves on, never a 500 for every project, #736); every row carries a `source` naming the adapter that produced it.
 `GET /api/projects` — one row per registered project, with open-item counts, a `missing` flag for a project whose `backlog/` disappeared, and that project's
 `source`. `GET /api/items/body?path=` — one item's Markdown body, resolved through an allowlist built from the registry, so a path outside every registered
 project's `backlog/` 404s. `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
@@ -229,7 +229,7 @@ successful read clears only a `graphql` sleep that has run out. `pulls.controlle
   whose path ends at that field — then each refused row's `checks` is `unknown` (never `none`: the commit may well have checks) and GitHub's sentence is
   `checksDetail`, set or cleared by every successful list read; any other error, or that one beside another, fails the read as before. A refused row's
   checks are then read over REST from what a fine-grained token CAN be granted — `Actions: Read-only` and `Commit statuses: Read-only` — by
-  `PullRequestsService.checksFromActions`: the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
+  `PullRequestsService.checksFromActions` (the first refused row alone, then the rest up to `ACTIONS_CONCURRENCY` at a time, a limit met mid-way stopping every row not yet sent): the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
   `actionsChecks` in `latestChecks`' terms; it spends the `rest` pool and keeps its sleeps, a head with nothing on it stays `unknown` (another app's checks
   are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Each head's last answer is memoised per repo
   (#709): the runs and status reads go out with its ETags, so a head nothing happened to answers two `304`s, and a newest run's jobs are re-read only while
@@ -383,7 +383,9 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   which items, which modes and which base branch, and nothing else. A TRACKER project is accepted since task-47: `resolveIds` proves its ids against
   `ItemsService` rather than against a directory scan, accepts `#31` / the URN / a bare `31`, and **emits bare digits alone**, so the prompt never carries a
   `#`. A URN must name the project's own repository, compared case-insensitively, or the id is a 400 (#270) — the digits after the `#` are never read alone.
-  `mergeMode: 'pr'` is accepted only for a project whose source resolves to `github`; any other project is a 400.
+  `mergeMode: 'pr'` is accepted only for a project whose source resolves to `github`; any other project is a 400. From the lock check until the spawn answers, the
+  (machine, project) pair is reserved in memory (`orchestrateSpawning`, #736), so a second orchestrate in that window meets the same refusal a starting entry gives;
+  the reservation is released on every exit, and the controller's starting entry takes over from it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
 - `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates.
 - `POST /api/agents/stop` — writes a STOP request to the same one control file (`kind: 'stop'`) and then attempts one `/backlog-orchestrate --abort` spawn.
@@ -507,7 +509,7 @@ A read-only view of the orchestrator's run-state directory:
   launches this server sent to a remote dashboard that no claim shows yet (below); like `starting`, it is in memory only and is never a member of `runs`.
   Beside the arrays, `usageHold` (#628) is the machine's Claude usage-limit hold or `null`: `usage-hold.util.ts`'s `combineHolds` over the hold file
   `orchestrate.mjs` writes and the meter half the watchdog sweep stored, so the Runs page can say why nothing is being resumed.
-- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike.
+- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, each run file read fresh per request without holding the event loop.
 - `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
 
 `orchestrate.mjs` is that directory's only writer; this module never writes it and never caches it. Beside those endpoints sit three pieces of state this module
@@ -747,7 +749,7 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **`<BM_GITLAB_SITE>`** — reached only from `gitlab/`, at `https://<site>/api/v4`, with `PRIVATE-TOKEN` read per call from `BM_GITLAB_TOKEN`, redirects
   refused, four `GET` endpoints and nothing else, and never by the browser. A mapped repo's `origin` host is compared with the site, never dialled.
 - **The tick home** — `~/.backlog-manager/tick/`, read fresh per request by `tick/` and never written by this server; its only writer is `tick.mjs`. The one
-  file this server writes for the breaker is `~/.backlog-manager/settings/tick.json`, beside the watchdog config.
+  file this server writes for the breaker is `~/.backlog-manager/settings/tick.json` (`BM_TICK_FILE` overrides it); unlike the watchdog config, which is a database document since #749, it stays a file because `tick.mjs` reads it.
 - **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one.
 - **A Lookout hub** — polls `/api/hub/widgets` server-side over the tailnet, read-only; the existing `.ts.net` Host allowance is what admits it.
 
@@ -760,5 +762,5 @@ origin guard, the derive-never-accept rule for dispatch, and the watchdog's armi
   sources:
     - server/src
   kind: subsystem
-  verified: 9c97cc60b3533f84d6c66aabfa995271c2edb5be
+  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
 -->
