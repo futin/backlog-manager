@@ -83,7 +83,7 @@ export function run(cwd, home, ...args) {
     encoding: 'utf8',
     cwd,
     maxBuffer: CLI_MAX_BUFFER,
-    env: { ...process.env, BM_ORCH_HOME: home, BM_ORCH_CONTROL_HOME: `${home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID }
+    env: { ...process.env, BM_ORCH_HOME: home, BM_ORCH_CONTROL_HOME: `${home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, BM_MACHINE_NAME: '' }
   });
 }
 

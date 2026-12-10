@@ -40,6 +40,8 @@ import { fileURLToPath } from 'node:url';
 // `extractSection` comes from there too (#705): the gate and the plan hash read sections through one function, so a fix to it cannot reach one and miss the
 // other.
 import { extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
+// The PR origin stamp: this tools dir's own byte-identical copy of skills/backlog/tools/origin-stamp.mjs (a skill never imports another skill's tools).
+import { originStamp } from './origin-stamp.mjs';
 
 // --- errors -------------------------------------------------------------
 // Carries the intended process exit code so `main`'s one try/catch (see the
@@ -7534,7 +7536,7 @@ export function prTitle(items) {
  * at, so a title that begins `## ` cannot cut the section short. `## What's new` is the section Phase C's tag message takes verbatim
  * up to the next `^## `, which is why `## Run` is its own heading rather than a line.
  */
-export function prBody(run) {
+export function prBody(run, env = process.env) {
   const oneLine = (text) => String(text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
   const merged = run.queue.filter((item) => item.stage === 'merged');
   const counts = PR_RUN_COUNT_STAGES.map((stage) => [stage, run.queue.filter((item) => item.stage === stage).length])
@@ -7551,6 +7553,18 @@ export function prBody(run) {
     const names = branched.map((item) => `\`${typeof item.branch === 'string' && item.branch !== '' ? item.branch : `backlog/${item.id}`}\``);
     lines.push('', `Left as branches, not in this PR: ${names.join(', ')} — merge them into \`${run.prTarget}\` only after this PR lands.`);
   }
+
+  // The origin stamp is the body's last line (spec §1), so the board can link this run's PR back to the driver and to each merged item's session. The
+  // driver's id wins over the env's: `pr-draft` takes no lease and may run from the session that aborted the run, whose own id is then the env's, but
+  // the run still belongs to the driver it names. An item without a session id (merged by hand, or before sessions were recorded) is simply left out,
+  // and no session at all means no stamp — originStamp returns null and the body is exactly what it was before.
+  const driverSession = typeof run.driver?.sessionId === 'string' && run.driver.sessionId !== '' ? run.driver.sessionId : env.CLAUDE_CODE_SESSION_ID;
+  const stamp = originStamp({
+    session: driverSession,
+    machine: env.BM_MACHINE_NAME,
+    items: merged.filter((item) => typeof item.sessionId === 'string' && item.sessionId !== '').map((item) => ({ id: item.id, session: item.sessionId }))
+  });
+  if (stamp !== null) lines.push('', stamp);
   return `${lines.join('\n')}\n`;
 }
 
