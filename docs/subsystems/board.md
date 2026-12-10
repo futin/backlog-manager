@@ -496,7 +496,8 @@ status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` t
 `<site> · every mapped repo, one sweep` hint until the next pick.
 
 The `Backlog tick` card (`TickGroup`) sits on Runs › Settings under the `Orchestrator` card, in the left column; the watchdog and `Orchestrator plugins` cards
-fill the right one (`RunsSettings`). Every card on that page is a machine-wide control, a value the server holds for this host rather than this browser. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
+fill the right one (`RunsSettings`). The tick, the watchdog and the plugins card are machine-wide controls (`this machine`), a value the server holds for this host; `Orchestrator` alone is
+`this browser`. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
 the two caps a tick job applies when its prompt carries no flag (#378) — **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`,
 default 2) — then a row, **Five-hour usage cap** (`maxUsage`, off by default), the one that is not a ladder, and a last row, a Switch, **Auto-merge low-risk
 PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint naming the `--max-plans` / `--max-prs` flag that still wins. The
