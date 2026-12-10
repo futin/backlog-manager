@@ -119,8 +119,10 @@ Suites run on jest's worker pool (one worker per core, less one), on a pinned ti
 wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's
 real orchestrator state directory unless the suite overrode `BM_ORCH_HOME` — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
 have `pnpm test` start a real agent session against the developer's own repo. A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
-`BM_JIRA_LINKS_FILE` at a fresh temp path before every test, because the Jira link store is persisted and a second case would otherwise load the first case's
-links; a suite that sets the variable in its own `beforeEach` still wins. A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
+`BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is
+only its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's
+file to whichever case imports next; a suite that sets the variable in its own `beforeEach` still wins.
+A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
 `not wrapped in act(...)` warning and names the component (#668): a component that fetches on mount gets its mocked answer a microtask later, and a test that
 awaits only what it asserts let that `setState` land after it ended — 114 such warnings from 9 suites on every run, which buried any real race among them. The
 guard fails rather than filters, so a real one cannot be hidden, and touches no other `console.error`. The remedy is to await what the fetch renders, or, when
