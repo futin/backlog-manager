@@ -22,6 +22,7 @@ import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import type { FailNext, SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * `POST /api/agents/dispatch-jira` (Jira phase 5, Task 5; spec §5, §7 and §8) — the launch sheet's Start: optional assign and transition on Jira, then one
@@ -1697,7 +1698,7 @@ describe('reply', () => {
       let open!: () => void;
       const sent = stubDashboard({ firstSpawnGate: new Promise<void>((resolve) => (open = resolve)) });
       const first = post(REPLY).then((res) => res);
-      for (let i = 0; i < 500 && sent.spawns.length === 0; i++) await new Promise((r) => setImmediate(r));
+      await waitUntil(() => sent.spawns.length > 0);
       expect(live.replySession('PAY-1')).toMatchObject({ sessionId: null });
       expect((await post(REPLY).expect(409)).body).toEqual({ error: 'a reply is already being drafted for PAY-1' });
       open();
@@ -1711,7 +1712,7 @@ describe('reply', () => {
       let open!: () => void;
       const sent = stubDashboard({ firstSpawnGate: new Promise<void>((resolve) => (open = resolve)) });
       const first = post(REPLY).then((res) => res);
-      for (let i = 0; i < 500 && sent.spawns.length === 0; i++) await new Promise((r) => setImmediate(r));
+      await waitUntil(() => sent.spawns.length > 0);
       await post({ ...REPLY, key: 'PAY-2' }).expect(200);
       open();
       expect((await first).status).toBe(200);

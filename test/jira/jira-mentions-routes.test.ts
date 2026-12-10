@@ -27,6 +27,7 @@ import { readyStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, type SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Jira › Mentions — the routes (plan Task 6; spec "Routes and shapes", "Poller arming", "Failure handling"): `GET /api/jira/mentions`, the status payload's
@@ -142,7 +143,7 @@ async function build({ boards = [], on = true, beforeInit, awaitBoot = true, wra
   else if (mentionSearches() === 0) {
     // The boot tick may have run its mentions step before the store loaded, which the poller skips (nothing stamped); a tick now is the first real check, and
     // is parked on the held search when the case holds one. Raced against the search itself, because a parked tick never settles.
-    await Promise.race([poller.tick(), until(() => mentionSearches() === 1)]);
+    await Promise.race([poller.tick(), waitUntil(() => mentionSearches() === 1)]);
   }
 }
 
@@ -160,20 +161,6 @@ const keysOf = (list: { key: string }[]) => list.map((i) => i.key);
 
 /** Step past the floor of the last mentions check, so the next press is a real check. */
 const pastFloor = () => (now += SWEEP_FLOOR_MS + 1_000);
-
-/**
- * Turn the event loop until `cond` holds — for a request started without awaiting it, until it has reached the point the case needs. Bounded by wall-clock
- * time, not by a count of turns: a request now crosses Mongo (the store gates, the settings reads) before it reaches the poller, and on a loaded CI runner
- * that round trip outlasted 500 `setImmediate` turns. `performance.now()`, because `Date.now` is this suite's mocked clock. The fast turns come first, so an
- * idle machine settles as quickly as before; after them the loop sleeps 5 ms a turn rather than spinning.
- */
-async function until(cond: () => boolean, ms = 10_000): Promise<void> {
-  const deadline = performance.now() + ms;
-  for (let i = 0; !cond() && performance.now() < deadline; i++) {
-    await new Promise((r) => (i < 500 ? setImmediate(r) : setTimeout(r, 5)));
-  }
-  if (!cond()) throw new Error('until: condition never held');
-}
 
 beforeAll(() => {
   saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -221,7 +208,7 @@ describe('GET /api/jira/mentions', () => {
   it('is polledAt null and empty before the first check lands', async () => {
     let release!: () => void;
     await build({ awaitBoot: false, beforeInit: () => (release = fake.holdNextSearch()) });
-    await until(() => mentionSearches() === 1);
+    await waitUntil(() => mentionSearches() === 1);
     const body = await mentions();
     expect(body).toMatchObject({ polledAt: null, issues: [], dismissed: [] });
     release();
@@ -239,7 +226,7 @@ describe('the status summary (spec "Poller arming")', () => {
   it('counts null before the first check, then the waiting TICKETS, a dismissed one not among them', async () => {
     let release!: () => void;
     await build({ awaitBoot: false, beforeInit: () => (release = fake.holdNextSearch()) });
-    await until(() => mentionSearches() === 1);
+    await waitUntil(() => mentionSearches() === 1);
     expect((await http().get('/api/jira').expect(200)).body.mentions).toEqual({
       polledAt: null,
       count: null,
@@ -270,7 +257,7 @@ describe('POST /api/jira/mentions/dismiss and /restore', () => {
     pastFloor();
     const release = fake.holdNextSearch();
     const pressed = check().then((r) => r);
-    await until(() => mentionSearches() === 2);
+    await waitUntil(() => mentionSearches() === 2);
     await dismiss('SUP-208', [c4.id]).expect(200);
     release();
     const res = await pressed;
@@ -388,9 +375,9 @@ describe('POST /api/jira/mentions/sweep', () => {
     // Parked until BOTH presses have reached the poller, so the second cannot be answered by the floor after the first ended: only the join answers it.
     const release = fake.holdNextSearch();
     const first = check().then((r) => r);
-    await until(() => mentionSearches() === 2);
+    await waitUntil(() => mentionSearches() === 2);
     const second = check().then((r) => r);
-    await until(() => presses.mock.calls.length === 2);
+    await waitUntil(() => presses.mock.calls.length === 2);
     release();
     expect((await first).status).toBe(200);
     expect((await second).status).toBe(200);
@@ -468,7 +455,7 @@ describe('POST /api/jira/mentions/sweep', () => {
     const release = fake.holdNextSearch();
     const tick = poller.tick();
     // The tick's first call is the board's search, parked: everything the press sends below lands while this tick is in flight.
-    await until(() => fake.calls.length > before);
+    await waitUntil(() => fake.calls.length > before);
     const tickCallsBeforePress = fake.calls.length - before;
     const pressStart = fake.calls.length;
     pastFloor();
@@ -512,10 +499,10 @@ describe('POST /api/jira/sweep checks mentions too (spec "Poller arming")', () =
     pastFloor();
     const release = fake.holdNextSearch();
     const manual = check().then((r) => r);
-    await until(() => mentionSearches() === 2);
+    await waitUntil(() => mentionSearches() === 2);
     const site = post('/api/jira/sweep').then((r) => r);
     // The site sweep's tick reached the mentions step and joined the parked check.
-    await until(() => checks.mock.calls.length === 2);
+    await waitUntil(() => checks.mock.calls.length === 2);
     release();
     expect((await manual).status).toBe(200);
     expect((await site).status).toBe(200);
@@ -877,7 +864,7 @@ describe('POST /api/jira/mentions/reply (plan Task 5)', () => {
     await build();
     const release = fake.holdNextComment();
     const first = reply('SUP-208', 'one').then((r) => r);
-    await until(() => commentPosts().length === 1);
+    await waitUntil(() => commentPosts().length === 1);
     expect((await reply('SUP-208', 'two').expect(409)).body).toEqual({ error: 'a reply to SUP-208 is already being posted' });
     // The guard is per key: SUP-300's post goes through while SUP-208's is still out.
     await reply('SUP-300', 'other').expect(200);

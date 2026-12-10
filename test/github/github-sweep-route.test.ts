@@ -18,6 +18,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { FAKE_REPO, FakeGithub } from '../helpers/github';
 import { makeProject, makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * `POST /api/github/sweep` — the popover head's `Sync now` (plan 4 Task 5, spec §5). One app per case over an in-memory GitHub behind a real `GithubClient`.
@@ -28,8 +29,6 @@ const OTHER = 'futin/y';
 const OFF_REPO = 'futin/z';
 const env = { ...process.env };
 const realNow = Date.now.bind(Date);
-/** Taken before any case installs fake timers, so `settleUntil`'s sleeps stay real under them. */
-const realSetTimeout = setTimeout;
 const dirs: string[] = [];
 let skew = 0;
 let app: INestApplication;
@@ -336,18 +335,6 @@ describe('sweepNow under a GitHub that never answers', () => {
   const stall = () => jest.spyOn(poller as unknown as { sweep(): Promise<void> }, 'sweep').mockImplementation(() => new Promise<void>(() => undefined));
   const fake = () => jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'setImmediate', 'queueMicrotask'] });
 
-  /**
-   * Turn the event loop until `cond` holds, for a press started without awaiting it. Bounded by real time, not by a count of turns: the route now crosses
-   * Mongo (the sync-interval read) before it reaches the PR refresh, and on a loaded CI runner that round trip outlasted 400 `setImmediate` turns. The fast
-   * turns come first, so an idle machine settles as quickly as before; after them each turn is a 5 ms sleep on the real `setTimeout`, captured at module
-   * load because this block fakes the global one and also fakes `performance`.
-   */
-  async function settleUntil(cond: () => boolean): Promise<void> {
-    for (let i = 0; i < 2_400 && !cond(); i += 1) {
-      await new Promise((r) => (i < 400 ? setImmediate(r) : realSetTimeout(r, 5)));
-    }
-  }
-
   async function answerAt(p: Promise<unknown>): Promise<unknown> {
     let answer: unknown = null;
     void p.then((r) => (answer = r));
@@ -398,13 +385,13 @@ describe('sweepNow under a GitHub that never answers', () => {
     try {
       let status: number | null = null;
       const pressing = sweep().then((r) => (status = r.status));
-      await settleUntil(() => refresh.mock.calls.length > 0);
+      await waitUntil(() => refresh.mock.calls.length > 0);
       expect(refresh).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(GITHUB_SWEEP_WAIT_MS - 1);
       for (let i = 0; i < 50; i += 1) await new Promise((r) => setImmediate(r));
       expect(status).toBeNull();
       await jest.advanceTimersByTimeAsync(1);
-      await settleUntil(() => status !== null);
+      await waitUntil(() => status !== null);
       expect(status).toBe(200);
       await pressing;
     } finally {
