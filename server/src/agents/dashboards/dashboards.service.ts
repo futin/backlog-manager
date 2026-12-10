@@ -149,6 +149,8 @@ export class DashboardsService {
       file: dashboardsFile(env),
       home: {
         label: home.label,
+        // This server's own BM_MACHINE_NAME, which a PR's origin stamp carries as `machine=`: the client matches it to say which dashboard a session lives on.
+        machine: (env.BM_MACHINE_NAME ?? '').trim() || null,
         url: home.cfg.url,
         account: home.account,
         models: home.models,

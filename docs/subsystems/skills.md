@@ -269,6 +269,32 @@ A plan is written against one commit and executed against a later one. Four piec
   matches; a re-groom changes the hash and so clears it. `archiveSidecars` never moves the file. `docs/subsystems/invariants.md`'s "a stale-plan mark is keyed
   by the plan's hash" carries the reasoning.
 
+#### The PR origin stamp
+
+Every PR a backlog-manager skill opens carries one hidden line at the end of its body, so the board's PR card can link back to the session that opened it
+(GitHub › PRs, [board.md](board.md); the parsed row, [api.md](api.md)):
+
+```
+<!-- backlog-manager:origin session=<id> [machine=<name>] [item=<id>:<session>…] -->
+```
+
+- **Writer.** `skills/backlog/tools/origin-stamp.mjs` holds the grammar; `backlog.mjs pr-stamp [--item <id>:<session>]…` prints `\n<stamp>\n` from
+  `CLAUDE_CODE_SESSION_ID` and `BM_MACHINE_NAME` alone — no repo, API or registry, and never the transcript fallback, since a guessed session would link to the
+  wrong one. No usable session prints nothing and exits `0`; a malformed `--item` is exit `1`. Execute's and groom's `pr`-mode references append it to
+  the PR body last (`>> pr.md`) and treat any non-zero exit as "open the PR unstamped": a stamp never blocks a PR. `orchestrate.mjs`'s `prBody` calls its
+  own copy in process and adds one `item=<id>:<session>` per item the run merged onto the run branch, so a CI failure on a run PR leads to the item's
+  session as well as the driver's.
+- **Two byte-identical copies.** A skill's `tools/` never imports another's, so `skills/backlog-orchestrate/tools/origin-stamp.mjs` is a twin of the backlog
+  one, pinned equal by `origin-stamp.test.mjs` as `drift-lib.mjs` is. Edit the backlog copy and `cp` it over the other. `shared/pr-origin.ts` is the TypeScript
+  reader and keeps the same regexes by hand, since `shared/` cannot import a skill's `.mjs`; a value outside the grammar is dropped, never repaired.
+- **Privacy: the stamp carries no address.** A PR body is public once the repo is, so the line holds only the session id and a short `BM_MACHINE_NAME` label
+  — never a URL, host, port, path or `user@host` (the `machine` class has no `@`, `:`, `/` or space, so none can match). The links are built on the
+  reader's side, from the dashboard URLs the board already holds (Home's from the per-device Settings link base, a remote's from its dashboards entry);
+  none of them is ever written to GitHub.
+- **Each machine sets `BM_MACHINE_NAME`**, in its shell environment (`~/.zshenv`) and its board's `.env`. The board matches the stamp's label to Home's name,
+  or to a remote's `host` or `name` in Settings › Dashboards, so the two must be the same string
+  ([remote-machine.md](../workflows/remote-machine.md)). Without it the card shows the short session id as plain text rather than a guessed link.
+
 ### `backlog-tick`
 
 Spec: [2026-10-22-backlog-tick-design.md](../superpowers/specs/2026-10-22-backlog-tick-design.md). A dashboard job fires the skill on a schedule, and every

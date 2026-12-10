@@ -102,6 +102,15 @@ describe('the dashboards settings routes', () => {
       expect(body.threshold).toBe(80);
     });
 
+    it('home.machine is the trimmed BM_MACHINE_NAME, null when unset or blank', async () => {
+      process.env.BM_MACHINE_NAME = ' mac ';
+      expect((await get()).home.machine).toBe('mac');
+      process.env.BM_MACHINE_NAME = '  ';
+      expect((await get()).home.machine).toBeNull();
+      delete process.env.BM_MACHINE_NAME;
+      expect((await get()).home.machine).toBeNull();
+    });
+
     it('home tokenSet is false when BM_AGENTS_TOKEN is unset', async () => {
       delete process.env.BM_AGENTS_TOKEN;
       expect((await get()).home.tokenSet).toBe(false);

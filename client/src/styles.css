@@ -4137,6 +4137,12 @@ button.rail-count { cursor: pointer }
   border: 0; background: none; padding: 0; font: inherit; color: var(--ink2); text-decoration: underline; text-underline-offset: 2px; cursor: pointer
 }
 .prs-textlink:hover { color: var(--ink) }
+/* The origin session item on the meta line (`PrOrigin`): the link, its dashboard label, and a disclosure of an orchestrate run's item sessions that opens inline. */
+.prs-origin { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px }
+.prs-origin-items { display: inline-flex; flex-wrap: wrap; gap: 0 8px }
+.prs-origin-items > summary { cursor: pointer; color: var(--ink2) }
+/* `gap` does not reach a `<details>`' slotted content, so the opened anchors ran together (`item 109 ↗item task-12 ↗`, ui-verify 2026-12-10): space them by margin. */
+.prs-origin-items > a { margin-right: 8px }
 .prs-notes { display: flex; flex-direction: column; gap: 4px }
 .prs-notes-line { font-size: 13px; color: var(--ink2); line-height: 1.45 }
 
@@ -4206,6 +4212,15 @@ button.rail-count { cursor: pointer }
 .prs-list-rows .prs-line .prs-branch-pair { display: inline }
 .prs-list-rows .prs-line .prs-branch-pair > svg { vertical-align: -2px; margin-right: 4px }
 .prs-list-rows .prs-line .prs-av { margin-right: 4px; vertical-align: middle }
+/* A stamped row's meta line gives the wrapping flex shape back at every width (ui-verify, 2026-12-10, PR origin session): the title column is ~340 px at 1440,
+   the stamp adds ` · session ↗ (Label)` after the age, and the nowrap ellipsis above cut it to `· …` — the link was never on screen — and clipped an opened
+   items disclosure (overflow hidden). Wrapping puts the origin on a third line only when it does not fit; an unstamped row keeps the two lines D2 asked for. */
+.prs-list-rows .prs-line:has(.prs-origin) { display: flex; white-space: normal; overflow: visible }
+.prs-list-rows .prs-line:has(.prs-origin) .prs-meta-item,
+.prs-list-rows .prs-line:has(.prs-origin) .prs-author,
+.prs-list-rows .prs-line:has(.prs-origin) .prs-branch-pair { display: inline-flex }
+.prs-list-rows .prs-line:has(.prs-origin) .prs-branch-pair > svg,
+.prs-list-rows .prs-line:has(.prs-origin) .prs-av { margin-right: 0 }
 /* The keys column is the mock's 190 px (`.acts`: one line), and `Auto-merge on ▾` (157 px, the longest next move) plus the 8 px gap and the 28 px GitHub
    chip measured 193, so the chip fell to a second line (ui-verify D4). The mock fits because its split is smaller, but the split's padding is the primitive's
    to set (design guard 7), so the List takes the slack from its own gap instead: 4 px makes 189. `nowrap` keeps the pair one line even where a font renders

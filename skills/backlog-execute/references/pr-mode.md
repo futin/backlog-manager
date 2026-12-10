@@ -273,6 +273,9 @@ The PR body, written to `<tmp>/pr.md`:
   branch. The default branch is `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` with its `origin/` prefix stripped (it prints `origin/main`,
   which never equals a `<base>` of `main`; §1's `<base>` fallback strips it the same way), else
   `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
+- last, after every bullet above, the origin stamp: `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" pr-stamp >> <tmp>/pr.md`.
+  It appends one HTML comment (invisible when rendered) carrying only this session's id and `BM_MACHINE_NAME`, which is how the board's PR card links back
+  to the session that opened the PR. Any non-zero exit: open the PR unstamped.
 
 **No `gh`, not authenticated, or not a GitHub remote** → the branch is still pushed; the final message says the PR was not opened and why, and gives the exact
 `gh pr create` command above to run by hand.

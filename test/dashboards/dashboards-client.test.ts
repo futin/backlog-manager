@@ -40,7 +40,7 @@ const ZONE = 'America/New_York';
 const VIEW: DashboardsView = {
   source: 'file',
   file: '/home/me/.backlog-manager/settings/dashboards.json',
-  home: { label: 'Home', url: 'http://127.0.0.1:4310', account: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
+  home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
   dashboards: [
     {
       name: 'Pro',

@@ -880,6 +880,7 @@
       "20261210T144140-870e04c",
       "20261210T150732-1986933"
     ],
+    "asOf": "0bf13ae8ce7a0160d964c69681df37a17c8d41a2",
     "overall": {
       "grade": "B",
       "score": 87,
@@ -899,7 +900,7 @@
         "tier": "deep",
         "inScope": 512,
         "readShare": 0.051,
-        "changedSince": 0
+        "changedSince": 12
       },
       "fe-be": {
         "status": "measured",
@@ -914,7 +915,7 @@
         "tier": "deep",
         "inScope": 479,
         "readShare": 0.123,
-        "changedSince": 0
+        "changedSince": 7
       },
       "tests": {
         "status": "measured",
@@ -929,7 +930,7 @@
         "tier": "deep",
         "inScope": 782,
         "readShare": 0.074,
-        "changedSince": 0
+        "changedSince": 27
       },
       "docs": {
         "status": "measured",
@@ -944,7 +945,7 @@
         "tier": "deep",
         "inScope": 13,
         "readShare": 0.692,
-        "changedSince": 0
+        "changedSince": 4
       },
       "bugs": {
         "status": "measured",
@@ -959,7 +960,7 @@
         "tier": "deep",
         "inScope": 512,
         "readShare": 0.195,
-        "changedSince": 0
+        "changedSince": 12
       },
       "security": {
         "status": "measured",
@@ -974,7 +975,7 @@
         "tier": "deep",
         "inScope": 512,
         "readShare": 0.025,
-        "changedSince": 0
+        "changedSince": 12
       },
       "runtime": {
         "status": "measured",
@@ -989,7 +990,7 @@
         "tier": "deep",
         "inScope": 513,
         "readShare": 0.144,
-        "changedSince": 0
+        "changedSince": 12
       },
       "db": {
         "status": "measured",
@@ -1004,7 +1005,7 @@
         "tier": "deep",
         "inScope": 512,
         "readShare": 0.043,
-        "changedSince": 0
+        "changedSince": 12
       }
     }
   }

@@ -60,6 +60,7 @@ export interface FakePr {
   isDraft: boolean;
   headRefName: string;
   headRefOid: string;
+  body: string | null;
   baseRefName: string;
   isCrossRepository: boolean;
   maintainerCanModify: boolean;
@@ -310,6 +311,7 @@ export class FakeGithub {
       isDraft: false,
       headRefName: `feature/${repo.split('/')[1]}-${number}`,
       headRefOid: this.sha(`${repo}#${number}`),
+      body: null,
       baseRefName: 'main',
       isCrossRepository: false,
       maintainerCanModify: true,

@@ -44,6 +44,7 @@ function pr(over: Partial<PullRequestRow> & Pick<PullRequestRow, 'number'>): Pul
     checkCounts: null,
     autoMerge: null,
     canUpdateBranch: true,
+    origin: null,
     ...over
   };
 }
@@ -86,6 +87,7 @@ function props(repos: PrRepoView[], over: Partial<PrLayoutProps> = {}): PrLayout
     resolves: new Map(),
     gateFor: () => null,
     resolve: jest.fn(() => Promise.resolve()),
+    dashboards: null,
     ...over
   };
 }

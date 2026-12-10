@@ -6861,3 +6861,49 @@ test('API mode: drift reads the body as show does and takes the anchor from its 
   assert.equal(result.commits, 1)
   assert.ok(requests.every((q) => q.method === 'GET'), 'drift writes nothing')
 })
+
+// `pr-stamp` (PR origin session): the one-line origin comment a PR-opening skill appends to its body. It needs no repo, no API and no registry — only the
+// environment — so every case runs in an empty tmpdir with the child's env named outright (a bare inherited env would carry the developer's live session id).
+const stampEnv = (extra = {}) => {
+  const env = { PATH: process.env.PATH, BM_REGISTRY_FILE: process.env.BM_REGISTRY_FILE, ...extra }
+  return env
+}
+const stampCwd = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bm-pr-stamp-'))
+
+test('pr-stamp prints the stamp', () => {
+  const r = runWithEnv(stampCwd(), stampEnv({ CLAUDE_CODE_SESSION_ID: 's1', BM_MACHINE_NAME: 'linux' }), 'pr-stamp')
+  assert.equal(r.status, 0)
+  assert.equal(r.stdout, '\n<!-- backlog-manager:origin session=s1 machine=linux -->\n')
+})
+
+test('pr-stamp appended to a body with no final newline still parses as its own line', () => {
+  const r = runWithEnv(stampCwd(), stampEnv({ CLAUDE_CODE_SESSION_ID: 's1', BM_MACHINE_NAME: 'linux' }), 'pr-stamp')
+  const lines = ("## What's new\n\n- x" + r.stdout).split('\n')
+  assert.equal(lines.at(-2), '<!-- backlog-manager:origin session=s1 machine=linux -->')
+  assert.equal(lines.at(-3), '- x')
+})
+
+test('pr-stamp without a session prints nothing', () => {
+  const r = runWithEnv(stampCwd(), stampEnv(), 'pr-stamp')
+  assert.equal(r.status, 0)
+  assert.equal(r.stdout, '')
+})
+
+test('pr-stamp with an out-of-charset session prints nothing', () => {
+  const r = runWithEnv(stampCwd(), stampEnv({ CLAUDE_CODE_SESSION_ID: 'andreja@mac' }), 'pr-stamp')
+  assert.equal(r.status, 0)
+  assert.equal(r.stdout, '')
+})
+
+test('pr-stamp --item 7:s7', () => {
+  const r = runWithEnv(stampCwd(), stampEnv({ CLAUDE_CODE_SESSION_ID: 's1' }), 'pr-stamp', '--item', '7:s7')
+  assert.equal(r.status, 0)
+  assert.ok(r.stdout.endsWith('item=7:s7 -->\n'), r.stdout)
+})
+
+test('pr-stamp --item bad is a usage error', () => {
+  const r = runWithEnv(stampCwd(), stampEnv({ CLAUDE_CODE_SESSION_ID: 's1' }), 'pr-stamp', '--item', 'bad')
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /usage: backlog\.mjs pr-stamp/)
+  assert.equal(r.stdout, '')
+})
