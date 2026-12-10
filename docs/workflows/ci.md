@@ -89,8 +89,8 @@ Every direct push to `main` is refused, and in this repo that is more than habit
   here pushes `main` after every merge, so under the ruleset it would merge locally and then park at the push. A `pr`-mode run drains onto its own
   `backlog/run-<date>-<n>` branch, pushes that, and ends by opening one PR into `main` for CI to gate and a person to squash-merge. There is no `--pr` flag: it
   is the third value of the merge mode, picked in the Orchestrate sheet or defaulted from Settings.
-- **[publishing.md](publishing.md)'s "commit, on main" then `git push`** becomes a PR; `pnpm run plugin:sync` still installs from the pushed `main`, so it runs
-  after the merge, not after the push.
+- **[publishing.md](publishing.md)'s steps commit on a branch and open a PR** rather than pushing `main`; `pnpm run plugin:sync` still installs from the
+  pushed `main`, so it runs after the squash-merge, not after the branch push.
 - `git-sync`'s trunk push is gated per repo by the dashboard's Phase B; until then it fails here like any other direct push.
 
 ## Releases
