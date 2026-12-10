@@ -1,7 +1,7 @@
 # Jira
 
 The Jira Cloud integration ([spec](../superpowers/specs/2026-10-15-jira-integration-design.md)): a parallel subsystem beside the item
-sources, not a third source. A Jira board is a set of issue keys and saved JQL defined in the per-machine Jira settings; it has no `backlog/`, no `source.json` and no
+sources, not a third source. A Jira board is a set of issue keys and saved JQL held in this machine's MongoDB; it has no `backlog/`, no `source.json` and no
 registry entry, and nothing in `items/` knows it exists. This doc describes **phases 1 to 5** (spec §12) — phase 5 as 5a, the server half, and 5b, the client half. Phase 1 is the server's read half — the Jira
 client, the config reader, the poller and its caches, the issue mapping, the ADF converter, the ticket block and the read routes (six, then seven with phase
 5a's `/prompt`, nine with the repo/branch work's `/refs` and `/worktrees`, ten with the sessions page's `/sessions`). Phase 2 adds the Jira settings' writers behind
@@ -69,7 +69,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `prompt.util.ts`     | `composeJiraPrompt` — what a Run session is told, the ticket framed as data (phase 5a); `resolveJiraActionOrThrow`; `JIRA_PROMPT_MAX`; since the repo/branch work `workspaceBlock` and the Open MR closing rule; since the CodeRabbit review work the review action's text and its two shape checks, `parseReviewMr` and `parseReviewHalf`; since the review gate the execute text's review-before-finishing order |
 | `refs.util.ts`       | the repo/branch work's one reader of git: `readRepoRefs` (`JiraRepoRefs`), `readWorktrees`, `checkRepo` (the unavailable reasons) — every call a read through `runGit` |
 | `branch-choice.util.ts` | `parseBranchChoice` (the branch choice's shape, 400s) and `resolveWorkspace` (the choice against the refs, 409s), shared by `/prompt` and `dispatch-jira` |
-| `live.service.ts`    | `JiraLiveService` — the ticket–session link store, in memory over MongoDB (phase 5a's map, persisted since the Jira sessions work, now through `JiraLinksRepository`, → [the link store](#the-link-store)); not `JiraService`, the spec's name for it |
+| `live.service.ts`    | `JiraLiveService` — the ticket–session link store, in memory and written through to MongoDB (`jiraLinks` and `jiraLinkPairs`, through `JiraLinksRepository`; phase 5a's map, persisted since the Jira sessions work, → [the link store](#the-link-store)); not `JiraService`, the spec's name for it |
 | `links.store.ts`     | the link store's FILE FORMAT — the version, the per-entry validators `readLink` and `readPair`, `parseLinksFile`, `jiraLinksFile` (`BM_JIRA_LINKS_FILE`), the first-boot import's source; no rule about what is kept |
 | `links.repository.ts` | the link store's MongoDB side — `jiraLinks` and `jiraLinkPairs`, the import, the load and the write-through |
 | `jira.controller.ts` | the twelve read routes (six, phase 5's `GET /prompt`, the repo/branch work's `GET /refs` and `GET /worktrees`, the sessions page's `GET /sessions`, and the board's `GET /statuses` (#679) and `GET /issue/:key/transitions` (#684)) — the other two of `/api/jira`'s fourteen reads are in `mentions.controller.ts` |
@@ -155,13 +155,13 @@ a save while the credential is rejected or the site `unsupported` touches only t
 
 | route                           | body                                    | answers                                                                                           |
 | ------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `POST /api/jira/boards`         | `{ id?, name, interval, roots, queries }` | the board as stored, ids server-minted; waits for `boardSaved` (below); 404 for an `id` the database does not hold |
+| `POST /api/jira/boards`         | `{ id?, name, interval, roots, queries }` | the board as stored, ids server-minted; waits for `boardSaved` (below); 404 for an `id` the store does not hold |
 | `POST /api/jira/boards/delete`  | `{ id }`                                | `{ ok: true }`; drops the board's cache at once (`boardDeleted`) and re-`arm()`s; 404 for an unknown id, a second delete included |
 | `POST /api/jira/sweep`          | none read                               | the `GET /api/jira` payload, `live` filled; the popover head's site-wide `Sync now`: forces every non-`off` board and sweeps once, joins a sweep in flight, answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one; 409 `{ message: 'Jira is not being polled' }` when nothing is armed, 429 `{ message: 'rate limited', retryAt }` inside a stored window (the only Jira sweep that refuses there); a 401/5xx is a 200 carrying `access` |
-| `POST /api/jira/boards/sweep`   | `{ id }`                                | `{ ok: true }`; writes NOTHING — the chip's per-board `now`: awaits `boardSaved(id)`, a save's own sweep, so a 429 window or an unanswered boot leaves the board owed rather than refusing; 503 for an unreadable store, 404 `unknown board` |
+| `POST /api/jira/boards/sweep`   | `{ id }`                                | `{ ok: true }`; writes NOTHING — the chip's per-board `now`: awaits `boardSaved(id)`, a save's own sweep, so a 429 window or an unanswered boot leaves the board owed rather than refusing; 503 `database unavailable` while the store cannot be read, 404 `unknown board` |
 | `POST /api/jira/repos`          | `{ project, paths }`                    | `{ project, paths }` as stored, normalised and deduplicated; `[]` removes the project's key; re-aims no poller, arms the session reconciler |
 | `POST /api/jira/repo-defaults`  | `{ path, base, namePattern }`           | `{ path, base, namePattern }` as stored, `null` for unset; both `null` deletes the path's entry; a base failing Table A or a pattern failing `patternProblem` is a 400 naming the field; after the 409, 400 `<path> is not mapped` unless SOME project maps it; re-aims nothing |
-| `POST /api/jira/skills`         | `{ id?, name, prompt, group? }`         | the skill as stored, an `s_` id minted on create; a trimmed `name` of 1–60 and `prompt` of 1–2 000; 404 `unknown skill` for an `id` the database does not hold; 400 `group must be run or review`; a create without `group` stores `run`, an update without it keeps the stored one; re-aims nothing |
+| `POST /api/jira/skills`         | `{ id?, name, prompt, group? }`         | the skill as stored, an `s_` id minted on create; a trimmed `name` of 1–60 and `prompt` of 1–2 000; 404 `unknown skill` for an `id` the store does not hold; 400 `group must be run or review`; a create without `group` stores `run`, an update without it keeps the stored one; re-aims nothing |
 | `POST /api/jira/skills/delete`  | `{ id }`                                | `{ ok: true }`; 404 `unknown skill`, a second delete included                                      |
 | `POST /api/jira/skills/order`   | `{ ids }`                               | `{ ok: true }`; the whole list in the new order; 400 for a non-array, an empty or non-string id, or `ids holds <id> twice`; 409 `the skill list changed since this page loaded — reload and try again; nothing was written` when the set is not exactly the stored skills' ids; an order already stored writes nothing; re-aims nothing |
 
@@ -328,7 +328,7 @@ defaults one `jiraRepoDefaults` document, a skill one `jiraSkills` document, and
 reader does not know). Boards, repos and skills carry an `order` number, so a save keeps a board's position; `writeSkillOrder` alone moves entries, in one transaction,
 every stored skill whose id the reader accepts to its place in `ids`, the rest after them in their old relative order, and answers a stale `ids` list as a 409.
 A writer with the database down throws `DatabaseUnavailableError` and writes nothing. Ids are `b_`/`q_`/`s_` plus eight lower-case hex digits,
-minted against every id the database already holds, malformed documents' included, so a minted id never collides.
+minted against every id the collections already hold, malformed entries' included, so a minted id never collides.
 
 ## The client (phase 2, the modal's controls phase 3)
 

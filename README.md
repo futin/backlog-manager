@@ -242,8 +242,8 @@ the board — widen the mount if you keep backlogs elsewhere.
 `pnpm run docker:down` stops it; `pnpm run docker:sync` tears down and rebuilds — useful after a dependency change, since `node_modules` lives in a named volume
 seeded from the image rather than in the bind mount.
 
-Using the board rather than working on it? `pnpm run docker:run` builds once and runs one API container (plus the same `mongo` container) that serves the built client from the API — same
-URLs (`:5177` and `:4322`), no Nest watcher or Vite, and roughly 400 MiB less resident than the dev stack. It does not reload: rerun it after pulling, or go back to
+Using the board rather than working on it? `pnpm run docker:run` builds once and runs one server container that serves the built client from the API, beside the
+same `mongo` container the dev stack starts — same URLs (`:5177` and `:4322`), no Nest watcher or Vite, and roughly 400 MiB less resident than the dev stack. It does not reload: rerun it after pulling, or go back to
 `pnpm run docker:up` for hot reload. See [`docker-compose.run.yml`](docker-compose.run.yml).
 
 To run the Node processes on the host instead, install the dependencies first — the Docker route never needs this, because the image does its own install:
@@ -255,7 +255,7 @@ pnpm run dev:web  # the client, in another
 ```
 
 The compose stack starts its own MongoDB (`mongo`) first; the server boots without it and answers 503 until it is up. A host-run server needs that service
-started for its default `mongodb://127.0.0.1:27018/...`, for example `docker compose up -d mongo`.
+started for its default `mongodb://127.0.0.1:27018/...` (`BM_MONGO_URL` overrides it, [Core](#core)), for example `docker compose up -d mongo`.
 
 ### 5. Optional: back a project with GitHub issues
 
@@ -427,6 +427,8 @@ out, on purpose,
 | `BM_WEB_PORT` / `BM_API_PORT` | `5177` / `4322`                    | Host-side ports, for when something else already holds one. `BM_API_PORT` is also what the skills dial in a tracker-connected project — `backlog.mjs` routes every command through it, because the GitHub credential lives in the server process and nowhere else |
 | `BM_PROJECT_ROOT`             | `~/Documents/custom-projects`      | The tree mounted read-only into the server container |
 | `BM_REPO_ROOTS`               | set by compose                     | Both roots (`BM_PROJECT_ROOT` and `BM_JIRA_REPO_ROOT`), `:`-joined, each with its mount's default — compose sets it for the server container, so do not set it yourself. It lets the server tell a path outside every mount from a missing one; unset on a host-run API, where that check is skipped |
+| `BM_MONGO_URL`                | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | The MongoDB a server run on the host connects to — the state store holding the settings and the Jira state. Compose sets its own (`mongo:27017`) for the server container, so this matters only for `pnpm run dev` |
+| `BM_MONGO_PORT`               | `27018`                            | Host side of the `mongo` service's loopback-only publish, for when something else already holds 27018. Move `BM_MONGO_URL` with it |
 | `BM_MACHINE_NAME`             | `<user>@<host>`                    | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) only for the board's **Release claim** on a session it did not dispatch, which it refuses unless the claim's host equals this name — or, for a STALE claim, only to ask the dashboard whether a holder on this machine is still working before releasing it or dispatching over it. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname |
 | `BM_MONGO_PORT`               | `27018`                            | Host side of the `mongo` service's publish, loopback only (`127.0.0.1:<port>:27017`; the container side is fixed). Set it only when `27018` is taken |
 | `BM_MONGO_URL`                | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | What a server run on the host connects to; compose sets its own, `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`, inside the network, whatever this says. No auth and no secrets in the store, so never widen the publish |

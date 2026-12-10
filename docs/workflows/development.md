@@ -79,7 +79,7 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause
 or stop request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state moved to
 MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git` and a system-config
-`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. The files above live in that directory, for the same reason: the server rewrites them while the mount is read-write. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
+`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
 for both the server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →
@@ -132,10 +132,11 @@ directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `tes
 So a new suite can keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's
 inodes and broke every `Bash` call on the machine (#243).
 
-The same `globalSetup` also starts one in-memory MongoDB replica set per jest run (`MongoMemoryReplSet.create({ replSet: { count: 1 } })`, in
-`test/helpers/global-setup.ts`), because the code under test uses transactions and the settings writer's compare-and-swap. The first run on a machine downloads
-a `mongod` binary into `~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR`, unless it is already set) — `pnpm-workspace.yaml` sets `mongodb-memory-server: false`
-in `allowBuilds` so the install itself never fetches it — so that first run needs network and is slower; later runs reuse the cached binary.
+The same `globalSetup` starts one in-memory MongoDB replica set (`MongoMemoryReplSet.create({ replSet: { count: 1 } })`, in `test/helpers/global-setup.ts`)
+for the whole jest run, because the code under test uses transactions and the settings writer's compare-and-swap, and each suite file gets its own
+database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It needs a `mongod` binary: the first jest run on a machine downloads one into
+`~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it), because `pnpm-workspace.yaml` turns off `mongodb-memory-server`'s install-time download. So the
+first `pnpm test` on a fresh machine pauses on that download, and offline it fails in `globalSetup` before any suite runs; every later run reuses the cache.
 
 A suite that hands a Nest app to supertest listens once through `listenLoopback` (`test/helpers/app.ts`), never with a bare `app.listen(0)` and never by leaving
 the bind to supertest. A host-less bind lands on the IPv6 wildcard while supertest dials `127.0.0.1`, so another process holding that port on loopback answers

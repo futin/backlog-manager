@@ -495,8 +495,9 @@ status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync` t
 `refresh()` both settle, and shows the server's value, never the click; a refusal's sentence (`errorOf`) or `could not save — <message>` replaces the
 `<site> · every mapped repo, one sweep` hint until the next pick.
 
-The `Backlog tick` card (`TickGroup`) sits on Runs › Settings under the Orchestrator card, with the watchdog and the plugins card in the other column, because all four are machine-wide controls — a value
-written to a file on the host. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
+The `Backlog tick` card (`TickGroup`) sits on Runs › Settings under the `Orchestrator` card, in the left column; the watchdog and `Orchestrator plugins` cards
+fill the right one (`RunsSettings`). The tick, the watchdog and the plugins card are machine-wide controls (`this machine`), a value the server holds for this host; `Orchestrator` alone is
+`this browser`. It is three ladder steppers over 1–10 (`NumberField` ladder mode: `−` / `+`, no textbox): the number of failed ticks in a row that halt a project (`haltAfter`, default 3), and
 the two caps a tick job applies when its prompt carries no flag (#378) — **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`,
 default 2) — then a row, **Five-hour usage cap** (`maxUsage`, off by default), the one that is not a ladder, and a last row, a Switch, **Auto-merge low-risk
 PRs** (`lowRiskAutoMerge`, default off), for the flag ticked executes carry; each cap's hint naming the `--max-plans` / `--max-prs` flag that still wins. The
@@ -508,7 +509,7 @@ pick posts only its own key to `settings/tick.json` through `POST
 "unreadable"` all five are disabled and the first hint names the file, because every write would be a 409; a refused save renders one red line under the
 controls while every value shown stays the one the server holds.
 
-The `Time zone` card (`TimeZoneGroup`, #241) sits on General, under the Dispatch card: one `Select` over the platform's zones
+The `Time zone` card (`TimeZoneGroup`, #241) sits on General, under `Dispatch` and above `Reviewer` (`SettingsView`), not on the page that holds the tick card: one `Select` over the platform's zones
 (`timeZoneOptions`, plus `UTC`, plus a stored zone this browser does not list), its first option `Each browser's own (<this browser's zone>)` — unset, `null` on
 the wire. It writes the `timezone` setting through `POST /api/settings/timezone`, drawn from the POST's own canonical answer, and a refused save renders the
 same one red line. The value is the zone EVERY reading on the board is drawn in — a run's clocks, the Runs list's day groups and headings, the range windows,
@@ -530,7 +531,7 @@ flips (#534) — and sends a `review` override only when the pick differs from t
 it valid, so leaving PR, picking `Same for all groups` or stepping back from the modes step unlocks the sheet. The Runs detail sheet's facts show who reviewed a run as one line, `Reviewer: …` (`reviewerLabel`, `shared/agent.ts`),
 from the config the run recorded at `init`; a run recorded before the setting existed, or a value that fails `parseReviewConfig`, reads `Reviewer: default`.
 
-The `Orchestrator plugins` card (`HeadlessPluginsGroup`, #625) sits on Runs › Settings under the watchdog, with the same pill: which plugins an orchestrator run's per-item sessions still
+The `Orchestrator plugins` card (`HeadlessPluginsGroup`, #625) sits under the watchdog in Runs › Settings' right column, with the Reviewer's pill: which plugins an orchestrator run's per-item sessions still
 load. A `Trim plugins in orchestrator sessions` switch, the kept plugins as a wrapping row of chips — `backlog-manager` first and locked, since the tool keeps
 it whatever the list says; each other chip removes its plugin — and an add field checked against `HEADLESS_PLUGIN_SHAPE` before anything is sent (a bad name
 turns the field red with one inline line and posts nothing). It reads and writes `settings/headless.json` through `GET`/`POST /api/settings/headless`
