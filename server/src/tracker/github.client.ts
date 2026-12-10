@@ -123,6 +123,13 @@ export class GithubClient {
    *  Sources card report REST as exhausted, nor a REST answer hide that GraphQL is. */
   private lastGraphqlRate: RateLimit = { limit: null, remaining: null, reset: null };
 
+  /** What THIS process sent, per route and repo, inside each pool's current and previous rate window — `callStats()`. In memory only: it answers "who
+   *  spent the budget this hour", and an hour is shorter than any reason to persist it. */
+  private readonly windows: Record<Pool, { current: Window | null; previous: Window | null; warned: boolean }> = {
+    rest: { current: null, previous: null, warned: false },
+    graphql: { current: null, previous: null, warned: false }
+  };
+
   /** `fetch` by default; a fake in tests. Injected through the constructor
    *  rather than monkey-patched globally so two suites can never share one. */
   constructor(private readonly fetchImpl: FetchLike = fetch) {}
@@ -133,6 +140,30 @@ export class GithubClient {
 
   get graphqlRate(): RateLimit {
     return { ...this.lastGraphqlRate };
+  }
+
+  /**
+   * The per-caller tally, `GET /api/github/calls` (2026-12-10). The hourly budget belongs to the token's OWNER and every `gh` on the machine draws on it, so
+   * the Sources card's "0 of 5,000 left" says the budget is gone but not who spent it — and one hour it went in four minutes with no way to tell. Each pool
+   * keeps the window GitHub's `x-ratelimit-reset` names (a new reset rotates it to `previous`, so the culprit survives the reset by one hour), and in it one
+   * row per route template and repo, busiest first. `total` beside `limit - remaining` is the answer: near equal, this server spent it; far apart, someone
+   * else did. A transport failure is not counted (nothing reached GitHub); a 304 is, in `notModified` too, because it costs nothing.
+   */
+  callStats(): Record<Pool, { current: CallWindow | null; previous: CallWindow | null }> {
+    const view = (w: Window | null): CallWindow | null =>
+      w === null
+        ? null
+        : {
+            reset: w.reset,
+            limit: w.limit,
+            remaining: w.remaining,
+            total: w.total,
+            tallies: [...w.tallies.values()].sort((a, b) => b.calls - a.calls || a.route.localeCompare(b.route)).map((t) => ({ ...t }))
+          };
+    return {
+      rest: { current: view(this.windows.rest.current), previous: view(this.windows.rest.previous) },
+      graphql: { current: view(this.windows.graphql.current), previous: view(this.windows.graphql.previous) }
+    };
   }
 
   /**
@@ -498,6 +529,7 @@ export class GithubClient {
     // Recorded BEFORE any status branch, so a 304, a 403 and a 200 all keep
     // the card's numbers moving (rule 2).
     this.record(res.headers, pool);
+    this.tally(init.method ?? 'GET', url, pool, res.status);
 
     const retryAfter = numberHeader(res.headers.get('retry-after'));
     const etag = res.headers.get('etag');
@@ -556,6 +588,86 @@ export class GithubClient {
     if (pool === 'graphql') this.lastGraphqlRate = next;
     else this.lastRate = next;
   }
+
+  /** One answered request into its pool's window (`callStats`). Reads the rate `record` just stored, so it must run after it. */
+  private tally(method: string, url: string, pool: Pool, status: number): void {
+    const rate = pool === 'graphql' ? this.lastGraphqlRate : this.lastRate;
+    const slot = this.windows[pool];
+    if (slot.current === null || (rate.reset !== null && slot.current.reset !== rate.reset)) {
+      if (slot.current !== null) slot.previous = slot.current;
+      slot.current = { reset: rate.reset, limit: rate.limit, remaining: rate.remaining, total: 0, tallies: new Map() };
+      slot.warned = false;
+    }
+    const w = slot.current;
+    w.limit = rate.limit;
+    w.remaining = rate.remaining;
+    w.total += 1;
+    const { route, repo } = routeOf(method, url);
+    const key = `${route} ${repo ?? ''}`;
+    const row = w.tallies.get(key) ?? { route, repo, calls: 0, notModified: 0 };
+    row.calls += 1;
+    if (status === 304) row.notModified += 1;
+    w.tallies.set(key, row);
+    // Once per window, the moment the budget is gone: the log is the record that outlives the process, and the top rows are what the next hour's
+    // investigation needs. GraphQL's own exhaustion is a `RATE_LIMITED` the poller already reports; REST's is the one that went unexplained.
+    if (pool === 'rest' && !slot.warned && rate.remaining === 0) {
+      slot.warned = true;
+      const top = this.callStats()
+        .rest.current!.tallies.slice(0, 10)
+        .map((t) => `${t.route} ${t.repo ?? '-'} ${t.calls}`)
+        .join('; ');
+      console.warn(`GitHub REST budget exhausted (limit ${rate.limit ?? '?'}): this server sent ${w.total} this window. Top: ${top}`);
+    }
+  }
+}
+
+/** A pool's rate window as `tally` keeps it; `CallWindow` is its read-only view. */
+interface Window {
+  reset: number | null;
+  limit: number | null;
+  remaining: number | null;
+  total: number;
+  tallies: Map<string, CallTally>;
+}
+
+/** One route template on one repo (`repo: null` for a route that names none, `/user` and `/graphql`). */
+export interface CallTally {
+  route: string;
+  repo: string | null;
+  calls: number;
+  notModified: number;
+}
+
+export interface CallWindow {
+  /** GitHub's `x-ratelimit-reset` for this window, Unix seconds. */
+  reset: number | null;
+  limit: number | null;
+  /** The last answer's remaining: `limit - remaining` is what the whole token spent, `total` what this server did. */
+  remaining: number | null;
+  total: number;
+  tallies: CallTally[];
+}
+
+/**
+ * A request URL as a route template and the repo it names: `GET /repos/:repo/issues/:n/comments` on `futin/x`. Numbers are `:n`, a 40-hex commit is `:sha`
+ * and a label name is `:name`, so a route is one row however many issues it touched; the query string is dropped. Exported for its test.
+ */
+export function routeOf(method: string, url: string): { route: string; repo: string | null } {
+  const path = url.startsWith(API) ? url.slice(API.length) : url;
+  const parts = path.split('?')[0].split('/').filter((p) => p !== '');
+  let repo: string | null = null;
+  if (parts[0] === 'repos' && parts.length >= 3) {
+    repo = `${parts[1]}/${parts[2]}`;
+    parts.splice(1, 2, ':repo');
+  }
+  const template = parts.map((p, i) => {
+    if (p === ':repo') return p;
+    if (i > 0 && parts[i - 1] === 'labels' && parts[i - 2] !== ':repo') return ':name';
+    if (/^\d+$/.test(p)) return ':n';
+    if (/^[0-9a-f]{40}$/.test(p)) return ':sha';
+    return p;
+  });
+  return { route: `${method.toUpperCase()} /${template.join('/')}`, repo };
 }
 
 /**
