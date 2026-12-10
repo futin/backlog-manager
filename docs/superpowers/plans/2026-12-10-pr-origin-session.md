@@ -168,8 +168,7 @@ Else a `view.dashboards` entry with `host === origin.machine` or `name === origi
 - Modify: `server/src/tracker/pulls.query.ts` — `PR_FIELDS` adds `body`; `GqlPullRequest` gains `body: string | null`; `toRow` sets
   `origin: parseOriginStamp(node.body)`
 - Modify: `server/src/agents/dashboards/dashboards.service.ts` — `view()` sets `home.machine` from `env.BM_MACHINE_NAME` (trimmed; `''` → `null`)
-- Test: the existing `toRow` suite under `test/github/` or `test/tracker/` (find it with `grep -l "toRow" test/`), and the dashboards view suite under
-  `test/dashboards/`
+- Test: `test/github/github-graphql.test.ts` (the `toRow` suite; fixtures in `test/helpers/github.ts`), `test/dashboards/dashboards-routes.test.ts`
 
 **Interfaces:**
 - Consumes: `parseOriginStamp`, `PrOrigin`, `DashboardsView.home.machine` (Task 4).
@@ -189,7 +188,7 @@ Else a `view.dashboards` entry with `host === origin.machine` or `name === origi
 **Files:**
 - Modify: `client/src/components/github/PrRow.tsx` (meta line, ~line 140), `client/src/components/github/PullRequestsView.tsx` (fetch the view once, pass it
   down), `.claude/DESIGN.md` only if a new class is added
-- Test: `test/github/` — the existing `PrRow` render suite (`grep -l "PrRow" test/`)
+- Test: `test/github/pr-row.test.tsx` (row render), `test/github/prs-view.test.tsx` (the view's fetch and its failure)
 
 **Interfaces:**
 - Consumes: `resolveOrigin`, `OriginTarget`, `PullRequestRow.origin` (Tasks 4–5), `fetchDashboards()` (`client/src/lib/dashboards.ts:105`),
