@@ -26,7 +26,7 @@ unchanged: no URL is ever written to GitHub. The spec's §2 now says this (spec 
   `session`, then `machine` (omitted when unset), then zero or more `item`.
 - The stamp never carries a URL, host name, port, path or `<user>@<hostname>`. `machine` is `BM_MACHINE_NAME` only, trimmed, and only when it matches
   `^[A-Za-z0-9._-]{1,64}$`; otherwise the key is omitted.
-- No `CLAUDE_CODE_SESSION_ID` (empty after trim) → no stamp line at all.
+- No session value (empty after trim — for execute/groom, `CLAUDE_CODE_SESSION_ID`; for a run PR, driver id then env) → no stamp line at all.
 - Grammar (spec §1): a session id, `session` or an item's, is `^[A-Za-z0-9-]{1,128}$`; an item id `^[A-Za-z0-9-]{1,64}$`; at most 50 `item=` keys; a
   duplicate item id keeps its first. Writer: drop an invalid `machine`/`item`. Parser: `null` when `session` is missing or invalid; drop an invalid
   `machine` or `item` key; the LAST whole-line stamp outside a fence is the one parsed, even if it is malformed (→ `null`, never a fallback to an earlier one).
@@ -69,12 +69,14 @@ unchanged: no URL is ever written to GitHub. The spec's §2 now says this (spec 
   - `machine omitted` — `machine` `undefined`, `''`, `'andreja@mac.local'` (has `@`), `'a b'`, and a 65-char name → line has no `machine=`.
   - `item with a bad id or session is dropped` — `{ id: '1 2', session: 's' }` and `{ id: '3', session: '' }` are left out; the rest stay.
   - `session id with a slash` — `'a/b'` → `null`.
+  - `originStamp trims` — `{ session: ' s1 ', machine: ' linux ' }` → `'<!-- backlog-manager:origin session=s1 machine=linux -->'`.
+  - `65-char item id is dropped` — `{ id: 'a'.repeat(65), session: 's' }` is left out; a 64-char id stays.
   - `items capped at 50, duplicate id keeps first` — 52 items where items 0 and 1 share id `7` → 50 `item=` keys, the first `item=7:` carries item 0's session.
   - `stampFromEnv` — `{ CLAUDE_CODE_SESSION_ID: ' s1 ', BM_MACHINE_NAME: 'home' }` → `'<!-- backlog-manager:origin session=s1 machine=home -->'`; `{}` → `null`.
 
 - [ ] **Step 2: Run** `node --test skills/backlog/tools/origin-stamp.test.mjs` — FAIL (module missing).
 - [ ] **Step 3: Implement** both functions in `skills/backlog/tools/origin-stamp.mjs`; copy the file byte-for-byte to the orchestrate tools directory. Ids
-  and sessions are valid when they match `^[A-Za-z0-9-]{1,128}$`. The header comment names the format, the "no URL, no `user@host`" rule and the spec.
+  are valid at `^[A-Za-z0-9-]{1,64}$`, sessions at `^[A-Za-z0-9-]{1,128}$` (Global Constraints grammar). `originStamp` trims `session` and `machine`. The header comment names the format, the "no URL, no `user@host`" rule and the spec.
 - [ ] **Step 4: Run** the suite — PASS. Run `pnpm run test:skills` to confirm the node glob picks the suite up.
 - [ ] **Step 5: Commit** `feat(skills): origin stamp for PR bodies`.
 
@@ -111,16 +113,17 @@ unchanged: no URL is ever written to GitHub. The spec's §2 now says this (spec 
 - Test: `skills/backlog-orchestrate/tools/orchestrate-pr.test.mjs`
 
 **Interfaces:**
-- Consumes: `stampFromEnv(env, items)` from `./origin-stamp.mjs` (Task 1 copy).
+- Consumes: `originStamp({ session, machine, items })` from `./origin-stamp.mjs` (Task 1 copy); `machine` = `env.BM_MACHINE_NAME`.
 - Produces: `prBody(run, env)` — today's body, plus the stamp as the final line when a session exists. `session` = `run.driver?.sessionId` when a
   non-empty string, else `env.CLAUDE_CODE_SESSION_ID` (spec §1: `pr-draft` runs lease-free, from an aborting session too). `items` = every `merged` queue
-  item whose `sessionId` is a non-empty string, `{ id: item.id, session: item.sessionId }`, in queue order. `originStamp` (not `stampFromEnv`) builds it.
+  item whose `sessionId` is a non-empty string, `{ id: item.id, session: item.sessionId }`, in queue order.
 
 - [ ] **Step 1: Failing tests:**
   - `prBody ends with the stamp` — queue in order: merged `5` (`s5`), branched `4` (`sessionId: 's4'`), merged `3` (`s3`); `run.driver.sessionId: 'drv'`;
     env `CLAUDE_CODE_SESSION_ID=other`, `BM_MACHINE_NAME=linux` → last line `'<!-- backlog-manager:origin session=drv machine=linux item=5:s5 item=3:s3 -->'`
     (driver wins over env; branched left out; queue order kept); body still starts `## What's new`.
   - `no driver id → env session` — `run.driver` absent, env `CLAUDE_CODE_SESSION_ID=other` → `session=other`.
+  - `driver id, empty env → driver session` (the abort path) — `run.driver.sessionId: 'drv'`, env `{}` → `session=drv`, no `machine=`.
   - `merged item with a null sessionId is left out of the stamp`.
   - `no driver session → body unchanged` — env `{}` → output equals today's body exactly (snapshot against the existing expected text).
   - Update the existing exact-body assertion (`orchestrate-pr.test.mjs:594-606`): the spawned CLI gets `CLAUDE_CODE_SESSION_ID=sess-test`
@@ -162,6 +165,9 @@ Resolution rule (spec §2): `view === null` → `null`. `origin.machine` non-nul
   - `rejects a session id with a slash` — `session=a/b` → `null`.
   - `no session key` — `<!-- backlog-manager:origin machine=linux -->` → `null`.
   - `bad item is dropped, the rest kept` — `item=3:s/3 item=5:s5` → `items: [{ id: '5', session: 's5' }]`.
+  - `parser caps and dedupes items` — 52 `item=` keys, ids `0`…`50` plus a second `item=7:other` → 50 items, `7` carries its first session.
+  - `invalid machine dropped, stamp kept` — `machine=a b` is not one token, so use `machine=a@b` → `{ session, machine: null, … }`.
+  - `65-char item id dropped` — `item=<65 a's>:s` → `items: []`.
   - `malformed last stamp voids` — a valid stamp, then a later stamp line with `session=a/b` → `null`.
   - `null body`, `''`, body with no stamp → `null`.
 - [ ] **Step 2: Failing tests** (`resolveOrigin`):
@@ -176,7 +182,7 @@ Resolution rule (spec §2): `view === null` → `null`. `origin.machine` non-nul
   - `null view` → `null`.
 - [ ] **Step 3: Run** `pnpm exec jest test/github/pr-origin.test.ts` — FAIL.
 - [ ] **Step 4: Implement.** A stamp line is a whole trimmed line matching `^<!-- backlog-manager:origin (.*) -->$`; outside a fence means an even count of
-  lines starting with three backticks above it. Validation uses the same charsets as Task 1.
+  lines starting with three backticks above it. Validation follows the Global Constraints grammar exactly.
 - [ ] **Step 5: Run** — PASS, and `pnpm run typecheck`.
 - [ ] **Step 6: Commit** `feat(shared): parse and resolve a PR's origin stamp`.
 
@@ -207,7 +213,7 @@ Resolution rule (spec §2): `view === null` → `null`. `origin.machine` non-nul
 
 **Files:**
 - Modify: `client/src/components/github/PrRow.tsx` (meta line, ~line 140), `client/src/components/github/PullRequestsView.tsx` (consume `useDashboards()`,
-  pass `view` down through `PrLayoutProps`, `PrRow.tsx:49`), `.claude/DESIGN.md` §8.11 (the meta line's literal shape, `:1264-1266` — always, not only
+  pass it down), `client/src/components/github/pr-layout-props.ts` (`PrLayoutProps`, `:18`, gains the field), `.claude/DESIGN.md` §8.11 (the meta line's literal shape, `:1264-1266` — always, not only
   for a new class)
 - Test: `test/github/pr-row.test.tsx` (row render), `test/github/prs-view.test.tsx` (the view's fetch and its failure)
 
@@ -215,7 +221,7 @@ Resolution rule (spec §2): `view === null` → `null`. `origin.machine` non-nul
 - Consumes: `resolveOrigin`, `OriginTarget`, `PullRequestRow.origin` (Tasks 4–5), `useDashboards()` (`client/src/hooks/useDashboards.ts:17` — the
   one home of that read, `board.md`; never a hand-rolled `fetchDashboards()`), `shortSession` (`client/src/lib/tracker.ts`),
   `sessionUrl(linkBase, id)` (`client/src/lib/agents.ts:510`), Settings `linkBase`.
-- Produces: a `dashboards: DashboardsView | null` prop on `PrRow` (and whatever sits between it and `PullRequestsView`).
+- Produces: `dashboards: DashboardsView | null` on `PrLayoutProps`, the one name used from `PullRequestsView` down to `PrRow`.
 
 Behaviour (spec §3): a meta item after `opened <age>`, styled `prs-textlink` as `PrResolveLine` is, `target="_blank" rel="noreferrer"`.
 
