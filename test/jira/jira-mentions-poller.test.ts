@@ -4,6 +4,7 @@ import { MENTION_SEARCH_FIELDS, mentionsJql } from '../../server/src/jira/mentio
 import { JIRA_POLL_MS, JIRA_SAVE_SWEEP_WAIT_MS, JiraPollerService, SWEEP_FLOOR_MS } from '../../server/src/jira/poller.service';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { FakeJira, makeRawIssue, type SeededComment } from '../helpers/jira';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Jira › Mentions — the poller's mentions step and its widened arming (plan Task 5; spec "How a check works", "Failure handling", "Poller arming").
@@ -504,7 +505,7 @@ describe('a posted reply (R7: answeredAt, applied on read)', () => {
     now = T0 + JIRA_MENTIONS_POLL_MS;
     const release = fake.holdNextSearch();
     const tick = poller.tick();
-    for (let i = 0; i < 500 && mentionSearches() < 2; i++) await new Promise((r) => setImmediate(r));
+    await waitUntil(() => mentionSearches() >= 2);
     expect(mentionSearches()).toBe(2);
     expect((await poller.postReply('SUP-208', 'done')).ok).toBe(true);
     release();

@@ -49,4 +49,7 @@ paths: ["test/**", ".claude/rules/**"]
 - **A jsdom test whose component fetches on mount settles that fetch inside `act()`** — await what it renders, else `settle()` (`test/helpers/settle.ts`) once
   in the suite's render helper. `test/helpers/act-guard.ts` (`setupFilesAfterEnv`) fails any test that logs a React `not wrapped in act(...)` warning, naming
   the component; never filter the warning or mock `console.error` to pass it. Reasoning in `docs/workflows/development.md` (#668).
-- **A test that waits for a request it did not await bounds the wait by real time, never by a count of event-loop turns** — fast `setImmediate` turns first, then short sleeps on a real `setTimeout` (captured before fake timers) up to a deadline. A count holds only while the path stays synchronous: once a Mongo read sits in front, a loaded CI runner outlasts it (PR #749, two red runs). Why: `~/.claude/session-analytics-log.md`, 2026-12-10.
+- **A test that waits for a request it did not await bounds the wait by real time** — `waitUntil` (`test/helpers/wait-until.ts`): fast `setImmediate`
+  turns, then real 5 ms sleeps up to a deadline; never a bare count of turns, which a Mongo round trip on a loaded runner outlasts (#753).
+  `test/guards/turn-bounded-wait.test.ts` fails any `setImmediate` loop under a numeric bound with no real clock; its closed allowlist admits a deliberate
+  negative check, with its reason.
