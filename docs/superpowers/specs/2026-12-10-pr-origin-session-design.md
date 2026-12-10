@@ -35,37 +35,51 @@ The user picked A.
 One line, appended last to the PR body:
 
 ```
-<!-- backlog-manager:origin session=<id> machine=<host> [item=<id>:<session>…] -->
+<!-- backlog-manager:origin session=<id> [machine=<name>] [item=<id>:<session>…] -->
 ```
 
-- `session` — the session that opened the PR: `CLAUDE_CODE_SESSION_ID` of the execute/groom session, or the orchestrate **driver** session.
+Grammar, written and parsed alike: a session id (`session`, and an item's) is `[A-Za-z0-9-]{1,128}`; `machine` is `[A-Za-z0-9._-]{1,64}`; an item id is
+`[A-Za-z0-9-]{1,64}`; at most 50 `item=` keys, a duplicate item id keeps its first. The writer omits a `machine` or `item` value outside its charset; the
+parser rejects the whole stamp (`null`) when `session` is missing or outside its charset, and drops an invalid `machine` or `item` key. A PR body is
+public and anyone can write one, so nothing outside these shapes ever reaches an `href`.
+
+- `session` — the session that opened the PR: `CLAUDE_CODE_SESSION_ID` of the execute/groom session. For an orchestrate run PR, the run file's
+  `run.driver.sessionId`, else `CLAUDE_CODE_SESSION_ID` of whichever session runs `pr-draft` (it runs lease-free, from an aborting session too).
 - `machine` — the machine's `BM_MACHINE_NAME` (e.g. `home`, `linux`) and nothing else. Unlike tracker claims, the stamp never falls back to
   `<user>@<hostname>`: the PR body is public, and a user name or host name must not land there. Unset → the key is omitted.
 - **The stamp is a mapping, never a link.** No URL, host name, port or path is ever written to GitHub (user's rule: no `localhost` or real Linux address
   in a public place). The session id and the short machine name are the only facts it carries.
 - `item=<id>:<session>` — orchestrate run PRs only, one per item the run merged onto the run branch: that item's execute session from the run file. A CI
   failure on a run PR usually belongs to one item's change, and the driver alone would not lead there.
-- No session id in the env (an old CLI) → no stamp at all. A half stamp is worse than none.
+- No `session` value (an old CLI; a run file with no driver id run from a hand terminal) → no stamp at all, even when `item=` sessions exist: the
+  stamp's grammar needs a `session`. A merged item whose `sessionId` is `null` is left out; a retried item carries the id the run file holds now.
 
-**One writer of the format.** A `backlog.mjs pr-stamp [--item <id>:<session>…]` subcommand prints the line; `backlog-execute` and `backlog-groom`'s
-`pr-mode.md` append its output to `<tmp>/pr.md` before `gh pr create`, and `orchestrate.mjs` calls the same function when it builds the run PR body. The
-format lives once, in `skills/backlog/tools/`, with its node test beside it.
+**One format, two byte-identical copies.** `skills/backlog/tools/origin-stamp.mjs` writes the line; a `backlog.mjs pr-stamp [--item <id>:<session>…]`
+verb prints it, and `backlog-execute` / `backlog-groom`'s `pr-mode.md` append its output to `<tmp>/pr.md` before `gh pr create`. A skill's `tools/` may
+never import another's (`.claude/rules/tracker.md`), so `skills/backlog-orchestrate/tools/origin-stamp.mjs` is a TWIN — byte-identical, pinned equal by
+a node test, as `drift-lib.mjs` is (`docs/subsystems/skills.md`) — and `orchestrate.mjs`'s `prBody` calls it in process. No child process, so no failure
+mode beyond the module's own.
 
 ### 2. Server
 
-- `pulls.query.ts` adds `body` to the PR node selection. The parsed stamp, not the body, goes on the wire: a new optional `origin` on the PR row in
-  `shared/types.ts` — `{ session: string; machine: string; items: { id: string; session: string }[] } | null`.
+- `pulls.query.ts` adds `body` to the PR node selection. The parsed stamp, not the body, goes on the wire: `PullRequestRow.origin: PrOrigin | null`,
+  `PrOrigin = { session: string; machine: string | null; items: { id: string; session: string }[] }` (`machine: null` — a stamp with no `machine=` is
+  valid).
+- **The tracker never resolves machines.** `AgentsModule` imports `TrackerModule` (`server/src/agents/agents.module.ts`), so the tracker cannot inject
+  `DashboardsService` without a cycle. The row carries only the parsed stamp; the client joins it with `GET /api/dashboards` (an agents-side read the
+  Settings page already uses), which gains `home.machine: string | null` — this server's `BM_MACHINE_NAME`, trimmed, `null` when blank.
 - A pure `parseOriginStamp(body)` (in `shared/`, so its tests need no server) returns that shape or `null`: the LAST matching comment wins (a body edited
   by hand could hold an older one), unknown keys are ignored, a malformed line is `null`, never a throw.
-- Machine resolution, in order (the claims' `sameHost` rule — both sides non-empty, absence never matches): `origin.machine` equals this server's
-  `BM_MACHINE_NAME` → Home; else `DashboardsService.byHost(origin.machine)` → that remote; else `machine` absent or unmatched and Home is the only configured machine → Home (the
-  stamp cannot have come from anywhere else the board knows); else unresolved. The server runs in Docker, so its own `<user>@<hostname>` is never
-  compared — only `BM_MACHINE_NAME`. _(Builder check; the author's call.)_
+- Machine resolution, a pure `resolveOrigin(origin, view)` in `shared/pr-origin.ts`, in order (the claims' `sameHost` rule — both sides non-empty,
+  absence never matches): view unavailable (store down, 503, fetch failed) → unresolved, and the PR list never waits on or fails from it;
+  `origin.machine` equals `view.home.machine` → Home; else a remote whose `host` or `name` equals `origin.machine` → that remote; else `origin.machine`
+  is `null` AND no remote is configured → Home (the one named exception: a stamp written without `BM_MACHINE_NAME` on a single-machine setup); else
+  unresolved — a non-empty name nobody claims (a remote since removed, or the server's own `BM_MACHINE_NAME` unset, the compose default) is never
+  guessed into Home. The server runs in Docker, so its own `<user>@<hostname>` is never compared. _(Builder check and review 1; the author's call.)_
 - **No new setting: the links come from what the board already knows.** A remote's link is that remote's own dashboard URL, the one the server already
-  calls for sessions and usage (`Machine.cfg.url`): it is a tailnet name, so any device on the tailnet opens it. The server builds the `href`
-  (`sessionUrl` shape, `<url>/?session=<id>`) and puts it on the PR row beside the machine label. Home is the exception: its server-side URL
-  (`BM_AGENTS_URL`) is the Docker-internal address, so a Home row carries no `href` and the client builds it from the per-device Settings `linkBase`,
-  as `PrResolveLine` does. Every URL stays in this local board's responses and is never written to GitHub. _(User's call.)_
+  calls for sessions and usage (`Machine.cfg.url`): it is a tailnet name, so any device on the tailnet opens it. The client builds the `href`
+  as `sessionUrl(entry.url, id)` from the dashboards view's remote entry. Home is the exception: its server-side URL (`BM_AGENTS_URL`) is the
+  Docker-internal address, so Home's link is `sessionUrl(settings.linkBase, id)`, the per-device Settings value, as `PrResolveLine` does. Every URL stays in this local board's responses and is never written to GitHub. _(User's call.)_
 - Orchestrate run PRs: every item's execute session runs on the driver's own dashboard, so one `machine=` covers the driver and every `item=`.
   _(Builder check; answered by how the driver spawns.)_
 - Nothing in our skills rewrites a PR body after `gh pr create` (auto-merge arming does not touch it); a hand edit that duplicates the stamp is handled
@@ -73,16 +87,19 @@ format lives once, in `skills/backlog/tools/`, with its node test beside it.
 
 ### 3. Client
 
-On the card's meta line (`futin · ⑂ execute/109 → main · opened 25m ago`) a ` · session ↗` text link, styled as `PrResolveLine`'s `prs-textlink`:
+On the card's meta line (`futin · ⑂ execute/109 → main · opened 25m ago`) a ` · session ↗` text link, styled as `PrResolveLine`'s `prs-textlink`, placed
+after `opened <age>` and before the run-warning pill that ends the line:
 
 ```
 F futin · ⑂ execute/109 → main · opened 25m ago · session ↗ (Home)
 ```
 
-- Home → `sessionUrl(settings.linkBase, id)`; a remote → the row's server-built `href`. The machine label shows only when more than one dashboard is
-  configured.
-- Machine unresolved → plain text `session <short-id>` with the full id and machine identity in the `title`, so it can still be found by hand.
-- Orchestrate run PR with `items` → the link opens the driver; a small disclosure lists `item 109 ↗`, `item 112 ↗`, one per item session.
+- Link text: `session ↗` when the view lists no remote; `session ↗ (<label>)` otherwise — `view.home.label` (default `Home`) or the remote's `name`. The
+  client decides from the dashboards view it already holds.
+- Machine unresolved → plain text `session <short>` where `<short>` is `shortSession(id)` (`client/src/lib/tracker.ts`, the first 8 characters), with
+  `title` exactly `session <full id> on <machine>` — or `session <full id>, machine not recorded` when `machine` is `null`.
+- Orchestrate run PR with `items` → the link opens the driver; a disclosure lists one `item <id> ↗` per item, the id as the stamp holds it (`item 109 ↗`,
+  `item task-12 ↗`), each linking to that item's session on the same machine.
 - No stamp → nothing is drawn; the line is exactly today's.
 
 The link is always drawn when there is a stamp, not only when the card is red: that is the cheap, predictable choice, and the user wants it most when the
