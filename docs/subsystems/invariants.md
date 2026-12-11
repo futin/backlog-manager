@@ -62,7 +62,7 @@ The same one reader now also covers `runs/`, the archive directory `cmdInit` wri
 `orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
 own `pastRuns` count. `OrchestratorService.archive()` walks every project directory under `orchHome()`, reading both `run.json` and every `runs/*.json` sibling
 through the same skip-and-warn parse `runs()` already used for the current file alone (`readOneRunAsync`, the `readOneRun` twin whose file read yields the event loop,
-#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included; still read fresh per request), and returns them flattened across all projects with
+#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included), and returns them flattened across all projects with
 `current: boolean` marking which entry is the active `run.json` — a run file's own contents say nothing about where it lives (`runId`/`status`/`startedAt` are
 identical in shape whether the file is `run.json` or `runs/<runId>.json`), so the flag is the only way a client can tell "the run still being superseded" from
 "one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
@@ -70,12 +70,26 @@ service, because a tail is roughly 90% of a run file's bytes — a real 19KB fil
 produced in one response rather than just its current one; `archivedRun(project, runId)` exists for the one run a reader actually opens, and serves that file
 verbatim, tail included. Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
 not shaped like a run id, closing off traversal before the first `path.join`, and `encodeURIComponent(project)` is then checked for string equality against an
-entry `readdirSync(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
+entry `projectDirNames(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
 unregistered project path is never joined into a probe, only compared against names the filesystem already listed. Every failure this can produce — a malformed
 runId, an unknown project, no archived file and no matching `run.json` either — collapses to the same `null`, and the controller turns all of them into the same
 404: `GET /api/items/body`'s own stance, that the caller has no business learning which check failed. Both new methods call `orchHome()` fresh per request
-exactly as `runs()` does, and cache nothing — the single-writer rule above is untouched by any of this; `orchestrate.mjs` remains the only process that ever
-writes a byte under `orchHome()`, this service only reads more of what was already there.
+exactly as `runs()` does — the single-writer rule above is untouched by any of this; `orchestrate.mjs` remains the only process that ever writes a byte under
+`orchHome()`, this service only reads more of what was already there.
+
+**`archive()` memoes each archived file's parse, and only that** (#761). The archive grows with every run and nothing prunes run files, so re-reading and
+re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12-10, and would cost several times that at the 288 one machine holds. The
+"never cached" reason above is about `run.json`, which changes under a live run on every heartbeat; an archived `runs/<stem>.json` is written once, by
+`cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
+while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
+earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
+file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, verbatim,
+fresh) nor `localRunIds()` (names only) reads it.
+
+**Only directories under `orchHome()` are project dirs** (#761). Since #628 the machine-wide `usage-hold.json` (and, for a moment, its temp file) lives in
+`orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
+`withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next machine-wide file. A directory with no `run.json`
+still warns: that is a real oddity in a project dir.
 
 ### A run's sidecars are archived beside its run file (task-31)
 
@@ -5153,7 +5167,9 @@ And one command READS the issue: **`reconcile` adds a `claim` column** in a trac
 Task-48, spec §7.3. `GET /api/orchestrator/runs` carries a third top-level array, `remote`: runs on a tracker project that ANOTHER machine drove, assembled by
 `RemoteRunsService` from the poller's cached claim comments — never from a file, and with no cache or network request of its own. The derivation is pure
 (`deriveRemoteRuns`, `server/src/orchestrator/remote-runs.util.ts`): group the repo's claims by `run.runId`, one queue item per issue from its newest claim,
-the run facts off any member, `finished` off whichever claim `finish` stamped.
+the run facts off any member, `finished` off whichever claim `finish` stamped. A remote item carries a verification `tail` on its LAST entry only, every
+earlier entry's emptied to `''` (#761): tails were 504 KB of a 1.09 MB payload sent every 5 s per open tab, and the client draws only the last entry's tail
+(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own.
 
 **It is never a member of `runs`, for a stronger reason than `starting`'s.** `runs` means "this machine's run files, one per project", and three things lean on
 exactly that: the `RUN_IN_PROGRESS_CODE` lock, which would 409 a local Orchestrate because another machine is draining the same project — spec §7.4 says two

@@ -1166,6 +1166,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Unbounded on purpose, cold or not (#712): the Done column and the claim counters are read from what this returns, so a cold read capped at N pages
     // would show a short Done column and seed a new claim's counters from the wrong prior claim. The memory #712 weighed is in the comment bodies instead,
     // which `cachedComment` drops for every comment no reader here parses.
+    // Its cost, measured (#761): after the 2026-12-09 restart, 9 repos cold-synced one after another, the last at about +3 min. A repo still waiting reads
+    // `syncing…`, not an empty board, because `sweep()` puts every repo of the run in `owed` first. Declined: cold-syncing repos concurrently (GitHub's REST
+    // guidance is one token's requests in series, and a secondary limit sleeps every repo) and a page cap (it breaks the Done column and the claim-counter
+    // seeding #712 protects). The one way out left is a cache that survives a restart — a separate project, with no backlog item filed for it here.
     const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 

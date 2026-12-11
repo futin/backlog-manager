@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Injectable } from '@nestjs/common';
@@ -24,6 +24,25 @@ import { WatchdogStateService } from './watchdog-state.service';
  */
 export function orchHome(): string {
   return process.env.BM_ORCH_HOME || join(homedir(), '.backlog-manager', 'orchestrator');
+}
+
+/**
+ * Which entries directly under `orchHome()` are PROJECT DIRS — the directories only, by `withFileTypes`, never by name. A missing `root` still throws, so each
+ * caller keeps its own empty-state `catch` exactly as it was.
+ *
+ * `orchHome()` stopped being a listing of project dirs alone in #628: the machine-wide `usage-hold.json` lives there — written by orchestrate.mjs's
+ * `usageHoldPath()` (temp file plus rename, so a `.usage-hold.json.<pid>.….tmp` can sit there for a moment too), read by tick.mjs and `usage-hold.util.ts`.
+ * Read as a project dir, that file is a `run.json` lookup under a FILE, which `runs()` reported as an unreadable run on every 5 s poll (#761). A name filter
+ * ("skip `usage-hold.json`") would miss its temp file today and the next machine-wide file tomorrow; a directory filter cannot. A DIRECTORY without a
+ * `run.json` still warns in `runs()` and `archive()`: that is a real oddity in a project dir, unlike a file a tool keeps here on purpose.
+ *
+ * The ONE implementation of "which entries are project dirs", read by `runs()`, `localRunIds()`, `archive()` and `archivedRun()`'s allowlist — for the
+ * reason `archivedRunFiles` is the one implementation of "which entries are run files": two expressions that agree today are two chances to disagree later.
+ */
+function projectDirNames(root: string): string[] {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
 }
 
 /**
@@ -238,7 +257,8 @@ function readOneRun(path: string, label: string, expectMiss = false): Orchestrat
 /**
  * `readOneRun` for `archive()`, the one caller that reads every run file ever archived: the same answers and warnings, but the file read yields the event
  * loop. The archive grows with every run and nothing prunes run files (only sidecar directories, `pruneArchivedSidecars`), so a synchronous read of all of
- * them — 288 files, ~2.8 MB on one machine — held every other request, the 5 s runs poll included, for as long as it took. Still read fresh per request.
+ * them — 288 files, ~2.8 MB on one machine — held every other request, the 5 s runs poll included, for as long as it took. `run.json` goes through here on
+ * every request; an archived `runs/*.json` only when `archive()`'s `(mtimeMs, size)` memo misses (`OrchestratorService.archiveMemo`, #761).
  */
 async function readOneRunAsync(path: string, label: string): Promise<OrchestratorRun | null> {
   let text: string;
@@ -323,7 +343,8 @@ function toArchiveEntry(run: OrchestratorRun, current: boolean): OrchestratorArc
  * orchestrate.mjs process re-stamps run.json on every heartbeat, and the
  * whole point of this endpoint is to let the board watch that happen live —
  * a cache here would show a run frozen at whatever moment the server last
- * happened to read it.
+ * happened to read it. The one memo is `archiveMemo`, over ARCHIVED run
+ * files that nothing writes after their rename, and never over `run.json`.
  *
  * Unlike ItemsService, this service takes no RegistryModule dependency: a
  * run's project identity lives entirely inside its own run.json (`project`,
@@ -364,6 +385,16 @@ function toArchiveEntry(run: OrchestratorRun, current: boolean): OrchestratorArc
  */
 @Injectable()
 export class OrchestratorService {
+  /**
+   * `archive()`'s parse memo for ARCHIVED run files only, keyed by absolute path, each entry valid while the file's `(mtimeMs, size)` still match (#761).
+   * The class comment's "read fresh, never cached" is about `run.json`, which `orchestrate.mjs` re-stamps on every heartbeat, and `run.json` never enters
+   * this map. An archived `runs/<stem>.json` is written once, by `cmdInit`'s rename (`archiveStem`), and nothing writes it again — and the memo `stat`s it
+   * on every request anyway, so a file replaced by hand is re-read. Only a successful parse is stored, so a corrupt file warns on every request as before;
+   * `entry` is the tail-stripped `toArchiveEntry(run, false)`, so the memo holds no test output; and every key the latest `archive()` did not list is
+   * pruned at its end, so the map never outgrows the archive on disk. `archivedRun()` and `localRunIds()` never read it.
+   */
+  private readonly archiveMemo = new Map<string, { mtimeMs: number; size: number; entry: OrchestratorArchiveRun }>();
+
   constructor(
     private readonly watchdogState: WatchdogStateService,
     private readonly starting: StartingRunsService
@@ -378,7 +409,7 @@ export class OrchestratorService {
     const root = orchHome();
     let entries: string[];
     try {
-      entries = readdirSync(root);
+      entries = projectDirNames(root);
     } catch {
       // No orchestrator state directory at all — nothing has ever run here.
       // Not an error: the board's "no runs yet" empty state, the same
@@ -479,7 +510,7 @@ export class OrchestratorService {
     const root = orchHome();
     let entries: string[];
     try {
-      entries = readdirSync(root);
+      entries = projectDirNames(root);
     } catch {
       return ids;
     }
@@ -515,14 +546,17 @@ export class OrchestratorService {
     const root = orchHome();
     let entries: string[];
     try {
-      entries = readdirSync(root);
+      entries = projectDirNames(root);
     } catch {
       // Same empty-state reasoning as runs(): no state directory at all
-      // means nothing has ever run here, not an error.
+      // means nothing has ever run here, not an error. Nothing is listed,
+      // so nothing in the memo survives either.
+      this.archiveMemo.clear();
       return { runs: [] };
     }
 
     const runs: OrchestratorArchiveRun[] = [];
+    const listed = new Set<string>();
     for (const name of entries) {
       const dir = join(root, name);
       const projectRuns: OrchestratorArchiveRun[] = [];
@@ -541,9 +575,28 @@ export class OrchestratorService {
       // it above: no warning, no entries, just an empty read. The listing
       // also holds each archived run's sidecar DIRECTORY since task-31,
       // which archivedRunFiles is what filters back out — see its comment.
+      // Each file is parsed once per (mtimeMs, size) — see `archiveMemo`.
+      // A failed stat is a miss: the read below then warns as it always did.
       for (const file of archivedRunFiles(join(dir, 'runs'))) {
-        const archived = await readOneRunAsync(join(dir, 'runs', file), `runs/${file} for "${name}"`);
-        if (archived) projectRuns.push(toArchiveEntry(archived, false));
+        const path = join(dir, 'runs', file);
+        listed.add(path);
+        const st = await stat(path).catch(() => null);
+        const memo = this.archiveMemo.get(path);
+        if (st && memo && memo.mtimeMs === st.mtimeMs && memo.size === st.size) {
+          projectRuns.push(memo.entry);
+          continue;
+        }
+        const archived = await readOneRunAsync(path, `runs/${file} for "${name}"`);
+        if (!archived) {
+          // Never memo a failure, nor keep an earlier success for a file
+          // that now fails: it warns again on the next request.
+          this.archiveMemo.delete(path);
+          continue;
+        }
+        const entry = toArchiveEntry(archived, false);
+        if (st) this.archiveMemo.set(path, { mtimeMs: st.mtimeMs, size: st.size, entry });
+        else this.archiveMemo.delete(path);
+        projectRuns.push(entry);
       }
 
       // Newest first within this project. Plain string comparison is
@@ -558,6 +611,8 @@ export class OrchestratorService {
       runs.push(...projectRuns);
     }
 
+    // A file or project gone from disk leaves the memo with this request.
+    for (const path of this.archiveMemo.keys()) if (!listed.has(path)) this.archiveMemo.delete(path);
     return { runs };
   }
 
@@ -575,7 +630,7 @@ export class OrchestratorService {
    *      traversal or shell-metacharacter payload never survives to be
    *      joined into a path at all.
    *   2. `encodeURIComponent(project)` is checked for *string equality*
-   *      against an entry `readdirSync(orchHome())` actually returned — the
+   *      against an entry `projectDirNames(orchHome())` actually returned — the
    *      same allowlist-by-listing shape server/src/items/allow.util.ts uses
    *      for item bodies. The raw `project` string is never path.joined
    *      first and then checked; it is only ever compared against names the
@@ -594,7 +649,7 @@ export class OrchestratorService {
     const root = orchHome();
     let entries: string[];
     try {
-      entries = readdirSync(root);
+      entries = projectDirNames(root);
     } catch {
       // Same empty-state reasoning as runs()/archive(): no state directory
       // at all means nothing has ever run here, which is indistinguishable

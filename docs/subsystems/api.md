@@ -514,10 +514,11 @@ A read-only view of the orchestrator's run-state directory:
   launches this server sent to a remote dashboard that no claim shows yet (below); like `starting`, it is in memory only and is never a member of `runs`.
   Beside the arrays, `usageHold` (#628) is the machine's Claude usage-limit hold or `null`: `usage-hold.util.ts`'s `combineHolds` over the hold file
   `orchestrate.mjs` writes and the meter half the watchdog sweep stored, so the Runs page can say why nothing is being resumed.
-- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, each run file read fresh per request without holding the event loop.
+- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, read without holding the event loop: `run.json` fresh per
+  request, each archived `runs/*.json` parsed once per `(mtimeMs, size)` and `stat`ed per request (#761).
 - `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
 
-`orchestrate.mjs` is that directory's only writer; this module never writes it and never caches it. Beside those endpoints sit three pieces of state this module
+`orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),
 `remote-starting.service.ts` (in memory — a launch sent to a remote machine's dashboard — a card dispatch keyed by (project, item), blocking that item on every
 machine, a remote orchestrate keyed by (project, machine), blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
@@ -746,7 +747,7 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **The registry file** — read per request, never written, never cached. Its only writer is `skills/backlog/tools/backlog.mjs`.
 - **Each project's store** — read-only, always. Every write goes through the skills. Its `backlog/source.json`, when present, names the tracker that owns its
   items ([spec](../superpowers/specs/2026-09-17-tracker-backed-backlog-design.md)).
-- **The run-state directory** — read fresh per request. Its only writer is `skills/backlog-orchestrate/tools/orchestrate.mjs`; the server re-derives the
+- **The run-state directory** — read fresh per request, but for `archive()`'s `(mtimeMs, size)` memo of archived run files (#761). Its only writer is `skills/backlog-orchestrate/tools/orchestrate.mjs`; the server re-derives the
   directory path with its own copy of the same function rather than importing the `.mjs` tool.
 - **`../claude-agents-dashboard`** — reached only from `agents/`, at an env-only URL, and never by the browser: every call goes board → this API → dashboard.
 - **Remote dashboards and remote boards** — reached only from `agents/dashboards/`, at the `url` and `bmUrl` of an entry in the `dashboards` settings document, with the
