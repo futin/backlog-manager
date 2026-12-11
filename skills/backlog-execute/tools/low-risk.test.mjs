@@ -62,6 +62,16 @@ const CASES = [
   ['deleted manifest says deleted', [other('D', 'package.json')], false, null, 'package.json deleted'],
   ['mode change beats deny', [m('package.json', 0, 0, { newMode: '100755' })], false, null, 'package.json mode changed'],
   ['only top-level backlog/ ignored', [m('src/backlog/x.ts', 50, 0)], false, null, '50 lines, patch limit 40'],
+  // #759: only item files under backlog/ are execute's bookkeeping; the store's config (verify.json, source.json) and furniture are behaviour, never low-risk.
+  ['backlog/verify.json alone denied', [m('backlog/verify.json', 1, 3)], false, null, 'backlog/verify.json is never low-risk'],
+  ['backlog/verify.json beside docs denied', [m('backlog/verify.json', 1, 3), m('README.md', 3, 1)], false, null, 'backlog/verify.json is never low-risk'],
+  ['backlog/source.json denied', [m('backlog/source.json', 1, 1)], false, null, 'backlog/source.json is never low-risk'],
+  ['backlog/README.md denied', [m('backlog/README.md', 1, 0)], false, null, 'backlog/README.md is never low-risk'],
+  ['in-place item edit stays bookkeeping', [m('backlog/bugs/open/x.md', 5, 0), m('README.md', 3, 1)], true, 'docs'],
+  ['only item rename to done', [other('R', 'backlog/tasks/done/x.md', { oldPath: 'backlog/tasks/open/x.md', added: 0 })], false, null, 'empty diff'],
+  ['out-of-scope item stays bookkeeping', [m('backlog/out-of-scope/x.md', 2, 0), m('README.md', 1, 0)], true, 'docs'],
+  ['nested path under a leaf denied', [m('backlog/bugs/open/sub/x.md', 1, 0)], false, null, 'backlog/bugs/open/sub/x.md is never low-risk'],
+  ['item renamed out of backlog/', [other('R', 'notes/x.md', { oldPath: 'backlog/bugs/open/x.md' })], false, null, 'backlog/bugs/open/x.md renamed'],
 ];
 
 for (const [name, entries, lowRisk, category, reason] of CASES) {
