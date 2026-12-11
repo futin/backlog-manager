@@ -85,7 +85,9 @@ client derives the sheet's model/effort from `pick ?? action pair ?? Settings`. 
 - Modify: `shared/types.ts` (`JiraBuiltinModelKey = 'execute' | 'context' | 'review'`, `JiraModelEffort = { model?: string; effort?: string }`, status payload
   `builtinModels?: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>>` beside `skills` ~1457 — OPTIONAL on the payload, so the ~31 status fixtures need no
   edit and an old server reads as "all unset"; REQUIRED on the server's `JiraConfig`)
-- Modify: `test/helpers/jira-config.ts:28` (return `builtinModels: {}`), `test/jira/jira-config-repository.test.ts:72` (its exact `toEqual` gains `builtinModels: {}`)
+- Modify: every exact-equality config/payload literal — `test/helpers/jira-config.ts:28` (return `builtinModels: {}`), `test/jira/jira-config-repository.test.ts:72`,
+  `test/jira/jira-config.test.ts:21,50`, `test/jira/jira-write-routes.test.ts:51`, `test/jira/jira-poller.test.ts:177-193` (the unconfigured status payload,
+  `poller.service.ts:614-628`, also ships `builtinModels: {}`); confirm with `grep -rn "repoDefaults: {}, skills" test`
 - Modify: `test/server/outage.test.ts` (~39-41 route inventory and the tier-2 503 table ~262-265: add `builtin-models`)
 - Test: `test/jira/jira-config-repository-writes.test.ts`, `test/jira/jira-config.test.ts`, `test/jira/jira-write-routes.test.ts`, `test/server/outage.test.ts`
 
@@ -102,7 +104,7 @@ client derives the sheet's model/effort from `pick ?? action pair ?? Settings`. 
     write `execute` both null → `execute` key gone and the doc deleted; a raw doc `{builtin:'execute', value:{model:'gpt-4', effort:'low'}}` reads as
     `{ effort:'low' }`; a raw doc for `builtin:'reply'` is ignored.
   - route: POST then GET status → `builtinModels.execute` present; a second POST for another key leaves the first intact (two docs).
-  - status payload with nothing stored → `builtinModels: {}`.
+  - status payload configured with nothing stored, and unconfigured → `builtinModels: {}` in both.
   - guard/fail-closed, as the `/skills` route tests do: POST without an allowed Origin → 403; store unconfigured/unready → 503; outage inventory lists it.
 - [ ] **Step 2: Run** the suites → FAIL.
 - [ ] **Step 3: Implement** following `writeRepoDefaults` (upsert on key, `deleteOne` when empty). Register in the importer's `models()` so a reset/import treats it
