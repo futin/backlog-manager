@@ -576,7 +576,8 @@ export class JiraDispatchService {
    * so the client's disabled-Desktop rule (`desktopButton`) is a courtesy and this is the check that holds.
    *
    * The dashboard's status and `{ error }` go through UNCHANGED — 501 `desktop app unavailable`, 400 `unknown session`, 409 `session is still running` /
-   * `already resuming` / `session is open in the desktop app`, 429, 500 `open failed` — because the button's error line shows that sentence and the person
+   * `already resuming` / `session is open in the desktop app`, 401 (the dashboard refusing THIS server's `BM_AGENTS_TOKEN`, so the token is wrong), 429,
+   * 500 `open failed` — because the button's error line shows that sentence and the person
    * reads it beside a button labelled Desktop. That is deliberately NOT `desktopSpawnError`'s rewording, which was written for the launch sheet and describes
    * a launch, not a hand-over. An unreachable dashboard is a 502 naming the cause. Agents off is `stop`'s 409 and makes no request.
    *

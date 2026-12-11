@@ -11,7 +11,7 @@ import type { JiraBoard, JiraIssue, JiraParentRef, JiraStatusCategory } from '..
  * reading), and a board not swept yet reads `not polled yet` wherever an age would be — never `NaN`, never `0 s`, which is the opposite claim.
  *
  * Since #696 "this file" is a family: this module keeps the constants, the columns and the card, and every other job lives in a flat `lib/jira-<job>.ts`
- * beside it — `jira-lanes` (the parent walk, lanes and folds), `jira-copy` (sentences), `jira-boards` (meters and picks), `jira-filters`, `jira-moves`,
+ * beside it — `jira-lanes` (the parent walk, lanes and folds), `jira-copy` (sentences), `jira-boards` (readings and picks), `jira-filters`, `jira-moves`,
  * `jira-actions` (the Run chip and the launch sheet's action), `jira-branch-choice` and `jira-api`, the one module that calls the network. The rules above
  * hold for all of them. Callers import each name from its own home; nothing here re-exports.
  */
@@ -19,13 +19,9 @@ import type { JiraBoard, JiraIssue, JiraParentRef, JiraStatusCategory } from '..
 // ── Constants ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * What one sweep may spend before the chip's calls meter reads full: Jira Cloud's rate limit is a cost budget it does not publish a number for, so this is
- * the app's own yardstick for "a lot of calls in one tick", not Atlassian's limit. A meter that reads full while every call still succeeds is a warning,
- * and the red state (`JIRA_429_RED_MS`) is the one that says Jira actually refused.
+ * How long after Jira's last 429 the Connection card's 429 clause reads red — a window, not a latch: a refusal a quarter of an hour ago is history.
+ * `recent429` (`jira-boards.ts`) is its one reader, through `sweepLine`; neither the chip's pill nor its popover reads it.
  */
-export const JIRA_SWEEP_CALL_CEILING = 100;
-
-/** How long after Jira's last 429 the calls meter stays red — a window, not a latch: a refusal a quarter of an hour ago is history. */
 export const JIRA_429_RED_MS = 15 * 60_000;
 
 /** The board count at which the Boards card grows its filter field. Below it the list fits on a screen and a search box is furniture. */

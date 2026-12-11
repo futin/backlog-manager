@@ -253,6 +253,18 @@ describe('POST /api/agents/dispatch', () => {
     await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(429, { error: 'too many launches in flight' });
   });
 
+  // A dashboard 401 means THIS server's BM_AGENTS_TOKEN is wrong. launch() passes it through like any other 4xx (agents.service.ts), and only a status
+  // outside 400-499 collapses to 502 — both halves pinned, so a change to either mapping is a deliberate one.
+  it('passes a dashboard 401 through as 401 with its sentence', async () => {
+    stubDashboard({ ok: false, status: 401, body: { error: 'unauthorized' } });
+    await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(401, { error: 'unauthorized' });
+  });
+
+  it('collapses a dashboard 500 to 502, keeping its sentence', async () => {
+    stubDashboard({ ok: false, status: 500, body: { error: 'boom' } });
+    await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(502, { error: 'boom' });
+  });
+
   it('refuses when the dashboard has remote answers off, without spawning', async () => {
     const sent: string[] = [];
     global.fetch = jest.fn((input: RequestInfo | URL) => {

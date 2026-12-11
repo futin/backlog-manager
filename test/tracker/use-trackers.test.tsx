@@ -11,7 +11,7 @@ import type { TrackerProjectRow, TrackersPayload } from '../../shared/types';
 
 /**
  * `useTrackers` on the server's poll clock (the tracker strip spec, §4): one fetch on mount, then exactly one pending timer after every answer, aimed just
- * past the server's next tick so the chip's bar reaches its end and snaps back instead of drifting. Fake timers throughout; every fetch is counted.
+ * past the server's next tick so each read lands after the poll it is waiting for instead of drifting. Fake timers throughout; every fetch is counted.
  */
 
 const NOW = Date.parse('2026-09-18T12:00:00Z');

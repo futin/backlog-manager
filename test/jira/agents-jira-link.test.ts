@@ -346,6 +346,8 @@ describe('jira-open-desktop', () => {
       [501, 'desktop app unavailable'],
       [400, 'unknown session'],
       [429, 'too many launches in flight'],
+      // The dashboard refusing THIS server's BM_AGENTS_TOKEN — relayed like every other status, unlike launch()'s mapping only in what it collapses.
+      [401, 'unauthorized'],
       [500, 'open failed']
     ] as const) {
       spawnAnswer = { status, body: { error } };
