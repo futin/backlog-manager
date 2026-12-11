@@ -59,10 +59,12 @@ string }>>`; an absent key means both unset. Server-side, like the skills themse
 **Setup card (mock B).** The inline editor (`SkillEditor`) gains a `Model` and an `Effort` select after the prompt, first option `Settings default`, with the
 hint "preselected on Run · still changeable there". A built-in's editor shows the head, those two selects and Save/Cancel only. Each row's sub-line appends
 the alias text exactly: ` · opus · high`, ` · Settings default` when neither is set, and with one set ` · opus · default` / ` · default · high`. The
-built-in rows gain an `Edit` chip.
+built-in rows gain an `Edit` chip. The pair is its own quiet span after the code-styled command span, never inside it; a skill whose prompt starts with no
+slash command (`skillCommand` → `null`, so no sub-line today) gets the pair as its whole sub-line with no leading ` · `.
 
 **Launch sheet.** Model and effort are derived, the way the permission mode already is (`pickedMode ?? default`): each field is the user's pick in this sheet
-if they made one, else the CURRENT action's stored pair, else `settings.dispatchDefaultModel` / `dispatchDefaultEffort`. So switching the action tile
+if they made one (state `string | null`: `null` alone means untouched; picking the select's `default` option stores `''`, which is a pick and wins — a
+test case), else the CURRENT action's stored pair, else `settings.dispatchDefaultModel` / `dispatchDefaultEffort`. So switching the action tile
 in the sheet re-derives an untouched field, a pick survives a switch, and a pair that arrives after mount (status loading late) still lands. A failed or
 missing status read degrades to Settings and never blocks the sheet. The review launch path derives the same way from the review skill (or Review bot's
 `review` pair).
@@ -75,11 +77,14 @@ otherwise they go with their tests. `RunPanel`'s `preferred` highlight goes with
 
 ## Left to the builder
 
-- The built-in pair route's name and body; whether built-in pairs share the skills document or sit beside it.
+- The built-in pair route's name and body. Not as rows in the `skills` collection (`readSkill` would refuse them on every read and `/skills/delete` could
+  remove them): their own collection or document beside `skills`, registered in the importer's `models()` (`jira-config.repository.ts`). `.claude/rules/jira.md`'s
+  count of config writers grows by one.
 - Copy of the sub-line separators, as long as it matches the mock.
 - Which existing tests pin the default (`test/jira/jira-{setup,launch,board,detail}.test.tsx`, `test/settings/settings.test.ts`) and rewriting them; the
   source-guard `grep` from CLAUDE.md for every new caller.
 - Docs, in the same PR: `docs/subsystems/board.md`, `docs/subsystems/jira.md` (the default action, split Run, Agent band), `.claude/DESIGN.md` §8.9.3 and its
-  other default-action mentions, `.claude/rules/jira.md`. **This reverses a written rule**: `.claude/rules/board.md` "The launch sheet's model/effort pickers
+  other default-action mentions, `.claude/rules/jira.md`, `README.md` (launch defaults), `docs/subsystems/invariants.md`'s `jiraDefaultAction` fallback
+  entry, `docs/subsystems/api.md`'s "seven config writes" count. **This reverses a written rule**: `.claude/rules/board.md` "The launch sheet's model/effort pickers
   seed from Settings, never the last launch" (also the comment in `JiraLaunchSheet.tsx` and its `docs/subsystems/invariants.md` entry) becomes "seed from the
   action's stored pair, else Settings — never the last launch".
