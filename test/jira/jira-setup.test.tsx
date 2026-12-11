@@ -1367,6 +1367,17 @@ describe('the Connection banner', () => {
   it('keeps 16 px between the banner and the cards under it (#541)', () => {
     expect(ruleBlocks(readStyles(), '.jira-setup-banner').some((b) => /(^|[;\s])margin-bottom:\s*16px\b/.test(b))).toBe(true);
   });
+
+  /*
+    ui-verify 2026-12-11: a long command ellipsised the model/effort pair out of the sub-line (`opus · xhi…` at 800 px, gone at 375). The sub-line is a flex row whose
+    first span gives way and whose pair never shrinks; jsdom computes no layout, so the rules are read from the sheet.
+  */
+  it('keeps a skill row\'s pair visible beside a long command', () => {
+    const css = readStyles();
+    expect(ruleBlocks(css, '.jira-setup-skill .jira-run-sub').some((b) => /(^|[;\s])display:\s*flex\b/.test(b))).toBe(true);
+    expect(ruleBlocks(css, '.jira-setup-skill .jira-run-sub > :first-child:not(:last-child)').some((b) => /text-overflow:\s*ellipsis/.test(b))).toBe(true);
+    expect(ruleBlocks(css, '.jira-setup-skill .jira-run-sub > :last-child:not(:first-child)').some((b) => /flex:\s*none/.test(b))).toBe(true);
+  });
 });
 
 describe('accessPhrase', () => {

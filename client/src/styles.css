@@ -2287,6 +2287,13 @@ button.rail-count { cursor: pointer }
 .jira-setup-code { color: var(--ink); background: var(--steel); border-radius: 4px; padding: 0 4px }
 .jira-setup-path { flex: 0 1 auto; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.45 }
 .jira-setup-skill .jira-run-sub { width: fit-content; max-width: 100% }
+/* A skill's sub-line is the command (or a built-in's prose) then its model/effort pair. As one ellipsised text run a long command pushed the pair out of view
+   (2026-12-11 ui-verify: `opus · xhi…` at 800 px, gone at 375), so the sub-line is a flex row instead: the first span gives way and ellipsises, the pair after it
+   never shrinks. `white-space: pre` keeps the pair's leading ` · ` — a flex item's own leading space would collapse. A lone span (no command) may still ellipsise. */
+.jira-setup-skill .jira-run-sub { display: flex }
+.jira-setup-skill .jira-run-sub > :first-child:not(:last-child) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.jira-setup-skill .jira-run-sub > :last-child:not(:first-child) { flex: none; white-space: pre }
+.jira-setup-skill .jira-run-sub > :only-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 .jira-setup-defaults { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px }
 .jira-setup-field { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
 .jira-setup-field-name { font-size: 11px; font-weight: 500; color: var(--ink3) }
