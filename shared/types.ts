@@ -1060,6 +1060,12 @@ export interface JiraSkill {
   name: string;
   prompt: string;
   group: JiraSkillGroup;
+  /**
+   * The Run sheet's preselected model and effort for this skill: a bare alias from `MODELS` / `EFFORTS` (`shared/agent.ts`). Absent means "Settings default".
+   * A stored value outside the lists reads as absent, so an alias that later leaves `MODELS` never makes a skill vanish.
+   */
+  model?: string;
+  effort?: string;
 }
 
 /**
@@ -1084,6 +1090,9 @@ export interface JiraSkillWrite {
   prompt: string;
   /** Absent on the wire: a create stores `run`, an update keeps whatever is stored. */
   group?: JiraSkillGroup;
+  /** Absent (or `null` / `''` on the wire) clears the stored value: the editor always sends the full skill, so an update that omits them unsets them. */
+  model?: string;
+  effort?: string;
 }
 
 /** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */

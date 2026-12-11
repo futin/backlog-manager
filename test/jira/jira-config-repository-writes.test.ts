@@ -188,6 +188,22 @@ describe('writeSkill', () => {
     expect((await repo.read()).skills.map((s) => s.id)).toEqual(['s_00000001', 's_00000002']);
   });
 
+  it('stores model and effort on a create, and an update that omits them $unsets both from the document; one that sends only effort leaves model absent', async () => {
+    const made = await repo.writeSkill({ name: 'M', prompt: 'p', model: 'opus' });
+    expect(made.model).toBe('opus');
+    expect((await repo.read()).skills.find((s) => s.id === made.id)?.model).toBe('opus');
+    const cleared = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p' });
+    expect(cleared).not.toHaveProperty('model');
+    expect(cleared).not.toHaveProperty('effort');
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('model');
+    const effortOnly = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p', effort: 'high' });
+    expect(effortOnly).toMatchObject({ effort: 'high' });
+    expect(effortOnly).not.toHaveProperty('model');
+    expect(await raw('jiraSkills', made.id)).toMatchObject({ effort: 'high' });
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('model');
+    expect((await repo.read()).skills.find((s) => s.id === made.id)).toEqual(effortOnly);
+  });
+
   it('mints an id nothing stored holds, whatever kind of entry holds it', async () => {
     await readyStore(app, 'jira', { boards: [b1], skills: [sk1] });
     const ids = new Set<string>();

@@ -218,6 +218,22 @@ describe('config entries — skills', () => {
     ]);
     expect(warn).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps a stored model and effort, and reads one outside the lists (or of the wrong type) as absent while the skill stays, with no warning', () => {
+    put({
+      skills: [
+        { id: 's_0123abcd', name: 'both', prompt: 'p', model: 'sonnet', effort: 'max' },
+        { id: 's_0123abce', name: 'old alias', prompt: 'p', model: 'gpt-4', effort: 'max' },
+        { id: 's_0123abcf', name: 'not a string', prompt: 'p', model: 7 }
+      ]
+    });
+    expect(readJiraConfig().skills).toEqual([
+      { id: 's_0123abcd', name: 'both', prompt: 'p', group: 'run', model: 'sonnet', effort: 'max' },
+      { id: 's_0123abce', name: 'old alias', prompt: 'p', group: 'run', effort: 'max' },
+      { id: 's_0123abcf', name: 'not a string', prompt: 'p', group: 'run' }
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 describe('jiraConfigFile', () => {

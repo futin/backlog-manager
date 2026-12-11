@@ -128,6 +128,19 @@ describe('parseSkillWrite', () => {
     }
   });
 
+  it('takes model and effort as optional lists: a valid pair is kept, null, "" and absent leave no key, anything else is 400 naming the field', () => {
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 'sonnet', effort: 'low' })).toEqual({
+      ok: true,
+      value: { name: 'a', prompt: '/x', model: 'sonnet', effort: 'low' }
+    });
+    for (const empty of [null, '', undefined]) {
+      expect(parseSkillWrite({ name: 'a', prompt: '/x', model: empty, effort: empty })).toEqual({ ok: true, value: { name: 'a', prompt: '/x' } });
+    }
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 'gpt-4' })).toEqual({ ok: false, error: 'model must be one of opus, sonnet, haiku, fable' });
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', effort: 'huge' })).toEqual({ ok: false, error: 'effort must be one of low, medium, high, xhigh, max' });
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 7 }).ok).toBe(false);
+  });
+
   it('refuses a body that is not an object, and an id that is not a string or null, naming id', () => {
     expect(parseSkillWrite([])).toEqual({ ok: false, error: expect.stringContaining('object') });
     expect(parseSkillWrite(null).ok).toBe(false);

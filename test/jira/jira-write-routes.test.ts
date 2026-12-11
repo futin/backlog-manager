@@ -288,6 +288,12 @@ describe('configured, against a healthy Jira', () => {
       expect((await post('/skills', { ...SKILL, id }).expect(404)).body).toEqual({ error: 'unknown skill' });
     });
 
+    it('POST /skills with a model outside the list is 400 naming the allowed ones, and a valid pair round-trips', async () => {
+      expect((await post('/skills', { ...SKILL, model: 'gpt-4' }).expect(400)).body.error).toBe('model must be one of opus, sonnet, haiku, fable');
+      const res = await post('/skills', { ...SKILL, model: 'haiku', effort: 'low' }).expect(200);
+      expect(res.body).toMatchObject({ model: 'haiku', effort: 'low' });
+    });
+
     it('POST /skills with a non-string id is 400 naming id', async () => {
       expect((await post('/skills', { ...SKILL, id: 7 }).expect(400)).body.error).toContain('id');
     });

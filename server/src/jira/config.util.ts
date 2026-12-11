@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { EFFORTS, MODELS } from '../../../shared/agent';
 import { defaultBaseProblem, patternProblem } from '../../../shared/jira-branch';
 import {
   DEFAULT_JIRA_INTERVAL,
@@ -208,7 +209,21 @@ export function readSkill(value: unknown, file: string, where: string): JiraSkil
   // An absent group is a run skill: every file written before groups existed keeps working with no migration, and nothing is rewritten on read. A PRESENT
   // group that is not one of the two words is a damaged entry and dropped like any other bad field, rather than guessed at.
   if (value.group !== undefined && !isSkillGroup(value.group)) return drop(file, where, 'its group is not run or review');
-  return { id: value.id, name: value.name, prompt: value.prompt, group: value.group === undefined ? 'run' : value.group };
+  // model and effort are NOT a drop reason, unlike group: they are preferences layered on a working skill, and an alias that later leaves `MODELS` must not
+  // make the skill vanish from the board. A bad one reads as absent, silently.
+  return { id: value.id, name: value.name, prompt: value.prompt, group: value.group === undefined ? 'run' : value.group, ...readModelEffort(value) };
+}
+
+/**
+ * The model and effort of a stored entry (a skill, or a built-in's pair): each kept only when it is one of the current `MODELS` / `EFFORTS`, otherwise the key is
+ * left out so the caller falls back to Settings. Never warns and never rejects the entry it sits in.
+ */
+export function readModelEffort(value: unknown): { model?: string; effort?: string } {
+  const out: { model?: string; effort?: string } = {};
+  if (!isRecord(value)) return out;
+  if (typeof value.model === 'string' && MODELS.includes(value.model)) out.model = value.model;
+  if (typeof value.effort === 'string' && EFFORTS.includes(value.effort)) out.effort = value.effort;
+  return out;
 }
 
 function isSkillGroup(value: unknown): value is JiraSkillGroup {
@@ -311,9 +326,18 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
     return { ok: false, error: `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters` };
   }
   if (body.group !== undefined && !isSkillGroup(body.group)) return { ok: false, error: 'group must be run or review' };
+  // `null` and `''` are the editor's "Settings default": no key, which the writer turns into an `$unset`.
+  const model = body.model === null || body.model === '' ? undefined : body.model;
+  const effort = body.effort === null || body.effort === '' ? undefined : body.effort;
+  if (model !== undefined && !(typeof model === 'string' && MODELS.includes(model))) return { ok: false, error: `model must be one of ${MODELS.join(', ')}` };
+  if (effort !== undefined && !(typeof effort === 'string' && EFFORTS.includes(effort))) {
+    return { ok: false, error: `effort must be one of ${EFFORTS.join(', ')}` };
+  }
   const value: JiraSkillWrite = { name: body.name.trim(), prompt: body.prompt.trim() };
   if (id !== undefined) value.id = id;
   if (body.group !== undefined) value.group = body.group;
+  if (model !== undefined) value.model = model as string;
+  if (effort !== undefined) value.effort = effort as string;
   return { ok: true, value };
 }
 

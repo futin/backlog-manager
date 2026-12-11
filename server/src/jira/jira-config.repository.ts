@@ -229,25 +229,29 @@ export class JiraConfigRepository implements OnModuleInit {
    * Create a skill (`input.id` absent) or update the one holding `input.id`, and return it as stored: `writeBoard`'s rule for skills. A create mints a fresh
    * `s_` id unique across every id stored and always writes its `group` out (`run` included); an update keeps the id and the position, replaces `name` and
    * `prompt` (trimmed again here, so what is stored is trimmed whoever called) and changes `group` only when the write carries one — injecting a default
-   * would flip a stored review skill to run on every rename.
+   * would flip a stored review skill to run on every rename. `model` and `effort` are the opposite: the editor always sends the full skill, so an update that
+   * carries none CLEARS them (`$unset`, never a `$set` of `undefined`, which Mongoose would drop or store as null), in the same `updateOne` as the rest.
    */
   async writeSkill(input: JiraSkillWrite): Promise<JiraSkill> {
     this.migration.assertReady('jira');
     const fields = { name: input.name.trim(), prompt: input.prompt.trim() };
+    const pair = { ...(input.model !== undefined ? { model: input.model } : {}), ...(input.effort !== undefined ? { effort: input.effort } : {}) };
     if (input.id === undefined) {
       const id = mintUnique('s', await this.takenIds());
-      const skill: JiraSkill = { id, ...fields, group: input.group ?? 'run' };
-      await asUnavailable(async () => this.skills.create({ _id: id, ...fields, group: skill.group, order: (await this.maxOrder(this.skills)) + 1 }));
+      const skill: JiraSkill = { id, ...fields, group: input.group ?? 'run', ...pair };
+      await asUnavailable(async () => this.skills.create({ _id: id, ...fields, ...pair, group: skill.group, order: (await this.maxOrder(this.skills)) + 1 }));
       return skill;
     }
     const id = input.id;
     const doc = await asUnavailable(() => this.skills.findById(id).lean<JiraEntryDoc>().exec());
     if (doc === null || readSkill(entryOf(doc), SKILLS, `skill "${id}"`) === null) throw new JiraUnknownIdError(id, 'skill');
-    const set = { ...fields, ...(input.group !== undefined ? { group: input.group } : {}) };
-    const res = await asUnavailable(() => this.skills.updateOne({ _id: id }, { $set: set }).exec());
+    const set = { ...fields, ...pair, ...(input.group !== undefined ? { group: input.group } : {}) };
+    const unset = { ...(input.model === undefined ? { model: '' } : {}), ...(input.effort === undefined ? { effort: '' } : {}) };
+    const update = Object.keys(unset).length > 0 ? { $set: set, $unset: unset } : { $set: set };
+    const res = await asUnavailable(() => this.skills.updateOne({ _id: id }, update).exec());
     if (res.matchedCount === 0) throw new JiraUnknownIdError(id, 'skill');
     const group = set.group ?? doc.group;
-    return { id, ...fields, group: group === 'review' ? 'review' : 'run' };
+    return { id, ...fields, group: group === 'review' ? 'review' : 'run', ...pair };
   }
 
   /** Remove the skill with this id, a half-broken one included; an id not stored throws `JiraUnknownIdError('skill')`. */
