@@ -104,7 +104,7 @@ afterAll(() => {
 describe('POST /api/github/sweep', () => {
   it('is 409 with no token, and makes no call', async () => {
     await build([FAKE_REPO], { token: false });
-    expect((await sweep().expect(409)).body).toEqual({ message: 'GitHub is not being polled' });
+    expect((await sweep().expect(409)).body).toEqual({ error: 'GitHub is not being polled' });
     expect(gh.calls).toEqual([]);
   });
 
@@ -118,7 +118,7 @@ describe('POST /api/github/sweep', () => {
 
   it('is 409 when nothing is armed: every connected repo off, its cold sync spent', async () => {
     await build([OFF_REPO], { intervals: { [OFF_REPO]: 'off' } });
-    expect((await sweep().expect(409)).body).toEqual({ message: 'GitHub is not being polled' });
+    expect((await sweep().expect(409)).body).toEqual({ error: 'GitHub is not being polled' });
   });
 
   it('skips an off repo, syncs the others regardless of due, and answers the trackers payload', async () => {
@@ -207,7 +207,7 @@ describe('POST /api/github/sweep', () => {
     const secondary = Date.now() + 900_000;
     Object.assign(stateOf(FAKE_REPO), { sleepUntil: hourly, secondaryUntil: secondary });
     const res = await sweep({ repo: FAKE_REPO }).expect(429);
-    expect(res.body).toEqual({ message: 'rate limited', retryAt: new Date(secondary).toISOString() });
+    expect(res.body).toEqual({ error: 'rate limited', retryAt: new Date(secondary).toISOString() });
     expect(gh.calls).toEqual([]);
   });
 

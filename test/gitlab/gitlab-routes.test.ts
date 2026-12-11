@@ -88,7 +88,7 @@ describe('/api/gitlab', () => {
     const res = await get().expect(200);
     expect(res.body.status.state).toBe('unconfigured');
     expect(res.body.mrs).toEqual([]);
-    expect((await sweep().expect(409)).body).toEqual({ message: 'GitLab is not being polled' });
+    expect((await sweep().expect(409)).body).toEqual({ error: 'GitLab is not being polled' });
   });
 
   it('a cross-origin sweep is refused by the guard', async () => {
@@ -120,7 +120,7 @@ describe('/api/gitlab', () => {
     fake.script.set('/api/v4/user', { status: 429, headers: { 'retry-after': '30' } });
     await build({ configured: true, fake, remote: true });
     const res = await sweep().expect(429);
-    expect(res.body.message).toBe('rate limited');
+    expect(res.body.error).toBe('rate limited');
     expect(new Date(res.body.retryAt).toISOString()).toBe(res.body.retryAt);
   });
 });

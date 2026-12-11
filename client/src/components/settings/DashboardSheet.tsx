@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
-import type { DashboardEntryInput, DashboardsView } from '../../../../shared/types';
+import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, type DashboardEntryInput, type DashboardsView } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
 
@@ -39,6 +39,17 @@ export function ticked(list: string[], all: readonly string[]): string[] {
   return list.length === 0 ? [...all] : list;
 }
 
+/**
+ * The length rules the server's `/home` and `/entries` validators apply (#778), in the server's own words, so Save is held before the 400 rather than after it.
+ * The inputs' `maxLength` stops typing at the limit; this covers a value that is already longer — a paste (browsers differ on truncating one) or a stored value
+ * seeded from a time the limit was higher. Trimmed, because the sheet sends the trimmed value and the server measures what it is sent.
+ */
+function lengthWhy(label: string | null, account: string): string | null {
+  if (label !== null && label.trim().length > DASHBOARD_LABEL_MAX) return `label must be at most ${DASHBOARD_LABEL_MAX} characters`;
+  if (account.trim().length > DASHBOARD_ACCOUNT_MAX) return `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`;
+  return null;
+}
+
 export function DashboardSheet(
   props: Common &
     (
@@ -61,7 +72,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
   const [account, setAccount] = useState(view.home.account ?? '');
   const [models, setModels] = useState(ticked(view.home.models, MODELS));
   const [efforts, setEfforts] = useState(ticked(view.home.efforts, EFFORTS));
-  const why = models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null;
+  const why = lengthWhy(label, account) ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null);
 
   return (
     <FormSheet
@@ -96,6 +107,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
         hint="What a card and a launch sheet call this machine. Empty goes back to Home."
         value={label}
         onChange={setLabel}
+        maxLength={DASHBOARD_LABEL_MAX}
         disabled={busy}
       />
       <Field
@@ -103,6 +115,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
         hint="Optional — the plan or login this machine runs on, shown beside the label."
         value={account}
         onChange={setAccount}
+        maxLength={DASHBOARD_ACCOUNT_MAX}
         disabled={busy}
       />
       <Checks legend="Models" all={MODELS} value={models} onChange={setModels} disabled={busy} />
@@ -133,11 +146,7 @@ function RemoteSheet({
   const clash = initial === null && taken.some((n) => n === trimmed);
   const why = clash
     ? `a dashboard named "${trimmed}" already exists`
-    : models.length === 0
-      ? 'tick at least one model'
-      : efforts.length === 0
-        ? 'tick at least one effort'
-        : null;
+    : (lengthWhy(null, account) ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null));
   const complete = trimmed !== '' && url.trim() !== '';
 
   return (
@@ -216,6 +225,7 @@ function RemoteSheet({
         hint="Optional — the plan or login that machine runs on, shown beside its name."
         value={account}
         onChange={setAccount}
+        maxLength={DASHBOARD_ACCOUNT_MAX}
         disabled={busy}
       />
       <Checks legend="Models" all={MODELS} value={models} onChange={setModels} disabled={busy} />
@@ -231,6 +241,7 @@ function Field({
   value,
   onChange,
   placeholder,
+  maxLength,
   disabled
 }: {
   label: string;
@@ -238,6 +249,8 @@ function Field({
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  /** Stops typing past a server limit (#778); the sheet's `why` gate still covers a value already longer. */
+  maxLength?: number;
   disabled: boolean;
 }) {
   const id = useId();
@@ -252,6 +265,7 @@ function Field({
         type="text"
         value={value}
         placeholder={placeholder}
+        maxLength={maxLength}
         disabled={disabled}
         aria-describedby={hint ? `${id}-hint` : undefined}
         onChange={(e) => onChange(e.target.value)}

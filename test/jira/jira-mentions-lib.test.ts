@@ -98,12 +98,15 @@ describe('isJiraMentionsPayload', () => {
 });
 
 describe('failureOfMentions', () => {
-  it('reads the sweep’s `{ message }` first, then `{ error }`, then the fallback, keeping a 429’s wait end', () => {
+  it('reads `{ error }` (the sweep’s refusals included), then the fallback, keeping a 429’s wait end', () => {
     const until = ago(-5 * MIN);
-    expect(failureOfMentions(429, { message: 'rate limited', retryAt: until }, 'x')).toEqual({ message: 'rate limited', retryAt: until, status: 429 });
+    expect(failureOfMentions(409, { error: 'Jira is not being polled' }, 'x')).toEqual({ message: 'Jira is not being polled', retryAt: null, status: 409 });
+    expect(failureOfMentions(429, { error: 'rate limited', retryAt: until }, 'x')).toEqual({ message: 'rate limited', retryAt: until, status: 429 });
     expect(failureOfMentions(400, { error: '1 is not an open mention on SUP-1' }, 'x')).toEqual({ message: '1 is not an open mention on SUP-1', retryAt: null, status: 400 });
     expect(failureOfMentions(500, null, 'Jira answered 500')).toEqual({ message: 'Jira answered 500', retryAt: null, status: 500 });
-    expect(failureOfMentions(409, { message: '' }, 'fallback').message).toBe('fallback');
+    expect(failureOfMentions(409, { error: '' }, 'fallback').message).toBe('fallback');
+    // The old `{ message }` shape is no longer a sweep's: nothing reads it, so it falls back like any body without an `error`.
+    expect(failureOfMentions(409, { message: 'Jira is not being polled' }, 'fallback').message).toBe('fallback');
   });
 });
 

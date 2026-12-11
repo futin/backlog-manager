@@ -13,10 +13,13 @@ import {
   type JiraQuery,
   type JiraRepoDefaults,
   type JiraRepoDefaultsWriteResult,
+  type JiraReposWrite,
   type JiraSkill,
   type JiraSkillGroup,
+  type JiraSkillOrderWrite,
   type JiraSkillWrite,
-  type SyncInterval
+  type SyncInterval,
+  type Unchecked
 } from '../../../shared/types';
 
 /**
@@ -319,8 +322,8 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
  * the file's skills is `writeSkillOrder`'s question, answered against the file it is about to write. No length bound of its own: the writer refuses any set
  * that is not exactly the stored one, which bounds it.
  */
-export function parseSkillOrder(body: unknown): Parsed<string[]> {
-  const ids = isRecord(body) ? body.ids : undefined;
+export function parseSkillOrder(body: unknown): Parsed<JiraSkillOrderWrite['ids']> {
+  const ids = isRecord(body) ? (body as Unchecked<JiraSkillOrderWrite>).ids : undefined;
   if (!Array.isArray(ids) || !ids.every(nonEmptyString)) return { ok: false, error: 'ids must be an array of non-empty strings' };
   const seen = new Set<string>();
   for (const id of ids) {
@@ -353,18 +356,20 @@ export function normaliseRepoPath(raw: string, home: string): string | null {
 }
 
 /** Validate a `POST /api/jira/repos` body: a project key and at most ten paths, normalised and deduplicated AFTER normalisation. `[]` is valid — it removes the key. */
-export function parseReposWrite(body: unknown, home: string): Parsed<{ project: string; paths: string[] }> {
+export function parseReposWrite(body: unknown, home: string): Parsed<JiraReposWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
-  if (typeof body.project !== 'string' || !JIRA_PROJECT_KEY_RE.test(body.project)) return { ok: false, error: 'project must be a Jira project key like PAY' };
-  if (!Array.isArray(body.paths) || body.paths.some((p) => typeof p !== 'string')) return { ok: false, error: 'paths must be an array of strings' };
+  // Read through the shared request type's keys (#778), so a renamed field breaks this read at compile time rather than the 400 firing on every save.
+  const { project, paths: rawPaths } = body as Unchecked<JiraReposWrite>;
+  if (typeof project !== 'string' || !JIRA_PROJECT_KEY_RE.test(project)) return { ok: false, error: 'project must be a Jira project key like PAY' };
+  if (!Array.isArray(rawPaths) || rawPaths.some((p) => typeof p !== 'string')) return { ok: false, error: 'paths must be an array of strings' };
   const paths: string[] = [];
-  for (const raw of body.paths as string[]) {
+  for (const raw of rawPaths as string[]) {
     const path = normaliseRepoPath(raw, home);
     if (path === null) return { ok: false, error: `path must be absolute and normalised: ${raw}` };
     if (!paths.includes(path)) paths.push(path);
   }
   if (paths.length > JIRA_REPO_PATHS_MAX) return { ok: false, error: `paths holds at most ${JIRA_REPO_PATHS_MAX} paths per project` };
-  return { ok: true, value: { project: body.project, paths } };
+  return { ok: true, value: { project, paths } };
 }
 
 /**

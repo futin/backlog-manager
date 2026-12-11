@@ -10,8 +10,10 @@ import type {
   JiraDispatchRequest,
   JiraDispatchResult,
   JiraIssue,
+  JiraIssueAssignRequest,
   JiraIssueDetail,
   JiraIssueStatus,
+  JiraIssueTransitionRequest,
   JiraParentRef,
   JiraProjectRef,
   JiraRepoDefaultsWriteResult,
@@ -20,6 +22,9 @@ import type {
   JiraSessionsPayload,
   JiraStatusPayload,
   JiraIssueTransitions,
+  JiraMentionReplyRequest,
+  JiraMentionsDismissRequest,
+  JiraMentionsKeyRequest,
   JiraMentionsPayload,
   JiraPostedComment,
   JiraThreadPayload,
@@ -171,12 +176,19 @@ function isIssueTransitions(value: unknown): value is JiraIssueTransitions {
   return typeof status === 'object' && status !== null && typeof status.name === 'string' && Array.isArray(d.transitions);
 }
 
+/** Each issue-write route's path under `/api/jira/issue/`, mapped to the body that route reads (#778) — so a misspelled field is a compile error at the caller. */
+export interface JiraIssueWriteBodies {
+  assign: JiraIssueAssignRequest;
+  transition: JiraIssueTransitionRequest;
+}
+
 /**
  * POSTs one issue write and resolves when it LANDED: a non-OK answer rejects with `failureOf`'s sentence, a dropped request with the network's own error.
  * The 200's body is not read — `reread: false` is the SERVER's re-read failing after the write stood, and must not turn a landed write into an error.
- * Lifted from the ticket body when the board's drag became its second caller.
+ * Lifted from the ticket body when the board's drag became its second caller. The body is typed by `path` through `JiraIssueWriteBodies`, the shared request
+ * types the controller reads too, so `transitionID` or a transition id on an assign fails typecheck instead of reaching the route's 400.
  */
-export async function postJiraWrite(path: 'assign' | 'transition', body: Record<string, string>): Promise<void> {
+export async function postJiraWrite<P extends keyof JiraIssueWriteBodies>(path: P, body: JiraIssueWriteBodies[P]): Promise<void> {
   const res = await sendJson(`/api/jira/issue/${path}`, body);
   if (!res.ok) throw new Error(await failureOf(res));
 }
@@ -395,8 +407,19 @@ export async function fetchJiraMentions(): Promise<JiraMentionsPayload> {
   return body;
 }
 
+/**
+ * Each mentions write route's path under `/api/jira/mentions/`, mapped to the body that route reads (#778) — the shared request types the controller reads
+ * through `Unchecked<>`, so a misspelled field is a compile error at the caller. `sweep` takes no fields; `reply` is `postJiraReply`'s, which answers more.
+ */
+export interface JiraMentionsWriteBodies {
+  sweep: Record<string, never>;
+  dismiss: JiraMentionsDismissRequest;
+  restore: JiraMentionsKeyRequest;
+  'draft/discard': JiraMentionsKeyRequest;
+}
+
 /** A write to one of the mentions routes; resolves the new payload, rejects with a `JiraMentionsFailure`. */
-export async function postJiraMentions(path: 'sweep' | 'dismiss' | 'restore' | 'draft/discard', body: object): Promise<JiraMentionsPayload> {
+export async function postJiraMentions<P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsPayload> {
   const res = await postJson(`/api/jira/mentions/${path}`, body);
   if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
   if (!isJiraMentionsPayload(res.body)) throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
@@ -411,7 +434,7 @@ export async function postJiraReply(
   key: string,
   text: string
 ): Promise<{ payload: JiraMentionsPayload; posted: JiraPostedComment }> {
-  const res = await postJson('/api/jira/mentions/reply', { key, text });
+  const res = await postJson('/api/jira/mentions/reply', { key, text } satisfies JiraMentionReplyRequest);
   if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
   const body = res.body;
   const posted = isRecord(body) && isRecord(body.posted) ? body.posted : null;

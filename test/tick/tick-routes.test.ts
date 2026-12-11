@@ -9,6 +9,7 @@ import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
+import { TICK_CONFIG_KEYS } from '../../shared/types';
 import type { TickProject, TicksPayload } from '../../shared/types';
 
 /**
@@ -264,6 +265,11 @@ describe('the tick breaker routes', () => {
       ['one bad key beside a good one', { haltAfter: 4, maxPrs: null }, 'maxPrs must be an integer'],
       ['a string lowRiskAutoMerge', { lowRiskAutoMerge: 'true' }, 'lowRiskAutoMerge must be a boolean'],
       ['a numeric lowRiskAutoMerge', { lowRiskAutoMerge: 1 }, 'lowRiskAutoMerge must be a boolean'],
+      ['a string maxPrs', { maxPrs: '7' }, 'maxPrs must be an integer'],
+      ['a bogus key alone', { bogus: 1 }, 'nothing to set'],
+      // The first bad key in TICK_CONFIG_KEYS order is the one named, whatever order the body spells them in (#778: one ordered list, one walk).
+      ['two bad keys, the later one first in the body', { maxUsage: 0, haltAfter: 'x' }, 'haltAfter must be an integer'],
+      ['a bad flag before a bad usage cap', { maxUsage: 0, lowRiskAutoMerge: 'yes' }, 'lowRiskAutoMerge must be a boolean'],
       ['an array body', [1], 'bad body']
     ])('refuses %s with a 400 and leaves the file alone', async (_label, body, error) => {
       const bytes = readFileSync(file, 'utf8');
@@ -314,6 +320,20 @@ describe('the tick breaker routes', () => {
       const after = readFile();
       expect(after).toMatchObject({ haltAfter: 5, maxPlans: 5 });
       expect(JSON.stringify(after.resetAt)).toBe(JSON.stringify(before.resetAt));
+    });
+
+    it('sets maxPlans beside a bogus key, storing the 3 and ignoring the rest', async () => {
+      const res = await post((await createApp()).getHttpServer(), { maxPlans: 3, bogus: 1 }).expect(200);
+      expect((res.body as TicksPayload).config.maxPlans).toBe(3);
+      expect(readFile()).toMatchObject({ maxPlans: 3 });
+      expect(readFile()).not.toHaveProperty('bogus');
+    });
+
+    it('sets every TICK_CONFIG_KEYS key in one body', async () => {
+      const body = { haltAfter: 4, maxPlans: 6, maxPrs: 5, lowRiskAutoMerge: true, maxUsage: 70 };
+      expect(Object.keys(body).sort()).toEqual([...TICK_CONFIG_KEYS].sort());
+      const res = await post((await createApp()).getHttpServer(), body).expect(200);
+      expect((res.body as TicksPayload).config).toEqual({ ...body, source: 'file' });
     });
 
     it('sets all three in one body, ignoring an unknown key beside them', async () => {

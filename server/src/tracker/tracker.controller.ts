@@ -9,7 +9,7 @@ import { GithubClient, isRepo, type CallWindow } from './github.client';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import { boundedWait } from '../outbound.util';
-import { GITHUB_SWEEP_WAIT_MS, type TrackerProjectRow, type TrackersPayload } from '../../../shared/types';
+import { GITHUB_SWEEP_WAIT_MS, type SweepRefusal, type TrackerProjectRow, type TrackersPayload } from '../../../shared/types';
 
 /**
  * `GET /api/trackers` — Settings › General's Sources card and GitHub ›
@@ -57,7 +57,8 @@ export class TrackerController {
    * unnamed press, and at once for a named one unless a read has started since the press (#505, `refreshNow`'s `pressedAt`) — and answers the `trackers()`
    * payload so the client replaces its cache with the new ages. Guard →
    * validate (400: a `repo` that is not an `owner/name` string) → `sweepNow`: `not-armed` is a 409 (no token, or nothing
-   * connected), `unknown` the 404 `GET /api/prs`'s writes use, `wait` a 429 with the later sleep end as `retryAt`. A 401, a 5xx or a transport failure
+   * connected), `unknown` the 404 `GET /api/prs`'s writes use, `wait` a 429 with the later sleep end as `retryAt` — the 409 and the 429 are
+   * `SweepRefusal`s, `{ error }` like the 400 and the 404 (#778). A 401, a 5xx or a transport failure
    * inside the sweep is the poller's to record (`access`, `detail`) and is a 200 here: the request itself worked. The token is never in a body. A stalled
    * GitHub holds one press for `GITHUB_SWEEP_WAIT_MS` (20 s) and no longer: `sweepNow` stops waiting there and the sweep finishes behind the answer (#643,
    * #586's sentence for Jira and GitLab), and the PR refresh after it shares that one budget, counted from the press — it gets what the sweep left and
@@ -74,9 +75,9 @@ export class TrackerController {
     // Read before the sweep: a PR read that starts after this moment answers the press, whichever press's sweep it rode in on (`refreshNow`).
     const pressedAt = Date.now();
     const result = await this.poller.sweepNow(repo);
-    if (result.kind === 'not-armed') throw new HttpException({ message: 'GitHub is not being polled' }, 409);
+    if (result.kind === 'not-armed') throw new HttpException({ error: 'GitHub is not being polled' } satisfies SweepRefusal, 409);
     if (result.kind === 'unknown') throw new HttpException({ error: `${repo} is not the repo of a registered GitHub project` }, 404);
-    if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
+    if (result.kind === 'wait') throw new HttpException({ error: 'rate limited', retryAt: new Date(result.retryAt).toISOString() } satisfies SweepRefusal, 429);
     // One budget for the whole press, not one each: `sweepNow` spent part of `GITHUB_SWEEP_WAIT_MS` already, and the refresh gets what is left. Unbounded,
     // a stalled GitHub held the press for `readPullList`'s 10 s plus up to ~20 s per refused-checks row, one after another (#712). Past the bound the read
     // keeps going behind the answer and lands in the PR cache, exactly as the sweep behind `sweepNow` does; `boundedWait` swallows a rejection.

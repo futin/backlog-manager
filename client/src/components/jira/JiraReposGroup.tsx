@@ -7,7 +7,7 @@ import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-c
 import { fetchJiraRefs, fetchJiraWorktrees, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
-import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
+import type { JiraRepoDefaults, JiraReposWrite, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 import { Select } from '../ui/Select';
@@ -102,7 +102,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
     setBusy(true);
     setError(null);
     try {
-      const answer = await postJson('/api/jira/repos', { project: key, paths });
+      const answer = await postJson('/api/jira/repos', { project: key, paths } satisfies JiraReposWrite);
       // Set in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the card enabled and unheld.
       if (answer.ok && mounted.current) setWroteAgainst(latest.current);
       if (answer.ok) reload();

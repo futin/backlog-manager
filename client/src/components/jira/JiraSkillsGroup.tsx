@@ -7,7 +7,7 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { useSettings } from '../../hooks/useSettings';
 import { jiraSettingOf, resolveJiraAction, skillCommand } from '../../lib/jira-actions';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
-import type { JiraSkill, JiraSkillGroup, JiraSkillWrite, JiraStatusPayload } from '../../../../shared/types';
+import type { JiraSkill, JiraSkillGroup, JiraSkillOrderWrite, JiraSkillWrite, JiraStatusPayload } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
@@ -227,7 +227,7 @@ export function JiraSkillsGroup() {
     let next = 0;
     const ids = order.map((x) => (groupOf.get(x) === shown ? permuted[next++] : x));
     // The hold is recorded from `latest` when the POST ANSWERS, not from the `data` this render captured when it was sent — see `movedAgainst`.
-    await write('/api/jira/skills/order', { ids }, 'the order was not saved', () => setMovedAgainst(latest.current));
+    await write('/api/jira/skills/order', { ids } satisfies JiraSkillOrderWrite, 'the order was not saved', () => setMovedAgainst(latest.current));
   }
 
   /** The ↑/↓ pair for one skill row; a repeated id gets its first row's pair, since both act on the same place in the group's slice. */

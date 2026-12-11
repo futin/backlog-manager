@@ -1,15 +1,13 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
 import { EFFORTS, MODELS } from '../../../../shared/agent';
+import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES } from '../../../../shared/types';
 import type { DashboardEntry, DashboardsFile, DashboardsView, HomeEntry, SuggestStrategy } from '../../../../shared/types';
 import { readAgentsConfig, type AgentsConfig } from '../config.util';
 import {
-  ACCOUNT_MAX,
   DEFAULT_STRATEGY,
   DEFAULT_THRESHOLD,
   HOME_ID,
-  LABEL_MAX,
-  MAX_REMOTES,
   STRATEGIES,
   dashboardsFile,
   keptRows,
@@ -190,7 +188,7 @@ export class DashboardsService {
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
       // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);
-      if (at < 0 && list.length >= MAX_REMOTES) throw bad(`at most ${MAX_REMOTES} dashboards`);
+      if (at < 0 && list.length >= DASHBOARD_MAX_REMOTES) throw bad(`at most ${DASHBOARD_MAX_REMOTES} dashboards`);
       const dashboards = at < 0 ? [...list, entry] : list.map((d, i) => (i === at ? entry : d));
       const order = (cur.order ?? []).map((id) => (at >= 0 && id === list[at].name ? entry.name : id));
       // On disk: the raw row the view drew is replaced where it stands, or the new row goes after every raw row — invalid and past-the-cap rows of other
@@ -252,13 +250,13 @@ export class DashboardsService {
     const patch: Partial<Record<keyof HomeEntry, HomeEntry[keyof HomeEntry] | null>> = {};
     if (body.label !== undefined) {
       const label = body.label === null ? null : typeof body.label === 'string' ? body.label.trim() : '';
-      if (label !== null && (label.length < 1 || label.length > LABEL_MAX)) throw bad(`label must be 1–${LABEL_MAX} characters`);
+      if (label !== null && (label.length < 1 || label.length > DASHBOARD_LABEL_MAX)) throw bad(`label must be 1–${DASHBOARD_LABEL_MAX} characters`);
       patch.label = label;
     }
     if (body.account !== undefined) {
       if (body.account !== null && typeof body.account !== 'string') throw bad('account must be a string');
       const account = body.account === null ? null : body.account.trim();
-      if (account !== null && account.length > ACCOUNT_MAX) throw bad(`account must be at most ${ACCOUNT_MAX} characters`);
+      if (account !== null && account.length > DASHBOARD_ACCOUNT_MAX) throw bad(`account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`);
       patch.account = account || null;
     }
     if (body.models !== undefined) {
@@ -314,7 +312,7 @@ export class DashboardsService {
   }
 
   // The one write path: the repository's compare-and-set reads the document as it is NOW (an unavailable store is a 503, a refused one with the import copy),
-  // lets `mutate` decide against the normalised view — the clash test, MAX_REMOTES, the 404s, the complete-order rule — and produce the next RAW object, or throw
+  // lets `mutate` decide against the normalised view — the clash test, DASHBOARD_MAX_REMOTES, the 404s, the complete-order rule — and produce the next RAW object, or throw
   // its 400/404; the write answers the fresh view so the card draws the server's value and not an optimistic one. `mutate` gets the raw object and changes only
   // what it was asked to (the file util's header). Two POSTs racing re-apply against each other's result; one lost twice is the repository's 409.
   private async edit(mutate: (cur: DashboardsFile, raw: Record<string, unknown>) => Record<string, unknown>): Promise<DashboardsView> {

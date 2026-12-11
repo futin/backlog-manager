@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 
-import { isSyncInterval, SYNC_INTERVALS, type GitlabPayload, type SyncInterval } from '../../../shared/types';
+import { isSyncInterval, SYNC_INTERVALS, type GitlabPayload, type SweepRefusal, type SyncInterval } from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import { GitlabPollerService } from './poller.service';
 import { GitlabSyncRepository } from './gitlab-sync.repository';
@@ -26,7 +26,7 @@ export class GitlabController {
   /**
    * `POST /api/gitlab/sweep` — the Sources row's `Sync now`. `arm()` first (spec §6.3 "What arms it"): a press is the one thing that can start a poller whose
    * every project was unmapped at bootstrap, and it is a no-op when already armed or unconfigured. Then the Jira sweep's mapping (`jira-write.controller.ts`):
-   * `not-armed` is a 409, an open 429 window a 429 carrying its end, anything else a 200 — a 401 or a 5xx inside the sweep is the poller's to record in the
+   * `not-armed` is a 409, an open 429 window a 429 carrying its end (both `SweepRefusal`s, `{ error }`), anything else a 200 — a 401 or a 5xx inside the sweep is the poller's to record in the
    * status, the request itself worked.
    */
   @Post('sweep')
@@ -35,8 +35,8 @@ export class GitlabController {
   async sweep(): Promise<{ ok: true }> {
     this.poller.arm();
     const result = await this.poller.sweepNow();
-    if (result.kind === 'not-armed') throw new HttpException({ message: 'GitLab is not being polled' }, 409);
-    if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
+    if (result.kind === 'not-armed') throw new HttpException({ error: 'GitLab is not being polled' } satisfies SweepRefusal, 409);
+    if (result.kind === 'wait') throw new HttpException({ error: 'rate limited', retryAt: new Date(result.retryAt).toISOString() } satisfies SweepRefusal, 429);
     return { ok: true };
   }
 
