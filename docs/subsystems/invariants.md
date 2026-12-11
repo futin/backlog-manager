@@ -4051,8 +4051,8 @@ prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkill
 collection for the keys of the old file this code does not know. Until the state moved there it was `~/.backlog-manager/settings/jira.json` (`BM_JIRA_FILE`),
 the fourth file under `settings/` and the first one a person was expected to edit by hand as well as through the server; that file is now only the first-boot
 import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture (the settings-file exception above): read fresh on every
-use, cached nowhere, one writer — the server, through seven routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
-`/skills/delete` and `/skills/order` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
+use, cached nowhere, one writer — the server, through eight routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
+`/skills/delete`, `/skills/order` and `/builtin-models` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
 
 **A store that cannot be read is reported, never treated as empty.** `JiraConfigRepository.read` throws `DatabaseUnavailableError` while Mongo is unreachable or the
 first-boot import has not settled, and `GET /api/jira` carries it as `configUnreadable: 'database unavailable'`; the sweep prunes no board cache while it says so

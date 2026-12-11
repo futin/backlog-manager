@@ -118,7 +118,7 @@ const searches = () =>
     .map((c) => (c.body as { jql: string }).jql)
     .filter((jql) => !jql.startsWith('comment ~ '));
 
-describe('the guard, on all seven config routes and the board sweep', () => {
+describe('the guard, on all eight config routes and the two sweeps', () => {
   beforeAll(async () => {
     prepare('guard');
     await build();
