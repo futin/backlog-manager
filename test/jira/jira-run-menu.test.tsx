@@ -140,7 +140,8 @@ function mount(issues: JiraIssue[], opts: { status?: Partial<JiraStatusPayload>;
   );
 }
 
-const chevron = (key: string): HTMLElement => screen.getByRole('button', { name: `Run options for ${key}` });
+// Run is ONE button that opens the menu (the default action and its split left half are gone), so the chip and the opener are the same element.
+const chevron = (key: string): HTMLElement => screen.getByRole('button', { name: `Run ${key}` });
 async function openMenu(key: string): Promise<HTMLElement> {
   await userEvent.click(chevron(key));
   return screen.getByRole('dialog', { name: 'Run menu' });
@@ -177,10 +178,21 @@ describe('Run on — when the toggle draws', () => {
     expect(menu).not.toHaveTextContent('Draft a reply');
   });
 
-  it('the left Run half still runs the sub-task', async () => {
+  it('Run is one button: pressing it opens the menu and dispatches nothing, and there is no separate options control', async () => {
     mount([S_1]);
+    expect(screen.getAllByRole('button', { name: 'Run S-1' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^Run options for/ })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Run S-1' }));
-    expect(onPick).toHaveBeenCalledWith(S_1, 'execute');
+    expect(onPick).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Run menu' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run S-1' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('marks no row `default` — the menu keeps one order and no preferred row', async () => {
+    mount([S_1]);
+    const menu = await openMenu('S-1');
+    expect(menu.querySelector('.jira-run-opt-default')).toBeNull();
+    expect(menu.querySelector('.jira-run-mark')).toBeNull();
   });
 });
 

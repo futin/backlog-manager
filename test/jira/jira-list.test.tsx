@@ -367,7 +367,7 @@ describe('the Sessions page', () => {
     const ended = (): HTMLElement => within(group('Ended')).getByRole('row', { name: 'Session on PAY-131' });
 
     // Run ▾ is the button's, and so is a click on the panel it opens inside the cell: neither opens Detail.
-    await userEvent.click(within(ended()).getByRole('button', { name: 'Run options for PAY-131' }));
+    await userEvent.click(within(ended()).getByRole('button', { name: 'Run PAY-131' }));
     const panel = ended().querySelector('[role="dialog"]');
     expect(panel).not.toBeNull();
     await userEvent.click(panel as HTMLElement);
@@ -656,19 +656,20 @@ describe('the Sessions page', () => {
     links = [link({ key: 'PAY-131', id: 'e1', state: 'ended', startedAt: daysAgo(2), endedAt: daysAgo(1) })];
     await renderList();
     await waitFor(() => expect(rowTags().length).toBe(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for PAY-131' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run PAY-131' }));
     await userEvent.click(await within(await screen.findByRole('dialog', { name: 'Run menu' })).findByRole('button', { name: /Work it end to end/ }));
     expect(await screen.findByRole('dialog', { name: 'run PAY-131' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Refund partial captures' })).toBeNull();
   });
 
-  it("a Sessions row's `Run` opens the launch sheet directly, with no menu", async () => {
+  it("a Sessions row's `Run` opens the menu, and a row in it opens the launch sheet", async () => {
     links = [link({ key: 'PAY-131', id: 'e1', state: 'ended', startedAt: daysAgo(2), endedAt: daysAgo(1) })];
     await renderList();
     await waitFor(() => expect(rowTags().length).toBe(1));
     await userEvent.click(screen.getByRole('button', { name: 'Run PAY-131' }));
+    expect(screen.queryByRole('dialog', { name: 'run PAY-131' })).toBeNull();
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Run menu' })).getByRole('button', { name: /Work it end to end/ }));
     expect(await screen.findByRole('dialog', { name: 'run PAY-131' })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Run menu' })).toBeNull();
   });
 });
 
@@ -714,7 +715,7 @@ describe('Run on: a Sessions row runs its sub-task\'s parent', () => {
     await userEvent.click(within(await filters()).getByRole('button', { name: 'All tickets' }));
     await screen.findByText('Off board sub-task');
     await userEvent.keyboard('{Escape}');
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for ZZ-9' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run ZZ-9' }));
     const menu = await screen.findByRole('dialog', { name: 'Run menu' });
     await userEvent.click(within(within(menu).getByRole('group', { name: 'Run on' })).getByRole('button', { name: /^ZZ-1\b/ }));
     const work = within(menu).getByRole('button', { name: /Work it end to end/ });

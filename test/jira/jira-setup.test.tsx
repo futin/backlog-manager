@@ -2288,7 +2288,7 @@ describe('the Launch defaults card', () => {
   const card = (): HTMLElement | null => screen.queryByRole('heading', { name: 'Launch defaults' })?.closest('section') ?? null;
   const stored = (): Record<string, unknown> => JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
 
-  it('draws for a configured Jira, marked `this browser`, with the two launch-default rows', async () => {
+  it('draws for a configured Jira, marked `this browser`, with the one launch-default row (the permission; the default action is gone)', async () => {
     statusAnswer = status({ skills: [SKILL] });
     await renderSetup();
     const c = (await waitFor(() => {
@@ -2297,29 +2297,8 @@ describe('the Launch defaults card', () => {
       return found;
     })) as HTMLElement;
     expect(within(c).getByText('this browser')).toBeInTheDocument();
-    expect(Array.from(c.querySelectorAll('.set-name')).map((n) => n.textContent)).toEqual(['Jira default action', 'Jira default permission']);
-  });
-
-  it('offers the two built-ins by label and then each run skill, starting on Work it end to end', async () => {
-    const review: JiraSkill = { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' };
-    statusAnswer = status({ skills: [SKILL, review] });
-    await renderSetup();
-    const select = (await screen.findByLabelText('Jira default action')) as HTMLSelectElement;
-    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
-      ['execute', 'Work it end to end'],
-      ['context', 'Open with the ticket loaded'],
-      ['s_0123abcd', 'Groom ticket']
-    ]);
-    expect(select.value).toBe('execute');
-  });
-
-  it('persists a pick of the action as the setting string', async () => {
-    statusAnswer = status({ skills: [SKILL] });
-    await renderSetup();
-    await userEvent.selectOptions(await screen.findByLabelText('Jira default action'), 's_0123abcd');
-    expect(stored().jiraDefaultAction).toBe('s_0123abcd');
-    await userEvent.selectOptions(screen.getByLabelText('Jira default action'), 'context');
-    expect(stored().jiraDefaultAction).toBe('context');
+    expect(Array.from(c.querySelectorAll('.set-name')).map((n) => n.textContent)).toEqual(['Jira default permission']);
+    expect(within(c).queryByLabelText('Jira default action')).toBeNull();
   });
 
   it('offers Per action and the four modes, starts on Per action, and persists a pick', async () => {
@@ -2332,22 +2311,15 @@ describe('the Launch defaults card', () => {
     expect(stored().jiraDefaultPermission).toBe('auto');
   });
 
-  it('ends the action row’s long text with `Saved in this browser.`', async () => {
-    statusAnswer = status({ skills: [SKILL] });
-    await renderSetup();
-    const c = (await screen.findByRole('heading', { name: 'Launch defaults' })).closest('section') as HTMLElement;
-    const row = within(c).getByText('Jira default action', { selector: '.set-name' }).closest('.set-row') as HTMLElement;
-    await userEvent.click(within(row).getByRole('button', { name: 'ⓘ more' }));
-    expect((screen.getByText(/^Marked default\./).textContent ?? '').endsWith(' Saved in this browser.')).toBe(true);
-  });
-
-  it('reads a stored, since-deleted skill as Work it end to end without rewriting the stored value', async () => {
+  it('drops a stored jiraDefaultAction on the next save, and draws no action select', async () => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ jiraDefaultAction: 'deleted-skill' }));
     statusAnswer = status({ skills: [] });
     await renderSetup();
-    const select = (await screen.findByLabelText('Jira default action')) as HTMLSelectElement;
-    expect(select.options[select.selectedIndex].textContent).toBe('Work it end to end');
-    expect(stored().jiraDefaultAction).toBe('deleted-skill');
+    expect(await screen.findByLabelText('Jira default permission')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Jira default action')).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Jira default permission'), 'plan');
+    expect(stored().jiraDefaultPermission).toBe('plan');
+    expect('jiraDefaultAction' in stored()).toBe(false);
   });
 
   /* The page itself under a hand-made Jira context: through `JiraView` an unconfigured or unanswered status draws a different page, so these two cases mount

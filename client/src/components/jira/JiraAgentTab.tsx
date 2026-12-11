@@ -2,14 +2,12 @@ import { useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
-import { useSettings } from '../../hooks/useSettings';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
-import { resolveJiraAction, runChipState } from '../../lib/jira-actions';
+import { runChipState } from '../../lib/jira-actions';
 import type { DeckEntry } from '../../lib/jira-deck';
 import { parentLiveLine } from '../../lib/jira-parent';
 import { historySummary, type SessionLink } from '../../lib/jira-sessions';
 import { pollAge } from '../../lib/tracker';
-import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type { JiraIssue, JiraLiveSession } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Fold } from '../ui/Fold';
@@ -26,7 +24,7 @@ import { ParentSessionLine } from './ParentSessionLine';
  * **Top to bottom.** The gate line first — `Next Run can start once this one is quiet.` / `Quiet — a new Run can start now.` — because it explains the frame's
  * `Run ▾` chip and this tab is where the sessions it speaks of are; it reads `runChipState`, the chip's own reading, so the line and a disabled chip can
  * never disagree. Then, with something live, the parent-live line, a `starting` reservation's card and one card per live session, newest first; with
- * nothing live, the dashed robot tile, `No session on this ticket`, its `default: <action> · last run <age>` sub-line and the parent- and child-live lines
+ * nothing live, the dashed robot tile, `No session on this ticket`, its `last run <age>` sub-line (none without an ended session) and the parent- and child-live lines
  * (an epic whose sub-task is working must not read as idle). Then History.
  *
  * **History is a fold, closed by default** (spec §5.2): `History` with `<N> ended · last <date, time>` on its summary, today's `JiraHistoryLine` rows
@@ -74,7 +72,6 @@ export function JiraAgentTab({
 }) {
   const { data } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
-  const { settings } = useSettings();
   const { zone } = useTimeZone();
   // History's open state, reset DURING render on a key change (the body's own pattern) rather than by keying this tab: a remount would remount
   // `JiraSessionCards` too, and with it a second agents-status read on every walk step (#478 made that one read per list).
@@ -91,11 +88,10 @@ export function JiraAgentTab({
     parentLine === null || parent === null ? null : (
       <ParentSessionLine parentKey={parent.key} lead={parentLine.lead} more={parentLine.more} onOpen={onOpenParent} />
     );
-  const defaultAction = resolveJiraAction(settings.jiraDefaultAction, data?.skills ?? []);
-  const defaultLabel =
-    typeof defaultAction === 'string' ? JIRA_BUILTIN_LABELS[defaultAction] : (data?.skills.find((k) => k.id === defaultAction.skill)?.name ?? '');
+  // The empty band's sub-line is the last run alone: it said `default: <action> · ` before the Run button lost its default action, and a ticket nothing has
+  // ended on has nothing to say, so no sub-line is drawn (`null`).
   const lastRun = ended.length > 0 ? pollAge(ended[0].endedAt, now) : null;
-  const bandSub = `default: ${defaultLabel}${lastRun === null ? '' : ` · last run ${lastRun}`}`;
+  const bandSub = lastRun === null ? null : `last run ${lastRun}`;
   const gate = data === null ? null : runChipState(issue, data, sessions);
   const runLive = live.some((l) => l.how === 'run');
   const nextLine = gate === 'live' ? 'Next Run can start once this one is quiet.' : gate === 'ready' && runLive ? 'Quiet — a new Run can start now.' : null;
@@ -118,7 +114,7 @@ export function JiraAgentTab({
             </span>
             <div className="jira-detail-agent-text">
               <span className="jira-detail-agent-none">No session on this ticket</span>
-              <span className="jira-detail-agent-sub">{bandSub}</span>
+              {bandSub !== null && <span className="jira-detail-agent-sub">{bandSub}</span>}
               {parentLineEl}
               {underway.length > 0 && <ChildSessionLine first={underway[0]} more={underway.length - 1} onOpen={onOpenChild} />}
             </div>

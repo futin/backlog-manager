@@ -23,7 +23,6 @@ describe('clampSettings', () => {
       prFixDefault: true,
       settingsScope: 'dashboards',
       contentWidth: 'full',
-      jiraDefaultAction: 's_0123abcd',
       jiraDefaultPermission: 'auto'
     });
     expect(s).toEqual({
@@ -44,7 +43,6 @@ describe('clampSettings', () => {
       prLowRiskAutoMergeDefault: false,
       settingsScope: 'dashboards',
       contentWidth: 'full',
-      jiraDefaultAction: 's_0123abcd',
       jiraDefaultPermission: 'auto'
     });
   });
@@ -77,16 +75,16 @@ describe('clampSettings', () => {
     expect(clampSettings({ jiraDefaultPermission: 3 }).jiraDefaultPermission).toBe('');
   });
 
-  // Spec §2: the clamp is pure and cannot know which skill ids exist (that is `resolveJiraAction`'s job in lib/jira-actions.ts), so it keeps any non-empty string of
-  // at most 64 characters and falls back to `execute` for everything else.
-  it('keeps jiraDefaultAction a non-empty string of at most 64 characters, and falls back to execute otherwise', () => {
-    expect(DEFAULT_SETTINGS.jiraDefaultAction).toBe('execute');
-    expect(clampSettings({ jiraDefaultAction: '' }).jiraDefaultAction).toBe('execute');
-    expect(clampSettings({ jiraDefaultAction: 42 }).jiraDefaultAction).toBe('execute');
-    expect(clampSettings({ jiraDefaultAction: 'x'.repeat(65) }).jiraDefaultAction).toBe('execute');
-    expect(clampSettings({ jiraDefaultAction: 'x'.repeat(64) }).jiraDefaultAction).toBe('x'.repeat(64));
-    expect(clampSettings({ jiraDefaultAction: 's_0123abcd' }).jiraDefaultAction).toBe('s_0123abcd');
-    expect(clampSettings({ jiraDefaultAction: 'context' }).jiraDefaultAction).toBe('context');
+  // The Jira default action was removed (skill-model-effort spec, Removal): a blob a release ago wrote still holds the key, and must load without error and
+  // shed it, so the next save writes a blob without it.
+  it('ignores a stored jiraDefaultAction and drops it from the result', () => {
+    for (const stale of ['execute', 'context', 's_0123abcd', '', 42, 'x'.repeat(65)]) {
+      const s = clampSettings({ theme: 'graphite', jiraDefaultAction: stale });
+      expect(s.theme).toBe('graphite');
+      expect('jiraDefaultAction' in s).toBe(false);
+    }
+    expect('jiraDefaultAction' in DEFAULT_SETTINGS).toBe(false);
+    expect(clampSettings({ jiraDefaultAction: 'execute' })).toEqual(DEFAULT_SETTINGS);
   });
 
   it('clamps fontScale into its limits', () => {

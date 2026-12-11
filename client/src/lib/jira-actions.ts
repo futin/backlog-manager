@@ -1,9 +1,9 @@
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
-import type { JiraAction, JiraIssue, JiraSkill, JiraSessionsPayload, JiraStatusPayload, PermissionMode } from '../../../shared/types';
+import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, PermissionMode } from '../../../shared/types';
 
 /**
- * jira-actions.ts — what a Run on a ticket is: the Run chip's state and its title, the skill a prompt names, and the action, permission mode
- * and setting the launch sheet opens on.
+ * jira-actions.ts — what a Run on a ticket is: the Run chip's state and its title, the skill a prompt names, and the permission mode
+ * the launch sheet opens on.
  *
  * Split out of `lib/jira.ts` (#696), whose file header holds the rules every `lib/jira*.ts` module keeps — above all, nothing reads a clock of
  * its own: `now` is a required parameter wherever an age is printed.
@@ -79,17 +79,6 @@ export function skillCommand(prompt: string): string | null {
 }
 
 /**
- * The stored `jiraDefaultAction` as an action: `execute` and `context` as themselves, an id some skill on this machine holds as `{ skill }`, and anything
- * else — an id a deleted skill left behind, a hand-edited string, the empty list while the status is still loading — as `execute`. Never throws and never
- * rewrites the setting (spec §2): the clamp in `settings.ts` cannot know which ids exist, and this is the one place that can. A review skill is not a
- * default either — it needs an MR a ticket-level Run ▾ cannot name — so an id that now names one reads as `execute`, the same way a deleted skill does.
- */
-export function resolveJiraAction(setting: string, skills: readonly JiraSkill[]): JiraAction {
-  if (setting === 'execute' || setting === 'context') return setting;
-  return skills.some((k) => k.id === setting && k.group === 'run') ? { skill: setting } : 'execute';
-}
-
-/**
  * Whether a Start's refusal says a Jira write landed before it failed. The server does assign, then transition, THEN the spawn, and a failure after a landed
  * write ends its own sentence `— the assign stands` (a transition that failed after the assign) or `— the Jira writes stand` (the re-read, the re-composition
  * or the spawn) — `ASSIGN_STANDS` and `WRITES_STAND` in `jira-dispatch.service.ts`. A refusal before any write (400, 409, 503) carries neither, so the sentence
@@ -97,11 +86,6 @@ export function resolveJiraAction(setting: string, skills: readonly JiraSkill[])
  */
 export function jiraWritesStand(message: string): boolean {
   return /— the (?:assign stands|Jira writes stand)$/.test(message);
-}
-
-/** `resolveJiraAction`'s inverse: the string `Settings.jiraDefaultAction` stores for an action — a built-in's own name, or a skill's bare id. */
-export function jiraSettingOf(action: JiraAction): string {
-  return typeof action === 'string' ? action : action.skill;
 }
 
 /**

@@ -1345,20 +1345,21 @@ button.rail-count { cursor: pointer }
 .jira-modal-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .jira-modal-error { margin: 0; font-size: 12px; line-height: 1.45; color: var(--red) }
 
-/* The split Run (restyle §4.1, DESIGN.md §8.9.1): the wrapper is the Popover's positioning parent, the panel hanging `100% + 8px` under it. On a card the
+/* `Run ▾` (restyle §4.1, DESIGN.md §8.9.1): the wrapper is the Popover's positioning parent, the panel hanging `100% + 8px` under it. On a card the
    wrapper is the marker row's last item, pushed right; in the modal's controls row it sits in the flow. `data-state` is the wrapper's reading of the
-   control; the primitive carries the dashed no-repository look itself, and the live tint below reaches the group by structure (`> [role='group']`) because
+   control; the primitive carries the dashed no-repository look itself, and the live tint below reaches the pill by structure (`> span`) because
    guard 7 keeps every `ui-*` family token out of a selector outside the primitives block. */
 .jira-run { position: relative; flex: none }
 /* `Review ▾` (ReviewMenu.tsx) — the Delivery row's reviewer menu: the wrapper is its Popover's positioning parent, as `.jira-run` is `Run ▾`'s, and an
    inline-flex box so the split or the ghost inside sits on the next row's button line without a stray baseline gap. */
 .jira-review { position: relative; flex: none; display: inline-flex }
 .board-card-markers .jira-run { margin-left: auto }
-/* A running session: the whole pill goes green-on-tint, its dot steady (a pulse is the live strip's job, not the button's). The group's own ink background
-   and the halves' ink fill are overridden together, since the halves paint over the group. */
-.jira-run[data-state='live'] > [role='group'] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); border-color: var(--hairline2); color: var(--green) }
-.jira-run[data-state='live'] > [role='group'] > button { background: transparent; color: var(--green) }
-.jira-run[data-state='live'] > [role='group'] > button:last-child::before { background: var(--green); opacity: .35 }
+/* A running session: the whole pill goes green-on-tint, its dot steady (a pulse is the live strip's job, not the button's). The pill's own ink background and
+   the button's ink fill are overridden together, since the button paints over the pill. Run is ONE button now (no divider half), so there is no `::before` to
+   recolour, and the pill is reached by structure (`> span`) for the reason the split's group was: guard 7 keeps every `ui-*` family token out of a selector
+   outside the primitives block. */
+.jira-run[data-state='live'] > span { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); border-color: var(--hairline2); color: var(--green) }
+.jira-run[data-state='live'] > span > button { background: transparent; color: var(--green) }
 .jira-run-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green-solid) }
 /* In the modal the facts column is a scroll container 290 px wide, so the ROW is the positioning parent: the panel hangs under the whole row, its right edge
    the row's — inside the details view. A tall menu lengthens the column's scroll rather than spilling out of it. */
@@ -2092,7 +2093,7 @@ button.rail-count { cursor: pointer }
 .jira-issues-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 /* The card's pill sits right on the card head (`margin-left: auto`); in a cell it sits at the start. */
 .jira-issues-prio { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis }
-/* The split Run is there for the keyboard and invisible to the eye until the row is pointed at or focused into: `opacity`, never `display` or `visibility`,
+/* `Run ▾` is there for the keyboard and invisible to the eye until the row is pointed at or focused into: `opacity`, never `display` or `visibility`,
    so it stays in the tab order and `:focus-within` can reveal it. The cell does not clip, or the open menu's panel would be cut at the cell edge. */
 .jira-issues-row td.jira-issues-act { overflow: visible; text-align: right } /* td, to beat `.jira-issues-row td`'s overflow: hidden */
 .jira-issues-act .jira-run { display: inline-block; opacity: 0; transition: opacity .12s }
@@ -4664,7 +4665,7 @@ button.rail-count { cursor: pointer }
 .ui-seg-track button.on { background: var(--strip); box-shadow: 0 1px 2px var(--shadow) }
 
 /* Select and NumberField — the other two of the 36 px family (§8.6).
-   `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — Settings' Jira default action lists every run
+   `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — the Skills picker in the launch sheet lists every run
    skill by name, and one long name pushed the page sideways at 375 px (#616). A definite max size is the only thing that clamps a flex item's content-based
    minimum; the control then clips its chosen label in its own box while the open picker still lists full names. Where the container is sized by the select
    itself (a desktop `.set-control`), the percentage resolves to the select's own width and changes nothing. */

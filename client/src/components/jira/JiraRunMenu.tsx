@@ -4,46 +4,47 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useParentRead } from '../../hooks/useParentRead';
 import { useNow } from '../../hooks/useNow';
-import { useSettings } from '../../hooks/useSettings';
-import { jiraSettingOf, resolveJiraAction, runBlockTitle, runChipState, skillCommand } from '../../lib/jira-actions';
+import { runBlockTitle, runChipState, skillCommand } from '../../lib/jira-actions';
 import { pollAge } from '../../lib/tracker';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
 import { stopCardPress } from '../ui/CardPress';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
+import { Chevron } from '../ui/Chevron';
 import { Popover } from '../ui/Popover';
-import { SplitChip } from '../ui/SplitChip';
 
 /**
- * JiraRunMenu — the split `Run | ▾`, the control that starts a session on a Jira issue (Jira phase 5, spec §7; restyle spec §4.1; picked mock
+ * JiraRunMenu — `Run ▾`, the control that starts a session on a Jira issue (Jira phase 5, spec §7; restyle spec §4.1; picked mock
  * `RunButton.dc.html`, column A; DESIGN.md §8.9.1 on the card, §8.9.2 in the modal). One component for both homes — the card's marker row and the modal's
  * controls row — because two copies would be two places to decide what "no repository" or "a session is running" looks like.
  *
- * **Two buttons, two jobs.** The left half runs the default action straight away: `onPick(issue, resolveJiraAction(settings.jiraDefaultAction, data.skills))`, which
- * opens the launch sheet on that action and never the menu. The chevron half opens the `Run menu` for a person who wants a different action. The stored
- * setting goes through `resolveJiraAction` — the helper Settings' own select uses, so a deleted skill's id reads as `execute` here exactly as it does there.
+ * **One button, one job.** Run opens the `Run menu` and nothing else: every route to a session goes through a row, and a row opens the launch sheet — where
+ * the skill's own model and effort are preselected (spec 2026-12-11-skill-model-effort-design.md). It was a split once, its left half running a default action
+ * straight away (`Settings.jiraDefaultAction`); that setting and the half are gone, because the people who run different skills on different tickets had no one
+ * action to default to, and a Run that skips the sheet also skips the model and effort it now shows. The pill is `.ui-split`'s one-button form (the same shape
+ * `Review ▾`'s ghost draws) with the `Chevron` mark after the label, named `Run <KEY>`.
  *
  * **It decides nothing itself.** `runChipState` (`lib/jira-actions.ts`) is the one answer, read from the shell's status through `useJiraContext()` and the sessions
  * payload through `useJiraSessionsContext()` (the Run gate is a live `run` link that is not quiet, never any live session — that function's header says what
  * each source adds):
- * - `no-repo` — the primitive's `dashed` look and both halves disabled, titled `no repository mapped for <PROJECT> — Jira › Setup › Repositories`: there is
+ * - `no-repo` — the primitive's `dashed` look and the button disabled, titled `no repository mapped for <PROJECT> — Jira › Setup › Repositories`: there is
  *   nowhere to run, and the title says where to fix that.
- * - `live` — both halves disabled, titled by `runBlockTitle` (`a Run on <KEY> is still working`, `… waiting on you`, `… not quiet yet`, `… not seen by the
- *   dashboard`, `… starting` — the server's 409 ends in the same words), the left half reading `Running · <age>` behind a steady green dot. The age is the
+ * - `live` — the button disabled, titled by `runBlockTitle` (`a Run on <KEY> is still working`, `… waiting on you`, `… not quiet yet`, `… not seen by the
+ *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is the
  *   status entry's `startedAt` when there is one, else the newest open `run` link's — the same two sources `runChipState` reads. The strip beside it carries
  *   the session and Detail's Stop. A quiet Run on the key the dashboard still sees no longer makes it `live` (spec 2026-11-17-jira-quiet-run-gate-design.md):
  *   the chip reads `Run` and the next Run starts beside it.
  * - `ready` — the menu: `Built in` (the two built-ins), then `Skills on this machine · N` (omitted at zero), then a footer saying every choice opens the launch
- *   sheet first. A pick calls `onPick(target, action)`, closes the menu and hands focus to the chevron; the sheet itself belongs to the page (`JiraView`), because it
- *   has to mount ABOVE an open modal. The preferred row stays where it is and is only marked — a menu that reorders itself moves under the pointer.
+ *   sheet first. A pick calls `onPick(target, action)`, closes the menu and hands focus back to the button; the sheet itself belongs to the page (`JiraView`), because it
+ *   has to mount ABOVE an open modal.
  *
  * **Never hidden for agents' sake.** With agents off the control still draws and the menu still opens: the launch sheet's own `Copy prompt` needs no
  * dashboard, so hiding it would take away the one half of the feature that works without one. The sheet is what hides `Start` (spec §7).
  *
  * **On a card, the control stops the card.** The wrapper swallows the click and Enter/Space — the card's own key handler `preventDefault()`s both, which would
  * cancel a button's activation, and the click would open the issue modal under the menu. Only those two keys: stopping every key broke Escape for
- * `DispatchButton`'s identical wrapper (the dialog stack's one `window` listener never saw it), and Escape here is what closes the panel. `SplitChip` stops
- * them on each half too; the wrapper also covers the panel, which renders inside it.
+ * `DispatchButton`'s identical wrapper (the dialog stack's one `window` listener never saw it), and Escape here is what closes the panel. The button stops
+ * them itself (`stopCardPress`); the wrapper also covers the panel, which renders inside it.
  *
  * `jira-run-open` is a page class, not a look: the card clips its content (`overflow: hidden`, for the radius), and an absolute panel under the control would
  * be clipped with it, so the stylesheet lets the card overflow while this class is on a descendant.
@@ -56,8 +57,7 @@ import { SplitChip } from '../ui/SplitChip';
  * why the four callers pass `onRun` straight through instead of closing over their own issue. The parent's rows wait on the shared parent read
  * (`hooks/useParentRead.ts`) and gate on the parent's own `runChipState`, read from the read parent's own `project` (a parent may sit in an unmapped one).
  * The toggle and the read live in the OPEN panel (`RunPanel`), not the chip: the toggle resets to the sub-task on every open because the panel remounts, and
- * a board of sub-task cards reads nothing until a person picks a parent segment, and closing releases the held parent. The left `Run` half always runs the
- * sub-task's default; the toggle exists only inside the menu. The segments are this file's own markup (`jira-run-target*`), not `ui/Segmented`, whose label
+ * a board of sub-task cards reads nothing until a person picks a parent segment, and closing releases the held parent. The toggle exists only inside the menu. The segments are this file's own markup (`jira-run-target*`), not `ui/Segmented`, whose label
  * is one string and cannot draw a key over a sub-line.
  *
  * **In the modal the panel hangs from the chip itself**, 300 px wide in every home: since Jira detail tabs the chip sits at the right end of the Detail
@@ -87,9 +87,8 @@ export function JiraRunMenu({
 }) {
   const { data } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
-  const { settings } = useSettings();
   const [open, setOpen] = useState(false);
-  const more = useRef<HTMLButtonElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const state = data === null ? null : runChipState(issue, data, sessions);
   // The age clock ticks (once a minute) only while a Running reading is on screen.
@@ -106,12 +105,11 @@ export function JiraRunMenu({
       : state === 'live'
         ? (runBlockTitle(issue, data, sessions) ?? undefined)
         : undefined;
-  const defaultAction = resolveJiraAction(settings.jiraDefaultAction, data.skills);
   const pick = (target: JiraIssue, action: JiraAction): void => {
     setOpen(false);
     onPick(target, action);
     // The panel unmounts under the pick; focus goes where the next Tab should start rather than to `body`.
-    more.current?.focus();
+    button.current?.focus();
   };
 
   // The newest open `run` link is the fallback source of the age, the same predicate `runChipState` gates on.
@@ -134,24 +132,32 @@ export function JiraRunMenu({
       // opens the ticket page (spec §2.3); click and Enter/Space must not also open Detail.
       {...stopCardPress}
     >
-      <SplitChip
-        label={`Run ${issue.key}`}
-        labelMore={`Run options for ${issue.key}`}
-        size={home === 'modal' ? 32 : 28}
-        icon={state === 'live' ? <span className="jira-run-dot" /> : <Glyph name="play" />}
-        open={open}
-        disabled={state !== 'ready'}
-        dashed={state === 'no-repo'}
-        title={title}
-        moreRef={more}
-        onMain={() => onPick(issue, defaultAction)}
-        onMore={() => setOpen((o) => !o)}
-      >
-        {state === 'live' ? (age === null ? 'Running' : `Running · ${age}`) : 'Run'}
-      </SplitChip>
+      <span className={['ui-split', home === 'modal' ? null : 'ui-split-28', state === 'no-repo' ? 'ui-split-dashed' : null].filter(Boolean).join(' ')} title={title}>
+        <button
+          type="button"
+          ref={button}
+          className="ui-split-main"
+          aria-label={`Run ${issue.key}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={state !== 'ready'}
+          title={title}
+          {...stopCardPress}
+          onClick={(e) => {
+            stopCardPress.onClick(e);
+            setOpen((o) => !o);
+          }}
+        >
+          <span className="ui-split-icon" aria-hidden="true">
+            {state === 'live' ? <span className="jira-run-dot" /> : <Glyph name="play" />}
+          </span>
+          {state === 'live' ? (age === null ? 'Running' : `Running · ${age}`) : 'Run'}
+          <Chevron dir={open ? 'up' : 'down'} />
+        </button>
+      </span>
       {open && state === 'ready' && (
-        <Popover label="Run menu" width={MENU_WIDTH} anchor={more} onClose={() => setOpen(false)}>
-          <RunPanel issue={issue} status={data} sessions={sessions} preferred={jiraSettingOf(defaultAction)} onPick={pick} />
+        <Popover label="Run menu" width={MENU_WIDTH} anchor={button} onClose={() => setOpen(false)}>
+          <RunPanel issue={issue} status={data} sessions={sessions} onPick={pick} />
         </Popover>
       )}
     </div>
@@ -178,13 +184,11 @@ function RunPanel({
   issue,
   status,
   sessions,
-  preferred,
   onPick
 }: {
   issue: JiraIssue;
   status: JiraStatusPayload;
   sessions: JiraSessionsPayload | null;
-  preferred: string;
   onPick: (target: JiraIssue, action: JiraAction) => void;
 }) {
   const parentKey = issue.type.subtask && issue.parent !== null ? issue.parent.key : null;
@@ -207,18 +211,17 @@ function RunPanel({
   }
 
   const builtIns: MenuRow[] = [
-    // With the parent picked the execute row names whose ticket it works, wherever the `default` mark sits (spec §4.2).
+    // With the parent picked the execute row names whose ticket it works (spec §4.2).
     { id: 'execute', action: 'execute', label: JIRA_BUILTIN_LABELS.execute, sub: onParent && parentKey !== null ? `Work ${parentKey} end to end` : 'Work the ticket end to end', glyph: 'play' },
     { id: 'context', action: 'context', label: JIRA_BUILTIN_LABELS.context, sub: 'A session, you drive', glyph: 'document' }
   ];
   const skills: MenuRow[] = status.skills.filter((k) => k.group === 'run').map((k) => ({ id: k.id, action: { skill: k.id }, label: k.name, sub: skillCommand(k.prompt) ?? '', glyph: 'sparkle' }));
   const row = (r: MenuRow) => {
-    const isDefault = r.id === preferred;
     return (
       <button
         key={r.id}
         type="button"
-        className={isDefault ? 'jira-run-opt jira-run-opt-default' : 'jira-run-opt'}
+        className="jira-run-opt"
         title={blocked ?? r.label}
         disabled={target === null || blocked !== null}
         onClick={() => {
@@ -236,12 +239,6 @@ function RunPanel({
             </span>
           )}
         </span>
-        {isDefault && (
-          <span className="jira-run-mark" aria-hidden="true">
-            <Glyph name="tick" size={14} />
-            default
-          </span>
-        )}
       </button>
     );
   };

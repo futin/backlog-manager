@@ -280,7 +280,7 @@ describe('a click is still a click', () => {
 
   it('a press on Run ▾ opens its menu and never starts a drag', async () => {
     await renderBoard();
-    const more = within(cardOf('A-1') as HTMLElement).getByRole('button', { name: 'Run options for A-1' });
+    const more = within(cardOf('A-1') as HTMLElement).getByRole('button', { name: 'Run A-1' });
     // Even a press that wanders past the activation distance: it started on a button, so the sensor never takes it.
     fireEvent.pointerDown(more, pointer(10, 10));
     fireEvent.pointerMove(document, pointer(40, 10));
@@ -680,7 +680,7 @@ describe('the keyboard', () => {
 
   it('Space on Run ▾ inside a card lifts nothing', async () => {
     await renderBoard();
-    const more = within(cardOf('A-1') as HTMLElement).getByRole('button', { name: 'Run options for A-1' });
+    const more = within(cardOf('A-1') as HTMLElement).getByRole('button', { name: 'Run A-1' });
     more.focus();
     press(more, 'Space');
     await macrotask();

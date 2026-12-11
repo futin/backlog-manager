@@ -512,13 +512,6 @@ describe('JiraLaunchSheet — the action and the preview', () => {
     );
   });
 
-  it('ignores jiraDefaultAction — the menu reads it, and the sheet opens on exactly the action it was handed', async () => {
-    localStorage.setItem('backlog-manager.settings', JSON.stringify({ jiraDefaultAction: 'context' }));
-    await ready({ initialAction: 'execute' });
-    expect(tile('End to end')).toHaveAttribute('aria-pressed', 'true');
-    expect(promptReads()[0].searchParams.get('action')).toBe('execute');
-  });
-
   it('shows a refusal in the preview\'s place and keeps Start disabled for a skill that is gone', async () => {
     server.prompt = () => ({ status: 400, body: 'unknown skill s_deadbeef' });
     await mount({ initialAction: { skill: 's_deadbeef' } });
