@@ -105,13 +105,13 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * - **The Run menu's rows** (restyle spec §4.4): a `GlyphTile` (play and document for the two built-ins, sparkle for a skill), the label over a command
  *   sub-line, then the row's model and effort as quiet text after it (`· opus · high`, `· Settings default`, a missing half `default`) — the pair the launch
  *   sheet preselects. There is no `default` badge or `Make default` chip any more: the pair is what a row says about itself. Under
- *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the menu, the
- *   Dispatch row's options and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
+ *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the menu,
+ *   the launch sheet and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
  *   built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
  *   (no name, template or group: those are code), saved through `POST /api/jira/builtin-models` — `null` for `Settings default`, both null deleting the entry.
- *   The `jiraDefaultAction` setting is no longer read or written here.
- * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus and a stored default
- *   may already point at, and the confirmation says what is lost — which menu stops offering it, per group — rather than "are you sure". Only one row
+ *   The former default-action setting is no longer read or written here.
+ * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus
+ *   list, and the confirmation says what is lost — which menu stops offering it, per group — rather than "are you sure". Only one row
  *   asks at a time, and asking closes an open editor. The sub-line is the template's
  *   first word when it is a slash command (`skillCommand`, as the menu draws it) in a code span, the pair after it; the whole template is the row's title, for a long one.
  * - **↑ and ↓** (2026-11-17 skill-order spec) sit on every skill row before the `Edit` chip, never on a built-in — those stay pinned above. A click

@@ -30,8 +30,8 @@ import { JiraPollerService } from './poller.service';
 
 /**
  * The Jira seam's own module (Jira phase 1, spec §12): the poller, the client it calls through, the nine read routes (six in phase 1, `GET /prompt` in
- * phase 5, `GET /refs` and `GET /worktrees` in the repo/branch work) and — since phase 2 — the nine write routes of `JiraWriteController`: seven config writes
- * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work) that touch the Jira settings and the poller and never Jira
+ * phase 5, `GET /refs` and `GET /worktrees` in the repo/branch work) and — since phase 2 — the ten write routes of `JiraWriteController`: eight config writes
+ * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work, `POST /builtin-models` in the per-skill model and effort work) that touch the Jira settings and the poller and never Jira
  * itself, and the two issue writes of phase 3 that do call Jira. It mirrors `TrackerModule`
  * (`server/src/tracker/tracker.module.ts`), and for the same reasons.
  *

@@ -63,8 +63,8 @@ In `settings/` too sits `review.json`, which model and effort review a change, w
 through `POST /api/settings/review` and read by `review.mjs` — server → tool, like `tick.json` ([subsystems/api.md](subsystems/api.md#settings--the-reviewer)).
 And `headless.json`, the plugin allowlist an orchestrator run's per-item sessions load, written by the server alone through `POST /api/settings/headless`
 and read by `orchestrate.mjs headless-settings` at every launch — server → tool too ([subsystems/api.md](subsystems/api.md#settings--the-orchestrators-plugin-allowlist)).
-Everything else the server owns is MongoDB, not a file, and no skill ever talks to it: the Jira settings (seven guarded config routes, `POST /api/jira/boards`, `/boards/delete`,
-`/repos`, `/skills`, `/skills/delete`, `/skills/order` and `/repo-defaults`, [subsystems/jira.md](subsystems/jira.md)), the machine list a launch can go to (four guarded routes under
+Everything else the server owns is MongoDB, not a file, and no skill ever talks to it: the Jira settings (eight guarded config routes, `POST /api/jira/boards`, `/boards/delete`,
+`/repos`, `/skills`, `/skills/delete`, `/skills/order`, `/repo-defaults` and `/builtin-models`, [subsystems/jira.md](subsystems/jira.md)), the machine list a launch can go to (four guarded routes under
 `/api/dashboards`, [workflows/remote-machine.md](workflows/remote-machine.md)), the board's one shared time zone (`POST /api/settings/timezone`), the tracker and GitLab sync
 intervals, the watchdog's config, the Jira link store that links each ticket to the agent sessions working it ([subsystems/jira.md](subsystems/jira.md#the-link-store)) and the
 mentions the reader dismissed, their reply drafts and marks ([subsystems/jira.md](subsystems/jira.md#mentions-jira-mentions-phase-1-spec)). The files those used to be
@@ -102,9 +102,9 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   Atlassian's gateway, a poller that sweeps the boards in the stored Jira settings into in-memory caches (the second cache whose age is
   rendered), a mentions cache of the open comments that @-mention you (the fifth), and fourteen read routes under `/api/jira` (`/prompt` composes a Run
   session's prompt; `/refs` and `/worktrees` read a mapped repo's git; `/sessions` lists the linked sessions; `/mentions` is the cached list and
-  `/issue/:key/thread` a fresh read of one ticket's comments), plus seventeen guarded POSTs — seven config writes to the Jira settings (`/boards`,
+  `/issue/:key/thread` a fresh read of one ticket's comments), plus eighteen guarded POSTs — eight config writes to the Jira settings (`/boards`,
   `/boards/delete`, `/repos`, since phase 5a
-  `/skills`, `/skills/delete`, `/repo-defaults`, and since the skill-order work `/skills/order`), the two sweeps `/boards/sweep` and `/sweep`, six for mentions (`/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard`, which write the mentions collections in MongoDB, and `/mentions/reply`) and, since phase 3, two writes to Jira itself
+  `/skills`, `/skills/delete`, `/repo-defaults`, since the skill-order work `/skills/order`, and since the per-skill model and effort work `/builtin-models`), the two sweeps `/boards/sweep` and `/sweep`, six for mentions (`/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard`, which write the mentions collections in MongoDB, and `/mentions/reply`) and, since phase 3, two writes to Jira itself
   (`/issue/assign` `{ key }` and `/issue/transition` `{ key, transitionId }`), plus the reply comment `/mentions/reply` posts on a person's click, the only writes this server makes to Jira. A link store of Jira sessions (several
   per ticket, kept in
   MongoDB) sits here too, driven from
@@ -195,8 +195,8 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   the read-only `trackers` route and the tracker sync intervals' reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
   guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`, and the guarded read `POST /api/prs/refresh`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
   cache, the fourteen read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions`, `/issue/:key/thread`, `/statuses`
-  and `/issue/:key/transitions` among them — the Jira settings' seven guarded write routes, `POST /api/jira/boards`,
-  `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order`, in `jira-write.controller.ts`, the mentions POSTs `POST
+  and `/issue/:key/transitions` among them — the Jira settings' eight guarded write routes, `POST /api/jira/boards`,
+  `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete`, `/skills/order` and `/builtin-models`, in `jira-write.controller.ts`, the mentions POSTs `POST
   /api/jira/mentions/sweep` (which only checks now and writes nothing),
   `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft` and `/mentions/draft/discard` (which write the mentions collections), beside the writes to Jira itself,
   `POST /api/jira/issue/assign`, `/issue/transition` and `/mentions/reply` (the reply comment, on a person's click), and the persisted link store `JiraLiveService` (every session linked to a ticket key, live and ended,

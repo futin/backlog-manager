@@ -251,7 +251,7 @@ function isSkillGroup(value: unknown): value is JiraSkillGroup {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
-// Write-side errors and parsers. The writers themselves are `JiraConfigRepository`'s, called by the seven config POST routes under `/api/jira` and nothing else.
+// Write-side errors and parsers. The writers themselves are `JiraConfigRepository`'s, called by the eight config POST routes under `/api/jira` and nothing else.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**

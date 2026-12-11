@@ -1369,7 +1369,7 @@ button.rail-count { cursor: pointer }
    strip, which no longer has the card's clip to round it, takes the top radius itself. */
 .board-card:has(.jira-run-open) { overflow: visible }
 .board-card:has(.jira-run-open) > .board-card-live:first-child { border-radius: 12px 12px 0 0 }
-/* Menu: group headers (sentence case, 11 px floor), 40 px rows with a 28 px tile, label over a quiet sub-line, the preferred row marked at its right end. */
+/* Menu: group headers (sentence case, 11 px floor), 40 px rows with a 28 px tile, label over a quiet sub-line (`ReviewMenu` still marks its default row at the right end, `.jira-run-mark`). */
 .jira-run-head { padding: 8px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--ink3) }
 .jira-run-opt {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px;
@@ -2299,7 +2299,7 @@ button.rail-count { cursor: pointer }
 .jira-setup-trees-head { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--ink3) }
 .jira-setup-trees .jira-wt-list { margin-top: 0 }
 .jira-setup-trees .jira-wt-branch { font-weight: 600; color: var(--ink) }
-/* A skills row (spec §4.4) in the Run menu's shape — tile, text (`.jira-run-text`'s label over sub-line), then `default` or `Make default`, then the ×. */
+/* A skills row (spec §4.4) in the Run menu's shape — tile, text (`.jira-run-text`'s label over sub-line), then its model/effort pair as a quiet span after the command, then the ×. */
 .jira-setup-skill { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: nowrap; gap: 10px; padding: 8px 0 } /* Row at every width: it is later than Settings' phone `.set-row` column reset, and the same specificity, so it wins. */
 .jira-setup-skill .jira-run-text { flex: 1 1 auto }
 .jira-setup-skill .jira-run-label { font-size: 13px; font-weight: 500; color: var(--ink) }
@@ -2316,7 +2316,7 @@ button.rail-count { cursor: pointer }
 .jira-skill-edit { background: var(--strip); border: 1px solid var(--hairline2); border-radius: 12px; padding: 12px; margin: 6px 0 }
 .jira-skill-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100% }
 .jira-skill-edit-title { font-size: 13px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere }
-/* At phone width a skill row's controls (↑ ↓, `Make default`, ×) take ~200 px and crushed the name to an ellipsis of two letters (2026-11-17 ui-verify),
+/* At phone width a skill row's controls (↑ ↓, Edit, ×) take ~150 px and crushed the name to an ellipsis of two letters (2026-11-17 ui-verify),
    so the name takes the first line beside its 28 px tile (+ the row's 10 px gap) and the controls wrap under it, pushed right by the first one. */
 @media (max-width: 700px) {
   .jira-setup-skill { flex-wrap: wrap; row-gap: 4px }

@@ -9,7 +9,7 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  * permission`. It sat on Settings › General › Dispatch until the settings-by-product reorganisation: a default for a Jira card's Run menu belongs with the
  * rest of Jira's setup, and Dispatch's other rows are not Jira's. The card had a `Jira default action` row beside it until the per-skill model and effort
  * (spec 2026-12-11-skill-model-effort-design.md, Removal): Run is one button opening the menu now, so there is no action for a default to point at, and a
- * stored `jiraDefaultAction` is simply never read.
+ * value an old browser blob still holds for it is simply never read.
  *
  * Its scope is `this browser` while the Connection, Boards, Repositories, GitLab and Skills cards here are `this machine`: the value lives in `localStorage`
  * through `useSettings`, not in a file under `~/.backlog-manager/settings/`. The scope line says so, and the band's sub-line names it too, so the page never reads as one storage place.

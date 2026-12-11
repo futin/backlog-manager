@@ -2345,6 +2345,8 @@ it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an inj
 
 ## Launch sheet model/effort pickers seed from Settings, never the last launch
 
+The rule is about the BOARD's sheets. The Jira launch sheet narrows it one step, below, and not toward the last launch: its model and effort seed from the action's stored pair, else Settings.
+
 `dispatchDefaultModel` / `dispatchDefaultEffort` (`client/src/lib/settings.ts`, mirroring the dashboard's own `spawnDefaultModel` / `spawnDefaultEffort`) are
 per-device like every other key there, default to `''` — no pick — and are clamped against the same `MODELS`/`EFFORTS` the sheet renders, so a stored name can
 never be one the selects cannot show. For the model, "no pick" does not mean the CLI decides: `AgentsService` fills `DEFAULT_MODEL` (`shared/agent.ts`, `opus`)
@@ -2367,6 +2369,13 @@ The execute sheet's Finish picker follows the same rule: `executeDefaultFinish` 
 `EXECUTE_FINISHES`, so a stored `'merge'`, a number or a missing key reads as in-place) seeds it on every open and the last launch never does. Its Base select
 is the one place the rule goes further — there is no stored base at all, because a branch name remembered from last week is a ref that may no longer exist, so
 the select opens on the literal `main` and is sent only under PR.
+
+**The Jira launch sheet's model and effort seed from the action's stored pair, else Settings — never the last launch.** A Jira skill carries an optional `model` and
+`effort` (the two built-ins that start a session and the Review bot keep theirs in `jiraBuiltinModels`), set once in Jira › Setup › Skills, so a ticket's `Run` opens
+on what that skill is for — a Sonnet groom, an Opus execute — instead of one global default that suits none of them. Each field is derived the way the permission mode
+is: the pick made in this sheet if any, else the current action's pair, else `dispatchDefaultModel` / `dispatchDefaultEffort`. That is a value somebody wrote down in a
+row they can go and read, the opposite of a sticky pick, and it is why the rule above survives: nothing is remembered from a launch, so a `max` chosen last week still
+cannot ride onto a trivial one. A stored value outside `MODELS` / `EFFORTS` reads as absent and a failed status read degrades to Settings, so the sheet always opens.
 
 The Jira launch sheet seeds Open in, the repository and the branch from the ticket's last linked session (#503), and that is not the sticky pick this section
 rejects. The values are this ticket's own — what the previous session on the same ticket ran with — not a global pick from last week carried onto unrelated
@@ -4038,7 +4047,7 @@ round: `test/tracker/tracker-labels.test.ts` reads the skill's source as text an
 ## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 
 The Jira integration ([spec](../superpowers/specs/2026-10-15-jira-integration-design.md) §2) keeps its boards, saved queries, repository map and skill
-prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults` and `jiraSkills`, one document per entry, plus the `jira-extra` document of the `settings`
+prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels`, one document per entry, plus the `jira-extra` document of the `settings`
 collection for the keys of the old file this code does not know. Until the state moved there it was `~/.backlog-manager/settings/jira.json` (`BM_JIRA_FILE`),
 the fourth file under `settings/` and the first one a person was expected to edit by hand as well as through the server; that file is now only the first-boot
 import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture (the settings-file exception above): read fresh on every
@@ -4054,8 +4063,8 @@ NOT imported as empty and NOT recorded — the import is retried at every boot a
 imported: <reason> — fix the file and restart; nothing was written` (503) — so fixing the file and restarting imports it, while a MISSING file is a fresh install
 (recorded `none`, the store starts empty), and a file that parses to something other than an object is imported with its value kept in `importUnplaced`.
 
-**Seven writers, one contract, and the isolation is by construction.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
-`deleteSkill` and `writeSkillOrder` each touch ONE document — a board by id, one project's paths by key, one path's defaults by path, a skill by id — and leave
+**Eight writers, one contract, and the isolation is by construction.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
+`deleteSkill`, `writeSkillOrder` and `writeBuiltinModels` each touch ONE document — a board by id, one project's paths by key, one path's defaults by path, a skill by id, a built-in's model/effort pair by the built-in — and leave
 every other document untouched, malformed ones and unknown keys on an entry included, so a person's annotation or a newer version's key survives a save made by an
 older one. That is the file writers' "read the RAW file, merge one entry" rule without the read-modify-write: a writer that round-tripped through the reader would
 silently drop every entry the reader warned about (the erasure #270 found, by a quieter road), and with a document per entry there is nothing to round-trip. The
@@ -4643,10 +4652,10 @@ in the choice too, and is a stale sheet, not a wrong branch.
 into `Open session` while the bot's session is live because that session is already working the bot's findings; a skill's session is not, so it holds the gate
 (the reason line names it) without changing what the left half says.
 
-**The group is a field, not a second list.** A skill is `{ id, name, prompt, group }` in the one list: an id space, one order the card slices per group, and a
+**The group is a field, not a second list.** A skill is `{ id, name, prompt, group, model?, effort? }` in the one list: an id space, one order the card slices per group, and a
 group change that keeps the skill's id and position. An existing file needs no migration because an absent `group` reads `run`. The cost is that one id could be
-offered in the wrong menu, which is why every START surface filters by group and why `resolveJiraAction` reads a review id as unknown — a stored
-`jiraDefaultAction` that became a review skill falls back to `execute` rather than opening a menu it does not belong to.
+offered in the wrong menu, which is why every START surface filters by group and why the server's `resolveJiraAction` reads a review id as unknown. (The board's own `jiraDefaultAction` setting, a
+stored id that could become a review skill and fall back to `execute`, was removed with the per-skill model and effort work: `Run ▾` marks no row and opens the menu.)
 
 ## A reply-draft session reads only, and only a person's click posts
 
