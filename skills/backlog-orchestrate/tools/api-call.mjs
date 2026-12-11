@@ -100,6 +100,12 @@ function timeoutText(method, requestPath) {
   );
 }
 
+// The other "outcome unknown" sentence (#760): the API answered the headers, then dropped the connection before the body ended. The same advice as a timeout,
+// for the same reason — this child cannot tell a read from a write, and re-reading first is harmless for a read.
+function droppedText(method, requestPath) {
+  return `the backlog-manager API dropped the connection mid-answer to ${method} ${requestPath} — a write may have landed; re-read before retrying`;
+}
+
 // `AbortSignal.timeout` rejects with a DOMException named `TimeoutError`; anything else reaching a catch below is a transport failure.
 const isTimeout = (e) => e !== null && typeof e === 'object' && e.name === 'TimeoutError';
 
@@ -162,9 +168,12 @@ async function main(argv) {
   try {
     text = await res.text();
   } catch (e) {
-    if (!isTimeout(e)) throw e;
     process.stdout.write('null\n');
-    console.error(timeoutText(method, requestPath));
+    // Not a timeout: the connection died after the headers, before the body ended (#760). It used to be re-thrown — a stack trace, exit 1 and nothing on
+    // stdout, where every other failure prints `null` — and a write may well have landed before the socket went, so it is the timeout's "outcome unknown"
+    // shape and code: orchestrate.mjs's caller already reads 6 as "do not assume". The same case has two hand-kept twins: `skills/backlog/tools/backlog.mjs`
+    // exits 6 with a GET/POST-split sentence, and `skills/jira/tools/jira.mjs` exits 3 (its "server side, may have landed"). Each is pinned by its own suite.
+    console.error(isTimeout(e) ? timeoutText(method, requestPath) : droppedText(method, requestPath));
     return EXIT_TIMEOUT;
   }
   let payload = null;

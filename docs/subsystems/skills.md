@@ -174,6 +174,8 @@ whose items live on GitHub.
 The stack has to be running: there is no offline queue, because a write parked on one laptop would be a second source of truth invisible to every other machine.
 A refused connection is **exit `5`**, a new code, naming the port and both ways to start the stack. A request the API takes and never answers is **exit `6`**,
 after 90 s (`BM_API_TIMEOUT_MS`): a read says `nothing was written`, a write says it may have landed and names the `show <id> --json` to run before retrying.
+An answer whose connection drops after the headers is exit `6` too, with the same split (#760) — `api-call.mjs` prints `null` and exits `6` for it, and
+`jira.mjs` exits `3`, each in its own file's vocabulary.
 
 What each verb does differently, and the six that exist only here:
 
@@ -183,7 +185,7 @@ What each verb does differently, and the six that exist only here:
 | `new`            | `--body <file>` REQUIRED (and refused in files mode); `--kind`, `--from` ride along; prints the id, the url and the URN                            |
 | `show`           | prints the URN, a frontmatter-shaped block, `---`, and **the body** — there is no file to read afterwards. `--json` adds `updatedAt` and the claim |
 | `board`          | `GET /api/items`, filtered to this project's open rows, printed by the same code path                                                              |
-| `move`           | `state`; `--outcome <file>` becomes the closing comment (refused in files mode)                                                                    |
+| `move`           | `state`; `--outcome <file>` becomes the closing comment (refused in files mode); a bare or repeated `--outcome` or any other token is usage exit `1`, no request |
 | `start` / `stop` | the claim protocol. `--as` REQUIRED on `start`; `stop` rediscovers the claim, bills the counters and releases                                      |
 | `heartbeat`      | new — says this session still holds the item; refused (exit `1`) on another session's claim, naming both sessions and, when the claim recorded one, both machines (bug-45, bug-46). Files mode: exit `1` |
 | `abort`          | new — releases a LIVE claim this machine's own dead session left behind (bug-48): refused unless the claim's `host` equals `hostIdentity()` and Claude Code's session registry (`<configDir>/sessions/*.json`) holds no running entry for the holder — and refused as `cannot tell` when that registry is unreadable, malformed, or has no running entry for the aborting session itself (bug-49); a board-dispatched `claude -p` session between turns has no entry either, and reads as gone; releases with `reason: 'aborted'` and no `counters`. A dead claim exits `0` saying the next `start` retires it. Files mode: exit `1`, naming `stop <id> --abandon` |
