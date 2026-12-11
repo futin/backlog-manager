@@ -1912,3 +1912,68 @@ describe('JiraLaunchSheet — run skills only on a non-review sheet', () => {
     expect(tile('A skill')).toHaveAttribute('title', 'no skills on this machine');
   });
 });
+
+/*
+  Model and effort are derived, never seeded (skill-model-effort spec, Launch sheet): the reader's pick, else the CURRENT action's stored pair, else Settings.
+  Settings is `fable`/`xhigh` here so a fallback to it cannot be mistaken for a fallback to `''`.
+*/
+describe('JiraLaunchSheet — model and effort derivation', () => {
+  const S1 = { ...SKILL, id: 's_1', name: 'Sonnet skill', model: 'sonnet', effort: 'low' };
+  const S2 = { ...SKILL, id: 's_2', name: 'Opus skill', model: 'opus', effort: 'max' };
+  const BUILTIN = { execute: { model: 'opus' }, review: { model: 'haiku', effort: 'medium' } };
+  const modelSel = (): HTMLSelectElement => within(dialog()).getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+  const effortSel = (): HTMLSelectElement => within(dialog()).getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
+  const withSettings = (): void => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ dispatchDefaultModel: 'fable', dispatchDefaultEffort: 'xhigh' }));
+  };
+
+  it('preselects the skill\'s pair, and an end-to-end switch re-derives an untouched field from the built-in or Settings', async () => {
+    withSettings();
+    await ready({ initialAction: { skill: 's_1' }, status: { skills: [S1, S2], builtinModels: BUILTIN } });
+    expect(modelSel()).toHaveValue('sonnet');
+    expect(effortSel()).toHaveValue('low');
+    await userEvent.click(tile('End to end'));
+    expect(modelSel()).toHaveValue('opus');
+    expect(effortSel()).toHaveValue('xhigh');
+  });
+
+  it('keeps a pick across a tile switch', async () => {
+    withSettings();
+    await ready({ initialAction: { skill: 's_1' }, status: { skills: [S1, S2], builtinModels: BUILTIN } });
+    await userEvent.selectOptions(modelSel(), 'haiku');
+    await userEvent.click(tile('End to end'));
+    expect(modelSel()).toHaveValue('haiku');
+    await userEvent.click(tile('A skill'));
+    expect(modelSel()).toHaveValue('haiku');
+  });
+
+  it('keeps the explicit default over a skill that stores a model, and sends no model', async () => {
+    withSettings();
+    await ready({ initialAction: { skill: 's_2' }, status: { skills: [S1, S2], builtinModels: BUILTIN } });
+    expect(modelSel()).toHaveValue('opus');
+    await userEvent.selectOptions(modelSel(), '');
+    expect(modelSel()).toHaveValue('');
+    await userEvent.click(startButton());
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(true));
+    expect(dispatchBody()).not.toHaveProperty('model');
+    expect(dispatchBody()).toHaveProperty('effort', 'max');
+  });
+
+  it('shows Settings when the status carries no builtinModels (an old server)', async () => {
+    withSettings();
+    await ready({ status: { builtinModels: undefined } });
+    expect(modelSel()).toHaveValue('fable');
+    expect(effortSel()).toHaveValue('xhigh');
+  });
+
+  it('seeds the review sheet from builtinModels.review', async () => {
+    withSettings();
+    await mount({
+      initialAction: 'review',
+      review: { half: 'fix', mr: { project: 'dev/pay', iid: 15958, sourceBranch: 'PAY-131-x' }, repos: ['/Users/ada/pay'] },
+      status: { builtinModels: BUILTIN }
+    });
+    expect(modelSel()).toHaveValue('haiku');
+    expect(effortSel()).toHaveValue('medium');
+  });
+});
