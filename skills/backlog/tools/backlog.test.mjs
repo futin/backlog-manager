@@ -4411,6 +4411,50 @@ test('API mode: a write the API never answers is exit 6, and says it may have la
   assert.match(out.stderr, /the write may have landed; run `show #31 --json` before retrying/)
 })
 
+// #760: an API that answers the status line and headers, then drops the socket before the body ends. `res.text()` rejects with something that is not a
+// timeout, and before the fix `apiRequest` re-threw it raw: Node printed a stack trace and exited 1 — this file's "the store said no" — so a caller read a
+// write that may have landed as a refusal it could retry. It is exit 6 now, the same "outcome unknown" code a stalled answer gets.
+async function withHalfAnswerApi(fn) {
+  const server = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' })
+      // Destroyed only once the head and the partial body have reached the socket: destroyed sooner, the client sees a reset BEFORE any response, which is
+      // the pre-response exit 5 path and proves nothing about a body cut off mid-way.
+      res.write('{"items":[', () => setTimeout(() => res.socket.destroy(), 20))
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    return await fn(server.address().port)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
+test('API mode: a read whose answer is cut off mid-body is exit 6, says nothing was written, and prints no stack', { timeout: 20_000 }, async () => {
+  const { dir } = trackerFixture()
+  const out = await withHalfAnswerApi((port) => runNode(dir, apiEnv(port), 'board'))
+
+  assert.equal(out.status, 6, out.stderr)
+  assert.match(out.stderr, /dropped the connection mid-answer to GET \/api\/items/)
+  assert.match(out.stderr, /nothing was written/)
+  assert.doesNotMatch(out.stderr, /at .*backlog\.mjs:\d+/)
+  assert.equal(out.stdout, '')
+})
+
+test('API mode: a write whose answer is cut off mid-body is exit 6, and says it may have landed with the show command to check', { timeout: 20_000 }, async () => {
+  const { dir } = trackerFixture()
+  const out = await withHalfAnswerApi((port) => runNode(dir, apiEnv(port, { CLAUDE_CODE_SESSION_ID: 'sess-abc' }), 'start', '31', '--as', 'groom'))
+
+  assert.equal(out.status, 6, out.stderr)
+  assert.match(out.stderr, /dropped the connection mid-answer to POST \/api\/items\/claim/)
+  assert.match(out.stderr, /may have landed/)
+  assert.match(out.stderr, /show #31 --json/)
+  assert.doesNotMatch(out.stderr, /at .*backlog\.mjs:\d+/)
+})
+
 test('API mode: a marker naming a kind this tool cannot write to is exit 1, and makes no request', async () => {
   const { dir, backlog } = trackerFixture()
   fs.writeFileSync(path.join(backlog, 'source.json'), JSON.stringify({ kind: 'gitlab', repo: 'a/b' }))
@@ -4719,6 +4763,42 @@ test('files mode: move --outcome is refused and the item does not move', async (
 
   const out = run(dir, 'move', 'bug-1', 'done', '--outcome', outcomeFile)
   assert.equal(out.status, 1)
+  assert.ok(fs.existsSync(file))
+})
+
+// #760: `move` used to take `argv[i + 1]` after `--outcome` unchecked and skip every other token, so a bare `--outcome` or a misspelled `--outcom f.md`
+// closed a tracker issue with no Outcome comment and exit 0 — the verification record lost with nothing said. Each of these must refuse with the usage
+// and make NO request at all: the refusal is a parse error, decided before the store is even resolved.
+for (const [label, flags, named] of [
+  ['a bare --outcome', ['--outcome'], null],
+  ['--outcome followed by another flag', ['--outcome', '--json'], null],
+  ['a misspelled --outcom', ['--outcom', 'f.md'], /--outcom\b/],
+  ['a repeated --outcome', ['--outcome', 'a.md', '--outcome', 'b.md'], /--outcome/],
+]) {
+  test(`API mode: move with ${label} is usage exit 1 and sends nothing`, async () => {
+    const { dir } = trackerFixture()
+    for (const f of ['a.md', 'b.md', 'f.md']) fs.writeFileSync(path.join(dir, f), 'x\n')
+    const { out, requests } = await withApi({ '/api/items/state': { body: { id: '#31', status: 'done', url: 'u' } } }, async (port) =>
+      await runNode(dir, apiEnv(port), 'move', '#31', 'done', ...flags),
+    )
+
+    assert.equal(out.status, 1, out.stderr)
+    assert.match(out.stderr, /usage: backlog\.mjs move/)
+    if (named !== null) assert.match(out.stderr, named)
+    assert.equal(requests.filter((r) => r.path === '/api/items/state').length, 0)
+    assert.equal(out.stdout, '')
+  })
+}
+
+test('files mode: move with a bare --outcome is usage exit 1 and the item does not move', () => {
+  const { dir, backlog } = backlogFixture()
+  run(dir, 'init')
+  const file = path.join(backlog, 'bugs', 'open', 'bug-1-x.md')
+  fs.writeFileSync(file, '---\nid: bug-1\ntitle: x\ncreated: 2026-09-01\n---\n\nbody\n')
+
+  const out = run(dir, 'move', 'bug-1', 'done', '--outcome')
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /usage: backlog\.mjs move/)
   assert.ok(fs.existsSync(file))
 })
 
