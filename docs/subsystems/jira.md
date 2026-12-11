@@ -359,14 +359,14 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   string `key` and `summary` is dropped rather than blanking the board. A CHANGE of `nudge` — a counter `JiraView` owns and bumps when the Detail dialog
   reports a landed write — asks at once through the same coalesced request, whatever the interval, `off` included (spec §6.1).
 - **The `lib/jira*.ts` modules** are the one home of every derivation the five surfaces print, split by job since #699 — flat, no barrel, no import cycle,
-  and only `jira-api.ts` calls the network. **`lib/jira.ts`** keeps the core: the constants (`JIRA_SWEEP_CALL_CEILING` = 100, `JIRA_429_RED_MS` = 15 min,
+  and only `jira-api.ts` calls the network. **`lib/jira.ts`** keeps the core: the constants (`JIRA_429_RED_MS` = 15 min,
   `JIRA_QUERY_PRESETS`), the columns (`JIRA_COLUMNS`, `columnOf`, `sortForBoard`), the card's crumb (`crumbOf`/`crumbText`), initials, age (`cardAgeStamp`) and
   `browseUrl`. **`jira-lanes.ts`** holds the lanes (`laneBoard` — the one walk of the parent chain, into the lanes in drawing order, the `childrenOf` index and
   each issue's kept parent, `parentOf` — then `laneViews` for the filtered reading, `laneCell` and `LANE_CELL_LIMIT`, `foldProgress` and the modal's
   `modalTree`) and the lane folds' storage (`JIRA_LANE_FOLDS_KEY`, `clampLaneFolds`, `setLaneFold`). **`jira-copy.ts`** holds their sentences (`progressLine`,
   `laneCountText`), the band line (`bandSub`, whose issue and `M parents` counts, `laneParents`, come from the lanes once the list has loaded), a Setup row's
-  sentence (`boardRowLine`) and the failure phrase. **`jira-boards.ts`** holds the chip's CALLS reading (`callsReading`, against `JIRA_SWEEP_CALL_CEILING`,
-  red inside `JIRA_429_RED_MS` of the last 429), the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`,
+  sentence (`boardRowLine`) and the failure phrase. **`jira-boards.ts`** holds `recent429` (red inside `JIRA_429_RED_MS` of the last 429, read by
+  `sweepLine`), the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`,
   `boardsByName`) and `unmappedProjects`; **`jira-filters.ts`** the filters; **`jira-moves.ts`** the transitions a drag or a sheet offers; **`jira-actions.ts`**
   the Run chip's state and the launch sheet's action and mode; **`jira-branch-choice.ts`** the branch choice and `displayPath`; **`jira-api.ts`** every
   HTTP call and its response guard. Nothing in any of them reads a clock: `now` is a required parameter, and every poll or check age goes through `pollAge` (a

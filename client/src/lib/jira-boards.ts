@@ -1,11 +1,11 @@
 import { pollAge } from './tracker';
 import { JIRA_POLL_MS, SYNC_INTERVALS } from '../../../shared/types';
 import type { JiraAccess, JiraBoardStatus, JiraProjectRef, JiraStatusPayload } from '../../../shared/types';
-import { JIRA_429_RED_MS, JIRA_SWEEP_CALL_CEILING } from './jira';
+import { JIRA_429_RED_MS } from './jira';
 
 /**
- * jira-boards.ts — the chip's meters and the board picks: the calls meter, the sweep and poll readings, which board the page opens on, and
- * Setup's board and project lists.
+ * jira-boards.ts — the readings and the board picks: the Connection card's sweep line and its recent-429 test, the poll readings, which board the page
+ * opens on, and Setup's board and project lists.
  *
  * Split out of `lib/jira.ts` (#696), whose file header holds the rules every `lib/jira*.ts` module keeps — above all, nothing reads a clock of
  * its own: `now` is a required parameter wherever an age is printed.
@@ -14,15 +14,14 @@ import { JIRA_429_RED_MS, JIRA_SWEEP_CALL_CEILING } from './jira';
 // ── Meters and picks ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The chip popover's calls meter: how much of `JIRA_SWEEP_CALL_CEILING` the last tick spent (capped at full), and whether Jira refused a call inside
- * `JIRA_429_RED_MS`. An unparseable `last429At` is not red; a stamp in the future (a skewed clock) still is, being no older than the window.
+ * Whether Jira refused a call recently: `true` while `last429At` is younger than `JIRA_429_RED_MS`. `null` (no 429 since start) and a stamp `Date.parse`
+ * cannot read are both `false` — an unreadable stamp says a 429 happened, not when, and red would claim it was recent. A stamp in the future (a skewed
+ * clock) is `true`, being no older than the window. The one reader is `sweepLine`, which reddens the Connection card's 429 clause with it.
  */
-export function callsReading(calls: JiraStatusPayload['calls'], now: number): { fraction: number; red: boolean } {
-  const at = calls.last429At === null ? NaN : Date.parse(calls.last429At);
-  return {
-    fraction: Math.min(calls.sweep / JIRA_SWEEP_CALL_CEILING, 1),
-    red: !Number.isNaN(at) && now - at < JIRA_429_RED_MS
-  };
+export function recent429(last429At: string | null, now: number): boolean {
+  if (last429At === null) return false;
+  const at = Date.parse(last429At);
+  return !Number.isNaN(at) && now - at < JIRA_429_RED_MS;
 }
 
 /**
@@ -37,14 +36,14 @@ export function jiraPollEvery(): string {
 /**
  * The Connection card's last-sweep reading, in the two halves it draws: `lead` — `every <jiraPollEvery()> · 12 calls` while the poller is `armed` (a tick is
  * scheduled; the server's base tick is `JIRA_POLL_MS`), `idle · 12 calls` otherwise — and `rate`, the 429 clause: `last 429 4m ago` (through `pollAge`) or
- * `no 429 since start`, with `red` set by `callsReading`'s own window so this card and the chip's meter agree on when Jira "recently refused". An unparseable
- * `last429At` still says a 429 happened, but not when, and is never red.
+ * `no 429 since start`, with `red` set by `recent429`, so "recently refused" has one definition (`JIRA_429_RED_MS`). An unparseable `last429At` still says
+ * a 429 happened, but not when, and is never red.
  */
 export function sweepLine(armed: boolean, calls: JiraStatusPayload['calls'], now: number): { lead: string; rate: string; red: boolean } {
   const lead = `${armed ? `every ${jiraPollEvery()}` : 'idle'} · ${calls.sweep} ${calls.sweep === 1 ? 'call' : 'calls'}`;
   if (calls.last429At === null) return { lead, rate: 'no 429 since start', red: false };
   const age = pollAge(calls.last429At, now);
-  return { lead, rate: age === null ? 'last 429 at an unknown time' : `last 429 ${age} ago`, red: callsReading(calls, now).red };
+  return { lead, rate: age === null ? 'last 429 at an unknown time' : `last 429 ${age} ago`, red: recent429(calls.last429At, now) };
 }
 
 /**

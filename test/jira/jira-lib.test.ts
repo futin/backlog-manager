@@ -13,7 +13,6 @@ import {
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
   JIRA_QUERY_PRESETS,
-  JIRA_SWEEP_CALL_CEILING,
   cardAgeStamp,
   columnOf,
   crumbOf,
@@ -44,7 +43,7 @@ import {
 } from '../../client/src/lib/jira-api';
 import {
   boardsForSetup,
-  callsReading,
+  recent429,
   jiraPollEvery,
   sweepLine,
   pickBoard,
@@ -483,19 +482,29 @@ describe('initialsOf', () => {
   });
 });
 
-describe('callsReading', () => {
-  it('is the sweep over the ceiling, capped at 1', () => {
-    expect(callsReading({ sweep: 40, last429At: null }, Date.now()).fraction).toBeCloseTo(0.4);
-    expect(callsReading({ sweep: 140, last429At: null }, Date.now()).fraction).toBe(1);
-    expect(JIRA_SWEEP_CALL_CEILING).toBe(100);
-  });
-
+describe('recent429', () => {
   it('is red for a 429 inside the window and not past it', () => {
     const now = Date.now();
     expect(JIRA_429_RED_MS).toBe(15 * MINUTE);
-    expect(callsReading({ sweep: 1, last429At: ago(now, 10 * MINUTE) }, now).red).toBe(true);
-    expect(callsReading({ sweep: 1, last429At: ago(now, 16 * MINUTE) }, now).red).toBe(false);
-    expect(callsReading({ sweep: 1, last429At: null }, now).red).toBe(false);
+    expect(recent429(ago(now, 10 * MINUTE), now)).toBe(true);
+    expect(recent429(ago(now, 16 * MINUTE), now)).toBe(false);
+  });
+
+  it('is not red with no 429 or an unreadable stamp', () => {
+    const now = Date.now();
+    expect(recent429(null, now)).toBe(false);
+    expect(recent429('garbage', now)).toBe(false);
+  });
+
+  it('turns at exactly JIRA_429_RED_MS: one millisecond younger is red, that old is not', () => {
+    const now = Date.now();
+    expect(recent429(ago(now, JIRA_429_RED_MS - 1), now)).toBe(true);
+    expect(recent429(ago(now, JIRA_429_RED_MS), now)).toBe(false);
+  });
+
+  it('is red for a stamp in the future (a skewed clock), being no older than the window', () => {
+    const now = Date.now();
+    expect(recent429(ago(now, -MINUTE), now)).toBe(true);
   });
 });
 
