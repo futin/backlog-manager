@@ -11,6 +11,9 @@ import {
   isSyncInterval,
   type JiraBoard,
   type JiraBoardWrite,
+  type JiraBuiltinModelKey,
+  type JiraBuiltinModelsWrite,
+  type JiraModelEffort,
   type JiraQuery,
   type JiraRepoDefaults,
   type JiraRepoDefaultsWriteResult,
@@ -75,6 +78,8 @@ export interface JiraConfig {
   /** Normalised repo path → its default base and name pattern, each already past Table A / Table E; a path with neither is absent. */
   repoDefaults: Record<string, JiraRepoDefaults>;
   skills: JiraSkill[];
+  /** Each built-in's stored model/effort pair, an unset or out-of-list field left out and a built-in with neither absent; `{}` when nothing is stored. */
+  builtinModels: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>>;
 }
 
 function nonEmptyString(value: unknown): value is string {
@@ -226,6 +231,21 @@ export function readModelEffort(value: unknown): { model?: string; effort?: stri
   return out;
 }
 
+/**
+ * The built-ins' pairs, whole: built-in id → `{ model?, effort? }`. Per entry like every reader here: a key that is not one of the three built-ins that carry a pair
+ * (`reply` has none, and anything else is a hand edit) is skipped, and `readModelEffort` drops a field outside the current lists without costing its sibling; an
+ * entry left with neither is absent. Silent, as `readModelEffort` is — a pair is a preference, never a reason to warn.
+ */
+export function readBuiltinModels(value: unknown): Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> {
+  const out: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> = {};
+  if (!isRecord(value)) return out;
+  for (const key of BUILTIN_MODEL_KEYS) {
+    const pair = readModelEffort(value[key]);
+    if (pair.model !== undefined || pair.effort !== undefined) out[key] = pair;
+  }
+  return out;
+}
+
 function isSkillGroup(value: unknown): value is JiraSkillGroup {
   return value === 'run' || value === 'review';
 }
@@ -268,6 +288,7 @@ const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
 const JIRA_ROOTS_MAX = 20;
 const JIRA_QUERIES_MAX = 10;
 const JIRA_REPO_PATHS_MAX = 10;
+const BUILTIN_MODEL_KEYS: readonly JiraBuiltinModelKey[] = ['execute', 'context', 'review'];
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -326,19 +347,45 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
     return { ok: false, error: `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters` };
   }
   if (body.group !== undefined && !isSkillGroup(body.group)) return { ok: false, error: 'group must be run or review' };
-  // `null` and `''` are the editor's "Settings default": no key, which the writer turns into an `$unset`.
+  const pair = parseModelEffort(body);
+  if (!pair.ok) return pair;
+  const { model, effort } = pair.value;
+  const value: JiraSkillWrite = { name: body.name.trim(), prompt: body.prompt.trim() };
+  if (id !== undefined) value.id = id;
+  if (body.group !== undefined) value.group = body.group;
+  if (model !== undefined) value.model = model;
+  if (effort !== undefined) value.effort = effort;
+  return { ok: true, value };
+}
+
+/**
+ * The `model` / `effort` of a write body, shared by the skills route and the built-ins' one so both answer the same sentences. `null` and `''` are the editor's
+ * "Settings default" and read as absent, like a missing key; anything else must be one of `MODELS` / `EFFORTS`.
+ */
+function parseModelEffort(body: Record<string, unknown>): Parsed<{ model?: string; effort?: string }> {
   const model = body.model === null || body.model === '' ? undefined : body.model;
   const effort = body.effort === null || body.effort === '' ? undefined : body.effort;
   if (model !== undefined && !(typeof model === 'string' && MODELS.includes(model))) return { ok: false, error: `model must be one of ${MODELS.join(', ')}` };
   if (effort !== undefined && !(typeof effort === 'string' && EFFORTS.includes(effort))) {
     return { ok: false, error: `effort must be one of ${EFFORTS.join(', ')}` };
   }
-  const value: JiraSkillWrite = { name: body.name.trim(), prompt: body.prompt.trim() };
-  if (id !== undefined) value.id = id;
-  if (body.group !== undefined) value.group = body.group;
+  const value: { model?: string; effort?: string } = {};
   if (model !== undefined) value.model = model as string;
   if (effort !== undefined) value.effort = effort as string;
   return { ok: true, value };
+}
+
+/**
+ * Validate a `POST /api/jira/builtin-models` body: `builtin` is `execute`, `context` or `review` (400 otherwise — `reply` has no pair), then the pair as the
+ * skills route checks it. The value carries only the keys that are set, so both unset is the writer's delete.
+ */
+export function parseBuiltinModelsWrite(body: unknown): Parsed<JiraBuiltinModelsWrite> {
+  if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
+  const builtin = BUILTIN_MODEL_KEYS.find((k) => k === body.builtin);
+  if (builtin === undefined) return { ok: false, error: 'builtin must be execute, context or review' };
+  const pair = parseModelEffort(body);
+  if (!pair.ok) return pair;
+  return { ok: true, value: { builtin, ...pair.value } };
 }
 
 /**

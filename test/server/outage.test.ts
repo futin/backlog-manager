@@ -37,7 +37,7 @@ import type { OrchestratorRun } from '../../shared/types';
  * is wide. The refusals themselves are asserted by status and by the absence of every outbound call.
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
- *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order; dashboards entries,
+ *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order, builtin-models; dashboards entries,
  *   entries/delete, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
@@ -263,6 +263,7 @@ describe('with Mongo down', () => {
     ['/api/jira/skills', { name: 'Review', prompt: 'Review {key}' }],
     ['/api/jira/skills/delete', { id: 's_0123abcd' }],
     ['/api/jira/skills/order', { ids: [] }],
+    ['/api/jira/builtin-models', { builtin: 'execute', model: 'opus', effort: null }],
     ['/api/dashboards/entries', { entry: { name: 'Pro2', url: 'http://pro2.test:4173', bmUrl: 'http://pro2.test:4322', host: 'pro2' } }],
     ['/api/dashboards/entries/delete', { name: 'Pro' }],
     ['/api/dashboards/home', { label: 'Max' }],

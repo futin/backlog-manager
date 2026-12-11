@@ -18,7 +18,7 @@ afterEach(() => {
   warn.mockRestore();
 });
 
-const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
 
 function put(value: unknown): void {
   current = typeof value === 'string' ? JSON.parse(value) : value;
@@ -47,7 +47,7 @@ describe('config entries — the file as a whole', () => {
     const repos = { PAY: ['/w/payments-api', '/w/payments-web'] };
     const skills = [{ id: 's_0123abcd', name: 'Groom', prompt: '/jira-groom {key}', group: 'run' }];
     put({ boards: [validBoard], repos, skills });
-    expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills });
+    expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills, builtinModels: {} });
     expect(warn).not.toHaveBeenCalled();
   });
 });

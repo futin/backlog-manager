@@ -69,7 +69,7 @@ describe('the import', () => {
     ['a string', 'x']
   ])('a parsed root that is %s imports nothing and keeps the value in importUnplaced', async (_label, root) => {
     await readyStore(app, 'jira', root);
-    expect(await repo.read()).toEqual({ boards: [], repos: {}, repoDefaults: {}, skills: [] });
+    expect(await repo.read()).toEqual({ boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} });
     expect((await unplacedRows()).map((r) => r.reason)).toEqual(['not a JSON object']);
   });
 
