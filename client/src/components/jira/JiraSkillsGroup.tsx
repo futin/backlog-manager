@@ -4,16 +4,26 @@ import type { ReactNode } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useMountedRef } from '../../hooks/useMountedRef';
-import { useSettings } from '../../hooks/useSettings';
-import { jiraSettingOf, resolveJiraAction, skillCommand } from '../../lib/jira-actions';
+import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
+import { skillCommand } from '../../lib/jira-actions';
+import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
-import type { JiraSkill, JiraSkillGroup, JiraSkillOrderWrite, JiraSkillWrite, JiraStatusPayload } from '../../../../shared/types';
+import type {
+  JiraBuiltinModelKey,
+  JiraModelEffort,
+  JiraSkill,
+  JiraSkillGroup,
+  JiraSkillOrderWrite,
+  JiraSkillWrite,
+  JiraStatusPayload
+} from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
 import { GlyphTile } from '../ui/GlyphTile';
 import type { GlyphName } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
+import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
 import { errorOf, postJson } from '../../lib/http';
 
@@ -70,9 +80,14 @@ const GROUP_OPTIONS: { value: JiraSkillGroup; label: string }[] = [
   { value: 'review', label: 'Review' }
 ];
 
+/** The shared selects' options with `''` worded for what it IS here — no flag stored, so a launch falls back to Settings. A mapped copy: the shared constants
+ *  the launch sheets draw keep their own `default` label. */
+const PAIR_MODEL_OPTIONS = MODEL_OPTIONS.map((o) => (o.value === '' ? { ...o, label: 'Settings default' } : o));
+const PAIR_EFFORT_OPTIONS = EFFORT_OPTIONS.map((o) => (o.value === '' ? { ...o, label: 'Settings default' } : o));
+
 const ORDER_HINT = '↑↓ to reorder · order = menu order';
 
-/** The two built-ins, as the Run menu words them (`JiraRunMenu`'s `builtIns`): label, sub-line, glyph. */
+/** The two Run built-ins, as the Run menu words them (`JiraRunMenu`'s `builtIns`): label, sub-line, glyph. */
 const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph: GlyphName }[] = [
   { id: 'execute', label: JIRA_BUILTIN_LABELS.execute, sub: 'Work the ticket end to end', glyph: 'play' },
   { id: 'context', label: JIRA_BUILTIN_LABELS.context, sub: 'A session, you drive', glyph: 'document' }
@@ -88,18 +103,18 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   zero; an empty Review says `No review skills yet.`), the order hint while the group has two or more, the rows, the add row, and the placeholder hint.
  *   One list holds both groups on the server; the card only filters it, so a run skill and a review skill can sit interleaved in the stored order.
  * - **The Run menu's rows** (restyle spec §4.4): a `GlyphTile` (play and document for the two built-ins, sparkle for a skill), the label over a command
- *   sub-line, and on the right `default` on the row `resolveJiraAction(settings.jiraDefaultAction, skills)` names, `Make default` on every other. Under
+ *   sub-line, then the row's model and effort as quiet text after it (`· opus · high`, `· Settings default`, a missing half `default`) — the pair the launch
+ *   sheet preselects. There is no `default` badge or `Make default` chip any more: the pair is what a row says about itself. Under
  *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the menu, the
  *   Dispatch row's options and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
- *   built-in is `Review bot`, the split's left half on an MR, with no default slot — the bot is always that half; no review skill draws one either, because
- *   the default is what a card's split `Run` starts and a review needs an MR.
- *   `Make default` writes `jiraDefaultAction` — the per-BROWSER setting Jira › Setup › Launch defaults shows as `Jira default action` — through `useSettings`; this
- *   card's server scope does not change that, and the stored Jira settings is never touched by it.
+ *   built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
+ *   (no name, template or group: those are code), saved through `POST /api/jira/builtin-models` — `null` for `Settings default`, both null deleting the entry.
+ *   The `jiraDefaultAction` setting is no longer read or written here.
  * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus and a stored default
  *   may already point at, and the confirmation says what is lost — which menu stops offering it, per group — rather than "are you sure". Only one row
  *   asks at a time, and asking closes an open editor. The sub-line is the template's
- *   first word when it is a slash command (`skillCommand`, as the menu draws it); the whole template is the row's title, for a long one.
- * - **↑ and ↓** (2026-11-17 skill-order spec) sit on every skill row before the default slot, never on a built-in — those stay pinned above. A click
+ *   first word when it is a slash command (`skillCommand`, as the menu draws it) in a code span, the pair after it; the whole template is the row's title, for a long one.
+ * - **↑ and ↓** (2026-11-17 skill-order spec) sit on every skill row before the `Edit` chip, never on a built-in — those stay pinned above. A click
  *   swaps the skill with its neighbour and POSTs the WHOLE order to `/api/jira/skills/order`; the server refuses (409) a set that is not exactly what it stores,
  *   so a stale tab cannot drop or invent a skill. The order is built from the DISTINCT ids, first occurrence winning, so a hand-duplicated id is sent once
  *   and its repeated row draws the same arrows as its first. The arrows move a skill WITHIN its group: the group's slice is permuted and written back
@@ -113,7 +128,8 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * - **The add row**: a name field, a template textarea and `Add`, which stays disabled until both hold something after trim. The template is sent trimmed
  *   and otherwise as typed — placeholders are the SERVER's to expand, so this card holds no second parser to drift from it. It adds to the segment
  *   on screen (`group` in the body), and its placeholders are that group's example.
- * - **`Edit`** opens `SkillEditor` in the row's place — inline, not the mock's sheet: a head naming the skill and `Esc cancels`, name (focused on open), template, a `Group` toggle, `Save` / `Cancel`. Save is an
+ * - **`Edit`** opens `SkillEditor` in the row's place — inline, not the mock's sheet: a head naming the skill and `Esc cancels`, name (focused on open), template, a `Group` toggle, `Model` and `Effort` selects (first option `Settings default`, with the hint `preselected on Run · still
+ *   changeable there`), `Save` / `Cancel`. Save is an
  *   update (the id keeps the skill's place); a group change moves it to the other segment, which the card does not follow. A refusal shows in the alert row
  *   and the editor stays. One editor at a time, and Escape cancels it through `useDialogEscape` (see `SkillEditor`).
  * - **Run's hint** names the six placeholders and says what the list does NOT do: a skill has to exist in the repo or the Claude install, and this list only
@@ -153,8 +169,6 @@ export function JiraSkillsGroup() {
   latest.current = { data, readable: !unreadable };
 
   const skills: JiraSkill[] = data?.skills ?? [];
-  const { settings, update } = useSettings();
-  const preferred = jiraSettingOf(resolveJiraAction(settings.jiraDefaultAction, skills));
   const ready = name.trim() !== '' && prompt.trim() !== '';
   const order = [...new Set(skills.map((k) => k.id))];
   // Each distinct id's group, its FIRST row's — the same first-occurrence rule `order` follows, so a hand-duplicated id is one slot in one group.
@@ -203,9 +217,29 @@ export function JiraSkillsGroup() {
 
   /** An update: the id makes the server keep the skill's place in the list, and a changed `group` moves it to the other segment — which this card does not
    *  follow (spec §2), so the editor closes on a segment that no longer draws the row. A refusal leaves the editor open with what was typed. */
-  async function save(skill: JiraSkill, draft: { name: string; prompt: string; group: JiraSkillGroup }): Promise<void> {
-    const body = { id: skill.id, name: draft.name.trim(), prompt: draft.prompt.trim(), group: draft.group } satisfies JiraSkillWrite;
+  async function save(skill: JiraSkill, draft: { name: string; prompt: string; group: JiraSkillGroup; model: string; effort: string }): Promise<void> {
+    // `Settings default` is `''`, which stays OUT of the body: absent and `''` both mean unset to the server, and an update that omits the key clears it.
+    const body = {
+      id: skill.id,
+      name: draft.name.trim(),
+      prompt: draft.prompt.trim(),
+      group: draft.group,
+      ...(draft.model !== '' ? { model: draft.model } : {}),
+      ...(draft.effort !== '' ? { effort: draft.effort } : {})
+    } satisfies JiraSkillWrite;
     if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) setEditing(null);
+  }
+
+  /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
+   *  save reloads the status and the sub-line follows what is stored. */
+  async function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): Promise<void> {
+    // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
+    const body: { builtin: JiraBuiltinModelKey } & Record<keyof JiraModelEffort, string | null> = {
+      builtin,
+      model: draft.model || null,
+      effort: draft.effort || null
+    };
+    if ((await write('/api/jira/builtin-models', body, 'the model and effort were not saved')) && mounted.current) setEditing(null);
   }
 
   async function remove(skill: JiraSkill): Promise<void> {
@@ -260,37 +294,69 @@ export function JiraSkillsGroup() {
   }
 
   /**
-   * One row in the Run menu's shape. `setting` is the string `jiraDefaultAction` stores for it: a built-in's id or the skill's own — or `null` for a row that
-   * can never be the default (the review bot and every review skill: the default is what a card's split `Run` starts, and a review needs an MR), which then
-   * draws neither `default` nor `Make default`.
+   * One row in the Run menu's shape: tile, label, a sub-line, the leading chips and the trailing one. The sub-line is `sub` (the command in a code span for a
+   * skill, prose for a built-in) and then `pair`, the row's model and effort as quiet text — a separate span, so the code span stays the command alone.
    */
   function row(
     key: string,
     label: string,
     sub: string,
     glyph: GlyphName,
-    setting: string | null,
+    pair: { model?: string; effort?: string },
     { title, leading, trailing, code = false }: { title?: string; leading?: ReactNode; trailing?: ReactNode; code?: boolean } = {}
   ) {
-    const isDefault = setting !== null && setting === preferred;
+    const pairText = pairLabel(pair);
     return (
       <div key={key} className="set-row jira-setup-skill" title={title}>
-        <GlyphTile glyph={glyph} tone={isDefault ? 'green' : 'neutral'} />
+        <GlyphTile glyph={glyph} tone="neutral" />
         <span className="jira-run-text">
           <span className="jira-run-label">{label}</span>
-          {sub !== '' && <span className={code ? 'jira-run-sub jira-setup-code' : 'jira-run-sub'}>{sub}</span>}
+          <span className="jira-run-sub">
+            {sub !== '' && <span className={code ? 'jira-setup-code' : undefined}>{sub}</span>}
+            <span>{sub !== '' ? ` · ${pairText}` : pairText}</span>
+          </span>
         </span>
         {leading}
-        {setting === null ? null : isDefault ? (
-          <span className="jira-setup-default">default</span>
-        ) : (
-          <Chip variant="flat" size={28} aria-label={`Make ${label} the default action`} onClick={() => update({ jiraDefaultAction: setting })}>
-            Make default
-          </Chip>
-        )}
         {trailing}
       </div>
     );
+  }
+
+  /** The `Edit` chip of a built-in row, or its editor in the row's place. */
+  function builtinRow(id: JiraBuiltinModelKey, label: string, sub: string, glyph: GlyphName): ReactNode {
+    const editKey = `builtin:${id}`;
+    const pair = data?.builtinModels?.[id] ?? {};
+    if (editing === editKey) {
+      return (
+        <ModelEffortEditor
+          key={editKey}
+          title={label}
+          initial={pair}
+          busy={busy}
+          onSave={(draft) => void saveBuiltin(id, draft)}
+          onCancel={() => {
+            setEditing(null);
+            setError(null);
+          }}
+        />
+      );
+    }
+    const leading = (
+      <Chip
+        variant="flat"
+        size={28}
+        aria-label={`Edit ${label}`}
+        disabled={busy}
+        onClick={() => {
+          setAsking(null);
+          setEditing(editKey);
+          setError(null);
+        }}
+      >
+        Edit
+      </Chip>
+    );
+    return row(editKey, label, sub, glyph, pair, { leading });
   }
 
   const shownRows = skills.flatMap((skill, i) => {
@@ -359,7 +425,7 @@ export function JiraSkillsGroup() {
       </>
     );
     return [
-      row(key, skill.name, skillCommand(skill.prompt) ?? '', 'sparkle', shown === 'run' ? skill.id : null, {
+      row(key, skill.name, skillCommand(skill.prompt) ?? '', 'sparkle', skill, {
         title: skill.prompt,
         leading,
         trailing,
@@ -384,8 +450,8 @@ export function JiraSkillsGroup() {
       </div>
       <div className="jira-run-head">Built in</div>
       {shown === 'run'
-        ? BUILT_INS.map((r) => row(r.id, r.label, r.sub, r.glyph, r.id))
-        : row('review-bot', 'Review bot', 'request a review, or fix what it found', 'robot', null)}
+        ? BUILT_INS.map((r) => builtinRow(r.id, r.label, r.sub, r.glyph))
+        : builtinRow('review', 'Review bot', 'request a review, or fix what it found', 'robot')}
       {shownRows.length > 0 ? (
         <div className="jira-run-head jira-skill-head">
           <span>
@@ -469,7 +535,7 @@ export function JiraSkillsGroup() {
 
 /**
  * The inline editor (spec §2 — inline, not the mock's sheet): drawn in place of the row it edits, the add row's two fields pre-filled, a `Group` toggle with
- * Review's sub-line while Review is pressed, then `Save` / `Cancel`. Its own component so its draft lives and dies with it — a cancelled edit leaves nothing
+ * Review's sub-line while Review is pressed, the `Model` and `Effort` selects, then `Save` / `Cancel`. Its own component so its draft lives and dies with it — a cancelled edit leaves nothing
  * behind for the next one — and so `useDialogEscape` is called exactly while it is open: Escape has one owner (bug-23), and this editor joins the stack as
  * `ui/Confirm` does, a non-dialog entry with no listener of its own, cancelling itself and nothing under it.
  */
@@ -481,12 +547,13 @@ function SkillEditor({
 }: {
   skill: JiraSkill;
   busy: boolean;
-  onSave: (draft: { name: string; prompt: string; group: JiraSkillGroup }) => void;
+  onSave: (draft: { name: string; prompt: string; group: JiraSkillGroup; model: string; effort: string }) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(skill.name);
   const [prompt, setPrompt] = useState(skill.prompt);
   const [group, setGroup] = useState<JiraSkillGroup>(skill.group === 'review' ? 'review' : 'run');
+  const [pair, setPair] = useState(() => knownPair(skill));
   useDialogEscape(onCancel);
   // Focus lands in the editor on open, so a keyboard user is already inside it (Escape works from the first keypress) and the page does not stay put on a
   // button that no longer exists.
@@ -525,8 +592,71 @@ function SkillEditor({
         <Segmented skin="pill" label="Group" value={group} options={GROUP_OPTIONS} disabled={busy} onChange={setGroup} />
         {group === 'review' && <span className="set-hint">Review: shows on an open MR, works on its source branch</span>}
       </div>
+      <ModelEffortFields pair={pair} busy={busy} onChange={setPair} />
       <div className="jira-skill-edit-actions">
-        <Chip variant="ink" size={28} disabled={busy || !ready} onClick={() => onSave({ name, prompt, group })}>
+        <Chip variant="ink" size={28} disabled={busy || !ready} onClick={() => onSave({ name, prompt, group, ...pair })}>
+          Save
+        </Chip>
+        <Chip size={28} disabled={busy} onClick={onCancel}>
+          Cancel
+        </Chip>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The two selects and their hint, shared by the skill editor and the built-in editor so the pair reads the same wherever it is set. `Settings default` is `''`
+ * and means "store nothing"; the hint says what the pair is FOR — the launch sheet preselects it, and the reader can still change it there.
+ */
+function ModelEffortFields({
+  pair,
+  busy,
+  onChange
+}: {
+  pair: { model: string; effort: string };
+  busy: boolean;
+  onChange: (pair: { model: string; effort: string }) => void;
+}) {
+  return (
+    <div className="jira-skill-edit-group">
+      <span className="jira-setup-field-name">Model</span>
+      <Select label="Model" value={pair.model} options={PAIR_MODEL_OPTIONS} disabled={busy} onChange={(model) => onChange({ ...pair, model })} />
+      <span className="jira-setup-field-name">Effort</span>
+      <Select label="Effort" value={pair.effort} options={PAIR_EFFORT_OPTIONS} disabled={busy} onChange={(effort) => onChange({ ...pair, effort })} />
+      <span className="set-hint">preselected on Run · still changeable there</span>
+    </div>
+  );
+}
+
+/**
+ * A built-in's editor: the skill editor's head (`Editing <label>`, `Esc cancels`), then the two selects and `Save` / `Cancel` — no name, template or group, since
+ * a built-in's wording and place are code. The editor's one Escape owner is the `useDialogEscape` call here, as in `SkillEditor`: only one editor is ever open.
+ */
+function ModelEffortEditor({
+  title,
+  initial,
+  busy,
+  onSave,
+  onCancel
+}: {
+  title: string;
+  initial: { model?: string; effort?: string };
+  busy: boolean;
+  onSave: (draft: { model: string; effort: string }) => void;
+  onCancel: () => void;
+}) {
+  const [pair, setPair] = useState(() => knownPair(initial));
+  useDialogEscape(onCancel);
+  return (
+    <div className="set-row set-row-stacked jira-skill-add jira-skill-edit">
+      <div className="jira-skill-edit-head">
+        <span className="jira-skill-edit-title">Editing {title}</span>
+        <span className="set-hint">Esc cancels</span>
+      </div>
+      <ModelEffortFields pair={pair} busy={busy} onChange={setPair} />
+      <div className="jira-skill-edit-actions">
+        <Chip variant="ink" size={28} disabled={busy} onClick={() => onSave(pair)}>
           Save
         </Chip>
         <Chip size={28} disabled={busy} onClick={onCancel}>

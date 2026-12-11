@@ -122,11 +122,14 @@ let boardIssuesAnswer: (id: string) => Promise<Response>;
 let reposAnswer: (body: { project: string; paths: string[] }) => Promise<Response>;
 /* `POST /api/jira/skills` and `/skills/delete`. The defaults do what the server does — store or drop one skill in the status the next `GET /api/jira`
    answers — so a case can watch the card follow its own save. A case that wants a refusal replaces them. */
-let skillsAnswer: (body: { id?: string; name: string; prompt: string; group?: JiraSkillGroup }) => Promise<Response>;
+let skillsAnswer: (body: { id?: string; name: string; prompt: string; group?: JiraSkillGroup; model?: string; effort?: string }) => Promise<Response>;
 let skillsDeleteAnswer: (body: { id: string }) => Promise<Response>;
 /* `POST /api/jira/skills/order`. The default does what the server does — puts the stored skills in the order `ids` names — so a case can watch the card
    follow its own move. A case that wants a refusal replaces it. */
 let skillsOrderAnswer: (body: { ids: string[] }) => Promise<Response>;
+/* `POST /api/jira/builtin-models`. The default does what the server does — stores the pair under the built-in's key (both null deletes it) in the status the
+   next `GET /api/jira` answers. */
+let builtinModelsAnswer: (body: { builtin: 'execute' | 'context' | 'review'; model: string | null; effort: string | null }) => Promise<Response>;
 /* `GET /api/jira` normally answers `statusAnswer`; a case that needs to hold or fail ONE reload sets this, and the router clears it as it answers. */
 let nextStatusRead: (() => Promise<Response>) | null;
 /* `POST /api/jira/repo-defaults`. The default does what the server does — stores the path's two values in the status the next `GET /api/jira` answers (a
@@ -161,7 +164,14 @@ beforeEach(() => {
   skillsAnswer = (body) => {
     // As the server does: a create without `group` stores run, an update without it keeps the stored one, and an update keeps the skill's place.
     const stored = statusAnswer.skills.find((k) => k.id === body.id);
-    const skill: JiraSkill = { id: body.id ?? 's_00000001', name: body.name, prompt: body.prompt, group: body.group ?? stored?.group ?? 'run' };
+    const skill: JiraSkill = {
+      id: body.id ?? 's_00000001',
+      name: body.name,
+      prompt: body.prompt,
+      group: body.group ?? stored?.group ?? 'run',
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.effort ? { effort: body.effort } : {})
+    };
     const skills = stored ? statusAnswer.skills.map((k) => (k.id === skill.id ? skill : k)) : [...statusAnswer.skills, skill];
     statusAnswer = { ...statusAnswer, skills };
     return answer(skill);
@@ -175,6 +185,14 @@ beforeEach(() => {
     const ordered = body.ids.flatMap((id) => stored.filter((k) => k.id === id));
     statusAnswer = { ...statusAnswer, skills: [...ordered, ...stored.filter((k) => !body.ids.includes(k.id))] };
     return answer({ ok: true });
+  };
+  builtinModelsAnswer = (body) => {
+    const builtinModels = { ...statusAnswer.builtinModels };
+    const entry = { ...(body.model !== null && { model: body.model }), ...(body.effort !== null && { effort: body.effort }) };
+    if (Object.keys(entry).length === 0) delete builtinModels[body.builtin];
+    else builtinModels[body.builtin] = entry;
+    statusAnswer = { ...statusAnswer, builtinModels };
+    return answer({ builtin: body.builtin, ...entry });
   };
   nextStatusRead = null;
   defaultsAnswer = (body) => {
@@ -224,6 +242,7 @@ beforeEach(() => {
     if (url === '/api/jira/skills') return skillsAnswer(JSON.parse(String(init?.body)));
     if (url === '/api/jira/skills/delete') return skillsDeleteAnswer(JSON.parse(String(init?.body)));
     if (url === '/api/jira/skills/order') return skillsOrderAnswer(JSON.parse(String(init?.body)));
+    if (url === '/api/jira/builtin-models') return builtinModelsAnswer(JSON.parse(String(init?.body)));
     const issuesOf = /^\/api\/jira\/boards\/([^/]+)\/issues$/.exec(url);
     if (issuesOf !== null) return boardIssuesAnswer(decodeURIComponent(issuesOf[1]));
     if (url.startsWith('/api/jira/boards/')) return answer({ issues: [], polledAt: null });
@@ -1359,6 +1378,128 @@ describe('accessPhrase', () => {
   });
 });
 
+/* ── Model and effort per skill and per built-in (2026-12-11 skill-model-effort spec, mock B) ─────────────────────────────────────────────────── */
+
+describe('the Skills card — model and effort', () => {
+  const PLAN: JiraSkill = { id: 's_0123abd0', name: 'Plan', prompt: '/timify-jira:plan {key}', group: 'run', model: 'opus', effort: 'high' };
+  const sub = (name: string): HTMLElement => labelIn(name).querySelector('.jira-run-sub') as HTMLElement;
+  const modelSelect = (): HTMLSelectElement => within(skillsCard()).getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+  const effortSelect = (): HTMLSelectElement => within(skillsCard()).getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
+  const edit = (name: string): Promise<void> => userEvent.click(within(labelIn(name)).getByRole('button', { name: `Edit ${name}` }));
+
+  it('draws the command as a code span and the pair as a separate quiet span: both, neither, only effort', async () => {
+    const NONE: JiraSkill = { id: 's_0123abd1', name: 'None', prompt: '/a {key}', group: 'run' };
+    const EFFORT: JiraSkill = { id: 's_0123abd2', name: 'Effort only', prompt: '/b {key}', group: 'run', effort: 'high' };
+    statusAnswer = status({ skills: [PLAN, NONE, EFFORT] });
+    await renderSetup();
+    expect(within(sub('Plan')).getByText('/timify-jira:plan').className).toContain('jira-setup-code');
+    expect(within(sub('Plan')).getByText('· opus · high')).toBeInTheDocument();
+    expect(within(sub('Plan')).getByText('· opus · high').className).not.toContain('jira-setup-code');
+    expect(within(sub('None')).getByText('· Settings default')).toBeInTheDocument();
+    expect(within(sub('Effort only')).getByText('· default · high')).toBeInTheDocument();
+  });
+
+  it('a skill with no command draws the pair alone, with no leading separator', async () => {
+    statusAnswer = status({ skills: [{ id: 's_0123abd3', name: 'Free text', prompt: 'do the thing', group: 'run', model: 'sonnet' }] });
+    await renderSetup();
+    expect(sub('Free text').textContent).toBe('sonnet · default');
+    expect(sub('Free text').querySelector('.jira-setup-code')).toBeNull();
+  });
+
+  it('a stored value outside the lists reads as absent', async () => {
+    statusAnswer = status({ skills: [{ id: 's_0123abd4', name: 'Odd', prompt: '/c {key}', group: 'run', model: 'gpt-4', effort: 'high' }] });
+    await renderSetup();
+    expect(within(sub('Odd')).getByText('· default · high')).toBeInTheDocument();
+  });
+
+  it('draws the built-ins’ prose with the pair after it, never a code span', async () => {
+    statusAnswer = status({ skills: [], builtinModels: { execute: { model: 'opus', effort: 'high' }, review: { model: 'sonnet' } } });
+    await renderSetup();
+    expect(sub('Work it end to end').textContent).toBe('Work the ticket end to end · opus · high');
+    expect(sub('Open with the ticket loaded').textContent).toBe('A session, you drive · Settings default');
+    expect(skillsCard().querySelector('.jira-setup-code')).toBeNull();
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: /^Review/ }));
+    expect(sub('Review bot').textContent).toBe('request a review, or fix what it found · sonnet · default');
+  });
+
+  it('a skill editor shows Name, Prompt, Group, then Model and Effort (first option `Settings default`) and the hint; Save posts the pair', async () => {
+    statusAnswer = status({ skills: [GROOM] });
+    await renderSetup();
+    await edit('Groom ticket');
+    const editor = (modelSelect().closest('.jira-skill-edit') as HTMLElement);
+    expect(editor.textContent).toContain('preselected on Run · still changeable there');
+    expect([...modelSelect().options].map((o) => o.textContent)).toEqual(['Settings default', 'opus', 'sonnet', 'haiku', 'fable']);
+    expect([...effortSelect().options].map((o) => o.textContent)).toEqual(['Settings default', 'low', 'medium', 'high', 'xhigh', 'max']);
+    const order = [...editor.querySelectorAll('input, textarea, button, select')].map((e) => e.getAttribute('aria-label') ?? e.textContent);
+    expect(order.indexOf('Model')).toBeGreaterThan(order.indexOf('Edited skill prompt template'));
+    expect(order.indexOf('Model')).toBeLessThan(order.indexOf('Save'));
+    await userEvent.selectOptions(modelSelect(), 'sonnet');
+    await userEvent.selectOptions(effortSelect(), 'medium');
+    await userEvent.click(within(editor).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(skillPosts()).toHaveLength(1));
+    expect(skillPosts()[0]).toMatchObject({ id: 's_0123abcd', model: 'sonnet', effort: 'medium' });
+  });
+
+  it('choosing Settings default posts no model key, and the editor opens on the stored pair', async () => {
+    statusAnswer = status({ skills: [PLAN] });
+    await renderSetup();
+    await edit('Plan');
+    expect(modelSelect().value).toBe('opus');
+    expect(effortSelect().value).toBe('high');
+    await userEvent.selectOptions(modelSelect(), '');
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(skillPosts()).toHaveLength(1));
+    expect('model' in skillPosts()[0]).toBe(false);
+    expect(skillPosts()[0]).toMatchObject({ effort: 'high' });
+  });
+
+  it('an out-of-list stored model opens the editor on Settings default', async () => {
+    statusAnswer = status({ skills: [{ ...PLAN, model: 'gpt-4' }] });
+    await renderSetup();
+    await edit('Plan');
+    expect(modelSelect().value).toBe('');
+  });
+
+  it.each([
+    ['Work it end to end', 'execute'],
+    ['Open with the ticket loaded', 'context']
+  ] as const)('%s has an Edit chip whose editor is the head and the two selects only; Save posts the built-in pair', async (label, key) => {
+    statusAnswer = status({ skills: [] });
+    await renderSetup();
+    await edit(label);
+    const head = within(skillsCard()).getByText(`Editing ${label}`);
+    expect(head).toBeInTheDocument();
+    expect(within(skillsCard()).getByText('Esc cancels')).toBeInTheDocument();
+    expect(within(skillsCard()).queryByRole('textbox', { name: 'Edited skill name' })).toBeNull();
+    expect(within(skillsCard()).queryByRole('textbox', { name: 'Edited skill prompt template' })).toBeNull();
+    expect(within(skillsCard()).queryByText('Group')).toBeNull();
+    expect(within(skillsCard()).getByText('preselected on Run · still changeable there')).toBeInTheDocument();
+    await userEvent.selectOptions(modelSelect(), 'haiku');
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(posts('/api/jira/builtin-models')).toHaveLength(1));
+    expect(JSON.parse(String(posts('/api/jira/builtin-models')[0].init?.body))).toEqual({ builtin: key, model: 'haiku', effort: null });
+    await waitFor(() => expect(sub(label).textContent).toContain('haiku · default'));
+    expect(within(skillsCard()).queryByText(`Editing ${label}`)).toBeNull();
+  });
+
+  it('the Review bot has an Edit chip posting the `review` key, and Escape cancels without a write', async () => {
+    statusAnswer = status({ skills: [], builtinModels: { review: { model: 'opus', effort: 'low' } } });
+    await renderSetup();
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: /^Review/ }));
+    await edit('Review bot');
+    expect(modelSelect().value).toBe('opus');
+    await userEvent.keyboard('{Escape}');
+    expect(within(skillsCard()).queryByText('Editing Review bot')).toBeNull();
+    expect(posts('/api/jira/builtin-models')).toHaveLength(0);
+    await edit('Review bot');
+    await userEvent.selectOptions(modelSelect(), '');
+    await userEvent.selectOptions(effortSelect(), '');
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(posts('/api/jira/builtin-models')).toHaveLength(1));
+    expect(JSON.parse(String(posts('/api/jira/builtin-models')[0].init?.body))).toEqual({ builtin: 'review', model: null, effort: null });
+  });
+});
+
 /* ── Skills (Jira phase 5; spec §6.4; DESIGN.md §8.9.3) ──────────────────────────────────────────────────────────────────────────────────────── */
 
 const GROOM: JiraSkill = { id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' };
@@ -1403,21 +1544,15 @@ describe('the Skills card', () => {
     expect(within(skillsCard()).queryByText(/^No .* skills yet\.$/)).toBeNull();
   });
 
-  it('marks `default` on the row the setting resolves to and `Make default` on the others; a pick writes the setting', async () => {
-    statusAnswer = status({ skills: [GROOM, SUMMARISE] });
+  it('draws neither a `Make default` chip nor a `default` badge on any row of either group (the pair replaced them)', async () => {
+    statusAnswer = status({ skills: [GROOM, SUMMARISE, { ...REVIEW, group: 'review' }] });
     await renderSetup();
-    const rowOf = (name: string): HTMLElement => labelIn(name) as HTMLElement;
-    expect(within(rowOf('Work it end to end')).getByText('default')).toBeInTheDocument();
-    expect(within(rowOf('Work it end to end')).queryByRole('button', { name: /^Make/ })).toBeNull();
-    expect(within(rowOf('Groom ticket')).getByText('Make default')).toBeInTheDocument();
-
-    await userEvent.click(within(rowOf('Groom ticket')).getByRole('button', { name: 'Make Groom ticket the default action' }));
-    expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('s_0123abcd');
-    expect(within(rowOf('Groom ticket')).getByText('default')).toBeInTheDocument();
-    expect(within(rowOf('Work it end to end')).getByText('Make default')).toBeInTheDocument();
-
-    await userEvent.click(within(rowOf('Open with the ticket loaded')).getByRole('button', { name: /^Make .* the default action$/ }));
-    expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').jiraDefaultAction).toBe('context');
+    expect(within(skillsCard()).queryByText('Make default')).toBeNull();
+    expect(within(skillsCard()).queryByText('default')).toBeNull();
+    expect(skillsCard().querySelector('.jira-setup-default')).toBeNull();
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: /^Review/ }));
+    expect(within(skillsCard()).queryByText('Make default')).toBeNull();
+    expect(within(skillsCard()).queryByText('default')).toBeNull();
   });
 
   it('sits in the right-hand column, apart from the Boards card (the Connection banner is above both columns)', async () => {
@@ -1564,13 +1699,12 @@ describe('the Skills card', () => {
       for (const name of ['Work it end to end', 'Open with the ticket loaded']) {
         expect(within(labelIn(name)).queryAllByRole('button', { name: /^Move / })).toHaveLength(0);
       }
-      // The arrows and `Edit` sit before the default slot, so `Make default` and × keep their places.
+      // The arrows and `Edit` sit before the ×, which keeps its place.
       const order = Array.from(labelIn('Groom ticket').querySelectorAll('button')).map((b) => b.getAttribute('aria-label'));
       expect(order).toEqual([
         'Move Groom ticket up',
         'Move Groom ticket down',
         'Edit Groom ticket',
-        'Make Groom ticket the default action',
         'Remove Groom ticket'
       ]);
     });
@@ -1804,20 +1938,16 @@ describe('the Skills card, Run and Review apart', () => {
     expect(move('Move Investigate a bug down')).toBeEnabled();
     expect(move('Move Research a spike up')).toBeEnabled();
     expect(move('Move Research a spike down')).toBeDisabled();
-    expect(within(labelIn('Plan the ticket')).getByText('Make default')).toBeInTheDocument();
   });
 
-  it('Review draws the bot built-in without `Make default`, `Your review skills · 2`, R1 and R2 with no `Make default`, and the Fills-in hint', async () => {
+  it('Review draws the bot built-in, `Your review skills · 2`, R1 and R2, and the Fills-in hint', async () => {
     statusAnswer = status({ skills: MIXED });
     await renderSetup();
     await showReview();
     expect(skillNames()).toEqual(['Review bot', 'Claude code review', 'MR review loop']);
     expect(within(labelIn('Review bot')).getByText('request a review, or fix what it found')).toBeInTheDocument();
-    for (const name of ['Review bot', 'Claude code review', 'MR review loop']) {
-      expect(within(labelIn(name)).queryByText('Make default')).toBeNull();
-      expect(within(labelIn(name)).queryByText('default')).toBeNull();
-    }
-    expect(within(labelIn('Review bot')).queryByRole('button', { name: /^(Remove|Edit|Move) / })).toBeNull();
+    expect(within(labelIn('Review bot')).queryByRole('button', { name: /^(Remove|Move) / })).toBeNull();
+    expect(within(labelIn('Review bot')).getByRole('button', { name: 'Edit Review bot' })).toBeInTheDocument();
     expect(within(skillsCard()).getByText('Built in')).toBeInTheDocument();
     expect(within(skillsCard()).getByText('Your review skills · 2')).toBeInTheDocument();
     expect(within(skillsCard()).getByText('↑↓ to reorder · order = menu order')).toBeInTheDocument();

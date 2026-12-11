@@ -2302,7 +2302,6 @@ button.rail-count { cursor: pointer }
 .jira-setup-skill { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: nowrap; gap: 10px; padding: 8px 0 } /* Row at every width: it is later than Settings' phone `.set-row` column reset, and the same specificity, so it wins. */
 .jira-setup-skill .jira-run-text { flex: 1 1 auto }
 .jira-setup-skill .jira-run-label { font-size: 13px; font-weight: 500; color: var(--ink) }
-.jira-setup-default { flex: none; font-size: 11px; color: var(--ink3) }
 .jira-setup-move { flex: none; display: flex; gap: 4px } /* The ↑/↓ pair keeps its 28 px chips whole and close: the row's 10 px gap would split them. */
 .jira-setup-skill .jira-setup-x { margin-left: 0 }
 /* Setup › Skills' Run | Review halves (2026-11-20 review-skills spec §2, mock Review-Skills.dc.html): the group head carries the order hint on its right, as

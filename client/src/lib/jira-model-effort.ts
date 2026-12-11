@@ -1,4 +1,5 @@
 import type { JiraAction, JiraModelEffort, JiraSkill, JiraStatusPayload } from '../../../shared/types';
+import { EFFORTS, MODELS } from '../../../shared/agent';
 import type { Settings } from './settings';
 
 /**
@@ -36,4 +37,22 @@ export function deriveModelEffort(
     model: picked.model ?? actionPair.model ?? settings.dispatchDefaultModel,
     effort: picked.effort ?? actionPair.effort ?? settings.dispatchDefaultEffort
   };
+}
+
+/**
+ * A stored pair as the Skills card reads it: a value outside `MODELS`/`EFFORTS` (a hand-edited file, an alias a later build dropped) reads as ABSENT, so the
+ * row and the editor fall back to `Settings default` for that field alone and never claim a pick the launch could not make.
+ */
+export function knownPair(pair: JiraModelEffort): { model: string; effort: string } {
+  return {
+    model: pair.model !== undefined && MODELS.includes(pair.model) ? pair.model : '',
+    effort: pair.effort !== undefined && EFFORTS.includes(pair.effort) ? pair.effort : ''
+  };
+}
+
+/** The pair as the row's quiet sub-line says it: `opus · high`, a missing half `default`, both missing `Settings default` (the sentence, not two words). */
+export function pairLabel(pair: JiraModelEffort): string {
+  const { model, effort } = knownPair(pair);
+  if (model === '' && effort === '') return 'Settings default';
+  return `${model || 'default'} · ${effort || 'default'}`;
 }
