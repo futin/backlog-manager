@@ -65,10 +65,14 @@ are in the PR, so a diff against local base would judge less than GitHub will me
 `{ "lowRisk": bool, "category": "docs" | "tests" | "patch" | null, "reason": string, "files": n, "lines": n }`, and exits 0 for either verdict (non-zero
 only for a usage error). A failed fetch or any git failure is a `lowRisk: false` verdict with the git error as its reason, not a crash.
 
-**Ignored before classifying: every entry under the tree's top-level `backlog/`.** On a files project execute's own commit appends the Outcome and moves
-`backlog/<type>/open/<x>.md` to `done/` (pr-mode §5–6) — a rename, which would otherwise make every files-project PR not low-risk and eat the patch budget.
-That is the skill's own bookkeeping, not the change under review. Execute never edits another item's plan, so ignoring `backlog/` cannot let a plan skip
-`plan-review` (a groom's concern, and groom has no low-risk path). A diff that is empty once `backlog/` is ignored is `empty diff`, not low-risk.
+**Ignored before classifying: item files under the tree's top-level `backlog/`, and nothing else there.** On a files project execute's own commit appends
+the Outcome and moves `backlog/<type>/open/<x>.md` to `done/` (pr-mode §5–6) — a rename, which would otherwise make every files-project PR not low-risk and
+eat the patch budget. That is the skill's own bookkeeping, not the change under review. An item file is `backlog/<bugs|ideas|tasks|refactors>/<open|done>/<name>.md`
+or `backlog/out-of-scope/<name>.md`, `<name>` a single segment (the leaf directories `backlog.mjs`'s `LEAF_DIRS` defines); a rename is ignored only when both
+ends are item files. Execute never edits another item's plan, so ignoring item files cannot let a plan skip `plan-review` (a groom's concern, and groom has
+no low-risk path). Every other path under `backlog/` is **never low-risk** (the deny list below): the store holds config as well as items —
+`backlog/verify.json` (the commands every run verifies with) and `backlog/source.json` (where the items live) — and changing either changes how every later
+run behaves (#759). A diff that is empty once item files are ignored is `empty diff`, not low-risk.
 
 The rules must hold on **any registered project**, not only this repo — so this does not reuse `scripts/ci-scope.mjs`, whose prefixes are this repo's.
 
@@ -91,7 +95,7 @@ checked in this order:
    `*_test.*` or `test_*.*`. No size limit. Docs files may be mixed in (a test plus its README change is still tests). Exception: a test-runner config file
    (`jest.config.*`, `vitest.config.*`, `playwright.config.*`, `pytest.ini`, `conftest.py`, `setup*.ts` under a test dir) is not a test file — it changes
    how every suite runs.
-3. **patch** — a small change of any kind, judged over the **whole** diff (after `backlog/` is ignored): at most **3 files** in total and at most **40
+3. **patch** — a small change of any kind, judged over the **whole** diff (after `backlog/` item files are ignored): at most **3 files** in total and at most **40
    changed lines** in total (added + deleted summed over every file's numstat), and no added file. Every file counts toward both limits, docs and test files
    included, and an added file of any kind — a new test included — fails patch. A diff that mixes code with docs or tests is only ever a patch, since it
    cannot be docs or tests. Worked example: `src/a.ts` 12+3, `src/b.ts` 4+1, `README.md` 10+0 → 3 files, 30 lines → patch. Add `test/a.test.ts` 5+0 as an
@@ -100,8 +104,9 @@ checked in this order:
 Denied anywhere (any one makes the whole diff not low-risk, whichever category it would otherwise be): package manifests and lockfiles (`package.json`,
 `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `pyproject.toml`, `poetry.lock`, `requirements*.txt`,
 `Gemfile*`, `composer.*`), CI and container config (`.github/**`, `.gitlab-ci.yml`, `Dockerfile*`, `docker-compose*.yml`), migrations (any path segment
-`migrations` or `migrate`), env and secrets files (`.env*`), and the tree's `.claude/` and `skills/`. Depth: the file names match at any depth (a nested
-`packages/x/package.json` is denied); `.github/`, `.claude/` and `skills/` match only at the top level of the tree; `migrations`/`migrate` and `.env*`
+`migrations` or `migrate`), env and secrets files (`.env*`), the tree's `.claude/` and `skills/`, and whatever under the tree's `backlog/` is not an item file
+(`verify.json`, `source.json`, the store's `README.md`). Depth: the file names match at any depth (a nested `packages/x/package.json` is denied); `.github/`,
+`.claude/`, `skills/` and `backlog/` match only at the top level of the tree; `migrations`/`migrate` and `.env*`
 match as any path segment.
 
 The deny list is checked **before** the docs and tests rules — that order is part of the contract.
@@ -204,7 +209,7 @@ one file's. A git failure → `git: <first line of git's stderr>`.
   in docs and tests.
 - Explicit `--auto-merge` wins over the low-risk flag; the low-risk flag only ever adds auto-merge, never removes it.
 - Low-risk implies **both** auto-merge and fix, as the user asked — there is no "low-risk auto-merge without fix".
-- Diff judged against `origin/<base>` after a fetch, not local `<base>`; `backlog/` ignored; `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` never docs.
+- Diff judged against `origin/<base>` after a fetch, not local `<base>`; `backlog/` item files ignored, every other `backlog/` path (`verify.json`, `source.json`) never low-risk; `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` never docs.
 - Flag named `--low-risk-auto-merge` (old skills cannot misread it as `--auto-merge`); `FINISH_FLAG` extended.
 - Tick: one machine-wide switch; flag omitted when the lock TTL is under 180 min; a timeout kill during the wait is an accepted `failed`; an execute tick that opened a PR is `ok` whatever auto-merge did.
 - Verdict taken once, before arming. A fix round that grows the diff past the limits does not disarm: the fix loop exists to make the same change land, and
