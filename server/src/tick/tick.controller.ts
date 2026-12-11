@@ -3,9 +3,9 @@ import { isAbsolute } from 'node:path';
 
 import { SameOriginPostGuard } from '../origin.guard';
 import { TickFileUnreadable } from './tick-breaker.util';
-import { TickService, type TickConfigPatch } from './tick.service';
-import { TICK_USAGE_LIMITS } from '../../../shared/types';
-import type { TicksPayload } from '../../../shared/types';
+import { TickService } from './tick.service';
+import { TICK_CONFIG_KEYS, TICK_USAGE_LIMITS } from '../../../shared/types';
+import type { TickConfigKey, TickConfigPatch, TicksPayload } from '../../../shared/types';
 
 /**
  * The tick breaker's three routes (spec `2026-10-22-tick-breaker-design.md`, "Server"). `GET /api/ticks` is read-only and unguarded like every other GET;
@@ -16,16 +16,26 @@ import type { TicksPayload } from '../../../shared/types';
  * `maxPrs` (#378), the boolean `lowRiskAutoMerge` and `maxUsage` (an integer 1-100 or null), and a present number that is not an integer, or a present flag
  * that is not a boolean, is a 400 naming it BEFORE any clamping (the file reader's "non-integer reads as the default" is a rule for a hand-edited file, not an
  * excuse to accept `"7"` from a client); a body carrying none of the five is a 400 `nothing to set`, and an unknown key beside a known one is ignored.
+ * The five keys are `TICK_CONFIG_KEYS` (`shared/types.ts`, #778), the one list the client's `TickConfigPatch` is built from too, and `KIND` below says how
+ * each is checked — a `Record` over the key type, so a key added to the shared list is a compile error here until it is given a check.
  * `project` must be a string holding an absolute path before it is ever looked up. Status order: a malformed request is a 400, an unknown project a 404, an
  * unreadable `tick.json` a 409 naming the file.
  */
 
-/** The keys `POST /api/ticks/config` sets, in the order a 400 checks them. */
-const CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs'] as const;
-/** The one boolean key: a literal `true`/`false` or a 400 — never truthiness, so `"true"` and `1` are refused rather than stored. */
-const FLAG_KEY = 'lowRiskAutoMerge' as const;
-/** The usage cap: an integer 1-100 or `null` (off), else a 400 — checked strictly here, never clamped, like the three integers. */
-const USAGE_KEY = 'maxUsage' as const;
+/**
+ * How each settable key is checked, walked in `TICK_CONFIG_KEYS` order so the first bad key a body carries is the one its 400 names:
+ * - `integer` — a number that is an integer, else `<key> must be an integer` (clamping into range is `writeTickFile`'s, after this);
+ * - `flag` — a literal `true`/`false`, else `<key> must be a boolean` — never truthiness, so `"true"` and `1` are refused rather than stored;
+ * - `usage` — an integer 1-100 or `null` (off), else a 400 naming the range — checked strictly here, never clamped, like the three integers.
+ */
+const KIND: Record<TickConfigKey, 'integer' | 'flag' | 'usage'> = {
+  haltAfter: 'integer',
+  maxPlans: 'integer',
+  maxPrs: 'integer',
+  lowRiskAutoMerge: 'flag',
+  maxUsage: 'usage',
+};
+
 @Controller('api/ticks')
 export class TickController {
   constructor(private readonly ticks: TickService) {}
@@ -41,22 +51,25 @@ export class TickController {
   config(@Body() body: unknown): TicksPayload {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpException({ error: 'bad body' }, 400);
     const patch: TickConfigPatch = {};
-    for (const key of CONFIG_KEYS) {
+    for (const key of TICK_CONFIG_KEYS) {
       if (!Object.hasOwn(body, key)) continue;
       const v = (body as Record<string, unknown>)[key];
-      if (typeof v !== 'number' || !Number.isInteger(v)) throw new HttpException({ error: `${key} must be an integer` }, 400);
-      patch[key] = v;
-    }
-    if (Object.hasOwn(body, FLAG_KEY)) {
-      const v = (body as Record<string, unknown>)[FLAG_KEY];
-      if (typeof v !== 'boolean') throw new HttpException({ error: `${FLAG_KEY} must be a boolean` }, 400);
-      patch[FLAG_KEY] = v;
-    }
-    if (Object.hasOwn(body, USAGE_KEY)) {
-      const v = (body as Record<string, unknown>)[USAGE_KEY];
-      const ok = v === null || (typeof v === 'number' && Number.isInteger(v) && v >= TICK_USAGE_LIMITS.min && v <= TICK_USAGE_LIMITS.max);
-      if (!ok) throw new HttpException({ error: `${USAGE_KEY} must be an integer ${TICK_USAGE_LIMITS.min}–${TICK_USAGE_LIMITS.max} or null` }, 400);
-      patch[USAGE_KEY] = v as number | null;
+      switch (KIND[key]) {
+        case 'integer':
+          if (typeof v !== 'number' || !Number.isInteger(v)) throw new HttpException({ error: `${key} must be an integer` }, 400);
+          break;
+        case 'flag':
+          if (typeof v !== 'boolean') throw new HttpException({ error: `${key} must be a boolean` }, 400);
+          break;
+        case 'usage': {
+          const ok = v === null || (typeof v === 'number' && Number.isInteger(v) && v >= TICK_USAGE_LIMITS.min && v <= TICK_USAGE_LIMITS.max);
+          if (!ok) throw new HttpException({ error: `${key} must be an integer ${TICK_USAGE_LIMITS.min}–${TICK_USAGE_LIMITS.max} or null` }, 400);
+          break;
+        }
+      }
+      // Each branch above proved `v` is the type `TickConfig[key]` holds; TypeScript cannot carry that proof across a `switch` on a lookup, so the one cast
+      // is here rather than one per branch.
+      (patch as Record<TickConfigKey, unknown>)[key] = v;
     }
     if (Object.keys(patch).length === 0) throw new HttpException({ error: 'nothing to set' }, 400);
     return this.guarded(() => this.ticks.setConfig(patch));

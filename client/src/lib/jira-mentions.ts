@@ -3,9 +3,9 @@
  * themselves — the mentions reads and writes, the reply, the sweep and the thread read — moved to `jira-api.ts` in #696, the one `lib/jira*.ts` module that
  * calls the network; they read this file's guards and `JiraMentionsFailure`.
  *
- * No React. One `JiraMentionsFailure` shape for every refusal so the page reads one thing: the sweep's two refusals (409, 429) keep the board sweep's
- * `{ message }` body (a 429 adds `retryAt`, the end of the wait, which the page words as "Jira asked to wait until HH:MM"), the other routes answer `{ error
- * }`.
+ * No React. One `JiraMentionsFailure` shape for every refusal so the page reads one thing: every route answers `{ error }`, and the sweep's
+ * two refusals (409, 429) are the board sweep's `SweepRefusal` — a 429 adds `retryAt`, the end of the wait, which the page words as "Jira asked to wait
+ * until HH:MM".
  *
  * Since Task 8 it is also the one home of every derivation the Mentions page prints (board.md: "every derivation has one home in `lib/`"): the stored view
  * and Show-dismissed keys with their guards, the List's rows and search, the excerpt split around the user's own `@`, and the band's sub-line. Since Task 10
@@ -26,7 +26,8 @@ import {
   type JiraMentionsConfigured,
   type JiraMentionsPayload,
   type JiraThreadComment,
-  type JiraThreadPayload
+  type JiraThreadPayload,
+  type SweepRefusal
 } from '../../../shared/types';
 
 export interface JiraMentionsFailure {
@@ -94,11 +95,10 @@ function isMention(v: unknown): boolean {
   );
 }
 
-/** The sentence and wait-end of a refusal body: `{ message }` (the sweep) first, then `{ error }`, then `fallback`. */
+/** The sentence and wait-end of a refusal body: `{ error }` through `errorOf`, else `fallback`, and a sweep 429's `retryAt`. */
 export function failureOfMentions(status: number, body: unknown, fallback: string): JiraMentionsFailure {
-  const rec = typeof body === 'object' && body !== null ? (body as { message?: unknown; retryAt?: unknown }) : {};
-  const message = typeof rec.message === 'string' && rec.message !== '' ? rec.message : errorOf(body, fallback);
-  return { message, retryAt: typeof rec.retryAt === 'string' ? rec.retryAt : null, status };
+  const rec = typeof body === 'object' && body !== null ? (body as Partial<Record<keyof SweepRefusal, unknown>>) : {};
+  return { message: errorOf(body, fallback), retryAt: typeof rec.retryAt === 'string' ? rec.retryAt : null, status };
 }
 
 export const asMentionsFailure = (e: unknown): JiraMentionsFailure =>

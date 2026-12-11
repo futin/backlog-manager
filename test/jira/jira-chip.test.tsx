@@ -228,7 +228,7 @@ describe('the popover', () => {
     renderChip(status());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 429, body: { message: 'slow down', retryAt: '2026-09-18T12:05:00Z' } }));
+    await act(async () => answer({ ok: false, status: 429, body: { error: 'slow down', retryAt: '2026-09-18T12:05:00Z' } }));
     expect(screen.getByText(/^Jira asked to wait until \d\d:\d\d$/)).toBeInTheDocument();
     expect(reloadMock).not.toHaveBeenCalled();
     expect(syncNow()).toBeEnabled();
@@ -238,7 +238,7 @@ describe('the popover', () => {
     renderChip(status());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'Jira is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'Jira is not being polled' } }));
     expect(syncNow()).toBeDisabled();
     expect(syncNow()).toHaveAttribute('title', 'Jira is not being polled');
   });
@@ -247,7 +247,7 @@ describe('the popover', () => {
     renderChip(status());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 429, body: { message: 'slow down', retryAt: new Date(NOW + 60_000).toISOString() } }));
+    await act(async () => answer({ ok: false, status: 429, body: { error: 'slow down', retryAt: new Date(NOW + 60_000).toISOString() } }));
     expect(screen.getByText(/^Jira asked to wait until/)).toBeInTheDocument();
     act(() => {
       jest.advanceTimersByTime(61_000);
@@ -259,7 +259,7 @@ describe('the popover', () => {
     const { update } = renderChip(status());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'Jira is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'Jira is not being polled' } }));
     update(status());
     expect(syncNow()).toBeDisabled();
     update(status({ armed: false }));
@@ -443,7 +443,7 @@ describe('the Mentions row', () => {
   it('words a refused 429 press as Jira asked to wait, and holds the icon off until then with that tooltip', async () => {
     await open(summary());
     await user.click(icon());
-    await act(async () => answer({ ok: false, status: 429, body: { message: 'rate limited', retryAt: new Date(NOW + 150_000).toISOString() } }));
+    await act(async () => answer({ ok: false, status: 429, body: { error: 'rate limited', retryAt: new Date(NOW + 150_000).toISOString() } }));
     expect(within(row()).getByText('Jira asked to wait until 12:02')).toBeInTheDocument();
     expect(icon()).toBeDisabled();
     expect(icon()).toHaveAttribute('title', 'Jira asked to wait until 12:02');
@@ -452,7 +452,7 @@ describe('the Mentions row', () => {
   it('words a refused 409 press in red as the server said it', async () => {
     await open(summary());
     await user.click(icon());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'Jira is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'Jira is not being polled' } }));
     expect(within(row()).getByText('Jira is not being polled')).toHaveClass('jira-setup-failure');
     expect(icon()).toBeEnabled();
   });
@@ -478,7 +478,7 @@ describe('the Mentions row', () => {
     expect(within(row()).queryByText('Jira answered 500')).toBeNull();
     update(status({ mentions: summary({ detail: 'Jira answered 500' }) }));
     await user.click(icon());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'Jira is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'Jira is not being polled' } }));
     expect(within(row()).getByText('Jira answered 500')).toHaveClass('jira-setup-failure');
     expect(within(row()).queryByText('Jira is not being polled')).toBeNull();
   });
@@ -494,7 +494,7 @@ describe('the Mentions row', () => {
     const { update } = renderChip(status({ mentions: summary() }));
     await user.click(chip());
     await user.click(icon());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'Jira is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'Jira is not being polled' } }));
     expect(within(row()).getByText('Jira is not being polled')).toBeInTheDocument();
     // The status re-read the press asked for, same stamp: the refusal still describes the cache as it stands.
     update(status({ mentions: summary() }));

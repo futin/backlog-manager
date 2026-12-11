@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
+import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES } from '../../../../shared/types';
 import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
 
 /**
@@ -33,10 +34,8 @@ export const DEFAULT_THRESHOLD = 80;
 const NAME_RULE = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
 export const STRATEGIES: readonly string[] = ['prefer', 'headroom', 'runway'];
 export const HOME_ID = 'home';
-export const LABEL_MAX = 24;
-export const ACCOUNT_MAX = 40;
+// The label and account lengths and the remote cap are `DASHBOARD_*` in `shared/types.ts` (#778), because the Settings sheet enforces them too.
 const HOST_MAX = 64;
-export const MAX_REMOTES = 8;
 
 /** The first-boot import's source: `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
 export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -116,7 +115,7 @@ export function validateEntry(body: unknown): DashboardEntry | string {
   if (body.account !== undefined && body.account !== null) {
     if (typeof body.account !== 'string') return 'account must be a string';
     const account = body.account.trim();
-    if (account.length > ACCOUNT_MAX) return `account must be at most ${ACCOUNT_MAX} characters`;
+    if (account.length > DASHBOARD_ACCOUNT_MAX) return `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`;
     if (account) entry.account = account;
   }
   if (body.models !== undefined && body.models !== null) {
@@ -138,11 +137,11 @@ function normaliseHome(v: unknown): HomeEntry | undefined {
   const home: HomeEntry = {};
   if (typeof v.label === 'string') {
     const label = v.label.trim();
-    if (label.length >= 1 && label.length <= LABEL_MAX) home.label = label;
+    if (label.length >= 1 && label.length <= DASHBOARD_LABEL_MAX) home.label = label;
   }
   if (typeof v.account === 'string') {
     const account = v.account.trim();
-    if (account.length >= 1 && account.length <= ACCOUNT_MAX) home.account = account;
+    if (account.length >= 1 && account.length <= DASHBOARD_ACCOUNT_MAX) home.account = account;
   }
   const models = subsetOf(v.models, MODELS);
   if (models) home.models = models;
@@ -163,7 +162,7 @@ function clampThreshold(v: unknown): number {
  * An entry that fails `validateEntry` is dropped, not repaired and not fatal: one bad row in a hand-edited list must not take the good ones with it, and a
  * dropped remote is the fail-closed direction (work goes to home, never to a machine the rule did not vouch for). Two more rules, for the same reason: the
  * FIRST entry per lowercased name wins and a later one is dropped (names are machine ids and, uppercased, token env vars, so `Pro` and `pro` would share a
- * token and be indistinguishable on the wire), and only the first MAX_REMOTES valid entries are kept. Both run before `order` is normalised, so it sees
+ * token and be indistinguishable on the wire), and only the first DASHBOARD_MAX_REMOTES valid entries are kept. Both run before `order` is normalised, so it sees
  * only the ids that survived. The routes refuse both as a 400 on a POST; this is the reader's repair for a file a person edited by hand, and it is never
  * written back — the dropped rows stay on disk until a delete of their name removes them with the kept row (see the header).
  */
@@ -171,7 +170,7 @@ export function keptRows(rows: unknown): { entry: DashboardEntry; at: number }[]
   const kept: { entry: DashboardEntry; at: number }[] = [];
   const seen = new Set<string>();
   for (const [at, raw] of (Array.isArray(rows) ? rows : []).entries()) {
-    if (kept.length >= MAX_REMOTES) break;
+    if (kept.length >= DASHBOARD_MAX_REMOTES) break;
     const entry = validateEntry(raw);
     if (typeof entry === 'string' || seen.has(entry.name.toLowerCase())) continue;
     seen.add(entry.name.toLowerCase());

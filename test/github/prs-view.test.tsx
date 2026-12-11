@@ -1214,7 +1214,7 @@ describe('PullRequestsView — a merge syncs its repo (#505)', () => {
   });
 
   it('a merged PR whose sweep is answered 429 still reads merged, with no error text, no trackers reload, and the page re-reads', async () => {
-    answerSweep = () => ({ status: 429, body: { message: 'rate limited', retryAt: new Date(NOW + 600_000).toISOString() } });
+    answerSweep = () => ({ status: 429, body: { error: 'rate limited', retryAt: new Date(NOW + 600_000).toISOString() } });
     await mount();
     const before = reads;
     await merge('futin/y#12');

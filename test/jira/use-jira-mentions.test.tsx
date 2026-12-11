@@ -230,7 +230,7 @@ describe('useJiraMentions', () => {
     render(tree());
     await flush();
     const until = iso(-60_000);
-    fetchMock.mockImplementation(() => res({ message: 'rate limited', retryAt: until }, 429));
+    fetchMock.mockImplementation(() => res({ error: 'rate limited', retryAt: until }, 429));
     await act(async () => {
       await last.sweep();
     });
@@ -241,7 +241,7 @@ describe('useJiraMentions', () => {
   it('a 409 sweep surfaces its message', async () => {
     render(tree());
     await flush();
-    fetchMock.mockImplementation(() => res({ message: 'Jira is not being polled' }, 409));
+    fetchMock.mockImplementation(() => res({ error: 'Jira is not being polled' }, 409));
     await act(async () => {
       await last.sweep();
     });

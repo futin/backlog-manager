@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react';
 
-import { fetchTicks, resetTicks, updateTickConfig, type TickConfigPatch } from '../lib/ticks';
+import { fetchTicks, resetTicks, updateTickConfig } from '../lib/ticks';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
-import type { TicksPayload } from '../../../shared/types';
+import type { TickConfigPatch, TicksPayload } from '../../../shared/types';
 
 /**
  * How long after one `GET /api/ticks` settles the next is asked (#277: from the answer, not the wall clock), while the caller asked to be live. Ticks land

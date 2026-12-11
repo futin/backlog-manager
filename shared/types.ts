@@ -499,7 +499,7 @@ export interface ProjectSummary {
    * all, and a connected project with an unreadable credential still has its
    * store (the marker) exactly where it belongs.
    */
-  access: 'ok' | 'no-token' | 'forbidden' | 'not-found' | 'rate-limited' | 'error' | null;
+  access: GithubAccess | null;
   /**
    * The human half of `access`: the rate limit's reset time, or the error
    * text. `null` when there is nothing to add — including when `access` is
@@ -520,6 +520,24 @@ export interface ProjectSummary {
    * board's band line and the dispatch gate read this payload: an `off` repo reads `sync off` and its project refuses dispatch.
    */
   interval: SyncInterval | null;
+}
+
+/**
+ * A connected GitHub repo's read state — `ProjectSummary.access` without its `null` (a project with no connection), which is also every PR repo view's
+ * `access`. Named so a predicate over it (`githubDown`, `client/src/lib/service-status.ts`) takes the union itself: a member renamed or added here fails
+ * typecheck at that predicate instead of quietly reading as "down".
+ */
+export type GithubAccess = 'ok' | 'no-token' | 'forbidden' | 'not-found' | 'rate-limited' | 'error';
+
+/**
+ * The refusal body of the four sweep routes — `POST /api/github/sweep`, `/api/jira/sweep`, `/api/gitlab/sweep` and `/api/jira/mentions/sweep`: a 409
+ * `<Source> is not being polled` when nothing is armed, and a 429 `rate limited` inside a rate window, `retryAt` (ISO) its end — present on the 429 only.
+ * `{ error }` like every other refusal this server answers (#778): the four used to answer `{ message }` while their own 400/404s said `error`, so the
+ * client read both by hand; now `errorOf` (`client/src/lib/http.ts`) is the one reader.
+ */
+export interface SweepRefusal {
+  error: string;
+  retryAt?: string;
 }
 
 /**
@@ -697,7 +715,7 @@ export interface PrRepoView {
    *  it was, together with the rows, so the page keeps drawing the last answer beside the failure rather than an empty list. */
   polledAt: string | null;
   /** The last read's connection state, `ProjectSummary.access`'s vocabulary (`no-token` never appears here: no token is `token: false` on the payload). */
-  access: NonNullable<ProjectSummary['access']>;
+  access: GithubAccess;
   /** The human half of `access` — the error text, or the sleep a rate limit put the repo under, naming when it ends. */
   detail: string | null;
   /** `sync is off for <repo> — …` when the repo's sync is `off` (the poller's `syncOffBlock`, verbatim), else `null`. A field, never a filter: the rows
@@ -875,6 +893,8 @@ export interface GitlabStatus {
   malformedSite: boolean;
   user: { username: string; name: string } | null;
   httpStatus: number | null;
+  /** Why the state is what it is. In `unconfigured` it is the setup sentence `gitlabEnv`'s `detail` names (`server/src/gitlab/env.util.ts`), which the
+   *  Sources row prints verbatim — the client keeps no copy, so a variable renamed in `GITLAB_ENV` reaches the row with no client change (#778). */
   reason: string | null;
   armed: boolean;
   retryAt: string | null;
@@ -965,7 +985,7 @@ export type JiraTokenKind = 'classic' | 'scoped';
 
 /**
  * A wire type with every key kept and every value made `unknown` and optional — what a client read of an UNTRUSTED body holds before its runtime guard has
- * proved anything (#375). Typing that read as `Unchecked<TheSharedType>` rather than a re-spelled `{ issues?: unknown; … }` couples the guard to the shared
+ * proved anything (#375), and what a server route reads a REQUEST body as before validating it (#778: the Jira and mentions writes). Typing that read as `Unchecked<TheSharedType>` rather than a re-spelled `{ issues?: unknown; … }` couples the guard to the shared
  * declaration: rename a field there and the guard's `body.<old name>` stops typechecking, where a hand-spelled inline type would keep compiling and quietly
  * read `undefined` at runtime. A union is flattened, not distributed — the keys of every arm, each `unknown` — because a guard probes the body before it knows
  * which arm it holds, and a distributed union would refuse every key that is not on all the arms.
@@ -1064,6 +1084,28 @@ export interface JiraSkillWrite {
   prompt: string;
   /** Absent on the wire: a create stores `run`, an update keeps whatever is stored. */
   group?: JiraSkillGroup;
+}
+
+/** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */
+export interface JiraIssueAssignRequest {
+  key: string;
+}
+
+/** `POST /api/jira/issue/transition`'s body: `transitionId` is the id Jira's fresh transitions list gave, a string of at most 64 characters. */
+export interface JiraIssueTransitionRequest {
+  key: string;
+  transitionId: string;
+}
+
+/** `POST /api/jira/repos`'s body, and its answer with the paths as stored (normalised, deduplicated); `paths: []` removes the project's key. */
+export interface JiraReposWrite {
+  project: string;
+  paths: string[];
+}
+
+/** `POST /api/jira/skills/order`'s body: every stored skill id, each once, in the new order. */
+export interface JiraSkillOrderWrite {
+  ids: string[];
 }
 
 /**
@@ -1449,6 +1491,30 @@ export const JIRA_MENTIONS_EXCERPT_CHARS = 280;
 export const JIRA_MENTIONS_DISMISS_MAX = 50;
 /** The longest reply draft the board stores or shows, in characters. */
 export const JIRA_REPLY_MAX_CHARS = 8000;
+
+/** `POST /api/jira/mentions/dismiss`'s body: 1 to `JIRA_MENTIONS_DISMISS_MAX` decimal-string comment ids on one ticket. */
+export interface JiraMentionsDismissRequest {
+  key: string;
+  commentIds: string[];
+}
+
+/** The body of the mentions writes that name only a ticket: `POST /api/jira/mentions/restore` and `/draft/discard`. */
+export interface JiraMentionsKeyRequest {
+  key: string;
+}
+
+/** `POST /api/jira/mentions/draft`'s body — `jira.mjs draft`'s, sent by the live reply session `sessionId` names. */
+export interface JiraMentionDraftRequest {
+  key: string;
+  sessionId: string;
+  text: string;
+}
+
+/** `POST /api/jira/mentions/reply`'s body: the text a person posts as the reply, at most `JIRA_REPLY_MAX_CHARS`. */
+export interface JiraMentionReplyRequest {
+  key: string;
+  text: string;
+}
 
 /** The read-only session drafting a reply on a ticket: `sessionId` is `null` while it is still starting. */
 export interface JiraMentionReplySession {
@@ -3112,6 +3178,16 @@ export interface ProjectOffers {
 }
 
 /**
+ * The dashboards setting's length and count limits, one declaration each (#778). The server's validators (`dashboards-file.util.ts`, `dashboards.service.ts`)
+ * enforce them and answer a 400 naming the number; the client reads the same constants so Settings › Dashboards can stop typing at the limit (`maxLength`),
+ * gate Save on a value already longer, and disable `Add dashboard` at the cap — before this they were a server constant plus a hand-kept client mirror of one of
+ * the three, and the sheet only learned about the other two from the 400 after Save.
+ */
+export const DASHBOARD_LABEL_MAX = 24;
+export const DASHBOARD_ACCOUNT_MAX = 40;
+export const DASHBOARD_MAX_REMOTES = 8;
+
+/**
  * Answer to `GET /api/dashboards` — what Settings draws. Carries each entry's URLs (the card edits them) but never a token: `tokenSet` says whether
  * `tokenVar` is non-empty in this server's environment, and the value itself never leaves it. `source` is `file` when the dashboards settings document exists
  * and `default` when none has been saved; a store that cannot be reached is a 503, never a view. `file` is the first-boot import's source path, not where the values live.
@@ -3463,6 +3539,16 @@ export interface TickConfig {
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }
+
+/**
+ * The five `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
+ * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a sixth key is added here once and the compiler then
+ * names every place that has to learn it — before this, the client and the server each spelled the five out in their own `Pick`, free to drift apart.
+ */
+export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage'] as const;
+export type TickConfigKey = (typeof TICK_CONFIG_KEYS)[number];
+/** The values the Settings card can set — any non-empty subset of `TICK_CONFIG_KEYS` in one write (an empty one is the route's `400 nothing to set`). */
+export type TickConfigPatch = Partial<Pick<TickConfig, TickConfigKey>>;
 
 /**
  * `last-decide.json`: the caps the project's last COUNTING `tick.mjs decide` saw — one that printed `execute`, `groom` or the final `idle`, never a dry run,

@@ -80,7 +80,7 @@ afterAll(() => {
 describe('POST /api/jira/sweep', () => {
   it('is 409 when Jira is unconfigured, with no call', async () => {
     await build('unconfigured', [ON], false);
-    expect((await sweep().expect(409)).body).toEqual({ message: 'Jira is not being polled' });
+    expect((await sweep().expect(409)).body).toEqual({ error: 'Jira is not being polled' });
     expect(fake.calls).toEqual([]);
   });
 
@@ -134,7 +134,7 @@ describe('POST /api/jira/sweep', () => {
     const after = fake.calls.length;
     pastFloor();
     const res = await sweep().expect(429);
-    expect(res.body).toEqual({ message: 'rate limited', retryAt: expect.any(String) });
+    expect(res.body).toEqual({ error: 'rate limited', retryAt: expect.any(String) });
     expect(Date.parse(res.body.retryAt)).toBeGreaterThan(Date.now());
     expect(fake.calls.length).toBe(after);
   });
