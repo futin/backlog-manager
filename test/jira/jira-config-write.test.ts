@@ -4,6 +4,7 @@ import {
   mintJiraId,
   normaliseRepoPath,
   parseBoardWrite,
+  parseBuiltinModelsWrite,
   parseRepoDefaultsWrite,
   parseReposWrite,
   parseSkillOrder,
@@ -126,6 +127,19 @@ describe('parseSkillWrite', () => {
     for (const group of ['Review', '', 1]) {
       expect(parseSkillWrite({ name: 'n', prompt: 'p', group })).toEqual({ ok: false, error: 'group must be run or review' });
     }
+  });
+
+  it('takes model and effort as optional lists: a valid pair is kept, null, "" and absent leave no key, anything else is 400 naming the field', () => {
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 'sonnet', effort: 'low' })).toEqual({
+      ok: true,
+      value: { name: 'a', prompt: '/x', model: 'sonnet', effort: 'low' }
+    });
+    for (const empty of [null, '', undefined]) {
+      expect(parseSkillWrite({ name: 'a', prompt: '/x', model: empty, effort: empty })).toEqual({ ok: true, value: { name: 'a', prompt: '/x' } });
+    }
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 'gpt-4' })).toEqual({ ok: false, error: 'model must be one of opus, sonnet, haiku, fable' });
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', effort: 'huge' })).toEqual({ ok: false, error: 'effort must be one of low, medium, high, xhigh, max' });
+    expect(parseSkillWrite({ name: 'a', prompt: '/x', model: 7 }).ok).toBe(false);
   });
 
   it('refuses a body that is not an object, and an id that is not a string or null, naming id', () => {
@@ -262,3 +276,33 @@ describe('parseRepoDefaultsWrite', () => {
   });
 });
 
+
+describe('parseBuiltinModelsWrite', () => {
+  it('takes a built-in and a pair, null, "" and absent meaning unset, and answers only the keys that are set', () => {
+    expect(parseBuiltinModelsWrite({ builtin: 'execute', model: 'opus', effort: null })).toEqual({ ok: true, value: { builtin: 'execute', model: 'opus' } });
+    expect(parseBuiltinModelsWrite({ builtin: 'review', model: 'sonnet', effort: 'max' })).toEqual({
+      ok: true,
+      value: { builtin: 'review', model: 'sonnet', effort: 'max' }
+    });
+    for (const empty of [null, '', undefined]) {
+      expect(parseBuiltinModelsWrite({ builtin: 'context', model: empty, effort: empty })).toEqual({ ok: true, value: { builtin: 'context' } });
+    }
+  });
+
+  it('refuses a built-in that has no pair (reply, anything else), naming the three that do', () => {
+    for (const builtin of ['reply', 'x', '', 7, null, undefined]) {
+      expect(parseBuiltinModelsWrite({ builtin, model: null, effort: null })).toEqual({ ok: false, error: 'builtin must be execute, context or review' });
+    }
+  });
+
+  it('refuses a model or effort outside the lists with the skills route\'s sentence, and a body that is not an object', () => {
+    expect(parseBuiltinModelsWrite({ builtin: 'execute', model: 'gpt-4', effort: null })).toEqual({ ok: false, error: 'model must be one of opus, sonnet, haiku, fable' });
+    expect(parseBuiltinModelsWrite({ builtin: 'execute', model: null, effort: 'huge' })).toEqual({
+      ok: false,
+      error: 'effort must be one of low, medium, high, xhigh, max'
+    });
+    expect(parseBuiltinModelsWrite({ builtin: 'execute', model: 7 }).ok).toBe(false);
+    expect(parseBuiltinModelsWrite([]).ok).toBe(false);
+    expect(parseBuiltinModelsWrite(null).ok).toBe(false);
+  });
+});

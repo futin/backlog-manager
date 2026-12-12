@@ -7,10 +7,12 @@ import { JiraClient } from './jira.client';
 import { JiraConfigRepository } from './jira-config.repository';
 import {
   JIRA_BOARD_MODEL,
+  JIRA_BUILTIN_MODELS_MODEL,
   JIRA_REPO_DEFAULTS_MODEL,
   JIRA_REPO_MODEL,
   JIRA_SKILL_MODEL,
   jiraBoardSchema,
+  jiraBuiltinModelsSchema,
   jiraRepoDefaultsSchema,
   jiraRepoSchema,
   jiraSkillSchema
@@ -28,8 +30,8 @@ import { JiraPollerService } from './poller.service';
 
 /**
  * The Jira seam's own module (Jira phase 1, spec §12): the poller, the client it calls through, the nine read routes (six in phase 1, `GET /prompt` in
- * phase 5, `GET /refs` and `GET /worktrees` in the repo/branch work) and — since phase 2 — the nine write routes of `JiraWriteController`: seven config writes
- * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work) that touch the Jira settings and the poller and never Jira
+ * phase 5, `GET /refs` and `GET /worktrees` in the repo/branch work) and — since phase 2 — the ten write routes of `JiraWriteController`: eight config writes
+ * (three in phase 2, the skills pair in phase 5a, `POST /repo-defaults` in the repo/branch work, `POST /skills/order` in the skill-order work, `POST /builtin-models` in the per-skill model and effort work) that touch the Jira settings and the poller and never Jira
  * itself, and the two issue writes of phase 3 that do call Jira. It mirrors `TrackerModule`
  * (`server/src/tracker/tracker.module.ts`), and for the same reasons.
  *
@@ -53,8 +55,8 @@ import { JiraPollerService } from './poller.service';
  * `JiraMentionsController` (Jira › Mentions) is the third controller: the mentions payload, its check-now, dismiss and restore, and the modal's thread read.
  * It writes the one `JiraMentionsStore` the poller reads its dismissals from — one instance, so a Dismiss is in the next payload without a reload.
  *
- * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. The Jira configuration is `JiraConfigRepository`'s four collections (boards,
- * repos, repo defaults, skills) plus the `jira-extra` settings document, which is why `SettingsModule` is imported; the repository is exported for the GitLab
+ * No `RegistryModule` import, unlike the tracker's: nothing here resolves a project. The Jira configuration is `JiraConfigRepository`'s five collections (boards,
+ * repos, repo defaults, skills, built-in model pairs) plus the `jira-extra` settings document, which is why `SettingsModule` is imported; the repository is exported for the GitLab
  * poller and the agents module, which read the same configuration.
  */
 @Module({
@@ -65,6 +67,7 @@ import { JiraPollerService } from './poller.service';
       { name: JIRA_REPO_MODEL, schema: jiraRepoSchema },
       { name: JIRA_REPO_DEFAULTS_MODEL, schema: jiraRepoDefaultsSchema },
       { name: JIRA_SKILL_MODEL, schema: jiraSkillSchema },
+      { name: JIRA_BUILTIN_MODELS_MODEL, schema: jiraBuiltinModelsSchema },
       { name: JIRA_LINK_MODEL, schema: jiraLinkSchema },
       { name: JIRA_LINK_PAIR_MODEL, schema: jiraLinkPairSchema },
       { name: JIRA_MENTION_DISMISSAL_MODEL, schema: jiraMentionDismissalSchema },

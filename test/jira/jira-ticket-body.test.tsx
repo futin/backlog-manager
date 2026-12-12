@@ -483,14 +483,14 @@ const CHILD_B: JiraIssue = { ...CHILD_A, key: 'PAY-22', id: '10022', summary: 'R
 const NO_SESSIONS: JiraSessionsPayload = { links: [], reachable: true, rowsAt: new Date().toISOString() };
 
 describe('JiraTicketBody — Agent tab', () => {
-  it('with no live session: `No session on this ticket`, the `default: … · last run <age>` line, and no `Run ▾` in the pane', () => {
+  it('with no live session: `No session on this ticket`, the `last run <age>` line, and no `Run ▾` in the pane', () => {
     const payload = sessions();
     const endedOnly: JiraSessionsPayload = { ...payload, links: payload.links.filter((l) => l.endedAt !== null) };
     const newest = endedOnly.links.find((l) => l.sessionId === 's-ended-1')?.endedAt as string;
     mount({ sessions: endedOnly });
     openTab(/^Agent/);
     expect(within(panel()).getByText('No session on this ticket')).toBeInTheDocument();
-    expect(within(panel()).getByText(`default: Work it end to end · last run ${pollAge(newest, Date.now())}`)).toBeInTheDocument();
+    expect(within(panel()).getByText(`last run ${pollAge(newest, Date.now())}`)).toBeInTheDocument();
     expect(within(panel()).queryByRole('button', { name: /Run/ })).toBeNull();
     expect(within(panel()).queryByRole('article')).toBeNull();
   });

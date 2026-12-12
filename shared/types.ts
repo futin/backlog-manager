@@ -1060,6 +1060,12 @@ export interface JiraSkill {
   name: string;
   prompt: string;
   group: JiraSkillGroup;
+  /**
+   * The Run sheet's preselected model and effort for this skill: a bare alias from `MODELS` / `EFFORTS` (`shared/agent.ts`). Absent means "Settings default".
+   * A stored value outside the lists reads as absent, so an alias that later leaves `MODELS` never makes a skill vanish.
+   */
+  model?: string;
+  effort?: string;
 }
 
 /**
@@ -1084,6 +1090,26 @@ export interface JiraSkillWrite {
   prompt: string;
   /** Absent on the wire: a create stores `run`, an update keeps whatever is stored. */
   group?: JiraSkillGroup;
+  /** Absent (or `null` / `''` on the wire) clears the stored value: the editor always sends the full skill, so an update that omits them unsets them. */
+  model?: string;
+  effort?: string;
+}
+
+/** The built-ins that carry a model/effort pair (`reply` is a read-only draft and has none): a subset of `JIRA_BUILTINS`. */
+export type JiraBuiltinModelKey = 'execute' | 'context' | 'review';
+
+/** A stored model and effort, each the bare alias and each absent meaning "Settings default". */
+export interface JiraModelEffort {
+  model?: string;
+  effort?: string;
+}
+
+/**
+ * What `POST /api/jira/builtin-models` validated (`parseBuiltinModelsWrite`) and answers: only the keys that are set — a pair with neither is the delete,
+ * answered as the bare `{ builtin }`. On the wire `null` (or `''`, or absent) means unset.
+ */
+export interface JiraBuiltinModelsWrite extends JiraModelEffort {
+  builtin: JiraBuiltinModelKey;
 }
 
 /** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */
@@ -1455,6 +1481,11 @@ export interface JiraStatusPayload {
   /** The union of project keys seen on any board cache and the mapped keys — no outbound call. */
   projects: JiraProjectRef[];
   skills: JiraSkill[];
+  /**
+   * Each built-in's stored model/effort pair; an absent key is both unset. OPTIONAL on the wire so an older server (and every status fixture) reads as "all
+   * unset"; the server always sends it (`{}` while unconfigured or unreadable).
+   */
+  builtinModels?: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>>;
   /** `sweep` is every call the last tick made, however many boards it swept; `last429At` is an ISO instant or `null`. */
   calls: { sweep: number; last429At: string | null };
   live: Record<string, JiraLiveSession>;

@@ -368,7 +368,7 @@ describe('JiraDeliveryTab — the next step (T24, rows 8, 9, 12)', () => {
     mount();
     const next = nextRow('develop') as HTMLElement;
     expect(next.textContent).toContain('The pipeline failed — fix it in a Run session.');
-    expect(within(next).getByRole('button', { name: 'Run options for PAY-12' })).toBeInTheDocument();
+    expect(within(next).getByRole('button', { name: 'Run PAY-12' })).toBeInTheDocument();
     expect(stepWord('develop', 'Pipeline')).toBe('next · fix pipeline');
     expect(pill('develop')).toBe('next: fix pipeline');
   });
@@ -577,7 +577,7 @@ describe('JiraDeliveryTab — Review ▾ (review skills spec §4)', () => {
 
   it('`run`: `Run ▾`, then the ghost', () => {
     mount({ skills: SKILLS });
-    const run = within(row('develop')).getByRole('button', { name: 'Run options for PAY-12' });
+    const run = within(row('develop')).getByRole('button', { name: 'Run PAY-12' });
     const ghost = ghostIn('develop') as HTMLElement;
     expect(run.compareDocumentPosition(ghost) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(ghost);

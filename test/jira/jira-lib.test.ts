@@ -87,7 +87,7 @@ import {
   foldProgress,
   modalTree
 } from '../../client/src/lib/jira-lanes';
-import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
+import { defaultModeFor, jiraWritesStand, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira-lanes';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {
@@ -1329,38 +1329,6 @@ describe('laneBoard', () => {
       const l = lanes([under('PAY-81', 'PAY-8', 1 * HOUR), under('PAY-61', 'PAY-6', 1 * HOUR, { updated: 'not a date' }), under('PAY-71', 'PAY-7', 2 * HOUR)]);
       expect(laneKeys(l.lanes)).toEqual(['PAY-6', 'PAY-7', 'PAY-8']);
     });
-  });
-});
-
-describe('resolveJiraAction and jiraSettingOf', () => {
-  const skills: JiraSkill[] = [{ id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' }];
-
-  it('reads the two built-ins as themselves and a present skill id as { skill }', () => {
-    expect(resolveJiraAction('execute', skills)).toBe('execute');
-    expect(resolveJiraAction('context', skills)).toBe('context');
-    expect(resolveJiraAction('s_0123abcd', skills)).toEqual({ skill: 's_0123abcd' });
-  });
-
-  it('a stored id that names a review skill resolves to execute', () => {
-    const list: JiraSkill[] = [...skills, { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' }];
-    expect(resolveJiraAction('s_feedbeef', list)).toBe('execute');
-    expect(resolveJiraAction('s_0123abcd', list)).toEqual({ skill: 's_0123abcd' });
-  });
-
-  it('falls back to execute for an id no skill holds, an empty list and anything that is not an id', () => {
-    expect(resolveJiraAction('s_gone', [])).toBe('execute');
-    expect(resolveJiraAction('s_ffffffff', skills)).toBe('execute');
-    expect(resolveJiraAction('', skills)).toBe('execute');
-    expect(resolveJiraAction('skill:s_0123abcd', skills)).toBe('execute');
-    // A stored review is not a setting: it never resolves, so the default reads execute (the review action is a button's, never a default).
-    expect(resolveJiraAction('review', skills)).toBe('execute');
-  });
-
-  it('jiraSettingOf is its inverse', () => {
-    expect(jiraSettingOf('execute')).toBe('execute');
-    expect(jiraSettingOf('context')).toBe('context');
-    expect(jiraSettingOf({ skill: 's_0123abcd' })).toBe('s_0123abcd');
-    for (const setting of ['execute', 'context', 's_0123abcd']) expect(jiraSettingOf(resolveJiraAction(setting, skills))).toBe(setting);
   });
 });
 

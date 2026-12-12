@@ -48,7 +48,7 @@ function configure(on: boolean): void {
   process.env.BM_JIRA_TOKEN = on ? TOKEN : '';
 }
 
-const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
 const config = () => app.get(JiraConfigRepository).read();
 /** Nothing was written: the Jira settings still read as the empty ones every describe starts from. */
 const untouched = async (): Promise<void> => expect(await config()).toEqual(EMPTY);
@@ -118,14 +118,14 @@ const searches = () =>
     .map((c) => (c.body as { jql: string }).jql)
     .filter((jql) => !jql.startsWith('comment ~ '));
 
-describe('the guard, on all six config routes and the board sweep', () => {
+describe('the guard, on all eight config routes and the two sweeps', () => {
   beforeAll(async () => {
     prepare('guard');
     await build();
   });
   afterAll(() => app.close());
 
-  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order']])(
+  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order'], ['/builtin-models']])(
     'POST %s with no content type is 403, and nothing is written',
     async (path) => {
       await request(app.getHttpServer()).post(`/api/jira${path}`).send('{}').expect(403);
@@ -133,12 +133,12 @@ describe('the guard, on all six config routes and the board sweep', () => {
     }
   );
 
-  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order']])('POST %s from another origin is 403', async (path) => {
+  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order'], ['/builtin-models']])('POST %s from another origin is 403', async (path) => {
     await post(path, {}).set('origin', 'http://evil.test').expect(403);
     await untouched();
   });
 
-  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order']])(
+  it.each([['/boards'], ['/boards/delete'], ['/boards/sweep'], ['/sweep'], ['/repos'], ['/repo-defaults'], ['/skills'], ['/skills/delete'], ['/skills/order'], ['/builtin-models']])(
     'POST %s to a Host the allowlist does not know is 403',
     async (path) => {
       await post(path, {}).set('host', 'evil.example:4322').expect(403);
@@ -162,7 +162,8 @@ describe('unconfigured', () => {
     ['/repo-defaults', { path: '', base: null, namePattern: null }],
     ['/skills', { name: '', prompt: 'p' }],
     ['/skills/delete', {}],
-    ['/skills/order', { ids: 'x' }]
+    ['/skills/order', { ids: 'x' }],
+    ['/builtin-models', { builtin: 'reply', model: null, effort: null }]
   ])('answers a malformed POST %s with its 400 before the 503', async (path, body) => {
     await post(path, body).expect(400);
   });
@@ -175,7 +176,8 @@ describe('unconfigured', () => {
     ['/repo-defaults', { path: '/a/b', base: 'develop', namePattern: null }],
     ['/skills', SKILL],
     ['/skills/delete', { id: 's_0123abcd' }],
-    ['/skills/order', { ids: [] }]
+    ['/skills/order', { ids: [] }],
+    ['/builtin-models', { builtin: 'execute', model: 'opus', effort: null }]
   ])('answers a valid POST %s with 503 Jira is not configured, and writes nothing', async (path, body) => {
     expect((await post(path, body).expect(503)).body).toEqual({ error: 'Jira is not configured' });
     await untouched();
@@ -265,6 +267,35 @@ describe('configured, against a healthy Jira', () => {
     expect(res.body.error).toContain('id');
   });
 
+  describe('builtin-models', () => {
+    it('POST /builtin-models stores a pair, answers it as stored, and GET /api/jira ships it; a second built-in leaves the first intact', async () => {
+      const res = await post('/builtin-models', { builtin: 'execute', model: 'opus', effort: null }).expect(200);
+      expect(res.body).toEqual({ builtin: 'execute', model: 'opus' });
+      expect((await status()).builtinModels).toEqual({ execute: { model: 'opus' } });
+      await post('/builtin-models', { builtin: 'review', model: 'haiku', effort: 'low' }).expect(200);
+      expect((await status()).builtinModels).toEqual({ execute: { model: 'opus' }, review: { model: 'haiku', effort: 'low' } });
+      expect((await config()).builtinModels).toEqual({ execute: { model: 'opus' }, review: { model: 'haiku', effort: 'low' } });
+    });
+
+    it('both null deletes the entry and answers just the built-in', async () => {
+      await post('/builtin-models', { builtin: 'execute', model: 'opus', effort: null }).expect(200);
+      await post('/builtin-models', { builtin: 'review', model: 'haiku', effort: 'low' }).expect(200);
+      const res = await post('/builtin-models', { builtin: 'execute', model: null, effort: null }).expect(200);
+      expect(res.body).toEqual({ builtin: 'execute' });
+      expect((await status()).builtinModels).toEqual({ review: { model: 'haiku', effort: 'low' } });
+      await post('/builtin-models', { builtin: 'review', model: null, effort: null }).expect(200);
+      expect((await status()).builtinModels).toEqual({});
+    });
+
+    it('is 400 for reply and for a model outside the list, with nothing stored', async () => {
+      await post('/builtin-models', { builtin: 'execute', model: null, effort: null }).expect(200);
+      await post('/builtin-models', { builtin: 'review', model: null, effort: null }).expect(200);
+      expect((await post('/builtin-models', { builtin: 'reply', model: 'opus', effort: null }).expect(400)).body.error).toBe('builtin must be execute, context or review');
+      expect((await post('/builtin-models', { builtin: 'execute', model: 'gpt-4', effort: null }).expect(400)).body.error).toBe('model must be one of opus, sonnet, haiku, fable');
+      expect((await status()).builtinModels).toEqual({});
+    });
+  });
+
   describe('skills', () => {
     const skillsOnDisk = async (): Promise<unknown[]> => (await config()).skills;
 
@@ -286,6 +317,12 @@ describe('configured, against a healthy Jira', () => {
 
     it.each([['s_0123abcd'], ['x']])('POST /skills updating the id %s is 404 unknown skill', async (id) => {
       expect((await post('/skills', { ...SKILL, id }).expect(404)).body).toEqual({ error: 'unknown skill' });
+    });
+
+    it('POST /skills with a model outside the list is 400 naming the allowed ones, and a valid pair round-trips', async () => {
+      expect((await post('/skills', { ...SKILL, model: 'gpt-4' }).expect(400)).body.error).toBe('model must be one of opus, sonnet, haiku, fable');
+      const res = await post('/skills', { ...SKILL, model: 'haiku', effort: 'low' }).expect(200);
+      expect(res.body).toMatchObject({ model: 'haiku', effort: 'low' });
     });
 
     it('POST /skills with a non-string id is 400 naming id', async () => {

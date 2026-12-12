@@ -65,7 +65,7 @@ import { NotMergedChip } from './MrChip';
  * **Every row is its own issue** (§4.3). The Session cell is that key's `SessionCell` — a stripe dot, the state's word and an age, and `+N` when the key has
  * several live sessions; a session on a child marks the child's row and never its parent's, so no `FoldMark` is needed to say which ticket it runs on.
  * **Updated** is the row's own `updated`; the roll-up survives only as the lane's sort stamp. Type, Status, Priority and Assignee wear the board card's own
- * marks, so a row and its card cannot disagree on what a colour means. The last cell is the card's split Run, shown on row hover or focus only (it stays in
+ * marks, so a row and its card cannot disagree on what a colour means. The last cell is the card's Run ▾, shown on row hover or focus only (it stays in
  * the DOM and tabbable — the stylesheet fades it, never removes it), on every row with an issue behind it.
  *
  * **Delivery** (GitLab connection spec §7.3, mock `List.dc.html`), after Updated and drawn only while GitLab is shown at all (`useDeliveryIndex`): the row's

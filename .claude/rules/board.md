@@ -206,7 +206,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`dispatchDefaultModel` / `dispatchDefaultEffort` in
   `client/src/lib/settings.ts`, clamped against `MODELS`/`EFFORTS`). Permission mode has no stored default — it comes from `plan.defaultMode`, clamped to the
   host ceiling. The execute sheet's Finish picker seeds the same way from `executeDefaultFinish` (clamped by `pickOne` over `EXECUTE_FINISHES`), and its Base
-  select seeds to the literal `main` every open — a base is never stored. Why:
+  select seeds to the literal `main` every open — a base is never stored. The JIRA launch sheet narrows this one step, never toward the last launch: its model and
+  effort seed from the current action's stored pair (a skill's own, or `builtinModels` for a built-in), else Settings. Why:
   [invariants.md](docs/subsystems/invariants.md#launch-sheet-modeleffort-pickers-seed-from-settings-never-the-last-launch)
 - **"Queue wait is not work."** `itemDurationMs` (`client/src/lib/run-time.ts`) is the one implementation of "how long did this item take"; machine time
   (`runStageTotals`) excludes `pending` too; `MACHINE_STAGES` is the closed list of what counts. Why:

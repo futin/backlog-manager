@@ -15,7 +15,7 @@ skills writers and their two routes, the prompt composer and `GET /api/jira/prom
 store](#the-link-store)), and — in `agents/`, because they call the dashboard —
 `POST /api/agents/dispatch-jira`, `/jira-stop` and the reconciler that keeps the store honest. Phase 5b is the client half: `Run ▾`, the launch sheet, the
 card's
-live strip, the modal's session fact and `Stop session`, the Skills card and the `Jira default action` setting — [below](#the-client-half-of-run-phase-5b).
+live strip, the modal's session fact and `Stop session`, the Skills card and its per-skill model and effort — [below](#the-client-half-of-run-phase-5b).
 
 The **repo/branch work** ([spec](../superpowers/specs/2026-10-20-jira-repo-branch-design.md)) gives a Run a branch and its own git worktree. The launch sheet
 picks New, Continue or No branch from the mapped repo's refs (`GET /api/jira/refs`); the server checks the choice and opens the prompt with a workspace block
@@ -31,12 +31,17 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 - **Per machine, in `.env`**: `BM_JIRA_SITE` (a hostname only, `acme.atlassian.net`), `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN`. A scoped API token needs
   `read:jira-work`, `write:jira-work` and `read:jira-user`; a classic token works as it is. All three or none: any one missing (or blank) is
   `configured: false`, and every route but `GET /api/jira` answers 503. Compose passes each through as `'${BM_JIRA_<NAME>:-}'`, never a literal.
-- **Per machine, in MongoDB** (the `jiraBoards`, `jiraRepos`, `jiraRepoDefaults` and `jiraSkills` collections plus a `jira-extra` settings document; `settings/jira.json`,
-  `BM_JIRA_FILE`, is only the first-boot import's source): `{ boards, repos, repoDefaults, skills }`. The server is its one
-  writer since phase 2 — the Setup page's boards and repository map, and since phase 5a its skills, through the seven config write routes below — and every reader reads the collections fresh, every writer touching one entry. A skill is `{ id, name, prompt, group }` with an `s_` id: a
+- **Per machine, in MongoDB** (the `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels` collections plus a `jira-extra` settings document; `settings/jira.json`,
+  `BM_JIRA_FILE`, is only the first-boot import's source, and it reads `{ boards, repos, repoDefaults, skills }` only — `builtinModels` has no file form): `{ boards, repos, repoDefaults, skills, builtinModels }`. The server is its one
+  writer since phase 2 — the Setup page's boards and repository map, and since phase 5a its skills, through the eight config write routes below — and every reader reads the collections fresh, every writer touching one entry. A skill is `{ id, name, prompt, group, model?, effort? }` with an `s_` id: a
   template the Run launch sheet offers beside the two built-ins, filled in by the composer (below). `group` is `run` or `review` (Jira review skills): an absent
   key reads `run`, so no file migrates, and a review skill is the prompt an open MR's `Review ▾` starts on that MR's source branch
-  ([below](#the-review-skill-action)); a bad value drops the entry with a warning. `repoDefaults` (the repo/branch work) maps an absolute mapped path to `{
+  ([below](#the-review-skill-action)); a bad value drops the entry with a warning. `model` and `effort` are the pair the launch sheet preselects for the skill: a
+  stored alias from `MODELS` / `EFFORTS` (`shared/agent.ts`), the bare alias, absent meaning "Settings default". A stored value outside those lists reads as ABSENT
+  — the skill is kept, only that field falls back — and clearing a field on update is `$unset`, never `$set: undefined`. The three built-ins that start a headless
+  session with a pair (`execute`, `context`, `review`; `reply` has none) keep theirs in `builtinModels`, `{ [builtin]: { model?, effort? } }`, its own collection
+  beside `skills` because a built-in is no skill row (`readSkill` would refuse it on every read and `/skills/delete` could remove it); the status payload carries
+  it as `builtinModels` and an absent key means both unset. `repoDefaults` (the repo/branch work) maps an absolute mapped path to `{
   base?, namePattern? }`: the base a New branch is cut from and the pattern it is named by, per PATH because one checkout can serve two projects.
 - **Per project: nothing.** A mapped repository is a path in the stored mapping and never enters `registry.json`. Under compose it has to sit under one of the two
   read-only mounts, `BM_PROJECT_ROOT` or `BM_JIRA_REPO_ROOT` (both passed to the server as `BM_REPO_ROOTS`), or its refs read as `not mounted into the board`.
@@ -44,8 +49,8 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
   directory that already exists on a machine without `~/Documents/timify-projects`.
 - **Per browser**: `backlog-manager.jira-board` (the board pick, `usePersistedState`) and `backlog-manager.jira-page` (`board | sessions | mentions | setup |
   ticket` — `JIRA_PAGES`, `lib/jira-page.ts` — a module store) since
-  phase 2; `jiraDefaultAction` (a `Settings` key, capped at 64 characters) since phase 5b, and `jiraDefaultPermission` (`''` per action, or one of the four
-  modes) beside it. The Board page's five panel filters (`JiraPanelFilters`: type, status, assignee, sprint and delivery) persist under
+  phase 2; `jiraDefaultPermission` (`''` per action, or one of the four modes) since phase 5b. (`jiraDefaultAction`, the action a card's `Run ▾` listed first,
+  is gone with the per-skill model and effort work: a blob still holding it loads fine and drops the key on the next save.) The Board page's five panel filters (`JiraPanelFilters`: type, status, assignee, sprint and delivery) persist under
   `backlog-manager.jira-filters` (one value for every board); its summary search is per
   mount.
 
@@ -54,8 +59,8 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | file                 | what it holds                                                                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `env.util.ts`        | `jiraEnv()` — the three variables, read per call, trimmed, never cached; `JIRA_ENV` is their one spelling and `isJiraHostname` the site check; `repoRoots()` reads `BM_REPO_ROOTS` (`REPO_ROOTS_ENV`), `null` on a host-run API |
-| `config.util.ts`     | the per-entry readers and parsers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`) the repository and the import share; `jiraConfigFile` (the import's source); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half's validators — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, `parseRepoDefaultsWrite`, `parseSkillWrite`, `parseSkillOrder` — and the refusals `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`) and `JiraSkillOrderStaleError` |
-| `jira-config.repository.ts` | `JiraConfigRepository` — `read()` and the seven writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder`, over the Jira collections; the first-boot import |
+| `config.util.ts`     | the per-entry readers and parsers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`) the repository and the import share; `jiraConfigFile` (the import's source); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half's validators — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, `parseRepoDefaultsWrite`, `parseSkillWrite`, `parseSkillOrder`, `parseBuiltinModelsWrite` (and `readBuiltinModels`, the shared `readModelEffort`) — and the refusals `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`) and `JiraSkillOrderStaleError` |
+| `jira-config.repository.ts` | `JiraConfigRepository` — `read()` and the eight writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder`, `writeBuiltinModels`, over the Jira collections; the first-boot import |
 | `jira-config.schemas.ts`, `jira-links.schemas.ts`, `mentions.schemas.ts` | the Mongoose schemas and model names behind the config collections, the link store's two and the mentions' three (the `jiraMentionDismissals`, `jiraMentionDrafts` and `jiraMentionMarks` collections) |
 | `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`), plus since the mention reply a third, `addComment`; the gateway, the one auth header, the call counter, the deadline; `jqlString` |
 | `errors.util.ts`     | `accessOf` and `jiraHttpError` — the one mapping from a Jira response to an access state and to an HTTP error (spec §8)                        |
@@ -73,7 +78,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `links.store.ts`     | the link store's FILE FORMAT — the version, the per-entry validators `readLink` and `readPair`, `parseLinksFile`, `jiraLinksFile` (`BM_JIRA_LINKS_FILE`), the first-boot import's source; no rule about what is kept |
 | `links.repository.ts` | the link store's MongoDB side — `jiraLinks` and `jiraLinkPairs`, the import, the load and the write-through |
 | `jira.controller.ts` | the twelve read routes (six, phase 5's `GET /prompt`, the repo/branch work's `GET /refs` and `GET /worktrees`, the sessions page's `GET /sessions`, and the board's `GET /statuses` (#679) and `GET /issue/:key/transitions` (#684)) — the other two of `/api/jira`'s fourteen reads are in `mentions.controller.ts` |
-| `jira-write.controller.ts` | the eleven POST routes — seven config writes (three in phase 2, the two skills routes in 5a, `/repo-defaults` in the repo/branch work, `/skills/order` in the skill-order work), the two sweeps that write nothing (`/sweep`, `/boards/sweep`) and the two issue writes (phase 3), each behind `SameOriginPostGuard` |
+| `jira-write.controller.ts` | the twelve POST routes — eight config writes (three in phase 2, the two skills routes in 5a, `/repo-defaults` in the repo/branch work, `/skills/order` in the skill-order work, `/builtin-models` in the per-skill model and effort work), the two sweeps that write nothing (`/sweep`, `/boards/sweep`) and the two issue writes (phase 3), each behind `SameOriginPostGuard` |
 | `mentions.controller.ts` | the mentions routes: `GET /mentions`, `GET /issue/:key/thread` and the six POSTs `/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft`, `/mentions/draft/discard` and `/mentions/reply` (→ [Mentions](#mentions-jira-mentions-phase-1-spec)) |
 | `mentions-check.util.ts` | the pure judge of one ticket's comments: is an open mention the user's own, newer than their latest comment, not dismissed |
 | `mentions.util.ts` | the mentions' shared shapes and helpers (the excerpt, the ADF walk's output, the summary) |
@@ -148,7 +153,7 @@ what `GET /api/jira` says — rather than the `unreachable` its synthesised stat
 
 ### The config write routes (phase 2; skills in 5a)
 
-Seven config POSTs in `jira-write.controller.ts`, the only callers of the writers — POSTs because the app has no PUT or DELETE route anywhere. Each carries
+Eight config POSTs in `jira-write.controller.ts`, the only callers of the writers — POSTs because the app has no PUT or DELETE route anywhere. Each carries
 `SameOriginPostGuard` (`application/json` and a same-origin `Origin`, 403 otherwise), and inside each the order is fixed: guard → validate (400, naming the
 field) → configured (503 `Jira is not configured`) → write (404 / 409) → re-aim the poller. Every error body is `{ error }`. They are not gated on `access`:
 a save while the credential is rejected or the site `unsupported` touches only the database, and the sweep that follows is the poller's to skip.
@@ -161,9 +166,10 @@ a save while the credential is rejected or the site `unsupported` touches only t
 | `POST /api/jira/boards/sweep`   | `{ id }`                                | `{ ok: true }`; writes NOTHING — the chip's per-board `now`: awaits `boardSaved(id)`, a save's own sweep, so a 429 window or an unanswered boot leaves the board owed rather than refusing; 503 `database unavailable` while the store cannot be read, 404 `unknown board` |
 | `POST /api/jira/repos`          | `{ project, paths }`                    | `{ project, paths }` as stored, normalised and deduplicated; `[]` removes the project's key; re-aims no poller, arms the session reconciler |
 | `POST /api/jira/repo-defaults`  | `{ path, base, namePattern }`           | `{ path, base, namePattern }` as stored, `null` for unset; both `null` deletes the path's entry; a base failing Table A or a pattern failing `patternProblem` is a 400 naming the field; after the 409, 400 `<path> is not mapped` unless SOME project maps it; re-aims nothing |
-| `POST /api/jira/skills`         | `{ id?, name, prompt, group? }`         | the skill as stored, an `s_` id minted on create; a trimmed `name` of 1–60 and `prompt` of 1–2 000; 404 `unknown skill` for an `id` the store does not hold; 400 `group must be run or review`; a create without `group` stores `run`, an update without it keeps the stored one; re-aims nothing |
+| `POST /api/jira/skills`         | `{ id?, name, prompt, group?, model?, effort? }` | the skill as stored, an `s_` id minted on create; a trimmed `name` of 1–60 and `prompt` of 1–2 000; 404 `unknown skill` for an `id` the store does not hold; 400 `group must be run or review`; `model` / `effort` a `MODELS` / `EFFORTS` alias, `null`, `''` or absent for unset (anything else a 400 naming the field), a create storing the fields present and an update `$set`ting the present ones and `$unset`ting the rest; a create without `group` stores `run`, an update without it keeps the stored one; re-aims nothing |
 | `POST /api/jira/skills/delete`  | `{ id }`                                | `{ ok: true }`; 404 `unknown skill`, a second delete included                                      |
 | `POST /api/jira/skills/order`   | `{ ids }`                               | `{ ok: true }`; the whole list in the new order; 400 for a non-array, an empty or non-string id, or `ids holds <id> twice`; 409 `the skill list changed since this page loaded — reload and try again; nothing was written` when the set is not exactly the stored skills' ids; an order already stored writes nothing; re-aims nothing |
+| `POST /api/jira/builtin-models` | `{ builtin, model, effort }`          | `{ builtin, model?, effort? }` as stored, a key only when set; `builtin` is `execute`, `context` or `review` (400 `builtin must be execute, context or review` — `reply` has no pair), then the skills route's `model` / `effort` rules and sentences; both unset deletes the built-in's `jiraBuiltinModels` entry and answers `{ builtin }`; no 404 (a built-in is no stored id); re-aims nothing |
 
 `parseBoardWrite` holds spec §5's bounds: a trimmed `name` of 1–80; an `interval` in `SYNC_INTERVALS`; at most 20 roots, each passing `isJiraKey`,
 deduplicated; at most 10 queries, each a trimmed `label` of 1–80 and a `jql` of 1–`JIRA_JQL_MAX_CHARS`; at least one root or query. A non-string, non-null
@@ -322,9 +328,10 @@ needs a `q_` id, a label and JQL; a repos key must be a project key and each pat
 `repoDefaults` key must be an absolute normalised path, and each of its values falls back on its own — and each dropped entry or value is warned once. An
 `interval` that is missing or not one of `15s`, `1m`, `5m`, `off` reads `1m`.
 
-The seven writers (three in phase 2, `writeSkill` and `deleteSkill` in 5a, `writeRepoDefaults` in the repo/branch work, `writeSkillOrder` in the skill-order
-work) each touch their own collection and no other: a board is one `jiraBoards` document keyed by id, one project's path list one `jiraRepos` document, one path's
-defaults one `jiraRepoDefaults` document, a skill one `jiraSkills` document, and the `jira-extra` settings document keeps what is not an entry (the top-level keys the
+The eight writers (three in phase 2, `writeSkill` and `deleteSkill` in 5a, `writeRepoDefaults` in the repo/branch work, `writeSkillOrder` in the skill-order
+work, `writeBuiltinModels` in the per-skill model and effort work) each touch their own collection and no other: a board is one `jiraBoards` document keyed by id, one
+project's path list one `jiraRepos` document, one path's defaults one `jiraRepoDefaults` document, a skill one `jiraSkills` document, a built-in's pair one
+`jiraBuiltinModels` document keyed by the built-in (upserted, and deleted when both fields are unset), and the `jira-extra` settings document keeps what is not an entry (the top-level keys the
 reader does not know). Boards, repos and skills carry an `order` number, so a save keeps a board's position; `writeSkillOrder` alone moves entries, in one transaction,
 every stored skill whose id the reader accepts to its place in `ids`, the rest after them in their old relative order, and answers a stale `ids` list as a 409.
 A writer with the database down throws `DatabaseUnavailableError` and writes nothing. Ids are `b_`/`q_`/`s_` plus eight lower-case hex digits,
@@ -368,7 +375,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   sentence (`boardRowLine`) and the failure phrase. **`jira-boards.ts`** holds `recent429` (red inside `JIRA_429_RED_MS` of the last 429, read by
   `sweepLine`), the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`,
   `boardsByName`) and `unmappedProjects`; **`jira-filters.ts`** the filters; **`jira-moves.ts`** the transitions a drag or a sheet offers; **`jira-actions.ts`**
-  the Run chip's state and the launch sheet's action and mode; **`jira-branch-choice.ts`** the branch choice and `displayPath`; **`jira-api.ts`** every
+  the Run chip's state and the launch sheet's action and mode; **`jira-model-effort.ts`** the sheet's model and effort derivation and the Skills card's pair
+  reading (`actionModelEffort`, `deriveModelEffort`, `knownPair`, `pairLabel`); **`jira-branch-choice.ts`** the branch choice and `displayPath`; **`jira-api.ts`** every
   HTTP call and its response guard. Nothing in any of them reads a clock: `now` is a required parameter, and every poll or check age goes through `pollAge` (a
   card's age is `elapsedSince`'s own reading).
 - **Jira › Board** (`components/jira/JiraBoardView.tsx`, `JiraCard.tsx`). The board pick and its load are shared with Jira › Sessions: `usePickedJiraBoard(nudge)`
@@ -714,7 +722,8 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   Repositories`), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled by `runBlockTitle` as
   `a Run on <KEY> is <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run
   on the key quiet: a `Popover` of the two built-ins, the skills with `skillCommand`'s slash command as a hint,
-  and the note `opens the launch sheet`), the row `Jira default action` resolves to listed first with the hint `default`. It is drawn with agents off. On a card
+  and the note `opens the launch sheet`), no row marked. It is ONE button, `Run <KEY>` with a chevron, that only opens the menu — it was a split whose left half
+  ran a default action straight away until the per-skill model and effort work removed that action — and it is drawn with agents off. On a card
   its wrapper stops the click and Enter/Space, the link-out's precedent, and `jira-run-open` lets the card overflow while the panel is open.
 - **The launch sheet** (`components/jira/JiraLaunchSheet.tsx`) composes `ui/FormSheet` and is hosted ONCE, in `JiraView`, after the modal; both homes of `Run ▾`
   call `onRun(issue, action)`, and the slot is cleared on a page switch like the open issue. It reads the server's prompt (`fetchJiraPrompt`, keyed on action and
@@ -722,7 +731,11 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   Board's copy). `Start` is drawn only for a `disabled` or `enabled` `projectDispatchGate` answer and sends `dispatchJira` (`POST /api/agents/dispatch-jira`);
   `Copy prompt` needs the preview and a clipboard. The permission mode is derived — the pick, else `defaultModeFor(action, settings.jiraDefaultPermission)` (a set mode
   for every action, else `plan` for `context` and `acceptEdits` for the rest), clamped to the host's ceiling —
-  and model and effort seed from Settings. While the agents status says `desktopAvailable`, an `Open in` Dashboard | Desktop pill (the board LaunchSheet's
+  and model and effort are derived the same way, `pick ?? the current action's stored pair ?? Settings` (`lib/jira-model-effort.ts`: `actionModelEffort` reads the
+  skill's own `model` / `effort`, or `builtinModels[<builtin>]` for the two built-ins and the Review bot, from the status payload; `deriveModelEffort` lays the
+  three layers). A pick in the sheet is `string | null` — `null` alone means untouched, and the select's `default` option stores `''`, a pick that sends no
+  flag — so switching the action tile re-derives an untouched field, a pick survives a switch, and a pair that arrives after mount still lands. A status read that
+  failed, or an old server's payload with no `builtinModels`, degrades to Settings and never blocks the sheet; the last launch is never read. While the agents status says `desktopAvailable`, an `Open in` Dashboard | Desktop pill (the board LaunchSheet's
   control) sits under the action, for any action, seeded once from `launchSurfaceDefault`, and Start sends its pick as `surface`; under Desktop only remote
   control is disabled (and sent Off) — permissions, model and effort still drive the headless first turn. **A ticket that already had a session opens from
   that session's setup** (#503): the newest link for the key by `startedAt` (`lastJiraLink`, any `how`, live or ended), read through the shell's
@@ -753,14 +766,18 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   key has a confirmed, non-`starting` entry — the `stoppable && agentsOn` gate `JiraSessionCard` applies before it passes `onStop`. It posts `stopJira(key, sessionId)` (`POST /api/agents/jira-stop`, naming the session the entry holds) through the same
   `useAction` as the two writes, so one guard and one
   error line serve all three; a landed stop reloads the status and nudges the board.
-- **Skills and the default action.** `JiraSkillsGroup` (Jira › Setup, under Connection) draws one group at a time behind a `Run | Review` switch — the locked
-  built-ins and one row per stored skill of that group, an add row that adds to it, `↑`/`↓` inside the group, an inline `Edit` (Group toggle; Escape through
-  `useDialogEscape`) and a `×` that asks through `ui/Confirm`; every write is one of the seven config routes and reloads the shell's
-  status. Jira › Setup › Launch defaults
-  gains `Jira default action`, drawn only while Jira is configured. It is read by `Run ▾`, not by the sheet — every way into the sheet passes the clicked
-  row — which lists the resolved default first, marked `default`; `resolveJiraAction(setting, skills)` reads a deleted skill's id as `execute` in the select
-  and in the menu alike, without rewriting the stored value. `Jira default permission` sits under it on the same condition and is read by the sheet, not the
-  menu: `Per action` or a mode that seeds Permissions for every action, `context` included, clamped to the ceiling at render and never by the select.
+- **Skills and their model and effort.** `JiraSkillsGroup` (Jira › Setup, under Connection) draws one group at a time behind a `Run | Review` switch — the locked
+  built-ins and one row per stored skill of that group, an add row that adds to it, `↑`/`↓` inside the group, an inline `Edit` (Group toggle, then a `Model` and an
+  `Effort` select whose first option is `Settings default`, with the hint `preselected on Run · still changeable there`; Escape through `useDialogEscape`) and a `×`
+  that asks through `ui/Confirm`; every write is one of the eight config routes and reloads the shell's status. A row's sub-line ends with the pair as its own quiet
+  span, never inside the command's code span (` · opus · high`, ` · Settings default`, ` · opus · default`, ` · default · high`; the whole sub-line when the skill
+  has no slash command). The three built-ins that start a session (`Work it end to end`, `Open with the ticket loaded`, the Review bot) carry an `Edit` chip too,
+  whose editor is the head and the two selects only, saved through `POST /api/jira/builtin-models`. A stored value outside `MODELS` / `EFFORTS` reads as absent
+  (`knownPair` / `pairLabel`) and the other field is kept. There is no default action: `Make default`, the `default` badge, the `Jira default action` row and the
+  setting itself are gone, and an old browser blob that still holds `jiraDefaultAction` is ignored and dropped on the next save. Jira › Setup › Launch defaults
+  holds `Jira default permission`, drawn only while Jira is configured and read by the sheet, not the menu: `Per action` or a mode that seeds Permissions for every
+  action, `context` included, clamped to the ceiling at render and never by the select. The modal's Agent tab, when nothing is live, draws the dashed `No session on this ticket` band with the sub-line `last run <age>`,
+  not drawn when the ticket has no ended run.
 
 ## The probe facts the code encodes
 
@@ -831,7 +848,8 @@ Phase 5a adds `jira-prompt` (the composer and `GET /prompt`), `jira-live` (the m
 `agents-jira-stop` and `agents-jira-live` (the reconciler), widens `jira-config-write` and `jira-write-routes` (the skills writers and routes), `jira-routes` (`live`,
 `session`) and `agents-origin-guard` (the two new POSTs). Phase 5b adds the jsdom suite `jira-launch` (the sheet: preview, gates, Start, Copy prompt) and widens
 `jira-lib`, `jira-board` (`Run ▾`, the strip), `jira-detail` (the session fact, Stop), `jira-setup` (the Skills card), `settings-view` and `settings`
-(`jiraDefaultAction`), `use-jira` and `dialog-count-docs`.
+(`jiraDefaultPermission`), `use-jira` and `dialog-count-docs`. The per-skill model and effort work adds `jira-model-effort` (`lib/jira-model-effort.ts`) and widens
+`jira-config`, `jira-config-write`, `jira-config-repository-writes`, `jira-write-routes`, `jira-launch`, `jira-setup`, `jira-run-menu`, `jira-board` and `jira-detail`.
 The repo/branch work adds `jira-branch` (Tables A–E of `shared/jira-branch.ts`), `jira-branch-choice` (`parseBranchChoice`, `resolveWorkspace`) and `jira-refs`
 (`refs.util.ts` over real temp repos), and widens `jira-config`, `jira-config-write`, `jira-write-routes` (`repoDefaults`, `/repo-defaults`), `jira-routes`
 (`/refs`, `/worktrees`, the prompt's branch parameters), `jira-prompt` (the workspace block, the placeholders, Open MR), `agents-dispatch-jira`, `compose-env`

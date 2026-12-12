@@ -20,6 +20,7 @@ import {
   prefilledLine
 } from '../../lib/jira-branch-choice';
 import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
+import { actionModelEffort, deriveModelEffort } from '../../lib/jira-model-effort';
 import { transitionOptions } from '../../lib/jira-moves';
 import { projectLabel } from '../../lib/project-label';
 import { reviewHalfLabel } from '../../lib/review-copy';
@@ -75,8 +76,10 @@ export const PREVIEW_SETTLE_MS = 350;
  * **Permissions are derived, never the last launch.** The mode the select shows is the reader's pick if there is one, else `defaultModeFor(action,
  * settings.jiraDefaultPermission)` — the per-device Settings default when one is set, for every action, else the per-action ladder — clamped to the
  * ceiling at render (`clampMode`). Changing the action drops the pick, so the default re-seeds (per action: `context` `plan`, `execute` `acceptEdits`) —
- * and a ceiling that has not landed yet is the floor (`modesUpTo(null)`), never the top. Model and effort seed from Settings and nowhere else (LaunchSheet's rule: a sticky `max`
- * from last week is the failure a per-launch control exists to prevent).
+ * and a ceiling that has not landed yet is the floor (`modesUpTo(null)`), never the top. Model and effort are derived the same way, per field: the reader's
+ * pick (the select's `default` option is a pick), else the CURRENT action's stored pair — the skill's own, or the built-in's from the status's `builtinModels` (a review sheet reads the review skill's, or the
+ * bot's `review` entry) — else Settings. Never the last launch (LaunchSheet's rule: a sticky `max` from last week is the failure a per-launch control exists
+ * to prevent). A pick survives a tile switch, which re-derives only an untouched field.
  *
  * **Two writes ride along, both opt-in and both off.** `Assign to me` (disabled with a reason when the ticket is already the reader's, or `me` is not
  * known) and `Move to` (`leave as is` is `transitionId: null`). Neither is applied by this file: the server does it BEFORE the spawn — assign, then
@@ -159,8 +162,9 @@ export function JiraLaunchSheet({
   const [pickedRepo, setRepo] = useState('');
   const repo = pickedRepo !== '' ? pickedRepo : (linkRepo ?? (paths.length === 1 ? paths[0] : ''));
   const [pickedMode, setPickedMode] = useState<PermissionMode | null>(null);
-  const [model, setModel] = useState(settings.dispatchDefaultModel);
-  const [effort, setEffort] = useState(settings.dispatchDefaultEffort);
+  // Picks only (`null` = untouched, `''` = the explicit `default` option); what the selects show is derived below, after `action` is known.
+  const [pickedModel, setModel] = useState<string | null>(null);
+  const [pickedEffort, setEffort] = useState<string | null>(null);
   const [assign, setAssign] = useState(false);
   const [transitionId, setTransitionId] = useState('');
   const [remoteControl, setRemoteControl] = useState(true);
@@ -246,6 +250,9 @@ export function JiraLaunchSheet({
   const ceiling = agents?.spawnMaxPermission ?? null;
   const modes = modesUpTo(ceiling);
   const mode = clampMode(pickedMode ?? defaultModeFor(action, settings.jiraDefaultPermission), ceiling);
+  // Derived like the mode above, so a pair arriving after mount (status loading late) lands and a tile switch re-derives an untouched field. A status that
+  // failed or predates `builtinModels` is `{}` here — Settings, never a blocked sheet.
+  const { model, effort } = deriveModelEffort({ model: pickedModel, effort: pickedEffort }, actionModelEffort(action, skills, data?.builtinModels), settings);
 
   // The detail's assignee is the fresher copy; the card's is what stands until it lands (or for good, if that read fails).
   const assignee = detail.value?.assignee ?? issue.assignee;

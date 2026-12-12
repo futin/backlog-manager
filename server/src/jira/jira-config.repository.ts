@@ -11,6 +11,8 @@ import { SettingsRepository } from '../settings/settings.repository';
 import {
   type JiraBoard,
   type JiraBoardWrite,
+  type JiraBuiltinModelKey,
+  type JiraModelEffort,
   type JiraQuery,
   type JiraRepoDefaults,
   type JiraSkill,
@@ -22,6 +24,7 @@ import {
   jiraConfigFile,
   mintJiraId,
   readBoard,
+  readBuiltinModels,
   readRepoDefaults,
   readRepos,
   readSkill,
@@ -29,11 +32,12 @@ import {
 } from './config.util';
 import {
   JIRA_BOARD_MODEL,
+  JIRA_BUILTIN_MODELS_MODEL,
   JIRA_REPO_DEFAULTS_MODEL,
   JIRA_REPO_MODEL,
   JIRA_SKILL_MODEL
 } from './jira-config.schemas';
-import type { JiraEntryDoc, JiraRepoDefaultsDoc, JiraRepoDoc } from './jira-config.schemas';
+import type { JiraBuiltinModelsDoc, JiraEntryDoc, JiraRepoDefaultsDoc, JiraRepoDoc } from './jira-config.schemas';
 
 /** The top-level keys of `jira.json` this code owns; every other key of the file is carried into the `jira-extra` settings document. */
 const OWNED_KEYS = ['boards', 'repos', 'repoDefaults', 'skills'];
@@ -71,7 +75,7 @@ const DEFAULTS = 'jiraRepoDefaults';
 const SKILLS = 'jiraSkills';
 
 /**
- * The Jira configuration (boards, repo mappings, per-path defaults, skills) in four collections instead of `settings/jira.json`, plus the `jira-extra` settings
+ * The Jira configuration (boards, repo mappings, per-path defaults, skills, built-in model pairs) in five collections instead of `settings/jira.json`, plus the `jira-extra` settings
  * document for the file's keys this code does not know. The file is only the first-boot import source (spec "First-boot import"): a file that does not parse is
  * REFUSED rather than recorded empty, because its writers always refused one they could not read (#270).
  *
@@ -89,6 +93,7 @@ export class JiraConfigRepository implements OnModuleInit {
     @InjectModel(JIRA_REPO_MODEL) private readonly repos: Model<JiraRepoDoc>,
     @InjectModel(JIRA_REPO_DEFAULTS_MODEL) private readonly defaults: Model<JiraRepoDefaultsDoc>,
     @InjectModel(JIRA_SKILL_MODEL) private readonly skills: Model<JiraEntryDoc>,
+    @InjectModel(JIRA_BUILTIN_MODELS_MODEL) private readonly builtins: Model<JiraBuiltinModelsDoc>,
     @InjectConnection() private readonly connection: Connection,
     private readonly settings: SettingsRepository,
     private readonly migration: MigrationService
@@ -101,7 +106,7 @@ export class JiraConfigRepository implements OnModuleInit {
       badRule: 'refuse',
       parse: parseJiraFile,
       write: (raw, session) => this.importFile(raw, session),
-      models: () => [this.boards, this.repos, this.defaults, this.skills]
+      models: () => [this.boards, this.repos, this.defaults, this.skills, this.builtins]
     });
   }
 
@@ -113,12 +118,13 @@ export class JiraConfigRepository implements OnModuleInit {
   /** Everything the readers returned from the file, sorted by `order`. Throws when the store is not ready. */
   async read(): Promise<JiraConfig> {
     this.migration.assertReady('jira');
-    const [boardDocs, repoDocs, defaultDocs, skillDocs] = await asUnavailable(() =>
+    const [boardDocs, repoDocs, defaultDocs, skillDocs, builtinDocs] = await asUnavailable(() =>
       Promise.all([
         this.boards.find().lean<JiraEntryDoc[]>().exec(),
         this.repos.find().lean<JiraRepoDoc[]>().exec(),
         this.defaults.find().lean<JiraRepoDefaultsDoc[]>().exec(),
-        this.skills.find().lean<JiraEntryDoc[]>().exec()
+        this.skills.find().lean<JiraEntryDoc[]>().exec(),
+        this.builtins.find().lean<JiraBuiltinModelsDoc[]>().exec()
       ])
     );
     const boards: JiraBoard[] = [];
@@ -133,7 +139,8 @@ export class JiraConfigRepository implements OnModuleInit {
     }
     const repoMap = Object.fromEntries(usable(repoDocs, REPOS, (d) => d.project).map((d) => [d.project, d.paths]));
     const defaultMap = Object.fromEntries(defaultDocs.map((d) => [d.path, d.value]));
-    return { boards, repos: readRepos(repoMap, REPOS), repoDefaults: readRepoDefaults(defaultMap, DEFAULTS), skills };
+    const builtinMap = Object.fromEntries(builtinDocs.map((d) => [d.builtin, d.value]));
+    return { boards, repos: readRepos(repoMap, REPOS), repoDefaults: readRepoDefaults(defaultMap, DEFAULTS), skills, builtinModels: readBuiltinModels(builtinMap) };
   }
 
   /**
@@ -202,6 +209,22 @@ export class JiraConfigRepository implements OnModuleInit {
   }
 
   /**
+   * Set one built-in's model/effort pair, or remove its document when `value` holds neither. Whole replacement, as `writeRepoDefaults` is: the route's body
+   * carries both fields, so a field it omits is cleared. An upsert on the built-in key, so two built-ins are two documents and every other one is untouched.
+   */
+  async writeBuiltinModels(builtin: JiraBuiltinModelKey, value: JiraModelEffort): Promise<void> {
+    this.migration.assertReady('jira');
+    if (value.model === undefined && value.effort === undefined) {
+      await asUnavailable(() => this.builtins.deleteOne({ builtin }).exec());
+      return;
+    }
+    const entry: JiraModelEffort = {};
+    if (value.model !== undefined) entry.model = value.model;
+    if (value.effort !== undefined) entry.effort = value.effort;
+    await asUnavailable(() => this.builtins.updateOne({ builtin }, { $set: { value: entry } }, { upsert: true }).exec());
+  }
+
+  /**
    * Set one project's repository list, or remove its document when `paths` is empty. `paths` arrive normalised and deduplicated (`parseReposWrite`). An upsert
    * on the project key, so two saves for different projects are two documents and both land; a new project's `order` is max + 1 and an existing one keeps its
    * place. Two first saves of the SAME key race on the unique index; the loser re-runs as an update.
@@ -229,25 +252,29 @@ export class JiraConfigRepository implements OnModuleInit {
    * Create a skill (`input.id` absent) or update the one holding `input.id`, and return it as stored: `writeBoard`'s rule for skills. A create mints a fresh
    * `s_` id unique across every id stored and always writes its `group` out (`run` included); an update keeps the id and the position, replaces `name` and
    * `prompt` (trimmed again here, so what is stored is trimmed whoever called) and changes `group` only when the write carries one — injecting a default
-   * would flip a stored review skill to run on every rename.
+   * would flip a stored review skill to run on every rename. `model` and `effort` are the opposite: the editor always sends the full skill, so an update that
+   * carries none CLEARS them (`$unset`, never a `$set` of `undefined`, which Mongoose would drop or store as null), in the same `updateOne` as the rest.
    */
   async writeSkill(input: JiraSkillWrite): Promise<JiraSkill> {
     this.migration.assertReady('jira');
     const fields = { name: input.name.trim(), prompt: input.prompt.trim() };
+    const pair = { ...(input.model !== undefined ? { model: input.model } : {}), ...(input.effort !== undefined ? { effort: input.effort } : {}) };
     if (input.id === undefined) {
       const id = mintUnique('s', await this.takenIds());
-      const skill: JiraSkill = { id, ...fields, group: input.group ?? 'run' };
-      await asUnavailable(async () => this.skills.create({ _id: id, ...fields, group: skill.group, order: (await this.maxOrder(this.skills)) + 1 }));
+      const skill: JiraSkill = { id, ...fields, group: input.group ?? 'run', ...pair };
+      await asUnavailable(async () => this.skills.create({ _id: id, ...fields, ...pair, group: skill.group, order: (await this.maxOrder(this.skills)) + 1 }));
       return skill;
     }
     const id = input.id;
     const doc = await asUnavailable(() => this.skills.findById(id).lean<JiraEntryDoc>().exec());
     if (doc === null || readSkill(entryOf(doc), SKILLS, `skill "${id}"`) === null) throw new JiraUnknownIdError(id, 'skill');
-    const set = { ...fields, ...(input.group !== undefined ? { group: input.group } : {}) };
-    const res = await asUnavailable(() => this.skills.updateOne({ _id: id }, { $set: set }).exec());
+    const set = { ...fields, ...pair, ...(input.group !== undefined ? { group: input.group } : {}) };
+    const unset = { ...(input.model === undefined ? { model: '' } : {}), ...(input.effort === undefined ? { effort: '' } : {}) };
+    const update = Object.keys(unset).length > 0 ? { $set: set, $unset: unset } : { $set: set };
+    const res = await asUnavailable(() => this.skills.updateOne({ _id: id }, update).exec());
     if (res.matchedCount === 0) throw new JiraUnknownIdError(id, 'skill');
     const group = set.group ?? doc.group;
-    return { id, ...fields, group: group === 'review' ? 'review' : 'run' };
+    return { id, ...fields, group: group === 'review' ? 'review' : 'run', ...pair };
   }
 
   /** Remove the skill with this id, a half-broken one included; an id not stored throws `JiraUnknownIdError('skill')`. */

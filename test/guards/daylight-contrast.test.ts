@@ -395,7 +395,7 @@ describe('the four dark themes do not move', () => {
       '.ui-pill-warn': ['--amber-solid', 14, 'var(--strip)'],
       '.ui-pill-done': ['--green-solid', 14, 'var(--strip)'],
       '.jira-run-opt-default .jira-run-tile': ['--green-solid', 14, 'var(--strip)'],
-      ".jira-run[data-state='live'] > [role='group']": ['--green-solid', 14, 'var(--strip)'],
+      ".jira-run[data-state='live'] > span": ['--green-solid', 14, 'var(--strip)'],
       '.ui-issue-type[data-tone="bug"]': ['--red', 12, 'var(--strip)'],
       '.ui-issue-type[data-tone="story"]': ['--green-solid', 14, 'var(--strip)'],
       '.jira-card-prio[data-tone="high"]': ['--red', 12, 'var(--strip)'],

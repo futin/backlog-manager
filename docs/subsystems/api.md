@@ -277,8 +277,8 @@ fresh (`?format=text` for the ticket block), the roots search, the project list,
 (Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one, `/statuses?board=<id>`, the Status
 filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
 the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
-seventeen guarded POSTs: seven config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
-`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
+eighteen guarded POSTs: eight config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
+`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`; since the per-skill model and effort work `/builtin-models`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
 `/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
 checks now behind the same 409/429 refusals as the board sweep, `/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
 `/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in `jiraMentionDrafts`, and `/mentions/reply`, which posts it)
@@ -306,6 +306,9 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
   Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
+- `POST /api/jira/builtin-models` — `{ builtin, model, effort }`, `builtin` one of `execute`, `context`, `review` (400 otherwise), `model` / `effort` a `MODELS` / `EFFORTS` alias
+  or `null` / `''` for unset, both unset deleting the built-in's document in `jiraBuiltinModels`. Answers `{ builtin, model?, effort? }` as stored; the status payload
+  carries the same pairs as `builtinModels`. Same guard order as `/skills`; no re-aim, since no sweep reads a pair. → [jira.md](jira.md#the-config-write-routes-phase-2-skills-in-5a)
 
 `GET /api/jira/prompt` and `POST /api/agents/dispatch-jira` both take the Run's branch choice — `mode` (`new`, `continue` or `none`), `branch`, `base`,
 `openMr`, `review`, `target` — through one parser, `parseBranchChoice` (`branch-choice.util.ts`), whose refusals are 400s (`mode must be new, continue or none`, `execute
@@ -722,7 +725,7 @@ retry pass. A store that registers `load` without `resync` is refused at `regist
 
 | Store (`MigrationService` name) | Repository | Collections | Bad file |
 | --- | --- | --- | --- |
-| `jira` | `jira/jira-config.repository.ts` | `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, and `settings` `jira-extra` | refuse |
+| `jira` | `jira/jira-config.repository.ts` | `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, `jiraBuiltinModels`, and `settings` `jira-extra` | refuse |
 | `jira-links` | `jira/links.repository.ts` | `jiraLinks`, `jiraLinkPairs` (tier 1) | empty |
 | `jira-mentions` | `jira/mentions.repository.ts` | `jiraMentionDismissals`, `jiraMentionDrafts`, `jiraMentionMarks` (tier 1) | empty |
 | `dashboards` | `agents/dashboards/dashboards.repository.ts` | `settings` `dashboards` | refuse |

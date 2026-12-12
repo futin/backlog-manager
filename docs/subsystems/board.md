@@ -419,7 +419,7 @@ product's own page, not here: Runs › Settings, Jira › Setup › Launch defau
 | -------------- | ------------------------------------------------------------------------- |
 | **General**    | Sources, Display, Board, Dispatch, Time zone, Reviewer                    |
 | **Runs › Settings** | Orchestrator (merge and question mode), Orchestrator watchdog, Backlog tick, Orchestrator plugins |
-| **Jira › Setup** | …, Launch defaults (Jira default action and permission; this browser)  |
+| **Jira › Setup** | …, Launch defaults (Jira default permission; this browser)  |
 
 **Dashboards** is not a column of cards; it is described below.
 
@@ -433,9 +433,7 @@ model and effort every launch sheet seeds from, the dashboard link base, and the
 from. `Dispatch` also carries `Execute finish` (`executeDefaultFinish`, the execute sheet's Finish seed), `Groom finish` (`groomDefaultFinish`, a home groom's),
 `Auto-merge PRs` (`prAutoMergeDefault`) and `Fix if it fails` (`prFixDefault`, disabled while the row above it is off, its stored value left alone), `Auto-merge
 if low-risk` (`prLowRiskAutoMergeDefault`, the execute sheet's `auto-merge if low-risk` seed, never disabled by Auto-merge, since it is the
-alternative to it) and, only while Jira is configured, `Jira default action` — the action a Jira card's `Run ▾` lists first, offered from the two built-ins
-and the `run`-group skills only (a `review` skill runs from an MR's `Review ▾`), read through `resolveJiraAction` so a deleted skill's id reads
-as `Work it end to end` while the stored value is left alone, and `Jira default permission` (`jiraDefaultPermission`, the Jira launch sheet's Permissions
+alternative to it) and, only while Jira is configured, `Jira default permission` (`jiraDefaultPermission`, the Jira launch sheet's Permissions
 seed — `Per action` or one mode for every action, capped by the host's ceiling at launch, not here). That card is what the old `Claude Agents` card's per-device half became: that card mixed backends,
 and a page that promises a scope cannot carry one that does. `Sources · this machine` (`SourcesGroup`) is the General report and is read-only by design, not by
 phase: one row per source — Files (its project count, any unsupported or missing project, and the connect commands), GitHub (`as <login> · N of M left · resets

@@ -1524,8 +1524,8 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
   }
 
   const runChip = (summary: string): HTMLElement => within(card(summary)).getByRole('button', { name: /^Run PAY-/ });
-  /** The chevron half: the one that opens the menu. The left half starts the default action and never opens it. */
-  const runMore = (summary: string): HTMLElement => within(card(summary)).getByRole('button', { name: /^Run options for PAY-/ });
+  /** Run is ONE button that opens the menu, so the opener is the chip itself (the split's left half, which ran a default action, is gone). */
+  const runMore = runChip;
   /** A live key's session is a deck card, found by the session's own key; its lane card stays in its cell (parent-lanes D7). */
   const deckCards = (key: string): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>(`.jira-deck-card[data-key="${key}"]`));
   const inCell = (summary: string): boolean => screen.queryAllByText(summary).some((n) => n.closest('.board-card') !== null);
@@ -1535,9 +1535,7 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
     const chip = runChip('Refund partial captures');
     const title = 'no repository mapped for PAY — Jira › Setup › Repositories';
     expect(chip).toHaveAttribute('title', title);
-    expect(runMore('Refund partial captures')).toHaveAttribute('title', title);
     expect(chip).toBeDisabled();
-    expect(runMore('Refund partial captures')).toBeDisabled();
     expect(chip.closest('.jira-run')).toHaveAttribute('data-state', 'no-repo');
     await userEvent.click(chip);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1721,24 +1719,14 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
     expect(within(menu).getByText('Skills on this machine · 1')).toBeInTheDocument();
   });
 
-  it('the foot holds both halves; the left one opens the sheet on the default action and no menu', async () => {
+  it('the foot holds ONE Run button; pressing it opens the menu and no sheet', async () => {
     await renderRun();
     const foot = card('Refund partial captures');
-    expect(within(foot).getByRole('button', { name: /^Run PAY-/ })).toBeInTheDocument();
-    expect(within(foot).getByRole('button', { name: /^Run options for PAY-/ })).toBeInTheDocument();
+    expect(within(foot).getAllByRole('button', { name: /^Run PAY-/ })).toHaveLength(1);
+    expect(within(foot).queryByRole('button', { name: /^Run options for PAY-/ })).toBeNull();
     await userEvent.click(runChip('Refund partial captures'));
-    const sheet = await screen.findByRole('dialog', { name: 'run PAY-131' });
-    expect(within(within(sheet).getByRole('group', { name: 'Action' })).getByRole('button', { name: 'End to end' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('dialog', { name: 'Run menu' })).not.toBeInTheDocument();
-  });
-
-  it('the left half runs the configured default, not always execute', async () => {
-    localStorage.setItem('backlog-manager.settings', JSON.stringify({ jiraDefaultAction: SKILL.id }));
-    await renderRun();
-    await userEvent.click(runChip('Refund partial captures'));
-    const sheet = await screen.findByRole('dialog', { name: 'run PAY-131' });
-    expect(within(within(sheet).getByRole('group', { name: 'Action' })).getByRole('button', { name: 'A skill' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(sheet).getByRole('combobox', { name: 'Skill' })).toHaveValue(`skill:${SKILL.id}`);
+    expect(screen.getByRole('dialog', { name: 'Run menu' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'run PAY-131' })).not.toBeInTheDocument();
   });
 
   it('with no skills on the machine the menu has no Skills header', async () => {
@@ -1749,7 +1737,7 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
     expect(within(menu).getByText('Built in')).toBeInTheDocument();
   });
 
-  it('after a pick, focus returns to the chevron', async () => {
+  it('after a pick, focus returns to the Run button', async () => {
     await renderRun();
     await userEvent.click(runMore('Refund partial captures'));
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Run menu' })).getByRole('button', { name: JIRA_BUILTIN_LABELS.context }));
@@ -1776,74 +1764,27 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
     expect(within(sheet).getByRole('combobox', { name: 'Skill' })).toHaveValue(`skill:${SKILL.id}`);
   });
 
-  // I1 (final review): `Jira default action` is read HERE — the menu lists the resolved default first and marks it `default` — because every way into the launch
-  // sheet passes the clicked row, so the sheet never seeds from the setting. Rows are read as [label, hint] pairs off the `.jira-run-opt` buttons.
-  describe('the default action', () => {
-    const setDefault = (jiraDefaultAction: string): void =>
-      localStorage.setItem('backlog-manager.settings', JSON.stringify({ jiraDefaultAction }));
-    const openMenu = async (): Promise<HTMLElement> => {
-      await renderRun();
-      await userEvent.click(runMore('Refund partial captures'));
-      return screen.getByRole('dialog', { name: 'Run menu' });
-    };
-    /** Every row as [label, sub-line, carries the `default` mark], in menu order. */
+  // The menu has no preferred row: the setting that marked one is gone, so a stored `jiraDefaultAction` neither reorders nor marks anything. Rows are read as
+  // [label, hint] pairs off the `.jira-run-opt` buttons.
+  describe('the menu order', () => {
     const rows = (menu: HTMLElement): [string, string, boolean][] =>
       Array.from(menu.querySelectorAll<HTMLElement>('.jira-run-opt')).map((b) => [
         b.querySelector('.jira-run-label')?.textContent ?? '',
         b.querySelector('.jira-run-sub')?.textContent ?? '',
-        b.querySelector('.jira-run-mark')?.textContent === 'default'
+        b.querySelector('.jira-run-mark') !== null
       ]);
 
-    it('marks Work it end to end default, in place, when that is the setting', async () => {
-      setDefault('execute');
-      const menu = await openMenu();
-      expect(rows(menu)).toEqual([
-        [JIRA_BUILTIN_LABELS.execute, 'Work the ticket end to end', true],
-        [JIRA_BUILTIN_LABELS.context, 'A session, you drive', false],
-        ['Groom ticket', '/jira-groom', false]
-      ]);
-    });
-
-    it('marks Open with the ticket loaded default and leaves it second', async () => {
-      setDefault('context');
-      const menu = await openMenu();
-      expect(rows(menu)).toEqual([
-        [JIRA_BUILTIN_LABELS.execute, 'Work the ticket end to end', false],
-        [JIRA_BUILTIN_LABELS.context, 'A session, you drive', true],
-        ['Groom ticket', '/jira-groom', false]
-      ]);
-    });
-
-    it('marks an existing skill default without pulling it first, and does not repeat it', async () => {
-      setDefault(SKILL.id);
-      const menu = await openMenu();
+    it('lists the built-ins then the skills, marks none, and ignores a stale jiraDefaultAction left in storage', async () => {
+      localStorage.setItem('backlog-manager.settings', JSON.stringify({ jiraDefaultAction: SKILL.id }));
+      await renderRun();
+      await userEvent.click(runMore('Refund partial captures'));
+      const menu = screen.getByRole('dialog', { name: 'Run menu' });
       expect(rows(menu)).toEqual([
         [JIRA_BUILTIN_LABELS.execute, 'Work the ticket end to end', false],
         [JIRA_BUILTIN_LABELS.context, 'A session, you drive', false],
-        ['Groom ticket', '/jira-groom', true]
+        ['Groom ticket', '/jira-groom', false]
       ]);
       expect(within(menu).getAllByRole('button', { name: /Groom ticket/ })).toHaveLength(1);
-    });
-
-    it('puts default on the row resolveJiraAction returns for a deleted skill id', async () => {
-      setDefault('s_gone0000');
-      const menu = await openMenu();
-      expect(rows(menu)[0]).toEqual([JIRA_BUILTIN_LABELS.execute, 'Work the ticket end to end', true]);
-      expect(rows(menu)).toHaveLength(3);
-    });
-
-    it('a row\'s accessible name is its label only', async () => {
-      setDefault('execute');
-      const menu = await openMenu();
-      expect(within(menu).getByRole('button', { name: JIRA_BUILTIN_LABELS.execute })).toBeInTheDocument();
-    });
-
-    it('opens the sheet on a row\'s own action', async () => {
-      setDefault('execute');
-      const menu = await openMenu();
-      await userEvent.click(within(menu).getByRole('button', { name: JIRA_BUILTIN_LABELS.context }));
-      const sheet = await screen.findByRole('dialog', { name: 'run PAY-131' });
-      expect(within(within(sheet).getByRole('group', { name: 'Action' })).getByRole('button', { name: 'Ticket loaded' })).toHaveAttribute('aria-pressed', 'true');
     });
   });
 
@@ -2704,7 +2645,7 @@ describe('Run on: a sub-task runs its parent from the card and the List cell', (
   afterEach(() => act(() => setJiraView('board')));
 
   async function runParentFrom(scope: HTMLElement): Promise<void> {
-    await userEvent.click(within(scope).getByRole('button', { name: 'Run options for PAY-175' }));
+    await userEvent.click(within(scope).getByRole('button', { name: 'Run PAY-175' }));
     const menu = screen.getByRole('dialog', { name: 'Run menu' });
     await userEvent.click(within(within(menu).getByRole('group', { name: 'Run on' })).getByRole('button', { name: /^PAY-99\b/ }));
     const work = within(menu).getByRole('button', { name: JIRA_BUILTIN_LABELS.execute });
@@ -3003,7 +2944,7 @@ describe('modifier clicks open the ticket page', () => {
     const c = card('Refund partial captures');
     const link = within(c).getByRole('link', { name: 'open PAY-131 in Jira' });
     link.addEventListener('click', (e) => e.preventDefault());
-    const run = within(c).getByRole('button', { name: /^Run options for PAY-/ });
+    const run = within(c).getByRole('button', { name: /^Run PAY-/ });
     for (const el of [link, run]) {
       act(() => {
         fireEvent.click(el, { metaKey: true });
@@ -3020,7 +2961,7 @@ describe('modifier clicks open the ticket page', () => {
     setJiraView('list');
     await renderView();
     const row = document.querySelector('tr[data-key="PAY-131"]') as HTMLElement;
-    act(() => middle(within(row).getByRole('button', { name: /^Run options for PAY-/ })));
+    act(() => middle(within(row).getByRole('button', { name: /^Run PAY-/ })));
     expect(page()).toBe('board');
     expect(storedKey()).toBe('');
     expect(screen.queryByRole('dialog')).toBeNull();

@@ -18,7 +18,7 @@ afterEach(() => {
   warn.mockRestore();
 });
 
-const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+const EMPTY = { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
 
 function put(value: unknown): void {
   current = typeof value === 'string' ? JSON.parse(value) : value;
@@ -47,7 +47,7 @@ describe('config entries — the file as a whole', () => {
     const repos = { PAY: ['/w/payments-api', '/w/payments-web'] };
     const skills = [{ id: 's_0123abcd', name: 'Groom', prompt: '/jira-groom {key}', group: 'run' }];
     put({ boards: [validBoard], repos, skills });
-    expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills });
+    expect(readJiraConfig()).toEqual({ boards: [validBoard], repos, repoDefaults: {}, skills, builtinModels: {} });
     expect(warn).not.toHaveBeenCalled();
   });
 });
@@ -217,6 +217,22 @@ describe('config entries — skills', () => {
       ['explicit', 'run']
     ]);
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a stored model and effort, and reads one outside the lists (or of the wrong type) as absent while the skill stays, with no warning', () => {
+    put({
+      skills: [
+        { id: 's_0123abcd', name: 'both', prompt: 'p', model: 'sonnet', effort: 'max' },
+        { id: 's_0123abce', name: 'old alias', prompt: 'p', model: 'gpt-4', effort: 'max' },
+        { id: 's_0123abcf', name: 'not a string', prompt: 'p', model: 7 }
+      ]
+    });
+    expect(readJiraConfig().skills).toEqual([
+      { id: 's_0123abcd', name: 'both', prompt: 'p', group: 'run', model: 'sonnet', effort: 'max' },
+      { id: 's_0123abce', name: 'old alias', prompt: 'p', group: 'run', effort: 'max' },
+      { id: 's_0123abcf', name: 'not a string', prompt: 'p', group: 'run' }
+    ]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
