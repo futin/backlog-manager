@@ -4654,7 +4654,7 @@ into `Open session` while the bot's session is live because that session is alre
 
 **The group is a field, not a second list.** A skill is `{ id, name, prompt, group, model?, effort? }` in the one list: an id space, one order the card slices per group, and a
 group change that keeps the skill's id and position. An existing file needs no migration because an absent `group` reads `run`. The cost is that one id could be
-offered in the wrong menu, which is why every START surface filters by group and why the server's `resolveJiraAction` reads a review id as unknown. (The board's own `jiraDefaultAction` setting, a
+offered in the wrong menu, which is why every START surface filters by group and why the server's `resolveJiraActionOrThrow` (`prompt.util.ts`) reads a review id as unknown. (The board's own default-action setting, a
 stored id that could become a review skill and fall back to `execute`, was removed with the per-skill model and effort work: `Run ▾` marks no row and opens the menu.)
 
 ## A reply-draft session reads only, and only a person's click posts

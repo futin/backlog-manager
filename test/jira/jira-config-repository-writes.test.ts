@@ -189,13 +189,15 @@ describe('writeSkill', () => {
   });
 
   it('stores model and effort on a create, and an update that omits them $unsets both from the document; one that sends only effort leaves model absent', async () => {
-    const made = await repo.writeSkill({ name: 'M', prompt: 'p', model: 'opus' });
+    const made = await repo.writeSkill({ name: 'M', prompt: 'p', model: 'opus', effort: 'high' });
     expect(made.model).toBe('opus');
+    expect(made.effort).toBe('high');
     expect((await repo.read()).skills.find((s) => s.id === made.id)?.model).toBe('opus');
     const cleared = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p' });
     expect(cleared).not.toHaveProperty('model');
     expect(cleared).not.toHaveProperty('effort');
     expect(await raw('jiraSkills', made.id)).not.toHaveProperty('model');
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('effort');
     const effortOnly = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p', effort: 'high' });
     expect(effortOnly).toMatchObject({ effort: 'high' });
     expect(effortOnly).not.toHaveProperty('model');

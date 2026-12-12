@@ -32,7 +32,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
   `read:jira-work`, `write:jira-work` and `read:jira-user`; a classic token works as it is. All three or none: any one missing (or blank) is
   `configured: false`, and every route but `GET /api/jira` answers 503. Compose passes each through as `'${BM_JIRA_<NAME>:-}'`, never a literal.
 - **Per machine, in MongoDB** (the `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels` collections plus a `jira-extra` settings document; `settings/jira.json`,
-  `BM_JIRA_FILE`, is only the first-boot import's source): `{ boards, repos, repoDefaults, skills, builtinModels }`. The server is its one
+  `BM_JIRA_FILE`, is only the first-boot import's source, and it reads `{ boards, repos, repoDefaults, skills }` only — `builtinModels` has no file form): `{ boards, repos, repoDefaults, skills, builtinModels }`. The server is its one
   writer since phase 2 — the Setup page's boards and repository map, and since phase 5a its skills, through the eight config write routes below — and every reader reads the collections fresh, every writer touching one entry. A skill is `{ id, name, prompt, group, model?, effort? }` with an `s_` id: a
   template the Run launch sheet offers beside the two built-ins, filled in by the composer (below). `group` is `run` or `review` (Jira review skills): an absent
   key reads `run`, so no file migrates, and a review skill is the prompt an open MR's `Review ▾` starts on that MR's source branch

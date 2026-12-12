@@ -278,6 +278,8 @@ describe('configured, against a healthy Jira', () => {
     });
 
     it('both null deletes the entry and answers just the built-in', async () => {
+      await post('/builtin-models', { builtin: 'execute', model: 'opus', effort: null }).expect(200);
+      await post('/builtin-models', { builtin: 'review', model: 'haiku', effort: 'low' }).expect(200);
       const res = await post('/builtin-models', { builtin: 'execute', model: null, effort: null }).expect(200);
       expect(res.body).toEqual({ builtin: 'execute' });
       expect((await status()).builtinModels).toEqual({ review: { model: 'haiku', effort: 'low' } });
@@ -286,6 +288,8 @@ describe('configured, against a healthy Jira', () => {
     });
 
     it('is 400 for reply and for a model outside the list, with nothing stored', async () => {
+      await post('/builtin-models', { builtin: 'execute', model: null, effort: null }).expect(200);
+      await post('/builtin-models', { builtin: 'review', model: null, effort: null }).expect(200);
       expect((await post('/builtin-models', { builtin: 'reply', model: 'opus', effort: null }).expect(400)).body.error).toBe('builtin must be execute, context or review');
       expect((await post('/builtin-models', { builtin: 'execute', model: 'gpt-4', effort: null }).expect(400)).body.error).toBe('model must be one of opus, sonnet, haiku, fable');
       expect((await status()).builtinModels).toEqual({});
