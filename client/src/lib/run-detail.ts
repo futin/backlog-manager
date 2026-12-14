@@ -1,6 +1,6 @@
 import { isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
 import { pickAuthority } from './run-authority';
-import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip } from './run-stage';
+import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip, STAGE_TONE } from './run-stage';
 import { formatTurns, formatUsd, runUsageTotals, runWallMs } from './run-stats';
 import { isCrashed } from './run-watchdog';
 import { formatClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
@@ -82,6 +82,23 @@ export interface DetailRow {
    *  carries no key at all (`?? null` at both mapping sites, so a missing key never reaches the JSX as `undefined`). The detail sheet hangs the item's
    *  `Subagents` disclosure on it, so an item with no session draws none. */
   sessionId: string | null;
+}
+
+/**
+ * True for an item this run let go of without ever working it — the `muted` tone in `STAGE_TONE` (lib/run-stage.ts): `ungroomed` (the preflight gate refused
+ * it) and `skipped` (another run held its claim). Reading the tone rather than a second stage list keeps "which stages are never-worked" one decision.
+ */
+export function isNotRun(stage: RunStage): boolean {
+  return STAGE_TONE[stage] === 'muted';
+}
+
+/**
+ * The queue with every never-worked item moved below the rest, each half in queue order (`Array#sort` is stable). Queue order alone put a run's four
+ * ungroomed items above the one item it was actually working, and with a quiet grey chip and a `queue 43s` lead they read as items still waiting their turn
+ * (run-20261214-114048). Moving them down leaves the rows the reader came for on top; the counts read the same rows, so no number changes with the order.
+ */
+function notRunLast(rows: DetailRow[]): DetailRow[] {
+  return [...rows].sort((a, b) => Number(isNotRun(a.stage)) - Number(isNotRun(b.stage)));
 }
 
 export function rowsFromArchive(queue: readonly ArchiveQueueItem[]): DetailRow[] {
@@ -224,7 +241,9 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
   // forever. Reading the whole row set off `fetchedRun` once it exists
   // fixes that: every field on a fetched-authority row is as fresh as the
   // header stamps built from the same object.
-  const rows: DetailRow[] = live !== null ? rowsFromLive(live.queue) : fetchedRun !== null ? rowsFromLive(fetchedRun.queue) : rowsFromArchive(summary.queue);
+  const rows: DetailRow[] = notRunLast(
+    live !== null ? rowsFromLive(live.queue) : fetchedRun !== null ? rowsFromLive(fetchedRun.queue) : rowsFromArchive(summary.queue)
+  );
 
   const merged = rows.filter((r) => r.stage === 'merged').length;
   // Which rows reached RunStage's OTHER success exit (one per MergeMode),

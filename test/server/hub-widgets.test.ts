@@ -218,7 +218,18 @@ describe('hub widgets', () => {
       expect(runStatus(payload(run('/p/a', 'running', true, ['merged', 'failed', 'pending', 'reviewing'])))).toMatchObject({ lines: [{ value: '2/4' }] });
     });
 
-    it('counts all seven exits as finished and none of the eight claimed stages', () => {
+    it('keeps ungroomed and skipped items out of both numbers and names them, so a run with nothing done never reads as most of the way there', () => {
+      // run-20261214-114048: four items refused at preflight and one in flight read 4/5.
+      const stages: RunStage[] = ['ungroomed', 'ungroomed', 'ungroomed', 'ungroomed', 'dispatched'];
+      expect(runStatus(payload(run('/p/a', 'running', true, stages)))).toMatchObject({ lines: [{ value: '0/1 · 4 not run' }] });
+      expect(runStatus(payload(run('/p/a', 'running', true, ['skipped', 'merged', 'reviewing'])))).toMatchObject({ lines: [{ value: '1/2 · 1 not run' }] });
+    });
+
+    it('reads 0/0 and the not-run count when the run let every item go unworked', () => {
+      expect(runStatus(payload(run('/p/a', 'running', true, ['ungroomed', 'skipped'])))).toMatchObject({ lines: [{ value: '0/0 · 2 not run' }] });
+    });
+
+    it('counts the five worked exits as finished, none of the eight claimed stages, and the two never-worked exits as not run', () => {
       const all: RunStage[] = [
         'pending',
         'preflight',
@@ -236,7 +247,7 @@ describe('hub widgets', () => {
         'ungroomed',
         'parked'
       ];
-      expect(runStatus(payload(run('/p/a', 'running', true, all)))).toMatchObject({ lines: [{ value: '7/15' }] });
+      expect(runStatus(payload(run('/p/a', 'running', true, all)))).toMatchObject({ lines: [{ value: '5/13 · 2 not run' }] });
     });
 
     it('orders lines worst first, ties in run order, and gives a finished run no line', () => {

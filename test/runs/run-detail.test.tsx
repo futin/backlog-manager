@@ -543,7 +543,7 @@ describe('RunDetail', () => {
       ...primarySummary(),
       queue: [
         // No stamps at all — never entered the pipeline.
-        archiveItem('n-1', 'ungroomed'),
+        archiveItem('n-1', 'pending'),
         // A `pending` stamp with nothing after it: still queued, so there
         // is no "started" instant yet for a wait to be measured up to.
         archiveItem('n-2', 'pending', { stageAt: { pending: '2026-09-01T09:00:00.000Z' } }),
@@ -566,6 +566,40 @@ describe('RunDetail', () => {
     const lead = screen.getByTestId('run-detail-lead-n-3');
     expect(lead).toHaveTextContent(`queue ${formatSpanCompact(5 * 60 * 1000)}`);
     expect(lead).not.toHaveTextContent('preflight');
+  });
+
+  // run-20261214-114048: four ungroomed items sat above the one dispatched item, each with a grey chip and a `queue 4Xs` lead, and read as items still
+  // waiting their turn. A never-worked item now sits below the rest, receded, and says `not run`.
+  it('moves never-worked items below the rest, recedes them, and leads them with "not run" instead of a queue wait', () => {
+    mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
+
+    const stamps = { pending: '2026-09-01T09:00:00.000Z', preflight: '2026-09-01T09:00:43.000Z' };
+    const summary: OrchestratorArchiveRun = {
+      ...primarySummary(),
+      queue: [
+        archiveItem('u-1', 'ungroomed', { stageAt: stamps }),
+        archiveItem('s-1', 'skipped', { stageAt: stamps }),
+        archiveItem('d-1', 'dispatched', { stageAt: { ...stamps, dispatched: '2026-09-01T09:01:00.000Z' } }),
+        archiveItem('a-1', 'needs-answers', { stageAt: stamps }),
+        archiveItem('u-2', 'ungroomed', { stageAt: stamps })
+      ],
+      attention: []
+    };
+
+    render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
+
+    const ids = within(screen.getByTestId('run-detail-items'))
+      .getAllByTestId(/^run-detail-item-[a-z]-\d$/)
+      .map((el) => el.getAttribute('data-testid')?.replace('run-detail-item-', ''));
+    // Worked items first, then never-worked ones, each half in queue order. `needs-answers` stays with the worked half: it is waiting on a person.
+    expect(ids).toEqual(['d-1', 'a-1', 'u-1', 's-1', 'u-2']);
+
+    for (const id of ['u-1', 's-1', 'u-2']) {
+      expect(screen.getByTestId(`run-detail-item-${id}`)).toHaveClass('run-drawer-item-not-run');
+      expect(screen.getByTestId(`run-detail-lead-${id}`)).toHaveTextContent(/^not run$/);
+    }
+    expect(screen.getByTestId('run-detail-item-d-1')).not.toHaveClass('run-drawer-item-not-run');
+    expect(screen.getByTestId('run-detail-lead-d-1')).toHaveTextContent('queue');
   });
 
   it('rollup sums machine time across items and excludes queue wait', () => {
