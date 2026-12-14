@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { EFFORTS, MODELS } from '../../../shared/agent';
 import { defaultBaseProblem, patternProblem } from '../../../shared/jira-branch';
 import {
   DEFAULT_JIRA_INTERVAL,
@@ -10,13 +11,19 @@ import {
   isSyncInterval,
   type JiraBoard,
   type JiraBoardWrite,
+  type JiraBuiltinModelKey,
+  type JiraBuiltinModelsWrite,
+  type JiraModelEffort,
   type JiraQuery,
   type JiraRepoDefaults,
   type JiraRepoDefaultsWriteResult,
+  type JiraReposWrite,
   type JiraSkill,
   type JiraSkillGroup,
+  type JiraSkillOrderWrite,
   type JiraSkillWrite,
-  type SyncInterval
+  type SyncInterval,
+  type Unchecked
 } from '../../../shared/types';
 
 /**
@@ -71,6 +78,8 @@ export interface JiraConfig {
   /** Normalised repo path → its default base and name pattern, each already past Table A / Table E; a path with neither is absent. */
   repoDefaults: Record<string, JiraRepoDefaults>;
   skills: JiraSkill[];
+  /** Each built-in's stored model/effort pair, an unset or out-of-list field left out and a built-in with neither absent; `{}` when nothing is stored. */
+  builtinModels: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>>;
 }
 
 function nonEmptyString(value: unknown): value is string {
@@ -205,7 +214,36 @@ export function readSkill(value: unknown, file: string, where: string): JiraSkil
   // An absent group is a run skill: every file written before groups existed keeps working with no migration, and nothing is rewritten on read. A PRESENT
   // group that is not one of the two words is a damaged entry and dropped like any other bad field, rather than guessed at.
   if (value.group !== undefined && !isSkillGroup(value.group)) return drop(file, where, 'its group is not run or review');
-  return { id: value.id, name: value.name, prompt: value.prompt, group: value.group === undefined ? 'run' : value.group };
+  // model and effort are NOT a drop reason, unlike group: they are preferences layered on a working skill, and an alias that later leaves `MODELS` must not
+  // make the skill vanish from the board. A bad one reads as absent, silently.
+  return { id: value.id, name: value.name, prompt: value.prompt, group: value.group === undefined ? 'run' : value.group, ...readModelEffort(value) };
+}
+
+/**
+ * The model and effort of a stored entry (a skill, or a built-in's pair): each kept only when it is one of the current `MODELS` / `EFFORTS`, otherwise the key is
+ * left out so the caller falls back to Settings. Never warns and never rejects the entry it sits in.
+ */
+export function readModelEffort(value: unknown): { model?: string; effort?: string } {
+  const out: { model?: string; effort?: string } = {};
+  if (!isRecord(value)) return out;
+  if (typeof value.model === 'string' && MODELS.includes(value.model)) out.model = value.model;
+  if (typeof value.effort === 'string' && EFFORTS.includes(value.effort)) out.effort = value.effort;
+  return out;
+}
+
+/**
+ * The built-ins' pairs, whole: built-in id → `{ model?, effort? }`. Per entry like every reader here: a key that is not one of the three built-ins that carry a pair
+ * (`reply` has none, and anything else is a hand edit) is skipped, and `readModelEffort` drops a field outside the current lists without costing its sibling; an
+ * entry left with neither is absent. Silent, as `readModelEffort` is — a pair is a preference, never a reason to warn.
+ */
+export function readBuiltinModels(value: unknown): Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> {
+  const out: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> = {};
+  if (!isRecord(value)) return out;
+  for (const key of BUILTIN_MODEL_KEYS) {
+    const pair = readModelEffort(value[key]);
+    if (pair.model !== undefined || pair.effort !== undefined) out[key] = pair;
+  }
+  return out;
 }
 
 function isSkillGroup(value: unknown): value is JiraSkillGroup {
@@ -213,7 +251,7 @@ function isSkillGroup(value: unknown): value is JiraSkillGroup {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
-// Write-side errors and parsers. The writers themselves are `JiraConfigRepository`'s, called by the seven config POST routes under `/api/jira` and nothing else.
+// Write-side errors and parsers. The writers themselves are `JiraConfigRepository`'s, called by the eight config POST routes under `/api/jira` and nothing else.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
@@ -250,6 +288,7 @@ const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
 const JIRA_ROOTS_MAX = 20;
 const JIRA_QUERIES_MAX = 10;
 const JIRA_REPO_PATHS_MAX = 10;
+const BUILTIN_MODEL_KEYS: readonly JiraBuiltinModelKey[] = ['execute', 'context', 'review'];
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -308,10 +347,45 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
     return { ok: false, error: `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters` };
   }
   if (body.group !== undefined && !isSkillGroup(body.group)) return { ok: false, error: 'group must be run or review' };
+  const pair = parseModelEffort(body);
+  if (!pair.ok) return pair;
+  const { model, effort } = pair.value;
   const value: JiraSkillWrite = { name: body.name.trim(), prompt: body.prompt.trim() };
   if (id !== undefined) value.id = id;
   if (body.group !== undefined) value.group = body.group;
+  if (model !== undefined) value.model = model;
+  if (effort !== undefined) value.effort = effort;
   return { ok: true, value };
+}
+
+/**
+ * The `model` / `effort` of a write body, shared by the skills route and the built-ins' one so both answer the same sentences. `null` and `''` are the editor's
+ * "Settings default" and read as absent, like a missing key; anything else must be one of `MODELS` / `EFFORTS`.
+ */
+function parseModelEffort(body: Record<string, unknown>): Parsed<{ model?: string; effort?: string }> {
+  const model = body.model === null || body.model === '' ? undefined : body.model;
+  const effort = body.effort === null || body.effort === '' ? undefined : body.effort;
+  if (model !== undefined && !(typeof model === 'string' && MODELS.includes(model))) return { ok: false, error: `model must be one of ${MODELS.join(', ')}` };
+  if (effort !== undefined && !(typeof effort === 'string' && EFFORTS.includes(effort))) {
+    return { ok: false, error: `effort must be one of ${EFFORTS.join(', ')}` };
+  }
+  const value: { model?: string; effort?: string } = {};
+  if (model !== undefined) value.model = model as string;
+  if (effort !== undefined) value.effort = effort as string;
+  return { ok: true, value };
+}
+
+/**
+ * Validate a `POST /api/jira/builtin-models` body: `builtin` is `execute`, `context` or `review` (400 otherwise — `reply` has no pair), then the pair as the
+ * skills route checks it. The value carries only the keys that are set, so both unset is the writer's delete.
+ */
+export function parseBuiltinModelsWrite(body: unknown): Parsed<JiraBuiltinModelsWrite> {
+  if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
+  const builtin = BUILTIN_MODEL_KEYS.find((k) => k === body.builtin);
+  if (builtin === undefined) return { ok: false, error: 'builtin must be execute, context or review' };
+  const pair = parseModelEffort(body);
+  if (!pair.ok) return pair;
+  return { ok: true, value: { builtin, ...pair.value } };
 }
 
 /**
@@ -319,8 +393,8 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
  * the file's skills is `writeSkillOrder`'s question, answered against the file it is about to write. No length bound of its own: the writer refuses any set
  * that is not exactly the stored one, which bounds it.
  */
-export function parseSkillOrder(body: unknown): Parsed<string[]> {
-  const ids = isRecord(body) ? body.ids : undefined;
+export function parseSkillOrder(body: unknown): Parsed<JiraSkillOrderWrite['ids']> {
+  const ids = isRecord(body) ? (body as Unchecked<JiraSkillOrderWrite>).ids : undefined;
   if (!Array.isArray(ids) || !ids.every(nonEmptyString)) return { ok: false, error: 'ids must be an array of non-empty strings' };
   const seen = new Set<string>();
   for (const id of ids) {
@@ -353,18 +427,20 @@ export function normaliseRepoPath(raw: string, home: string): string | null {
 }
 
 /** Validate a `POST /api/jira/repos` body: a project key and at most ten paths, normalised and deduplicated AFTER normalisation. `[]` is valid — it removes the key. */
-export function parseReposWrite(body: unknown, home: string): Parsed<{ project: string; paths: string[] }> {
+export function parseReposWrite(body: unknown, home: string): Parsed<JiraReposWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
-  if (typeof body.project !== 'string' || !JIRA_PROJECT_KEY_RE.test(body.project)) return { ok: false, error: 'project must be a Jira project key like PAY' };
-  if (!Array.isArray(body.paths) || body.paths.some((p) => typeof p !== 'string')) return { ok: false, error: 'paths must be an array of strings' };
+  // Read through the shared request type's keys (#778), so a renamed field breaks this read at compile time rather than the 400 firing on every save.
+  const { project, paths: rawPaths } = body as Unchecked<JiraReposWrite>;
+  if (typeof project !== 'string' || !JIRA_PROJECT_KEY_RE.test(project)) return { ok: false, error: 'project must be a Jira project key like PAY' };
+  if (!Array.isArray(rawPaths) || rawPaths.some((p) => typeof p !== 'string')) return { ok: false, error: 'paths must be an array of strings' };
   const paths: string[] = [];
-  for (const raw of body.paths as string[]) {
+  for (const raw of rawPaths as string[]) {
     const path = normaliseRepoPath(raw, home);
     if (path === null) return { ok: false, error: `path must be absolute and normalised: ${raw}` };
     if (!paths.includes(path)) paths.push(path);
   }
   if (paths.length > JIRA_REPO_PATHS_MAX) return { ok: false, error: `paths holds at most ${JIRA_REPO_PATHS_MAX} paths per project` };
-  return { ok: true, value: { project: body.project, paths } };
+  return { ok: true, value: { project, paths } };
 }
 
 /**

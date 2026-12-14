@@ -239,6 +239,45 @@ test('#586: api-call.mjs exits 6 when the API never answers, saying a write may 
   assert.match(out.stderr, /may have landed/);
 });
 
+// #760: the API answers the status line and headers, then drops the socket before the body ends. `res.text()` rejects with something that is not a
+// timeout, and before the fix api-call.mjs re-threw it: a stack trace, exit 1, and NOTHING on stdout — where every other failure prints `null`. It is the
+// timeout's "outcome unknown" shape now, so orchestrate.mjs's caller reads it as exit 6 like a stall.
+test('#760: api-call.mjs exits 6 with null on stdout and no stack when the answer is cut off mid-body', { timeout: HANG_BOUND_MS }, async (t) => {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+      // Destroyed only once the head and the partial body have reached the socket — sooner, and the client sees a reset before any response (exit 5).
+      res.write('{"ok":', () => setTimeout(() => res.socket.destroy(), 20));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(resolve);
+      }),
+  );
+  const out = await new Promise((resolve) => {
+    const proc = spawn('node', [API_CALL_SCRIPT, 'POST', '/api/items/heartbeat', '{}'], {
+      env: { ...process.env, BM_API_PORT: String(server.address().port) },
+    });
+    t.after(() => proc.kill('SIGKILL'));
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (d) => (stdout += d));
+    proc.stderr.on('data', (d) => (stderr += d));
+    proc.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+
+  assert.equal(out.status, 6, out.stderr);
+  assert.equal(out.stdout, 'null\n');
+  assert.match(out.stderr, /dropped the connection mid-answer to POST \/api\/items\/heartbeat/);
+  assert.match(out.stderr, /may have landed/);
+  assert.doesNotMatch(out.stderr, /at .*api-call\.mjs:\d+/);
+});
+
 test('#586: a command whose API call times out exits 9, never 8, and names the request', { timeout: HANG_BOUND_MS }, async (t) => {
   const { home, project } = trackerFixture(t);
   const { port } = await stallingApi(t, null);

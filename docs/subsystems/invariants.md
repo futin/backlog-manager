@@ -62,7 +62,7 @@ The same one reader now also covers `runs/`, the archive directory `cmdInit` wri
 `orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
 own `pastRuns` count. `OrchestratorService.archive()` walks every project directory under `orchHome()`, reading both `run.json` and every `runs/*.json` sibling
 through the same skip-and-warn parse `runs()` already used for the current file alone (`readOneRunAsync`, the `readOneRun` twin whose file read yields the event loop,
-#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included; still read fresh per request), and returns them flattened across all projects with
+#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included), and returns them flattened across all projects with
 `current: boolean` marking which entry is the active `run.json` — a run file's own contents say nothing about where it lives (`runId`/`status`/`startedAt` are
 identical in shape whether the file is `run.json` or `runs/<runId>.json`), so the flag is the only way a client can tell "the run still being superseded" from
 "one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
@@ -70,12 +70,26 @@ service, because a tail is roughly 90% of a run file's bytes — a real 19KB fil
 produced in one response rather than just its current one; `archivedRun(project, runId)` exists for the one run a reader actually opens, and serves that file
 verbatim, tail included. Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
 not shaped like a run id, closing off traversal before the first `path.join`, and `encodeURIComponent(project)` is then checked for string equality against an
-entry `readdirSync(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
+entry `projectDirNames(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
 unregistered project path is never joined into a probe, only compared against names the filesystem already listed. Every failure this can produce — a malformed
 runId, an unknown project, no archived file and no matching `run.json` either — collapses to the same `null`, and the controller turns all of them into the same
 404: `GET /api/items/body`'s own stance, that the caller has no business learning which check failed. Both new methods call `orchHome()` fresh per request
-exactly as `runs()` does, and cache nothing — the single-writer rule above is untouched by any of this; `orchestrate.mjs` remains the only process that ever
-writes a byte under `orchHome()`, this service only reads more of what was already there.
+exactly as `runs()` does — the single-writer rule above is untouched by any of this; `orchestrate.mjs` remains the only process that ever writes a byte under
+`orchHome()`, this service only reads more of what was already there.
+
+**`archive()` memoes each archived file's parse, and only that** (#761). The archive grows with every run and nothing prunes run files, so re-reading and
+re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12-10, and would cost several times that at the 288 one machine holds. The
+"never cached" reason above is about `run.json`, which changes under a live run on every heartbeat; an archived `runs/<stem>.json` is written once, by
+`cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
+while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
+earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
+file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, verbatim,
+fresh) nor `localRunIds()` (names only) reads it.
+
+**Only directories under `orchHome()` are project dirs** (#761). Since #628 the machine-wide `usage-hold.json` (and, for a moment, its temp file) lives in
+`orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
+`withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next machine-wide file. A directory with no `run.json`
+still warns: that is a real oddity in a project dir.
 
 ### A run's sidecars are archived beside its run file (task-31)
 
@@ -1971,7 +1985,7 @@ answer:
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
   merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the eleven guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
-  once per merged PR that could lift a still-labelled issue and cached for the process, a failure leaving the guard on. A latest merge into a feature branch, a
+  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
 - **An execute branch or tree already holds this files item** — `executeHeldBlock` (`server/src/agents/execute-held.util.ts`, #427), right after the in-review rung
   and server-side only: `plan` and `dispatch()` refuse with `an execute branch or worktree already holds this item`, and `DispatchButton` stays enabled because the
@@ -2331,6 +2345,8 @@ it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an inj
 
 ## Launch sheet model/effort pickers seed from Settings, never the last launch
 
+The rule is about the BOARD's sheets. The Jira launch sheet narrows it one step, below, and not toward the last launch: its model and effort seed from the action's stored pair, else Settings.
+
 `dispatchDefaultModel` / `dispatchDefaultEffort` (`client/src/lib/settings.ts`, mirroring the dashboard's own `spawnDefaultModel` / `spawnDefaultEffort`) are
 per-device like every other key there, default to `''` — no pick — and are clamped against the same `MODELS`/`EFFORTS` the sheet renders, so a stored name can
 never be one the selects cannot show. For the model, "no pick" does not mean the CLI decides: `AgentsService` fills `DEFAULT_MODEL` (`shared/agent.ts`, `opus`)
@@ -2353,6 +2369,13 @@ The execute sheet's Finish picker follows the same rule: `executeDefaultFinish` 
 `EXECUTE_FINISHES`, so a stored `'merge'`, a number or a missing key reads as in-place) seeds it on every open and the last launch never does. Its Base select
 is the one place the rule goes further — there is no stored base at all, because a branch name remembered from last week is a ref that may no longer exist, so
 the select opens on the literal `main` and is sent only under PR.
+
+**The Jira launch sheet's model and effort seed from the action's stored pair, else Settings — never the last launch.** A Jira skill carries an optional `model` and
+`effort` (the two built-ins that start a session and the Review bot keep theirs in `jiraBuiltinModels`), set once in Jira › Setup › Skills, so a ticket's `Run` opens
+on what that skill is for — a Sonnet groom, an Opus execute — instead of one global default that suits none of them. Each field is derived the way the permission mode
+is: the pick made in this sheet if any, else the current action's pair, else `dispatchDefaultModel` / `dispatchDefaultEffort`. That is a value somebody wrote down in a
+row they can go and read, the opposite of a sticky pick, and it is why the rule above survives: nothing is remembered from a launch, so a `max` chosen last week still
+cannot ride onto a trivial one. A stored value outside `MODELS` / `EFFORTS` reads as absent and a failed status read degrades to Settings, so the sheet always opens.
 
 The Jira launch sheet seeds Open in, the repository and the branch from the ticket's last linked session (#503), and that is not the sticky pick this section
 rejects. The values are this ticket's own — what the previous session on the same ticket ran with — not a global pick from last week carried onto unrelated
@@ -4024,12 +4047,12 @@ round: `test/tracker/tracker-labels.test.ts` reads the skill's source as text an
 ## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 
 The Jira integration ([spec](../superpowers/specs/2026-10-15-jira-integration-design.md) §2) keeps its boards, saved queries, repository map and skill
-prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults` and `jiraSkills`, one document per entry, plus the `jira-extra` document of the `settings`
+prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels`, one document per entry, plus the `jira-extra` document of the `settings`
 collection for the keys of the old file this code does not know. Until the state moved there it was `~/.backlog-manager/settings/jira.json` (`BM_JIRA_FILE`),
 the fourth file under `settings/` and the first one a person was expected to edit by hand as well as through the server; that file is now only the first-boot
 import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture (the settings-file exception above): read fresh on every
-use, cached nowhere, one writer — the server, through seven routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
-`/skills/delete` and `/skills/order` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
+use, cached nowhere, one writer — the server, through eight routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
+`/skills/delete`, `/skills/order` and `/builtin-models` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
 
 **A store that cannot be read is reported, never treated as empty.** `JiraConfigRepository.read` throws `DatabaseUnavailableError` while Mongo is unreachable or the
 first-boot import has not settled, and `GET /api/jira` carries it as `configUnreadable: 'database unavailable'`; the sweep prunes no board cache while it says so
@@ -4040,8 +4063,8 @@ NOT imported as empty and NOT recorded — the import is retried at every boot a
 imported: <reason> — fix the file and restart; nothing was written` (503) — so fixing the file and restarting imports it, while a MISSING file is a fresh install
 (recorded `none`, the store starts empty), and a file that parses to something other than an object is imported with its value kept in `importUnplaced`.
 
-**Seven writers, one contract, and the isolation is by construction.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
-`deleteSkill` and `writeSkillOrder` each touch ONE document — a board by id, one project's paths by key, one path's defaults by path, a skill by id — and leave
+**Eight writers, one contract, and the isolation is by construction.** `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`,
+`deleteSkill`, `writeSkillOrder` and `writeBuiltinModels` each touch ONE document — a board by id, one project's paths by key, one path's defaults by path, a skill by id, a built-in's model/effort pair by the built-in — and leave
 every other document untouched, malformed ones and unknown keys on an entry included, so a person's annotation or a newer version's key survives a save made by an
 older one. That is the file writers' "read the RAW file, merge one entry" rule without the read-modify-write: a writer that round-tripped through the reader would
 silently drop every entry the reader warned about (the erasure #270 found, by a quieter road), and with a document per entry there is nothing to round-trip. The
@@ -4629,10 +4652,10 @@ in the choice too, and is a stale sheet, not a wrong branch.
 into `Open session` while the bot's session is live because that session is already working the bot's findings; a skill's session is not, so it holds the gate
 (the reason line names it) without changing what the left half says.
 
-**The group is a field, not a second list.** A skill is `{ id, name, prompt, group }` in the one list: an id space, one order the card slices per group, and a
+**The group is a field, not a second list.** A skill is `{ id, name, prompt, group, model?, effort? }` in the one list: an id space, one order the card slices per group, and a
 group change that keeps the skill's id and position. An existing file needs no migration because an absent `group` reads `run`. The cost is that one id could be
-offered in the wrong menu, which is why every START surface filters by group and why `resolveJiraAction` reads a review id as unknown — a stored
-`jiraDefaultAction` that became a review skill falls back to `execute` rather than opening a menu it does not belong to.
+offered in the wrong menu, which is why every START surface filters by group and why the server's `resolveJiraActionOrThrow` (`prompt.util.ts`) reads a review id as unknown. (The board's own default-action setting, a
+stored id that could become a review skill and fall back to `execute`, was removed with the per-skill model and effort work: `Run ▾` marks no row and opens the menu.)
 
 ## A reply-draft session reads only, and only a person's click posts
 
@@ -5153,7 +5176,9 @@ And one command READS the issue: **`reconcile` adds a `claim` column** in a trac
 Task-48, spec §7.3. `GET /api/orchestrator/runs` carries a third top-level array, `remote`: runs on a tracker project that ANOTHER machine drove, assembled by
 `RemoteRunsService` from the poller's cached claim comments — never from a file, and with no cache or network request of its own. The derivation is pure
 (`deriveRemoteRuns`, `server/src/orchestrator/remote-runs.util.ts`): group the repo's claims by `run.runId`, one queue item per issue from its newest claim,
-the run facts off any member, `finished` off whichever claim `finish` stamped.
+the run facts off any member, `finished` off whichever claim `finish` stamped. A remote item carries a verification `tail` on its LAST entry only, every
+earlier entry's emptied to `''` (#761): tails were 504 KB of a 1.09 MB payload sent every 5 s per open tab, and the client draws only the last entry's tail
+(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own.
 
 **It is never a member of `runs`, for a stronger reason than `starting`'s.** `runs` means "this machine's run files, one per project", and three things lean on
 exactly that: the `RUN_IN_PROGRESS_CODE` lock, which would 409 a local Orchestrate because another machine is draining the same project — spec §7.4 says two
@@ -5465,5 +5490,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->

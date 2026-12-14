@@ -188,6 +188,24 @@ describe('writeSkill', () => {
     expect((await repo.read()).skills.map((s) => s.id)).toEqual(['s_00000001', 's_00000002']);
   });
 
+  it('stores model and effort on a create, and an update that omits them $unsets both from the document; one that sends only effort leaves model absent', async () => {
+    const made = await repo.writeSkill({ name: 'M', prompt: 'p', model: 'opus', effort: 'high' });
+    expect(made.model).toBe('opus');
+    expect(made.effort).toBe('high');
+    expect((await repo.read()).skills.find((s) => s.id === made.id)?.model).toBe('opus');
+    const cleared = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p' });
+    expect(cleared).not.toHaveProperty('model');
+    expect(cleared).not.toHaveProperty('effort');
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('model');
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('effort');
+    const effortOnly = await repo.writeSkill({ id: made.id, name: 'M', prompt: 'p', effort: 'high' });
+    expect(effortOnly).toMatchObject({ effort: 'high' });
+    expect(effortOnly).not.toHaveProperty('model');
+    expect(await raw('jiraSkills', made.id)).toMatchObject({ effort: 'high' });
+    expect(await raw('jiraSkills', made.id)).not.toHaveProperty('model');
+    expect((await repo.read()).skills.find((s) => s.id === made.id)).toEqual(effortOnly);
+  });
+
   it('mints an id nothing stored holds, whatever kind of entry holds it', async () => {
     await readyStore(app, 'jira', { boards: [b1], skills: [sk1] });
     const ids = new Set<string>();
@@ -296,5 +314,49 @@ describe('writeRepos and writeRepoDefaults', () => {
     await repo.writeRepoDefaults('/a', {});
     await repo.writeRepoDefaults('/never-there', {});
     expect((await repo.read()).repoDefaults).toEqual({});
+  });
+});
+
+describe('writeBuiltinModels', () => {
+  beforeEach(() => readyStore(app, 'jira', {}));
+
+  it('stores one document per built-in and reads them back as the pair, a null field left out', async () => {
+    await repo.writeBuiltinModels('execute', { model: 'opus', effort: 'high' });
+    await repo.writeBuiltinModels('review', { model: 'sonnet' });
+    expect((await repo.read()).builtinModels).toEqual({ execute: { model: 'opus', effort: 'high' }, review: { model: 'sonnet' } });
+    expect(await db.collection('jiraBuiltinModels').countDocuments()).toBe(2);
+  });
+
+  it('replaces a built-in\'s pair whole, so a field the new write omits is gone', async () => {
+    await repo.writeBuiltinModels('execute', { model: 'opus', effort: 'high' });
+    await repo.writeBuiltinModels('execute', { effort: 'low' });
+    expect((await repo.read()).builtinModels).toEqual({ execute: { effort: 'low' } });
+  });
+
+  it('an empty pair deletes the document and keeps the other built-ins; one never stored is a no-op', async () => {
+    await repo.writeBuiltinModels('execute', { model: 'opus' });
+    await repo.writeBuiltinModels('context', { effort: 'low' });
+    await repo.writeBuiltinModels('execute', {});
+    await repo.writeBuiltinModels('review', {});
+    expect((await repo.read()).builtinModels).toEqual({ context: { effort: 'low' } });
+    expect(await db.collection('jiraBuiltinModels').findOne({ builtin: 'execute' })).toBeNull();
+  });
+
+  it('reads a stored value outside the lists as absent, keeps the entry for its other field, and ignores a built-in that has no pair', async () => {
+    await db.collection('jiraBuiltinModels').insertMany([
+      { builtin: 'execute', value: { model: 'gpt-4', effort: 'low' } },
+      { builtin: 'context', value: { model: 'gpt-4', effort: 'huge' } },
+      { builtin: 'reply', value: { model: 'opus', effort: 'high' } }
+    ] as never);
+    expect((await repo.read()).builtinModels).toEqual({ execute: { effort: 'low' } });
+  });
+
+  it('touches no other collection', async () => {
+    await readyStore(app, 'jira', { boards: [b1], skills: [sk1], repoDefaults: { '/a': { base: 'a' } } });
+    await repo.writeBuiltinModels('execute', { model: 'opus' });
+    const read = await repo.read();
+    expect(read.boards).toHaveLength(1);
+    expect(read.skills).toHaveLength(1);
+    expect(read.repoDefaults).toEqual({ '/a': { base: 'a' } });
   });
 });

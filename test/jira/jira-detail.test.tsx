@@ -152,7 +152,6 @@ function mount(
   reload = jest.fn();
   onWrote = jest.fn();
   onRun = jest.fn();
-  // The settings provider is what the Agent band's `default: <label>` reads `jiraDefaultAction` from, the way the Run menu does.
   return render(
     <SettingsProvider>
       <JiraContext.Provider value={{ data: status(opts.status), loading: false, error: false, reload }}>
@@ -636,7 +635,8 @@ const SESSION = (over: Partial<{ starting: boolean }> = {}) => ({
   'PAY-131': { sessionId: 's1', name: 'jira PAY-131', startedAt: threeHoursAgo(), repo: '/Users/ada/pay', starting: false, ...over }
 });
 const modalRun = (): HTMLElement => within(screen.getByRole('dialog')).getByRole('button', { name: 'Run PAY-131' });
-const modalMore = (): HTMLElement => within(screen.getByRole('dialog')).getByRole('button', { name: 'Run options for PAY-131' });
+// Run is one button that opens the menu; the split's chevron half is gone, so the opener is `modalRun`.
+const modalMore = modalRun;
 /** The card's one control now: the split Open's chevron, which is there exactly when its menu would hold a row (Unlink, Stop, or an offered secondary Open). */
 const moreChip = (scope: HTMLElement = document.body): HTMLElement | null => within(scope).queryByRole('button', { name: 'More for PAY-131' });
 /** Whether the card's `Session actions` menu holds a row: opens it (a card whose menu has no rows has no chevron) and closes it again. */
@@ -740,12 +740,13 @@ describe('JiraDetail — Run ▾ (Jira phase 5)', () => {
     expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'PAY-131' }), { skill: 's_0a1b2c3d' });
   });
 
-  it('the left half hands the default action up with no menu', async () => {
+  it('Run is one button: pressing it opens the menu and hands nothing up', async () => {
     mount();
     await screen.findByText('not');
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Run options for PAY-131' })).toBeNull();
     await userEvent.click(modalRun());
-    expect(screen.queryByRole('dialog', { name: 'Run menu' })).toBeNull();
-    expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ key: 'PAY-131' }), 'execute' satisfies JiraAction);
+    expect(screen.getByRole('dialog', { name: 'Run menu' })).toBeInTheDocument();
+    expect(onRun).not.toHaveBeenCalled();
   });
 
   it('opens its 300 px panel, every label as a title, and scrolled into view', async () => {
@@ -771,9 +772,7 @@ describe('JiraDetail — Run ▾ (Jira phase 5)', () => {
     const view = mount({ status: { live: SESSION() } });
     await screen.findByText('not');
     expect(modalRun()).toBeDisabled();
-    expect(modalMore()).toBeDisabled();
     expect(modalRun()).toHaveAttribute('title', 'a Run on PAY-131 is not quiet yet');
-    expect(modalMore()).toHaveAttribute('title', 'a Run on PAY-131 is not quiet yet');
     expect(modalRun()).toHaveTextContent('Running · 3h');
     view.unmount();
 
@@ -781,15 +780,13 @@ describe('JiraDetail — Run ▾ (Jira phase 5)', () => {
     await screen.findByText('not');
     const noRepo = 'no repository mapped for PAY — Jira › Setup › Repositories';
     expect(modalRun()).toHaveAttribute('title', noRepo);
-    expect(modalMore()).toHaveAttribute('title', noRepo);
     expect(modalRun()).toBeDisabled();
-    expect(modalMore()).toBeDisabled();
     await userEvent.click(modalRun());
     expect(screen.queryByRole('dialog', { name: 'Run menu' })).toBeNull();
     expect(onRun).not.toHaveBeenCalled();
   });
 
-  it('with only a live run link on the sessions payload, the left half reads Running with that link\'s age', async () => {
+  it('with only a live run link on the sessions payload, the button reads Running with that link\'s age', async () => {
     mount({ sessions: payload(link({ startedAt: hoursAgo(2) })) });
     await screen.findByText('not');
     expect(modalRun()).toBeDisabled();
@@ -1061,15 +1058,17 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     expect(band.compareDocumentPosition(document.querySelector('.jira-hist-list') as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('draws the empty band with the default action and the last run, and a live card inside the band', async () => {
+  it('draws the empty band with the last run only (no default action), and a live card inside the band', async () => {
     const none = mount({ sessions: payload() });
     await landed();
     const band = document.querySelector('.jira-detail-agent-band') as HTMLElement;
     expect(within(band).getByText('No session on this ticket')).toBeInTheDocument();
-    expect(band).toHaveTextContent('default: Work it end to end');
+    expect(band).not.toHaveTextContent('default');
     expect(band).not.toHaveTextContent('last run');
+    expect(band.querySelector('.jira-detail-agent-sub')).toBeNull();
     none.unmount();
 
+    // A stored default from before the setting was removed is not read: the sub-line is the last run alone.
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ jiraDefaultAction: 's_0a1b2c3d' }));
     const skilled = mount({
       status: { skills: [{ id: 's_0a1b2c3d', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' }] },
@@ -1077,8 +1076,8 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     });
     await landed();
     const again = document.querySelector('.jira-detail-agent-band') as HTMLElement;
-    expect(again).toHaveTextContent('default: Groom ticket');
-    expect(again.querySelector('.jira-detail-agent-sub')?.textContent).toMatch(/· last run 1h$/);
+    expect(again).not.toHaveTextContent('default');
+    expect(again.querySelector('.jira-detail-agent-sub')?.textContent).toBe('last run 1h');
     localStorage.removeItem('backlog-manager.settings');
     skilled.unmount();
 
@@ -1465,7 +1464,7 @@ describe('JiraView — the open-issue slot draws the modal', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /Refund partial captures/ }));
     const modal = await screen.findByRole('dialog', { name: 'Refund partial captures' });
-    await userEvent.click(within(modal).getByRole('button', { name: 'Run options for PAY-131' }));
+    await userEvent.click(within(modal).getByRole('button', { name: 'Run PAY-131' }));
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Run menu' })).getByRole('button', { name: new RegExp(JIRA_BUILTIN_LABELS.execute) }));
     expect(await screen.findByRole('dialog', { name: 'run PAY-131' })).toBeInTheDocument();
 
@@ -1803,7 +1802,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     await screen.findByText(/not/);
     expect(within(document.querySelector('.jira-detail-crumbs') as HTMLElement).queryByRole('button', { name: /P-1/ })).toBeNull();
     expect(fact('Parent')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for PAY-175' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run PAY-175' }));
     expect(screen.queryByRole('group', { name: 'Run on' })).toBeNull();
   });
 
@@ -1846,18 +1845,18 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     mount({ issue: SUB });
     await screen.findByText(/not/);
     await userEvent.click(parentLink());
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for PAY-175' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run PAY-175' }));
     await userEvent.click(within(screen.getByRole('group', { name: 'Run on' })).getByRole('button', { name: /^P-1\b/ }));
     expect(reads('P-1')).toBe(1);
     await act(async () => pending.release(json(PARENT)));
   });
 
-  it('draws the parent-live line under the empty band\'s sub-line, and its click opens the parent', async () => {
+  it('draws the parent-live line under the empty band\'s title (no sub-line without an ended run), and its click opens the parent', async () => {
     mount({ issue: SUB, sessions: payload(link({ key: 'P-1', sessionId: 'p', state: 'working', repo: '/r/microservice' })) });
     await screen.findByText(/not/);
     await openTab(/^Agent/);
     const line = screen.getByRole('button', { name: 'Parent P-1 · Working · microservice →' });
-    expect(line.previousElementSibling).toHaveClass('jira-detail-agent-sub');
+    expect(line.previousElementSibling).toHaveClass('jira-detail-agent-none');
     expect(line.querySelector('.ui-stripe-dot')).toHaveAttribute('data-tone');
     await userEvent.click(line);
     await waitFor(() => expect(onOpenIssue).toHaveBeenCalledTimes(1));
@@ -1903,7 +1902,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     parentAnswer = () => json({ error: 'boom' }, { status: 500 });
     mount({ issue: SUB });
     await screen.findByText(/not/);
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for PAY-175' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run PAY-175' }));
     await userEvent.click(within(screen.getByRole('group', { name: 'Run on' })).getByRole('button', { name: /^P-1\b/ }));
     await waitFor(() => expect(document.querySelector('.jira-run-target-note')).toHaveTextContent('boom'));
     expect(alerts()).toEqual([]);
@@ -1912,7 +1911,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     await waitFor(() => expect(alerts()).toEqual(['boom']));
     const pending = held();
     parentAnswer = () => pending.promise;
-    await userEvent.click(screen.getByRole('button', { name: 'Run options for PAY-175' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run PAY-175' }));
     await userEvent.click(within(screen.getByRole('group', { name: 'Run on' })).getByRole('button', { name: /^P-1\b/ }));
     expect(document.querySelector('.jira-run-target-note')).toBeNull();
     await act(async () => pending.release(json(PARENT)));

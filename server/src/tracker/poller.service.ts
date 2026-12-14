@@ -1166,6 +1166,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Unbounded on purpose, cold or not (#712): the Done column and the claim counters are read from what this returns, so a cold read capped at N pages
     // would show a short Done column and seed a new claim's counters from the wrong prior claim. The memory #712 weighed is in the comment bodies instead,
     // which `cachedComment` drops for every comment no reader here parses.
+    // Its cost, measured (#761): after the 2026-12-09 restart, 9 repos cold-synced one after another, the last at about +3 min. A repo still waiting reads
+    // `syncing…`, not an empty board, because `sweep()` puts every repo of the run in `owed` first. Declined: cold-syncing repos concurrently (GitHub's REST
+    // guidance is one token's requests in series, and a secondary limit sleeps every repo) and a page cap (it breaks the Done column and the claim-counter
+    // seeding #712 protects). The one way out left is a cache that survives a restart — a separate project, with no backlog item filed for it here.
     const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 
@@ -1369,8 +1373,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   /**
    * Learn the base of the one PR that could lift an `in-review` label (#411): for each cached issue carrying the label, ask `GET /pulls/<n>` of its
    * `decidingPull` when that PR merged and this process does not know its base yet. An issue without the label costs nothing, an issue with an open
-   * referencing PR or a latest PR closed unmerged costs nothing (it cannot be lifted whatever the bases say), and a PR is asked about once — so a quiet repo
-   * spends zero requests here.
+   * referencing PR or a latest PR closed unmerged costs nothing (it cannot be lifted whatever the bases say), a CLOSED issue costs nothing (no gate reads the
+   * flag on a done item), and a PR is asked about once — so a quiet repo spends zero requests here.
    *
    * Only a limit (`failureVerdict`'s non-null `sleepUntil`, hourly or secondary) goes through `handleFailure` and returns `false`, asking about no further PR
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
@@ -1381,6 +1385,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private async learnReviewBases(repo: string, token: string, state: RepoState): Promise<boolean> {
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {
       if (!hasLabel(issue, IN_REVIEW_LABEL)) continue;
+      // Open issues only (2026-12-10). The label is lifted by derivation and never removed, so every merged item keeps it forever, and with the answers
+      // held in memory each restart re-asked them all: 401 of a cold boot's 473 REST calls. No gate reads `inReview` on a closed item (Run and Lift are
+      // open-only), so it reads the label as it stands; a reopened issue is asked on the sync that sees it open.
+      if (issue.state !== 'open') continue;
       const deciding = decidingPull(state.pulls, issue.number);
       if (deciding === null || deciding === 'open') continue;
       const [number, pull] = deciding;

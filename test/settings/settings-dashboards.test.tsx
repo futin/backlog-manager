@@ -329,7 +329,9 @@ describe('DashboardsPage', () => {
     });
     // The three dot tones the old card's dispatch row drew (`dispatchDotTone`), now on Home's detail head — the same dot the list row reads.
     it('draws an unreachable dashboard as a crashed dot', async () => {
-      stubFetch({ agents: { ...HEALTHY, reachable: false, remoteAnswer: false, spawnAvailable: false, spawnMaxPermission: null, projectPaths: [], error: 'ECONNREFUSED' } });
+      stubFetch({
+        agents: { ...HEALTHY, reachable: false, remoteAnswer: false, spawnAvailable: false, spawnMaxPermission: null, projectPaths: [], error: 'ECONNREFUSED' }
+      });
       await renderPage();
       expect(await within(detail()).findByText(/unreachable/)).toBeInTheDocument();
       expect(toneOf(detail())).toBe('ui-dot-crashed');
@@ -756,6 +758,46 @@ describe('DashboardsPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       expect(screen.getByText('tick at least one model')).toBeInTheDocument();
       expect(posts(fn)).toHaveLength(0);
+    });
+
+    // #778: the sheet knows the server's length limits — the shared `DASHBOARD_*` constants — instead of learning them from the 400 after Save.
+    it('caps Label at 24 and Account at 40 characters in Home’s sheet, and Account at 40 in a remote’s', async () => {
+      stubFetch();
+      await renderPage();
+      await userEvent.click(screen.getByRole('button', { name: 'Edit Home' }));
+      expect(screen.getByRole('textbox', { name: 'Label' })).toHaveAttribute('maxLength', '24');
+      expect(screen.getByRole('textbox', { name: 'Account' })).toHaveAttribute('maxLength', '40');
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Add dashboard' }));
+      expect(screen.getByRole('textbox', { name: 'Account' })).toHaveAttribute('maxLength', '40');
+    });
+
+    it('holds Save on a stored label already past 24 characters, in the server’s words, until it is trimmed to 24', async () => {
+      const long = 'A'.repeat(25);
+      const fn = stubFetch({ get: viewOf({ home: { ...HOME, label: long } }) });
+      render(<DashboardsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: `Edit ${long}` }));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByText('label must be at most 24 characters')).toBeInTheDocument();
+      await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), '{Backspace}');
+      expect(screen.getByRole('textbox', { name: 'Label' })).toHaveValue('A'.repeat(24));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+      expect(screen.queryByText('label must be at most 24 characters')).toBeNull();
+      expect(posts(fn)).toHaveLength(0);
+    });
+
+    it('holds Save on a stored account already past 40 characters, Home and remote alike', async () => {
+      const long = 'b'.repeat(41);
+      stubFetch({ get: viewOf({ home: { ...HOME, account: long }, dashboards: [{ ...PRO, account: long }, MAX] }) });
+      render(<DashboardsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit Home' }));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByText('account must be at most 40 characters')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await select('Pro');
+      await userEvent.click(screen.getByRole('button', { name: 'Edit Pro' }));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByText('account must be at most 40 characters')).toBeInTheDocument();
     });
 
     it('puts no hint beside home’s models that suggests they narrow its launch sheets', async () => {

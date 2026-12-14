@@ -187,6 +187,7 @@ describe('unconfigured', () => {
       repoDefaults: {},
       projects: [],
       skills: [],
+      builtinModels: {},
       calls: { sweep: 0, last429At: null },
       live: {},
       mentions: null,

@@ -13,7 +13,6 @@ import {
   JIRA_COLUMNS,
   JIRA_CUSTOM_QUERY,
   JIRA_QUERY_PRESETS,
-  JIRA_SWEEP_CALL_CEILING,
   cardAgeStamp,
   columnOf,
   crumbOf,
@@ -44,7 +43,7 @@ import {
 } from '../../client/src/lib/jira-api';
 import {
   boardsForSetup,
-  callsReading,
+  recent429,
   jiraPollEvery,
   sweepLine,
   pickBoard,
@@ -88,7 +87,7 @@ import {
   foldProgress,
   modalTree
 } from '../../client/src/lib/jira-lanes';
-import { defaultModeFor, jiraSettingOf, jiraWritesStand, resolveJiraAction, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
+import { defaultModeFor, jiraWritesStand, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira-lanes';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {
@@ -483,19 +482,29 @@ describe('initialsOf', () => {
   });
 });
 
-describe('callsReading', () => {
-  it('is the sweep over the ceiling, capped at 1', () => {
-    expect(callsReading({ sweep: 40, last429At: null }, Date.now()).fraction).toBeCloseTo(0.4);
-    expect(callsReading({ sweep: 140, last429At: null }, Date.now()).fraction).toBe(1);
-    expect(JIRA_SWEEP_CALL_CEILING).toBe(100);
-  });
-
+describe('recent429', () => {
   it('is red for a 429 inside the window and not past it', () => {
     const now = Date.now();
     expect(JIRA_429_RED_MS).toBe(15 * MINUTE);
-    expect(callsReading({ sweep: 1, last429At: ago(now, 10 * MINUTE) }, now).red).toBe(true);
-    expect(callsReading({ sweep: 1, last429At: ago(now, 16 * MINUTE) }, now).red).toBe(false);
-    expect(callsReading({ sweep: 1, last429At: null }, now).red).toBe(false);
+    expect(recent429(ago(now, 10 * MINUTE), now)).toBe(true);
+    expect(recent429(ago(now, 16 * MINUTE), now)).toBe(false);
+  });
+
+  it('is not red with no 429 or an unreadable stamp', () => {
+    const now = Date.now();
+    expect(recent429(null, now)).toBe(false);
+    expect(recent429('garbage', now)).toBe(false);
+  });
+
+  it('turns at exactly JIRA_429_RED_MS: one millisecond younger is red, that old is not', () => {
+    const now = Date.now();
+    expect(recent429(ago(now, JIRA_429_RED_MS - 1), now)).toBe(true);
+    expect(recent429(ago(now, JIRA_429_RED_MS), now)).toBe(false);
+  });
+
+  it('is red for a stamp in the future (a skewed clock), being no older than the window', () => {
+    const now = Date.now();
+    expect(recent429(ago(now, -MINUTE), now)).toBe(true);
   });
 });
 
@@ -1320,38 +1329,6 @@ describe('laneBoard', () => {
       const l = lanes([under('PAY-81', 'PAY-8', 1 * HOUR), under('PAY-61', 'PAY-6', 1 * HOUR, { updated: 'not a date' }), under('PAY-71', 'PAY-7', 2 * HOUR)]);
       expect(laneKeys(l.lanes)).toEqual(['PAY-6', 'PAY-7', 'PAY-8']);
     });
-  });
-});
-
-describe('resolveJiraAction and jiraSettingOf', () => {
-  const skills: JiraSkill[] = [{ id: 's_0123abcd', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' }];
-
-  it('reads the two built-ins as themselves and a present skill id as { skill }', () => {
-    expect(resolveJiraAction('execute', skills)).toBe('execute');
-    expect(resolveJiraAction('context', skills)).toBe('context');
-    expect(resolveJiraAction('s_0123abcd', skills)).toEqual({ skill: 's_0123abcd' });
-  });
-
-  it('a stored id that names a review skill resolves to execute', () => {
-    const list: JiraSkill[] = [...skills, { id: 's_feedbeef', name: 'Check MR', prompt: '/check {mr.url}', group: 'review' }];
-    expect(resolveJiraAction('s_feedbeef', list)).toBe('execute');
-    expect(resolveJiraAction('s_0123abcd', list)).toEqual({ skill: 's_0123abcd' });
-  });
-
-  it('falls back to execute for an id no skill holds, an empty list and anything that is not an id', () => {
-    expect(resolveJiraAction('s_gone', [])).toBe('execute');
-    expect(resolveJiraAction('s_ffffffff', skills)).toBe('execute');
-    expect(resolveJiraAction('', skills)).toBe('execute');
-    expect(resolveJiraAction('skill:s_0123abcd', skills)).toBe('execute');
-    // A stored review is not a setting: it never resolves, so the default reads execute (the review action is a button's, never a default).
-    expect(resolveJiraAction('review', skills)).toBe('execute');
-  });
-
-  it('jiraSettingOf is its inverse', () => {
-    expect(jiraSettingOf('execute')).toBe('execute');
-    expect(jiraSettingOf('context')).toBe('context');
-    expect(jiraSettingOf({ skill: 's_0123abcd' })).toBe('s_0123abcd');
-    for (const setting of ['execute', 'context', 's_0123abcd']) expect(jiraSettingOf(resolveJiraAction(setting, skills))).toBe(setting);
   });
 });
 

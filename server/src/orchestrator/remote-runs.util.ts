@@ -267,6 +267,17 @@ function stageAtOf(record: ClaimRecord, state: ClaimState): Partial<Record<RunSt
 
 /** A queue item from an issue's newest claim in the group, defaulted the way
  *  `makeQueueItem` defaults a fresh one. */
+/**
+ * A remote item's verification with every `tail` but the LAST entry's emptied — every entry, its order, `cmd` and `ok` kept (#761). Tails were 504 KB of a
+ * 1.09 MB runs payload, sent every 5 s per open tab, and only the last entry's tail is ever drawn: the client renders a remote run through `remoteAsLive`
+ * then `rowsFromLive` (`client/src/lib/run-detail.ts`), which reads the tail of the last entry alone; `remoteAsArchive` strips every tail; `run-stats.ts`
+ * reads `ok`. The type stays `RunVerification` (`tail: string`), so `''` rather than an absent key. Local runs are untouched: their queue is the run file's,
+ * which other code reads through `OrchestratorService.runs()`.
+ */
+function lastTailOnly(entries: readonly RunVerification[]): RunVerification[] {
+  return entries.map((entry, i) => (i === entries.length - 1 ? entry : { cmd: entry.cmd, ok: entry.ok, tail: '' }));
+}
+
 function queueItemOf(issueNumber: number, claim: ParsedClaim, title: string | null): RunQueueItem {
   const state = readClaimState(claim.record.state);
   const item: RunQueueItem = {
@@ -287,7 +298,7 @@ function queueItemOf(issueNumber: number, claim: ParsedClaim, title: string | nu
     pid: null,
     fixLoops: state.fixLoops ?? 0,
     stageAt: stageAtOf(claim.record, state),
-    verification: state.verification ?? [],
+    verification: lastTailOnly(state.verification ?? []),
     questions: [],
     note: state.note ?? null,
     assumptions: state.assumptions ?? [],

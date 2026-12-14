@@ -58,12 +58,12 @@ const TRACKER_TICK_MS = 2_000;
 
 /**
  * One poll cycle as the client measures it: the server's `TRACKER_POLL_MS` (15 s, `shared/types.ts`) plus the measured length of a tick
- * (`TRACKER_TICK_MS`). Derived from the server's tick since #657 rather than written as the literal 17 000, so a change to the poller's tick moves the chip's
- * bar and `useTrackers`' schedule with it. It equals `TRACKER_POLL_WINDOW_MS` in `skills/backlog-orchestrate/tools/orchestrate.mjs`, which asks the same
+ * (`TRACKER_TICK_MS`). Derived from the server's tick since #657 rather than written as the literal 17 000, so a change to the poller's tick moves
+ * `useTrackers`' schedule with it. It equals `TRACKER_POLL_WINDOW_MS` in `skills/backlog-orchestrate/tools/orchestrate.mjs`, which asks the same
  * question — "how long until a poll must have happened" — from the driver's side.
  *
- * The ONE client-side home of the cycle (the tracker strip spec, §4): the chip's bar fraction, its overdue threshold and `useTrackers`' fetch schedule all
- * read this, so the bar that reaches its end and the fetch that snaps it back cannot disagree about when the end is.
+ * The ONE client-side home of the cycle (the tracker strip spec, §4): `useTrackers`' fetch schedule and its due test read this, directly and through
+ * `syncCycleMs` below, so the poll that ends a cycle and the fetch that reads its result cannot disagree about when a cycle ends.
  */
 export const TRACKER_CYCLE_MS = TRACKER_POLL_MS + TRACKER_TICK_MS;
 

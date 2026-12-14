@@ -2,13 +2,25 @@ import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nes
 import { homedir } from 'node:os';
 
 import { isJiraKey } from '../../../shared/types';
-import type { JiraBoard, JiraIssueWriteResult, JiraRepoDefaultsWriteResult, JiraSkill, JiraStatusPayload } from '../../../shared/types';
+import type {
+  JiraBoard,
+  JiraBuiltinModelsWrite,
+  JiraIssueTransitionRequest,
+  JiraIssueWriteResult,
+  JiraRepoDefaultsWriteResult,
+  JiraReposWrite,
+  JiraSkill,
+  JiraStatusPayload,
+  SweepRefusal,
+  Unchecked,
+} from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import {
   JIRA_TRANSITION_ID_MAX_CHARS,
   JiraSkillOrderStaleError,
   JiraUnknownIdError,
   parseBoardWrite,
+  parseBuiltinModelsWrite,
   parseRepoDefaultsWrite,
   parseReposWrite,
   parseSkillOrder,
@@ -21,10 +33,10 @@ import { JiraPollerService } from './poller.service';
 import { jiraWriteOrThrow } from './unwrap.util';
 
 /**
- * The eleven POST routes under `/api/jira` — `POST /sweep` and `POST /boards/sweep` (the chip's per-board `now`), which write nothing and ask the poller for a
- * sweep, and nine write routes, seven of them config writes (Jira phase 2, spec §5 and §8; the two skill routes, `POST /skills` and
- * `POST /skills/delete`, are phase 5's, `POST /repo-defaults` the repo/branch work's, and `POST /skills/order` the 2026-11-17 skill-order spec's),
- * `POST /boards`, `POST /boards/delete`, `POST /repos`, `POST /repo-defaults`, `POST /skills`, `POST /skills/delete` and `POST /skills/order`, the only callers of the
+ * The twelve POST routes under `/api/jira` — `POST /sweep` and `POST /boards/sweep` (the chip's per-board `now`), which write nothing and ask the poller for a
+ * sweep, and ten write routes, eight of them config writes (Jira phase 2, spec §5 and §8; the two skill routes, `POST /skills` and
+ * `POST /skills/delete`, are phase 5's, `POST /repo-defaults` the repo/branch work's, and `POST /skills/order` the 2026-11-17 skill-order spec's, `POST /builtin-models` the 2026-12-11 skill-model-effort spec's),
+ * `POST /boards`, `POST /boards/delete`, `POST /repos`, `POST /repo-defaults`, `POST /skills`, `POST /skills/delete`, `POST /skills/order` and `POST /builtin-models`, the only callers of the
  * writers in `config.util.ts`, and two of them writes to JIRA itself (phase 3), `POST /issue/assign` and
  * `POST /issue/transition`, the first calls this server makes that change anything outside `~/.backlog-manager`. They are POSTs (the app has no PUT or DELETE route anywhere) and each carries `SameOriginPostGuard`, the one guard every other
  * state-changing route here carries: `application/json` and a same-origin `Origin`, 403 otherwise. The Host allowlist is global and has already answered
@@ -93,7 +105,8 @@ export class JiraWriteController {
 
   /**
    * `POST /api/jira/sweep` — the popover head's site-wide `Sync now`. No body is read and no target taken (the per-board button is `boards/sweep`, below).
-   * Guard → `sweepNow`: `not-armed` is a 409, a 429 window a 429 carrying the stored end, anything else a 200 with the same payload `GET /api/jira` answers,
+   * Guard → `sweepNow`: `not-armed` is a 409, a 429 window a 429 carrying the stored end (both `SweepRefusal`s, `{ error }`), anything else a 200 with the
+   * same payload `GET /api/jira` answers,
    * `live` filled from the live map so the client can replace its cache with it. A 401, a 5xx or a transport failure inside the sweep is the poller's to
    * record (`access`, `detail`) and is a 200 here: the request itself worked.
    */
@@ -102,8 +115,8 @@ export class JiraWriteController {
   @UseGuards(SameOriginPostGuard)
   async sweepSite(): Promise<JiraStatusPayload> {
     const result = await this.poller.sweepNow();
-    if (result.kind === 'not-armed') throw new HttpException({ message: 'Jira is not being polled' }, 409);
-    if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
+    if (result.kind === 'not-armed') throw new HttpException({ error: 'Jira is not being polled' } satisfies SweepRefusal, 409);
+    if (result.kind === 'wait') throw new HttpException({ error: 'rate limited', retryAt: new Date(result.retryAt).toISOString() } satisfies SweepRefusal, 429);
     const status = await this.poller.status();
     return status.configured ? { ...status, live: this.live.snapshot() } : status;
   }
@@ -136,7 +149,7 @@ export class JiraWriteController {
   @Post('repos')
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
-  async saveRepos(@Body() body: unknown): Promise<{ project: string; paths: string[] }> {
+  async saveRepos(@Body() body: unknown): Promise<JiraReposWrite> {
     const parsed = parseReposWrite(body, homedir());
     if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
     this.requireConfigured();
@@ -212,6 +225,23 @@ export class JiraWriteController {
   }
 
   /**
+   * `POST /api/jira/builtin-models` — `{ builtin, model, effort }`, `builtin` one of `execute`, `context`, `review` and `null` meaning unset; both `null` deletes
+   * the built-in's entry. Answers `{ builtin, model?, effort? }` as stored (a key only when set). A config write like the skills', minus the re-aim: no sweep
+   * reads a pair.
+   */
+  @Post('builtin-models')
+  @HttpCode(200)
+  @UseGuards(SameOriginPostGuard)
+  async saveBuiltinModels(@Body() body: unknown): Promise<JiraBuiltinModelsWrite> {
+    const parsed = parseBuiltinModelsWrite(body);
+    if (!parsed.ok) throw new HttpException({ error: parsed.error }, 400);
+    this.requireConfigured();
+    const { builtin, ...pair } = parsed.value;
+    await this.writing(() => this.config.writeBuiltinModels(builtin, pair));
+    return parsed.value;
+  }
+
+  /**
    * `POST /api/jira/issue/assign` — `{ key }`. Assigns the issue to the signed-in user; there is no way to name anyone else, because the accountId is the
    * poller's own `me` and a body carrying one is ignored. The key is validated before the 503 for the reason every handler here does: a malformed request is
    * wrong whatever the environment.
@@ -235,7 +265,7 @@ export class JiraWriteController {
   @UseGuards(SameOriginPostGuard)
   async transitionIssue(@Body() body: unknown): Promise<JiraIssueWriteResult> {
     const key = this.issueKey(body);
-    const id = (body as Record<string, unknown>).transitionId;
+    const id = (body as Unchecked<JiraIssueTransitionRequest>).transitionId;
     if (typeof id !== 'string' || id === '' || id.length > JIRA_TRANSITION_ID_MAX_CHARS) {
       throw new HttpException({ error: 'transitionId must be a non-empty string' }, 400);
     }
@@ -243,9 +273,12 @@ export class JiraWriteController {
     return jiraWriteOrThrow(await this.poller.transitionIssue(key, id));
   }
 
-  /** The body's `key`, or the 400 every `:key` gets (`isJiraKey`, case-sensitive: the one shape that is safe to put into a path and a JQL). */
+  /**
+   * The body's `key`, or the 400 every `:key` gets (`isJiraKey`, case-sensitive: the one shape that is safe to put into a path and a JQL). Read through
+   * `Unchecked<JiraIssueTransitionRequest>` — whose `key` is the assign body's too — so renaming the shared field breaks this read at compile time.
+   */
   private issueKey(body: unknown): string {
-    const key = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).key : undefined;
+    const key = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIssueTransitionRequest>).key : undefined;
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
   }

@@ -40,8 +40,11 @@ const DENY_BASENAME = [
 ];
 // Matched against any path segment, directory or file.
 const DENY_SEGMENT = [/^migrations$/, /^migrate$/, /^\.env/];
-// Matched against the first segment only: `docs/skills/x.md` is documentation, `skills/x` is a skill.
-const DENY_TOP = new Set(['.github', '.claude', 'skills']);
+// Matched against the first segment only: `docs/skills/x.md` is documentation, `skills/x` is a skill. `backlog` is here because the store holds config as
+// well as items — `backlog/verify.json` (the commands every run verifies with) and `backlog/source.json` (where the items live) change how later runs behave.
+// Item files never reach this check: `isBookkeeping` removes them first, so whatever is left under `backlog/` is config or store furniture (its README
+// included — conservative, and execute never edits it).
+const DENY_TOP = new Set(['.github', '.claude', 'skills', 'backlog']);
 
 const REGULAR = new Set(['100644', '100755']);
 
@@ -74,8 +77,33 @@ function isTest(file) {
   return inTestDir || TEST_NAME.test(base);
 }
 
-// A rename out of `backlog/` into somewhere else is real work; only entries that live wholly under the top-level `backlog/` are the skill's bookkeeping.
-const isBookkeeping = (entry) => entry.path.startsWith('backlog/') && (entry.oldPath === undefined || entry.oldPath.startsWith('backlog/'));
+// The store's leaf directories, where item files live. Mirrors `LEAF_DIRS` in `skills/backlog/tools/backlog.mjs` — copied, not imported, because a skill's
+// tools are self-contained (header comment); a change to one is a change to both.
+const ITEM_DIRS = new Set([
+  'bugs/open',
+  'bugs/done',
+  'ideas/open',
+  'ideas/done',
+  'tasks/open',
+  'tasks/done',
+  'refactors/open',
+  'refactors/done',
+  'out-of-scope',
+]);
+
+// An item file is `backlog/<leaf dir>/<name>.md`, the name one segment: `backlog.mjs` never writes deeper, so a nested path is not an item.
+function isItemFile(file) {
+  if (!file.startsWith('backlog/') || !file.endsWith('.md')) return false;
+  const rest = file.slice('backlog/'.length);
+  const slash = rest.lastIndexOf('/');
+  return slash > 0 && ITEM_DIRS.has(rest.slice(0, slash));
+}
+
+// Execute's own commit on a files project appends `## Outcome` to its item and renames it `open/` → `done/`: that is the skill's bookkeeping, not the change
+// under review, so it is dropped before classifying. Only ITEM FILES are exempt — everything else under `backlog/` is store config (`verify.json`,
+// `source.json`) whose edit changes how every later run behaves, and it falls to the deny check (`DENY_TOP`). Both ends of a rename must be item files: an
+// item renamed into or out of somewhere else is real work and is judged as a rename (#759).
+const isBookkeeping = (entry) => isItemFile(entry.path) && (entry.oldPath === undefined || isItemFile(entry.oldPath));
 
 // Pure. `entries` is `{ status, path, oldPath?, oldMode, newMode, added, deleted }` with `added`/`deleted` null for a binary file. Checks run RULE-major, not
 // file-major, in the spec's order, so the reason always names the first failing RULE: binary, status, mode kind, mode change, deny, then the category rules.

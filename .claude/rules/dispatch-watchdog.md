@@ -146,7 +146,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
   it is a compare-and-set on the document's `rev`, so two families saved at once both land (a lost race re-applies once, a second loss is a 409 `settings changed
   while saving — try again; nothing was written`). A machine id is `home` or a remote's `name` (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
-  `home`, at most `MAX_REMOTES` = 8). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
+  `home`, at most `DASHBOARD_MAX_REMOTES` = 8, `shared/types.ts`, which the Settings sheet reads too). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
   /api/dashboards/offers` fetches no usage) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` maps an unavailable store to `unavailable` rather than throwing, because Stop and
   release read it as home alone and carry on — every remote is then ignored, never invented — while every dispatch and every POST turns it into 503 `database
   unavailable` BEFORE any write or outbound call. A stored document drops an invalid entry, a case-insensitive duplicate (the first wins) and anything past the

@@ -60,7 +60,8 @@ backlog-manager API running on this machine, which holds the credential. Nothing
 nobody else can see. A refused connection is **exit `5`**, naming the port and both ways to start the stack (`pnpm run dev`, `pnpm run docker:up`). Treat it
 exactly like exit `2` — a precondition to fix, not a backlog to report.
 
-**An API that takes the request and never answers is exit `6`**, after 90 s. Something is listening, so starting the stack is not the fix. A read (`board`,
+**An API that takes the request and never answers is exit `6`**, after 90 s — and so is one that drops the connection mid-answer, whose sentence says
+`dropped the connection` instead. Something is listening, so starting the stack is not the fix. A read (`board`,
 `show`) says `nothing was written` and can simply be run again. A write says `the write may have landed; run \`show <id> --json\` before retrying` — the
 server may have reached GitHub before it stalled, so read the item back and retry only what did not land. Never retry a write blind.
 
@@ -73,7 +74,8 @@ The commands and flags that exist only here, one line each:
   the whole of what an item says. `show <id> --json` adds `updatedAt` and the current claim, which `groom` and `stop` both need.
 - `new <section> "<title>" --body <file>` — `--body` is REQUIRED here (and refused in a files project): with no file to write, the body travels with the
   request. Prints three lines: the id, the url, the URN.
-- `move <id> done|out-of-scope [--outcome <file>]` — the outcome file becomes the issue's closing comment.
+- `move <id> done|out-of-scope [--outcome <file>]` — the outcome file becomes the issue's closing comment. A bare or repeated `--outcome`, or any other
+  token, is usage exit `1` and sends nothing: the issue stays open.
 - `start <id> --as groom|execute` takes the item by posting a claim comment; `--as` is required, because the claim records which phase is running.
 - `heartbeat <id>` says this session is still alive. **A claim reads stale after 15 minutes without one**, at which point the next session to contest the item
   retires it — so heartbeat between long steps. It is NOT a test of whether the item is yours: only the holder may beat, so a heartbeat on somebody else's

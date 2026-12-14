@@ -58,12 +58,20 @@ import type {
 } from '../../../shared/types';
 
 /**
- * agents.service.ts — the only file in this app that makes an outbound call.
+ * agents.service.ts — the item and orchestrate launch: `POST /api/spawn` against a claude-agents-dashboard, through `launch()` and `spawn()` below.
  *
- * Everything it talks to belongs to ../claude-agents-dashboard: GET /api/health
- * (cheap, per request), GET /api/configs (a full scan of every project's
- * Claude config — cached), and POST /api/spawn. This app has no other network
- * dependency and should not grow one.
+ * `agents/` is one of the server's four outbound-calling modules — `agents/`, `tracker/`, `jira/` and `gitlab/` (CLAUDE.md) — and everything `agents/`
+ * calls is a claude-agents-dashboard, save the one read of another machine's backlog-manager below. This file is not its only caller. The others, by file:
+ *
+ *   - `dashboard-status.service.ts` — the health and configs reads (`GET /api/health`, `GET /api/configs`), see the next paragraph;
+ *   - `dashboard-sessions.util.ts` — the dashboard's session rows;
+ *   - `session-stop.util.ts` — stopping one session;
+ *   - `dashboards/usage.service.ts` — a machine's usage meters;
+ *   - `dashboards/remote-board.util.ts` — `GET <bmUrl>/api/projects` on another machine's backlog-manager (the `bmUrl` its dashboards entry names), the
+ *     one call here whose far end is not a dashboard;
+ *   - `jira-dispatch.service.ts` — `openDesktop`, a SECOND `POST /api/spawn` caller, for the desktop hand-over (`{ resume, surface: 'desktop' }`). Its status
+ *     mapping differs from `launch()`'s on purpose: `launch()` passes a 4xx through and collapses every other status to 502, while `openDesktop` relays
+ *     every status unchanged, because its button shows the dashboard's own sentence beside a Desktop label (its docstring gives the reasons).
  *
  * Multi-dashboard task 4 moved the first two reads, and the cache behind the second, into `dashboard-status.service.ts` so that one copy of them can
  * read any machine's dashboard; this class still makes every one of those calls for home, through that service.
@@ -1776,14 +1784,11 @@ export class AgentsService {
   }
 
   /**
-   * POST /api/spawn against the dashboard, and the one place this app
-   * decides what its answer means — shared by dispatch() and orchestrate().
-   * Each composes a different body for a different reason (one item vs. one
-   * project's whole queue), but once that body is built, the request itself
-   * and what a 2xx/4xx/5xx answer or a malformed one means are identical, and
-   * this file's own opening comment is the reason not to say so twice:
-   * everything this app talks to belongs to one dashboard, and that should
-   * not multiply into two slightly different tellings of the same call.
+   * POST /api/spawn against the dashboard for an item or orchestrate launch, and the one place this app decides what that answer means — shared by
+   * dispatch() and orchestrate(). Each composes a different body for a different reason (one item vs. one project's whole queue), but once that body is
+   * built, the request itself and what a 2xx/4xx/5xx answer or a malformed one means are identical, so item and orchestrate launches must not multiply
+   * into two slightly different tellings of the same call. `openDesktop` (`jira-dispatch.service.ts`) is the deliberate second telling: a desktop
+   * hand-over, not a launch, which relays every status unchanged for the reasons its own docstring gives.
    */
   private async spawn(cfg: AgentsConfig, spawnBody: Record<string, unknown>): Promise<AgentDispatchResult> {
     return headless(await this.launch(cfg, spawnBody));
@@ -1832,12 +1837,9 @@ export class AgentsService {
       // A desktop launch's refusals are the one exception to "verbatim": the dashboard's are codes for its own form (`open failed`), and here would read
       // as the board's failure — `desktopSpawnError` says why, and relays anything it does not name unchanged.
       const error = desktop ? desktopSpawnError(res.status, relayed) : relayed;
-      // The message is verbatim; the status is not, because the number alone
-      // can lie about whose fault it is. A dashboard 401 would mean OUR
-      // BM_AGENTS_TOKEN is wrong, not that the browser's own request failed to
-      // authenticate — relaying it as a bare 401 reads as the reader's
-      // problem. Anything outside the ordinary 400-499 client-error range
-      // (a 500, a proxy's own 502/503) is an upstream fault this app cannot
+      // The message is verbatim; the status is only within the ordinary 400-499 client-error range, which passes through unchanged. That includes a
+      // dashboard 401, which means THIS server's BM_AGENTS_TOKEN is wrong, not that the browser's own request failed to authenticate — it is relayed as a
+      // 401 with the dashboard's sentence all the same. Anything outside that range (a 500, a proxy's own 502/503) is an upstream fault this app cannot
       // vouch for, so it collapses to 502 instead of leaking an arbitrary code.
       const httpStatus = res.status >= 400 && res.status < 500 ? res.status : 502;
       throw new HttpException({ error }, httpStatus);

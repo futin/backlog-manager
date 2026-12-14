@@ -26,6 +26,11 @@ import type { RemoteRun, SyncInterval } from '../../../shared/types';
  * nobody renders. A repo that never synced has no comments and so no remote
  * runs, which is the same "says nothing" a never-synced repo's board shows.
  *
+ * The per-poll rebuild is a recorded decision, not an oversight (#761). Measured on 2026-12-10: the whole runs route took about 65 ms, and its cost was the
+ * BYTES — 1.09 MB per 5 s poll per tab, 873 KB of it `remote`, 504 KB of that verification tails — which `lastTailOnly` (`remote-runs.util.ts`) now trims to
+ * the one tail the client draws. A memo of `deriveRemoteRuns` was declined: its result depends on `nowMs` (`fresh` and staleness), so a memo needs a time key
+ * as well as the comment cache's version, and the rule is that this service keeps no cache of its own — all to save part of ~65 ms.
+ *
  * `OrchestratorService` is not taught any of this. It stays the run-state
  * directory's one reader, and what it contributes is the set of run ids this
  * machine holds a file for, which is what a derived run is dropped against.

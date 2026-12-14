@@ -17,7 +17,9 @@ import {
   gateBug,
   gateTask,
   isZombieStatState,
-  pruneArchivedSidecars
+  pruneArchivedSidecars,
+  worktreeAddArgs,
+  worktreeAddTimedOut
 } from './orchestrate.mjs';
 import {
   TASK_9_BODY,
@@ -2294,4 +2296,43 @@ test('orchestrate.mjs reads sections through drift-lib.mjs and defines no extrac
   assert.doesNotMatch(src, /function\s+extractSection\s*\(/, 'orchestrate.mjs defines its own extractSection — import it from ./drift-lib.mjs instead');
   const imports = src.split('\n').filter((l) => /^import\s*\{[^}]*\bextractSection\b[^}]*\}\s*from\s*'\.\/drift-lib\.mjs';/.test(l));
   assert.equal(imports.length, 1, 'orchestrate.mjs must import extractSection from ./drift-lib.mjs exactly once');
+});
+
+// #760: `git worktree add` runs the repo's `post-checkout` hook and any smudge filter (git-lfs over the network), and both sites used to spawn it with no
+// `timeout` and no `GIT_TERMINAL_PROMPT=0` — a stalled hook or a credential prompt held the synchronous driver, and the run's lease, forever. The bound
+// mirrors `pullBaseArgs`/`pullFailure`: the arguments as a pure function, so these cases pin it without a hook to hang.
+test('worktreeAddArgs bounds the checkout at 300 s and switches the credential prompt off (#760)', () => {
+  const { args, options } = worktreeAddArgs('/r', ['worktree', 'add', '/r/.worktrees/x', '-b', 'backlog/x', 'main']);
+  assert.deepEqual(args, ['-C', '/r', 'worktree', 'add', '/r/.worktrees/x', '-b', 'backlog/x', 'main']);
+  assert.equal(options.timeout, 300_000);
+  assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(options.encoding, 'utf8');
+});
+
+test('worktreeAddTimedOut is true for a killed or timed-out checkout and false for one git finished (#760)', () => {
+  assert.equal(worktreeAddTimedOut({ error: { code: 'ETIMEDOUT' } }), true);
+  assert.equal(worktreeAddTimedOut({ signal: 'SIGTERM', status: null }), true);
+  assert.equal(worktreeAddTimedOut({ status: 128, stderr: 'fatal: x' }), false);
+  assert.equal(worktreeAddTimedOut({ status: 0 }), false);
+});
+
+// The bound only holds while every `worktree add` goes through the helper. A new site written as a bare `spawnSync('git', [..., 'worktree', 'add', ...])`
+// is green in every behavioural case — nothing in a test hangs a checkout — so this reads the source: no `spawnSync('git', …)` call may carry the verb itself,
+// spelled inline or spread from a local `addArgs`.
+test('every git worktree add in orchestrate.mjs goes through worktreeAddArgs (#760)', () => {
+  const src = fs.readFileSync(fileURLToPath(new URL('./orchestrate.mjs', import.meta.url)), 'utf8');
+  const calls = [];
+  for (let at = src.indexOf("spawnSync('git'"); at !== -1; at = src.indexOf("spawnSync('git'", at + 1)) {
+    let depth = 0;
+    let end = at + 'spawnSync'.length;
+    for (; end < src.length; end++) {
+      if (src[end] === '(') depth++;
+      else if (src[end] === ')' && --depth === 0) break;
+    }
+    calls.push(src.slice(at, end + 1));
+  }
+  assert.ok(calls.length > 0, 'found no spawnSync git calls at all — the scan is broken');
+  const bare = calls.filter((c) => /'worktree',\s*'add'/.test(c) || /\.\.\.addArgs\b/.test(c));
+  assert.deepEqual(bare, [], 'a git worktree add is spawned without worktreeAddArgs — route it through the helper so the timeout applies');
+  assert.ok((src.match(/worktreeAddArgs\(/g) ?? []).length >= 3, 'worktreeAddArgs must be defined and used at both worktree-add sites');
 });

@@ -6,15 +6,18 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 
 - **The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has.**
   `skills/backlog-orchestrate/tools/orchestrate.mjs` is the writer, `server/src/orchestrator/` is the reader, and `run.json` lives outside the repo entirely,
-  under `$BM_ORCH_HOME` or `~/.backlog-manager/orchestrator/`. The server re-derives that path with its own copy of the same function, reads it fresh on every
-  request, never writes or caches it — `GET /api/orchestrator/archive` and `GET /api/orchestrator/archive/run` included. Why:
+  under `$BM_ORCH_HOME` or `~/.backlog-manager/orchestrator/`. The server re-derives that path with its own copy of the same function and never writes it.
+  `run.json` is read fresh on every request and never cached. An archived `runs/*.json` is parsed once per `(mtimeMs, size)` by `archive()`, with a `stat` per
+  request (`archiveMemo`, #761), and `GET /api/orchestrator/archive/run` reads its one file fresh. Only DIRECTORIES under `orchHome()` are project dirs
+  (`projectDirNames`), since the machine-wide `usage-hold.json` lives there too. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
   the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only and two machines never block each other.
   A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
   machine's registry path; status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
-  crashed. A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
+  crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761).
+  A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
 - **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.**
   `RemoteStartingService` (`server/src/orchestrator/remote-starting.service.ts`) is a SEPARATE memory-only map, never a second kind of entry in

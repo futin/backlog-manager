@@ -259,6 +259,38 @@ describe('deriveRemoteRuns and the host', () => {
   });
 });
 
+/**
+ * #761 — a remote item's verification tails were 504 KB of a 1.09 MB runs payload sent every 5 s per tab, and the client draws only the LAST entry's tail
+ * (`rowsFromLive`). Every entry, its order, `cmd` and `ok` stay; only the earlier tails go.
+ */
+describe('deriveRemoteRuns and verification tails', () => {
+  function verificationOf(state: Record<string, unknown>) {
+    const [run] = derive([claimComment(3, { state: { stage: 'verifying', ...state } })]);
+    return run.queue[0].verification;
+  }
+
+  it('R-15: three entries keep every cmd and ok, and only the last keeps its tail', () => {
+    const verification = [
+      { cmd: 'pnpm test', ok: false, tail: 'a' },
+      { cmd: 'pnpm run typecheck', ok: true, tail: 'b' },
+      { cmd: 'pnpm test', ok: true, tail: 'c' }
+    ];
+    expect(verificationOf({ verification })).toEqual([
+      { cmd: 'pnpm test', ok: false, tail: '' },
+      { cmd: 'pnpm run typecheck', ok: true, tail: '' },
+      { cmd: 'pnpm test', ok: true, tail: 'c' }
+    ]);
+  });
+
+  it('R-16: a single entry keeps its tail', () => {
+    expect(verificationOf({ verification: [{ cmd: 'pnpm test', ok: true, tail: 'x' }] })).toEqual([{ cmd: 'pnpm test', ok: true, tail: 'x' }]);
+  });
+
+  it('R-17: no verification in the state is an empty list', () => {
+    expect(verificationOf({})).toEqual([]);
+  });
+});
+
 describe('readClaimState', () => {
   it('R-8: drops mis-shaped fields and never throws', () => {
     expect(readClaimState({ stage: 'reviewing', fixLoops: 'two', usage: 5, extra: {} })).toEqual({ stage: 'reviewing' });

@@ -624,6 +624,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         repoDefaults: {},
         projects: [],
         skills: [],
+        builtinModels: {},
         calls: { sweep: 0, last429At: null },
         live: {},
         armed: false,
@@ -632,7 +633,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       };
     }
     this.expireWindow(Date.now());
-    let config: JiraConfig = { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    let config: JiraConfig = { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
     let configUnreadable: string | null = null;
     // Display-only: any failure degrades to an empty config (R5b-1), a non-DB one logged once — never rethrown into a 500.
     const read = await this.readConfigOrNull();
@@ -663,6 +664,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       repoDefaults: config.repoDefaults,
       projects: this.projectsOf(config),
       skills: config.skills,
+      builtinModels: config.builtinModels,
       calls: { sweep: this.sweepCalls, last429At: this.last429At },
       live: {},
       // A sweep clears the timer on entry, so the `armed` getter reads false for its whole length — the poller's busiest moment, which the Connection card
@@ -1246,7 +1248,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     const read = await this.readConfigOrNull();
     // A store that cannot be read reads as no boards and prunes nothing (today's unreadable file): the caches of the boards it still holds must survive until
     // it answers again, and the sweep carries on so the board-less mentions check keeps going.
-    const config: JiraConfig = read ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    const config: JiraConfig = read ?? { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
     // Memory hygiene only — every reader filters by the config anyway.
     if (read !== null) {
       for (const id of [...this.caches.keys()]) if (!config.boards.some((b) => b.id === id)) this.caches.delete(id);
@@ -1376,7 +1378,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     const me = this.boot.me;
     if (me === null) return;
     // Read once for the whole check, not once per ticket: up to a hundred tickets ask it, and none of them needs a fresher copy than the check's start.
-    const config = (await this.readConfigOrNull()) ?? { boards: [], repos: {}, repoDefaults: {}, skills: [] };
+    const config = (await this.readConfigOrNull()) ?? { boards: [], repos: {}, repoDefaults: {}, skills: [], builtinModels: {} };
     const result = await runMentionsCheck({
       client: this.client,
       auth,

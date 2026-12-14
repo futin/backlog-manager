@@ -25,7 +25,7 @@ export function configFromRaw(raw: unknown): JiraConfig {
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const boards = list(o.boards).flatMap((b, i) => readBoard(b, 'jiraBoards', `board ${i}`) ?? []);
   const skills = list(o.skills).flatMap((s, i) => readSkill(s, 'jiraSkills', `skill ${i}`) ?? []);
-  return { boards, repos: readRepos(o.repos, 'jiraRepos'), repoDefaults: readRepoDefaults(o.repoDefaults, 'jiraRepoDefaults'), skills };
+  return { boards, repos: readRepos(o.repos, 'jiraRepos'), repoDefaults: readRepoDefaults(o.repoDefaults, 'jiraRepoDefaults'), skills, builtinModels: {} };
 }
 
 export function fakeJiraConfig(initial: unknown = {}): FakeJiraConfig {

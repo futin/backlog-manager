@@ -216,5 +216,5 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - scripts/test-all.mjs
     - server/src/main.ts
   kind: workflow
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->

@@ -1,7 +1,7 @@
 import { unwrap } from './agents';
 import { sendJson } from './http';
 import { formatClock } from './run-time';
-import type { TickConfig, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
+import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
 /**
  * The client's half of the tick breaker (spec `2026-10-22-tick-breaker-design.md`, "Client"): the three calls Runs › Ticks and the Settings card make, and the
@@ -10,9 +10,6 @@ import type { TickConfig, TickProject, TickRecentEntry, TicksPayload } from '../
  */
 
 const DAY_MS = 24 * 3_600_000;
-
-/** The values the Settings card can set — any subset of them in one write. */
-export type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge' | 'maxUsage'>>;
 
 /**
  * `unwrap`'s `as T` only promises a shape; this makes it true for the fields the Ticks page and the Settings card dereference — the same posture

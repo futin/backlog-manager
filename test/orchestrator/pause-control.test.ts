@@ -84,6 +84,29 @@ describe('readPauseRequest', () => {
     writeFileSync(controlFile('/a/b', root), JSON.stringify(request));
     expect(readPauseRequest('/a/b', root)).toEqual(request);
   });
+
+  it.each(['stop', 'pause'] as const)('carries a recognised kind %s through', (kind) => {
+    const root = tempRoot();
+    const request = { runId: 'run-1', requestedAt: '2026-09-05T11:00:00.000Z', kind };
+    writeFileSync(controlFile('/a/b', root), JSON.stringify(request));
+    expect(readPauseRequest('/a/b', root)).toEqual(request);
+  });
+
+  // An unrecognised `kind` is DROPPED, not a reason to refuse the file (pause-control.util.ts, readPauseRequest): refusing would turn a hand-edited
+  // request into no request at all, cancelling something a person asked for. Dropped, it reads as the absent case — a pause — which is the safe
+  // direction. `'STOP'` is here because the match is case-sensitive.
+  it.each([
+    ['resume', 'resume'],
+    ['STOP', 'STOP'],
+    ['42', 42],
+    ['null', null]
+  ])('drops an unrecognised kind %s and keeps the request', (_label, kind) => {
+    const root = tempRoot();
+    writeFileSync(controlFile('/a/b', root), JSON.stringify({ runId: 'run-1', requestedAt: '2026-09-05T11:00:00.000Z', kind }));
+    const read = readPauseRequest('/a/b', root);
+    expect(read).toEqual({ runId: 'run-1', requestedAt: '2026-09-05T11:00:00.000Z' });
+    expect(read).not.toHaveProperty('kind');
+  });
 });
 
 describe('pauseRequestEffective', () => {

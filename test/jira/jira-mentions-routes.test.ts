@@ -348,7 +348,7 @@ describe('POST /api/jira/mentions/dismiss and /restore', () => {
 describe('POST /api/jira/mentions/sweep', () => {
   it('is 409 "Jira is not being polled" while unconfigured, with no call', async () => {
     await build({ on: false });
-    expect((await check().expect(409)).body).toEqual({ message: 'Jira is not being polled' });
+    expect((await check().expect(409)).body).toEqual({ error: 'Jira is not being polled' });
     expect(fake.calls).toEqual([]);
   });
 
@@ -394,7 +394,7 @@ describe('POST /api/jira/mentions/sweep', () => {
     expect((await http().get('/api/jira').expect(200)).body.mentions.retryAt).toBe(retryAt);
     const calls = fake.calls.length;
     pastFloor();
-    expect((await check().expect(429)).body).toEqual({ message: 'rate limited', retryAt });
+    expect((await check().expect(429)).body).toEqual({ error: 'rate limited', retryAt });
     expect(fake.calls.length).toBe(calls);
   });
 

@@ -1,7 +1,19 @@
 import { Body, Controller, Get, HttpCode, HttpException, Param, Post, UseGuards } from '@nestjs/common';
 
 import { JIRA_MENTIONS_DISMISS_MAX, JIRA_REPLY_MAX_CHARS, isJiraKey } from '../../../shared/types';
-import type { JiraMentionIssue, JiraMentionReplyAnswer, JiraMentionsConfigured, JiraMentionsPayload, JiraThreadPayload } from '../../../shared/types';
+import type {
+  JiraMentionDraftRequest,
+  JiraMentionIssue,
+  JiraMentionReplyAnswer,
+  JiraMentionReplyRequest,
+  JiraMentionsConfigured,
+  JiraMentionsDismissRequest,
+  JiraMentionsKeyRequest,
+  JiraMentionsPayload,
+  JiraThreadPayload,
+  SweepRefusal,
+  Unchecked,
+} from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import { jiraEnv } from './env.util';
 import { JiraLiveService } from './live.service';
@@ -31,7 +43,7 @@ export const replyUnconfirmed = (key: string): string =>
  *
  * The order inside every handler is the write controller's: guard → validate (400) → configured (503) → act. A malformed body is wrong whatever the
  * environment; an unconfigured server never touches the mentions store. The one exception is `sweep`, which takes no body and answers the board sweep's
- * refusals in the board sweep's words and shape — `{ message }`, 409 `Jira is not being polled` and 429 `rate limited` with the STORED `retryAt` — because
+ * refusals in the board sweep's words and shape — `SweepRefusal`, `{ error }`, 409 `Jira is not being polled` and 429 `rate limited` with the STORED `retryAt` — because
  * the client handles both presses with one function.
  *
  * Dismiss proves every id against the poller's cache before it writes anything: an id the cache does not hold as a candidate of THAT key, or one the store
@@ -80,8 +92,8 @@ export class JiraMentionsController {
   async sweep(): Promise<JiraMentionsPayload> {
     this.store.assertReady();
     const result = await this.poller.mentionsSweepNow();
-    if (result.kind === 'not-armed') throw new HttpException({ message: 'Jira is not being polled' }, 409);
-    if (result.kind === 'wait') throw new HttpException({ message: 'rate limited', retryAt: new Date(result.retryAt).toISOString() }, 429);
+    if (result.kind === 'not-armed') throw new HttpException({ error: 'Jira is not being polled' } satisfies SweepRefusal, 409);
+    if (result.kind === 'wait') throw new HttpException({ error: 'rate limited', retryAt: new Date(result.retryAt).toISOString() } satisfies SweepRefusal, 429);
     return this.payload();
   }
 
@@ -122,7 +134,7 @@ export class JiraMentionsController {
   @UseGuards(SameOriginPostGuard)
   async draft(@Body() body: unknown): Promise<JiraMentionsPayload> {
     const key = this.keyOf(body);
-    const sessionId = (body as { sessionId?: unknown } | null)?.sessionId;
+    const sessionId = (body as Unchecked<JiraMentionDraftRequest> | null)?.sessionId;
     if (!isSessionId(sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     const text = this.textOf(body);
     this.requireConfigured();
@@ -211,9 +223,12 @@ export class JiraMentionsController {
     return { ...base, issues: base.issues.map(fill), dismissed: base.dismissed.map(fill) };
   }
 
-  /** The body's `text`, or the draft route's 400s: not a string or blank (`text must be a non-empty string`), over `JIRA_REPLY_MAX_CHARS` (`text too long`). */
+  /**
+   * The body's `text`, or the draft and reply routes' 400s: not a string or blank (`text must be a non-empty string`), over `JIRA_REPLY_MAX_CHARS` (`text too
+   * long`). Each body read below goes through `Unchecked<>` of the shared request type (#778), so a field renamed there breaks the read at compile time.
+   */
   private textOf(body: unknown): string {
-    const text = (body as { text?: unknown } | null)?.text;
+    const text = (body as Unchecked<JiraMentionDraftRequest | JiraMentionReplyRequest> | null)?.text;
     if (typeof text !== 'string' || text.trim() === '') throw new HttpException({ error: 'text must be a non-empty string' }, 400);
     if (text.length > JIRA_REPLY_MAX_CHARS) throw new HttpException({ error: 'text too long' }, 400);
     return text;
@@ -221,7 +236,7 @@ export class JiraMentionsController {
 
   /** The body's `key`, or the 400 every key gets (`isJiraKey`, case-sensitive). */
   private keyOf(body: unknown): string {
-    const key = (body as { key?: unknown } | null)?.key;
+    const key = (body as Unchecked<JiraMentionsKeyRequest> | null)?.key;
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
   }
@@ -231,7 +246,7 @@ export class JiraMentionsController {
    * ids are strings, and a client that sends a number has lost the id's identity somewhere (a 20-digit id does not survive a JS number).
    */
   private commentIdsOf(body: unknown): string[] {
-    const raw = (body as { commentIds?: unknown } | null)?.commentIds;
+    const raw = (body as Unchecked<JiraMentionsDismissRequest> | null)?.commentIds;
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > JIRA_MENTIONS_DISMISS_MAX) {
       throw new HttpException({ error: `commentIds must be 1 to ${JIRA_MENTIONS_DISMISS_MAX} comment ids` }, 400);
     }

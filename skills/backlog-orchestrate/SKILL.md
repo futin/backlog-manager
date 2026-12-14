@@ -566,8 +566,9 @@ What it printed decides the next step:
 - **`verdict: "park"`**, exit `0` — the item is not present in the worktree checked out from `<base>`. The tool has already recorded the attention entry and
   staged the item `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
   nothing. Move on to the next item.
-- **exit `1`** — nothing was changed. Either a leftover appeared since `leftover` ran (act on that verdict above), or `git worktree add` itself failed and
-  stderr quotes git: park it, `attention <id> --kind parked --detail "worktree creation failed — <what happened, your words>"`, then `stage <id> parked`.
+- **exit `1`** — nothing was recorded. Either a leftover appeared since `leftover` ran (act on that verdict above), or `git worktree add` itself failed or
+  ran past its 300 s bound, and stderr says which — a timed-out one may leave a partial tree, which is kept like every park keeps its tree: park it,
+  `attention <id> --kind parked --detail "worktree creation failed — <what happened, your words>"`, then `stage <id> parked`.
 
 Now write any pre-flight answer into the worktree's copy of the item file (see above), and record the worktree on the run:
 

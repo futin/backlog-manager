@@ -10,7 +10,7 @@ import { useNow } from '../../hooks/useNow';
 import { useParentRead } from '../../hooks/useParentRead';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
-import { fetchJiraWorktrees, postJiraWrite, stopJira, unlinkJira } from '../../lib/jira-api';
+import { fetchJiraWorktrees, postJiraWrite, stopJira, unlinkJira, type JiraIssueWriteBodies } from '../../lib/jira-api';
 import { modalTree, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
 import { childSessions } from '../../lib/jira-deck';
@@ -209,7 +209,7 @@ export function JiraTicketBody({
   const moveBlock = failure !== null ? 'transitions unavailable' : detail !== null && detail.transitions.length === 0 ? 'no transitions offered' : null;
 
   /** An Assign or a Move: one guard, one error line, one key stamp; a landed one asks the frame to re-read only while its key is still shown. */
-  const write = (path: 'assign' | 'transition', body: Record<string, string>): void => {
+  const write = <P extends keyof JiraIssueWriteBodies>(path: P, body: JiraIssueWriteBodies[P]): void => {
     const asked = issue.key;
     run(() => postJiraWrite(path, body), {
       onSuccess: () => {

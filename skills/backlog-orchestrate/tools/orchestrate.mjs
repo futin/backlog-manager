@@ -3290,6 +3290,31 @@ export function pullBaseArgs(tree, base) {
   };
 }
 
+// The checkout's bound (#760). `git worktree add` runs the repo's `post-checkout` hook and any smudge filter — git-lfs fetching objects over the network — so
+// a hung hook, a dead LFS remote or a credential prompt used to block this synchronous driver forever while it held the run's lease. A checkout can
+// legitimately pull LFS objects for minutes, so the bound is five times the pull's: the goal is "not forever", not "fast".
+const WORKTREE_ADD_TIMEOUT_MS = 300_000;
+
+/**
+ * A `git worktree add` as `spawnSync` arguments — the same split `pullBaseArgs` makes, so a unit case can pin the bound and the prompt switch without a hook
+ * to hang. `addArgs` is everything after `-C <root>` (`['worktree', 'add', …]`). Every worktree add in this file goes through it, which
+ * `orchestrate.test.mjs` pins by reading the source: a bare spawn would be green in every behavioural case, since nothing in a test hangs a checkout.
+ */
+export function worktreeAddArgs(root, addArgs) {
+  return {
+    args: ['-C', root, ...addArgs],
+    options: { encoding: 'utf8', timeout: WORKTREE_ADD_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
+  };
+}
+
+/**
+ * True when `spawnSync` killed the checkout — the timeout, or any signal — rather than git finishing it. Checked before a site's `status !== 0` branch,
+ * because "git refused" sends a person looking for a held branch, while a killed checkout may have left a partial tree behind. Exported for its unit case.
+ */
+export function worktreeAddTimedOut(result) {
+  return result.error?.code === 'ETIMEDOUT' || Boolean(result.signal);
+}
+
 /**
  * What a finished pull means for `init`: `null` for a pull that landed, else the `OrchestrateError` (exit `1`, nothing written) to refuse with. A pull
  * that `spawnSync` killed — the timeout, or any signal — is its own sentence, because "cannot fast-forward" would send a person looking for a diverged
@@ -4559,7 +4584,19 @@ function cmdMergeCheck(argv) {
         false
       );
     }
-    const added = spawnSync('git', ['-C', root, 'worktree', 'add', target, base], { encoding: 'utf8' });
+    const { args: addArgv, options: addOptions } = worktreeAddArgs(root, ['worktree', 'add', target, base]);
+    const added = spawnSync('git', addArgv, addOptions);
+    if (worktreeAddTimedOut(added)) {
+      // Killed by the bound, not refused by git: a hook, a smudge filter or a prompt stalled. Nothing is deleted — a run never removes a tree whose state
+      // it cannot prove — so the park names the target for a person to inspect, the same shape as the outcome-2/3 parks around it.
+      return park(
+        `git worktree add for ${base} did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) or a ` +
+          `credential prompt is stalled; ${target} may hold a partial checkout — inspect it and remove it with \`git worktree remove --force\`. ` +
+          `Branch ${branch} kept for a manual merge`,
+        null,
+        false
+      );
+    }
     if (added.status !== 0) {
       // Outcome 3 — the branch is held by a tree that is mid-rebase / mid-bisect, which reports `detached` and so is
       // invisible to the scan above, while git still knows it owns the branch. Detected by the CREATE failing, never
@@ -4767,7 +4804,17 @@ function cmdWorktree(argv) {
   const target = path.join(root, '.worktrees', itemId);
   const created = probe.verdict === 'none' ? 'new' : 'reattached';
   const addArgs = created === 'new' ? ['worktree', 'add', target, '-b', branch, base] : ['worktree', 'add', target, branch];
-  const added = spawnSync('git', ['-C', root, ...addArgs], { encoding: 'utf8' });
+  const { args: addArgv, options: addOptions } = worktreeAddArgs(root, addArgs);
+  const added = spawnSync('git', addArgv, addOptions);
+  if (worktreeAddTimedOut(added)) {
+    // Nothing is deleted automatically: the server and the run never remove a tree whose state they cannot prove.
+    throw new OrchestrateError(
+      `worktree ${itemId}: git worktree add did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) ` +
+        `or a credential prompt is stalled. Nothing was recorded; ${target} may hold a partial checkout — inspect it, remove it with ` +
+        '`git worktree remove --force`, then re-run.',
+      1
+    );
+  }
   if (added.status !== 0) {
     const lines = (added.stderr || '').split('\n').filter((l) => l.trim() !== '');
     const said = lines.find((l) => l.startsWith('fatal:')) ?? lines[lines.length - 1] ?? `exit ${added.status}`;

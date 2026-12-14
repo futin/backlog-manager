@@ -7,7 +7,7 @@ import { useMachines } from '../../hooks/useMachines';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, statusFor } from '../../lib/dashboards';
 import { dispatchDotTone } from '../../../../shared/agent';
-import type { DashboardsView } from '../../../../shared/types';
+import { DASHBOARD_MAX_REMOTES, type DashboardsView } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
 import { Sheet } from '../ui/Sheet';
@@ -70,9 +70,6 @@ import { SuggestCard } from './SuggestCard';
  * The view is read as the card read it — `useDashboards` once on mount, deliberately no focus trigger, plus each write's answer — so another tab's edit
  * shows on the next reload.
  */
-
-/** The server's cap (`MAX_REMOTES`), mirrored only to disable `Add dashboard` at it; the server still enforces its own. */
-const MAX_REMOTES = 8;
 
 type Scope = 'form' | 'list' | 'suggest';
 type Editing = { kind: 'home' } | { kind: 'new' } | { kind: 'edit'; name: string } | null;
@@ -242,7 +239,7 @@ export function DashboardsPage() {
     setNotice(null);
   };
 
-  const full = view.dashboards.length >= MAX_REMOTES;
+  const full = view.dashboards.length >= DASHBOARD_MAX_REMOTES; // the server's cap, read from shared (#778) only to disable `Add dashboard`; the server still enforces it
   const current = rows.find((r) => r.id === selected) as ListMachine;
   const currentRemote = selected === HOME_MACHINE ? null : (remotes.get(selected) as Remote);
 
@@ -273,7 +270,7 @@ export function DashboardsPage() {
               size={28}
               icon="+"
               disabled={full}
-              title={full ? `at most ${MAX_REMOTES} dashboards` : undefined}
+              title={full ? `at most ${DASHBOARD_MAX_REMOTES} dashboards` : undefined}
               onClick={() => {
                 setNotice(null);
                 setEditing({ kind: 'new' });

@@ -95,7 +95,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   The marker decides the mode — absent or `{"kind":"files"}` runs today's synchronous code byte for byte and makes no HTTP request on any verb;
   `{"kind":"github"}` with a valid repo routes every command through `http://127.0.0.1:${BM_API_PORT || 4322}`; anything else is exit `1` naming
   the marker, NEVER a fallback to files. There is no offline queue on purpose: a parked write would be a second source of truth on one laptop.
-  An API that takes a request and never answers is exit `6` after 90 s, its sentence saying whether the write may have landed. Ids are `31` /
+  An API that takes a request and never answers is exit `6` after 90 s, its sentence saying whether the write may have landed; so is an answer whose
+  connection drops after the headers (`api-call.mjs`: `null` and `6`; `jira.mjs`: `3`). Ids are `31` /
   `#31` / this project's own URN; a file-shaped id and another repo's URN are each refused with their own sentence. `review <id> on|off` is the opposite —
   tracker-only, through `POST /api/items/review`, exit `1` in a files project. `jira.mjs` has no files mode at all: every command but
   `worktree` is an

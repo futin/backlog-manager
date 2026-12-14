@@ -5,7 +5,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **The Jira settings live in MongoDB, written only by the server, and a file that cannot be imported is never replaced.** `JiraConfigRepository`
-  (`server/src/jira/jira-config.repository.ts`) owns four collections — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` — plus the `jira-extra`
+  (`server/src/jira/jira-config.repository.ts`) owns five collections — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, `jiraBuiltinModels` — plus the `jira-extra`
   document of the `settings` collection, and is read fresh on every use and cached nowhere. `settings/jira.json` (`BM_JIRA_FILE` overrides the path) is only the
   first-boot import's source: `MigrationService` imports it once, then renames it `jira.json.migrated-<ISO>`; a file that does not parse is REFUSED, not recorded
   — the import is retried at every boot, reads answer 503 and every write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing
@@ -13,10 +13,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `GET /api/jira` carries that as `configUnreadable` — and the sweep prunes no board cache while it says so. The fallback is per ENTRY: `readBoard`,
   `readQuery`, `readRepos`, `readRepoDefaults` and `readSkill` each skip only the document that fails (a board whose id is not a `b_` id or whose name is empty,
   a root that fails `isJiraKey`, a query, a repos key or path, a skill), with one `console.warn` naming the collection and the id; a missing or unknown `interval`
-  reads `DEFAULT_JIRA_INTERVAL`. Boards, repos and skills carry an `order` number and are served sorted by it, the file's order at import. The seven writers are
-  `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill` and `writeSkillOrder`, called by `POST /api/jira/boards`,
-  `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete` and `/skills/order` (`jira-write.controller.ts`) and by nothing else. Each touches ONE
-  document — a board by id, one project's paths by key, one path's defaults by path, a skill by id (`s_` ids, a name of at most 60 characters, a prompt of at most
+  reads `DEFAULT_JIRA_INTERVAL`. Boards, repos and skills carry an `order` number and are served sorted by it, the file's order at import. The eight writers are
+  `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder` and `writeBuiltinModels`, called by `POST /api/jira/boards`,
+  `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete`, `/skills/order` and `/builtin-models` (`jira-write.controller.ts`) and by nothing else. Each touches ONE
+  document — a board by id, one project's paths by key, one path's defaults by path, a built-in's model/effort pair by built-in key (`execute`, `context` or `review`; `reply` has none; a stored model or effort outside `MODELS` / `EFFORTS` reads as absent, never a drop), a skill by id (`s_` ids, a name of at most 60 characters, a prompt of at most
   2 000) — so a malformed neighbour, or a key this code does not know, is never rewritten or dropped by another entry's save. An update or delete naming an id
   the store does not hold throws `JiraUnknownIdError`, which carries the entry kind and is a 404 `unknown board` or `unknown skill`. `writeSkillOrder` is the one
   writer that moves entries: `{ ids }` must be exactly the distinct ids `readSkill` accepts (400 for a non-array, an empty or non-string id, or an id twice;

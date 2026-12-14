@@ -153,7 +153,7 @@ drops pull requests, and sleeps a rate-limited repo until its reset. A repo's fi
 `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, and no later sync logs anything (#332). Since bug-55 a tick also makes one conditional per-issue comments read for every issue the
 cache holds an UNRELEASED claim on — none at all when nothing is held — and lets that list be the truth for that issue, because the repo-wide `since` read can
 never report a deletion and a loser deleted by another machine's server otherwise stayed cached as a phantom claim. Since #411 a tick also makes one
-`GET /pulls/<n>` for each merged PR that could lift an `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
+`GET /pulls/<n>` for each merged PR that could lift an OPEN issue's `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
 learned, is never asked again, so a quiet repo spends nothing there; a limit stops the asking for that tick, and any other failure is that one PR's alone, which
 leaves the repo's `access` as it read and the next sync asks again (#441). Since #595 a sync also makes one
 `GET /repos/{repo}/collaborators/{login}/permission` per distinct `MEMBER`/`COLLABORATOR` login among its issues and comments whose verdict is missing or older
@@ -192,6 +192,8 @@ known to be off) before any request to GitHub or the dashboard: the ten
 `resume` in `AgentsService`, and `ItemsAbortService.abort` as its first check after the files refusal — before its dashboard stop, not only before its release. `plan()` names the same sentence as its `blocked`, so the launch sheet never offers what dispatch refuses. `backlog.mjs` prints
 the `error` verbatim and exits `1` through its generic non-2xx path — not `5`: the stack is up, the setting is the refusal.
 
+`GET /api/github/calls` (`tracker.controller.ts`) is read-only and token-free: what THIS server sent GitHub, per route template and repo (`GET /repos/:repo/issues` on `futin/x`), in each pool's current and previous rate window (`GithubClient.callStats`, in memory, gone on restart). The hourly budget is the token owner's and every `gh` on the machine draws on it, so `total` beside `limit - remaining` says whether this server spent it. The first REST answer of a window with `remaining: 0` also logs the top ten rows once (`GitHub REST budget exhausted`), so the record outlives the process.
+
 `POST /api/github/sweep` (`tracker.controller.ts`, guarded like the agents POSTs) is the GitHub popover head's `Sync now`, every repo or one with `{ repo }`. It
 writes nothing: it asks `TrackerPollerService.sweepNow` for one sweep of `sweepTargets` — the named repo or every connected one, less any `off` or asleep —
 regardless of their intervals, joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one. A press naming
@@ -201,8 +203,8 @@ nothing read (#712); then
 `PullRequestsService.refreshNow` re-reads those repos' PR lists — an unnamed press each only past `PR_TTL_MS`, a press naming its repo that one at once,
 inside its TTL, through the same `dueAt` an update-branch uses, unless a read has started since the press (#505) — and the route answers the
 `GET /api/trackers` payload. 400 for a
-`repo` that fails `isRepo`, 409 `{ message: 'GitHub is not being polled' }` with nothing armed, 404 for a repo no registered GitHub project is connected to,
-429 `{ message: 'rate limited', retryAt }` for a named repo still asleep (the later of its two sleeps); a 401, a 5xx or a transport failure inside the sweep is
+`repo` that fails `isRepo`, 409 `{ error: 'GitHub is not being polled' }` with nothing armed, 404 for a repo no registered GitHub project is connected to,
+429 `{ error: 'rate limited', retryAt }` for a named repo still asleep (the later of its two sleeps); a 401, a 5xx or a transport failure inside the sweep is
 the poller's to record and is a 200 here. The poller waits on the sweep it joined or started for `GITHUB_SWEEP_WAIT_MS` (20 s, `shared/types.ts`) and no
 longer — the Jira and GitLab sweep routes' bound — and past it the route answers anyway while the sweep finishes behind it (#643). The PR refresh shares that
 one budget, counted from the press: it gets what the sweep left, and finishes behind the answer too (#712). So that answer cannot
@@ -275,8 +277,8 @@ fresh (`?format=text` for the ticket block), the roots search, the project list,
 (Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one, `/statuses?board=<id>`, the Status
 filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
 the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
-seventeen guarded POSTs: seven config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
-`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
+eighteen guarded POSTs: eight config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
+`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`; since the per-skill model and effort work `/builtin-models`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
 `/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
 checks now behind the same 409/429 refusals as the board sweep, `/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
 `/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in `jiraMentionDrafts`, and `/mentions/reply`, which posts it)
@@ -304,6 +306,9 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
   Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
+- `POST /api/jira/builtin-models` — `{ builtin, model, effort }`, `builtin` one of `execute`, `context`, `review` (400 otherwise), `model` / `effort` a `MODELS` / `EFFORTS` alias
+  or `null` / `''` for unset, both unset deleting the built-in's document in `jiraBuiltinModels`. Answers `{ builtin, model?, effort? }` as stored; the status payload
+  carries the same pairs as `builtinModels`. Same guard order as `/skills`; no re-aim, since no sweep reads a pair. → [jira.md](jira.md#the-config-write-routes-phase-2-skills-in-5a)
 
 `GET /api/jira/prompt` and `POST /api/agents/dispatch-jira` both take the Run's branch choice — `mode` (`new`, `continue` or `none`), `branch`, `base`,
 `openMr`, `review`, `target` — through one parser, `parseBranchChoice` (`branch-choice.util.ts`), whose refusals are 400s (`mode must be new, continue or none`, `execute
@@ -512,10 +517,11 @@ A read-only view of the orchestrator's run-state directory:
   launches this server sent to a remote dashboard that no claim shows yet (below); like `starting`, it is in memory only and is never a member of `runs`.
   Beside the arrays, `usageHold` (#628) is the machine's Claude usage-limit hold or `null`: `usage-hold.util.ts`'s `combineHolds` over the hold file
   `orchestrate.mjs` writes and the meter half the watchdog sweep stored, so the Runs page can say why nothing is being resumed.
-- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, each run file read fresh per request without holding the event loop.
+- `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, read without holding the event loop: `run.json` fresh per
+  request, each archived `runs/*.json` parsed once per `(mtimeMs, size)` and `stat`ed per request (#761).
 - `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
 
-`orchestrate.mjs` is that directory's only writer; this module never writes it and never caches it. Beside those endpoints sit three pieces of state this module
+`orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),
 `remote-starting.service.ts` (in memory — a launch sent to a remote machine's dashboard — a card dispatch keyed by (project, item), blocking that item on every
 machine, a remote orchestrate keyed by (project, machine), blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
@@ -719,7 +725,7 @@ retry pass. A store that registers `load` without `resync` is refused at `regist
 
 | Store (`MigrationService` name) | Repository | Collections | Bad file |
 | --- | --- | --- | --- |
-| `jira` | `jira/jira-config.repository.ts` | `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, and `settings` `jira-extra` | refuse |
+| `jira` | `jira/jira-config.repository.ts` | `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills`, `jiraBuiltinModels`, and `settings` `jira-extra` | refuse |
 | `jira-links` | `jira/links.repository.ts` | `jiraLinks`, `jiraLinkPairs` (tier 1) | empty |
 | `jira-mentions` | `jira/mentions.repository.ts` | `jiraMentionDismissals`, `jiraMentionDrafts`, `jiraMentionMarks` (tier 1) | empty |
 | `dashboards` | `agents/dashboards/dashboards.repository.ts` | `settings` `dashboards` | refuse |
@@ -744,7 +750,7 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **The registry file** — read per request, never written, never cached. Its only writer is `skills/backlog/tools/backlog.mjs`.
 - **Each project's store** — read-only, always. Every write goes through the skills. Its `backlog/source.json`, when present, names the tracker that owns its
   items ([spec](../superpowers/specs/2026-09-17-tracker-backed-backlog-design.md)).
-- **The run-state directory** — read fresh per request. Its only writer is `skills/backlog-orchestrate/tools/orchestrate.mjs`; the server re-derives the
+- **The run-state directory** — read fresh per request, but for `archive()`'s `(mtimeMs, size)` memo of archived run files (#761). Its only writer is `skills/backlog-orchestrate/tools/orchestrate.mjs`; the server re-derives the
   directory path with its own copy of the same function rather than importing the `.mjs` tool.
 - **`../claude-agents-dashboard`** — reached only from `agents/`, at an env-only URL, and never by the browser: every call goes board → this API → dashboard.
 - **Remote dashboards and remote boards** — reached only from `agents/dashboards/`, at the `url` and `bmUrl` of an entry in the `dashboards` settings document, with the
@@ -772,5 +778,5 @@ origin guard, the derive-never-accept rule for dispatch, and the watchdog's armi
   sources:
     - server/src
   kind: subsystem
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
 -->

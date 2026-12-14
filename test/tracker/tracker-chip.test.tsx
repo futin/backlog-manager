@@ -219,7 +219,7 @@ describe('the popover head', () => {
     await user.click(chip());
     const syncNow = () => screen.getByRole('button', { name: 'Sync now' });
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'GitHub is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'GitHub is not being polled' } }));
     update(payload());
     expect(syncNow()).toBeDisabled();
     expect(syncNow()).toHaveAttribute('title', 'GitHub is not being polled');
@@ -345,7 +345,7 @@ describe('Sync now and a row’s sync icon', () => {
     renderChip(payload());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 429, body: { message: 'rate limited', retryAt: '2026-09-18T12:05:00Z' } }));
+    await act(async () => answer({ ok: false, status: 429, body: { error: 'rate limited', retryAt: '2026-09-18T12:05:00Z' } }));
     // 12:05 UTC is 08:05 in New York.
     expect(screen.getByText('GitHub asked to wait until 08:05')).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
@@ -356,7 +356,7 @@ describe('Sync now and a row’s sync icon', () => {
     renderChip(payload());
     await user.click(chip());
     await user.click(syncNow());
-    await act(async () => answer({ ok: false, status: 409, body: { message: 'GitHub is not being polled' } }));
+    await act(async () => answer({ ok: false, status: 409, body: { error: 'GitHub is not being polled' } }));
     expect(syncNow()).toBeDisabled();
     expect(syncNow()).toHaveAttribute('title', 'GitHub is not being polled');
     expect(screen.getByRole('button', { name: 'Sync futin/alpha' })).toBeDisabled();

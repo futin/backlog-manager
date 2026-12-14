@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpException } from '@nestjs/common';
@@ -514,5 +514,182 @@ describe('a queue item without a well-formed verification array', () => {
   it('drops a null queue entry and renders the rest', async () => {
     writeRunFile(orchHome, project, { ...makeRun({ project }), queue: [null, queueItem({ id: 'bug-9' })] });
     expect((await service.archive()).runs[0].queue.map((q) => q.id)).toEqual(['bug-9']);
+  });
+});
+
+/**
+ * #761 F1 — the machine-wide `usage-hold.json` (#628) sits in `orchHome()` beside the project dirs. Only DIRECTORIES are project dirs (`projectDirNames`), so
+ * the file is neither a project with an unreadable `run.json` nor an allowlist entry `archivedRun` accepts.
+ */
+function writeUsageHold(orchHome: string): void {
+  mkdirSync(orchHome, { recursive: true });
+  writeFileSync(
+    join(orchHome, 'usage-hold.json'),
+    JSON.stringify({
+      until: new Date(Date.now() + 3_600_000).toISOString(),
+      resetKnown: true,
+      detectedAt: new Date().toISOString(),
+      rateLimitType: 'five_hour',
+      message: 'limit',
+      source: { project: '/abs/project-a', runId: 'run-20260901-150701', itemId: 'task-9', transcript: '/l/task-9.jsonl' }
+    })
+  );
+}
+
+describe('OrchestratorService and the usage-hold file in orchHome() (#761)', () => {
+  let tmpRoot: string;
+  let orchHome: string;
+  const env = { ...process.env };
+  let service: OrchestratorService;
+  let warnSpy: jest.SpyInstance;
+  const project = '/abs/project-a';
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-hold-'));
+    orchHome = join(tmpRoot, 'orchestrator');
+    process.env.BM_ORCH_HOME = orchHome;
+    service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    writeCurrent(orchHome, makeRun({ project, runId: 'run-20260901-150701' }));
+    writeArchived(orchHome, project, 'run-20260831-211011.json', makeRun({ project, runId: 'run-20260831-211011' }));
+    writeUsageHold(orchHome);
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    process.env = { ...env };
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it("runs() returns exactly the one project's run, with no warning", () => {
+    const payload = service.runs();
+    expect(payload.runs.map((r) => r.runId)).toEqual(['run-20260901-150701']);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("archive() returns that project's runs, with no warning", async () => {
+    const { runs } = await service.archive();
+    expect(runs.map((r) => r.runId)).toEqual(['run-20260901-150701', 'run-20260831-211011']);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("localRunIds() returns only that project's run ids", () => {
+    expect([...service.localRunIds()].sort()).toEqual(['run-20260831-211011', 'run-20260901-150701']);
+  });
+
+  it("archivedRun('usage-hold.json', <a valid run id>) is null, without a warning", () => {
+    expect(service.archivedRun('usage-hold.json', 'run-20260901-150701')).toBeNull();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('a project DIRECTORY without run.json still warns once per runs() call', () => {
+    mkdirSync(join(orchHome, encodeURIComponent('/abs/empty-project')), { recursive: true });
+    service.runs();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0][0])).toContain(encodeURIComponent('/abs/empty-project'));
+    service.runs();
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * #761 F2 — `archive()` parses each ARCHIVED run file once per `(mtimeMs, size)`, `stat`ing it per request; `run.json` is read fresh every time. One service
+ * instance per case, because the memo is an instance field.
+ */
+describe('OrchestratorService.archive memo (#761)', () => {
+  let tmpRoot: string;
+  let orchHome: string;
+  const env = { ...process.env };
+  let service: OrchestratorService;
+  const project = '/abs/project-memo';
+  const runId = 'run-20260101-000000';
+
+  function archivedPath(file = `${runId}.json`): string {
+    return join(projectDir(orchHome, project), 'runs', file);
+  }
+
+  // A whole-second mtime, so `utimesSync` can put it back exactly: a filesystem's sub-millisecond mtime does not survive a round trip through a Date.
+  const MTIME_S = 1_767_225_600;
+
+  // Rewrites `path` with `title` and sets its mtime to MTIME_S (or MTIME_S + shiftMs), returning the new byte length.
+  function rewrite(path: string, title: string, shiftMs = 0): number {
+    writeFileSync(path, JSON.stringify(makeRun({ project, runId, queue: [queueItem({ title })] }), null, 2));
+    utimesSync(path, MTIME_S + shiftMs / 1000, MTIME_S + shiftMs / 1000);
+    return statSync(path).size;
+  }
+
+  function titleOf(runs: { runId: string; current: boolean; queue: { title: string }[] }[], current = false): string | undefined {
+    return runs.find((r) => r.runId === runId && r.current === current)?.queue[0].title;
+  }
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-memo-'));
+    orchHome = join(tmpRoot, 'orchestrator');
+    process.env.BM_ORCH_HOME = orchHome;
+    service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    writeArchived(orchHome, project, `${runId}.json`, makeRun({ project, runId, queue: [queueItem({ title: 'A' })] }));
+    utimesSync(archivedPath(), MTIME_S, MTIME_S);
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('serves an unchanged file from the memo', async () => {
+    const size = statSync(archivedPath()).size;
+    expect(titleOf((await service.archive()).runs)).toBe('A');
+    expect(rewrite(archivedPath(), 'B')).toBe(size);
+    expect(titleOf((await service.archive()).runs)).toBe('A');
+  });
+
+  it('re-reads a file whose mtime changed', async () => {
+    await service.archive();
+    rewrite(archivedPath(), 'B', 5_000);
+    expect(titleOf((await service.archive()).runs)).toBe('B');
+  });
+
+  it('re-reads a file whose size changed', async () => {
+    const size = statSync(archivedPath()).size;
+    await service.archive();
+    expect(rewrite(archivedPath(), 'a longer title')).not.toBe(size);
+    expect(titleOf((await service.archive()).runs)).toBe('a longer title');
+  });
+
+  it('never memoes run.json', async () => {
+    writeCurrent(orchHome, makeRun({ project, runId, queue: [queueItem({ title: 'A' })] }));
+    const current = join(projectDir(orchHome, project), 'run.json');
+    expect(titleOf((await service.archive()).runs, true)).toBe('A');
+    const size = statSync(current).size;
+    utimesSync(current, MTIME_S, MTIME_S);
+    expect(titleOf((await service.archive()).runs, true)).toBe('A');
+    writeFileSync(current, JSON.stringify(makeRun({ project, runId, queue: [queueItem({ title: 'B' })] }), null, 2));
+    utimesSync(current, MTIME_S, MTIME_S);
+    expect(statSync(current).size).toBe(size);
+    expect(titleOf((await service.archive()).runs, true)).toBe('B');
+  });
+
+  it('never memoes a failure', async () => {
+    writeArchived(orchHome, project, 'run-20260102-000000.json', 'not json');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await service.archive();
+      await service.archive();
+      expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('run-20260102-000000.json'))).toHaveLength(2);
+      writeArchived(orchHome, project, 'run-20260102-000000.json', makeRun({ project, runId: 'run-20260102-000000' }));
+      const { runs } = await service.archive();
+      expect(runs.map((r) => r.runId)).toContain('run-20260102-000000');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('drops a deleted file from the payload', async () => {
+    writeArchived(orchHome, project, 'run-20260102-000000.json', makeRun({ project, runId: 'run-20260102-000000' }));
+    expect((await service.archive()).runs).toHaveLength(2);
+    unlinkSync(archivedPath('run-20260102-000000.json'));
+    expect((await service.archive()).runs.map((r) => r.runId)).toEqual([runId]);
+    // And it leaves the memo, which never outgrows the archive on disk. Read through a cast: the memo is private on purpose.
+    expect((service as unknown as { archiveMemo: Map<string, unknown> }).archiveMemo.size).toBe(1);
   });
 });

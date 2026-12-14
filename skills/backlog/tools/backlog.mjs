@@ -774,10 +774,21 @@ function apiTimeoutMs() {
 // The sentence splits on the method, because what the caller should do next does: a GET wrote nothing and can simply be retried, while a POST may have
 // landed and must be re-read first — the item's own id when the request carried one, so the command can be pasted as it stands.
 function apiTimeoutMessage(method, path, body) {
-  const head = `the backlog-manager API did not answer ${method} ${path} within ${Math.round(apiTimeoutMs() / 1000)} s — `
-  if (method === 'GET') return `${head}nothing was written`
+  return `the backlog-manager API did not answer ${method} ${path} within ${Math.round(apiTimeoutMs() / 1000)} s — ${unknownOutcomeTail(method, body)}`
+}
+
+// The other exit-6 sentence (#760): the API answered the status line and headers, then the connection died before the body ended. Something answered, so it
+// is not 5; nothing refused, so it is not 1; and for a write the server may well have finished before the socket went — the same "outcome unknown, re-read
+// first" a stalled answer is, with the same tail.
+function apiDroppedMessage(method, path, body) {
+  return `the backlog-manager API dropped the connection mid-answer to ${method} ${path} — ${unknownOutcomeTail(method, body)}`
+}
+
+// The half both exit-6 sentences share: what the caller should do next, which depends only on whether the request could have written anything.
+function unknownOutcomeTail(method, body) {
+  if (method === 'GET') return 'nothing was written'
   const id = body && (typeof body.id === 'string' || typeof body.id === 'number') ? body.id : '<id>'
-  return `${head}the write may have landed; run \`show ${id} --json\` before retrying`
+  return `the write may have landed; run \`show ${id} --json\` before retrying`
 }
 
 // `AbortSignal.timeout` rejects with a DOMException named `TimeoutError`; anything else reaching a catch below is a transport failure.
@@ -795,8 +806,8 @@ function apiDownMessage() {
 // No `Origin` header at all, deliberately. `SameOriginPostGuard` allows an absent origin — a non-browser caller cannot forge its way past a check a browser
 // enforces — and sending a made-up one would be this file claiming to be a page it is not.
 //
-// A transport failure is exit 5 and a timeout exit 6, and those are the ONLY failures translated here; every HTTP status is handed back as a value for the
-// caller to read, the same posture `GithubClient` takes on the server side.
+// A transport failure is exit 5, and a timeout or a body cut off mid-way exit 6 (#760), and those are the ONLY failures translated here; every HTTP status
+// is handed back as a value for the caller to read, the same posture `GithubClient` takes on the server side.
 //
 // One signal bounds the whole exchange, body included, so a server that sends headers and then stalls the body is held to the same clock as one that never
 // answers. `AbortSignal.timeout`'s timer is unref'd, so it cannot hold the event loop open after the call either — the entry guard's one requirement.
@@ -821,7 +832,11 @@ async function apiRequest(method, path, body) {
     text = await res.text()
   } catch (e) {
     if (isAbortTimeout(e)) throw new BacklogError(apiTimeoutMessage(method, path, body), API_TIMEOUT_CODE)
-    throw e
+    // Anything else here is the connection dying after the headers (#760). Re-thrown raw, it escaped every `cmd*` catch as a non-BacklogError, so Node
+    // printed a stack and exited 1 — this file's "the store said no" — and a caller retried a write that may have landed. This case has two hand-kept
+    // twins, each answering it in its own file's vocabulary: `skills/backlog-orchestrate/tools/api-call.mjs` prints `null` and exits 6, and
+    // `skills/jira/tools/jira.mjs` exits 3 (its "server side, may have landed"). Each copy's behaviour is pinned by its own suite.
+    throw new BacklogError(apiDroppedMessage(method, path, body), API_TIMEOUT_CODE)
   }
   let payload = null
   try {
@@ -2765,12 +2780,23 @@ export async function main(argv) {
       return 1
     }
 
+    // Strict, and before the store is resolved (#760). The loop this replaced took `argv[i + 1]` after `--outcome` unchecked and skipped every other token,
+    // so a bare `--outcome` or a misspelled `--outcom f.md` sent a `state` request with no outcome: the tracker issue closed with no Outcome comment, exit 0,
+    // and the verification record — which on a tracker has nowhere else to live — was lost with nothing said. Every token after `<dest>` is now either
+    // exactly one `--outcome <file>` or a refusal, and a refusal sends nothing.
     let outcomeFile
     for (let i = 3; i < argv.length; i++) {
-      if (argv[i] === '--outcome') {
-        outcomeFile = argv[i + 1]
+      const token = argv[i]
+      const value = argv[i + 1]
+      if (token === '--outcome' && outcomeFile === undefined && value !== undefined && !value.startsWith('--')) {
+        outcomeFile = value
         i++
+        continue
       }
+      const why =
+        token !== '--outcome' ? `unknown argument ${token}` : outcomeFile !== undefined ? '--outcome given twice' : '--outcome needs a file path'
+      console.error(`${why}\n${MOVE_USAGE}`)
+      return 1
     }
 
     const r = requireStore()

@@ -4,6 +4,7 @@ export const JIRA_BOARD_MODEL = 'JiraBoard';
 export const JIRA_REPO_MODEL = 'JiraRepo';
 export const JIRA_REPO_DEFAULTS_MODEL = 'JiraRepoDefaults';
 export const JIRA_SKILL_MODEL = 'JiraSkill';
+export const JIRA_BUILTIN_MODELS_MODEL = 'JiraBuiltinModels';
 
 /**
  * A board or skill document: the file's raw entry (minus `id`, which is `_id`) plus its position. `strict: false` because the file is hand-edited and an entry
@@ -49,4 +50,18 @@ export interface JiraRepoDefaultsDoc {
 export const jiraRepoDefaultsSchema = new Schema<JiraRepoDefaultsDoc>(
   { path: { type: String, required: true, unique: true }, value: { type: Schema.Types.Mixed } },
   { collection: 'jiraRepoDefaults', versionKey: false, minimize: false }
+);
+
+/**
+ * One built-in's model/effort pair, the raw `{ model?, effort? }` — `readBuiltinModels` validates per field. Its own collection, never rows of `jiraSkills`:
+ * `readSkill` would refuse them on every read and `/skills/delete` could remove them.
+ */
+export interface JiraBuiltinModelsDoc {
+  builtin: string;
+  value: unknown;
+}
+
+export const jiraBuiltinModelsSchema = new Schema<JiraBuiltinModelsDoc>(
+  { builtin: { type: String, required: true, unique: true }, value: { type: Schema.Types.Mixed } },
+  { collection: 'jiraBuiltinModels', versionKey: false, minimize: false }
 );

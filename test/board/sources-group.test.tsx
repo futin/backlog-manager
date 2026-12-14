@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import { SourcesGroup } from '../../client/src/components/settings/SourcesGroup';
+import { gitlabEnv } from '../../server/src/gitlab/env.util';
 import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { ProjectsContext } from '../../client/src/hooks/ProjectsContext';
@@ -79,6 +80,19 @@ function jiraStatus(over: Partial<JiraStatusPayload> = {}): JiraStatusPayload {
 
 const UNCONFIGURED = jiraStatus({ configured: false, site: null, me: null, access: 'unconfigured', boards: [], home: null });
 
+/**
+ * The server's own unconfigured sentences, read from `gitlabEnv` rather than copied (#778): the row prints `status.reason` verbatim, so the test must hold
+ * the server's words, and a variable renamed in `GITLAB_ENV` moves both sides at once.
+ */
+const envDetail = (env: NodeJS.ProcessEnv): string => {
+  const read = gitlabEnv(env);
+  if (read.configured) throw new Error('expected an unconfigured env');
+  return read.detail;
+};
+const NOT_SET = envDetail({});
+const MALFORMED = envDetail({ BM_GITLAB_SITE: 'https://x', BM_GITLAB_TOKEN: 't' });
+
+/** The fixture's default state is `unconfigured`, so its default `reason` is the server's not-set sentence, as `GET /api/gitlab` answers it. */
 function gitlabStatus(over: Partial<GitlabStatus> = {}): GitlabStatus {
   return {
     state: 'unconfigured',
@@ -86,7 +100,7 @@ function gitlabStatus(over: Partial<GitlabStatus> = {}): GitlabStatus {
     malformedSite: false,
     user: null,
     httpStatus: null,
-    reason: null,
+    reason: (over.state ?? 'unconfigured') === 'unconfigured' ? NOT_SET : null,
     armed: false,
     retryAt: null,
     mappedRepos: 0,
@@ -377,7 +391,7 @@ describe('the foot: Last read and Read again', () => {
     const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const status = init?.method === 'POST' ? (url.endsWith('/github/sweep') ? sweeps.github : url.endsWith('/gitlab/sweep') ? sweeps.gitlab : sweeps.jira) ?? 200 : 200;
-      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { message: 'nothing is being polled' } : payload) } as Response);
+      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { error: 'nothing is being polled' } : payload) } as Response);
     });
     global.fetch = fn as unknown as typeof fetch;
     return {
@@ -514,9 +528,19 @@ describe('the GitLab row (spec §5.2)', () => {
   });
 
   it('a malformed site names the hostname rule instead', async () => {
-    await gitlabRow(gitlabStatus({ malformedSite: true }));
+    await gitlabRow(gitlabStatus({ malformedSite: true, reason: MALFORMED }));
     expect([pillOf('GitLab'), toneOf('GitLab')]).toEqual(['not configured', 'grey']);
     expect(linesOf('GitLab')).toEqual(['BM_GITLAB_SITE must be a hostname, like gitlab.example.com']);
+  });
+
+  it('unconfigured prints the server’s sentence, not a copy of it', async () => {
+    await gitlabRow(gitlabStatus({ reason: 'set FOO in .env' }));
+    expect(linesOf('GitLab')).toEqual(['set FOO in .env']);
+  });
+
+  it('unconfigured with no reason falls back to a generic line', async () => {
+    await gitlabRow(gitlabStatus({ reason: null }));
+    expect(linesOf('GitLab')).toEqual(['GitLab is not configured']);
   });
 
   it('before the first answer: grey `checking…`', async () => {

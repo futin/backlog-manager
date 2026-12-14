@@ -5,7 +5,7 @@ import { Injectable } from '@nestjs/common';
 import { RegistryService } from '../registry/registry.service';
 import { readTickFile, streakOf, tickFile, tickHome, writeTickFile } from './tick-breaker.util';
 import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../../shared/types';
-import type { TickConfig, TickLastDecide, TickLock, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
+import type { TickConfig, TickConfigPatch, TickLastDecide, TickLock, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
 /**
  * `GET /api/ticks`'s one builder, and the reset's one stamp. The payload is built on EVERY call and cached nowhere — the `readWatchdogConfig` reasoning: a
@@ -17,9 +17,6 @@ import type { TickConfig, TickLastDecide, TickLock, TickProject, TickRecentEntry
  * only file it writes is `settings/tick.json`, and only through `writeTickFile`. `streak`/`halted`/`haltedSince` are derived here from each project's
  * `recent` and are never stored; a Reset is a `resetAt` timestamp, nothing else.
  */
-
-/** The settable values (the three numbers, the low-risk flag and the usage cap) in `tick.json`, as `POST /api/ticks/config` hands them on. */
-export type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge' | 'maxUsage'>>;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 

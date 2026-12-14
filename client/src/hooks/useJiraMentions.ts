@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
 import { deadline, POLL_FETCH_TIMEOUT_MS } from '../lib/http';
-import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../lib/jira-api';
+import { fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsWriteBodies } from '../lib/jira-api';
 import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload, type JiraPostedComment } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from './useJira';
@@ -186,7 +186,7 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     return { ok: false, message: failure.message };
   }, []);
   const write = useCallback(
-    async (path: 'sweep' | 'dismiss' | 'restore' | 'draft/discard', body: object): Promise<JiraMentionsWrite> => {
+    async <P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsWrite> => {
       try {
         return landed(await postJiraMentions(path, body));
       } catch (e) {

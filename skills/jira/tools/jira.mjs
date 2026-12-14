@@ -143,6 +143,8 @@ async function apiRequest(method, route, body) {
   } catch (e) {
     if (isAbortTimeout(e)) throw new JiraCliError(apiTimeoutMessage(method, route, body), API_TIMEOUT_CODE)
     // The connection died mid-body. The request reached the server — a POST may already have landed — so this is `3`, never `5` ("not running") or `1`.
+    // Two hand-kept twins answer the same case in their own files' vocabulary (#760): `skills/backlog/tools/backlog.mjs` exits 6 and
+    // `skills/backlog-orchestrate/tools/api-call.mjs` prints `null` and exits 6. Each copy's behaviour is pinned by its own suite.
     throw unreadable(res)
   }
   let payload = null

@@ -1,6 +1,6 @@
 import type { StateTone } from './tones';
 import { pollAge } from './tracker';
-import { DEFAULT_SYNC_INTERVAL, SYNC_INTERVALS, type GitlabStatus, type SyncInterval } from '../../../shared/types';
+import { DEFAULT_SYNC_INTERVAL, SYNC_INTERVALS, type GithubAccess, type GitlabStatus, type JiraAccess, type SyncInterval } from '../../../shared/types';
 
 /**
  * What the shell's two status pills (GitHub, Jira) say, in one place so the pill's dot, its accessible name and the popover cannot disagree about "late".
@@ -55,14 +55,29 @@ export function newestAge(rows: readonly Pick<ServiceRow, 'polledAt'>[], now: nu
 /** The word a screen reader hears for a tone — the pill's dot never carries the state on colour alone. */
 export const TONE_WORD: Record<StateTone, string> = { green: 'on time', amber: 'late', red: 'down', grey: 'not polled yet' };
 
+/**
+ * Which access states count as "up" — reachable, if perhaps behind. A `Record` over each union rather than a `!==` chain, so a member added to or renamed in
+ * `GithubAccess`/`JiraAccess` (`shared/types.ts`) fails typecheck here until its row is written, instead of quietly reading as down (#778).
+ */
+const GITHUB_UP: Record<GithubAccess, boolean> = { ok: true, 'rate-limited': true, 'no-token': false, forbidden: false, 'not-found': false, error: false };
+const JIRA_UP: Record<JiraAccess, boolean> = {
+  ok: true,
+  'rate-limited': true,
+  unconfigured: false,
+  unsupported: false,
+  unauthorized: false,
+  forbidden: false,
+  unreachable: false
+};
+
 /** GitHub is down when there is no token, or every row's access is something other than ok, rate-limited or unknown (`null`: not read yet). */
-export function githubDown(hasToken: boolean, accesses: readonly (string | null)[]): boolean {
+export function githubDown(hasToken: boolean, accesses: readonly (GithubAccess | null)[]): boolean {
   if (!hasToken) return true;
-  return accesses.length > 0 && accesses.every((a) => a !== 'ok' && a !== 'rate-limited' && a !== null);
+  return accesses.length > 0 && accesses.every((a) => a !== null && !GITHUB_UP[a]);
 }
 
 /** Jira is down when access is anything but ok or rate-limited. */
-export const jiraDown = (access: string): boolean => access !== 'ok' && access !== 'rate-limited';
+export const jiraDown = (access: JiraAccess): boolean => !JIRA_UP[access];
 
 /** The shortest non-off interval among the rows, as the popover's "every …", or `off` when all are. */
 export function fastestInterval(rows: readonly ServiceRow[]): SyncInterval {
@@ -92,12 +107,16 @@ export function gitlabTone(status: GitlabStatus, now: number): StateTone {
  * The Sources GitLab row's hint lines, one per element, in the words of spec §5.2's table verbatim. The hint names no scope (the server never reads a token's
  * scopes) and a per-repo problem sits under a `connected` row only: one unreadable project does not make the source down. Paths and basenames only — the
  * payload carries no remote URL, which could carry a PAT.
+ *
+ * An `unconfigured` row prints the server's own setup sentence, `status.reason` — `gitlabEnv`'s `detail` (`server/src/gitlab/env.util.ts`), which names the
+ * variables from `GITLAB_ENV` — so a renamed variable reaches the row with no client change (#778). The client kept two hard-coded copies of it before; the
+ * generic fallback is only for a payload with no reason at all.
  */
 export function gitlabLines(status: GitlabStatus, now: number): string[] {
   const site = status.site ?? '';
   switch (status.state) {
     case 'unconfigured':
-      return [status.malformedSite ? 'BM_GITLAB_SITE must be a hostname, like gitlab.example.com' : 'set BM_GITLAB_SITE and BM_GITLAB_TOKEN in .env and restart'];
+      return [typeof status.reason === 'string' && status.reason !== '' ? status.reason : 'GitLab is not configured'];
     case 'checking':
       return [site];
     case 'rejected':
