@@ -84,7 +84,7 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 | `mentions.util.ts` | the mentions' shared shapes and helpers (the excerpt, the ADF walk's output, the summary) |
 | `mentions.store.ts` | the dismissals' and reply drafts' in-memory store (the marks are `JiraPollerService`'s), written to MongoDB through `mentions.repository.ts` (`mentions-file.ts` keeps the import's file format, `BM_JIRA_MENTIONS_FILE`); the server is its one writer, no skill reads it |
 | `session-id.util.ts` | `isSessionId`, `SESSION_ID_RE` — the shape a session id must have to be compared, named and put in the dashboard's stop URL; here so the draft route and store can use it, re-exported by `agents/jira-agents.controller.ts` |
-| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`; it imports `SettingsModule` and registers the nine Mongoose models; `JiraConfigRepository`, `JiraLinksRepository` and `JiraMentionsRepository` are providers, the first two exported beside the poller, the client, `JiraLiveService` and `JiraMentionsStore` for `AgentsModule` and `GitlabModule` to import, never the reverse |
+| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`; it imports `SettingsModule` and registers the ten Mongoose models; `JiraConfigRepository`, `JiraLinksRepository` and `JiraMentionsRepository` are providers, the first two exported beside the poller, the client, `JiraLiveService` and `JiraMentionsStore` for `AgentsModule` and `GitlabModule` to import, never the reverse |
 
 `agents/` holds the other half of Run, in `jira-agents.controller.ts` (five POSTs: `dispatch-jira`, `jira-stop`, `jira-link`, `jira-unlink` and
 `jira-open-desktop`), `jira-dispatch.service.ts` (`JiraDispatchService`: dispatch, stop, link, unlink and the desktop hand-over),
@@ -875,5 +875,5 @@ hand one case's file to whichever case imports next.
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->
