@@ -1384,6 +1384,14 @@ button.rail-count { cursor: pointer }
 .jira-run-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; line-height: 1.2; color: var(--ink3) }
 .jira-run-mark { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; color: var(--green) }
 .jira-run-rule { margin: 6px 0; border: 0; border-top: 1px solid var(--hairline2) }
+/* The machine's run skills scroll inside the panel, under their own head, while `Run on`, `Built in` and the foot note stay put. Seven rows at most anywhere;
+   `--jira-run-skills-max` is the tighter cap `JiraRunMenu`'s `useFitSkills` writes when the panel would pass the foot of the box it hangs in — the item
+   modal's, else the viewport's. That one is measured, not a `100dvh` formula: the modal shrink-wraps a short tab (552 px against its 720 px cap, measured),
+   so a viewport sum never bound, and nine skills still ran a 564 px panel past the dialog's foot. */
+.jira-run-skills {
+  max-height: min(280px, var(--jira-run-skills-max, 280px));
+  overflow-y: auto; overscroll-behavior: contain;
+}
 .jira-run-note { padding: 2px 8px 4px; font-size: 11px; color: var(--ink2) }
 /* A blocked row — a parent still loading, failed, live or unmapped under `Run on` (spec 2026-11-11-jira-run-on-parent §4.2): the title says why. */
 .jira-run-opt:disabled { cursor: default; opacity: .45 }
@@ -4772,7 +4780,7 @@ button.rail-count { cursor: pointer }
   display: grid; grid-template-columns: 290px minmax(0, 1fr);
   /* The ROW is declared, and clamped, for the same reason the columns are: an implicit row is sized `auto`, an `auto` row is sized to max-content,
      and a max-content row does not shrink to the `max-height` above it. Left implicit, the row grew to the taller column's full content height, the
-     `overflow: hidden` below clipped it, and NEITHER column's own `overflow-y: auto` ever engaged — because neither column was ever shorter than its
+     overflow clip below cut it off, and NEITHER column's own `overflow-y: auto` ever engaged — because neither column was ever shorter than its
      own content. Measured on the running board at a 900 px viewport: the panel capped at 852 px over a 1036 px row, the body 1036 px tall over
      1036 px of content, 184 px of the item's text clipped and unreachable with no scrollbar anywhere to say so.
      `min-height: 0` on the two columns is NOT this fix, and was measured not to be (1036/1036, unchanged): a grid item whose computed overflow is
@@ -4782,7 +4790,12 @@ button.rail-count { cursor: pointer }
   grid-template-rows: minmax(0, 1fr);
   background: var(--strip); border-radius: 16px;
   box-shadow: 0 24px 64px var(--shadow2);
-  overflow: hidden;
+  /* `clip`, not `hidden`: both cut the content at the rounded edge, but `hidden` still makes the box a scroll container, and a programmatic scroll —
+     `scrollIntoView`, a focus moving to an element past the edge — scrolls it although no person can. The Run menu's panel did exactly that: hung from the
+     Detail head and taller than the dialog, its nearest-block `scrollIntoView` slid the whole dialog up 107 px (measured, a 768 px viewport), so
+     the head went off the top while the panel's foot was still cut at the bottom. `clip` is not a scroll container, so such a scroll passes through to
+     the columns that really scroll (`.ui-modal-body`, `.ui-modal-facts`) and the dialog's own content never moves. */
+  overflow: clip;
 }
 /* Under 700 px the panel is the screen and the facts FOLD ABOVE the body
    rather than beside it — a reading order, which is why `useNarrow` decides

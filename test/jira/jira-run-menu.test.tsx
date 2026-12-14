@@ -125,15 +125,15 @@ beforeEach(() => {
 });
 
 let onPick: jest.Mock;
-function mount(issues: JiraIssue[], opts: { status?: Partial<JiraStatusPayload>; sessions?: JiraSessionsPayload | null } = {}): void {
+function mount(issues: JiraIssue[], opts: { status?: Partial<JiraStatusPayload>; sessions?: JiraSessionsPayload | null; inModal?: boolean } = {}): void {
   onPick = jest.fn();
+  const menus = issues.map((i) => <JiraRunMenu key={i.key} issue={i} onPick={onPick} />);
   render(
     <SettingsProvider>
       <JiraContext.Provider value={{ data: status(opts.status), loading: false, error: false, reload: jest.fn() }}>
         <JiraSessionsContext.Provider value={{ data: opts.sessions ?? null, reload: jest.fn(() => Promise.resolve()) }}>
-          {issues.map((i) => (
-            <JiraRunMenu key={i.key} issue={i} onPick={onPick} />
-          ))}
+          {/* `inModal` stands in for the item modal's shell, the box `useFitSkills` fits the panel inside when there is one. */}
+          {opts.inModal ? <div className="ui-modal">{menus}</div> : menus}
         </JiraSessionsContext.Provider>
       </JiraContext.Provider>
     </SettingsProvider>
@@ -348,5 +348,63 @@ describe('Run ▾ — run skills only', () => {
     const menu = await openMenu('S-1');
     expect(menu).not.toHaveTextContent('Skills on this machine');
     expect(within(menu).queryByRole('button', { name: RSKILL.name })).toBeNull();
+  });
+});
+
+describe('Run ▾ — the skills list fits the box the panel hangs in', () => {
+  /*
+    The panel hangs from its chip and measures nothing (`ui/Popover`), so nine skills ran a 564 px panel past the foot of a 552 px item modal, which clips.
+    The skills are the part that grows with the machine, so they sit in their own scroller and `useFitSkills` caps it to the room left above the foot of
+    the modal, else the viewport (less 12 px of air), never below 120 px. jsdom has no layout: the panel's and the modal's boxes and the list's own height
+    are stubbed, and jsdom's viewport is 768 px tall.
+  */
+  const SKILLS = Array.from({ length: 9 }, (_, n) => ({ id: `sk-${n}`, name: `Skill ${n}`, prompt: `/s${n}`, group: 'run' as const }));
+  let panelBottom = 0;
+  let modalBottom = 0;
+  beforeEach(() => {
+    jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const bottom = this.classList.contains('ui-popover') ? panelBottom : this.classList.contains('ui-modal') ? modalBottom : 0;
+      return { bottom, top: 0, left: 0, right: 0, width: 0, height: bottom, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('jira-run-skills') ? 280 : 0;
+    });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const capOf = (menu: HTMLElement): string => (menu.querySelector('.jira-run-skills') as HTMLElement).style.getPropertyValue('--jira-run-skills-max');
+
+  it('puts every run skill, and nothing else, in the scroller', async () => {
+    panelBottom = 400;
+    mount([S_1], { status: { skills: SKILLS } });
+    const menu = await openMenu('S-1');
+    const list = menu.querySelector('.jira-run-skills') as HTMLElement;
+    expect(list.querySelectorAll('.jira-run-opt')).toHaveLength(9);
+    expect(within(list).queryByRole('button', { name: JIRA_BUILTIN_LABELS.execute })).toBeNull();
+  });
+
+  it('sets no cap while the panel ends above the viewport foot', async () => {
+    panelBottom = 700;
+    mount([S_1], { status: { skills: SKILLS } });
+    expect(capOf(await openMenu('S-1'))).toBe('');
+  });
+
+  it('shortens the list by what the panel overruns the viewport foot, less 12 px of air', async () => {
+    panelBottom = 900; // 900 - (768 - 12) = 144 over, so 280 - 144
+    mount([S_1], { status: { skills: SKILLS } });
+    expect(capOf(await openMenu('S-1'))).toBe('136px');
+  });
+
+  it('fits inside the item modal when the modal ends first', async () => {
+    panelBottom = 700;
+    modalBottom = 660; // 700 - (660 - 12) = 52 over, so 280 - 52
+    mount([S_1], { status: { skills: SKILLS }, inModal: true });
+    expect(capOf(await openMenu('S-1'))).toBe('228px');
+  });
+
+  it('never goes below three rows', async () => {
+    panelBottom = 1300;
+    mount([S_1], { status: { skills: SKILLS } });
+    expect(capOf(await openMenu('S-1'))).toBe('120px');
   });
 });

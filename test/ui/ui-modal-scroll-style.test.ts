@@ -60,6 +60,14 @@ describe('the sidecar modal bounds its grid row so the body can scroll', () => {
     expect(css.indexOf('.ui-modal-footed {')).toBeGreaterThan(css.indexOf('.ui-modal-split.ui-modal-narrow {'));
   });
 
+  it('clips with `overflow: clip`, never `hidden`, so no programmatic scroll can move the dialog box itself', () => {
+    // `hidden` is still a scroll container: the Run menu's `scrollIntoView` on open slid the whole dialog up 107 px, its head off the top, with no way
+    // for a person to scroll it back. `clip` is not one, so that scroll reaches the columns that do scroll and the box stays put.
+    const block = ruleBlock(css, '.ui-modal');
+    expect(block).toMatch(/overflow:\s*clip/);
+    expect(block).not.toMatch(/overflow:\s*hidden/);
+  });
+
   it('reads the stylesheet the rest of the suite reads', () => {
     expect(STYLES).toMatch(/client[\\/]src[\\/]styles\.css$/);
   });
