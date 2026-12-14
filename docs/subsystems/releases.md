@@ -92,5 +92,5 @@ bumped by hand, separately, for the plugin. The GitHub Release pages are written
     - client/src/App.tsx
     - client/src/styles.css
   kind: subsystem
-  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->

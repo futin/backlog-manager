@@ -143,5 +143,5 @@ suites that mount `SettingsView` (whose Sources card needs the provider) without
   sources:
     - server/src/gitlab
   kind: subsystem
-  verified: 3ab4e21b25a86d6f223071d25bffe4b9c1cc8829
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->

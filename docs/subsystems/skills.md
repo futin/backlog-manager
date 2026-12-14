@@ -64,6 +64,8 @@ under an `[orchestrator-run` marker. After the PR is open execute runs `tools/lo
 small patch) proceeds exactly as `--auto-merge --fix`, anything else — including a classifier that was denied, failed or never ran for want of a PR — prints
 one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from `prLowRiskAutoMergeDefault`, and a
 tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
+The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`) is
+behaviour and denies like `skills/` or `.github/` (#759).
 `skills/backlog-execute/references/pr-mode.md` is the whole flow, and
 [invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge) the reasoning.
 `backlog-groom` has the same finish modes: `--finish in-place|pr`, with `--base <ref>` and `--auto-merge`/`--fix` beside `pr`. In place — the default — a groom
@@ -217,6 +219,9 @@ timeouts of `tick.mjs`, `backlog.mjs` and `api-call.mjs` are each an `AbortSigna
 the source guard accepts the awaited form for those four files
 and still requires the synchronous one of `orchestrate.mjs`, `retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`, which hold no asynchronous
 work at all. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
+`post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and
+nothing is deleted.
 
 #### `orchestrate.mjs`'s two modes (task-47, spec §7)
 
@@ -503,5 +508,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->

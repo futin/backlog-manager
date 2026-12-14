@@ -3960,7 +3960,7 @@ site — the comments that @-mention the user and still wait on them, the ticket
 kept honest their way: `polledAt` rides on `GET /api/jira/mentions` and the page prints it as `checked 1 min ago`, and it moves only on a successful check. A
 failed check keeps the last rows and their `polledAt` and records its own `detail`, because "Nothing waiting" over a list that merely failed to load is a
 claim the cache cannot make. It shares the board poller's chain, boot state, 429 window and call counter instead of owning a second timer, so its calls reach
-the CALLS meter and one rate-limit budget covers every Jira call the server makes. The thread a mention opens is a fresh read, never this cache.
+the counter behind the Connection card's sweep line and one rate-limit budget covers every Jira call the server makes. The thread a mention opens is a fresh read, never this cache.
 
 The cache is allowed to exist because a per-request fetch is impossible: one board render would be one GitHub request per project, and a person watching the
 board would exhaust 5,000 requests an hour in minutes. It is kept honest by being VISIBLE — `polledAt` travels in `ProjectSummary`, the shell's tracker chip
@@ -5478,5 +5478,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->

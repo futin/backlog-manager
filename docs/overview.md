@@ -192,7 +192,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   and
   usage reads, and a card's or an Orchestrate run's launch and stop on another machine, whose outbound calls go to remote dashboards and remote boards and are
   part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its in-memory cache, the label bootstrap,
-  the read-only `trackers` route and the tracker sync intervals' reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
+  the read-only `trackers` route, `GET /api/github/calls` (what this server sent GitHub, per route and repo) and the tracker sync intervals' reader/writer, and the PRs page's on-demand per-repo PR cache behind `GET /api/prs` and its three
   guarded writes, `POST /api/prs/merge`, `/auto-merge` and `/update-branch`, and the guarded read `POST /api/prs/refresh`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions
   cache, the fourteen read routes under `/api/jira` — `GET /prompt`, `/refs`, `/worktrees`, `/sessions`, `/mentions`, `/issue/:key/thread`, `/statuses`
   and `/issue/:key/transitions` among them — the Jira settings' eight guarded write routes, `POST /api/jira/boards`,
@@ -287,5 +287,5 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7
+  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
 -->
