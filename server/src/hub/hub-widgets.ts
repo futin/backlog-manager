@@ -2,7 +2,7 @@ import { createHubHandler, type HubHandler, type LoadResult, type RowStatus, typ
 
 import { isCrashed } from '../../../shared/agent';
 import { ATTENTION_RUN_STAGES, RUN_CLAIMED_STAGES } from '../../../shared/types';
-import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, SectionCounts } from '../../../shared/types';
+import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsPayload, RunStage, SectionCounts } from '../../../shared/types';
 
 /**
  * hub-widgets.ts — this board's four Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
@@ -104,15 +104,27 @@ function projectName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
-/** Queue items that have left the pipeline: the complement of the claimed stages, so a stage this server does not know counts as finished. */
+/**
+ * The two stages at which a run let an item go without ever working it: `ungroomed` (the preflight gate refused it) and `skipped` (another run held its
+ * claim). The client's `isNotRun` (lib/run-detail.ts) reads the same two off `STAGE_TONE`'s `muted` tone; this server cannot import the client.
+ */
+const NOT_RUN_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
+
+/**
+ * `<finished>/<worked>`, plus `· N not run` when the run let any item go unworked. Finished is the complement of the claimed stages, so a stage this server
+ * does not know counts as finished. Never-worked items are kept out of both numbers: counted as finished they made a run with four ungroomed items and one
+ * in flight read `4/5` with nothing done (run-20261214-114048) — it now reads `0/1 · 4 not run`.
+ */
 function progress(run: LocalRun): string {
-  const finished = run.queue.filter((q) => !RUN_CLAIMED_STAGES.includes(q.stage)).length;
-  return `${finished}/${run.queue.length}`;
+  const worked = run.queue.filter((q) => !NOT_RUN_STAGES.includes(q.stage));
+  const finished = worked.filter((q) => !RUN_CLAIMED_STAGES.includes(q.stage)).length;
+  const notRun = run.queue.length - worked.length;
+  return `${finished}/${worked.length}${notRun === 0 ? '' : ` · ${notRun} not run`}`;
 }
 
 /**
  * The `run` status: every local run reduced to its own state, and the worst of them wins the headline. Two `warn` causes (paused, needs a person) tie at
- * one severity; the label is the first one met in run order. `lines` gives every non-idle run one line — its project, `<finished>/<total>` and its own
+ * one severity; the label is the first one met in run order. `lines` gives every non-idle run one line — its project, `progress` and its own
  * state — worst first, ties in run order, so the dots say which project produced the headline. No `detail`: naming the projects there would repeat them.
  */
 export function runStatus(payload: OrchestratorRunsPayload): LoadResult['status'] {

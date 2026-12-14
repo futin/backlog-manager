@@ -5,7 +5,7 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { fetchArchivedRun } from '../../lib/agents';
 import { projectLabel } from '../../lib/project-label';
-import { runDetailModel } from '../../lib/run-detail';
+import { isNotRun, runDetailModel } from '../../lib/run-detail';
 import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
@@ -537,7 +537,7 @@ export function RunDetail({
             .map((span) => `${span.stage} ${formatSpan(span.ms)}`)
             .join(' · ');
           return (
-            <div key={row.id} className="run-drawer-item" data-testid={`run-detail-item-${row.id}`}>
+            <div key={row.id} className={isNotRun(row.stage) ? 'run-drawer-item run-drawer-item-not-run' : 'run-drawer-item'} data-testid={`run-detail-item-${row.id}`}>
               <div className="run-drawer-item-head">
                 <span className="run-drawer-item-id">{row.id}</span>
                 <span className="run-drawer-item-title">{row.title}</span>
@@ -577,7 +577,13 @@ export function RunDetail({
                   `pending` item has not started queueing out yet, and a
                   hand-edited or corrupt `stageAt` has nothing honest to
                   report either. */}
-              {(queueWait !== null || preflightSpan !== undefined) && (
+              {/* A never-worked item (`ungroomed`, `skipped`) gets a plain `not run` instead: its `queue 43s` was the wait until the run let it go, and
+                  beside a grey chip it read as an item still waiting its turn (run-20261214-114048). */}
+              {isNotRun(row.stage) ? (
+                <div className="run-detail-lead" data-testid={`run-detail-lead-${row.id}`}>
+                  not run
+                </div>
+              ) : (queueWait !== null || preflightSpan !== undefined) && (
                 <div className="run-detail-lead" data-testid={`run-detail-lead-${row.id}`}>
                   {[
                     queueWait === null ? null : `queue ${formatSpanCompact(queueWait)}`,

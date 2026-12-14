@@ -2557,6 +2557,8 @@ button.rail-count { cursor: pointer }
   padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
 }
 .run-drawer-item-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
+/* An item the run let go of without working it (`isNotRun`, lib/run-detail.ts): the same row, receded, so the live and finished rows above it lead. */
+.run-drawer-item-not-run { opacity: .6 }
 .run-drawer-item-id { flex: none; font-size: 12px; color: var(--ink3) }
 .run-drawer-item-title { flex: 1; min-width: 140px; font-size: 12px; color: var(--ink) }
 /* Neutral, not amber: a fix-loop count is history ("this took two attempts"),

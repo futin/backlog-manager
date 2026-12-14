@@ -549,7 +549,8 @@ because the client has no URL routing and otherwise opens on whatever section lo
   unsupported source `warn`.
 - **`run`** (status, 15 s) — this machine's run files reduced to one state, worst wins: crashed, then paused or needing a person, then running. A finished run
   is `idle`. `remote` is ignored, the posture the watchdog takes. `lines` gives each non-idle run one line, worst first (ties in run order): its project,
-  `<finished>/<total>` (queue items past every claimed stage, over the queue) and that run's own state. No `detail`.
+  `<finished>/<worked>` (queue items past every claimed stage, over the items the run worked), then `· N not run` when it let any go unworked (`ungroomed`,
+  `skipped` — counted in neither number, so four ungroomed items and one in flight read `0/1 · 4 not run`, not `4/5`), and that run's own state. No `detail`.
 - **`prs`** (status, 60 s) — open PRs per GitHub repo, from `PullRequestsService.list()`: one line per repo with at least one, highest count first (ties in
   registry order), labelled by short name unless two lines share it; each line coloured by its own count (1 `ok`, 2-3 `warn`, 4+ `error`) and the headline
   `<n> open` by the worst line, `no open PRs` (`idle`) when none. `forbidden` and `not-found` repos are left out; no counted repo ever read is `warn`
