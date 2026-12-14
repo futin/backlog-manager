@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
@@ -64,6 +65,11 @@ import { Popover } from '../ui/Popover';
  * frame's head (`.jira-detail-acts`), so `.jira-run` is the positioning parent there as on a card, the panel's right edge the chip's. The panel can still
  * reach past the visible part of the dialog — the head is short and the body scrolls under it — so it is scrolled into view (`block: 'nearest'`, which
  * moves a scroller only as far as it must) on open.
+ *
+ * **The skills scroll inside the panel; the panel never scrolls the dialog.** A machine's run skills are the one part of the panel that grows, so they sit in
+ * their own scroller (`.jira-run-skills`) under their head, with `Run on`, `Built in` and the foot note fixed around it, and `useFitSkills` caps it to the
+ * room left above the modal's (else the viewport's) foot — nine skills made a 564 px panel in a 552 px dialog, its foot cut off. And `.ui-modal` is
+ * `overflow: clip`, not `hidden`, because `hidden` let the `scrollIntoView` above scroll the dialog box itself, which slid its head off the top.
  */
 const MENU_WIDTH = 300;
 
@@ -175,6 +181,38 @@ function blockTitle(
   return runBlockTitle(issue, status, sessions) ?? `a Run on ${issue.key} is not quiet yet`;
 }
 
+/** The skills list's floor (three rows) and the air kept between the panel and the foot of the box it hangs in. */
+const SKILLS_MIN = 120;
+const FOOT_AIR = 12;
+
+/**
+ * Caps the skills scroller so the open panel ends above the foot of the box it hangs in — the item modal (`.ui-modal`, which clips) when it is in one, and
+ * the viewport always — never below `SKILLS_MIN`. `ui/Popover` measures nothing on purpose (its header); this list is what grows with the machine, so it is
+ * this menu's to fit, and a stylesheet cannot: the modal shrink-wraps its content, so the room left under the chip is not a function of the viewport.
+ * Written through CSSOM as `--jira-run-skills-max` (the CSP admits no `style=` in markup, and the stylesheet keeps its own 280 px ceiling over it). Re-fit
+ * after every render — a `Run on` toggle or a parent's failure note moves the panel's height — and on resize; the old cap is dropped first so the list is
+ * measured at its own height.
+ */
+function useFitSkills(list: RefObject<HTMLDivElement>): void {
+  const fit = useRef<() => void>(() => undefined);
+  fit.current = () => {
+    const el = list.current;
+    const panel = el?.closest('.ui-popover');
+    if (!el || !panel) return;
+    el.style.removeProperty('--jira-run-skills-max');
+    const modal = el.closest('.ui-modal');
+    const foot = Math.min(window.innerHeight, modal ? modal.getBoundingClientRect().bottom : Infinity) - FOOT_AIR;
+    const over = panel.getBoundingClientRect().bottom - foot;
+    if (over > 0) el.style.setProperty('--jira-run-skills-max', `${Math.max(SKILLS_MIN, el.clientHeight - over)}px`);
+  };
+  useLayoutEffect(() => fit.current());
+  useEffect(() => {
+    const onResize = (): void => fit.current();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+}
+
 /**
  * The open menu's content — mounted only while the menu is open, which is what resets `Run on` to the sub-task on every open and keeps the parent read
  * (and its hold on the shared store) to the life of an open panel (header). `parentKey` is `null` on anything but a sub-task with a parent, and then the
@@ -194,6 +232,8 @@ function RunPanel({
   const parentKey = issue.type.subtask && issue.parent !== null ? issue.parent.key : null;
   const { read, ask } = useParentRead(parentKey);
   const [onParent, setOnParent] = useState(false);
+  const skillsList = useRef<HTMLDivElement>(null);
+  useFitSkills(skillsList);
 
   // What the rows act on, and why they cannot: `null` blocked means enabled. A parent row waits on the read and then gates on the PARENT's own chip state —
   // the sub-task's gate never applies to it, nor the parent's to the sub-task's rows (spec §4.2).
@@ -275,8 +315,15 @@ function RunPanel({
       )}
       <div className="jira-run-head">Built in</div>
       {builtIns.map(row)}
-      {skills.length > 0 && <div className="jira-run-head">Skills on this machine · {skills.length}</div>}
-      {skills.map(row)}
+      {skills.length > 0 && (
+        <>
+          <div className="jira-run-head">Skills on this machine · {skills.length}</div>
+          {/* The one part of the panel that grows with the machine, so the one part that scrolls (`.jira-run-skills`, fitted by `useFitSkills`). */}
+          <div ref={skillsList} className="jira-run-skills">
+            {skills.map(row)}
+          </div>
+        </>
+      )}
       <hr className="jira-run-rule" />
       <div className="jira-run-note">Every choice opens the launch sheet first</div>
     </>
