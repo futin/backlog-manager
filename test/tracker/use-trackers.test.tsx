@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 import { TrackersProvider, useTrackersContext } from '../../client/src/hooks/TrackersContext';
 import { TRACKER_FETCH_SLACK_MS, useTrackers } from '../../client/src/hooks/useTrackers';
 import { TRACKER_CYCLE_MS } from '../../client/src/lib/tracker';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import type { TrackerProjectRow, TrackersPayload } from '../../shared/types';
 
 /**
@@ -29,6 +30,13 @@ function payload(rows: TrackerProjectRow[]): TrackersPayload {
 
 const answer = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
 const healthy = () => payload([row({ polledAt: new Date(NOW - 5_000).toISOString() })]);
+
+/** A GET that never answers until its `signal` aborts — what a fetch does on a dropped link, given the poll's deadline (#758). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
+}
 
 let fetchMock: jest.Mock;
 
@@ -68,11 +76,34 @@ afterEach(() => {
 });
 
 describe('useTrackers', () => {
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS, raises error, and reads again a cycle later (#758)', async () => {
+    let error: boolean | null = null;
+    function ErrorProbe() {
+      error = useTrackers().error;
+      return null;
+    }
+    fetchMock.mockImplementation(hungUntilAborted);
+    render(<ErrorProbe />);
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(error).toBe(false);
+    await advance(1);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    expect(error).toBe(true);
+    fetchMock.mockImplementation(() => answer(healthy()));
+    await advance(TRACKER_CYCLE_MS - 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(error).toBe(false);
+  });
+
   it('fetches once on mount', async () => {
     render(<Probe />);
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/trackers');
+    expect(fetchMock).toHaveBeenCalledWith('/api/trackers', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(screen.getByText('futin')).toBeInTheDocument();
   });
 

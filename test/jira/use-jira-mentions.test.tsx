@@ -9,6 +9,7 @@ import { JIRA_STATUS_FLOOR_MS } from '../../client/src/hooks/useJira';
 import { JIRA_MENTIONS_POLL_MS } from '../../shared/types';
 import { JIRA_REPLY_REREAD_MS, useJiraMentions } from '../../client/src/hooks/useJiraMentions';
 import { TRACKER_FETCH_SLACK_MS } from '../../client/src/hooks/useTrackers';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import type { JiraMentionIssue, JiraMentionsPayload, JiraStatusPayload } from '../../shared/types';
 
 /** `useJiraMentions` on the server's clock: one timer at polledAt + the poll + slack, floored; focus refetch; newest read wins; no timer unconfigured. */
@@ -25,6 +26,13 @@ function deferred() {
   let resolve!: (r: Response) => void;
   const promise = new Promise<Response>((r) => (resolve = r));
   return { promise, resolve };
+}
+
+/** A GET that never answers until its `signal` aborts — what a fetch does on a dropped link, given the poll's deadline (#758). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
 }
 
 let fetchMock: jest.Mock;
@@ -64,7 +72,7 @@ async function advance(ms: number): Promise<void> {
   });
   await flush();
 }
-const calls = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init === undefined).length;
+const calls = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init?.method === undefined).length;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -78,6 +86,26 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe('useJiraMentions', () => {
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS, raises error, and reads again at the floor (#758)', async () => {
+    fetchMock.mockImplementation(hungUntilAborted);
+    render(tree());
+    await flush();
+    expect(calls()).toBe(1);
+    // Before #758 the timer was set only once a read settled, so this read hanging was the end of the poll — and of the 15 s draft re-read with it.
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(last.error).toBeNull();
+    await advance(1);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    expect(last.error).not.toBeNull();
+    fetchMock.mockImplementation(() => res(payload()));
+    await advance(JIRA_STATUS_FLOOR_MS - 1);
+    expect(calls()).toBe(1);
+    await advance(1);
+    expect(calls()).toBe(2);
+    expect(last.error).toBeNull();
+    expect(screen.getByTestId('p')).toHaveTextContent('ok:Ada');
+  });
+
   it('reads once on mount and aims the next read at polledAt + the poll + the slack', async () => {
     render(tree());
     await flush();
@@ -157,7 +185,7 @@ describe('useJiraMentions', () => {
     await flush();
     const stale = deferred();
     fetchMock.mockImplementation((u: string, init?: RequestInit) =>
-      init === undefined ? stale.promise : u === '/api/jira/mentions/dismiss' ? res(payload({ me: 'dismissed' })) : res(payload())
+      init?.method === undefined ? stale.promise : u === '/api/jira/mentions/dismiss' ? res(payload({ me: 'dismissed' })) : res(payload())
     );
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
@@ -307,7 +335,7 @@ describe('useJiraMentions', () => {
       second = await last.dismiss('PAY-1', ['10']);
     });
     expect(second).toEqual({ ok: true });
-    const posts = () => fetchMock.mock.calls.filter(([, init]) => init !== undefined).length;
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method !== undefined).length;
     expect(posts()).toBe(1);
     await act(async () => {
       d.resolve(await res(payload()) as unknown as Response);
@@ -346,7 +374,7 @@ describe('useJiraMentions', () => {
   const issueRow = { key: 'PAY-1', summary: 's', type: { name: 'Bug', level: 0, subtask: false }, status: { name: 'To Do', category: 'new' }, boards: [], mentions: [], draft: null, session: null };
 
   it('postReply: a 200 replaces data (the ticket gone) and resolves ok with the posted comment', async () => {
-    fetchMock.mockImplementation((u: string, init?: RequestInit) => res(init === undefined ? payload({ issues: [issueRow] as never }) : { ...payload({ me: 'posted' }), posted: { id: '5', url: 'https://x/5' } }));
+    fetchMock.mockImplementation((u: string, init?: RequestInit) => res(init?.method === undefined ? payload({ issues: [issueRow] as never }) : { ...payload({ me: 'posted' }), posted: { id: '5', url: 'https://x/5' } }));
     render(tree());
     await flush();
     let out: unknown;
@@ -393,7 +421,7 @@ describe('useJiraMentions', () => {
       a = last.postReply('PAY-1', 'Thanks');
       b = last.postReply('PAY-1', 'Thanks');
     });
-    expect(fetchMock.mock.calls.filter(([, init]) => init !== undefined)).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== undefined)).toHaveLength(1);
     await act(async () => {
       d.resolve(await res({ error: 'nope' }, 409));
     });
@@ -520,7 +548,7 @@ describe('useJiraMentions', () => {
       const { rerender } = render(tree());
       await flush();
       const d = deferred();
-      fetchMock.mockImplementation((u: string, init?: RequestInit) => (init === undefined ? res(payload()) : d.promise));
+      fetchMock.mockImplementation((u: string, init?: RequestInit) => (init?.method === undefined ? res(payload()) : d.promise));
       let p!: Promise<unknown>;
       await act(async () => {
         p = last.dismiss('PAY-1', ['10']);

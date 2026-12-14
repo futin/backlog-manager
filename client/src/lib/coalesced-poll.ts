@@ -25,8 +25,19 @@
  * someone asking right now and always runs, and any request that starts clears the park, its own settle re-arming the chain. `hidden` is injected rather
  * than read from `document` so this module stays pure of the DOM and its suite runs without one; the default is "never hidden".
  *
+ * Why every flight has a deadline (#758). Because the chain re-arms only when a request settles, a request that NEVER settles — a dropped Tailnet link, a
+ * half-open socket, a proxy holding the response — would stop the poll for good, and every trigger after it would queue behind the hung flight forever. So
+ * each flight gets `deadline(timeoutMs)` from `lib/http.ts` (default `POLL_FETCH_TIMEOUT_MS`): the task is handed its `signal`, and the flight is a race
+ * between the task's promise and the deadline. The abort is what releases the connection for a task that passes the signal to `fetch` (its own failure
+ * branch then runs, as for any failed read); the race is what guarantees the flight ends even for a task that ignores it. Either way the existing settle
+ * path runs, so the timer re-arms and a queued follow-up runs — no new scheduling rule. The race gates the SCHEDULING only: a trigger's caller still gets the
+ * task's own promise, so no hook's contract about what its trigger resolves to changes. `stop()` does not abort: a flight in the air still finishes into
+ * its owner's guard, as before.
+ *
  * Pure of React on purpose: it is tested directly (`test/board/coalesced-poll.test.ts`) with fake timers and a promise the test resolves by hand.
  */
+import { deadline, POLL_FETCH_TIMEOUT_MS, timeoutError } from './http';
+
 export interface CoalescedPoll<T> {
   /**
    * Ask now. Idle → starts the task and returns its promise. A request already in flight (or a follow-up already queued) → starts nothing and returns the
@@ -49,10 +60,13 @@ export interface CoalescedPoll<T> {
 export interface CoalescedPollOptions {
   /** Whether the page is hidden right now, asked when the timer fires. Absent: never hidden, the behaviour before the park existed. */
   hidden?: () => boolean;
+  /** How long one flight may go unanswered before it is aborted and settles as a failure (see the header). Absent: `POLL_FETCH_TIMEOUT_MS`; `0`: none. */
+  timeoutMs?: number;
 }
 
-export function createCoalescedPoll<T>(task: () => Promise<T>, opts: CoalescedPollOptions = {}): CoalescedPoll<T> {
+export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>, opts: CoalescedPollOptions = {}): CoalescedPoll<T> {
   const hidden = opts.hidden ?? ((): boolean => false);
+  const timeoutMs = opts.timeoutMs ?? POLL_FETCH_TIMEOUT_MS;
   let active = false;
   let armed = false;
   let intervalMs = 0;
@@ -91,19 +105,39 @@ export function createCoalescedPoll<T>(task: () => Promise<T>, opts: CoalescedPo
   const begin = (): Promise<T> => {
     clearTimer();
     parked = false;
+    // `timeoutMs` 0 is no deadline: the task still gets a signal, one that never aborts.
+    const limit = timeoutMs > 0 ? deadline(timeoutMs) : null;
+    const signal = limit?.signal ?? new AbortController().signal;
     let p: Promise<T>;
     try {
-      p = task();
+      p = task(signal);
     } catch (e) {
       p = Promise.reject(e);
     }
-    flight = p;
-    // Registered before anything else can chain on `p`, so it runs first when `p` settles: the flight is over before a follow-up (or a caller) sees it.
+    // Ends this flight exactly once, whichever of the task and its deadline settles first; a late second settle must not clear a newer flight.
+    let over = false;
     const settled = (): void => {
+      if (over) return;
+      over = true;
+      limit?.clear();
       flight = null;
       if (pending === null) arm();
     };
+    // Registered before anything else can chain on `p`, so it runs first when `p` settles: the flight is over before a follow-up (or a caller) sees it.
     p.then(settled, settled);
+    // What the scheduling waits on: the task, or its deadline when that fires first — so a task that ignores `signal` still ends the flight (see the
+    // header). Only the scheduling: the caller is handed the task's OWN promise, so the settle a caller sees is always the task's — a hook whose task
+    // swallows its own failures (`useGitlab`'s never-rejecting `refresh`, `useAgents`' resolving `reload`) keeps that contract, and a mount or focus
+    // trigger that discards its promise never meets an unhandled timeout rejection. A task that passes `signal` to `fetch` settles itself on the abort.
+    let gate: Promise<T> = p;
+    if (limit !== null) {
+      const expired = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason instanceof Error ? signal.reason : timeoutError(timeoutMs)), { once: true });
+      });
+      gate = Promise.race([p, expired]);
+      gate.then(settled, settled);
+    }
+    flight = gate;
     return p;
   };
 

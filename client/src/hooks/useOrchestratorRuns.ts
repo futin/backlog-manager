@@ -160,9 +160,11 @@ export function useOrchestratorRuns(): {
   // refetch, the poll tick and `refresh`/`noteResume` below all go through it,
   // so no two of them can be in flight together. The `armed` condition and
   // the cadence are the polling section's, declared after `anyLive` exists.
+  // `signal` is the poller's deadline (#758): a read that never answers is
+  // aborted and lands in the catch below, and the chain re-arms.
   const load = useCallback(
-    () =>
-      fetchOrchestratorRuns()
+    (signal: AbortSignal) =>
+      fetchOrchestratorRuns(signal)
         .then((payload) => {
           if (!mountedRef.current) return;
           setRuns(payload.runs);

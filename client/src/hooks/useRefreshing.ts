@@ -20,7 +20,7 @@ import { useWindowFocus } from './useWindowFocus';
  * `useCoalescedFetch` stays the lower layer, for a caller that needs no mount/focus trigger — `useJiraBoard`, which triggers on its board id instead — and
  * it is what the tests and the invariant name.
  */
-export function useRefreshing<T>(task: () => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
+export function useRefreshing<T>(task: (signal: AbortSignal) => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
   const trigger = useCoalescedFetch(task, opts);
 
   useEffect(() => {

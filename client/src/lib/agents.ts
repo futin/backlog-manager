@@ -136,8 +136,8 @@ function isAgentsStatus(data: unknown): data is AgentsStatus {
   );
 }
 
-export async function fetchAgentsStatus(): Promise<AgentsStatus> {
-  const data = await unwrap<AgentsStatus>(await fetch('/api/agents/status'));
+export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsStatus> {
+  const data = await unwrap<AgentsStatus>(await fetch('/api/agents/status', { signal }));
   // Thrown, not returned-anyway: `useAgents`' own `.catch` already maps a
   // failed fetch onto the disabled/unreachable status a real dashboard-off
   // answer would produce. Reusing that path here means a wrong-shaped 200
@@ -219,8 +219,8 @@ function isOrchestratorRunsPayload(data: unknown): data is OrchestratorRunsPaylo
 
 /** `GET /api/orchestrator/runs` (Task 8) — one entry per project with any run
  *  history, each already annotated with `fresh`/`pastRuns`. */
-export async function fetchOrchestratorRuns(): Promise<OrchestratorRunsPayload> {
-  const data = await unwrap<OrchestratorRunsPayload>(await fetch('/api/orchestrator/runs'));
+export async function fetchOrchestratorRuns(signal?: AbortSignal): Promise<OrchestratorRunsPayload> {
+  const data = await unwrap<OrchestratorRunsPayload>(await fetch('/api/orchestrator/runs', { signal }));
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus: a caller gets
   // a clean rejection rather than a payload that looks real until something
   // reads the wrong field out of it.

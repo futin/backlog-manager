@@ -63,7 +63,7 @@ const tree = (enabled: boolean) => (
     <Consumer i={1} />
   </JiraMentionsProvider>
 );
-const mentionGets = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init === undefined).length;
+const mentionGets = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init?.method === undefined).length;
 async function flush(): Promise<void> {
   await act(async () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();

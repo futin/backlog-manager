@@ -5,7 +5,8 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
  *
  * A request can be in flight the moment the component goes away, and its response would otherwise land on a hook nobody is reading any more. A plain ref
  * is cheaper than threading an AbortController through every fetcher for a cancellation that would buy nothing beyond what this already gets: the
- * request still completes either way, only what happens with its answer changes.
+ * request still completes either way, only what happens with its answer changes. (The `AbortSignal` a poller's task now receives is its DEADLINE, #758 —
+ * a request that never answers — never an unmount: unmount still leaves the request to finish into this guard.)
  *
  * The `true` has to be set in the effect BODY, not only in `useRef(true)`'s initializer — `useRef`'s initial value is computed exactly once for the
  * lifetime of the fiber, never again on a later effect run, whereas the effect body runs every time the effect (re-)fires. That distinction is invisible

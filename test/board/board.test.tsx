@@ -1083,7 +1083,7 @@ describe('BoardView', () => {
     await renderBoard();
     // The poll has to have actually landed before an absence means anything —
     // otherwise this passes on a board that has not read the payload yet.
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/orchestrator/runs')));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/orchestrator/runs'), expect.objectContaining({ signal: expect.any(AbortSignal) })));
     expect(screen.getByText('recent bug')).toBeInTheDocument();
     expect(screen.queryByText('old bug')).not.toBeInTheDocument();
   });
