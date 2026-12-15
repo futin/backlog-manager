@@ -1861,6 +1861,10 @@ button.rail-count { cursor: pointer }
 /* The origin slot stays in its tile, faded and outlined; the floating copy under the pointer is tilted and lifted, and never catches the pointer itself. */
 .board-card[data-drag='lifted'] { opacity: .45; outline: 1.5px dashed var(--hairline2); outline-offset: -1.5px }
 .jira-drag-float { pointer-events: none }
+/* The overlay is portalled to `body`, outside `.shell{zoom}` (JiraLaneBoard): dnd-kit positions it in screen pixels, which the shell's zoom would multiply, so
+   the card drifted from the pointer by (scale − 1) × its distance from the top-left at any text size but 100%. Only the card inside is zoomed, back to the
+   board's text size; the overlay's own box stays in screen pixels, where dnd-kit measured it. */
+.jira-drag-scale { zoom: var(--font-scale, 1) }
 .board-card[data-drag='float'] { transform: rotate(3deg); box-shadow: 0 16px 32px var(--shadow2); cursor: grabbing }
 /* A long press on a card is the touch lift: the platform's own callout (copy, open link) must not answer it first. */
 .jira-lane-cell .board-card { -webkit-touch-callout: none }

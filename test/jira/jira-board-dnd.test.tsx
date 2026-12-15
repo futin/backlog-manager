@@ -4,6 +4,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ReactNode } from 'react';
 
 import { JiraBoardView } from '../../client/src/components/jira/JiraBoardView';
@@ -850,5 +852,32 @@ describe('the snap-back', () => {
     await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
     await macrotask();
     expect(animated).toHaveLength(0);
+  });
+});
+
+/*
+  The floating copy and the text scale (Settings → Text size). `.shell` carries `zoom: var(--font-scale)`, and dnd-kit positions its overlay with
+  `position: fixed` at the lifted card's client rect plus the pointer's travel — both in screen pixels. Drawn inside the zoomed shell, every one of those
+  pixels is multiplied by the zoom, so at 120% a card dragged to y = 600 painted at y = 720: the gap between pointer and card grew with the distance from the
+  top of the screen, and the box came out zoom² wide. So the overlay is portalled to `document.body`, outside the zoom, where its pixels are the screen's, and
+  only the card inside it is zoomed back up to the board's text size. jsdom has no layout, so the suite pins the two halves the browser check measured
+  (2026-12-15): where the overlay is mounted, and the one rule that scales its card.
+*/
+describe('the floating copy and the text scale', () => {
+  it('is drawn under document.body, outside the zoomed shell, and its card is wrapped in the zoom-restoring scale', async () => {
+    await renderBoard();
+    await liftReady('A-1');
+    const float = document.querySelector('[data-drag="float"][data-key="A-1"]') as HTMLElement;
+    const overlay = float.closest('.jira-drag-float') as HTMLElement;
+    expect(overlay.parentElement).toBe(document.body);
+    expect(float.closest('.jira-drag-scale')?.parentElement).toBe(overlay);
+    release();
+    await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+  });
+
+  it('styles.css zooms the floating card by --font-scale, and nothing zooms the overlay itself', () => {
+    const css = readFileSync(join(__dirname, '../../client/src/styles.css'), 'utf8');
+    expect(css).toMatch(/\.jira-drag-scale\s*\{[^}]*zoom:\s*var\(--font-scale,\s*1\)/);
+    expect(css).not.toMatch(/\.jira-drag-float\s*\{[^}]*zoom/);
   });
 });
