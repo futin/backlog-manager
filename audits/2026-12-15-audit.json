@@ -1,0 +1,2639 @@
+{
+  "schema": 1,
+  "runId": "20261215T200522-371a133",
+  "repo": "/Users/andrejajevtic/Documents/custom-projects/backlog-manager",
+  "scope": ".",
+  "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+  "date": "2026-12-15",
+  "tier": "deep",
+  "serial": false,
+  "mode": {
+    "architecture": {
+      "mode": "delta"
+    },
+    "fe-be": {
+      "mode": "delta"
+    },
+    "db": {
+      "mode": "delta"
+    },
+    "runtime": {
+      "mode": "delta"
+    },
+    "tests": {
+      "mode": "delta"
+    },
+    "docs": {
+      "mode": "delta"
+    },
+    "bugs": {
+      "mode": "delta"
+    },
+    "security": {
+      "mode": "delta"
+    }
+  },
+  "dims": {
+    "run": [
+      "architecture",
+      "fe-be",
+      "db",
+      "runtime",
+      "tests",
+      "docs",
+      "bugs",
+      "security"
+    ],
+    "skipped": []
+  },
+  "priorReport": "/Users/andrejajevtic/.audit-manager/improve/20261215T200421-measure-371a133/wt-r1/audits/2026-12-14-audit.md",
+  "reportPath": "/Users/andrejajevtic/.audit-manager/improve/20261215T200421-measure-371a133/wt-r1/audits/2026-12-15-audit.md",
+  "overall": {
+    "grade": "A",
+    "bump": false,
+    "score": 93
+  },
+  "census": {
+    "files": 1268,
+    "loc": {
+      "total": 363520,
+      "source": 108699,
+      "docs": 10293
+    },
+    "topLanguages": [
+      [
+        "ts",
+        140729
+      ],
+      [
+        "tsx",
+        87535
+      ],
+      [
+        "mjs",
+        51838
+      ],
+      [
+        "md",
+        40121
+      ],
+      [
+        "json",
+        25928
+      ]
+    ],
+    "deadCode": {
+      "applicable": true,
+      "tools": {
+        "knip": "ran",
+        "jscpd": "ran"
+      }
+    },
+    "stamps": []
+  },
+  "notCovered": [
+    "docs scope follows docs/.docs-sync.yml: 13 planned, 5 out-of-scope entries",
+    "docs layout (info, not graded): unaccounted: .github/pull_request_template.md is neither planned nor covered by an out-of-scope entry",
+    "docs layout (info, not graded): unaccounted: docs/workflows/remote-machine.md is neither planned nor covered by an out-of-scope entry",
+    "Deep delta: files covered at their current version and not re-read this run — architecture 1, fe-be 4, db 130, runtime 108, tests 12, docs 0, bugs 5, security 127 (the Coverage table has the numbers).",
+    "No prior finding was carried `not re-checked`: every open prior was routed to its auditor or settled by the census script.",
+    "Judgment calls in reconcile: the prior Important at `server/src/database/migration.service.ts:232` was matched to this run's Minor at `:248` (same defect; the code moved 16 lines, so the ±3 positional rule could not match it), and the architecture and bugs findings at `client/src/components/jira/JiraBoardSheet.tsx:388` / `:391` were kept apart, not deduped, because they describe two different defects."
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "architecture": {
+      "grade": "A",
+      "score": 94,
+      "C": 0,
+      "I": 0,
+      "M": 7,
+      "buckets": {
+        "inScope": 517,
+        "changed": 512,
+        "dependents": 3,
+        "sample": 1,
+        "skipped": 1,
+        "dispatched": 516,
+        "read": 29,
+        "listed": 4,
+        "changedNotRead": 483,
+        "neverCovered": 469,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.085,
+        "sampleOldest": "2026-12-10"
+      }
+    },
+    "fe-be": {
+      "grade": "A",
+      "score": 96,
+      "C": 0,
+      "I": 0,
+      "M": 5,
+      "buckets": {
+        "inScope": 482,
+        "changed": 451,
+        "dependents": 26,
+        "sample": 1,
+        "skipped": 4,
+        "dispatched": 478,
+        "read": 46,
+        "listed": 16,
+        "changedNotRead": 416,
+        "neverCovered": 403,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.131,
+        "sampleOldest": "2026-12-10"
+      }
+    },
+    "db": {
+      "grade": "A",
+      "score": 98,
+      "C": 0,
+      "I": 0,
+      "M": 2,
+      "buckets": {
+        "inScope": 517,
+        "changed": 100,
+        "dependents": 247,
+        "sample": 40,
+        "skipped": 130,
+        "dispatched": 387,
+        "read": 20,
+        "listed": 357,
+        "changedNotRead": 14,
+        "neverCovered": 13,
+        "oldestCoverage": "2026-12-10",
+        "readShare": 0.046,
+        "sampleOldest": "2026-12-10"
+      }
+    },
+    "runtime": {
+      "grade": "A",
+      "score": 90,
+      "C": 0,
+      "I": 0,
+      "M": 12,
+      "buckets": {
+        "inScope": 518,
+        "changed": 221,
+        "dependents": 164,
+        "sample": 25,
+        "skipped": 108,
+        "dispatched": 410,
+        "read": 72,
+        "listed": 180,
+        "changedNotRead": 159,
+        "neverCovered": 142,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.208,
+        "sampleOldest": "2026-12-09"
+      }
+    },
+    "tests": {
+      "grade": "B",
+      "score": 85,
+      "C": 0,
+      "I": 0,
+      "M": 19,
+      "buckets": {
+        "inScope": 793,
+        "changed": 767,
+        "dependents": 10,
+        "sample": 4,
+        "skipped": 12,
+        "dispatched": 781,
+        "read": 54,
+        "listed": 8,
+        "changedNotRead": 720,
+        "neverCovered": 702,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.105,
+        "sampleOldest": "2026-12-10"
+      }
+    },
+    "docs": {
+      "grade": "B",
+      "score": 82,
+      "C": 0,
+      "I": 0,
+      "M": 24,
+      "buckets": {
+        "inScope": 13,
+        "changed": 11,
+        "dependents": 1,
+        "sample": 1,
+        "skipped": 0,
+        "dispatched": 13,
+        "read": 6,
+        "listed": 0,
+        "changedNotRead": 7,
+        "neverCovered": 4,
+        "oldestCoverage": "2026-12-10",
+        "readShare": 0.692,
+        "sampleOldest": "2026-12-14"
+      }
+    },
+    "bugs": {
+      "grade": "A",
+      "score": 96,
+      "C": 0,
+      "I": 0,
+      "M": 5,
+      "buckets": {
+        "inScope": 517,
+        "changed": 490,
+        "dependents": 14,
+        "sample": 8,
+        "skipped": 5,
+        "dispatched": 512,
+        "read": 106,
+        "listed": 13,
+        "changedNotRead": 393,
+        "neverCovered": 359,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.28,
+        "sampleOldest": "2026-12-10"
+      }
+    },
+    "security": {
+      "grade": "A",
+      "score": 100,
+      "C": 0,
+      "I": 0,
+      "M": 0,
+      "buckets": {
+        "inScope": 517,
+        "changed": 115,
+        "dependents": 247,
+        "sample": 28,
+        "skipped": 127,
+        "dispatched": 390,
+        "read": 10,
+        "listed": 351,
+        "changedNotRead": 30,
+        "neverCovered": 29,
+        "oldestCoverage": "2026-12-05",
+        "readShare": 0.031,
+        "sampleOldest": "2026-12-10"
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261215T200522-371a133-1",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/lib/runs-list.ts",
+      "line": 403,
+      "claim": "scopeRuns applies the range filter before splitLive, so a run still going (running or paused) that started before the window's start drops off the Live sheet, along with its Pause/Stop controls, under Today/This week/This month",
+      "evidence": "`inScope = merged.filter((m) => inRange(m.run.startedAt, range, now, zone))` at :403 runs before `splitLive(filtered)` at :407. An orchestrate run started at 23:00 yesterday and still running at 09:00 is missing from live under range 'today'. This contradicts windowHistory's own rule (~:417) that a run going since days ago must render regardless of its startedAt. Starting placeholders are exempted from the range but going runs are not, and test/runs/runs-list.test.ts never covers a live run outside the range",
+      "failureScenario": "An orchestrate run started at 23:00 yesterday and still running at 09:00 is filtered out by the Today range before splitLive, so it is missing from the Live sheet and its Pause/Stop controls cannot be reached.",
+      "verification": "The mechanics are as described: the Live sheet and the RunDetail/RunControls come from scopeRuns' range-filtered `liveRows`/`orderedRows` (RunsView.tsx:626-639, 958-977). But this is the documented design, not a defect. docs/subsystems/board.md:322-324 says the range control \"scopes the figures, both lists and the wide cell together\", and RunsView.tsx:104-113 says it \"scopes the tiles, the list\". docs/superpowers/specs/2026-11-16-rail-pending-counts-design.md:38-39 accepts outright that \"a filtered page may show fewer\" going runs than the rail count. windowHistory's rule (runs-list.ts:417) is about the load-more paging window, not the range filter, so there is no contradiction. The range also defaults to 'all' and is not saved across reloads (RunsView.tsx:555), so a going run only drops off when the user narrows the range on purpose.",
+      "status": "refuted",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/runs-list.ts",
+          "v": "b898e7ae1728afe1889040d50e57a46a3377a76c"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-2",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/hooks/useJira.ts",
+      "line": 84,
+      "claim": "The self-arming poller that only lets the newest read write state is copied by hand into three hooks (useJira, useTrackers, useJiraMentions). Fixes to the shared poller do not reach these copies: the hidden-tab park (#693) went only into useCoalescedFetch, so a background tab still polls /api/jira, /api/trackers and /api/jira/mentions on their timers",
+      "evidence": "useJira.ts:84-120, useTrackers.ts:118-167 and useJiraMentions.ts:106-129 each repeat the same clear / `++latest` sequence check / arm-a-setTimeout / `deadline(POLL_FETCH_TIMEOUT_MS)` fetch body. The #790 deadline fix (9ccb9a4e) had to be added to each copy separately. 40d3e1cd (\"park client pollers while the tab is hidden\", #693) checks `document.visibilityState` only in hooks/useCoalescedFetch.ts:6 and lib/coalesced-poll.ts, and none of the three hooks reads visibilityState. The copies have also drifted from the docs: useWindowFocus.ts:7-10 still says only useTrackers and useJira are exceptions, but useJiraMentions.ts:164 is a third useWindowFocus subscriber with the same shape (.claude/rules/board.md:216 lists all three).",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/hooks/useJira.ts",
+          "v": "d3682cc7d0b46f861654a580ed149ee0f2ebc6a6"
+        },
+        {
+          "path": ".claude/rules/board.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-3",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/usage-hold.ts",
+      "line": 20,
+      "claim": "The rule \"show the clock if it is today, otherwise weekday plus clock, in the shared zone\" is written out separately in three lib files, and the weekday table is copied four times. usage-hold.ts says its pill uses \"the same today/weekday split `resetClockText` draws ... so the two readings of one reset never word it two ways\", but nothing enforces that: the two functions are separate copies. A change to one (say a \"tomorrow\" label, or a different \"today\" test) leaves the other reading the same reset differently. This goes against board.md:255 \"Every derivation has one home in `lib/`\", and test/guards/one-home.test.ts does not pin it",
+      "evidence": "usage-hold.ts:20-26 and dashboards.ts:279-289 (resetClockText) contain the same code: formatZonedClock, two zonedParts calls, then `sameDay = then.year === today.year && then.month === today.month && then.day === today.day` and `${WEEKDAYS[then.weekday]} ${clock}`. jira-list.ts:405-413 (startedLabel) builds the same weekday-plus-clock label but finds \"today\" another way (startOfZonedDay). `const WEEKDAYS = [...]` is defined separately at usage-hold.ts:4, dashboards.ts:271, jira-list.ts:398 and run-stats.ts:700 (that one is lower case). A grep of test/guards finds no guard for any of these, and usageHoldChipText is never compared against resetClockText in any test.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/usage-hold.ts",
+          "v": "d5e10c289db633c97978a5e745835f14b9441f9a"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-4",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "shared/types.ts",
+      "line": 4098,
+      "claim": "`ItemAbortRequest`, the shared wire type for `POST /api/items/abort`, is dead: neither side imports it, so the abort request is the one item write whose body is not tied across the HTTP boundary. #375 / `test/guards/wire-types.test.ts` exist to make a renamed field fail `pnpm run typecheck`, but renaming `id` or `project` on either side of this route would typecheck cleanly. The type also inherits `authority?: 'board'` from `ItemWriteRequest`, and the abort controller refuses that field by construction.",
+      "evidence": "A repo-wide grep for `ItemAbortRequest` finds only its declaration at shared/types.ts:4098. Each of the other ten `Item*Request` types in shared/types.ts:3969-4239 is referenced 4 to 5 times across server/src and client/src. client/src/lib/agents.ts:379 sends an untyped `sendJson('/api/items/abort', { project, id })`. server/src/agents/items-abort.controller.ts:21-24 reads `@Body() body: Record<string, unknown>` and rebuilds only `project` and `id`, and its header (:13) says \"nothing a caller sends can reach the release's `authority`\". Meanwhile `ItemAbortRequest extends ItemWriteRequest` (shared/types.ts:3962), which declares `authority?: 'board'`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        },
+        {
+          "path": "client/src/lib/agents.ts",
+          "v": "c1b2521f0848a995b6f63d644a096221c8124fe7"
+        },
+        {
+          "path": "server/src/agents/items-abort.controller.ts",
+          "v": "76e1a569b2f5853aaf0ffc0b4ad9a2bcc8f46038"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-5",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/jira/JiraBoardSheet.tsx",
+      "line": 388,
+      "claim": "Jira HTTP calls bypass the lib/jira-api.ts layer that claims to own them, and the answers skip that layer's shape guards",
+      "evidence": "lib/jira-api.ts:45 says it holds \"every HTTP call the Jira surfaces make, and the shape guards their answers are read through\". JiraBoardSheet.tsx makes five calls itself: fetch at :125, :379 and :470, and postJson at :162 and :196. JiraReposGroup.tsx:105, JiraSkillsGroup.tsx:193 and GitlabSyncGroup.tsx:43 also post directly. The cost shows at :388, where the search answer is cast with `body as JiraIssue[]` and checked by nothing more than Array.isArray. The rows are then rendered as `m.key` and `m.summary` (:405-417), so one null or wrong-shaped row throws a TypeError inside render. That is exactly the failure jira-api.ts says its guards exist to stop. The save answer at :177 is likewise cast unchecked with `answer.body as JiraBoard` and passed to onSaved.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraBoardSheet.tsx",
+          "v": "d7f3cc42d1d58e7b0fd832f7d1f1de71e64062a7"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-6",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/jira/JiraReposGroup.tsx",
+      "line": 101,
+      "claim": "Settings cards re-write by hand the click-mutation code that useAction exists to own, and the double-click guard reached only one of the copies",
+      "evidence": "hooks/useAction.ts:32 calls itself \"the one home of a click-fired mutation's plumbing (#286): the in-flight guard...\" and was written because the hand-written copies had lost that guard (bug-19). Four write helpers in the Jira cards still write their own busy, error and mounted handling. JiraSkillsGroup.tsx:187 added a synchronous `busyRef` guard (comment at :156 cites bug-19). JiraReposGroup.tsx:101 `write` and :121 `saveDefaults`, and GitlabSyncGroup.tsx:39 `save`, rely only on `setBusy(true)`/`setSaving(true)` state. JiraMentionModal.tsx:189 `write` does too. Under the repo's own bug-19 reasoning, a double-click on Repositories `Add` or `×` sends two POST /api/jira/repos requests built from the same pre-write list. That is harmless today only because the server replaces the whole list each time, and nothing in the client enforces that.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraReposGroup.tsx",
+          "v": "9aa36e0707b65a625a2368cb010ac4290a862106"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-7",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog-tick/tools/tick-breaker.mjs",
+      "line": 7,
+      "claim": "The tick breaker's twin rule has no real drift guard, though its header says it does. The header claims \"changing the rule on one side fails the other side's tests\". In fact each side's suite asserts only its own copy against hand-typed literals. Say someone changes `TICK_CAP_LIMITS.maxPrs.default`, `TICK_HALT_LIMITS` or the server's `streakOf`/clamp in `shared/types.ts` / `server/src/tick/tick-breaker.util.ts` and updates the jest rows. Both suites stay green, `tick.mjs decide` keeps the old defaults and streak, and the board shows different ones. #657 already happened this way for the claim window, and that pair now has a cross-reading guard.",
+      "evidence": "tick-breaker.mjs:7-8: \"the guard against drift is a suite on each side … changing the rule on one side fails the other side's tests\". tick-breaker.test.mjs:58,142-145 checks `assert.equal(HALT_DEFAULT, 3)`, `MAX_PLANS_DEFAULT, 3`, `MAX_PRS_DEFAULT, 2` and `CAP_MAX, 10` as literals and never reads shared/. test/tick/tick-breaker.test.ts:5-6 imports only `server/src/tick/tick-breaker.util` and `shared/types`, and :81-82 checks `TICK_CAP_LIMITS` against literals. Its :8-10 says only \"Keep the rows byte-for-byte in step\", and no test or guard loads tick-breaker.mjs or compares the two tables (`grep -rl \"tick-breaker.mjs|tick-breaker.test.mjs\" test/` finds only that comment file). Contrast test/guards/claim-window-twin.test.ts, which runs `runMjs` against tick-lib.mjs and backlog.mjs and compares them to `shared/types` `CLAIM_STALE_MS`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-tick/tools/tick-breaker.mjs",
+          "v": "8ac404cbdae686f3189f69924af9ed2e6efe2081"
+        },
+        {
+          "path": "test/tick/tick-breaker.test.ts",
+          "v": "d84ce392814e6f3bfa08f488ddddea50dd320a16"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-8",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/jira/poller.service.ts",
+      "line": 1238,
+      "claim": "The self-rescheduling poll chain (timer/inFlight/stopped, arm/disarm/tick/sweep/schedule/clearTimer) is copied by hand into three pollers: jira, tracker and gitlab. A fix to one copy has already been missed in another, and the copies' throw policies have drifted apart",
+      "evidence": "Commit 2b753028 (#734) says \"`JiraPollerService.sweep` had a `finally` but no `catch`, so a throw from `run` skipped `schedule()`\" and that Jira polling stopped until restart. The fix added a catch, which the code describes as \"the GitLab poller's catch, word for word\" (jira/poller.service.ts:1263-1267). Commit 64b3bbce (#655) is an earlier case of the same fan-out: \"fixes ... were applied per copy. The GitHub copies nobody opened kept the old behaviour.\" Today the three copies still handle a throw three ways. Jira catches and reschedules (jira:1263). GitLab catches and sets `successor = true` (gitlab/poller.service.ts:529-533). Tracker has only try/finally (tracker/poller.service.ts:1098-1111), so a throw ends GitHub polling until the next board read calls `arm()`. The arm-while-sweeping re-arm logic also differs between files: tracker:583-597 and gitlab:297+ have it, Jira has none. The header at jira:52 states \"The shape is `tracker/poller.service.ts`'s, deliberately\", but the shared shape lives only as prose, so nothing stops the copies drifting.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/jira/poller.service.ts",
+          "v": "edead190fe0cb72fe992ae97a7d26506bd02a3ef"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-2",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/jira.ts",
+      "line": 26,
+      "claim": "Dead code left behind by the #742 cleanup. That PR deleted the POLL-meter cluster but kept the Jira calls meter's `fraction` and its ceiling constant. No component reads either one, and the tests still pin them, so a change to the ceiling changes nothing on screen and still passes",
+      "evidence": "JIRA_SWEEP_CALL_CEILING (jira.ts:26) is read only by callsReading (client/src/lib/jira-boards.ts:23). The only production caller of callsReading, jira-boards.ts:47, reads `.red` alone. `.fraction` and the constant are checked only in test/jira/jira-lib.test.ts:488-490. A grep of client/src/components and client/src/hooks finds no Meter fed from callsReading. The comment at tracker.ts:61,65 still says \"the chip's bar fraction, its overdue threshold ... all read\" TRACKER_CYCLE_MS, but its only readers are useTrackers.ts:94-153 and syncCycleMs (tracker.ts:82). (Follow-up to the fixed tracker.ts:252 finding.)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/jira.ts",
+          "v": "72abe99226a32d67796e4be2751cad2f62c3d7b9"
+        },
+        {
+          "path": "client/src/lib/jira-boards.ts",
+          "v": "113e6a2330c541fab44dcc072f6b7655de953250"
+        },
+        {
+          "path": "test/jira/jira-lib.test.ts",
+          "v": "b113e2949adf7fb2aa9f21df2419874b9db16ca6"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-3",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/src/agents/agents.service.ts",
+      "line": 61,
+      "claim": "The module header states an invariant that no longer holds. It says this is \"the only file in this app that makes an outbound call\", and launch() says the /api/spawn call must not split into \"two slightly different tellings\". Yet a second /api/spawn caller exists, and it maps statuses differently: a bad BM_AGENTS_TOKEN reaches the browser as a 401 from one route and is kept as the dashboard's own 401 on the other",
+      "evidence": "`fetch(` appears in 7 files under server/src/agents: agents.service.ts:1814, jira-dispatch.service.ts:593, dashboard-sessions.util.ts:41/114/219, session-stop.util.ts:19, dashboard-status.service.ts:204, dashboards/usage.service.ts:78 and dashboards/remote-board.util.ts:51. jira-dispatch.service.ts:593-606 (openDesktop) POSTs /api/spawn again and throws with `res.status` unchanged. agents.service.ts:1840 limits pass-through to 400-499 and maps every other status to 502. Its own comment says a relayed dashboard 401 \"reads as the reader's problem\", and openDesktop's docstring lists 501/400/409/429/500 but never mentions 401.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/agents/agents.service.ts",
+          "v": "aa3b79cc6579255eaf54f84a4227ce0369a54084"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-4",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 823,
+      "claim": "Two hand-kept copies of `apiRequest` handle a connection that dies mid-body differently. jira.mjs's copy calls itself \"A copy of backlog.mjs's `apiRequest`\" and turns this case into exit 3, because a POST may already have landed. backlog.mjs re-throws the raw error. Each `cmd*` catch re-throws anything that is not a BacklogError (e.g. :1145, :2166), so `await main()` (:3892) rejects. Node then prints a stack trace and exits 1, and this file reserves exit 1 for \"the store said no\" (:745). So a calling skill reads a write that may have landed as a refusal it can retry. No test or guard ties the two copies together.",
+      "evidence": "backlog.mjs:820-824: `text = await res.text()` / `catch (e) { if (isAbortTimeout(e)) throw new BacklogError(...API_TIMEOUT_CODE); throw e }`. jira.mjs:141-147 has the same block, but it ends `throw unreadable(res)` (exit 3), with the comment \"The request reached the server — a POST may already have landed — so this is `3`, never `5` (\"not running\") or `1`\". api-call.mjs:165 (`if (!isTimeout(e)) throw e;`) is a third copy that behaves like backlog.mjs. backlog.mjs:745-746 says 1 means \"the store said no\". `grep \"mid-body|res.text()\"` finds nothing in backlog.test.mjs or jira.test.mjs, and no test/guards/*-twin suite covers apiRequest.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs",
+          "v": "04fd9136a0a9f98bd92fe80867a0c7141580453c"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-9",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "shared/types.ts",
+      "line": 4294,
+      "claim": "The shared `Release` / `ReleasesResponse` contract for `GET /api/releases` is a hand copy of release-kit's type and has lost the `items` field. The server sends that field, and the client's drawer uses it to render rollup releases",
+      "evidence": "release-kit v1.6.0 `dist/esm/read-releases.d.ts` declares `Release.items: ReleaseItem[]` (\"one per PR for a rollup tag\"). shared/types.ts:4294-4309 has no `items`. server/src/releases/releases.service.ts:40 returns release-kit's answer typed as the shared `ReleasesResponse`, and the extra field passes through structurally. client/src/components/ReleasesDrawer.tsx:25 types its `data` prop with the shared shape. That prop goes to ui-kit's `ReleasesPanel.js:31`, which branches on `r.items` to group a nightly rollup's PRs. The type is the declared wire contract, but it does not describe the field the rollup view depends on. So a fixture or consumer built from `shared/types` renders every rollup as a single title, with no compile error to flag it",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        },
+        {
+          "path": "server/src/releases/releases.service.ts",
+          "v": "2d8fad0cce2e609a67cb17db1626078d9c285558"
+        },
+        {
+          "path": "client/src/components/ReleasesDrawer.tsx",
+          "v": "03297ad1506ad4c616682411c2206afd8c43231e"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-10",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/jira-write.controller.ts",
+      "line": 97,
+      "claim": "#778 gave shared request types to the Jira issue and mentions writes, but four Jira write routes still have untyped bodies. `POST /api/jira/boards/delete`, `/boards/sweep` and `/skills/delete` take `{ id }`, and `/repo-defaults` takes `{ path, base, namePattern }`. Neither side imports a shared type for any of them.",
+      "evidence": "Server: jira-write.controller.ts:97, :139 and :204 each read the id as `(body as Record<string, unknown>).id`, not through an `Unchecked<SharedType>`. No shared request type exists for these paths (shared/types.ts:1694 types only the repo-defaults response). Client: JiraBoardSheet.tsx:196 `postJson('/api/jira/boards/delete', { id: board.id })`, useJiraBoardSweeps.ts:44 `postJson('/api/jira/boards/sweep', { id })`, JiraSkillsGroup.tsx:247 `write('/api/jira/skills/delete', { id: skill.id }, …)` and jira-api.ts:307 `sendJson('/api/jira/repo-defaults', { path, base, namePattern })`. `postJson`/`sendJson` take `body: unknown` (client/src/lib/http.ts:31,41). If either side renames a field (say `boardId`), both still compile, and Delete/Sweep fails only at runtime with a 400 `id must be a non-empty string`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/jira/jira-write.controller.ts",
+          "v": "24452ddba903676ea7edcda24d8c69dd02724728"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        },
+        {
+          "path": "client/src/lib/http.ts",
+          "v": "d646676fd4d7334a31a823e3b7f3938b3419ce48"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-11",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/items/items-write.controller.ts",
+      "line": 282,
+      "claim": "The board calls `POST /api/items/review` and `/api/items/plan-review` with request bodies typed against nothing. `ItemReviewRequest` and `ItemPlanReviewRequest` exist in shared/types.ts and the server's writer uses them, but the client never imports them.",
+      "evidence": "client/src/lib/agents.ts:412 sends `sendJson('/api/items/review', { project, id, inReview: false })` and agents.ts:391 sends `{ project, id, planReview: false }`. Neither uses a `satisfies` check, and `sendJson` takes `body: unknown`. The controller (items-write.controller.ts:284-286, :303-305) checks `raw.inReview` / `raw.planReview` with `typeof … !== 'boolean'`. If `inReview` is renamed in shared/types.ts, the server fails typecheck but the client still compiles, and the board's Lift review / Approve plan buttons fail only at runtime with a 400 `inReview must be a boolean`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/items/items-write.controller.ts",
+          "v": "115565fe93a17ead70339dbe08afd92caf24b721"
+        },
+        {
+          "path": "client/src/lib/agents.ts",
+          "v": "c1b2521f0848a995b6f63d644a096221c8124fe7"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-12",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/jira/JiraSkillsGroup.tsx",
+      "line": 471,
+      "claim": "The Jira skill editor doesn't know the server's name and prompt length limits, so a skill that is too long only fails after the POST",
+      "evidence": "`JIRA_SKILL_NAME_MAX_CHARS = 60` and `JIRA_SKILL_PROMPT_MAX_CHARS = 2000` are module-private in server/src/jira/config.util.ts:286-287 and checked by `parseSkillWrite` at :345-347. Neither input pair has a maxLength: the add row at 471/480 and the editor at 573/582. The `ready` gates (172, 564) check only that the trimmed text is non-empty. So pasting a 2,001-character template enables Add/Save and gets back a 400 \"prompt must be 1–2000 characters\". The repo's own pattern for this is a shared limit: `JIRA_REPLY_MAX_CHARS` (shared/types.ts:1524) is read by JiraMentionModal.tsx:645 and JiraReplyEditor.tsx:47.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraSkillsGroup.tsx",
+          "v": "eeddaf9340359625ba5349002be345c4ae8cb89c"
+        },
+        {
+          "path": "server/src/jira/config.util.ts",
+          "v": "f2fa9d75c358f4b5a1e5bf01860895e680ef9e7c"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-13",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/DashboardSheet.tsx",
+      "line": 184,
+      "claim": "The remote dashboard sheet's Name and Machine name fields don't know the server's rules, so a bad value only fails after the POST",
+      "evidence": "`NAME_RULE = /^[A-Za-z][A-Za-z0-9]{0,23}$/` and `HOST_MAX = 64` (no whitespace allowed) exist only in server/src/agents/dashboards/dashboards-file.util.ts:34,38 and are checked in `validateEntry` at :105,112. The Name `Field` (184) and the Machine name `Field` (212) have no maxLength or pattern. The `why` gate (147-149) checks only the name clash and the account length, and `complete` (150) checks only that the fields are non-empty. So a name like \"pro-2\", a 25-character name, or a machine name with a space enables Save and gets back a 400. The #778 fix moved only the label and account limits into shared/types.ts:3217-3218.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/settings/DashboardSheet.tsx",
+          "v": "e2e4e560cda5055395dc324990a2cbfa9c40d4ba"
+        },
+        {
+          "path": "server/src/agents/dashboards/dashboards-file.util.ts",
+          "v": "0089f907719f74f251e9081f360c95eefd88873d"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-5",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/service-status.ts",
+      "line": 100,
+      "claim": "The client ignores `GitlabStatus.reason` for the `unconfigured` state and writes its own copy of the server's setup sentences, so the two sides can drift apart",
+      "evidence": "server/src/gitlab/env.util.ts:24-25 builds NOT_SET_DETAIL and MALFORMED_SITE_DETAIL from `GITLAB_ENV`, and poller.service.ts:350 sends them as `reason: env.detail`. service-status.ts:100 hard-codes the same two strings ('set BM_GITLAB_SITE and BM_GITLAB_TOKEN in .env and restart' / 'BM_GITLAB_SITE must be a hostname…'), so renaming a variable in GITLAB_ENV leaves the Sources row telling the user to set a variable that no longer exists",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/service-status.ts",
+          "v": "334907eac527264aeb03733915d02fbb5a4c5770"
+        },
+        {
+          "path": "server/src/gitlab/env.util.ts",
+          "v": "d0f0bb163650211585fab4fc527052d5cdeefcb8"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-6",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/service-status.ts",
+      "line": 65,
+      "claim": "`jiraDown` and `githubDown` type the access value as plain `string` instead of the shared unions, so a renamed access member compiles cleanly and silently changes the pill colour",
+      "evidence": "`jiraDown = (access: string)` (line 65) and `githubDown(…, accesses: readonly (string | null)[])` (line 59) compare against the literals 'ok' and 'rate-limited'. The shared `JiraAccess` (shared/types.ts:955) and `ProjectSummary['access']` (shared/types.ts:501) are not used, so renaming 'rate-limited' in shared/types.ts would not fail typecheck: a rate-limited source would show red (\"down\") instead of amber",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/service-status.ts",
+          "v": "334907eac527264aeb03733915d02fbb5a4c5770"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-7",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/tracker/tracker.controller.ts",
+      "line": 67,
+      "claim": "`POST /api/github/sweep` uses two different refusal-body keys on one route: `{ message }` for 409/429 and `{ error }` for 400/404. No shared type defines the refusal shape, so the client has to special-case it by hand",
+      "evidence": "tracker.controller.ts:67,69 throw `{ message: ... }` while :62,:68 throw `{ error: ... }`, and every other write route here answers `{ error }`. client/src/lib/sweep.ts:24-25 reads `message` first, then falls back to `errorOf` (which only reads `error`). Any other client caller that uses `errorOf` alone would replace the 409 \"GitHub is not being polled\" text with a generic fallback",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/tracker/tracker.controller.ts",
+          "v": "ccf24c44bfee9670be0a08305601e6673d63a807"
+        },
+        {
+          "path": "client/src/lib/sweep.ts",
+          "v": "7ab703cb30e3f7bd4f2d46fd8fb56da7df4b1c30"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-8",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/ticks.ts",
+      "line": 15,
+      "claim": "The `POST /api/ticks/config` request shape `TickConfigPatch` is written out separately on the client and the server instead of living in `shared/types.ts`, and the controller keeps a third, separate copy of the key list. A key added on the client side typechecks but the server silently drops it",
+      "evidence": "client/src/lib/ticks.ts:15 and server/src/tick/tick.service.ts:22 each declare `type TickConfigPatch = Partial<Pick<TickConfig, 'haltAfter' | 'maxPlans' | 'maxPrs' | 'lowRiskAutoMerge' | 'maxUsage'>>`. server/src/tick/tick.controller.ts:24-28 lists the accepted keys a third time, and per tick.controller.ts:18 \"an unknown key beside a known one is ignored\", so the save answers 200 with nothing changed",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/lib/ticks.ts",
+          "v": "4647254ef2acd9d3b1410122b2afc4bfbf3f7fb1"
+        },
+        {
+          "path": "server/src/tick/tick.service.ts",
+          "v": "3aac16618616fd634ca22d765a175c2a945ea2fc"
+        },
+        {
+          "path": "server/src/tick/tick.controller.ts",
+          "v": "b52ba920b571529ff6c8a6137a8d1197a6807097"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-9",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/jira-write.controller.ts",
+      "line": 236,
+      "claim": "The request bodies for `POST /api/jira/issue/assign` (`{ key }`), `/issue/transition` (`{ key, transitionId }`), `/repos` (`{ project, paths }`, config.util.ts:356) and `/skills/order` (`{ ids }`) are defined only by the server's inline parsing. None of them has a shared type, unlike `JiraBoardWrite`/`JiraSkillWrite`",
+      "evidence": "client/src/lib/jira-api.ts:179 `postJiraWrite(path, body: Record<string, string>)` accepts any keys. useJiraMoves.ts:108 and JiraTicketBody.tsx:212 build `{ key, transitionId }` by hand, JiraReposGroup.tsx:105 posts a plain `{ project: key, paths }`, and JiraSkillsGroup.tsx:230 posts `{ ids }`. If a field is misspelled (`transitionID`) or the server renames one, both sides still compile, and the mismatch shows up only as a runtime 400 (`transitionId must be a non-empty string`).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/jira/jira-write.controller.ts",
+          "v": "24452ddba903676ea7edcda24d8c69dd02724728"
+        },
+        {
+          "path": "client/src/lib/jira-api.ts",
+          "v": "9e6db964c8db3ee07fd390fe051e6ec3bf5a61cc"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-10",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/src/jira/mentions.controller.ts",
+      "line": 233,
+      "claim": "The bodies of the mentions write routes (dismiss/restore `{ key, commentIds }`, draft/discard `{ key }`) are untyped on both sides. The server reads `commentIds` through an inline cast, and the client sends `body: object`",
+      "evidence": "client/src/lib/jira-api.ts:399 `postJiraMentions(path, body: object)` and client/src/hooks/useJiraMentions.ts:183 `write(path, body: object)` let any object through. `JIRA_MENTIONS_DISMISS_MAX` is already in shared/types.ts, but the body shape it bounds is not. If the field is renamed on either side, nothing fails at compile time, and Dismiss only fails at runtime with a 400 `commentIds must be 1 to N comment ids`.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/jira/mentions.controller.ts",
+          "v": "70f2d605118d40d8f097ce122207a812a0746967"
+        },
+        {
+          "path": "client/src/lib/jira-api.ts",
+          "v": "9e6db964c8db3ee07fd390fe051e6ec3bf5a61cc"
+        },
+        {
+          "path": "client/src/hooks/useJiraMentions.ts",
+          "v": "eea536ea5804dd95152cc34799a2cea02b6593ce"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-11",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/DashboardSheet.tsx",
+      "line": 94,
+      "claim": "The Dashboards sheet's Label and Account fields don't know the server's length limits, so a save that is too long only fails after the POST",
+      "evidence": "The limits `LABEL_MAX = 24` and `ACCOUNT_MAX = 40` exist only on the server (server/src/agents/dashboards/dashboards-file.util.ts:36-37; checked at dashboards.service.ts:253,259 and dashboards-file.util.ts:119). The Label/Account `Field`s (DashboardSheet.tsx:94-107 and the remote sheet's Account field at ~214) have no maxLength, and the `why`/`canSave` gates (lines 64, 133-140) check only models and efforts. So typing a 25-character label enables Save and gets back a 400 \"label must be 1–24 characters\". Other settings cards avoid this by reading their limits from shared files (REVIEW_SMALL_MAX_LINES_* in ReviewerFields.tsx:4, TICK_USAGE_LIMITS in TickGroup.tsx:156).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/components/settings/DashboardSheet.tsx",
+          "v": "e2e4e560cda5055395dc324990a2cbfa9c40d4ba"
+        },
+        {
+          "path": "server/src/agents/dashboards/dashboards-file.util.ts",
+          "v": "0089f907719f74f251e9081f360c95eefd88873d"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-1",
+      "severity": "Minor",
+      "dimensions": [
+        "db"
+      ],
+      "file": "server/src/database/migration.service.ts",
+      "line": 248,
+      "claim": "After Mongo comes back on a wiped volume, every store that was ready keeps reading and writing the empty database until all indexes are rebuilt. A Settings save or a sweep in that window works from defaults, and the result outlives the repair",
+      "evidence": "`pass()` awaits `buildIndexes(all)` (:248, a sequential createCollection+createIndexes for every model of every store) before `repairLost(all)` (:257), which is the only step that sets a lost tier-2 store back to not ready. Until then `assertReady` passes, so `SettingsRepository.get` returns `null`. Two things follow. (1) `WatchdogConfigRepository.read` answers `DEFAULT_WATCHDOG_CONFIG` (`enabled: true`, shared/types.ts:3357), so a sweep can spawn for someone who had turned the watchdog off. (2) `update` runs `apply(undefined)` and `create`s a `rev:1` document, for example a watchdog patch merged over defaults. `importOne` then sees `holdsData` true (:363) and keeps that document instead of the `.migrated-*` copy, so every other field of the copy is lost. Running `repairLost`, which reads only `migrations`, before the index build would close the window.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/database/migration.service.ts",
+          "v": "a8416acc5bd1591b0979cc9b5579ce2b304a310e"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-14",
+      "severity": "Minor",
+      "dimensions": [
+        "db"
+      ],
+      "file": "server/src/tracker/pulls.service.ts",
+      "line": 785,
+      "claim": "`GET /api/prs` reads the whole `trackerSync` collection once per registered GitHub repo instead of once per request",
+      "evidence": "`build()` (pulls.service.ts:236-243) maps every repo to `view()`. Each `view()` awaits `this.poller.syncOffBlock(path)`, which calls `this.syncStore.readAll()` (tracker/poller.service.ts:972), a `find()` of the full collection. N repos cost N identical Mongo round trips on every PR-list poll and every `POST /api/prs/refresh`. Reading the map once in `build()` and passing it to each `view` gives the same answer.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/tracker/pulls.service.ts",
+          "v": "3269e62a9f98704f076680aac26cca8fe0744345"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-15",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/agents.ts",
+      "line": 676,
+      "claim": "The Runs › Watchdog poll (useWatchdog, every 5 s while armed) sends its GET without the poller's abort signal, so a request that never answers keeps its connection open after the #758 deadline gives up on it",
+      "evidence": "`fetchWatchdog()` calls `fetch('/api/agents/watchdog')` with no `signal`, and `useWatchdog.ts:127` `load` ignores the `(signal) =>` argument that `useRefreshing` passes. coalesced-poll.ts:31-32 says the race only ends the flight and the abort is what releases the connection. So on a half-open Tailnet link each 60 s deadline leaves one stuck socket behind and the next tick 5 s later opens another. http.ts:52-53 says this is exactly how the browser's ~6 per-origin connections get used up, stalling every board poll",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/agents.ts",
+          "v": "c1b2521f0848a995b6f63d644a096221c8124fe7"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-16",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/subagents.ts",
+      "line": 138,
+      "claim": "Each open Subagents disclosure polls every 10 s without the poller's abort signal, and the number of open disclosures has no limit, so stuck requests can fill the connection pool faster than any other poll",
+      "evidence": "`fetchSubagents` calls `fetch(...)` with no `signal`, and `useSubagents.ts:37` `load` takes no signal. The hook's docstring says \"One instance per open disclosure, no cap\", so N open disclosures leave N stuck sockets behind every ~70 s on a link that stops answering",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/subagents.ts",
+          "v": "c9d4412b661b83881edf9014e1d1d4e42dbea53d"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-17",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/prs-api.ts",
+      "line": 36,
+      "claim": "The shell-wide PR poll (usePullRequests, 60 s, armed whenever a GitHub project is registered) sends both reads without the abort signal, so they keep connections open after the deadline gives up on them",
+      "evidence": "`fetchPullRequests` calls `fetch('/api/prs')` and `fetchPrResolves` (prs-api.ts:88) calls `fetch('/api/agents/pr-resolve')`, both with no `signal`. `usePullRequests.ts:65` `load` ignores the deadline signal, so every hung tick holds two connections",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/prs-api.ts",
+          "v": "ebf95395615aac276c5315a723fdd677cd1fc224"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-18",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/jira-api.ts",
+      "line": 356,
+      "claim": "The Jira sessions poll (useJiraSessions, every 15 s) sends its GET without the poller's abort signal, so a hung read keeps holding a connection after the deadline",
+      "evidence": "`fetchJiraSessions(open)` calls `fetch(open ? '/api/jira/sessions?open=1' : '/api/jira/sessions')` with no `signal` parameter, and `useJiraSessions.ts` `load` calls it without passing one. Compare `fetchJiraMentions(signal)` at jira-api.ts:402-403 in the same file, which does pass it",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/jira-api.ts",
+          "v": "9e6db964c8db3ee07fd390fe051e6ec3bf5a61cc"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-19",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/ticks.ts",
+      "line": 50,
+      "claim": "The ticks poll (useTicks, every 15 s while live) sends its GET without the poller's abort signal, so a hung read keeps holding a connection after the deadline",
+      "evidence": "`fetchTicks()` calls `fetch('/api/ticks')` with no `signal`, and `useTicks.ts` `load` ignores the deadline signal from `useRefreshing`. That breaks the rule http.ts:46-58 sets for every polled GET",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/ticks.ts",
+          "v": "4647254ef2acd9d3b1410122b2afc4bfbf3f7fb1"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-20",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 2711,
+      "claim": "`trackerQueueLabel` stops its per-item loop only when the API is down (exit 8). A timed-out call (exit 9) moves on to the next item, so an API that accepts the connection but never answers costs up to 35 s per item, one after another. This hits `init`, which labels the whole queue at :3848, and `finish`/`abort`, which sweep every unclaimed item at :5360, on any tracker project. With 18 or more queued items the call blocks the driver past the 10-minute Bash cap.",
+      "evidence": "The loop at :2703 makes one `apiCall('POST', '/api/items/queue', …)` per item. `apiCall` runs `spawnSync(process.execPath, [API_CALL, …], { timeout: API_CALL_SPAWN_TIMEOUT_MS })`, which is 30 s + 5 s (:120-143). A timeout throws `OrchestrateError(…, EXIT_API_REFUSED)` (:150-156). The catch returns early only on `e.code === EXIT_API_DOWN`. Every other error, the timeout included, prints one line and `continue`s. The timeout's own text says \"something IS listening, a write may have landed\", which is the wedged-server case where trying the next item meets the same stall. Compare `buildGatedQueue` at :2285, which throws on the first refused per-item read and fails fast.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "1ca3b0a006b221f5602720a29d21405125fc1b7b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-21",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/lib/http.ts",
+      "line": 32,
+      "claim": "Board writes (run pause/resume/stop, dispatch, orchestrate, Sync now, per-board Jira sync) have no deadline, and each one holds an in-flight guard that is cleared only when the request settles. So one POST that never answers locks that control until the page is reloaded",
+      "evidence": "`sendJson` calls `fetch(url, { method: 'POST', … })` with no `signal`. `postJson` (http.ts:41) and every write in lib/agents.ts (lines 156-426, 698) and lib/dashboards.ts:127 go through it. The guards that wait on it: useAction.ts:66 `if (busyRef.current) return`, cleared only in `.finally`. RunControls (RunControls.tsx:107) sends pause, cancel, resume and stop through that one guard. useSweep.ts:43 `if (out.current) return`, cleared only in the `postSweep(...).then`. useJiraBoardSweeps.ts:42 `if (snapshot.sweeping.has(id)) return`, cleared only in the `.then` at :49. The #758 deadline (`deadline(POLL_FETCH_TIMEOUT_MS)`) was added to polled GETs only. Scenario: on the Tailnet publish, a phone's link drops silently mid-resume. The row then reads `Resuming…` and Stop/Cancel do nothing, or every Sync button stays disabled, or the board stays \"syncing…\", until reload. This happens at any data size.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/http.ts",
+          "v": "d646676fd4d7334a31a823e3b7f3938b3419ce48"
+        }
+      ]
+    },
+    {
+      "id": "F-20261205T154112-11f01ec-26",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/tracker/poller.service.ts",
+      "line": 1173,
+      "claim": "After each restart, the first tracker sweep downloads every issue and every comment the repo has ever had, including closed issues. It reads one page at a time and one repo at a time, and nothing caps how long this takes. Until the sweep reaches a repo, that repo's items, claims and remote runs are not there; the board shows `syncing…` in their place.",
+      "evidence": "Unchanged in substance. On a cold start `sinceFor(state.hwm)` and `sinceFor(state.commentsHwm)` are both null (:1173, :1233), and `issues()` asks for `state=all` (github.client.ts:221). The page loops at :1199 and :1238 run until GitHub sends no next page. The comment at :1166-1172 says the reads are \"Unbounded on purpose (#712)\" and records a measured cold sync of 9 repos that ended about 3 min after the restart. (was server/src/tracker/poller.service.ts:1169)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-05",
+      "cited": [
+        {
+          "path": "server/src/tracker/poller.service.ts",
+          "v": "78efe7ed0df207cdf89a8afa4426fa2b4ca017bb"
+        }
+      ]
+    },
+    {
+      "id": "F-20261209T201954-a724999-3",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/remote-runs.service.ts",
+      "line": 82,
+      "claim": "Every open board polls `GET /api/orchestrator/runs` every 5 s, and each poll rebuilds the remote-runs list from scratch. It lists every project's archived-run directory and re-parses every claim and attention comment in every connected repo's cache. The cost grows with all run and claim history, never shrinks, and is paid again per poll per tab with no cache.",
+      "evidence": "orchestrator.controller.ts:94 calls `remoteRuns.list(now)` on every runs read. :82 calls `orchestrator.localRunIds()`, which runs `readFileSync` on each project's run.json and `readdirSync` on its `runs/` (orchestrator.service.ts:520, :211). :93 sends `poller.comments(repo)` through `deriveRemoteRuns` → `claimsByIssue` → `parseClaim` per comment (claim.ts:327-339), then scans the comments again for attention entries (remote-runs.util.ts:393). The comment at :31-32 says a memo was declined. (was server/src/orchestrator/remote-runs.service.ts:77)",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-09",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/remote-runs.service.ts",
+          "v": "35d9b071db7da3dd0ac1df3081c6b6f7984ee6df"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-22",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 3652,
+      "claim": "`backlog.mjs import github` runs as one Bash call that takes longer as the store grows, at a fixed 1 s pace per write. On a store of about 50 or more items it outlasts the two-minute default Bash timeout that this file's own comments say sessions run it under, so the run is killed partway through. A kill that lands between an item's `create` (3697) and its claim/release (3708) loses that item's counters for good, because a resume skips items it already created and never bills their counters again (3668).",
+      "evidence": "Each item costs `create` + pace (1 s), then `claim` + pace, `release` + pace if it has counters, then `state` + pace if it is done. A second pass then does one GET and one paced `body` write per row. That is at least 2-4 s per item before request time. skills/backlog/SKILL.md:139 shows a plain one-shot `node … import github` with no `run_in_background` and no longer timeout. 3668: \"The counters are deliberately NOT re-billed\".",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs",
+          "v": "04fd9136a0a9f98bd92fe80867a0c7141580453c"
+        },
+        {
+          "path": "skills/backlog/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-23",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/agents/dashboard-status.service.ts",
+      "line": 159,
+      "claim": "`projectMap` has no in-flight dedupe and does not cache a failure, so every caller in the same window fires its own `/api/configs` read. That read makes the dashboard scan `~/.claude/projects/` and gets up to 15 s. After the 60 s TTL expires, or while `/api/configs` keeps failing, each concurrent `GET /api/agents/status`, offers sheet open and dispatch (agents.service.ts:768, :958, :1468, :1757) starts another full scan on the dashboard.",
+      "evidence": "Line 161 checks only a settled slot (`now - held.at < PROJECT_TTL_MS`), line 186 fetches straight away, and on failure line 188 throws before the slot is written at line 199, so a failing map is fetched again on every call. Its sibling `UsageService` dedupes the same way of fetching on purpose (`inFlight` map, usage.service.ts:41, :55-63, \"two sheets opened together must not double the load on a dashboard that is already the slow one\"). Cost grows with the number of open board tabs, hub tiles and Jira cards at the moment the TTL expires.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/agents/dashboard-status.service.ts",
+          "v": "cb96f800a61a64d77968323689fd11cc17887d8d"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-24",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/items/scan.util.ts",
+      "line": 169,
+      "claim": "Every board load stats every item file in every registered project synchronously on the request loop, archived `done/` files included. `done/` is never pruned, so the blocking time grows without bound as items pile up.",
+      "evidence": "`scanProject` calls `readdirSync` (:159) and `statSync` (:169) per file of all nine leaves, `done/` included, inside an async request handler. The #747 memo skips only the read and parse; the comment at :34-36 says each scan \"still walks the directories and stats every file\". The scan runs for every project in sequence, once in `ItemsService.index()` (items.service.ts:100) and again in `projects()` (:130), on every board load, every 15 s client poll while a tracker syncs, and both 60 s hub tiles. Real data volume is unknown (the brief's data-scale line). At a few thousand archived items across projects that is thousands of sync syscalls, blocking every other request, several times a minute.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/items/scan.util.ts",
+          "v": "76306f930002776e537a469aa94bc24f188f0568"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-12",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+      "line": 4768,
+      "claim": "The `worktree` verb's `git worktree add` (and the base-tree create at :4560) runs with no `timeout`, so a stalled checkout leaves the unattended orchestrator driver blocked with no end. This is the drain job that runs one item per worktree, and it fails on the first item whose checkout stalls, whatever the data size.",
+      "evidence": "`spawnSync('git', ['-C', root, ...addArgs], { encoding: 'utf8' })` sets no timeout. A worktree checkout runs the repo's post-checkout hook and any smudge filter, such as a git-lfs download over the network. If either hangs (dead LFS remote, credential prompt), this synchronous process blocks forever while it holds the run's driver lease. The same file bounds its other network-touching git calls: `PULL_TIMEOUT_MS` 60 s at :3278, `LS_REMOTE_TIMEOUT_MS` 15 s at :3351 with `GIT_TERMINAL_PROMPT: '0'`, and `API_CALL_SPAWN_TIMEOUT_MS` at :141.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog-orchestrate/tools/orchestrate.mjs",
+          "v": "1ca3b0a006b221f5602720a29d21405125fc1b7b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-13",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/hooks/useCoalescedFetch.ts",
+      "line": 39,
+      "claim": "Every board poll (items/projects, GitLab, Jira board, agents, orchestrator runs) stops for good after one request that never settles, because no client fetch has a timeout and the next poll is only scheduled once the current request finishes",
+      "evidence": "The poller wraps `task` with no abort or deadline. lib/coalesced-poll.ts schedules the next timer only in `settled` after `p.then(settled, settled)`, and while `flight` is still out every mount, focus or refresh trigger queues behind it. A grep of client/src finds no `AbortSignal` or `signal:` anywhere. So one request that never answers (for example a phone on the Tailnet publish whose connection drops silently) leaves that hook's data frozen with no error shown until the page is reloaded. This applies at any data size.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/hooks/useCoalescedFetch.ts",
+          "v": "6997fe14c1e81a658c39b9cbd19b3cfa53d186d3"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-14",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "client/src/hooks/useJiraMentions.ts",
+      "line": 109,
+      "claim": "The Mentions poll stops when one GET /api/jira/mentions never answers: its single timer is set again only inside the fetch's then/catch, and focus does not help because `reload` only starts another unbounded fetch",
+      "evidence": "Lines 113-115 and 120-121 are the only places that call `setTimeout(reload, …)`, and both run after `fetchJiraMentions()` settles. That fetch has no deadline, so a request that never answers means no more mentions refresh and no 15 s reply-draft re-read (JIRA_REPLY_REREAD_MS). The modal can then show \"Drafting a reply\" indefinitely. This applies at any data size.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "client/src/hooks/useJiraMentions.ts",
+          "v": "eea536ea5804dd95152cc34799a2cea02b6593ce"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-15",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 509,
+      "claim": "Each time someone opens the orchestrator archive view (`GET /api/orchestrator/archive`), the server reads and JSON-parses every run file ever archived, one file at a time, with no cache and no cap. Nothing deletes archived run files, so the view gets slower with every run for as long as the install lives.",
+      "evidence": "`archive()` loops over every project dir and calls `readOneRunAsync` once per `runs/*.json` file (:532-547). The comment at :239-241 says \"The archive grows with every run and nothing prunes run files (only sidecar directories, `pruneArchivedSidecars`) … 288 files, ~2.8 MB on one machine … Still read fresh per request.\" The 5 s runs poll also lists the same growing `runs/` dirs with synchronous `readdirSync`, through `countPastRuns` (:198, :444) and `localRunIds` (:497).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts",
+          "v": "54f3f0bde13eda2648dfc38ab292c2e2784856a0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-25",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/sweep.ts",
+      "line": 27,
+      "claim": "postSweep's network-failure branch has no test, either directly or through its three callers (TrackerChip, JiraChip and SourcesGroup via useSweep). Nothing checks that a fetch which rejects (API down, connection reset) turns into the status-0 'API unreachable' notice and puts Sync now back to enabled.",
+      "evidence": "sweep.ts:27-28 catches the rejection and returns `{ ok: false, status: 0, message: 'API unreachable' }`. In test/tracker/tracker-chip.test.tsx:74-79 and test/jira/jira-chip.test.tsx the fetch mock only ever resolves through `answer({ok,status,body})` with a 200, 409 or 429, and test/board/sources-group.test.tsx:351 only covers a resolved 500. The only test hit for 'API unreachable' is test/ui/rail.test.tsx:958, which is SideRail's own API-status label (SideRail.tsx:347), not the sweep notice.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/lib/sweep.ts",
+          "v": "7ab703cb30e3f7bd4f2d46fd8fb56da7df4b1c30"
+        },
+        {
+          "path": "test/tracker/tracker-chip.test.tsx",
+          "v": "230efdc9869d74608e99382d913a50fc48b17569"
+        },
+        {
+          "path": "test/board/sources-group.test.tsx",
+          "v": "9582d74c469f078f01ffaf824e5ba4a2c81a501d"
+        },
+        {
+          "path": "test/ui/rail.test.tsx",
+          "v": "17d4bc15c816666b92bca7054e689845442caccf"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-26",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-retro/tools/retro.mjs",
+      "line": 286,
+      "claim": "None of `validateLabels`'s shape refusals is ever run (labels not an object, `labels.reviews` not an object, `labels.candidates` not an array, a candidate that is not an object), and a `--labels` file holding `[]` gets past the first guard without a refusal",
+      "evidence": "grep finds no \"must be an object\" / \"must be an array\" / \"is not an object\" in retro*.test.mjs. Since `typeof [] === 'object'`, `[]` gets past line 286 and falls through to `reviews ?? {}` / `candidates ?? []`, so a zero-label record is written where exit 1 was meant. The #714 block at retro.test.mjs:1022 says it covers \"the record refusals the enum cases above leave unrun\", but it only covers sweep/generatedAt, invalid JSON and title/project.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/retro.mjs",
+          "v": "4bf7f5fe00d3229fd5fd5d144473b49da0ebbf22"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-27",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-retro/tools/retro.mjs",
+      "line": 327,
+      "claim": "Nothing tests the `record` refusals for a missing `--report` or an unreadable `--report` (lines 327 and 332)",
+      "evidence": "retro.test.mjs:1011-1019 leaves off only `--labels` (\"a flag left off entirely is the same refusal\"). No case leaves off `--report` or points it at a missing file, and none checks that the retro home stays empty in that case.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/retro.mjs",
+          "v": "4bf7f5fe00d3229fd5fd5d144473b49da0ebbf22"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-28",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-retro/tools/retro.test.mjs",
+      "line": 1001,
+      "claim": "The test for an out-of-set candidate kind never checks that nothing was written, which every sibling refusal test does",
+      "evidence": "Lines 978-998 and the `assertRecordRefused` cases assert `fs.readdirSync(fx.retro)` deepEquals `[]`. Lines 1001-1009 assert only `r.status === 1` and that stderr contains 'refactor', so the test would still pass if the kind check ran after the record was written.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-retro/tools/retro.test.mjs",
+          "v": "d1b62cd1a20dbe21cf22b874f36201dc5f662d09"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-29",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/pr-resolve/tools/pr-resolve.test.mjs",
+      "line": 71,
+      "claim": "\"takeLock: stale by age at the 3 h boundary\" never tests the boundary value itself",
+      "evidence": "It writes locks at NOW-H-1000 (stale) and NOW-H+1000 (fresh) only. pr-resolve-lib.mjs:64 is `now - at > LOCK_TTL_MS`, so a change to `>=` (taking over a live resolve's lock at exactly 3 h) passes the suite.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/pr-resolve/tools/pr-resolve.test.mjs",
+          "v": "9349b439d4cc3770d40f7964d619c2a6ebb29968"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-30",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/pr-resolve/tools/pr-resolve-lib.mjs",
+      "line": 124,
+      "claim": "`releaseLock`'s refusal branches for a missing lock file and an unparseable lock file (lines 124-130) are never run, and the lib test never checks its return value",
+      "evidence": "pr-resolve.test.mjs:118-128 only checks `existsSync` after each call and only uses well-formed locks. The CLI case at line 214 covers only a session mismatch, so a change that deleted a corrupt lock or returned true for one would pass.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/pr-resolve/tools/pr-resolve-lib.mjs",
+          "v": "6c4f40ca42a2712070a34eaba6676b74777c57ee"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-31",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "skills/backlog-execute/tools/low-risk.mjs",
+      "line": 76,
+      "claim": "The low-risk classifier only treats setup files whose names start with `setup` as harness code, so changes to this repo's own jest setup files count as \"tests only\" and qualify for `--low-risk-auto-merge` at any size. The test table only checks the `setup-*` spelling.",
+      "evidence": "low-risk.mjs:76 tests `/^setup.*\\.ts$/`, but jest.config.ts:23/26/32/35 loads test/helpers/env.ts, act-guard.ts, jira-links-env.ts, global-setup.ts and global-teardown.ts. Each is under `test/`, so `isTest` returns true and `classify` returns `{lowRisk:true, category:'tests'}`. Example: a change that removes the `BM_WATCHDOG=off` default from test/helpers/env.ts (described at env.ts:39) gets auto-merged. low-risk.test.mjs:34 checks only `test/setup-env.ts`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog-execute/tools/low-risk.mjs",
+          "v": "7b3a9c769b931aaff140ae99c64cc61abc2d8e22"
+        },
+        {
+          "path": "jest.config.ts",
+          "v": "ea4a7378aa84db6a49e33110da5f81c63654764b"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-32",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/sync-plugin.mjs",
+      "line": 225,
+      "claim": "`main()` is untested: the uninstall-then-install sequence, the recovery message when the install fails after the uninstall, and the post-install drift check. Only the pure helpers are checked.",
+      "evidence": "sync-plugin.test.mjs:8-19 imports only the constants and the helpers (`publishBlocker`, `hashTree`, `readInstall`, `driftedPaths`, `missingSparsePaths`, `pruneOldVersions`, `publishedDigests`). No test runs `main()`, which calls `claude plugin uninstall` and then `install` (~lines 279-287) and exits 1 on `stillDrifted` (~line 306). `readInstall`'s `JSON.parse` (line 168) has no catch, and the test (line 111) covers only a valid file and a missing file, not a malformed installed_plugins.json.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "scripts/sync-plugin.mjs",
+          "v": "685aae4c648731905dec31ceb4c36368eab40af3"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-33",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/github/prs-refresh-route.test.ts",
+      "line": 72,
+      "claim": "A local `waitFor` copy (also at test/github/github-sweep-route.test.ts:85) gives up after 200 sleeps of 5 ms, about 1 s. The shared `waitUntil` exists to stop exactly this kind of short-bounded wait from failing on CI",
+      "evidence": "Body: `for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 5))`. test/helpers/wait-until.ts uses a 10 s real deadline because loaded CI runners outlasted short bounds (runs 48379464694 and 48383374132). test/guards/turn-bounded-wait.test.ts does not catch these copies because its REAL_CLOCK regex accepts any `setTimeout`. github-sweep-route already imports `waitUntil` elsewhere in the same file.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/github/prs-refresh-route.test.ts",
+          "v": "026c7f11f93ccfa2022a7d4deff84d2c81640687"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-34",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/github/github-sweep-route.test.ts",
+      "line": 296,
+      "claim": "\"two concurrent named presses ... make one sweep call\" uses a fixed 50 ms sleep to decide whether the second press has joined the held read before `release()`. Whether the two presses really overlap therefore depends on timing",
+      "evidence": "After `waitFor(() => prReads(FAKE_REPO) === 2)` the test does `await new Promise((r) => setTimeout(r, 50)); release();`. On a loaded worker the second press can arrive after the release, so `syncs(FAKE_REPO)` is not proven to be 1 because of joining. prs-refresh-route.test.ts:136-137 itself says a fixed sleep \"is a false red on a loaded worker\" and waits for a spy call instead.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/github/github-sweep-route.test.ts",
+          "v": "0410391287cec1c2dcb8eeb08eda883fa66b9202"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-35",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/src/agents/dashboards/dashboards.service.ts",
+      "line": 257,
+      "claim": "Several `setHome` server checks never run in any test: `account` not a string, `account` over 40 characters, invalid `efforts`, a label over 24 characters, and the documented `account: ''` clears behaviour. A change to any of them would pass",
+      "evidence": "The POST /home cases in test/dashboards/dashboards-routes.test.ts:292-316 send only `label: ''` and `models: ['gpt']`. Searching the tests finds no /home request with a bad account, bad efforts or a 25-character label. The 'account must be at most 40 characters' assertions live only in the client form test (test/settings/settings-dashboards.test.tsx:795) and in `validateEntry` (dashboards-file.test.ts:186), not in this route.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/agents/dashboards/dashboards.service.ts",
+          "v": "d61a4ca4b94e2a3a5548991f2a1a8623f12ea0a8"
+        },
+        {
+          "path": "test/dashboards/dashboards-routes.test.ts",
+          "v": "b978c80030d9bca15a79f8552029b36d2328d6cc"
+        },
+        {
+          "path": "test/settings/settings-dashboards.test.tsx",
+          "v": "7846c3ecdbdd5d80117acd9526f3988357452bb8"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-36",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/dashboards/dashboards-routes.test.ts",
+      "line": 267,
+      "claim": "Threshold is checked only from the reject side: 0 and 101 are rejected, but the valid limits 1 and 100 are never sent",
+      "evidence": "The rule at dashboards.service.ts:296 is `threshold < 1 || threshold > 100`. The only thresholds the tests accept are 65 (line 285), 42 and 70, so an off-by-one such as `<= 1` or `>= 100` would still pass.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/dashboards/dashboards-routes.test.ts",
+          "v": "b978c80030d9bca15a79f8552029b36d2328d6cc"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-37",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/tick/tick-routes.test.ts",
+      "line": 300,
+      "claim": "Mirror-case gap on the maxUsage range check in POST /api/ticks/config. The route test refuses 0 and 101 and accepts only 85. Nothing posts the valid limits 1 or 100, so changing the check to strict `>`/`<` (which would wrongly refuse 1 and 100 with a 400) passes every test.",
+      "evidence": "server/src/tick/tick.controller.ts:66 accepts `v >= TICK_USAGE_LIMITS.min && v <= TICK_USAGE_LIMITS.max` (shared/types.ts:3537 sets min 1, max 100). The route tests post only `[0, 101, 79.5, '80']` (refused) and 85 (accepted, line 291). No test in test/ posts `maxUsage: 1` or `maxUsage: 100`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/tick/tick-routes.test.ts",
+          "v": "be8380c222d41f3e16ae154d61cc931f7b51df39"
+        },
+        {
+          "path": "server/src/tick/tick.controller.ts",
+          "v": "b52ba920b571529ff6c8a6137a8d1197a6807097"
+        },
+        {
+          "path": "shared/types.ts",
+          "v": "2cd2260402cf28e6cf38c3647e4e1e1517950385"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-38",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/server/allowed-hosts.test.ts",
+      "line": 62,
+      "claim": "The DNS-rebinding allowlist states one refusal that no test checks: the bare apex `ts.net` must not pass the tailnet rule. The tests cover only the allow side (`mac.tail1234.ts.net`) and look-alike hosts (`evilts.net`, `ts.net.evil.test`). Copying Vite's `.ts.net` behaviour, which admits the apex, or adding `hostname === 'ts.net'` would let a Host that is not one of our nodes through the security gate, and every test would still pass.",
+      "evidence": "server/src/allowed-hosts.ts:63-68 says \"the bare apex `ts.net` is Tailscale's own domain and never a node of ours\" and relies on `matchesSuffix(hostname, '.ts.net')` to refuse it. No case in the file (or anywhere in test/) calls isAllowedHost('ts.net…') and expects false.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/server/allowed-hosts.test.ts",
+          "v": "ddde5315d1a65f106455feb9b0e73d7db4588102"
+        },
+        {
+          "path": "server/src/allowed-hosts.ts",
+          "v": "994e8ff2b28f38cfb14ab864ab653a956f6a637e"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-39",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/tracker/use-trackers.test.tsx",
+      "line": 258,
+      "claim": "Happy-path-only coverage of useTrackers' read failures. The only error case is a rejected fetch. The two guards the hook adds on top are never exercised: the wrong-shaped 200 (`isTrackersPayload`), which exists so that \"a wrong-shaped 200 would throw inside a render and take the page down\", and the non-ok status. Removing either guard passes the suite. The sibling hook already has this case (test/jira/use-jira.test.tsx:224 \"treats a wrong-shaped 200 as a failed read\").",
+      "evidence": "client/src/hooks/useTrackers.ts:132 `if (!res.ok) throw` and :143 `if (!isTrackersPayload(data)) throw new Error('malformed /api/trackers response')`. Every /api/trackers stub in the test answers `ok: true` with a full payload via `answer()` (line 31). No test references isTrackersPayload or the malformed message.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/tracker/use-trackers.test.tsx",
+          "v": "1fe62201fcc7078d0e85aa7003b23bd19e562a61"
+        },
+        {
+          "path": "client/src/hooks/useTrackers.ts",
+          "v": "c037e49c4964928f474ff279b8c11b4efb635bb6"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-40",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/runs/live-bar-style.test.ts",
+      "line": 96,
+      "claim": "The \"card has no border\" and \"strip has no gradient\" guards (:96, :67) read only the first rule block for their selector, through `ruleBlock`. The sheet already has more blocks for both selectors, and the guards never look at those. A `border-color` added to a later `.board-card` rule, or a gradient added to a later `.board-card-live` rule, would stay green. That is the exact restoration this file says it pins.",
+      "evidence": "`ruleBlock` returns `all[0]` (test/helpers/css-rule.ts). `ruleBlocks(css,'.board-card')` finds 2 blocks: styles.css:573 and the `.jira-lane-cell .board-card` rule near :1870. `.board-card-live` has 3 (:866, :1412, :1735). `.board-card[data-drag='float']` is skipped completely because `[` is not a selector boundary. The suite never calls the `ruleBlocks` variant that would check every block.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/runs/live-bar-style.test.ts",
+          "v": "f9f0e84adb4e50e8f39d0c6cff2c08dc20343641"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-41",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/jira/jira-sweep-route.test.ts",
+      "line": 137,
+      "claim": "The case is titled \"429 with that retryAt\", but it only checks that `retryAt` is some string later than now. It never compares it to the stored window. So a sweep refusal that recomputes the window from the clock would still pass. The poller documents the opposite: the stored end, unchanged, so that callers answer the same `retryAt`.",
+      "evidence": ":132 reads `stored` from GET /api/jira, but only `stored.access` is asserted. :137 is `retryAt: expect.any(String)` and :138 is `> Date.now()`. The value comes from `poller.service.ts:545` (`retryAt: this.boot.retryAt!`) via `jira-write.controller.ts:119`. No test checks the `retryAt` of `sweepNow`'s `wait` result (grep finds no `kind: 'wait'` in test/). The mentions route does pin it exactly (jira-mentions-routes.test.ts:397, `toEqual({ error: 'rate limited', retryAt })`).",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/jira/jira-sweep-route.test.ts",
+          "v": "a4c34c57d59b4ccc1765068832d79b63b8cc90f1"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-42",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/jira/jira-builtins.test.ts",
+      "line": 49,
+      "claim": "The source guard against hand-kept copies of the built-in list only counts `=== '<builtin>'` comparisons joined by `||`. It misses the negated form (`!==` joined by `&&`). A copy of the list written that way passes, and one already exists.",
+      "evidence": ":49 matches `/===\\s*'(execute|context|review|reply)'/g` and :50 requires `/||/`. client/src/lib/jira-model-effort.ts:16 has `action !== 'execute' && action !== 'context' && action !== 'review'`: three built-in words in one condition, the shape the guard's own comment flags, and it goes unreported.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/jira/jira-builtins.test.ts",
+          "v": "b1a446a76d18ac60c21886fffe31ccaff068884f"
+        },
+        {
+          "path": "client/src/lib/jira-model-effort.ts",
+          "v": "a8ac9f2d6b20af5ed14cc9a407e774a892e6ee24"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-43",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/jira/jira-lib.test.ts",
+      "line": 2421,
+      "claim": "`typeKind` (client/src/lib/jira.ts:74) is only tested through `typeTone`, which maps sub-task, high-level and task all to `neutral`. `typeKind` itself has five outcomes, and each one picks a different glyph. So swapping the sub-task and level checks, or changing `level >= 1` to `> 1`, would stay green.",
+      "evidence": ":2425-2426 assert only `'neutral'` for a sub-task and for level 1. client/src/components/ui/JiraTypeIcon.tsx:15-25 draws a different path for each of `subtask`, `high`, `bug`, `story` and `task`. `grep -rlw typeKind test` finds no file, and no test renders `JiraTypeIcon` or checks its path.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "test/jira/jira-lib.test.ts",
+          "v": "b113e2949adf7fb2aa9f21df2419874b9db16ca6"
+        },
+        {
+          "path": "client/src/components/ui/JiraTypeIcon.tsx",
+          "v": "c7d5ad65d3162d9a01becd976e3b078109356125"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-16",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/runs/runs-mode.test.ts",
+      "line": 10,
+      "claim": "Mirror-case gap on the stored-mode guard. The test \"accepts exactly the three modes\" checks only 'runs', 'watchdog' and 'ticks', but the union now has four members. Nothing asserts `isRunsMode('settings') === true`, so a guard that drops 'settings' (for example a hard-coded three-item list replacing the `RUNS_MODES.includes` call) would pass every test. With that change, `useRunsMode`'s persisted store (client/src/hooks/useRunsMode.ts:23) would quietly send someone who left the page on Settings back to 'runs'.",
+      "evidence": "client/src/lib/runs-mode.ts:35 `RUNS_MODES = ['runs', 'watchdog', 'ticks', 'settings']`; test lines 11-13 call isRunsMode only on runs/watchdog/ticks; line 25 pins the array but never runs the guard on 'settings'.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "test/runs/runs-mode.test.ts",
+          "v": "2b48dc8d367550c014443b9bfd928adb095d230f"
+        },
+        {
+          "path": "client/src/lib/runs-mode.ts",
+          "v": "aaa557e4e3d9ad319a09c7b4f602341454129e80"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-17",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/orchestrator/pause-control.test.ts",
+      "line": 81,
+      "claim": "Mirror-case gap on how readPauseRequest reads `kind`. `kind` is passed through only when it is 'stop' or 'pause'. Any other value is dropped so the file reads as a pause instead of being refused (server/src/orchestrator/pause-control.util.ts:139). No test writes a control file with an unrecognised `kind`, and the only well-formed read case (:81) has no `kind` at all. So a change that refuses the whole file, which turns a hand-edited request into no request, would stay green.",
+      "evidence": "In pause-control.test.ts, `kind` appears only in the writer's expectation (:136-139). No test anywhere writes a `kind` other than 'stop' or 'pause' (grep finds none), and test/agents/agents-stop.test.ts only round-trips the two valid words.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "test/orchestrator/pause-control.test.ts",
+          "v": "2238d90ae1203ccd3ab1f0e98515d460afb1ed92"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-1",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 22,
+      "claim": "The doc says `.env` \"matters for six things\" (host ports, project tree, dispatch, GitHub token, Jira credentials, GitLab) but leaves out `BM_MACHINE_NAME`, which each machine must set in its board's `.env` so a PR card can link to the session that opened it",
+      "evidence": "unchanged since last report: .env.example:156-167 tells every machine to set its own `BM_MACHINE_NAME`, docker-compose.yml:141 passes it through, and docs/subsystems/skills.md:301 says to set it in the board's `.env`. development.md never mentions it, and its six-item list is still at line 22.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md",
+          "v": "de2ad631fdcb951c854a6882de46f10ad6b62f48"
+        },
+        {
+          "path": "docker-compose.yml"
+        },
+        {
+          "path": "docs/subsystems/skills.md",
+          "v": "260cfa18b374089b93cf0e7478184e1886633437"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-44",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 470,
+      "claim": "The doc says the Jira chip \"holds the in-flight set, so `syncing…` survives a close and reopen\" and lists the per-board sweep as the chip's alone. Since #796 that state lives in a shared module store, and the Board page's new band `Sync now` presses the same sweep, but jira.md describes neither",
+      "evidence": "The `git diff 73b5a6c..HEAD` of client/src/components/JiraChip.tsx deletes the chip's own `sweeping`/`refused` state and replaces it with `useJiraBoardSweeps()`/`sweepJiraBoard`, and its header now reads \"The in-flight board sweeps live in `useJiraBoardSweeps`, not here … the Board page's own `Sync now` presses the same sweep\". JiraBoardView.tsx adds a `Sync now` Chip that calls `sweepJiraBoard(board.id, reload)`. jira.md:166 still calls `POST /api/jira/boards/sweep` \"the chip's per-board `now`\", and jira.md mentions no Board-page `Sync now` anywhere. jira.md's sync sources cover only server/src/jira, so its stamp still reads `current`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md",
+          "v": "c896721bb4d1b17ed809cde794148de1c79bc7b2"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-4",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 432,
+      "claim": "The `BM_MACHINE_NAME` row still gives the default as `<user>@<host>`, calls that value the origin-stamp label, and says the server reads the variable \"only\" for Release claim",
+      "evidence": "Unchanged since last report. `skills/backlog/tools/origin-stamp.mjs:19` `MACHINE = /^[A-Za-z0-9._-]{1,64}$/` rejects `@`, and line 43 passes raw `env.BM_MACHINE_NAME` with no host fallback. `server/src/agents/dashboards/dashboards.service.ts:151` also reads it for every `GET /api/dashboards`, so \"only\" is false.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "3edb36bd4a64af86c5e36bbc68e750962c654c68"
+        },
+        {
+          "path": "skills/backlog/tools/origin-stamp.mjs",
+          "v": "1c70a722ef485c0bf78561e6623e5d7b4311d991"
+        },
+        {
+          "path": "server/src/agents/dashboards/dashboards.service.ts",
+          "v": "d61a4ca4b94e2a3a5548991f2a1a8623f12ea0a8"
+        }
+      ]
+    },
+    {
+      "id": "F-20261214T164743-309b554-1",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/board.md",
+      "line": 365,
+      "claim": "The run detail sheet is said to draw \"the items in pipeline order\", each with its queue/preflight lead, but #791 moves never-worked items to the bottom and gives them a plain `not run` lead",
+      "evidence": "Unchanged since last report. `client/src/lib/run-detail.ts:244` wraps the row sources in `notRunLast(...)` (lines 100-101 sort `isNotRun` rows last). `client/src/components/runs/RunDetail.tsx:580-584` draws `not run` in place of the `queue <span>` lead for those rows.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/board.md",
+          "v": "cd4d7ee6f5a4041281be7afc344e52bd6e6da900"
+        },
+        {
+          "path": "client/src/lib/run-detail.ts",
+          "v": "b831ab56aac689775b37c2d733ccfa148c0aedf1"
+        },
+        {
+          "path": "client/src/components/runs/RunDetail.tsx",
+          "v": "1f1047e9c39e2816a05624e50a86237127bc2c77"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-45",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/invariants.md",
+      "line": 4116,
+      "claim": "Says the only ways a person forces an `off` board's sweep are a board save or \"the chip popover's per-board `now` (`POST /api/jira/boards/sweep`)\", but since #796 the Board page band's `Sync now` posts the same route",
+      "evidence": "`client/src/components/jira/JiraBoardView.tsx:342-353` adds a `Sync now` Chip whose onClick is `sweepJiraBoard(board.id, reload)`. `client/src/hooks/useJiraBoardSweeps.ts:42-44` sends `postJson('/api/jira/boards/sweep', { id })`. The doc never names the band, so it misses one of the two surfaces that mark a board `forced`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/invariants.md",
+          "v": "1617e3e3b72969276616a496fa4a9e02e9648d18"
+        },
+        {
+          "path": "client/src/components/jira/JiraBoardView.tsx",
+          "v": "81a6d287d41f26473d4bad4bb67e8eddf281d628"
+        },
+        {
+          "path": "client/src/hooks/useJiraBoardSweeps.ts",
+          "v": "91a269be5b7492a042f6561e162e37f59b42c0c0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-46",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/api.md",
+      "line": 281,
+      "claim": "Calls `/boards/sweep` \"the chip's per-board `now`\" as if the chip were its only caller, but the Board page band's `Sync now` (#796) calls it too",
+      "evidence": "`client/src/components/jira/JiraBoardView.tsx:350` `onClick={() => sweepJiraBoard(board.id, reload)}`. `client/src/hooks/useJiraBoardSweeps.ts:5-7` says the store is \"read by every surface that offers it: the shell Jira chip's per-board icons and the Board page band's `Sync now`\".",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/api.md",
+          "v": "c00353791ef9ad7d44ddd122279060d275854a2e"
+        },
+        {
+          "path": "client/src/components/jira/JiraBoardView.tsx",
+          "v": "81a6d287d41f26473d4bad4bb67e8eddf281d628"
+        },
+        {
+          "path": "client/src/hooks/useJiraBoardSweeps.ts",
+          "v": "91a269be5b7492a042f6561e162e37f59b42c0c0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-47",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/api.md",
+      "line": 282,
+      "claim": "Says `/mentions/sweep` \"checks now behind the same 409/429 refusals as the board sweep\", but the board sweep (`/boards/sweep`, named on the line above) has no 409-not-armed or 429 refusal",
+      "evidence": "`server/src/jira/jira-write.controller.ts:128-129` says a `/boards/sweep` click \"inside a 429 window spends no call and is not refused\". The route throws only 400 (line 140), 404 (line 143) and the config 503/409. The 409/429 pair is the site-wide `/sweep`'s (lines 118-119), which `mentions.controller.ts:95-96` mirrors.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/api.md",
+          "v": "c00353791ef9ad7d44ddd122279060d275854a2e"
+        },
+        {
+          "path": "server/src/jira/jira-write.controller.ts",
+          "v": "24452ddba903676ea7edcda24d8c69dd02724728"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-48",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 568,
+      "claim": "The `agents/` layout row says the finding checker \"confirms or refutes a fix-driving finding\", but since #799 it also checks `[risk]` clean claims, approve verdicts included, which README.md:83-85 itself says",
+      "evidence": "`agents/backlog-finding-checker.md:9-11`: \"one per fresh Critical or Important finding and one per checkable `[risk]` claim, on an `approve` verdict and a `fix` one alike\". `skills/backlog-review/tools/review.mjs` `collectClaims` and the `claimFindings` block turn a refuted claim into an Important finding. The README now says two different things about what the agent does.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "3edb36bd4a64af86c5e36bbc68e750962c654c68"
+        },
+        {
+          "path": "agents/backlog-finding-checker.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-5",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "CLAUDE.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: agents/backlog-finding-checker.md, agents/backlog-reviewer.md, client/src/components/JiraChip.tsx, client/src/components/jira/JiraBoardView.tsx, client/src/components/jira/JiraLaneBoard.tsx (+48 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "CLAUDE.md",
+          "v": "9de22f4d1e1b1be13170874d67a1f1ea203674af"
+        }
+      ],
+      "key": "docs-sync:CLAUDE.md"
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-6",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: agents/backlog-finding-checker.md, agents/backlog-reviewer.md, client/src/components/JiraChip.tsx, client/src/components/jira/JiraBoardView.tsx, client/src/components/jira/JiraLaneBoard.tsx (+29 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "3edb36bd4a64af86c5e36bbc68e750962c654c68"
+        }
+      ],
+      "key": "docs-sync:README.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-2",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 1,
+      "claim": "over its readme budget: 576/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "3edb36bd4a64af86c5e36bbc68e750962c654c68"
+        }
+      ],
+      "key": "docs-budget:README.md"
+    },
+    {
+      "id": "F-20261215T200522-371a133-49",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: agents/backlog-finding-checker.md, agents/backlog-reviewer.md, skills/backlog-review/SKILL.md, skills/backlog-review/references/procedure.md, skills/backlog-review/tools/review.mjs (+2 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/overview.md",
+          "v": "367168f7aa7a488a4690f4af3e4271f322f0ee5d"
+        }
+      ],
+      "key": "docs-sync:docs/overview.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-3",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 1,
+      "claim": "over its overview budget: 279/150 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/overview.md",
+          "v": "367168f7aa7a488a4690f4af3e4271f322f0ee5d"
+        }
+      ],
+      "key": "docs-budget:docs/overview.md"
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-8",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/api.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: server/src/hub/hub-widgets.ts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/api.md",
+          "v": "c00353791ef9ad7d44ddd122279060d275854a2e"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/api.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-4",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/api.md",
+      "line": 1,
+      "claim": "over its subsystem budget: 778/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/api.md",
+          "v": "c00353791ef9ad7d44ddd122279060d275854a2e"
+        }
+      ],
+      "key": "docs-budget:docs/subsystems/api.md"
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-9",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/board.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/JiraChip.tsx, client/src/components/jira/JiraBoardView.tsx, client/src/components/jira/JiraLaneBoard.tsx, client/src/components/jira/JiraRunMenu.tsx, client/src/components/runs/RunDetail.tsx (+21 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/board.md",
+          "v": "cd4d7ee6f5a4041281be7afc344e52bd6e6da900"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/board.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-5",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/board.md",
+      "line": 1,
+      "claim": "over its subsystem budget: 895/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/board.md",
+          "v": "cd4d7ee6f5a4041281be7afc344e52bd6e6da900"
+        }
+      ],
+      "key": "docs-budget:docs/subsystems/board.md"
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-10",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/invariants.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: agents/backlog-finding-checker.md, agents/backlog-reviewer.md, client/src/components/JiraChip.tsx, client/src/components/jira/JiraBoardView.tsx, client/src/components/jira/JiraLaneBoard.tsx (+48 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/invariants.md",
+          "v": "1617e3e3b72969276616a496fa4a9e02e9648d18"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/invariants.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-6",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/invariants.md",
+      "line": 1,
+      "claim": "over its subsystem budget: 5481/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/invariants.md",
+          "v": "1617e3e3b72969276616a496fa4a9e02e9648d18"
+        }
+      ],
+      "key": "docs-budget:docs/subsystems/invariants.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-7",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/jira.md",
+      "line": 1,
+      "claim": "over its subsystem budget: 873/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/jira.md",
+          "v": "c896721bb4d1b17ed809cde794148de1c79bc7b2"
+        }
+      ],
+      "key": "docs-budget:docs/subsystems/jira.md"
+    },
+    {
+      "id": "F-20261210T160040-064e3fa-11",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/releases.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/styles.css",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "docs/subsystems/releases.md",
+          "v": "97c6bd6c3794fe24a8b997e68c7d9a8f20266dd3"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/releases.md"
+    },
+    {
+      "id": "F-20261215T200522-371a133-50",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/skills.md",
+      "line": 1,
+      "claim": "not verified since 73b5a6c; its sources changed",
+      "evidence": "docs-sync: stale; changed: agents/backlog-finding-checker.md, agents/backlog-reviewer.md, skills/backlog-review/SKILL.md, skills/backlog-review/references/procedure.md, skills/backlog-review/tools/review.mjs (+2 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/skills.md",
+          "v": "260cfa18b374089b93cf0e7478184e1886633437"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/skills.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-8",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/skills.md",
+      "line": 1,
+      "claim": "over its subsystem budget: 509/300 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/subsystems/skills.md",
+          "v": "260cfa18b374089b93cf0e7478184e1886633437"
+        }
+      ],
+      "key": "docs-budget:docs/subsystems/skills.md"
+    },
+    {
+      "id": "F-20261214T164743-309b554-9",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/development.md",
+      "line": 1,
+      "claim": "over its workflow budget: 205/200 prose lines",
+      "evidence": "docs-sync: over-budget; keep contracts, decisions and ops facts",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-14",
+      "cited": [
+        {
+          "path": "docs/workflows/development.md",
+          "v": "de2ad631fdcb951c854a6882de46f10ad6b62f48"
+        }
+      ],
+      "key": "docs-budget:docs/workflows/development.md"
+    },
+    {
+      "id": "F-20261215T200522-371a133-51",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/jira/JiraBoardSheet.tsx",
+      "line": 391,
+      "claim": "RootSearch's network-failure branch sets the error but leaves the matches popover open on the previous term's results, so a user who edited the term can still pick a stale issue for a different query",
+      "evidence": "the !res.ok branch (382-385) calls setError then setOpen(false), but the catch at 390-391 only calls setError('the search failed — the server did not answer'), so `open` stays true and the old `matches` remain pickable under the failure message",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/jira/JiraBoardSheet.tsx",
+          "v": "d7f3cc42d1d58e7b0fd832f7d1f1de71e64062a7"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-52",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog/tools/drift-lib.mjs",
+      "line": 18,
+      "claim": "`parseGroomedAtFooter` misses the `bm:groomed-at` footer in a tracker body that has CRLF line endings. GitHub stores an issue body edited in its web UI with CRLF. So after anyone edits the issue there, `drift` and the orchestrator's gate stop using the groom anchor and fall back to `created:`. They then report the item `drifted` with every commit since capture, and backlog-execute's SKILL.md:299 makes the session re-check every plan step against the code.",
+      "evidence": "`FOOTER_LINE = /^<!-- bm:groomed-at ([0-9a-f]{7,64}) -->[ \\t]*$/m` runs on the raw body, and the `\\r` before `\\n` blocks the `$` match. `stripGroomedAtFooter` (line 33) does normalise CRLF before its own match, which shows the file expects CRLF bodies, but the parser does not. The raw `/api/items/body` text reaches it with nothing in between: at orchestrate.mjs:2293 and backlog.mjs:2750. Nothing in server/src/tracker or server/src/items normalises `\\r\\n`. planDrift (lines 182-188) then anchors on `rev-list --before=<created>`.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/drift-lib.mjs",
+          "v": "53815ceac02794845e1c61666638cc803e7a9b60"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-53",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/runs/TickMonitor.tsx",
+      "line": 64,
+      "claim": "Runs › Ticks says the server cannot be reached every time the page opens, before the first GET has answered",
+      "evidence": "`if (data === null)` shows \"Could not reach the tick history\" without checking `error`, and `data` stays null until fetchTicks resolves (useTicks.ts:44-52), so each mount briefly reports a false outage. WatchdogMonitor.tsx:170 does the same on `status === null`. The settings cards get this right: TickGroup.tsx:67 and WatchdogGroup.tsx:190 use `SettingsLoadRow failed={error !== null}` and show \"Loading\" instead",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/runs/TickMonitor.tsx",
+          "v": "379a42f6dfc9912aa6a434d16dd5cd156325df61"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-54",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/runs/TickMonitor.tsx",
+      "line": 141,
+      "claim": "A failed Reset can show its error under a different project's row, which breaks the header's promise (lines 32-34) to show it \"under THAT row alone\"",
+      "evidence": "`failure={lastReset === p.root ? saveError : null}`, but saveError is one slot for the whole hook (useTicks.ts:61-71) and onReset sets lastReset as each click happens (line 53). Click Reset on A, then on B while A is still in flight. A's POST rejects, setSaveError(A's message) runs, and lastReset is already B, so A's refusal appears under B. If B succeeds first and A rejects afterwards, the stale error still lands under B",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "client/src/components/runs/TickMonitor.tsx",
+          "v": "379a42f6dfc9912aa6a434d16dd5cd156325df61"
+        }
+      ]
+    },
+    {
+      "id": "F-20261215T200522-371a133-55",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/items/sources/github.source.ts",
+      "line": 528,
+      "claim": "A losing claimant does not check whether `deleteComment` succeeded, then calls `forgetComment` anyway. If the DELETE fails (network error, 5xx or 403), its claim comment stays live on GitHub while the local cache drops it. A later claimant then finds that orphan as a live, lower-id claim and gets a conflict for up to the stale window (15 min).",
+      "evidence": "`await this.client.deleteComment(repo, mine.id, { token }); this.poller.forgetComment(repo, mine.id);` runs with no status check. The winner/stale-release path checks `edited.status === 200` before it absorbs a result, but this delete path has no equivalent.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-15",
+      "cited": [
+        {
+          "path": "server/src/items/sources/github.source.ts",
+          "v": "56e05f84149bc97d9d3e3d7138ee9ced643ab953"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-39",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog/tools/backlog.mjs",
+      "line": 2745,
+      "claim": "In a tracker project, `move <id> done --outcome` with the file path missing, or with the flag misspelled (`--outcom f.md`), still closes the issue. It closes with no Outcome comment and exits 0. On a tracker that comment is the only place the verification record can go, so it is lost with nothing said.",
+      "evidence": "`outcomeFile = argv[i + 1]` is taken with no check that a value is there, and any other token is ignored without a word. Then `if (outcomeFile) payload.outcome = readTextFile(...)` (line 2758) skips the outcome when it is undefined, and `apiPost('state', payload)` closes the issue anyway. Other flags in the same file go through `readTextFile` exactly so that \"none of them silently sends an empty body\" (line 972).",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog/tools/backlog.mjs",
+          "v": "04fd9136a0a9f98bd92fe80867a0c7141580453c"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-40",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/src/orchestrator/orchestrator.service.ts",
+      "line": 411,
+      "claim": "`runs()` treats every entry under `orchHome()` as a project dir, so the machine-wide `usage-hold.json` that `orchestrate.mjs` keeps in the same directory triggers a `run.json ... is unreadable` warning on every runs poll, forever",
+      "evidence": "The loop at 399-403 reads `join(root, name, 'run.json')` for every `readdirSync(root)` entry with no `isDirectory` filter. `usage-hold.util.ts:22` and `orchestrate.mjs:5924` both put `usage-hold.json` directly in `orchHome()`, and nothing deletes it (the only writer is the `renameSync` at orchestrate.mjs:6007). After the first usage-limit hold, each 5 s `runs()` call hits ENOTDIR and logs `orchestrator: run.json for \"usage-hold.json\" is unreadable or not valid JSON, skipping`. `archive()` warns the same way through `readOneRunAsync`, so the server log fills with a false corruption warning.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "server/src/orchestrator/orchestrator.service.ts",
+          "v": "54f3f0bde13eda2648dfc38ab292c2e2784856a0"
+        }
+      ]
+    },
+    {
+      "id": "F-20261210T122521-7b97e6c-41",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "skills/backlog-execute/tools/low-risk.mjs",
+      "line": 78,
+      "claim": "`isBookkeeping` drops every path under `backlog/` from the low-risk classification, including the config files `backlog/verify.json` and `backlog/source.json`, so a branch that changes them can still be called low-risk and auto-merged",
+      "evidence": "`classify` filters with `!isBookkeeping(entry)` (line 83) before the binary, deny, docs and test rules run, and the rule matches anything starting with `backlog/`. `backlog/verify.json` is the list of verification commands that orchestrate.mjs reads (1725, 6441). Scenario: a session removes a check from `backlog/verify.json` and edits a README. The diff is classified `{lowRisk:true, category:'docs'}`, and with `lowRiskAutoMerge` on it merges without review.",
+      "failureScenario": "",
+      "verification": "re-checked by its auditor",
+      "status": "resolved",
+      "firstSeen": "2026-12-10",
+      "cited": [
+        {
+          "path": "skills/backlog-execute/tools/low-risk.mjs",
+          "v": "7b3a9c769b931aaff140ae99c64cc61abc2d8e22"
+        }
+      ]
+    }
+  ],
+  "cost": {
+    "agents": 37,
+    "auditors": {
+      "inputTotal": 106381879,
+      "input": 2440,
+      "cacheRead": 101461402,
+      "cacheCreation": 4918037,
+      "output": 462930,
+      "messages": 1220
+    },
+    "skeptics": {
+      "inputTotal": 248999,
+      "input": 16,
+      "cacheRead": 214609,
+      "cacheCreation": 34374,
+      "output": 3008,
+      "messages": 8
+    }
+  },
+  "state": {
+    "basis": [
+      "20260906T000000-nogit",
+      "20261015T000000-nogit",
+      "20261015T000001-nogit",
+      "20261024T000000-nogit",
+      "20261031T000000-nogit",
+      "20261123T000000-nogit",
+      "20261129T000000-nogit",
+      "20261205T154112-11f01ec",
+      "20261209T201954-a724999",
+      "20261209T204836-002be80",
+      "20261210T122521-7b97e6c",
+      "20261210T144140-870e04c",
+      "20261210T150732-1986933",
+      "20261210T160040-064e3fa",
+      "20261214T164743-309b554",
+      "20261215T200522-371a133"
+    ],
+    "overall": {
+      "grade": "A",
+      "score": 93,
+      "heldBy": null
+    },
+    "dims": {
+      "architecture": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 94,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 7,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 517,
+        "readShare": 0.085,
+        "changedSince": 0
+      },
+      "fe-be": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 96,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 5,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 482,
+        "readShare": 0.131,
+        "changedSince": 0
+      },
+      "tests": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 85,
+        "grade": "B",
+        "C": 0,
+        "I": 0,
+        "M": 19,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 793,
+        "readShare": 0.105,
+        "changedSince": 0
+      },
+      "docs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 82,
+        "grade": "B",
+        "C": 0,
+        "I": 0,
+        "M": 24,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 13,
+        "readShare": 0.692,
+        "changedSince": 0
+      },
+      "bugs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 96,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 5,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 517,
+        "readShare": 0.28,
+        "changedSince": 0
+      },
+      "security": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 100,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 0,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 517,
+        "readShare": 0.031,
+        "changedSince": 0
+      },
+      "runtime": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 90,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 12,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 518,
+        "readShare": 0.208,
+        "changedSince": 0
+      },
+      "db": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 98,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 2,
+        "runId": "20261215T200522-371a133",
+        "commit": "371a13383c9f90d16e59e38deb0cc0add8d342c4",
+        "tier": "deep",
+        "inScope": 517,
+        "readShare": 0.046,
+        "changedSince": 0
+      }
+    }
+  }
+}
