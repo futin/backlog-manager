@@ -77,9 +77,13 @@ const SYNC_OFF = 'sync is off for futin/x — turn it on in GitHub › Settings'
 describe('checkTally', () => {
   const counts = (total: number, failing: number, running: number) => ({ checkCounts: { total, failing, running } });
 
-  it("sizes the checks word with GitHub's counts: the failing part, the running part, or all of them", () => {
+  it("sizes the checks word with GitHub's counts: the failing part, the finished part while checks run, or all of them", () => {
     expect(checkTally(pr({ checks: 'failure', ...counts(7, 2, 3) }))).toEqual({ count: '2 of 7', noun: 'checks' });
-    expect(checkTally(pr({ checks: 'pending', ...counts(7, 0, 3) }))).toEqual({ count: '3 of 7', noun: 'checks' });
+    // Pending counts the FINISHED checks (total less running), so it climbs toward the total; nothing finished yet is still `0 of 3`.
+    expect(checkTally(pr({ checks: 'pending', ...counts(7, 0, 3) }))).toEqual({ count: '4 of 7', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'pending', ...counts(3, 0, 1) }))).toEqual({ count: '2 of 3', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'pending', ...counts(3, 0, 3) }))).toEqual({ count: '0 of 3', noun: 'checks' });
+    expect(checkTally(pr({ checks: 'pending', ...counts(1, 0, 1) }))).toEqual({ count: '0 of 1', noun: 'check' });
     expect(checkTally(pr({ checks: 'success', ...counts(7, 0, 0) }))).toEqual({ count: '7', noun: 'checks' });
     // The part that is the whole drops the `of`, and one check is singular.
     expect(checkTally(pr({ checks: 'failure', ...counts(2, 2, 0) }))).toEqual({ count: '2', noun: 'checks' });
@@ -89,7 +93,7 @@ describe('checkTally', () => {
 
   it('says the bare word when the counts are missing or do not back it', () => {
     expect(checkTally(pr({ checks: 'failure', checkCounts: null }))).toBeNull();
-    // A rollup PENDING on a required check that does not exist yet: nothing is running, so `0 of 3 running` would contradict the word.
+    // A rollup PENDING on a required check that does not exist yet: nothing is running, so `3 of 3 done` would contradict the word.
     expect(checkTally(pr({ checks: 'pending', ...counts(3, 0, 0) }))).toBeNull();
     expect(checkTally(pr({ checks: 'failure', ...counts(3, 0, 1) }))).toBeNull();
     expect(checkTally(pr({ checks: 'success', ...counts(0, 0, 0) }))).toBeNull();

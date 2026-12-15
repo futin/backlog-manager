@@ -40,7 +40,8 @@ function checksCell(pr: PullRequestRow): TrackValue {
     case 'failure':
       return { tone: 'bad', word: tally ? `${tally.count} failing` : 'failing' };
     case 'pending':
-      return { tone: 'run', word: tally ? `${tally.count} running` : 'running' };
+      // The tally counts the FINISHED checks while any run (`2 of 3 done`), so the number climbs; with no tally the bare word still says why it waits.
+      return { tone: 'run', word: tally ? `${tally.count} done` : 'running' };
     case 'unknown':
       return { tone: 'na', word: 'unknown' };
     default:

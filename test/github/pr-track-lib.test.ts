@@ -19,7 +19,7 @@ describe('Checks cell', () => {
   it.each([
     ['success', { checks: 'success', checkCounts: { total: 9, failing: 0, running: 0 } }, 'ok', '9 passed'],
     ['failure', { checks: 'failure', checkCounts: { total: 9, failing: 2, running: 1 } }, 'bad', '2 of 9 failing'],
-    ['pending', { checks: 'pending', checkCounts: { total: 9, failing: 1, running: 3 } }, 'run', '3 of 9 running'],
+    ['pending', { checks: 'pending', checkCounts: { total: 9, failing: 1, running: 3 } }, 'run', '6 of 9 done'],
     ['unknown', { checks: 'unknown' }, 'na', 'unknown'],
     ['none', { checks: 'none' }, 'na', 'no checks'],
     ['failure, no counts', { checks: 'failure', checkCounts: null }, 'bad', 'failing'],
