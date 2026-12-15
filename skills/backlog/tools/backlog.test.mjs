@@ -3295,6 +3295,32 @@ test('backlog-reviewer runs a bounded git-history lens over deleted or rewritten
   assert.ok(text.includes('`git history: <n> hunks checked`'), 'the `## Checked and clean` record of the git-history lens is gone')
 })
 
+// #799: the two leaks a replay of 20 reviews found — a clean claim about a risk path nobody read twice, and a test called a pin that a one-token mutation of
+// the code would leave green. `review.mjs merge` reads the `[risk]` tag, so its spelling and its cap are a contract, not a style.
+test('backlog-reviewer tags risk-path clean claims and runs a test-mutation lens', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  const CHECK_RULES = [
+    ['The risk-path rule', 'the rule is named'],
+    ['`[risk]`', 'a risk-path clean claim carries the tag merge reads'],
+    ['all of nothing', 'the empty case is walked explicitly'],
+    ['at most 3 per group', 'the cap on tagged claims'],
+    ['a refuted one becomes an Important finding', 'what a wrong clean claim costs'],
+    ['The test-mutation lens', 'the lens is named'],
+    ['sibling field or set', 'the sibling-field mutation'],
+    ['swapped an order or a comparison\'s operands', 'the swapped-order mutation'],
+    ['dropped the filter or guard', 'the dropped-filter mutation'],
+    ['on an empty input', 'the empty-input mutation'],
+    ['`mutation lens: <n> pinned rules checked`', 'the record that the lens ran'],
+    ['`mutation lens: no test files in this group`', 'the record that the lens had nothing to run on'],
+  ]
+  for (const [needle, rule] of CHECK_RULES) {
+    assert.ok(checks.includes(needle), `backlog-reviewer.md lost the risk-claim or mutation-lens rule: ${rule} (${needle})`)
+  }
+  const text = flat(REVIEWER_MD)
+  assert.ok(text.includes('- <path>:<line> — [risk] <'), 'the Output contract lost the grammar of a [risk] entry')
+  assert.ok(text.includes('An untagged clean line is prose'), 'the Output contract no longer says an untagged clean line is not parsed')
+})
+
 test('backlog-reviewer gives itself no confidence score', () => {
   // #568 decided against a 0–100 confidence axis: #563's finding checker already gives each fresh Critical/Important an independent second look, and a
   // score the reviewer awards itself would be a weaker copy of that check. Bringing it back is a new decision, not a drift.
@@ -3586,6 +3612,11 @@ test('the review procedure dispatches every group in one message and retries cov
     ['--carried', "a re-review passes the other groups' reports as carried"],
     ['backlog-finding-checker', 'each new finding is checked by its own agent'],
     ['--checks', 'the second merge takes the check files'],
+    ['claims.json', 'the clean claims to check are read from the file merge wrote'],
+    ['kind: claim', 'a checker is told it was handed a clean claim'],
+    ['"claimsRefuted"', 'merge stdout counts the refuted clean claims'],
+    ['`approve` included', 'the check step runs on an approve too'],
+    ['.check-C<n>.md', 'a claim has its own check path'],
     ['## 4b', 'the check step sits between the retry and the re-review without renumbering §5'],
     ['Minor [<kind>]: <text>', 'an earlier Minor is dispatched with its kind and no anchor'],
     ['"minorByKind"', 'merge stdout counts Minors per kind'],
@@ -3619,6 +3650,9 @@ test('backlog-finding-checker confirms or refutes one finding and writes nothing
     ['never raise a new finding', 'the checker judges one claim and raises nothing new'],
     ['"I cannot tell" is `confirmed`', 'doubt keeps the finding'],
     ['Never write inside the worktree or the repo', 'the check file never lands in the diff under review'],
+    ['kind: claim', 'a clean claim is dispatched under its own kind'],
+    ['Checking a clean claim', 'the polarity of a claim has its own section'],
+    ['names the input or state', 'a claim is refuted only with the input that makes it false'],
   ]
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `backlog-finding-checker.md lost the rule: ${rule} (${needle})`)

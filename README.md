@@ -80,8 +80,9 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 The plugin also ships two agents. `backlog-manager:backlog-reviewer` is the read-only reviewer `/backlog-orchestrate` dispatches before every merge, and
 `/backlog-execute` before it pushes in `--finish pr` mode. Those two, `/backlog-review` and a Jira Execute Run's review gate all go through one procedure
 (`skills/backlog-review/references/procedure.md`), which dispatches one reviewer per file group with the model and effort Settings › General › Reviewer picks,
-unless the launch overrides it. When a review asks for a fix, the same procedure sends each new Critical or Important finding to
-`backlog-manager:backlog-finding-checker`, which confirms it or refutes it against the code; a refuted finding becomes a Minor and no longer drives the fix.
+unless the launch overrides it. The same procedure then sends each new Critical or Important finding, and each clean claim about a risky path (tagged `[risk]`),
+to `backlog-manager:backlog-finding-checker`, which confirms it or refutes it against the code. A refuted finding becomes a Minor and no longer drives the fix;
+a refuted claim becomes an Important finding, even on a review that had approved.
 
 ### Orchestrator runs
 

@@ -261,7 +261,9 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
 - `agents/` — the plugin's own agents, one file each, discovered from this root-level directory by Claude Code's own convention. Currently two:
   `backlog-reviewer.md`, dispatched one per file group by `skills/backlog-review/references/procedure.md` — which `backlog-orchestrate` follows before every
   merge, `backlog-execute` before a `pr`-mode push, a Jira Execute Run before its transition, and `/backlog-review` on any checkout — and
-  `backlog-finding-checker.md`, dispatched by the same procedure's §4b, one per new code-located Critical or Important finding, to confirm or refute it.
+  `backlog-finding-checker.md`, dispatched by the same procedure's §4b, one per new code-located Critical or Important finding, to confirm or refute it — and
+  one per clean claim the reviewer tagged `[risk]`, on an approve too, where a refuted claim becomes an Important finding; the reviewer also runs a
+  test-mutation lens over its group's test files (#799).
 - `.claude/rules/` — the path-scoped files, injected into a session the moment it reads a file under their `paths:` glob. Each is the ONE home of the
   mechanism text for the rules scoped to its paths; CLAUDE.md keeps the cross-cutting rules' headlines, `docs/subsystems/invariants.md` the reasoning. Guarded
   by `test/guards/claude-rules.test.ts`: bullets only, each anchored at most once, one home per linked rule, CLAUDE.md's headlines byte-equal with their rule-file

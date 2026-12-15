@@ -94,6 +94,9 @@ From `merge`'s stdout and nothing else — never the report body:
 - the verdict;
 - the Critical and Important lines exactly as `merge` printed them, resolved to their `path:line`, plus how many were `unanchored`, how many findings the
   check refuted (`refuted`), and `unchecked` when non-zero;
+- when `claims` is non-empty or `claimsOverCap` is above zero, the clean claims the reviewers tagged `[risk]`:
+  `clean claims: <claimsChecked> checked, <claimsRefuted> refuted[, <claimsUnchecked> unchecked][, <claimsOverCap> over cap]`, each bracketed part only when
+  non-zero. A refuted claim is already one of the Important lines above, so never list it twice;
 - the Minor line, from stdout only: `Minor: <minor> open (bug <a>, test <b>, docs <c>, trivial <d>)` from `minorByKind`, and when `minorCarried` is above
   zero, `— <minorCarried> carried from earlier rounds (<minorUntouched> in files this round did not touch, so not re-reviewed; none dropped),
   <minorResolved> resolved`. The wording may differ; the numbers, and that an untouched Minor was not re-reviewed rather than dropped, may not. A finding

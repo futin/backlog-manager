@@ -610,6 +610,8 @@ function selectMode(top, state, base, head, mergeBase) {
 
 // Where `merge` leaves a review's merged open findings, beside its manifest; `--previous` reads them from there.
 export const findingsPath = (manifestPath) => `${manifestPath}.findings.json`;
+// Where `merge` leaves the `[risk]` clean claims of the round (#799), beside the findings; the procedure's §4b reads the ones to check from there.
+export const claimsPath = (manifestPath) => `${manifestPath}.claims.json`;
 
 // The previous round's manifest and its merged findings. Either one unreadable is exit 1: a re-review that silently lost the previous round's findings
 // would approve an item whose findings nobody re-checked, and `merge` always writes the findings file, even as `[]`.
@@ -754,6 +756,10 @@ function scopeCommand(args) {
 // The check pass (#558): stdout's `check` lists this run's fresh code-located Critical/Important findings, the procedure dispatches one
 // `backlog-finding-checker` per id, and a second `merge` with the same arguments plus `--checks` demotes every finding a checker refuted to Minor — so one
 // wrong finding can no longer cost a fix loop, while the record of it survives in the report.
+//
+// The same pass covers the opposite mistake (#799): a reviewer's "this is fine" about a risk path, which nobody read twice. A `[risk]` entry under
+// `## Checked and clean` is a claim; stdout's `claims` lists the ones to check, on an `approve` as on a `fix`, and one a checker refutes becomes an Important
+// finding. Doubt leaves both a finding and a claim as the reviewer wrote them, so the check only ever changes what it can prove.
 
 const MERGE_OPTIONS = ['--manifest', '--out', '--state', '--retry'];
 const MERGE_LISTS = ['--reports', '--carried', '--fallback', '--checks'];
@@ -808,15 +814,16 @@ function groupNumber(file) {
   return Number(match[1]);
 }
 
-// `<report>.check-F<n>.md` is the checker's verdict on finding F<n>. The suffix names the finding the way `.g<n>.md` names a group.
+// `<report>.check-F<n>.md` is the checker's verdict on finding F<n>, `.check-C<n>.md` on clean claim C<n>. The suffix names what was checked the way
+// `.g<n>.md` names a group.
 function checkId(file) {
-  const match = /\.check-(F\d+)\.md$/.exec(file);
-  if (!match) throw new Error(`${file} is not a check file: expected a name ending in .check-F<n>.md`);
+  const match = /\.check-([FC]\d+)\.md$/.exec(file);
+  if (!match) throw new Error(`${file} is not a check file: expected a name ending in .check-F<n>.md or .check-C<n>.md`);
   return match[1];
 }
 
 // What one checker decided: `{ result: 'confirmed' | 'refuted', evidence }`, or null when the file is missing or its first `check:` line says neither.
-// Null is read by the caller as confirmed-and-unchecked — a checker that died must never weaken a review.
+// Null is read by the caller as confirmed-and-unchecked — a checker that died must never weaken a review, nor invent a finding out of a clean claim.
 function parseCheck(file) {
   let text;
   try {
@@ -888,6 +895,29 @@ function parseFinding(lines, severity) {
   return { severity, path: p, line, kind: tag ? tag[1].toLowerCase() : 'bug', text: tag ? text.slice(tag[0].length) : text, anchor };
 }
 
+// A clean claim about a risk path (#799): an entry of `## Checked and clean` whose text, after its optional location, starts with the reviewer's `[risk]` tag.
+// Every other entry of that section is prose for the person and yields null. The finding grammar is reused, so a claim is located and anchored the same way.
+//
+// A finding whose location the parser cannot read (a path with a space, a line range) survives with the location left in its text. A claim has to be
+// recognised first, and the tag then no longer leads the text — so the tag is also looked for right after a separator, and whatever precedes it is read as a
+// location more loosely. What is not one stays in the text. A claim dropped here would read as one that was checked.
+const RISK_TAG = /^\[risk\]\s+/i;
+const LED_RISK_TAG = new RegExp(`^(.+?)(?:${SEPARATOR})\\[risk\\]\\s+(.*)$`, 'is');
+const LOOSE_LOCATION = /^(.+):(\d+)(?:[-–]\d+)?$/;
+// How many tagged claims of ONE report are checked. The reviewer is told the same number; this is what holds when it tags more.
+const RISK_CLAIMS_PER_REPORT = 3;
+function parseClaim(lines) {
+  const entry = parseFinding(lines, 'Claim');
+  if (entry === null) return null;
+  const { path: p, line, text, anchor } = entry;
+  if (RISK_TAG.test(text)) return { path: p, line, text: text.replace(RISK_TAG, ''), anchor };
+  const led = LED_RISK_TAG.exec(text);
+  if (!led) return null;
+  const location = line === null ? LOOSE_LOCATION.exec(unquote(led[1].trim())) : null;
+  if (location) return { path: unquote(location[1]), line: Number(location[2]), text: led[2], anchor };
+  return { path: p, line, text: `${led[1]} — ${led[2]}`, anchor };
+}
+
 // What one report says. `covered` is every path its `## Coverage` lists as clean or findings (an honest `not reviewed` is NOT coverage).
 function parseReport(file) {
   let text;
@@ -910,7 +940,8 @@ function parseReport(file) {
     const match = new RegExp(`^(\\S+)(?:${SEPARATOR})(resolved|open)\\b`, 'i').exec(e[0]);
     if (match) marks.set(unquote(match[1]), match[2].toLowerCase());
   }
-  return { covered, verdict, critical: found('critical', 'Critical'), important: found('important', 'Important'), minor: found('minor', 'Minor'), marks };
+  const claims = entries(secs.get('checked') ?? []).map(parseClaim).filter(Boolean);
+  return { covered, verdict, critical: found('critical', 'Critical'), important: found('important', 'Important'), minor: found('minor', 'Minor'), marks, claims };
 }
 
 const where = (f) => (f.path === null ? '' : f.line === null ? f.path : `${f.path}:${f.line}`);
@@ -995,6 +1026,22 @@ function dedupe(findings) {
   return out.map(({ texts, removed, ...f }) => (texts ? { ...f, text: texts.join(' / ') } : f));
 }
 
+// Every `[risk]` claim of the round, in report order, each with the status it has before any check: `unchecked` with an id `C<n>` when a checker can be sent
+// to it, else `over cap` or `no location` with a null id — listed all the same, because a claim dropped in silence would read as one that was checked.
+function collectClaims(manifest, reports) {
+  const claims = [];
+  let next = 1;
+  for (const r of reports) {
+    r.claims.forEach((claim, i) => {
+      // Without a path there is no file to read the quote from, and resolving would only mark the text `(unanchored)`.
+      const { path: p, line, text, anchor, unanchored } = claim.path === null ? claim : resolveAnchors(manifest, [claim])[0];
+      const status = i >= RISK_CLAIMS_PER_REPORT ? 'over cap' : p === null ? 'no location' : 'unchecked';
+      claims.push({ id: status === 'unchecked' ? `C${next++}` : null, path: p, line, text, anchor, status, unanchored: unanchored === true });
+    });
+  }
+  return claims;
+}
+
 function mergeCommand(args) {
   const { options, lists } = parseMergeArgs(args);
   const manifestFile = path.resolve(options.get('--manifest'));
@@ -1045,16 +1092,41 @@ function mergeCommand(args) {
   // Only fresh findings with a location are checked: an earlier one was checked the round it was raised, and an item-level one (path null) is judged
   // against the item, not the code, which is the reviewer's group-1 lens and nothing a checker reading the tree can refute.
   const check = fresh.filter((f) => f.path !== null).map((f) => f.id);
+  // Clean claims come from the same reports new findings do: a `--carried` report's were checked the round it ran. Sorted by group, not by command line, so
+  // an id means the same claim in the merge that lists it and in the merge that reads its check.
+  const claimReports = [...reports].filter(([n, r]) => rerunGroups.has(n) && r).sort(([a], [b]) => a - b).map(([, r]) => r).concat(retry ?? []);
+  const claims = collectClaims(manifest, claimReports);
+  const claimIds = claims.filter((c) => c.id !== null).map((c) => c.id);
   const checks = new Map();
+  const claimChecks = new Map();
   for (const file of lists.get('--checks')) {
     const id = checkId(file);
-    if (!check.includes(id)) throw new Error(`${file}: ${id} is not a finding this merge checks`);
-    if (checks.has(id)) throw new Error(`${file}: ${id} is checked twice`);
-    checks.set(id, parseCheck(file));
+    const [known, into, kind] = id.startsWith('C') ? [claimIds, claimChecks, 'claim'] : [check, checks, 'finding'];
+    if (!known.includes(id)) throw new Error(`${file}: ${id} is not a ${kind} this merge checks`);
+    if (into.has(id)) throw new Error(`${file}: ${id} is checked twice`);
+    into.set(id, parseCheck(file));
   }
   const checked = [...checks.values()].filter(Boolean).length;
   const refutedIds = new Set([...checks].filter(([, c]) => c?.result === 'refuted').map(([id]) => id));
-  const survivors = fresh.filter((f) => !refutedIds.has(f.id));
+  for (const c of claims) {
+    const result = claimChecks.get(c.id)?.result;
+    if (result) c.status = result === 'refuted' ? 'refuted' : 'holds';
+  }
+  // A refuted claim is a finding nobody raised: the reviewer called the path right and the checker showed the input that makes it wrong. Its id follows the
+  // fresh ones, so no `F` id the check pass was dispatched under ever moves, and it joins `survivors` — which is what keeps `allRefuted` below from turning
+  // the review into an approve.
+  const claimFindings = claims
+    .filter((c) => c.status === 'refuted')
+    .map((c) => ({
+      id: `F${next++}`,
+      severity: 'Important',
+      path: c.path,
+      line: c.line,
+      text: `refuted clean claim: ${c.text} — ${claimChecks.get(c.id).evidence}`,
+      anchor: c.anchor,
+      ...(c.unanchored ? { unanchored: true } : {}),
+    }));
+  const survivors = [...fresh.filter((f) => !refutedIds.has(f.id)), ...claimFindings];
   const demoted = fresh
     .filter((f) => refutedIds.has(f.id))
     .map((f) => ({ ...f, severity: 'Minor', text: `refuted by check: ${f.text} — ${checks.get(f.id).evidence}`, evidence: checks.get(f.id).evidence }));
@@ -1102,12 +1174,25 @@ function mergeCommand(args) {
   const saysFix = survivors.length || stillOpen.length || emptyFix.length || (rerunSaysFix && !allRefuted);
   const verdict = uncovered.length ? 'incomplete' : saysFix ? 'fix' : 'approve';
 
-  const checkSummary = lists.get('--checks').length ? { checked, refuted: refutedIds.size, unchecked: check.length - checked, demoted } : null;
+  const hasChecks = lists.get('--checks').length > 0;
+  const claimsChecked = [...claimChecks.values()].filter(Boolean).length;
+  const claimCounts = { claimsChecked, claimsRefuted: claimFindings.length, claimsUnchecked: hasChecks ? claimIds.length - claimsChecked : 0 };
+  const refutedClaims = claims.filter((c) => c.status === 'refuted').map((c) => ({ id: c.id, evidence: claimChecks.get(c.id).evidence }));
+  const checkSummary = hasChecks
+    ? {
+        checked,
+        refuted: refutedIds.size,
+        unchecked: check.length - checked,
+        refutations: [...demoted, ...refutedClaims],
+        claimCounts: claimIds.length ? claimCounts : null,
+      }
+    : null;
   const open = [...stillOpen, ...survivors];
-  const report = renderReport({ manifest, verdict, uncovered, reviewFiles, fresh: survivors, marked, minorOpen, fallbacks, emptyFix, checkSummary });
+  const report = renderReport({ manifest, verdict, uncovered, reviewFiles, fresh: survivors, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims });
   const out = path.resolve(options.get('--out'));
   writeAtomic(out, report);
   writeAtomic(findingsPath(manifestFile), `${JSON.stringify(open, null, 2)}\n`);
+  writeAtomic(claimsPath(manifestFile), `${JSON.stringify(claims.map(({ unanchored: _, ...c }) => c), null, 2)}\n`);
 
   // The state only ever records a COMPLETE review: after an incomplete one the files nobody read must still be in the next increment.
   const stateFile = options.has('--state') ? path.resolve(options.get('--state')) : manifest.statePath ?? null;
@@ -1127,7 +1212,9 @@ function mergeCommand(args) {
     minorResolved,
   };
   const counts = { checked, refuted: refutedIds.size, unchecked: checkSummary?.unchecked ?? 0 };
-  process.stdout.write(`${JSON.stringify({ verdict, mode: manifest.mode, uncovered, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts })}\n`);
+  const claimKeys = { claims: claimIds, ...claimCounts, claimsOverCap: claims.filter((c) => c.status === 'over cap').length };
+  const summary = { verdict, mode: manifest.mode, uncovered, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts, ...claimKeys };
+  process.stdout.write(`${JSON.stringify(summary)}\n`);
   for (const f of survivors) process.stdout.write(`${oneLine(f)}\n`);
   for (const f of stillOpen) process.stdout.write(`${oneLine(f)} (earlier)\n`);
   return 0;
@@ -1135,7 +1222,7 @@ function mergeCommand(args) {
 
 // The merged report, in the shape retro and the agent file already agree on: a `verdict:` line, then `## Critical` / `## Important`. The `## Coverage`
 // section of this report is for the person reading it; it is never parsed back.
-function renderReport({ manifest, verdict, uncovered, reviewFiles, fresh, marked, minorOpen, fallbacks, emptyFix, checkSummary }) {
+function renderReport({ manifest, verdict, uncovered, reviewFiles, fresh, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims }) {
   const out = [`verdict: ${verdict}`, ''];
   out.push(`mode: ${manifest.mode} (from ${manifest.from ?? 'n/a'} to ${manifest.to})`);
   if (manifest.modeReason) out.push(`modeReason: ${manifest.modeReason}`);
@@ -1155,9 +1242,13 @@ function renderReport({ manifest, verdict, uncovered, reviewFiles, fresh, marked
   const skipped = manifest.files.filter((f) => f.decision === 'skip');
   if (skipped.length) out.push('', 'skipped:', ...skipped.map((f) => `- ${f.path} — ${f.reason}`));
   if (checkSummary) {
-    out.push('', '## Checks', '', `${checkSummary.checked} checked, ${checkSummary.refuted} refuted, ${checkSummary.unchecked} unchecked`);
-    for (const f of checkSummary.demoted) out.push(`- ${f.id} — refuted — ${f.evidence}`);
+    const c = checkSummary.claimCounts;
+    const claimCounts = c ? `; claims: ${c.claimsChecked} checked, ${c.claimsRefuted} refuted, ${c.claimsUnchecked} unchecked` : '';
+    out.push('', '## Checks', '', `${checkSummary.checked} checked, ${checkSummary.refuted} refuted, ${checkSummary.unchecked} unchecked${claimCounts}`);
+    for (const f of checkSummary.refutations) out.push(`- ${f.id} — refuted — ${f.evidence}`);
   }
+  // For the person only, like `## Coverage`: which risk paths the reviewers called right, and what became of each claim. Nothing parses it back.
+  out.push('', '## Claims', '', ...(claims.length ? claims.map((c) => `- ${c.id ?? '—'} — ${c.status} — ${where(c) || '(no location)'} — ${c.text}`) : ['none']));
   const list = (severity) => {
     const mine = fresh.filter((f) => f.severity === severity);
     if (mine.length === 0) return ['none'];
