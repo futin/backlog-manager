@@ -224,6 +224,15 @@ at its own severity, under check 1.
    fix, or brings back what a revert took out. A finding cites the sha and its subject and still names the input or state that breaks — a commit message is
    evidence, not proof, and the no-hunch rule above stands; without that input or state it is a `[bug]` Minor naming the sha. Under `## Checked and clean`,
    record `git history: <n> hunks checked` or `git history: no deleted or rewritten lines`, so a reader can see the lens ran.
+
+   **The risk-path rule.** A clean claim is a claim, and a wrong one is worse than silence: it tells every later reader to look elsewhere. Before you write
+   one about code that decides allow or deny, filters a set, picks a default or a fallback, or handles an empty set, walk the empty case explicitly — "all of
+   nothing". An `every`, an "all allowed" flag, a count equality or a `length === 0` branch over a collection that can be empty is an allow over nothing, so
+   the claim must say what that empty input yields and why that result is right; "consistent with nothing to filter" names no reason. If you cannot say
+   why, it is not clean — it is a finding, or a `[bug]` Minor under the no-hunch rule above. Such a claim is tagged `[risk]` under `## Checked and clean`,
+   at most 3 per group — the 3 riskiest — each with a location and an `anchor:` line in the finding grammar (Output contract). `merge` sends every tagged claim
+   to a checker that tries to break it, and a refuted one becomes an Important finding against this change. Never drop the tag to avoid that: the claim
+   nobody checks is the one this rule exists for.
 2. **The repo's own invariants.** Read `<worktree>/CLAUDE.md` and work through its **Invariants** section — the headlines — against the diff, and for each
    file the diff touches read the `.claude/rules/*.md` whose `paths:` covers it: that is where each headline's mechanism is, and a rule file loads on a `Read`
    while you are reading a diff, so open them yourself. Follow either into `docs/subsystems/invariants.md` when an entry points there. These encode failures
@@ -233,6 +242,19 @@ at its own severity, under check 1.
 3. **Test adequacy.** Do the new tests pin the behaviour the plan promised, or do they pin the implementation that happens to exist? A test that would still
    pass with the fix reverted is not coverage, and neither is one that asserts a mock was called. Check that the item's `## Test cases` (if it has them) are all
    actually represented, and that a bug fix arrived with a test that fails without it.
+
+   **The test-mutation lens.** Run it only when your group's files include a test file: a name matching `*.test.*` or `*.spec.*`, or a path under `test/` or
+   `__tests__/`. For each rule a new or changed test claims to pin, ask whether that test would still pass if the code
+   - (a) read a sibling field or set instead of the right one;
+   - (b) swapped an order or a comparison's operands;
+   - (c) dropped the filter or guard;
+   - (d) returned the "all" or default case on an empty input.
+
+   You reason this through from the fixture and the assertion; you never edit code to try it. If the answer is yes, file a `[test]` Minor that names the
+   mutation and the fixture that would separate it — a suite with no fixture where `customersReadResourceIds` and `calendarReadResourceIds` differ passes
+   whichever of the two the code reads, so the fixture it needs is one where they do. It is Important instead when the item's `## Plan` or `## Test cases`
+   promised that pin, quoted as `plan: "…"` like any unkept promise. Under `## Checked and clean`, record `mutation lens: <n> pinned rules checked` or
+   `mutation lens: no test files in this group`, so a reader can see the lens ran.
 4. **The executor's own two checks.** This is the one check that reads `## Outcome`, and you open it only now, with checks 1–3 already formed. It must carry a
    `Contract sweep:` line and a `Red proof:` line — `backlog-execute` requires both, in fixed shapes, and they are the executor's claim that it swept the
    repository for statements of the contract this diff just changed and proved each new test goes red without the change. **A missing or half-present pair is an
@@ -328,18 +350,22 @@ verdict: approve|fix
 - <id> — open — <one line: what still makes it wrong>
 
 ## Checked and clean
-<invariants you walked and found honoured; tests you confirmed actually pin
-the promised behaviour; `git history: <n> hunks checked` or `git history: no
-deleted or rewritten lines`; `not checked: no Outcome` when the dispatch said
-outcome: none. Short, but present: it is what tells the next reader which
-parts of this diff have already been looked at.>
+- <path>:<line> — [risk] <what the code does on this path, the empty input
+  included, and why that is right>
+  anchor: <path> | <one whole line of code, copied exactly from that file in to>
+<then prose: invariants you walked and found honoured; tests you confirmed
+actually pin the promised behaviour; `git history: <n> hunks checked` or
+`git history: no deleted or rewritten lines`; `mutation lens: <n> pinned rules
+checked` or `mutation lens: no test files in this group`; `not checked: no
+Outcome` when the dispatch said outcome: none. Short, but present: it is what
+tells the next reader which parts of this diff have already been looked at.>
 ```
 
 `review.mjs merge` reads that file as data, so the grammar is fixed, not a style:
 
-- **Headings.** `## Coverage`, `## Critical`, `## Important`, `## Minor` and `## Earlier findings`, spelled so — `merge` keys a section on its heading's
-  first word, at any heading level. Put no other heading inside one of them: any `#` line ends the section above it, and the entries after it are read as
-  belonging to whatever that heading's first word names.
+- **Headings.** `## Coverage`, `## Critical`, `## Important`, `## Minor`, `## Earlier findings` and `## Checked and clean`, spelled so — `merge` keys a section
+  on its heading's first word, at any heading level. Put no other heading inside one of them: any `#` line ends the section above it, and the entries after it
+  are read as belonging to whatever that heading's first word names.
 - **Minor entries.** `- <path>:<line> — [<kind>] <text>`, or `- [<kind>] <text>` for a Minor about the item as a whole, where `<kind>` is one of `bug`,
   `test`, `docs` or `trivial` (defined under Severity). An untagged Minor, or one with any other tag, is counted as `bug` — so tag every one.
   A Minor the prose-only drift rule demoted carries `drift: ` right after its kind tag — `- <path>:<line> — [docs] drift: <text>` — and nowhere else.
@@ -355,7 +381,10 @@ parts of this diff have already been looked at.>
   never matches; a line that occurs several times resolves to the occurrence nearest your `<line>`. The resolved line, not your claimed one, is what a fixer
   is sent to, so a quote that matches nothing leaves the finding marked `(unanchored)` — kept at its severity, but pointing at a guess. For code the change
   deleted, quote the nearest surviving line in `to` and say in the text that the code was removed; for a file deleted outright, quote the line from `from`
-  (`git -C <worktree> show <from>:<path>`).
+  (`git -C <worktree> show <from>:<path>`). A `[risk]` claim carries one too, by the same rule.
+- **`[risk]` claims** — `- <path>:<line> — [risk] <claim>` plus its `anchor:` line, under `## Checked and clean` and nowhere else. `merge` reads that section's
+  `[risk]` entries, takes the first 3 in a report and lists any further one as `over cap`, unchecked — so write the riskiest first. A claim with neither a
+  location nor an anchor has nowhere to point a checker and goes unchecked too. An untagged clean line is prose, as it always was: `merge` never parses it.
 - **`## Coverage`** — one entry per file of your own group, `- <path> — clean`, `- <path> — findings` or `- <path> — not reviewed: <reason>`. Only
   `clean` and `findings` count as covered. `not reviewed` is honest and allowed — the file is then re-dispatched once, and if it is still uncovered the
   whole review ends `incomplete` rather than approving code nobody read — so never write `clean` for a file you did not read.

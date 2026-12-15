@@ -446,8 +446,8 @@ step that classifies them, every time — the line between the two classes is th
 anything is pushed — read only when the prompt sends the session there.
 
 `skills/backlog-review/references/procedure.md` is the other way round: not a rare branch of one skill but the one description of how any change is reviewed —
-scope, dispatch every group in one message, merge, one coverage retry, a check of each new finding, and the `--previous` re-review a fix loop uses. `/backlog-review`, orchestrate's §7 and
-execute's `pr`-mode §7 each follow it with their own parameters, so the three reviews cannot drift apart.
+scope, dispatch every group in one message, merge, one coverage retry, a check of each new finding and `[risk]` clean claim, and the `--previous` re-review a
+fix loop uses. `/backlog-review`, orchestrate's §7 and execute's `pr`-mode §7 each follow it with their own parameters, so the three reviews cannot drift apart.
 
 ### `agents/`
 
@@ -462,11 +462,15 @@ and its `## Outcome` last, for the contract-sweep, red-proof and `Verify <n>:` l
 on a change offered as done Critical), so the executor's own verdict cannot anchor the review; quotes the plan line, as
 `plan: "…"`, in every unkept-promise finding; files an observable behaviour change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never
 Critical or Important on that ground; and runs two named lenses inside its correctness check — a silent-failure lens over every hunk, and a git-history lens
-(`git log -L` against the merge base, at most 5 hunks per group) over the lines the change deletes or rewrites, looking for an undone fix (#568).
-`backlog-finding-checker.md` (Sonnet, read-only) is the procedure's §4b: once `merge` says `fix`, one checker per new code-located Critical or Important finding reads that one claim against `to` and writes
-`check: confirmed` or `check: refuted` plus one line of evidence; a second `merge --checks` demotes every refuted finding to a Minor that keeps its record,
-drops it from the findings `--previous` hands on, and lets the verdict approve once nothing else holds it at `fix` (#558). A checker that wrote nothing
-readable leaves its finding confirmed. Both are published only because `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) names `agents` alongside `skills/`.
+(`git log -L` against the merge base, at most 5 hunks per group) over the lines the change deletes or rewrites, looking for an undone fix (#568). A clean claim
+about a path that decides allow/deny, filters a set, or handles a default or an empty set is tagged `[risk]`, at most 3 per group, so it gets checked like a
+finding; and a test-mutation lens asks of each rule a new or changed test claims to pin whether a one-step mutation of the code would leave that test green
+(#799). `backlog-finding-checker.md` (Sonnet, read-only) is the procedure's §4b: after `merge`, one checker per new code-located Critical or Important finding
+reads that one statement against `to` and writes `check: confirmed` or `check: refuted` plus one line of evidence; a second `merge --checks` demotes every
+refuted finding to a Minor that keeps its record, drops it from the findings `--previous` hands on, and lets the verdict approve once nothing else holds it at
+`fix` (#558). One checker per `[risk]` clean claim runs in the same pass, on an `approve` as well as a `fix`, and a refuted claim becomes a new Important
+finding that holds the verdict at `fix` (#799). A checker that wrote nothing readable leaves its finding confirmed and its claim standing. Both are published
+only because `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) names `agents` alongside `skills/`.
 
 ## Interfaces
 

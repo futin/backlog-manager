@@ -1,8 +1,8 @@
 # The review procedure
 
-The one description of how a change is reviewed: scope → dispatch every group → merge → one coverage retry → check each new finding → result. `/backlog-review`,
-`backlog-orchestrate` §7 and `backlog-execute`'s `pr`-mode §7 all follow this file with their own parameters, and none of them describes dispatch itself —
-three copies of these steps would drift into three different reviews. Read it in full before the first review of a session.
+The one description of how a change is reviewed: scope → dispatch every group → merge → one coverage retry → check each new finding and `[risk]` clean claim →
+result. `/backlog-review`, `backlog-orchestrate` §7 and `backlog-execute`'s `pr`-mode §7 all follow this file with their own parameters, and none of them
+describes dispatch itself — three copies of these steps would drift into three different reviews. Read it in full before the first review of a session.
 
 A reference file is read with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in: replace it in any command copied from here with the absolute
 path the calling SKILL.md's own commands show (the plugin root is the directory that holds `skills/`). Every command below calls the tool as
@@ -87,16 +87,20 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" merge --mani
 
 Its stdout is the only part of the review that enters this session's context: one JSON line,
 `{"verdict":…,"mode":…,"uncovered":[…],"unanchored":n,"stillOpen":n,"minor":n,"minorByKind":{"bug":n,"test":n,"docs":n,"trivial":n},`
-`"minorCarried":n,"minorUntouched":n,"minorResolved":n,"check":[…],"checked":n,"refuted":n,"unchecked":n}`, then one line per Critical/Important finding as
+`"minorCarried":n,"minorUntouched":n,"minorResolved":n,"check":[…],"checked":n,"refuted":n,"unchecked":n,`
+`"claims":[…],"claimsChecked":n,"claimsRefuted":n,"claimsUnchecked":n,"claimsOverCap":n}`, then one line per Critical/Important finding as
 `<path>:<line> — <Severity>: <text>` (earlier findings still open end `(earlier)`). `stillOpen` counts earlier Critical/Important findings only. `minor` is
 every open Minor in the merged report, fresh and carried, a finding the check refuted included (as a `bug`); `minorByKind` splits it by kind;
 `minorCarried` is how many of those came from earlier rounds, `minorUntouched` the part of that carried without a reviewer (their file was not re-reviewed
 this round), and `minorResolved` how many earlier Minors a reviewer marked resolved or whose file this increment deleted. Minors never print a line of
 their own. The verdict is `approve`, `fix` or `incomplete`; `merge` computed it, so never re-derive it from a report. `check` lists the ids of this run's
 fresh Critical/Important findings that have a location — what §4b checks — and is `[]` when there are none; the three counts stay `0` until §4b's merge.
-Exit `1` (a bad argument, an unreadable manifest, a report not named `.g<n>.md`, a check file not named `.check-F<n>.md`) is named on stderr: stop and hand
-it to the caller. Do not read the merged report or a group report into context — the one exception is the caller reading the `## Minor` entries of the
-kinds a person chose to fix (each entry carries its `[<kind>]` tag) from the merged report.
+`claims` lists what §4b checks besides `check`: the ids (`C<n>`) of the clean claims the reviewers tagged `[risk]`, at most 3 per report, `[]` when there
+are none. It can be non-empty on an `approve`. `claimsOverCap` counts the tagged claims past that cap, which nothing checks; the other three claim counts
+stay `0` until §4b's merge.
+Exit `1` (a bad argument, an unreadable manifest, a report not named `.g<n>.md`, a check file not named `.check-F<n>.md` or `.check-C<n>.md`) is named on
+stderr: stop and hand it to the caller. Do not read the merged report or a group report into context — the one exception is the caller reading the `## Minor`
+entries of the kinds a person chose to fix (each entry carries its `[<kind>]` tag) from the merged report.
 
 ## 4. One coverage retry
 
@@ -107,26 +111,34 @@ stayed with their groups.
 Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`. Its stdout replaces the first one. Still `incomplete`
 after that is the result — there is no second retry; the caller says so with the uncovered files.
 
-## 4b. Check each new finding
+## 4b. Check each new finding and each clean claim
 
-A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after two. So before the verdict
-stands, each new finding gets a second, cheaper look. Run this after the last `merge` of §3/§4 when its JSON says `"verdict":"fix"` and `check` is non-empty;
-skip it for `approve`, for `incomplete`, and for an empty `check`.
+A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after two. It judges its own clean
+claims too, and a wrong one about a risk path ships the defect with a note saying somebody looked. So before the verdict stands, each new finding and each
+`[risk]` claim gets a second, cheaper look. Run this after the last `merge` of §3/§4 when `check` or `claims` is non-empty and the verdict is not
+`incomplete` — `approve` included, since an approve is exactly the verdict a wrong clean claim hides behind. Skip it only for `incomplete`, and when both
+lists are empty.
 
-Read the checked findings out of the findings file `merge` wrote beside the manifest — only those ids, never the report:
+Read the findings to check out of the findings file `merge` wrote beside the manifest, and the claims out of the claims file beside it — only those ids, never
+the report. Skip the line whose id list is empty:
 
 ```bash
 node -e 'const ids=new Set(process.argv[2].split(","));for(const f of JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")))if(ids.has(f.id))console.log(JSON.stringify(f))' <manifest path>.findings.json <check ids, comma-separated>
+node -e 'const ids=new Set(process.argv[2].split(","));for(const c of JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")))if(ids.has(c.id))console.log(JSON.stringify(c))' <manifest path>.claims.json <claims ids, comma-separated>
 ```
 
-Dispatch one `backlog-manager:backlog-finding-checker` per id, **all of them in one message**, never in the background — the same rule as §2, and wait for
-every one inside this turn. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id; `finding` — the finding as
-`<path>:<line> — <severity>: <text>`, exactly as `merge` printed it; `anchor` — its `anchor`, or `none`; and `check path` — `<report>` with `.md` replaced
-by `.check-<id>.md`. No `model` or `effort` parameters: the agent's own frontmatter fixes its model.
+Dispatch one `backlog-manager:backlog-finding-checker` per id, findings and claims together, **all of them in one message**, never in the background — the same
+rule as §2, and wait for every one inside this turn. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id;
+`finding` — the finding as `<path>:<line> — <severity>: <text>`, exactly as `merge` printed it; `anchor` — its `anchor`, or `none`; and `check path` —
+`<report>` with `.md` replaced by `.check-F<n>.md`, `F<n>` being the id. A claim's dispatch is the same with four differences: `kind: claim`, written so;
+`finding id` — its `C<n>`; `finding` — the claim as `<path>:<line> — Claim: <text>`; and `check path` ending `.check-C<n>.md`. Without `kind: claim` the agent
+reads the claim as a finding and its answer means the opposite. No `model` or `effort` parameters: the agent's own frontmatter fixes its model.
 
 Then run `merge` again with exactly the last merge's arguments plus `--checks <every check path>`. A refuted finding is demoted to a `bug` Minor in the merged report
 and drops out of stdout, of the findings file `--previous` reads, and of the verdict; a checker that wrote nothing readable leaves its finding confirmed and
-counted `unchecked`. Its stdout replaces the previous one and is what §Result hands back. One check pass per review — there is no retry.
+counted `unchecked`. A refuted claim becomes a new Important finding, `refuted clean claim: <claim> — <evidence>`: it prints as a finding line, joins the
+findings file, and turns an `approve` into a `fix`. A claim whose checker wrote nothing readable stands, counted in `claimsUnchecked`. A finding born this way
+is not checked again. Its stdout replaces the previous one and is what §Result hands back. One check pass per review — there is no retry.
 
 ## 5. Re-review after a fix
 

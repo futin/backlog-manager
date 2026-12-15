@@ -925,10 +925,12 @@ function mergeFixture({ groups, skipped = [], extra = {}, toFiles = null, fromFi
   return { dir, manifestPath, manifest, out: path.join(dir, 'task-1-1.md'), state: path.join(dir, 'state', 'branch.json') };
 }
 
-// A group report as a reviewer writes it. `coverage` lines are written verbatim after `- `.
-function reportFile(dir, name, { verdict = 'approve', coverage = [], critical = [], important = [], minor = [], earlier = null } = {}) {
+// A group report as a reviewer writes it. `coverage` lines are written verbatim after `- `; `checked` lines go verbatim under `## Checked and clean`, and
+// absent means the report has no such section.
+function reportFile(dir, name, { verdict = 'approve', coverage = [], critical = [], important = [], minor = [], earlier = null, checked = null } = {}) {
   const lines = [`verdict: ${verdict}`, '', '## Coverage', ...coverage.map((c) => `- ${c}`), '', '## Critical', ...critical, '', '## Important', ...important, '', '## Minor', ...minor];
   if (earlier) lines.push('', '## Earlier findings', ...earlier.map((e) => `- ${e}`));
+  if (checked) lines.push('', '## Checked and clean', ...checked);
   const file = path.join(dir, name);
   fs.writeFileSync(file, `${lines.join('\n')}\n`);
   return file;
@@ -955,7 +957,7 @@ test('coverage complete gives an empty uncovered list', () => {
   assert.deepEqual(r.summary, {
     verdict: 'approve', mode: 'full', uncovered: [], unanchored: 0, stillOpen: 0, minor: 0,
     minorByKind: { bug: 0, test: 0, docs: 0, trivial: 0 }, minorCarried: 0, minorUntouched: 0, minorResolved: 0,
-    check: [], checked: 0, refuted: 0, unchecked: 0,
+    check: [], checked: 0, refuted: 0, unchecked: 0, ...NO_CLAIMS,
   });
   assert.match(fs.readFileSync(fx.out, 'utf8'), /all 3 files covered/);
 });
@@ -1403,12 +1405,186 @@ test('--previous hands on only the findings the check left standing', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
+// Risk-path clean claims (#799): a `[risk]` entry under `## Checked and clean` is listed as `C<n>`, checked like a finding, and a refuted one becomes an
+// Important finding — on an approve too, which is where the replay of #798 lost a real defect.
+
+// A `[risk]` clean claim as a reviewer writes it, quoting `const x = <line>;`. `claimed` is the line it claims, off by default so the anchor must correct it.
+const riskEntry = (p, line, text, claimed = line + 1) => [`- ${p}:${claimed} — [risk] ${text}`, `  anchor: ${p} | const x = ${line};`];
+const claimsOf = (fx) => JSON.parse(fs.readFileSync(`${fx.manifestPath}.claims.json`, 'utf8'));
+const claimsSection = (text) => text.slice(text.indexOf('## Claims\n'), text.indexOf('## Critical'));
+const oneClaim = (fx, extra = {}) => reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), checked: riskEntry('a.mjs', 5, 'empty set denies'), ...extra });
+const claimCounts = (r) => [r.summary.claimsChecked, r.summary.claimsRefuted, r.summary.claimsUnchecked, r.summary.claimsOverCap];
+
+test('risk claims are listed with their resolved lines, and untagged clean lines stay prose', () => {
+  const fx = oneGroup();
+  const checked = [...riskEntry('a.mjs', 5, 'empty set denies'), '- git history: 2 hunks checked, zebra',
+    ...riskEntry('a.mjs', 9, 'default is deny').map((l) => l.replace('[risk]', '[RISK]'))];
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), checked })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.summary.verdict, r.summary.claims, r.summary.check, r.lines], ['approve', ['C1', 'C2'], [], []]);
+  assert.deepEqual(claimCounts(r), [0, 0, 0, 0]);
+  assert.deepEqual(claimsOf(fx), [
+    { id: 'C1', path: 'a.mjs', line: 5, text: 'empty set denies', anchor: 'a.mjs | const x = 5;', status: 'unchecked' },
+    { id: 'C2', path: 'a.mjs', line: 9, text: 'default is deny', anchor: 'a.mjs | const x = 9;', status: 'unchecked' },
+  ]);
+  const text = fs.readFileSync(fx.out, 'utf8');
+  assert.equal(claimsSection(text), '## Claims\n\n- C1 — unchecked — a.mjs:5 — empty set denies\n- C2 — unchecked — a.mjs:9 — default is deny\n\n');
+  assert.doesNotMatch(text, /zebra/);
+});
+
+test('a report past the cap of 3 risk claims lists the fourth as over cap', () => {
+  const fx = oneGroup();
+  const checked = [1, 2, 3, 4].flatMap((n) => riskEntry('a.mjs', n, `claim ${n}`));
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), checked })]);
+  assert.deepEqual([r.summary.claims, r.summary.claimsOverCap], [['C1', 'C2', 'C3'], 1]);
+  assert.deepEqual(claimsOf(fx)[3], { id: null, path: 'a.mjs', line: 4, text: 'claim 4', anchor: 'a.mjs | const x = 4;', status: 'over cap' });
+  assert.match(claimsSection(fs.readFileSync(fx.out, 'utf8')), /^- — — over cap — a\.mjs:4 — claim 4$/m);
+});
+
+test('the risk-claim cap is per report, and ids follow the group number', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'] }] });
+  const of = (p) => [1, 2, 3].flatMap((n) => riskEntry(p, n, `${p} ${n}`));
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), checked: of('a.mjs') });
+  const g2 = reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs'), checked: of('b.mjs') });
+  // Handed over in reverse, so an id taken from the command line's order would name the wrong claim.
+  const r = merge(fx, ['--reports', g2, g1]);
+  assert.deepEqual([r.summary.claims, r.summary.claimsOverCap], [['C1', 'C2', 'C3', 'C4', 'C5', 'C6'], 0]);
+  assert.deepEqual(claimsOf(fx).map((c) => c.text), ['a.mjs 1', 'a.mjs 2', 'a.mjs 3', 'b.mjs 1', 'b.mjs 2', 'b.mjs 3']);
+});
+
+test('a risk claim with no location and no anchor is not checkable', () => {
+  const fx = oneGroup();
+  const r = merge(fx, ['--reports', oneClaim(fx, { checked: ['- [risk] nothing to point at', ...riskEntry('a.mjs', 5, 'empty set denies')] })]);
+  assert.deepEqual([r.summary.claims, r.summary.claimsOverCap], [['C1'], 0]);
+  assert.deepEqual(claimsOf(fx).map((c) => [c.id, c.status, c.text]), [[null, 'no location', 'nothing to point at'], ['C1', 'unchecked', 'empty set denies']]);
+});
+
+test('a risk claim whose quote matches nothing is unanchored and still checkable', () => {
+  const fx = oneGroup();
+  const r = merge(fx, ['--reports', oneClaim(fx, { checked: ['- a.mjs:33 — [risk] empty set denies', '  anchor: a.mjs | nothing like this'] })]);
+  assert.deepEqual([r.summary.claims, r.summary.unanchored], [['C1'], 0]);
+  assert.deepEqual(claimsOf(fx).map((c) => [c.id, c.line, c.text]), [['C1', 33, 'empty set denies (unanchored)']]);
+});
+
+test('a carried report\'s risk claims are not listed, a retry report\'s are', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'], rerun: false }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  const checked = riskEntry('b.mjs', 7, 'fallback is deny');
+  const g2 = reportFile(fx.dir, 'task-1-0.g2.md', { coverage: clean('b.mjs'), checked });
+  const carried = merge(fx, ['--reports', g1, '--carried', g2]);
+  assert.equal(carried.status, 0, carried.stderr);
+  assert.deepEqual([carried.summary.claims, claimsOf(fx)], [[], []]);
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('b.mjs'), checked });
+  const retried = merge(fx, ['--reports', g1, '--carried', g2, '--retry', retry]);
+  assert.deepEqual([retried.summary.claims, claimsOf(fx).map((c) => c.line)], [['C1'], [7]]);
+});
+
+test('a report with no clean section has no risk claims', () => {
+  const fx = oneGroup();
+  const r = merge(fx, ['--reports', twoImportant(fx)]);
+  assert.deepEqual(Object.fromEntries(Object.keys(NO_CLAIMS).map((k) => [k, r.summary[k]])), NO_CLAIMS);
+  assert.deepEqual(claimsOf(fx), []);
+  assert.equal(claimsSection(fs.readFileSync(fx.out, 'utf8')), '## Claims\n\nnone\n\n');
+});
+
+test('two merges of the same reports give the same risk claims', () => {
+  const fx = oneGroup();
+  const g1 = oneClaim(fx);
+  const first = merge(fx, ['--reports', g1]);
+  const bytes = fs.readFileSync(`${fx.manifestPath}.claims.json`, 'utf8');
+  const second = merge(fx, ['--reports', g1]);
+  assert.deepEqual([first.summary.claims, second.summary.claims], [['C1'], ['C1']]);
+  assert.equal(fs.readFileSync(`${fx.manifestPath}.claims.json`, 'utf8'), bytes);
+});
+
+test('a refuted risk claim turns an approve into an Important finding', () => {
+  const fx = oneGroup();
+  const r = merge(fx, ['--reports', oneClaim(fx), '--checks', checkFile(fx, 'C1', 'refuted', 'a.mjs:6 allows when the list is []')]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.summary.verdict, 'fix');
+  assert.deepEqual(claimCounts(r), [1, 1, 0, 0]);
+  assert.deepEqual([r.summary.check, r.summary.checked, r.summary.refuted, r.summary.unchecked], [[], 0, 0, 0]);
+  const text = 'refuted clean claim: empty set denies — a.mjs:6 allows when the list is []';
+  assert.deepEqual(r.lines, [`a.mjs:5 — Important: ${text}`]);
+  const open = [{ id: 'F1', severity: 'Important', path: 'a.mjs', line: 5, text, anchor: 'a.mjs | const x = 5;' }];
+  assert.deepEqual(openOf(fx), open);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fx.state, 'utf8')).open, open);
+  assert.equal(claimsOf(fx)[0].status, 'refuted');
+  const report = fs.readFileSync(fx.out, 'utf8');
+  assert.match(report, /## Checks\n\n0 checked, 0 refuted, 0 unchecked; claims: 1 checked, 1 refuted, 0 unchecked\n- C1 — refuted — a\.mjs:6 allows/);
+  assert.match(report, /## Important\n\n- a\.mjs:5 — refuted clean claim: empty set denies/);
+});
+
+test('a confirmed risk claim holds and leaves the approve standing', () => {
+  const fx = oneGroup();
+  const r = merge(fx, ['--reports', oneClaim(fx), '--checks', checkFile(fx, 'C1', 'confirmed')]);
+  assert.deepEqual([r.summary.verdict, r.lines, claimCounts(r)], ['approve', [], [1, 0, 0, 0]]);
+  assert.equal(claimsOf(fx)[0].status, 'holds');
+});
+
+test('a missing or garbled check file leaves its risk claim standing, unchecked', () => {
+  for (const file of [checkPath, (fx, id) => checkFile(fx, id, 'maybe')]) {
+    const fx = oneGroup();
+    const r = merge(fx, ['--reports', oneClaim(fx), '--checks', file(fx, 'C1')]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.summary.verdict, r.lines, claimCounts(r)], ['approve', [], [0, 0, 1, 0]]);
+    assert.equal(claimsOf(fx)[0].status, 'unchecked');
+  }
+});
+
+test('a check file for a risk claim this merge does not list, or for one listed twice, exits 1 and writes nothing', () => {
+  const fx = oneGroup();
+  const g1 = oneClaim(fx);
+  const noClaimsFile = (label) => assert.ok(!fs.existsSync(`${fx.manifestPath}.claims.json`), `${label}: wrote the claims file`);
+  const c9 = checkFile(fx, 'C9', 'refuted');
+  const r = merge(fx, ['--reports', g1, '--checks', c9]);
+  assertMergeRefused(fx, r, 'C9 is not a claim this merge checks', 'unknown id');
+  assert.ok(r.stderr.includes(c9), r.stderr);
+  noClaimsFile('unknown id');
+  const c1 = checkFile(fx, 'C1', 'refuted');
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, '--checks', c1, c1]), 'C1 is checked twice', 'twice');
+  noClaimsFile('twice');
+});
+
+test('a refuted finding beside a refuted risk claim: the finding is demoted, the claim still makes fix', () => {
+  const fx = oneGroup();
+  const g1 = oneClaim(fx, { verdict: 'fix', coverage: ['a.mjs — findings'], important: importantEntry('a.mjs', 1, 'one') });
+  const r = merge(fx, ['--reports', g1, '--checks', checkFile(fx, 'F1', 'refuted', 'guard at a.mjs:3'), checkFile(fx, 'C1', 'refuted', 'a.mjs:6 allows')]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.summary.verdict, r.summary.check, r.summary.refuted, r.summary.claimsRefuted], ['fix', ['F1'], 1, 1]);
+  assert.deepEqual(r.lines, ['a.mjs:5 — Important: refuted clean claim: empty set denies — a.mjs:6 allows']);
+  assert.deepEqual(openOf(fx).map((f) => f.id), ['F2']);
+  assert.deepEqual(minorOf(fx).map((f) => [f.kind, f.text]), [['bug', 'refuted by check: one — guard at a.mjs:3']]);
+});
+
+test('a refuted unfiltered-allow claim over zero resources reaches the next --previous round as an earlier Important', () => {
+  const numbered = Array.from({ length: 10 }, (_, i) => `const x = ${i + 1};`).join('\n');
+  const repo = repoWith({}, { 'a.mjs': `${numbered}\n` });
+  const s = scope(repo, ['--mode', 'full']);
+  assert.equal(s.status, 0, s.stderr);
+  const dir = path.dirname(s.out);
+  const fx = { dir, manifestPath: s.out, out: path.join(dir, 'task-1-1.md'), state: path.join(dir, 'state', 'branch.json') };
+  const claim = 'zero resources yields calendarReadAllAllowed (0 === 0), an unfiltered allow, consistent with nothing to filter';
+  const evidence = 'a.mjs:4 skips the filter for a booking of a contact in a branch with no resources, read by an app call without EVENTS READ';
+  const r = merge(fx, ['--reports', oneClaim(fx, { checked: riskEntry('a.mjs', 4, claim) }), '--checks', checkFile(fx, 'C1', 'refuted', evidence)]);
+  assert.equal(r.status, 0, r.stderr);
+  const text = `refuted clean claim: ${claim} — ${evidence}`;
+  assert.deepEqual(r.lines, [`a.mjs:4 — Important: ${text}`]);
+  write(repo, 'a.mjs', `${numbered}\nconst y = 1;\n`);
+  commitAll(repo, 'fix');
+  const next = scope(repo, ['--previous', s.out]);
+  assert.equal(next.status, 0, next.stderr);
+  assert.deepEqual(next.manifest.groups.flatMap((grp) => grp.earlier).map((f) => [f.id, f.severity, f.path, f.line, f.text]), [['F1', 'Important', 'a.mjs', 4, text]]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
 // Minor kinds and the carry (#531). A Minor carries a kind — bug, test, docs, trivial — that `merge` counts and renders per kind, and an incremental review
 // and a `--previous` fix-loop round (#589) carry earlier rounds' open Minors forward through the state instead of dropping them.
 
 const ZERO_CARRY = { minorCarried: 0, minorUntouched: 0, minorResolved: 0 };
-// What a merge run without `--checks` adds to the summary after the Minor counts (#558).
-const NO_CHECKS = { check: [], checked: 0, refuted: 0, unchecked: 0 };
+// What a merge run without `--checks` and without a `[risk]` claim adds to the summary after the Minor counts (#558, #799).
+const NO_CLAIMS = { claims: [], claimsChecked: 0, claimsRefuted: 0, claimsUnchecked: 0, claimsOverCap: 0 };
+const NO_CHECKS = { check: [], checked: 0, refuted: 0, unchecked: 0, ...NO_CLAIMS };
 const minorOf = (fx) => JSON.parse(fs.readFileSync(fx.state, 'utf8')).minor;
 const minorSection = (text) => text.slice(text.indexOf('## Minor\n'), text.indexOf('## Earlier findings'));
 const minorFinding = (id, p, kind, extra = {}) => ({ id, severity: 'Minor', path: p, line: p === null ? null : 1, kind, text: `minor ${id}`, ...extra });
