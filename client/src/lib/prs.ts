@@ -57,15 +57,21 @@ export function findPr(repos: readonly PrRepoView[], key: string): { repo: PrRep
 
 /**
  * How much of the head commit's checks the `checks` word is about, for a cell to say `2 of 7 failing` instead of `failing`: the failing ones on
- * `failure`, the running ones on `pending`, all of them on `success`, and `count` drops the `of` when the part is the whole (`7 passing`, never `7 of 7`).
+ * `failure`, the FINISHED ones on `pending` (total less running, so the number climbs toward the total as checks land — `2 of 3 done`, a progress reading,
+ * where counting the running ones made it fall), all of them on `success`, and `count` drops the `of` when the part is the whole (`7 passing`, never `7 of 7`).
+ * A pending count may be `0 of 3` — nothing finished yet is still progress — so `0` is allowed there and only there.
  * `null` — say the bare word — when there are no counts (`checks` is `none` or `unknown`, or GitHub sent no tallies), when there are no checks to count, and
- * when the tallies do not back the word: a rollup can read `PENDING` before its required check exists, and a count of `0 of 3 running` would contradict the
- * cell it sits in. The word is GitHub's verdict; the count only sizes it, never overrides it. `noun` is `check` for a commit with exactly one.
+ * when the tallies do not back the word: a rollup can read `PENDING` before its required check exists, and with nothing running `3 of 3 done` would
+ * contradict the cell it sits in. The word is GitHub's verdict; the count only sizes it, never overrides it. `noun` is `check` for a commit with exactly one.
  */
 export function checkTally(pr: PullRequestRow): { count: string; noun: 'check' | 'checks' } | null {
   const c = pr.checkCounts;
   if (c === null || c.total <= 0) return null;
-  const part = pr.checks === 'failure' ? c.failing : pr.checks === 'pending' ? c.running : pr.checks === 'success' ? c.total : 0;
+  if (pr.checks === 'pending') {
+    if (c.running <= 0) return null;
+    return { count: `${Math.max(0, c.total - c.running)} of ${c.total}`, noun: c.total === 1 ? 'check' : 'checks' };
+  }
+  const part = pr.checks === 'failure' ? c.failing : pr.checks === 'success' ? c.total : 0;
   if (part <= 0) return null;
   return { count: part >= c.total ? `${c.total}` : `${part} of ${c.total}`, noun: c.total === 1 ? 'check' : 'checks' };
 }
