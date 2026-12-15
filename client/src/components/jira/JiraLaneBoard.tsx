@@ -11,6 +11,7 @@ import {
   type DropAnimation,
   type DropAnimationKeyframeResolver
 } from '@dnd-kit/core';
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
 
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
@@ -146,6 +147,13 @@ const markInert = (el: HTMLElement | null): void => el?.setAttribute('inert', ''
  * card that blinked out and in again (2026-12-03). The overlay's drop animation is ALWAYS configured and decides inside its keyframes (`snapBackOf`), from
  * a ref the end handler sets: dnd-kit refreshes its copy of the `dropAnimation` prop in a layout effect that runs AFTER the overlay has already started
  * its drop, so a prop flipped by the end handler arrives one drop late.
+ *
+ * **The overlay is portalled to `document.body`**, outside `.shell`. dnd-kit draws it `position: fixed` at the lifted card's client rect plus the pointer's
+ * travel, all in screen pixels, and `.shell` carries `zoom: var(--font-scale)` (Settings → Text size): drawn inside it, every one of those pixels was
+ * multiplied by the zoom, so at 120% the card landed (zoom − 1) × its distance from the top-left away from the pointer — the further down the screen, the
+ * further off — and its box came out zoom² wide (2026-12-15). Outside the shell the overlay's pixels are the screen's; `.jira-drag-scale` zooms only the card
+ * inside it back to the board's text size. The theme and density attributes sit on `<html>`, so the portal keeps them; React events still bubble through
+ * this tree, and the copy is inert anyway.
  *
  * **The keyboard** (§4.4) is `jira-drag-keys.ts`': Space lifts the focused card and drops it, the arrows walk the lane's zones in reading order, Escape
  * cancels, and the live region speaks in keys and statuses. Its collision answers the zone in focus for a keyboard drag and keeps `pointerWithin` for the
@@ -384,25 +392,28 @@ export function JiraLaneBoard({
       <div className="jira-lanes">
         {views.length === 0 ? <div className="board-empty">{total === 0 ? 'No issues' : 'No issues match'}</div> : views.flatMap(drawLane)}
       </div>
-      <DragOverlay dropAnimation={dropAnimation} className="jira-drag-float">
-        {lifted !== null && (
-          <div aria-hidden="true" ref={markInert}>
-            <JiraCard
-              issue={lifted.issue}
-              board={board}
-              me={me}
-              now={now}
-              parent={lanes.parentOf.get(lifted.issue.key) ?? null}
-              session={cells.get(lifted.issue.key) ?? null}
-              ended={ended.get(lifted.issue.key) ?? NO_ENDED}
-              trees={treesOf(lifted.issue.key)}
-              onOpen={onOpenIssue}
-              onRun={onRun}
-              float
-            />
-          </div>
-        )}
-      </DragOverlay>
+      {createPortal(
+        <DragOverlay dropAnimation={dropAnimation} className="jira-drag-float">
+          {lifted !== null && (
+            <div aria-hidden="true" ref={markInert} className="jira-drag-scale">
+              <JiraCard
+                issue={lifted.issue}
+                board={board}
+                me={me}
+                now={now}
+                parent={lanes.parentOf.get(lifted.issue.key) ?? null}
+                session={cells.get(lifted.issue.key) ?? null}
+                ended={ended.get(lifted.issue.key) ?? NO_ENDED}
+                trees={treesOf(lifted.issue.key)}
+                onOpen={onOpenIssue}
+                onRun={onRun}
+                float
+              />
+            </div>
+          )}
+        </DragOverlay>,
+        document.body
+      )}
     </DndContext>
   );
 }
