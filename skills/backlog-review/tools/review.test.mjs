@@ -1466,6 +1466,31 @@ test('a risk claim whose quote matches nothing is unanchored and still checkable
   assert.deepEqual(claimsOf(fx).map((c) => [c.id, c.line, c.text]), [['C1', 33, 'empty set denies (unanchored)']]);
 });
 
+// A claim the parser drops reads as a claim that was checked, so a location it cannot read must cost the claim its location at most, never its place in the list.
+test('a risk claim is listed whatever its location looks like: a path with a space, a line range, no line', () => {
+  const fx = mergeFixture({ groups: [{ files: ['my file.mjs', 'b.mjs'] }] });
+  const checked = [
+    '- my file.mjs:6 — [risk] empty list denies', '  anchor: my file.mjs | const x = 5;',
+    '- b.mjs:7-9 — [risk] default is deny',
+    '- b.mjs — [risk] fallback is deny', '  anchor: b.mjs | const x = 3;',
+  ];
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('my file.mjs', 'b.mjs'), checked })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.summary.verdict, r.summary.claims], ['approve', ['C1', 'C2', 'C3']]);
+  assert.deepEqual(claimsOf(fx).map((c) => [c.id, c.path, c.line, c.text]), [
+    ['C1', 'my file.mjs', 5, 'empty list denies'],
+    ['C2', 'b.mjs', 7, 'default is deny (unanchored)'],
+    ['C3', 'b.mjs', 3, 'b.mjs — fallback is deny'],
+  ]);
+});
+
+test('a clean line that only mentions the risk tag stays prose', () => {
+  const fx = oneGroup();
+  const checked = ['- a.mjs:5 — the [risk] entries below are the three riskiest', '- no [risk] path in this group'];
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), checked })]);
+  assert.deepEqual([r.summary.claims, r.summary.claimsOverCap, claimsOf(fx)], [[], 0, []]);
+});
+
 test('a carried report\'s risk claims are not listed, a retry report\'s are', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'], rerun: false }] });
   const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });

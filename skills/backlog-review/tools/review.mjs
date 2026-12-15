@@ -897,13 +897,25 @@ function parseFinding(lines, severity) {
 
 // A clean claim about a risk path (#799): an entry of `## Checked and clean` whose text, after its optional location, starts with the reviewer's `[risk]` tag.
 // Every other entry of that section is prose for the person and yields null. The finding grammar is reused, so a claim is located and anchored the same way.
+//
+// A finding whose location the parser cannot read (a path with a space, a line range) survives with the location left in its text. A claim has to be
+// recognised first, and the tag then no longer leads the text — so the tag is also looked for right after a separator, and whatever precedes it is read as a
+// location more loosely. What is not one stays in the text. A claim dropped here would read as one that was checked.
 const RISK_TAG = /^\[risk\]\s+/i;
+const LED_RISK_TAG = new RegExp(`^(.+?)(?:${SEPARATOR})\\[risk\\]\\s+(.*)$`, 'is');
+const LOOSE_LOCATION = /^(.+):(\d+)(?:[-–]\d+)?$/;
 // How many tagged claims of ONE report are checked. The reviewer is told the same number; this is what holds when it tags more.
 const RISK_CLAIMS_PER_REPORT = 3;
 function parseClaim(lines) {
   const entry = parseFinding(lines, 'Claim');
-  if (entry === null || !RISK_TAG.test(entry.text)) return null;
-  return { path: entry.path, line: entry.line, text: entry.text.replace(RISK_TAG, ''), anchor: entry.anchor };
+  if (entry === null) return null;
+  const { path: p, line, text, anchor } = entry;
+  if (RISK_TAG.test(text)) return { path: p, line, text: text.replace(RISK_TAG, ''), anchor };
+  const led = LED_RISK_TAG.exec(text);
+  if (!led) return null;
+  const location = line === null ? LOOSE_LOCATION.exec(unquote(led[1].trim())) : null;
+  if (location) return { path: unquote(location[1]), line: Number(location[2]), text: led[2], anchor };
+  return { path: p, line, text: `${led[1]} — ${led[2]}`, anchor };
 }
 
 // What one report says. `covered` is every path its `## Coverage` lists as clean or findings (an honest `not reviewed` is NOT coverage).
