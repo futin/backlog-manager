@@ -2156,9 +2156,10 @@ button.rail-count { cursor: pointer }
 .jira-mentions-spin { display: inline-flex }
 .jira-mentions-spin[data-on] { animation: spin 1s linear infinite }
 @media (prefers-reduced-motion: reduce) { .jira-mentions-spin[data-on] { animation: none } }
-/* The Jira popover's Mentions row (Sync.dc.html): the board rows' shape under an amber wash, the colour the rail's count wears. Built from tokens, so a dark
-   theme gets a dark amber behind its light ink rather than the mock's pastel. */
-.tracker-row.jira-chip-mentions { background: linear-gradient(90deg, color-mix(in srgb, var(--amber-solid) 14%, var(--strip)), transparent 70%); margin: 0 -8px; padding: 6px 8px }
+/* The Jira popover's "this page" row (Sync.dc.html's amber wash, which the mock drew on Mentions alone): the row the page on screen shows — Mentions on
+   Mentions, the picked board on Board or Sessions, none elsewhere (`JiraChip`'s `here`). Built from tokens, so a dark theme gets a dark amber behind its
+   light ink rather than the mock's pastel. The negative margin and matching padding let the wash reach the popover's edge without moving the row's text. */
+.tracker-row.jira-chip-board[data-here] { background: linear-gradient(90deg, color-mix(in srgb, var(--amber-solid) 14%, var(--strip)), transparent 70%); margin: 0 -8px; padding: 6px 8px }
 /* The List's key and excerpt and a card's summary open the mention modal: buttons, for the keyboard, worn as the text they replace — the cell keeps its
    ellipsis, so the button is a block as wide as the cell and does the clipping itself. */
 .jira-mentions-open {

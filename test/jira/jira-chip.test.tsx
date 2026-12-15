@@ -10,8 +10,10 @@ import { JiraChip } from '../../client/src/components/JiraChip';
 import { TimeZoneContext } from '../../client/src/hooks/TimeZoneContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import type { JiraState } from '../../client/src/hooks/useJira';
+import { resetJiraBoardSweeps } from '../../client/src/hooks/useJiraBoardSweeps';
+import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { NARROW_QUERY } from '../../client/src/hooks/useNarrow';
-import { accessPhrase } from '../../client/src/lib/jira-boards';
+import { JIRA_BOARD_KEY, accessPhrase } from '../../client/src/lib/jira-boards';
 import type { Section } from '../../client/src/lib/sections';
 import type { JiraBoardStatus, JiraStatusPayload } from '../../shared/types';
 
@@ -102,6 +104,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The board sweeps and the Jira page are module stores that outlive a render: a case that pressed a sync or turned a page leaves neither behind.
+  act(() => {
+    resetJiraBoardSweeps();
+    setJiraPage('board');
+  });
+  localStorage.clear();
   jest.useRealTimers();
   Reflect.deleteProperty(globalThis, 'fetch');
   Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'matchMedia');
@@ -321,6 +329,52 @@ describe('the popover', () => {
       expect(rowOf('Platform').querySelector('.jira-chip-board-line')?.textContent).toBe('last polled 5 s ago · sync off');
       expect(screen.getByRole('button', { name: 'Sync Platform' })).toBeEnabled();
     });
+  });
+});
+
+describe('the “this page” mark', () => {
+  // Platform and Growth, plus a Mentions summary, so every case can say which ONE row is marked — or that none is.
+  const both = () =>
+    status({
+      boards: [board({ id: 'b_00000001', name: 'Platform' }), board({ id: 'b_00000002', name: 'Growth' })],
+      mentions: { polledAt: ago(60_000), count: 3, detail: null, truncated: false, retryAt: null }
+    });
+  const marked = (): string[] =>
+    [...document.querySelectorAll('.tracker-row[data-here]')].map((r) => r.querySelector('.tracker-row-name')?.textContent ?? '');
+  const openOn = async (section: Section, page: Parameters<typeof setJiraPage>[0]) => {
+    act(() => setJiraPage(page));
+    renderChip(both(), section);
+    await user.click(chip());
+  };
+
+  it('marks nothing outside the Jira section, whatever Jira page is stored', async () => {
+    await openOn('github', 'mentions');
+    expect(marked()).toEqual([]);
+  });
+
+  it('marks the Mentions row, and only it, on Jira › Mentions', async () => {
+    await openOn('jira', 'mentions');
+    expect(marked()).toEqual(['Mentions · 3']);
+  });
+
+  it('marks the picked board on Jira › Board and on Jira › Sessions, which share the pick', async () => {
+    localStorage.setItem(JIRA_BOARD_KEY, JSON.stringify('b_00000002'));
+    await openOn('jira', 'board');
+    expect(marked()).toEqual(['Growth']);
+    await user.keyboard('{Escape}');
+    act(() => setJiraPage('sessions'));
+    await user.click(chip());
+    expect(marked()).toEqual(['Growth']);
+  });
+
+  it('with no stored pick, marks the board those pages draw — the first by name', async () => {
+    await openOn('jira', 'board');
+    expect(marked()).toEqual(['Growth']);
+  });
+
+  it('marks nothing on Jira › Setup', async () => {
+    await openOn('jira', 'setup');
+    expect(marked()).toEqual([]);
   });
 });
 

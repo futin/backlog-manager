@@ -6,11 +6,13 @@ import { Glyph } from './ui/Glyphs';
 import { Popover } from './ui/Popover';
 import { StatusPill } from './ui/StatusPill';
 import { useJiraContext } from '../hooks/JiraContext';
+import { sweepJiraBoard, useJiraBoardSweeps } from '../hooks/useJiraBoardSweeps';
+import { useJiraPage } from '../hooks/useJiraPage';
+import { usePersistedState } from '../hooks/usePersistedState';
 import { useNow } from '../hooks/useNow';
 import { useSweep } from '../hooks/useSweep';
 import { useTimeZone } from '../hooks/TimeZoneContext';
-import { errorOf, postJson } from '../lib/http';
-import { accessPhrase, boardsByName } from '../lib/jira-boards';
+import { JIRA_BOARD_KEY, accessPhrase, boardsByName, pickBoard } from '../lib/jira-boards';
 import { failurePhrase } from '../lib/jira-copy';
 import { initialsOf } from '../lib/jira';
 import { TONE_WORD, fastestInterval, jiraDown, newestAge, serviceTone } from '../lib/service-status';
@@ -36,11 +38,13 @@ import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, type JiraBoardStatus, t
  * idle — a manual-only (`off`) board is the one an icon exists for — so a row stays enabled when `Sync now` is blocked. The link is `Jira setup` → Jira ›
  * Setup, handed down as `onOpenSetup` because only the shell sets a section and its page as one pair.
  *
- * **The in-flight board sweeps live here, not in the popover.** Closing the popover mid-sweep and opening it again must still say `syncing…`, and the popover
- * unmounts on close. `sweeping` is the set of board ids whose icon is out — a ref guards the double click the state cannot (`useAction`'s reason), and it
- * is a set rather than `useAction`'s one slot because two boards' sweeps are independent: the server serialises them itself (`boardSaved` waits for the
- * sweep in flight). When the answer lands the shell's status is re-read, which moves this row's age and — through `useJiraBoard`'s `polledAt` watch — the
- * Board page's cards. A refusal is kept per board and drawn red in that row until its next sync.
+ * **The in-flight board sweeps live in `useJiraBoardSweeps`, not here.** Closing the popover mid-sweep and opening it again must still say `syncing…`, and
+ * the Board page's own `Sync now` presses the same sweep — so the set of boards out and each board's refusal sit in that one module store, which both read.
+ * A refusal is drawn red in that board's row until its next sync.
+ *
+ * **The row you are looking at is marked.** On Jira › Mentions the Mentions row, on Jira › Board or Sessions the picked board's row (`pickBoard` over the
+ * same stored pick those pages resolve), and nothing anywhere else: the mark says "this is the one this page shows", so it follows the page rather than
+ * singling out one row for good. Read when the popover mounts, which is every open, so a pick made since is the one marked.
  */
 export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSetup?: (page: JiraPage) => void }) {
   const { data, reload } = useJiraContext();
@@ -53,9 +57,8 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
 
   const { zone } = useTimeZone();
   const site = useSweep('jira', reload, zone, String(data?.armed));
-  const [sweeping, setSweeping] = useState<ReadonlySet<string>>(() => new Set());
-  const [refused, setRefused] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const out = useRef(new Set<string>());
+  const [jiraPage] = useJiraPage();
+  const { sweeping, refused } = useJiraBoardSweeps();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -64,30 +67,7 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
     };
   }, []);
 
-  const sweep = useCallback(
-    (id: string): void => {
-      if (out.current.has(id)) return;
-      out.current.add(id);
-      setSweeping(new Set(out.current));
-      setRefused((prev) => without(prev, id));
-      postJson('/api/jira/boards/sweep', { id })
-        .then(
-          (answer) => {
-            if (!answer.ok && mounted.current) setRefused((prev) => new Map(prev).set(id, errorOf(answer.body, `sweep failed (${answer.status})`)));
-          },
-          () => {
-            if (mounted.current) setRefused((prev) => new Map(prev).set(id, 'API unreachable'));
-          }
-        )
-        .finally(() => {
-          out.current.delete(id);
-          if (!mounted.current) return;
-          setSweeping(new Set(out.current));
-          reload();
-        });
-    },
-    [reload]
-  );
+  const sweep = useCallback((id: string): void => sweepJiraBoard(id, reload), [reload]);
 
   // The Mentions row's press, held here for the boards' reason: closing the popover mid-check and opening it again must still spin. The refusal carries
   // `retryAt` so a 429 reads `Jira asked to wait until HH:MM` even before the next status answer has stored the wait.
@@ -152,6 +132,7 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
           mentionsOut={mentionsOut}
           mentionsRefused={pressRefusal}
           onSweepMentions={sweepMentions}
+          here={section === 'jira' ? jiraPage : null}
           onOpenSetup={
             onOpenSetup === undefined
               ? undefined
@@ -174,14 +155,6 @@ interface MentionsRefusal {
   polledAt: string | null;
 }
 
-/** A copy of `map` without `key` — the same map back when it holds no such key, so a `now` on a board that was never refused re-renders nothing. */
-function without(map: ReadonlyMap<string, string>, key: string): ReadonlyMap<string, string> {
-  if (!map.has(key)) return map;
-  const next = new Map(map);
-  next.delete(key);
-  return next;
-}
-
 /**
  * The popover's content, a component of its own so its `Popover` MOUNTS only while open — `TrackerPopover`'s shape and its reason: mounted last it is
  * topmost on the Escape stack, unmounted the key goes back to whatever is under it. Everything is read off the live payload on every render, so a board
@@ -199,6 +172,7 @@ function JiraPopover({
   mentionsOut,
   mentionsRefused,
   onSweepMentions,
+  here,
   onOpenSetup,
   onClose
 }: {
@@ -213,6 +187,8 @@ function JiraPopover({
   mentionsOut: boolean;
   mentionsRefused: MentionsRefusal | null;
   onSweepMentions: () => void;
+  /** The Jira page on screen, `null` outside the Jira section — which row, if any, wears the "this page" mark. */
+  here: JiraPage | null;
   onOpenSetup: (() => void) | undefined;
   onClose: () => void;
 }) {
@@ -222,6 +198,8 @@ function JiraPopover({
   const every = fastestInterval(data.boards);
   const last429 = pollAge(data.calls.last429At, now);
   const { zone } = useTimeZone();
+  const [storedBoard] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
+  const hereBoard = here === 'board' || here === 'sessions' ? (pickBoard(storedBoard, data.boards)?.id ?? null) : null;
   // The Mentions row reads the status payload's own summary (`null` while unconfigured, so no row; absent from a body older than mentions, read the same)
   // and never `useJiraMentions`, whose GET poller the app-wide chip must not arm. Red text, in the order a person can act on it: the wait still ahead, Jira's
   // own detail, then a refused press. The icon is gated by `mentionsCheckGate`, the page's Sync now chip's own rule, so the two controls are off together —
@@ -260,7 +238,7 @@ function JiraPopover({
         const refusal = refused.get(board.id) ?? null;
         const busy = sweeping.has(board.id);
         return (
-          <div className="tracker-row jira-chip-board" data-testid="jira-chip-board" key={board.id}>
+          <div className="tracker-row jira-chip-board" data-testid="jira-chip-board" data-here={board.id === hereBoard ? '' : undefined} key={board.id}>
             <span className="tracker-row-text">
               <span className="tracker-row-name">{board.name}</span>
               {/* `polled 12 s ago · every 5m`, then Jira's message and a refused sync in red. The sub-line WRAPS rather than truncating
@@ -288,7 +266,7 @@ function JiraPopover({
         );
       })}
       {m !== null && (
-        <div className="tracker-row jira-chip-board jira-chip-mentions" data-testid="jira-chip-mentions">
+        <div className="tracker-row jira-chip-board" data-testid="jira-chip-mentions" data-here={here === 'mentions' ? '' : undefined}>
           <span className="tracker-row-text">
             <span className="tracker-row-name">Mentions · {m.count === null ? '—' : m.count}</span>
             <span className="jira-chip-board-line">
