@@ -11,6 +11,7 @@ import { JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
+import { resetJiraBoardSweeps } from '../../client/src/hooks/useJiraBoardSweeps';
 import { getJiraTicket, setJiraTicketKey, syncJiraTicket } from '../../client/src/hooks/useJiraTicketKey';
 import { browserPlatform, fullPageTitle } from '../../client/src/lib/open-intent';
 import { setJiraDetailTab } from '../../client/src/hooks/useJiraDetailTab';
@@ -658,6 +659,57 @@ describe('the band', () => {
   The lanes (parent-lanes spec §3; DESIGN.md §8.9.1): no page-wide column header, one lane per parent — an on-board header, an off-board stub, or
   `No parent` — each with its three cell tiles, every tile headed by its category and its count. ALPHA's list makes two: PAY-131 under the off-board PAY-99, and the other three under `No parent`.
 */
+describe('the band’s Sync now', () => {
+  // The sweep is a module store (`useJiraBoardSweeps`) shared with the shell chip's per-board icon, so it outlives the render.
+  afterEach(() => act(() => resetJiraBoardSweeps()));
+
+  /** Holds `POST /api/jira/boards/sweep` open until the case answers it; every other URL is answered as `beforeEach` does. */
+  function holdSweep(): { bodies: unknown[]; answer: (res: { ok: boolean; status: number; body: unknown }) => void } {
+    const answered = global.fetch;
+    const held = { bodies: [] as unknown[], answer: (_: { ok: boolean; status: number; body: unknown }) => {} };
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/jira/boards/sweep') {
+        held.bodies.push(JSON.parse(String(init?.body)));
+        return new Promise((resolve) => {
+          held.answer = ({ ok: good, status: code, body }) => resolve({ ok: good, status: code, json: () => Promise.resolve(body) } as Response);
+        });
+      }
+      return (answered as jest.Mock)(input, init);
+    }) as unknown as typeof fetch;
+    return held;
+  }
+  const syncNow = () => screen.getByRole('button', { name: 'Sync now' });
+  const statusReads = () => requested.filter((u) => u === '/api/jira').length;
+
+  it('sweeps the picked board, is disabled and spinning while out, then re-reads the status', async () => {
+    storeBoard(BETA.id);
+    renderPage();
+    await screen.findByText('Beta only issue');
+    const held = holdSweep();
+    const before = statusReads();
+    await userEvent.click(syncNow());
+    expect(held.bodies).toEqual([{ id: BETA.id }]);
+    expect(syncNow()).toBeDisabled();
+    expect(syncNow()).toHaveAttribute('title', 'Syncing Beta board…');
+    expect(syncNow().querySelector('.jira-mentions-spin')).toHaveAttribute('data-on');
+    await act(async () => held.answer({ ok: true, status: 200, body: { ok: true } }));
+    await waitFor(() => expect(syncNow()).toBeEnabled());
+    expect(syncNow()).toHaveAttribute('title', 'Sync Beta board now');
+    expect(statusReads()).toBeGreaterThan(before);
+  });
+
+  it('draws a refusal in red after the sub-line, and the next press clears it', async () => {
+    await renderAlpha();
+    const held = holdSweep();
+    await userEvent.click(syncNow());
+    await act(async () => held.answer({ ok: false, status: 404, body: { error: 'unknown board' } }));
+    expect(await screen.findByText('unknown board')).toHaveClass('jira-band-sub', 'failing');
+    await userEvent.click(syncNow());
+    expect(screen.queryByText('unknown board')).toBeNull();
+    await act(async () => held.answer({ ok: true, status: 200, body: { ok: true } }));
+  });
+});
+
 describe('the lanes', () => {
   it('draws no page-wide column header; every tile names its category in tone order, with a dot and its own lane’s count', async () => {
     await renderAlpha();

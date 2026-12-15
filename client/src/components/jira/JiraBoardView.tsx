@@ -11,6 +11,7 @@ import { useNow } from '../../hooks/useNow';
 import { useOffBoardParent } from '../../hooks/useOffBoardParent';
 import { usePickedJiraBoard } from '../../hooks/usePickedJiraBoard';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { sweepJiraBoard, useJiraBoardSweeps } from '../../hooks/useJiraBoardSweeps';
 import {
   JIRA_FILTERS_KEY,
   NO_JIRA_PANEL_FILTERS,
@@ -35,6 +36,7 @@ import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorkt
 import { FilterBar, FilterSection } from '../FilterBar';
 import { Band } from '../ui/Band';
 import { Chip } from '../ui/Chip';
+import { Glyph } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { GitlabBandLine } from './GitlabBandLine';
 import { JiraAgentDeck } from './JiraAgentDeck';
@@ -66,8 +68,10 @@ const NO_WROTE = (): void => {};
  * **The band.** Title = the board's name; the sub-line is `bandSub`'s text, red (`.failing`) while the last sweep could not read a root or a query. Its age
  * is the NEWER of the two readings the page holds — the board list's own `polledAt` (read every `BOARD_TRACKER_POLL_MS`) over the status's, when the list
  * has one — and it ticks every second in its own small component, so the clock re-renders one line and not every card. The right slot holds the picker (a
- * `Chip` naming the board, opening a `Popover` of every board by name — pick only: `Edit` and `New` are Setup's, spec §1), the summary search, and the filter
- * track. Under the sub-line, while GitLab is shown, `GitlabBandLine` adds `GitLab: N open · N failing · N merged · polled <age>` over the matching issues
+ * `Chip` naming the board, opening a `Popover` of every board by name — pick only: `Edit` and `New` are Setup's, spec §1), the summary search, the filter
+ * track, and `Sync now` — the picked board's own sweep (`sweepJiraBoard`, the store the shell Jira chip's per-board icon presses too, so a sync started here
+ * reads `syncing…` in the popover and the other way round), placed last as the Mentions page places its own. Like that icon it is not refused in a 429
+ * window and works on an `off` board; a refusal follows the sub-line in red until the board's next press. Under the sub-line, while GitLab is shown, `GitlabBandLine` adds `GitLab: N open · N failing · N merged · polled <age>` over the matching issues
  * (GitLab connection spec §7.2) — unlike the sub-line's counts, AFTER the filters, because it answers "how is the work I am looking at doing".
  *
  * **The panel filters persist; the search is per mount**: type, status (multi-select, by name), assignee (`anyone` / `me` / `unassigned`; no `me` while
@@ -143,7 +147,8 @@ export function JiraBoardView({
   /** A landed drop: `JiraView`'s bare write counter, the one the modal's writes bump, so the list is re-read at once (a transition needs nothing more). */
   onWrote?: () => void;
 }) {
-  const { data } = useJiraContext();
+  const { data, reload } = useJiraContext();
+  const sweeps = useJiraBoardSweeps();
   // The Jira host, for the URL an off-board parent's stub issue carries (`offBoardIssue`); empty until the status lands, as every other `site` reader reads it.
   const site = data?.site ?? '';
   // The drag's optimistic layer sits BEFORE the lanes: `usePickedJiraBoard` lays the held moves over the polled list, and the effect below tells the hook
@@ -249,6 +254,9 @@ export function JiraBoardView({
     );
   }
 
+  const syncing = sweeps.sweeping.has(board.id);
+  const refusal = sweeps.refused.get(board.id) ?? null;
+
   return (
     <div className="board">
       <Band
@@ -259,6 +267,7 @@ export function JiraBoardView({
             {/* GitLab's line counts the issues the filters keep — every matching issue, lane header or card — so a filter narrows it with the board
                 (spec §7.2). Drawn only once the list has loaded: before that nothing matches and the line would read `no merge requests`. */}
             {loaded && <GitlabBandLine issues={matching} />}
+            {refusal !== null && <span className="jira-band-sub failing">{refusal}</span>}
           </>
         }
       >
@@ -330,6 +339,18 @@ export function JiraBoardView({
               </FilterSection>
             )}
         </FilterBar>
+        <Chip
+          icon={
+            <span className="jira-mentions-spin" data-on={syncing ? '' : undefined}>
+              <Glyph name="refresh" />
+            </span>
+          }
+          disabled={syncing}
+          title={syncing ? `Syncing ${board.name}…` : `Sync ${board.name} now`}
+          onClick={() => sweepJiraBoard(board.id, reload)}
+        >
+          Sync now
+        </Chip>
       </Band>
 
       {loaded ? (
