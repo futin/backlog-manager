@@ -99,10 +99,12 @@ function liveRun(over: Partial<LiveRun> = {}): LiveRun {
 
 const realFetch = global.fetch;
 
-function stubFetch(watchdog: WatchdogStatus | 'reject'): jest.Mock {
+/** `'pending'` holds the GET open forever: the page before its first answer (#808). */
+function stubFetch(watchdog: WatchdogStatus | 'reject' | 'pending'): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith('/api/agents/watchdog')) {
+      if (watchdog === 'pending') return new Promise<Response>(() => undefined);
       if (watchdog === 'reject') return Promise.reject(new Error('watchdog unreachable'));
       return Promise.resolve({
         ok: true,
@@ -134,7 +136,7 @@ async function flush(): Promise<void> {
 const OPEN_GATE = { canResume: true, blockedReason: null };
 
 async function renderMonitor(
-  watchdog: WatchdogStatus | 'reject',
+  watchdog: WatchdogStatus | 'reject' | 'pending',
   runs: LiveRun[] = [],
   onSelectRun: (project: string, runId: string) => void = jest.fn(),
   over: Partial<{
@@ -183,6 +185,15 @@ describe('WatchdogMonitor', () => {
     expect(screen.queryByTestId('watchdog-state-line')).not.toBeInTheDocument();
     expect(screen.queryByTestId('watchdog-rows')).not.toBeInTheDocument();
     expect(screen.queryByTestId('watchdog-events')).not.toBeInTheDocument();
+  });
+
+  // #808: `status` is null before the first answer too, and that is not an outage — only `error` says the read failed.
+  it('says the watchdog is loading, not unreachable, while the first GET is still out', async () => {
+    await renderMonitor('pending');
+
+    expect(screen.getByTestId('watchdog-loading').textContent).toBe('Loading the watchdog…');
+    expect(screen.queryByText(/Could not reach the watchdog/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('watchdog-state-line')).not.toBeInTheDocument();
   });
 
   // #588: the chip was a focusable `<button>` with no `onClick` — the `›` promises navigation on PlanReviewChip, and here it went nowhere. It now

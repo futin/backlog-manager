@@ -55,7 +55,8 @@ const NEVER = project({ root: '/abs/alpha', name: 'alpha', streak: 0, recent: []
 
 const realFetch = global.fetch;
 
-type Reply = TicksPayload | 'reject';
+/** `'pending'` holds the GET open forever: the page before its first answer. */
+type Reply = TicksPayload | 'reject' | 'pending';
 
 function ok(body: unknown): Promise<Response> {
   return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as unknown as Response);
@@ -69,7 +70,10 @@ function stubFetch(get: Reply, post?: (body: { project: string }) => Promise<Res
       if (!post) return Promise.reject(new Error('tick-monitor.test.tsx: unexpected reset'));
       return post(JSON.parse(String(init?.body)) as { project: string });
     }
-    if (url.endsWith('/api/ticks')) return get === 'reject' ? Promise.reject(new Error('ticks unreachable')) : ok(get);
+    if (url.endsWith('/api/ticks')) {
+      if (get === 'pending') return new Promise<Response>(() => undefined);
+      return get === 'reject' ? Promise.reject(new Error('ticks unreachable')) : ok(get);
+    }
     return Promise.reject(new Error(`tick-monitor.test.tsx: unexpected fetch ${url}`));
   });
   global.fetch = fn as unknown as typeof fetch;
@@ -206,6 +210,15 @@ describe('TickMonitor', () => {
     expect(screen.queryByTestId('tick-row')).not.toBeInTheDocument();
   });
 
+  it('says the history is loading, not unreachable, while the first GET is still out (#808)', async () => {
+    await renderMonitor('pending');
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Runs · Ticks');
+    expect(screen.getByTestId('tick-loading').textContent).toBe('Loading the tick history…');
+    expect(screen.queryByTestId('tick-unreachable')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not reach the tick history/)).not.toBeInTheDocument();
+  });
+
   it('lists activity newest first across projects, in the six columns, with the outcome as a pill', async () => {
     await renderMonitor(payload([HALTED, QUIET]));
 
@@ -276,6 +289,54 @@ describe('TickMonitor', () => {
     expect(within(target).getByRole('button', { name: 'Reset' })).toBeEnabled();
     expect(within(target).getByText('3 failures in a row')).toHaveClass('ui-pill-bad');
     expect(target).not.toHaveClass('tick-row-halted');
+  });
+
+  describe('two Resets in flight each keep their own answer (#808)', () => {
+    const ETA = project({ root: '/abs/eta', name: 'eta', streak: 4, halted: true, haltedSince: ago(5 * HOUR), recent: [entry({ at: ago(30 * MIN), outcome: 'failed' })] });
+    const refuse = (error: string): Response => ({ ok: false, status: 409, json: () => Promise.resolve({ error }) }) as unknown as Response;
+    const answer = (body: TicksPayload): Response => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as unknown as Response;
+
+    /** One held POST per root, settled by the case in whatever order it means to test. */
+    async function renderHeld(): Promise<Map<string, (r: Response) => void>> {
+      const settle = new Map<string, (r: Response) => void>();
+      await renderMonitor(payload([HALTED, ETA]), ({ project: root }) => new Promise<Response>((resolve) => settle.set(root, resolve)));
+      return settle;
+    }
+    const rowNamed = (name: string): HTMLElement => rowsOf().find((r) => within(r).getByTestId('tick-row-name').textContent === name) as HTMLElement;
+
+    it('lands A’s late refusal under A even after B was clicked and succeeded', async () => {
+      const settle = await renderHeld();
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+      await user.click(within(rowNamed('zeta')).getByRole('button', { name: 'Reset' }));
+      await user.click(within(rowNamed('eta')).getByRole('button', { name: 'Reset' }));
+      await flush();
+
+      settle.get('/abs/eta')!(answer(payload([HALTED, project({ ...ETA, halted: false, streak: 0, haltedSince: undefined })])));
+      await flush();
+      settle.get('/abs/zeta')!(refuse('A refused'));
+      await flush();
+
+      expect(within(rowNamed('zeta')).getByRole('alert')).toHaveTextContent('A refused');
+      expect(within(rowNamed('eta')).queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getAllByText('A refused')).toHaveLength(1);
+    });
+
+    it('lands A’s refusal under A while B is still pending, and nothing under B', async () => {
+      const settle = await renderHeld();
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+      await user.click(within(rowNamed('zeta')).getByRole('button', { name: 'Reset' }));
+      await user.click(within(rowNamed('eta')).getByRole('button', { name: 'Reset' }));
+      await flush();
+
+      settle.get('/abs/zeta')!(refuse('A refused'));
+      await flush();
+
+      expect(within(rowNamed('zeta')).getByRole('alert')).toHaveTextContent('A refused');
+      expect(within(rowNamed('eta')).queryByRole('alert')).not.toBeInTheDocument();
+      expect(within(rowNamed('eta')).getByRole('button', { name: 'Reset' })).toBeDisabled();
+    });
   });
 
   it('draws a strip per project (cells, titles, one screen-reader summary) and an amber pill for a streak that has not halted', async () => {

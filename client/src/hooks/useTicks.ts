@@ -23,14 +23,18 @@ export const TICKS_POLL_MS = 15_000;
  * `error` and `saveError` are two fields because they need two places on screen: a failed READ leaves `data` intact and says the page is stale; a failed WRITE
  * says THIS change did not stick (an unreadable `tick.json` answers 409 with its path) and is cleared only by the next write — a focus reload must not erase
  * the one line telling the person their Reset never landed. Neither failure replaces `data`: the last good payload stays on screen.
+ *
+ * `save` and `reset` also resolve to their OWN outcome — `null` on success, the message `saveError` gets on failure, returned even after an unmount (the
+ * caller guards its own state). `saveError` is one slot, so with two writes in flight it holds whichever settled last; Runs › Ticks keeps a refusal per
+ * project root from these return values instead (#808), and the Settings card is `saveError`'s only reader.
  */
 export function useTicks(opts: { live?: boolean } = {}): {
   data: TicksPayload | null;
   error: string | null;
   saveError: string | null;
   reload: () => Promise<void>;
-  save: (patch: TickConfigPatch) => Promise<void>;
-  reset: (project: string) => Promise<void>;
+  save: (patch: TickConfigPatch) => Promise<string | null>;
+  reset: (project: string) => Promise<string | null>;
 } {
   const { live = true } = opts;
 
@@ -57,9 +61,9 @@ export function useTicks(opts: { live?: boolean } = {}): {
   const reload = useRefreshing(load, { armed: live, intervalMs: TICKS_POLL_MS });
 
   /** Both writes share one posture, so they share one body: clear the old refusal BEFORE the await (a retry must not sit under the last attempt's message),
-   *  install the answer on success, keep `data` and say why on failure. */
+   *  install the answer on success, keep `data` and say why on failure — in `saveError` and in the value this call resolves to. */
   const write = useCallback(
-    async (call: () => Promise<TicksPayload>, fallback: string) => {
+    async (call: () => Promise<TicksPayload>, fallback: string): Promise<string | null> => {
       setSaveError(null);
       try {
         const fresh = await call();
@@ -68,8 +72,11 @@ export function useTicks(opts: { live?: boolean } = {}): {
           setError(null);
           setSaveError(null);
         }
+        return null;
       } catch (e) {
-        if (mountedRef.current) setSaveError(e instanceof Error ? e.message : fallback);
+        const message = e instanceof Error ? e.message : fallback;
+        if (mountedRef.current) setSaveError(message);
+        return message;
       }
     },
     [mountedRef]

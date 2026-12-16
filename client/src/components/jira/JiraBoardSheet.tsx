@@ -350,7 +350,9 @@ function ProjectPick({ projects, onPick }: { projects: JiraProjectList; onPick: 
  * The roots search: a field and, once Jira has answered for its text, a `Popover` of the matches (key and summary). The request carries the field's text,
  * trimmed and URL-encoded, `JIRA_ROOT_SEARCH_DEBOUNCE_MS` after the last keystroke; a blank field sends nothing. Only the newest request may write — a slow
  * answer for `pa` must not replace the list for `pay` — and a refusal (Jira's 400 on a reserved character is the server's 409, spec §5) is the server's
- * sentence under the field, with no popover.
+ * sentence under the field, with no popover. A request that gets no answer at all (the server down, the network gone) closes the popover the same way
+ * (#808): the matches still up belong to the last term that answered, and leaving them pickable under the failure line would add an issue the new term never
+ * found.
  *
  * The popover's anchor is the field's wrapper, so a press in the field does not count as "outside" and typing on keeps the list up; Escape closes the list
  * first, then (a second press) the sheet.
@@ -388,7 +390,9 @@ function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (pick
           setMatches(Array.isArray(body) ? (body as JiraIssue[]) : []);
           setOpen(true);
         } catch {
-          if (mounted.current && mine === latest.current) setError('the search failed — the server did not answer');
+          if (!mounted.current || mine !== latest.current) return;
+          setError('the search failed — the server did not answer');
+          setOpen(false);
         }
       })();
     }, JIRA_ROOT_SEARCH_DEBOUNCE_MS);
