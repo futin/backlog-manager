@@ -1095,8 +1095,17 @@ export interface JiraSkillWrite {
   effort?: string;
 }
 
-/** The built-ins that carry a model/effort pair (`reply` is a read-only draft and has none): a subset of `JIRA_BUILTINS`. */
-export type JiraBuiltinModelKey = 'execute' | 'context' | 'review';
+/**
+ * The built-ins that carry a model/effort pair (`reply` is a read-only draft and has none): a subset of `JIRA_BUILTINS`, held as a tuple so a reader asks
+ * `isJiraBuiltinModelKey` rather than spelling the three words as a `!==` chain — the negated copy `test/jira/jira-builtins.test.ts` refuses since #811.
+ */
+export const JIRA_BUILTIN_MODEL_KEYS = ['execute', 'context', 'review'] as const satisfies readonly JiraBuiltin[];
+export type JiraBuiltinModelKey = (typeof JIRA_BUILTIN_MODEL_KEYS)[number];
+
+/** Whether `raw` is one of `JIRA_BUILTIN_MODEL_KEYS`. */
+export function isJiraBuiltinModelKey(raw: unknown): raw is JiraBuiltinModelKey {
+  return typeof raw === 'string' && (JIRA_BUILTIN_MODEL_KEYS as readonly string[]).includes(raw);
+}
 
 /** A stored model and effort, each the bare alias and each absent meaning "Settings default". */
 export interface JiraModelEffort {
@@ -1161,7 +1170,7 @@ export type JiraAction = JiraBuiltin | { skill: string };
 export const JIRA_BUILTINS = ['execute', 'context', 'review', 'reply'] as const;
 export type JiraBuiltin = (typeof JIRA_BUILTINS)[number];
 
-/** Whether `raw` is one of `JIRA_BUILTINS` — the guard every reader of a built-in name uses, never a chain of `===`. */
+/** Whether `raw` is one of `JIRA_BUILTINS` — the guard every reader of a built-in name uses, never a chain of `===` (or its negation, a chain of `!==`). */
 export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }

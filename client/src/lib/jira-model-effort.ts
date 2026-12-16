@@ -1,4 +1,4 @@
-import type { JiraAction, JiraModelEffort, JiraSkill, JiraStatusPayload } from '../../../shared/types';
+import { isJiraBuiltinModelKey, type JiraAction, type JiraModelEffort, type JiraSkill, type JiraStatusPayload } from '../../../shared/types';
 import { EFFORTS, MODELS } from '../../../shared/agent';
 import type { Settings } from './settings';
 
@@ -13,7 +13,7 @@ export function actionModelEffort(action: JiraAction, skills: JiraSkill[], built
     const skill = skills.find((k) => k.id === action.skill);
     return skill === undefined ? {} : pick(skill);
   }
-  if (action !== 'execute' && action !== 'context' && action !== 'review') return {};
+  if (!isJiraBuiltinModelKey(action)) return {};
   return pick(builtinModels?.[action] ?? {});
 }
 

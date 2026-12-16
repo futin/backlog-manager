@@ -9,6 +9,13 @@ import { JIRA_BUILTINS, JIRA_BUILTIN_LABELS, isJiraBuiltin, jiraActionParam, par
  * labelled a reply link by its raw key, or refused it as an unknown action. The behaviour cases pin what the tuple feeds; the source case pins that no chain
  * comes back, which behaviour cannot see: a fresh chain that happens to list all four today is green until the fifth built-in.
  */
+/** Whether `line` compares three or more built-in words in one chain: `=== …` joined by `||`, or `!== …` joined by `&&`. */
+function chainsBuiltins(line: string): boolean {
+  const equal = line.match(/===\s*'(execute|context|review|reply)'/g) ?? [];
+  const unequal = line.match(/!==\s*'(execute|context|review|reply)'/g) ?? [];
+  return (equal.length >= 3 && /\|\|/.test(line)) || (unequal.length >= 3 && /&&/.test(line));
+}
+
 describe('the Jira built-in actions are one tuple', () => {
   it('lists the four built-ins, and the labels cover exactly those', () => {
     expect([...JIRA_BUILTINS]).toEqual(['execute', 'context', 'review', 'reply']);
@@ -32,6 +39,15 @@ describe('the Jira built-in actions are one tuple', () => {
     expect(parseJiraActionParam('triage')).toBeNull();
   });
 
+  it('the chain detector sees both spellings and leaves a pair alone', () => {
+    expect(chainsBuiltins("a === 'execute' || a === 'context' || a === 'review'")).toBe(true);
+    expect(chainsBuiltins("if (a !== 'execute' && a !== 'context' && a !== 'review') return {};")).toBe(true);
+    expect(chainsBuiltins("a === 'execute' || a === 'reply'")).toBe(false);
+    expect(chainsBuiltins("a !== 'execute' && a !== 'reply'")).toBe(false);
+    // Mixed operators are not one list's copy: `!==` words joined by `||` is always true, and that bug is not this guard's.
+    expect(chainsBuiltins("a !== 'execute' || a !== 'context' || a !== 'review'")).toBe(false);
+  });
+
   it('no source file spells the built-ins as a chain of comparisons', () => {
     const root = join(__dirname, '..', '..');
     const hits: string[] = [];
@@ -45,9 +61,9 @@ describe('the Jira built-in actions are one tuple', () => {
             .split('\n')
             .forEach((line, i) => {
               // Three or more built-in words compared in one condition is the shape of a hand-kept copy of the list. Two is left alone on purpose: a pair
-              // is a deliberate subset, not the list.
-              const words = line.match(/===\s*'(execute|context|review|reply)'/g) ?? [];
-              if (words.length >= 3 && /\|\|/.test(line)) hits.push(`${relative(root, path)}:${i + 1}`);
+              // is a deliberate subset, not the list. Both spellings: `=== … ||` asks "is it one of these", and `!== … &&` asks "is it none of these" —
+              // the same copy negated, which the guard missed until #811 found one in `client/src/lib/jira-model-effort.ts`.
+              if (chainsBuiltins(line)) hits.push(`${relative(root, path)}:${i + 1}`);
             });
         }
       }

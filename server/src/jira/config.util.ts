@@ -6,6 +6,7 @@ import { EFFORTS, MODELS } from '../../../shared/agent';
 import { defaultBaseProblem, patternProblem } from '../../../shared/jira-branch';
 import {
   DEFAULT_JIRA_INTERVAL,
+  JIRA_BUILTIN_MODEL_KEYS,
   SYNC_INTERVALS,
   isJiraKey,
   isSyncInterval,
@@ -239,7 +240,7 @@ export function readModelEffort(value: unknown): { model?: string; effort?: stri
 export function readBuiltinModels(value: unknown): Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> {
   const out: Partial<Record<JiraBuiltinModelKey, JiraModelEffort>> = {};
   if (!isRecord(value)) return out;
-  for (const key of BUILTIN_MODEL_KEYS) {
+  for (const key of JIRA_BUILTIN_MODEL_KEYS) {
     const pair = readModelEffort(value[key]);
     if (pair.model !== undefined || pair.effort !== undefined) out[key] = pair;
   }
@@ -288,7 +289,6 @@ const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
 const JIRA_ROOTS_MAX = 20;
 const JIRA_QUERIES_MAX = 10;
 const JIRA_REPO_PATHS_MAX = 10;
-const BUILTIN_MODEL_KEYS: readonly JiraBuiltinModelKey[] = ['execute', 'context', 'review'];
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -381,7 +381,7 @@ function parseModelEffort(body: Record<string, unknown>): Parsed<{ model?: strin
  */
 export function parseBuiltinModelsWrite(body: unknown): Parsed<JiraBuiltinModelsWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
-  const builtin = BUILTIN_MODEL_KEYS.find((k) => k === body.builtin);
+  const builtin = JIRA_BUILTIN_MODEL_KEYS.find((k) => k === body.builtin);
   if (builtin === undefined) return { ok: false, error: 'builtin must be execute, context or review' };
   const pair = parseModelEffort(body);
   if (!pair.ok) return pair;

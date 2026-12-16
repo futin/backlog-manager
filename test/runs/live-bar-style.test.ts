@@ -64,7 +64,11 @@ describe('live strip stylesheet rules', () => {
    */
   it('composes the sheet-wide hatch utility rather than its own gradient', () => {
     expect(ruleBlock(css, '.hatch') as string).toMatch(/repeating-linear-gradient/);
-    expect(ruleBlock(css, '.board-card-live') as string).not.toMatch(/gradient/);
+    // Every rule that names the strip, not only its first: the sheet has several (the stale tone, the Jira session head, its span), and a gradient
+    // restored into any later one paints the strip just the same (#811).
+    const strips = ruleBlocks(css, '.board-card-live', { compound: true });
+    expect(strips.length).toBeGreaterThan(1);
+    for (const block of strips) expect(block).not.toMatch(/gradient/);
   });
 
   /**
@@ -93,7 +97,11 @@ describe('live strip stylesheet rules', () => {
     // `border-radius` is not a border — the card's 12 px corner is §8.3's and
     // stays — so the pattern excludes it by name rather than matching `border`
     // loosely and being fixed by whoever trips it next.
-    expect(ruleBlock(css, '.board-card') as string).not.toMatch(/border(?!-radius)/);
+    // Every rule for the card, compound selectors included (`:hover`, `[data-drag='float']`, the Jira lane's descendant rule): a `border-color` in a
+    // later one is the same restoration as one in the first (#811).
+    const cards = ruleBlocks(css, '.board-card', { compound: true });
+    expect(cards.length).toBeGreaterThan(1);
+    for (const block of cards) expect(block).not.toMatch(/border(?!-radius)/);
   });
 
   /**
