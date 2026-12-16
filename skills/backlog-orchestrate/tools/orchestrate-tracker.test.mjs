@@ -1275,6 +1275,49 @@ test('Q-7: finish with the API down warns once for the whole sweep and exits as 
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
 });
 
+// #806: an API that takes the socket and never answers stalls every request the same way, so a sweep that went on past the first one cost one full timeout
+// per item — past the Bash cap on a long queue.
+test('#806: finish against an API that never answers makes one queue request, warns once and still finishes', { timeout: HANG_BOUND_MS }, async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '32', stage: 'skipped' },
+    { id: '33', stage: 'pending' },
+    { id: '34', stage: 'pending' },
+  ]);
+  const { port, seen } = await stallingApi(t, null);
+  envForCase(t, 'BM_API_CALL_TIMEOUT_MS', '200');
+
+  const out = await runApi(project, home, port, 'finish', '--status', 'done');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    seen.filter((p) => p === '/api/items/queue'),
+    ['/api/items/queue'],
+  );
+  assert.deepEqual(
+    out.stderr.split('\n').filter((line) => line.startsWith('orchestrator:queued:')),
+    ['orchestrator:queued: API not answering — label not removed on 3 item(s)'],
+  );
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
+});
+
+test('#806: a 409 on one item of the sweep is still that item’s own line, and the rest are tried', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '32', stage: 'skipped' },
+    { id: '33', stage: 'pending' },
+    { id: '34', stage: 'pending' },
+  ]);
+  const routes = { '/api/items/queue': (body) => (body?.id === '#32' ? { status: 409, body: { error: 'sync is off' } } : { body: { id: body?.id } }) };
+
+  const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(queueBodies(requests).map((b) => b.id), ['#32', '#33', '#34']);
+  assert.deepEqual(
+    out.stderr.split('\n').filter((line) => line.startsWith('orchestrator:queued:')),
+    ['orchestrator:queued: remove failed for 32 — sync is off'],
+  );
+});
+
 // --- #427: a files item an execute branch or tree holds is gated ------------
 // `backlog-tick` and a `--finish pr` execute leave `execute/<id>` and `.worktrees/execute-<id>` behind while the PR is open, and the item stays in `open/` on
 // the base until it merges. A tracker item is guarded by its `in-review` label; a files item has no label to carry, so these two names are the guard.

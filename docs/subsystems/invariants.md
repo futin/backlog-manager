@@ -5287,10 +5287,17 @@ first: the footer is always appended at the very end, while an item's own text c
 `from=#4`, the key matched nothing, and the next resume re-created every issue pass 2 had already patched — 72 duplicates here. And pass 2 prepends the
 `_From #n._` line only to a body that does not already open with one, because a resume re-patches every issue a previous pass 2 reached.
 
-The resume does exactly ONE repair, and the boundary is deliberate: a `done/` or `out-of-scope/` file whose issue the index still reports as `open` is a run
-that died between `create` and its close (`state done` / `state out-of-scope`), so the close is made again. The counters are NOT re-billed. A second `claim` +
-`release` pair would add a second permanent record of the same work, and a doubled record is worse than a missing repair — the counters are evidence, and
-evidence that double-counts is not conservative, it is wrong.
+The resume does exactly TWO repairs, both on an issue the index still reports as `open`, and the boundary is deliberate. A `done/` or `out-of-scope/` file whose
+issue is open is a run that died between `create` and its close (`state done` / `state out-of-scope`), so the close is made again. Before that, an item that has
+counters while its issue's four are all zero is a run that died between `create` and `release`, so they are billed then (#806): a store past some fifty items
+outlasts a session's two-minute Bash default, and every run killed in that window used to lose one item's counters for good. Any non-zero counter means the
+release landed, and nothing is billed: a second `claim` + `release` pair would add a second permanent record of the same work, and evidence that double-counts
+is not conservative, it is wrong.
+
+**A billing claim the stopped run still holds delays the deletion, not the import** (#806). That claim is live for fifteen minutes, so the refusal names a
+`holder`; the resume prints one line, does everything else and exits `0`, but leaves that item's issue open and keeps EVERY item file. Both halves are needed
+for the re-run it asks for: a closed issue takes no claim, and the files are the only copy of the counters. Keeping all of them, not only that item's, is
+because a re-run refuses a `backlog/` with uncommitted deletions. A claim refused for any other reason stops the import like every other failure.
 
 **Counters ride one synthetic claim, released immediately, BEFORE the close** (spec §14.13). The four counters live in a claim comment (§6.4) and nowhere else,
 so an item carrying any of them is given a claim whose session is `import-<stamp>` and which is released at once with `reason: 'imported'` and the counters

@@ -55,6 +55,18 @@ function commit(dir, files, message, date = '2026-05-01T12:00:00Z') {
 const taskBody = (plan) => `## Goal\n\nx\n\n## Plan\n\n${plan}\n\n## Test cases\n\n## Done when\n`
 
 for (const [name, lib] of COPIES) {
+  // GitHub stores a body edited in its web UI with CRLF, and nothing between there and this parser normalises it. It needs no CR in its own pattern: JS counts
+  // `\r` as a line terminator, so a multiline `$` already matches before it. #806 filed the opposite as a bug, and this case is the record that it is not one.
+  test(`[${name}] a CRLF body's footer is read, and re-stamped rather than doubled`, () => {
+    const body = '## Plan\r\n\r\nx\r\n\r\n<!-- bm:groomed-at abc1234 -->\r\n'
+
+    assert.equal(lib.parseGroomedAtFooter(body), 'abc1234')
+
+    const stamped = lib.stampGroomedAt(body, 'def5678')
+    assert.deepEqual(stamped.match(/^<!-- bm:groomed-at .*$/gm), ['<!-- bm:groomed-at def5678 -->'])
+    assert.equal(lib.parseGroomedAtFooter(stamped), 'def5678')
+  })
+
   test(`[${name}] case 6: no later commit touches the planned path → none, commits 0`, (t) => {
     const dir = repo(t)
     const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')

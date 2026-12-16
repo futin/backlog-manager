@@ -65,7 +65,8 @@ small patch) proceeds exactly as `--auto-merge --fix`, anything else — includi
 one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from `prLowRiskAutoMergeDefault`, and a
 tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
 The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`) is
-behaviour and denies like `skills/` or `.github/` (#759).
+behaviour and denies like `skills/` or `.github/` (#759). Source under a test directory counts as a test only by its name (`*.test.*`, `*.spec.*`, `*_test.*`,
+`test_*.*`); without one it is harness — `test/helpers/env.ts` — and answers to the small-patch limits (#806).
 `skills/backlog-execute/references/pr-mode.md` is the whole flow, and
 [invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge) the reasoning.
 `backlog-groom` has the same finish modes: `--finish in-place|pr`, with `--base <ref>` and `--auto-merge`/`--fix` beside `pr`. In place — the default — a groom
@@ -235,7 +236,7 @@ the suite pins by driving a whole stage sequence with `BM_API_PORT` pointed at a
 | `init`               | `git pull --ff-only origin <base>` in the tree holding the base, BEFORE the queue is built, bounded at 60 s with terminal prompts off. A failure or a timeout refuses the init, nothing written |
 | the claim            | `stage <n> preflight` claims, and so does the first `stage` out of `parked` to a non-release stage (#250); every field-changing command heartbeats the state; a terminal stage releases with this run's bill, and so does `finish` for everything the run still holds on any status but `paused` — a `needs-answers` item's claim, say (reason `finished`, #240; `aborted` when `abort` ends the run, bug-40); `stage <n> merged --outcome <file>` closes the issue |
 | publishing (task-48) | `finish` stamps `finished` on the last-touched claimed item; `attention` posts a `bm:attention` comment with an `@mention`; `heartbeat` heartbeats every held claim — all best-effort, one stderr line on failure |
-| `orchestrator:queued` (task-52) | `init` adds the label to every queue item as built, within `--max`; a skip removes it from an item never claimed; `finish` and `--abort` sweep every never-claimed item. All through `POST /api/items/queue`, all advisory: a refusal is one stderr line per item, the API down is ONE line for the batch, and no exit code moves. A won claim removes it server-side, so a claimed item needs nothing here |
+| `orchestrator:queued` (task-52) | `init` adds the label to every queue item as built, within `--max`; a skip removes it from an item never claimed; `finish` and `--abort` sweep every never-claimed item. All through `POST /api/items/queue`, all advisory: a refusal is one stderr line per item, the API down or not answering is ONE line for the batch and ends it (#806), and no exit code moves. A won claim removes it server-side, so a claimed item needs nothing here |
 | `reconcile`          | each row gains `claim` (`this-run`/`other`/`released`/`none`/`unknown`, from `GET /api/items/claim`); `other` makes the suggestion `skip` |
 
 Two commands exist only here: `snapshot <n>` (the issue body plus the session's Outcome, as one file the reviewer and `verify` read) and `stage`'s `--outcome`

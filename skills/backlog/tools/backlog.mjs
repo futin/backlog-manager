@@ -3624,8 +3624,10 @@ export async function main(argv) {
 
     const ordered = importOrder(plan)
     const map = new Map()
-    // What a resume already found on the tracker, keyed by OLD id: the issue's number, and the status the index reports for it.
-    const resumedStatus = new Map()
+    // What a resume already found on the tracker, keyed by OLD id: the issue's whole index row — its status, and the four counters its newest claim carries.
+    const resumedRow = new Map()
+    // Old ids whose counters could not be billed because the stopped run's own claim is still live. Any one of them keeps every item file (below).
+    const unbilled = []
 
     // --- the resume map (§8.6) ----------------------------------------------
     //
@@ -3639,7 +3641,7 @@ export async function main(argv) {
         // it would map an item onto a stranger's work.
         if (oldId === null) continue
         map.set(oldId, Number(String(row.id).replace('#', '')))
-        resumedStatus.set(oldId, row.status)
+        resumedRow.set(oldId, row)
       }
       console.log(`resuming: ${map.size} of ${ordered.length} item(s) already imported`)
     }
@@ -3653,6 +3655,15 @@ export async function main(argv) {
     const paceMs = Number.isFinite(paceRaw) && paceRaw >= 0 ? paceRaw : 1000
     const pace = () => (paceMs === 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, paceMs)))
 
+    // The four counters are a permanent record of work somebody did, and the tracker keeps them in a claim comment (§6.4) — so an item that has any is given
+    // one synthetic claim, released immediately with the counters billed onto it. Always before the item's close: `claim` refuses a closed issue.
+    const billCounters = async (ref, counters) => {
+      const claimed = await apiPost('claim', { project, id: ref, phase: 'execute', session })
+      await pace()
+      await apiPost('release', { project, id: ref, commentId: claimed.commentId, session, reason: 'imported', counters })
+      await pace()
+    }
+
     // Which item the next failure names. The operator's copy of this store is still FILES at this point, so the old id is the only name they can act on — an
     // issue number they have never seen would send them to a tracker to find out what broke.
     let at = null
@@ -3661,21 +3672,48 @@ export async function main(argv) {
         at = item.id
 
         // Already on the tracker, so this item's `create` is not made a second time — the footer said so, and a duplicate issue is the one failure a resume
-        // exists to prevent. One repair happens here and nothing else: a `done/` or `out-of-scope/` file whose issue is still open is a run that died between
-        // `create` and its close, and the repair is safe to make because the server's `state` is safe to replay (#348): it posts the outcome only when no
-        // comment on the issue already carries it — a run that died after its comment landed but before its close left exactly that — and does not re-close
-        // an issue already closed. (A born-rejected `oos-N` is closed by its `create`, so the index never reports one open.)
-        // The counters are deliberately NOT re-billed — `claim`/`release` would add a second copy of them, and a doubled record of work is worse than one that
-        // is merely missing a repair this command cannot detect.
+        // exists to prevent. Two repairs happen here and nothing else, both on an issue that is still open.
+        //
+        // The counters first (#806): billed only when the tracker shows NONE, which is a run that died between `create` and its `release`. Any non-zero counter
+        // means the release landed, and a second one would be a second record of the same work. The stopped run may have died between its claim and its
+        // release, so its claim can still be live; that refusal alone names a `holder`, and it is reported and passed over rather than stopping an import that
+        // can otherwise finish. Such an item is NOT closed below, because a closed issue takes no claim and the re-run could then never bill it.
+        //
+        // Then the close: a `done/` or `out-of-scope/` file whose issue is still open is a run that died between `create` and its close, and the repair is safe
+        // to make because the server's `state` is safe to replay (#348): it posts the outcome only when no comment on the issue already carries it — a run that
+        // died after its comment landed but before its close left exactly that — and does not re-close an issue already closed. (A born-rejected `oos-N` is
+        // closed by its `create`, so the index never reports one open.)
         if (map.has(item.id)) {
           const mapped = `#${map.get(item.id)}`
-          if ((item.status === 'done' || item.status === 'out-of-scope') && resumedStatus.get(item.id) === 'open') {
+          const row = resumedRow.get(item.id)
+          let counters = null
+          if (row.status === 'open' && COUNTER_KEYS.every(([, field]) => row[field] === 0)) {
+            try {
+              counters = countersOf(item.data)
+            } catch (e) {
+              throw new BacklogError(e.message, 1)
+            }
+          }
+          let billed = false
+          if (counters !== null) {
+            try {
+              await billCounters(mapped, counters)
+              billed = true
+            } catch (e) {
+              if (!(e instanceof BacklogError) || e.status !== 409 || !e.payload?.holder) throw e
+              console.error(`${item.id}: counters not billed — ${e.message}; re-run the import after 15 minutes to bill them`)
+              unbilled.push(item.id)
+              console.log(`${item.id} → ${mapped} (already imported)`)
+              continue
+            }
+          }
+          if ((item.status === 'done' || item.status === 'out-of-scope') && row.status === 'open') {
             const repair = { project, id: mapped, status: item.status }
             if (item.outcome !== '') repair.outcome = item.outcome
             await apiPost('state', repair)
             await pace()
           }
-          console.log(`${item.id} → ${mapped} (already imported)`)
+          console.log(`${item.id} → ${mapped} (already imported${billed ? '; counters billed' : ''})`)
           continue
         }
 
@@ -3700,16 +3738,10 @@ export async function main(argv) {
         const ref = `#${number}`
         await pace()
 
-        // The four counters are a permanent record of work somebody did, and the tracker keeps them in a claim comment (§6.4) — so an item that has any is
-        // given one synthetic claim and that claim is released immediately with the counters billed onto it. Before the close, always: `claim` refuses a closed
-        // issue, and a `done/` or rejected item is about to be closed two requests from here — which is why neither is created closed.
+        // Before the close, always: a `done/` or rejected item is about to be closed one request from here, and a closed issue takes no claim — which is why
+        // neither is created closed.
         const counters = countersOf(item.data)
-        if (counters !== null) {
-          const claimed = await apiPost('claim', { project, id: ref, phase: 'execute', session })
-          await pace()
-          await apiPost('release', { project, id: ref, commentId: claimed.commentId, session, reason: 'imported', counters })
-          await pace()
-        }
+        if (counters !== null) await billCounters(ref, counters)
 
         // Two closed shapes, each closed by its own `state` request after the counters: `state done` posts the Outcome comment and then closes `completed`, in
         // that order, inside the adapter; `state out-of-scope` closes `not_planned` and carries no Outcome — a rejection's own headings are its body. An open
@@ -3781,6 +3813,14 @@ export async function main(argv) {
     // Last, and outside both `try` blocks on purpose: every issue exists and every body is final, so the files are now a second copy of items the tracker owns.
     // A `try/finally` around either pass would be exactly wrong — a failure must leave the files, because the file is the only copy of anything the failed pass
     // never created. `README.md` and the marker are not item files and are never touched (`backlogItemFiles` is scoped to the nine leaf directories).
+    //
+    // Unbilled counters hold it back for the whole store, not for their own items alone (#806): the file is the only copy of those counters, and a re-run
+    // refuses a `backlog/` with uncommitted deletions in it, so deleting the rest would block the very re-run the line above asked for.
+    if (unbilled.length > 0) {
+      console.log(`import not finished: every issue exists, but the counters of ${unbilled.join(', ')} are not billed yet`)
+      console.log('no item file was deleted and there is nothing to commit — run the same command again after 15 minutes')
+      return 0
+    }
     const deleted = []
     for (const item of ordered) {
       fs.unlinkSync(path.join(backlog, item.relPath))

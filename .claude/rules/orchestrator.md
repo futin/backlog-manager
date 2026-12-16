@@ -221,8 +221,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   reaching a release stage it never claimed); `finish` and `cmdAbort`, over `unclaimedQueueItems`; and `AgentsService.stop`, which sweeps the run file's
   never-claimed items through the item writer BEFORE the abort spawns, reports what it could not clear in `StopResult.unqueueFailed`, and never fails the stop.
   A pause removes nothing. Every driver write goes through `trackerQueueLabel`, which never throws and never moves an exit code: one stderr line per refused
-  item, ONE line for the whole batch when the API is down. No gate, queue builder, preflight or claim reads the label; the mapper sets `BacklogItem.queued` and
-  only the card reads it, as `queuedReading`'s `'live' | 'stale' | null`. A `files` project makes no label call on any path. Why:
+  item, ONE line for the whole batch, ending it, when the API is down or stalls (#806). No gate, queue builder, preflight or claim reads the label; the mapper
+  sets `BacklogItem.queued` and only the card reads it, as `queuedReading`'s `'live' | 'stale' | null`. A `files` project makes no label call on any path. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratorqueued-is-a-plan-never-a-claim)
 - **The server's `orchestrator/` module is a read-only view of the run-state directory**, save the one file it writes there (`pause-control.util.ts`) and, in the database, the watchdog config and the tracker sync intervals `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
