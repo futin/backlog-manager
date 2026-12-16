@@ -134,7 +134,12 @@ describe('POST /api/jira/sweep', () => {
     const after = fake.calls.length;
     pastFloor();
     const res = await sweep().expect(429);
-    expect(res.body).toEqual({ error: 'rate limited', retryAt: expect.any(String) });
+    // The STORED window end, verbatim — not one recomputed from the clock: `pastFloor` moved `Date.now` on since the 429, so a refusal that derived the
+    // window afresh would answer a later instant than the window the server holds, and callers seconds apart would each be told a different time (#811).
+    // `GET /api/jira/mentions` is the read that renders that window (`retryAt`, the poller's `windowEnd`), and it makes no call.
+    const window = (await request(app.getHttpServer()).get('/api/jira/mentions')).body.retryAt;
+    expect(typeof window).toBe('string');
+    expect(res.body).toEqual({ error: 'rate limited', retryAt: window });
     expect(Date.parse(res.body.retryAt)).toBeGreaterThan(Date.now());
     expect(fake.calls.length).toBe(after);
   });

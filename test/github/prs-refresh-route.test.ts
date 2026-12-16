@@ -15,6 +15,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { FakeGithub } from '../helpers/github';
 import { makeProject, makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 import type { PrRepoView, PullRequestsPayload } from '../../shared/types';
 
 /**
@@ -69,10 +70,6 @@ const viewOf = (body: PullRequestsPayload, repo: string): PrRepoView => {
   if (found === undefined) throw new Error(`no view for ${repo}`);
   return found;
 };
-async function waitFor(ready: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 5));
-  if (!ready()) throw new Error('timed out waiting');
-}
 
 beforeEach(() => {
   skew += 10 * PR_TTL_MS;
@@ -131,12 +128,12 @@ describe('POST /api/prs/refresh', () => {
     await build({ repos: [A] });
     const release = gh.holdAnswers('PullRequests');
     const first = get().then((r) => r);
-    await waitFor(() => reads(A) === 1);
+    await waitUntil(() => reads(A) === 1);
     // Release only once the press has reached the service: `forceRefresh` checks `reading` synchronously on entry, so a call counted here has already
     // seen the read in flight. A fixed sleep instead is a false red on a loaded worker, where the loopback round trip can outlast it.
     const forced = jest.spyOn(app.get(PullRequestsService), 'forceRefresh');
     const pressed = press().then((r) => r);
-    await waitFor(() => forced.mock.calls.length === 1);
+    await waitUntil(() => forced.mock.calls.length === 1);
     release();
     await Promise.all([first, pressed]);
 

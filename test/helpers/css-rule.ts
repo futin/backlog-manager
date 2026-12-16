@@ -36,10 +36,16 @@ export function ruleBlock(css: string, selector: string): string | null {
  * non-active tones — and the cancel rule comes first in the sheet, so asking
  * for "the" block got a rule with no `color` in it and a test failed for a
  * reason that had nothing to do with the styling it was checking. A caller
- * that needs a specific declaration should search all of them.
+ * that needs a specific declaration should search all of them — and a guard
+ * that a declaration is ABSENT has to: the first block being clean says
+ * nothing about the rest (#811).
  */
-export function ruleBlocks(css: string, selector: string): string[] {
+export function ruleBlocks(css: string, selector: string, { compound = false }: { compound?: boolean } = {}): string[] {
   const boundary = /[\s,{]/;
+  // With `compound`, a selector also ends where a compound selector continues it — an attribute (`.board-card[data-drag='float']`), a pseudo-class
+  // (`.board-card:hover`), another class or a child combinator written without spaces — so a guard that a declaration appears in NO rule for this
+  // element sees those rules too. Off by default: a caller asking for "the" rule wants `.board-card` itself, not its `:hover` variant.
+  const ends = compound ? /[\s,{[:.>+~]/ : boundary;
   const found: string[] = [];
   let from = 0;
   for (;;) {
@@ -51,7 +57,7 @@ export function ruleBlocks(css: string, selector: string): string[] {
     // A selector token ends at whitespace, a comma or the opening brace; a
     // letter, digit or hyphen after it means we matched a prefix of a longer
     // class name (`-tail-wrapper`), not this selector.
-    if (!boundary.test(before) || !boundary.test(after)) continue;
+    if (!boundary.test(before) || !ends.test(after)) continue;
     const open = css.indexOf('{', from);
     const close = css.indexOf('}', open);
     if (open === -1 || close === -1) return found;

@@ -81,11 +81,6 @@ const sweep = (body: unknown = {}) =>
 /** Issue-list reads per repo: the poller's one call per synced repo. */
 const syncs = (repo: string) => gh.calls.filter((c) => c.method === 'GET' && c.url.includes(`/repos/${repo}/issues?`)).length;
 const prReads = (repo: string) => gh.graphqlCalls('PullRequests', repo).length;
-/** Polls `ready` on the macrotask queue: a held answer leaves the request in flight, and a case waits for the call it is about to race to have gone out. */
-async function waitFor(ready: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 5));
-  if (!ready()) throw new Error('timed out waiting');
-}
 const stateOf = (repo: string) => (poller as unknown as { stateOf(r: string): { sleepUntil: number | null; secondaryUntil: number | null } }).stateOf(repo);
 
 beforeEach(() => {
@@ -145,7 +140,7 @@ describe('POST /api/github/sweep', () => {
       return real(repo, token);
     });
     const press = poller.sweepNow();
-    await waitFor(() => poller.syncing(OTHER) && !poller.syncing(FAKE_REPO));
+    await waitUntil(() => poller.syncing(OTHER) && !poller.syncing(FAKE_REPO));
     const syncingOf = (body: { projects: { repo: string | null; syncing: boolean }[] }) => Object.fromEntries(body.projects.map((p) => [p.repo, p.syncing]));
     const mid = await request(app.getHttpServer()).get('/api/trackers').expect(200);
     expect(syncingOf(mid.body)).toEqual({ [FAKE_REPO]: false, [OTHER]: true, [OFF_REPO]: false });
@@ -266,9 +261,9 @@ describe('POST /api/github/sweep', () => {
     intervalsFromMemory({ [FAKE_REPO]: '5m' });
     const release = gh.holdAnswers('PullRequests');
     const listing = request(app.getHttpServer()).get('/api/prs').then((r) => r);
-    await waitFor(() => prReads(FAKE_REPO) === 1);
+    await waitUntil(() => prReads(FAKE_REPO) === 1);
     const pressing = sweep({ repo: FAKE_REPO }).then((r) => r);
-    await waitFor(() => syncs(FAKE_REPO) === 1);
+    await waitUntil(() => syncs(FAKE_REPO) === 1);
     release();
     expect((await pressing).status).toBe(200);
     expect((await listing).status).toBe(200);
@@ -291,9 +286,12 @@ describe('POST /api/github/sweep', () => {
     skew += 1_000;
     // The first press's PR read is held, so the second press reaches the cache while it is out — the overlap a real GitHub round trip gives.
     const release = gh.holdAnswers('PullRequests');
+    // Release only once BOTH presses have reached the PR cache: `refreshNow` reaches `refresh`'s in-flight check synchronously on entry, so a second call
+    // counted here has already joined the held read. A fixed sleep instead let a loaded worker deliver the second press after the release, and the case then
+    // proved nothing about joining (the prs-refresh-route suite's `press joins a read in flight` waits on its spy for the same reason).
+    const refreshes = jest.spyOn(app.get(PullRequestsService), 'refreshNow');
     const presses = Promise.all([sweep({ repo: FAKE_REPO }).then((r) => r), sweep({ repo: FAKE_REPO }).then((r) => r)]);
-    await waitFor(() => prReads(FAKE_REPO) === 2);
-    await new Promise((r) => setTimeout(r, 50));
+    await waitUntil(() => prReads(FAKE_REPO) === 2 && refreshes.mock.calls.length === 2);
     release();
     expect((await presses).map((r) => r.status)).toEqual([200, 200]);
     expect(syncs(FAKE_REPO)).toBe(1);
