@@ -37,7 +37,7 @@ import { PollChain } from '../poll-chain.util';
  * two syncs racing for one repo's cache. The in-flight guard is the second,
  * independent belt for a caller that is not the timer.
  *
- * The chain itself — the one pending link, the joined sweep, the link consumed on a sweep's entry, `unref`, the hard stop on shutdown, and a thrown sweep
+ * The chain itself — the one pending link, the joined sweep, the link consumed on a sweep's entry, the re-arm owed to an `arm()` that landed mid-sweep, `unref`, the hard stop on shutdown, and a thrown sweep
  * logged as `tracker sweep failed:` and rescheduled rather than ending the loop — is `PollChain` (`server/src/poll-chain.util.ts`), one home for this
  * poller, the Jira one and the GitLab one since #822. What stays here is when to be armed and how long each link waits.
  *
@@ -447,7 +447,7 @@ interface RepoState {
 @Injectable()
 export class TrackerPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   /**
-   * The timer, the in-flight sweep and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws — a bug, nothing in it throws by design —
+   * The timer, the in-flight sweep, the mid-sweep re-arm and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws — a bug, nothing in it throws by design —
    * is logged `tracker sweep failed:` and rescheduled at `TRACKER_POLL_MS`; before #822 it was an unhandled rejection with no successor, and the chain
    * stayed down until the next board read re-armed it.
    */
@@ -461,17 +461,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       }
     },
     recover: () => this.schedule(),
-    // An `arm()` that found this sweep in flight returned early (`armedWhileSweeping`). If the sweep then ended with no successor — its final settings read was
-    // issued before the write that made `arm()` say "on" — nothing would restart the chain until the next board read, so ask again now that it is finished. A
-    // sweep that threw already has its successor from `recover`, so the check below finds the link and asks nothing.
-    settled: () => {
-      const again = this.armedWhileSweeping;
-      this.armedWhileSweeping = false;
-      if (again && !this.chain.armed && this.chain.running === null) void this.arm();
-    }
+    // An `arm()` that found this sweep in flight returned early (`noteArm`). If the sweep then ended with no successor — its final settings read was issued
+    // before the write that made `arm()` say "on" — nothing would restart the chain until the next board read, so the chain asks again once it is finished.
+    rearm: () => void this.arm()
   });
-  /** An `arm()` that wanted the chain alive found a sweep mid-flight and returned; the sweep's end re-asks if it left no timer. */
-  private armedWhileSweeping = false;
   /** When the last sweep finished, for `SWEEP_FLOOR_MS`. `null` until one has. */
   private lastSweepEndAt: number | null = null;
   /** Repos a "Sync now" asked to have synced whether or not they are due. Taken (and emptied) by the next sweep before its first await. */
@@ -584,7 +577,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // A pending timer OR a tick mid-flight both mean the chain is alive: a
     // tick clears its own timer on entry, so checking the timer alone would
     // let a concurrent `arm()` start a second chain in that window.
-    if (this.chain.running !== null) this.armedWhileSweeping = true;
+    this.chain.noteArm();
     if (this.chain.armed || this.chain.running !== null) return;
     void this.tick();
   }

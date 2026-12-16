@@ -337,7 +337,7 @@ interface Pages {
 @Injectable()
 export class JiraPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   /**
-   * The timer, the in-flight sweep and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `jira sweep failed:` and gets the
+   * The timer, the in-flight sweep, the mid-sweep re-arm and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `jira sweep failed:` and gets the
    * successor its own end would have made (`owed()`) — #712's catch, moved into the chain the three pollers share.
    */
   private readonly chain = new PollChain('jira', {
@@ -350,7 +350,10 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     },
     recover: () => {
       if (this.owed()) this.schedule();
-    }
+    },
+    // An `arm()` that found a sweep in flight (`noteArm`). The sweep's own end already schedules whenever `owed()` holds, so this re-ask is the shared
+    // chain's rule rather than a case Jira needed: it re-checks and finds the link, or disarms.
+    rearm: () => this.arm()
   });
 
   private readonly boot = new JiraBootState();
@@ -503,6 +506,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     }
     // A pending timer OR a tick mid-flight both mean the chain is alive: a tick clears its own timer on entry, so checking the timer alone would let a
     // concurrent `arm()` start a second chain in that window.
+    this.chain.noteArm();
     if (this.chain.armed || this.chain.running !== null) return;
     void this.tick();
   }

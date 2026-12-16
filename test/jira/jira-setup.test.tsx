@@ -425,6 +425,15 @@ describe('the board sheet — new', () => {
     expect(urls('/api/jira/search')).toEqual(['/api/jira/search?q=a%20b%26c']);
   });
 
+  it('#822: rows that are not issues are dropped before render — a null or a numeric key is skipped, the real row still shows', async () => {
+    searchAnswer = () => answer([issue('A-1', 'x'), null, { key: 1 }]);
+    await renderSetup();
+    const dialog = await openNew();
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Search issues' }), 'a');
+    const matches = await screen.findByRole('dialog', { name: 'Matches' });
+    expect(within(matches).getAllByRole('button').map((b) => b.textContent)).toEqual([expect.stringContaining('A-1')]);
+  });
+
   it('a search error shows under the field', async () => {
     searchAnswer = () => answer({ error: 'Jira refused the search: reserved character' }, 409);
     await renderSetup();

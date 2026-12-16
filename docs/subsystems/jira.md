@@ -243,7 +243,7 @@ excepted, whatever the boards say — the mentions check (below) is owed every `
 `off`, keeps its chain. The boards' own states (a syncing one, one owed its cold sweep, a forced one) now decide only which board a tick sweeps. Judged again at
 the end of every sweep, so a boot that turns out `unsupported` stops the chain on the tick that finds it. The chain is `PollChain`
 (`server/src/poll-chain.util.ts`, #822), shared with the GitHub and GitLab pollers: a sweep that throws is logged `jira sweep failed:` and `recover` makes the
-successor `owed()` allows, so one bad sweep never ends the chain (#712).
+successor `owed()` allows, so one bad sweep never ends the chain (#712); an `arm()` that lands mid-sweep re-arms once after it when that sweep left no successor.
 
 **Due.** A board never swept successfully is due at once, whatever its interval — `off` included, which is how an `off` board gets one honest list per
 process. Otherwise it is due when `SYNC_INTERVALS[interval]` has passed since its `polledAt`; `off` is then never due.

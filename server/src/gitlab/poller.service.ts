@@ -128,7 +128,7 @@ const unansweredStatus = (status: number): boolean => status === 0 || status >= 
 @Injectable()
 export class GitlabPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   /**
-   * The timer, the in-flight sweep and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `gitlab sweep failed:` and
+   * The timer, the in-flight sweep, the mid-sweep re-arm and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `gitlab sweep failed:` and
    * rescheduled at the stored interval — this poller's catch since #527, now the chain's for all three pollers.
    */
   private readonly chain = new PollChain('gitlab', {
@@ -139,16 +139,11 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
       if (await this.sweepOnce()) await this.schedule();
     },
     recover: () => this.schedule(),
-    settled: () => {
-      if (!this.armWhileSweeping) return;
-      this.armWhileSweeping = false;
-      // The sweep that just ended may have read the repos before the save that armed it; if it left no successor, sweep once more with the new ones.
-      // "No timer", never `!this.armed`: a sweep that parked (interval `off`) reads armed, and must still get its one extra sweep.
-      if (!this.chain.armed && !this.chain.stopped) this.arm();
-    }
+    // An `arm()` that landed mid-sweep (`noteArm`): the sweep that just ended may have read the repos before the save that armed it, so if it left no timer the
+    // chain sweeps once more with the new ones. "No timer", never `!this.armed`: a sweep that parked (interval `off`) reads armed, and must still get its one
+    // extra sweep.
+    rearm: () => this.arm()
   });
-  /** An `arm()` that landed while a sweep was running: that sweep may have derived its mapping before the save it signals, so if it then disarms, it re-arms. */
-  private armWhileSweeping = false;
   /**
    * Armed with no schedule: the interval is `off`, so `schedule()` made no timer. The poller still has mapped projects and answers `Sync now`; it sweeps only
    * when asked (a press, a repos save, bootstrap). Cleared on a sweep's entry (as the timer is), by `disarm()` and by an unconfigured `arm()`.
@@ -249,7 +244,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
     if (this.chain.running !== null) {
-      this.armWhileSweeping = true;
+      this.chain.noteArm();
       return;
     }
     if (this.chain.armed) return;
@@ -313,8 +308,6 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   /** One sweep — the running one when there is one, so an older sweep can never write the cache after a newer one (spec §6.3). */
   tick(): Promise<void> {
-    // A new sweep reads the repos afresh, so a signal from before it is spent; a joiner leaves the flag for the sweep it joined to answer (`settled`).
-    if (this.chain.running === null) this.armWhileSweeping = false;
     return this.chain.tick();
   }
 

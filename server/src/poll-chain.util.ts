@@ -16,6 +16,11 @@
  *   a module down still exits.
  * - **A hard stop.** `stop()` is the application-shutdown hook's: it drops the pending link and refuses every later `arm`, so a sweep still in flight at
  *   shutdown ends without a successor. `disarm()` drops the pending link only — a sweep in flight still schedules its successor when it ends.
+ * - **An arm signal that lands mid-sweep is answered once the sweep ends.** A service's own `arm()` — "a save may have changed what to poll" — finds a sweep
+ *   in flight and returns, since the chain is alive; but that sweep may have read its settings before the save and end with no successor. `noteArm()` records
+ *   the signal, and the sweep's end calls the owner's `rearm` once if it left no pending link and the chain is not stopped. The sweep's end spends the mark
+ *   whatever it does with it, so the next sweep starts unmarked; a signal while no sweep is in flight marks nothing, since the owner's `arm()` acts on it then.
+ *   The tracker and GitLab pollers each kept this flag by hand and had already drifted (only GitLab spent it on entry and skipped a stopped chain).
  *
  * What is NOT here is each poller's own: WHEN the chain should be alive (the tracker's "a repo is connected and a token is present", Jira's `owed()`,
  * GitLab's mapped projects), the delay each link waits (fixed for the tracker and Jira, the stored interval and a 429 window for GitLab), GitLab's `parked`
@@ -30,13 +35,16 @@ export class PollChain {
   /**
    * `name` prefixes the failure line (`tracker`, `jira`, `gitlab`). `sweep` is one sweep's work and makes its own successor through `arm` when it ends.
    * `recover` runs after a sweep that THREW and makes the successor that sweep never reached; it is awaited before the sweep counts as settled, so a
-   * successor whose delay needs a read (GitLab's interval) is in place by the time a joiner resumes. `settled` runs once a sweep this chain started has
-   * ended and `inFlight` is clear — the hook for a follow-up the owner owes a signal that arrived mid-sweep.
+   * successor whose delay needs a read (GitLab's interval) is in place by the time a joiner resumes. `rearm` is the owner's `arm()`, called once after a sweep
+   * this chain started has ended, `inFlight` is clear, and only when `noteArm()` marked that sweep, no link is pending and the chain is not stopped (header).
    */
   constructor(
     private readonly name: string,
-    private readonly hooks: { sweep: () => Promise<void>; recover: () => void | Promise<void>; settled?: () => void }
+    private readonly hooks: { sweep: () => Promise<void>; recover: () => void | Promise<void>; rearm: () => void }
   ) {}
+
+  /** An arm signal arrived while a sweep was in flight (header). */
+  private armedMidSweep = false;
 
   /** A link is pending. False while idle and — briefly — inside a sweep, which consumed its own link on entry and has not made the next one yet. */
   get armed(): boolean {
@@ -71,11 +79,19 @@ export class PollChain {
         }
       } finally {
         this.inFlight = null;
-        this.hooks.settled?.();
+        const again = this.armedMidSweep;
+        this.armedMidSweep = false;
+        // A sweep that threw already has its successor from `recover`, so this finds the link and asks nothing.
+        if (again && this.timer === null && !this.halted) this.hooks.rearm();
       }
     })();
     this.inFlight = running;
     return running;
+  }
+
+  /** Record an owner's arm signal that found a sweep in flight, so the sweep's end re-asks if it left no link (header). A no-op while idle. */
+  noteArm(): void {
+    if (this.inFlight !== null) this.armedMidSweep = true;
   }
 
   /** Make the next link, `delayMs` from now — unless stopped or one is already pending. */
