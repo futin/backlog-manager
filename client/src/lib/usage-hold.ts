@@ -1,7 +1,5 @@
-import { formatZonedClock, zonedParts } from './time-zone';
+import { zonedDayClock } from './time-zone';
 import type { UsageHold } from '../../../shared/types';
-
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /**
  * The Runs head's hold pill (#628): `Usage limit · held until 09:00` on the reset's own day, `… held until Sat 03:10` on a later one, in the board's shared
@@ -18,12 +16,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function usageHoldChipText(h: UsageHold, nowMs: number, zone: string): string | null {
   const at = Date.parse(h.until);
   if (Number.isNaN(at) || at <= nowMs) return null;
-  const clock = formatZonedClock(at, zone);
-  const then = zonedParts(at, zone);
-  const today = zonedParts(nowMs, zone);
-  const sameDay = then.year === today.year && then.month === today.month && then.day === today.day;
-  const time = sameDay ? clock : `${WEEKDAYS[then.weekday]} ${clock}`;
-  return `Usage limit · held until ${h.resetKnown ? '' : '~'}${time}`;
+  return `Usage limit · held until ${h.resetKnown ? '' : '~'}${zonedDayClock(at, nowMs, zone)}`;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { unwrap } from './agents';
 import { sendJson } from './http';
 import { formatSpanCompact } from './run-time';
-import { formatZonedClock, zonedParts } from './time-zone';
+import { zonedDayClock } from './time-zone';
 import { USAGE_FRESH_MS } from '../../../shared/agent';
 import type {
   DashboardEntryInput,
@@ -268,8 +268,6 @@ export function statusFor(machines: MachinesStatus | null, id: string): MachineS
   return machines?.machines.find((m) => m.machine === id) ?? null;
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 /**
  * When a usage window resets, as a wall clock in the board's shared zone (#241 — the clock every run time on the board prints in): `resets 23:39` today,
  * `resets Sat 00:05` on a later day (a window is at most a week long, so a weekday names it unambiguously), `resets now` once the moment has passed — the
@@ -281,11 +279,7 @@ export function resetClockText(resetsAt: string | null, now: number, zone: strin
   const at = Date.parse(resetsAt);
   if (Number.isNaN(at)) return null;
   if (at <= now) return 'resets now';
-  const clock = formatZonedClock(at, zone);
-  const then = zonedParts(at, zone);
-  const today = zonedParts(now, zone);
-  const sameDay = then.year === today.year && then.month === today.month && then.day === today.day;
-  return sameDay ? `resets ${clock}` : `resets ${WEEKDAYS[then.weekday]} ${clock}`;
+  return `resets ${zonedDayClock(at, now, zone)}`;
 }
 
 /**

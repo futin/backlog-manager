@@ -1,5 +1,5 @@
 import { isCompletedStage, isTerminalStage, itemDurationMs, runIsLive } from './run-time';
-import { zonedParts } from './time-zone';
+import { WEEKDAYS, zonedParts } from './time-zone';
 import { PIPELINE_STAGES } from '../../../shared/types';
 import type { OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionUsage, RunStage } from '../../../shared/types';
 
@@ -696,9 +696,6 @@ export function dayKey(iso: string, zone: string): string | null {
  */
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-/** `ZonedParts.weekday` order (the platform's `getUTCDay` convention) — index 0 is Sunday, rather than an ISO week starting Monday. */
-const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-
 /**
  * The run list's day-group heading: `mon 1 sep`, lowercase, shared zone — the
  * same instant `dayKey` buckets by, spelled out for a human rather than kept
@@ -713,5 +710,5 @@ export function dayLabel(iso: string, zone: string): string | null {
   const at = parseStamp(iso);
   if (at === null) return null;
   const p = zonedParts(at, zone);
-  return `${WEEKDAYS[p.weekday]} ${p.day} ${MONTHS[p.month - 1]}`;
+  return `${WEEKDAYS[p.weekday].toLowerCase()} ${p.day} ${MONTHS[p.month - 1]}`;
 }

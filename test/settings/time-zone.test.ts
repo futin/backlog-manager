@@ -1,4 +1,16 @@
-import { formatZonedClock, readableZone, startOfZonedDay, timeZoneOptions, zoneOffsetLabel, zonedDayStart, zonedParts } from '../../client/src/lib/time-zone';
+import {
+  WEEKDAYS,
+  formatZonedClock,
+  readableZone,
+  startOfZonedDay,
+  timeZoneOptions,
+  zoneOffsetLabel,
+  zonedDayClock,
+  zonedDayStart,
+  zonedParts
+} from '../../client/src/lib/time-zone';
+import { usageHoldChipText } from '../../client/src/lib/usage-hold';
+import { resetClockText } from '../../client/src/lib/dashboards';
 
 /**
  * The zone helper every board reading goes through (#241). Every case names its zone, so nothing here depends on the `TZ` the run happens under — the
@@ -49,6 +61,37 @@ describe('startOfZonedDay', () => {
 describe('formatZonedClock', () => {
   it('prints half past midnight as 00:30, never 24:30', () => {
     expect(formatZonedClock(at('2026-09-01T22:30:00Z'), 'Europe/Belgrade')).toBe('00:30');
+  });
+});
+
+// #822: the one home of the today-or-weekday split three surfaces wrote by hand. 2027-01-15 is a Friday.
+describe('zonedDayClock', () => {
+  const now = at('2027-01-15T06:00:00Z');
+
+  it('prints the bare clock on now’s zoned day', () => {
+    expect(zonedDayClock(at('2027-01-15T09:00:00Z'), now, 'UTC')).toBe('09:00');
+  });
+
+  it('names the weekday on the next zoned day', () => {
+    expect(zonedDayClock(at('2027-01-16T03:10:00Z'), now, 'UTC')).toBe('Sat 03:10');
+  });
+
+  it('reads "today" in the zone, not UTC: 23:30 UTC is already Saturday in Berlin', () => {
+    expect(zonedDayClock(at('2027-01-15T23:30:00Z'), now, 'UTC')).toBe('23:30');
+    expect(zonedDayClock(at('2027-01-15T23:30:00Z'), now, 'Europe/Berlin')).toBe('Sat 00:30');
+  });
+
+  it('WEEKDAYS is ZonedParts.weekday order, Sunday first', () => {
+    expect(WEEKDAYS[zonedParts(at('2027-01-17T12:00:00Z'), 'UTC').weekday]).toBe('Sun');
+    expect(WEEKDAYS).toHaveLength(7);
+  });
+
+  it('the hold pill and the usage meter print the same time token for one reset', () => {
+    const until = '2027-01-16T02:10:00Z';
+    const pill = usageHoldChipText({ until, resetKnown: true } as Parameters<typeof usageHoldChipText>[0], Date.parse('2027-01-15T10:00:00Z'), 'Europe/Berlin');
+    const meter = resetClockText(until, Date.parse('2027-01-15T10:00:00Z'), 'Europe/Berlin');
+    expect(pill).toBe('Usage limit · held until Sat 03:10');
+    expect(meter).toBe('resets Sat 03:10');
   });
 });
 

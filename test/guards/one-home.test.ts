@@ -89,6 +89,10 @@ const RULES: readonly Rule[] = [
     needles: ['no backlog/ at'],
     use: 'surfaceWarnings in client/src/lib/item-surface.ts'
   },
+  // #822: four `lib/` files kept their own weekday table, and three of them their own "is this today in the zone?" comparison. Two rules because a copy can
+  // carry either half alone.
+  { what: 'the weekday table', home: 'client/src/lib/time-zone.ts', scope: 'client/src', needles: ['const WEEKDAYS'] },
+  { what: 'the zoned today-or-weekday clock', home: 'client/src/lib/time-zone.ts', scope: 'client/src', needles: ['.day === today.day'] },
   // #743: the crashed rule was typed inline in the hub's run tile and the watchdog's `annotate()` while the client had `isCrashed`. Its home is now
   // `shared/agent.ts`, outside both scopes, so no file in either tree may spell it — the client's callers reach it through `lib/run-watchdog.ts`'s
   // re-export. Two rules because a rule scans one directory. The needles carry the `=== 'running' && !` half and a variable's `.fresh`: never a bare
