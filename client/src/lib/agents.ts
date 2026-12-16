@@ -671,9 +671,9 @@ function isWatchdogStatus(data: unknown): data is WatchdogStatus {
  *  call: phase/reason, `nextTickAt`, the effective (post-clamp) config,
  *  which runIds it is watching, and its own event history. Read-only,
  *  unguarded on the server side (like `fetchAgentsStatus`'s own route), so
- *  this is a plain GET with no body to compose. */
-export async function fetchWatchdog(): Promise<WatchdogStatus> {
-  const data = await unwrap<WatchdogStatus>(await fetch('/api/agents/watchdog'));
+ *  this is a plain GET with no body to compose. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
+export async function fetchWatchdog(signal?: AbortSignal): Promise<WatchdogStatus> {
+  const data = await unwrap<WatchdogStatus>(await fetch('/api/agents/watchdog', { signal }));
   // Thrown, not returned-anyway, mirroring every other shape-guarded fetch
   // above: a caller gets a clean rejection rather than a payload that looks
   // real until the Settings group's own render reads the wrong field off it.

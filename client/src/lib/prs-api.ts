@@ -32,8 +32,9 @@ function isPayload(data: unknown): data is PullRequestsPayload {
   );
 }
 
-export async function fetchPullRequests(): Promise<PullRequestsPayload> {
-  const res = await fetch('/api/prs');
+/** `GET /api/prs`. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
+export async function fetchPullRequests(signal?: AbortSignal): Promise<PullRequestsPayload> {
+  const res = await fetch('/api/prs', { signal });
   if (!res.ok) throw await readError(res, `could not read pull requests (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/prs response');
@@ -43,9 +44,10 @@ export async function fetchPullRequests(): Promise<PullRequestsPayload> {
 /**
  * `POST /api/prs/refresh` (spec §4.7): the forcing read. `repo` named forces that one repo, omitted forces every repo; the answer is the same payload
  * `GET /api/prs` returns, so the caller stores it exactly as a poll's. An unknown repo is a 404 whose sentence rides in the `Error`, as every refusal here.
+ * It rides the PR poll's own flight, so that flight's `signal` is its deadline, in place of the one `sendJson` would set (#804).
  */
-export async function refreshPullRequests(repo?: string): Promise<PullRequestsPayload> {
-  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : { repo });
+export async function refreshPullRequests(repo?: string, signal?: AbortSignal): Promise<PullRequestsPayload> {
+  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : { repo }, { signal });
   if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
@@ -82,10 +84,11 @@ export const updateBranch = (body: PrUpdateBranchRequest): Promise<PrWriteResult
 
 /**
  * The resolve states beside `GET /api/prs`: every PR with a live session or an outcome file. Always a 200 from the server (memory plus a file scan), so a failure
- * here is the network or a proxy page, and the caller keeps its last answer.
+ * here is the network or a proxy page, and the caller keeps its last answer. Rejects with the abort's reason when `signal` aborts (the poller's
+ * deadline, #758).
  */
-export async function fetchPrResolves(): Promise<PrResolvePayload> {
-  const res = await fetch('/api/agents/pr-resolve');
+export async function fetchPrResolves(signal?: AbortSignal): Promise<PrResolvePayload> {
+  const res = await fetch('/api/agents/pr-resolve', { signal });
   if (!res.ok) throw await readError(res, `could not read resolves (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (typeof data !== 'object' || data === null || !Array.isArray((data as { resolves?: unknown }).resolves))

@@ -9,7 +9,8 @@ import { PRS_POLL_MS, usePullRequests } from '../../client/src/hooks/usePullRequ
 import { PullRequestsProvider, usePullRequestsContext } from '../../client/src/hooks/PullRequestsContext';
 import { TrackersContext } from '../../client/src/hooks/TrackersContext';
 import { needsYouCount } from '../../client/src/lib/pr-layouts';
-import { fetchPullRequests, mergePr, updateBranch } from '../../client/src/lib/prs-api';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { fetchPrResolves, fetchPullRequests, mergePr, refreshPullRequests, updateBranch } from '../../client/src/lib/prs-api';
 import type { PrResolveState, PullRequestsPayload } from '../../shared/types';
 
 /**
@@ -41,6 +42,13 @@ function payload(repo: string): PullRequestsPayload {
 
 function res(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) } as Response;
+}
+
+/** A fetch that never answers until its `signal` aborts — what a request does on a dropped link, given the poll's deadline (#804). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
 }
 
 const realFetch = global.fetch;
@@ -97,13 +105,36 @@ describe('usePullRequests', () => {
     expect(result.current.data).toBeNull();
     await flush();
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith('/api/prs');
+    expect(fn).toHaveBeenCalledWith('/api/prs', { signal: expect.any(AbortSignal) });
     expect(result.current.data).toEqual(payload('futin/x'));
 
     await advance(59_000);
     expect(fn).toHaveBeenCalledTimes(1);
     await advance(1_000);
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  // #804: both GETs of a tick, and the POST a press turns the tick into, leave under the poller's one deadline.
+  it.each([
+    ['a plain tick', '/api/prs', false],
+    ['a press', '/api/prs/refresh', true]
+  ])('aborts both requests of %s with no answer in POLL_FETCH_TIMEOUT_MS', async (_label, url, pressed) => {
+    const fn = jest.fn(hungUntilAborted);
+    const settled = jest.fn(() => Promise.resolve(res(200, { ...payload('futin/x'), resolves: [] })));
+    global.fetch = settled as unknown as typeof fetch;
+    const { result } = renderHook(() => usePullRequests());
+    await flush();
+    global.fetch = fn as unknown as typeof fetch;
+
+    act(() => void (pressed ? result.current.press('futin/x') : result.current.refresh()));
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(fn.mock.calls.map(([asked]) => asked)).toEqual([url, '/api/agents/pr-resolve']);
+    expect(fn.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([false, false]);
+    await advance(1);
+    expect(fn.mock.calls.slice(0, 2).map(([, init]) => init?.signal?.aborted)).toEqual([true, true]);
+    expect(result.current.error).toBe('no answer in 60 s');
+    expect(result.current.pressing).toBeNull();
+    expect(result.current.data).toMatchObject(payload('futin/x'));
   });
 
   it('stops reading when the page unmounts', async () => {
@@ -370,6 +401,21 @@ describe('usePullRequests', () => {
 describe('prs-api', () => {
   afterEach(() => {
     global.fetch = realFetch;
+  });
+
+  // The poller's deadline (#804) reaches `fetch` through each read a poll tick can make, the press's POST included.
+  it.each([
+    ['fetchPullRequests', '/api/prs', (signal: AbortSignal) => fetchPullRequests(signal)],
+    ['fetchPrResolves', '/api/agents/pr-resolve', (signal: AbortSignal) => fetchPrResolves(signal)],
+    ['refreshPullRequests', '/api/prs/refresh', (signal: AbortSignal) => refreshPullRequests(undefined, signal)]
+  ])('%s hands its signal to fetch', async (_name, url, call) => {
+    const fn = jest.fn((_url: string, _init?: RequestInit) => Promise.resolve(res(200, { ...payload('futin/x'), resolves: [] })));
+    global.fetch = fn as unknown as typeof fetch;
+    const signal = new AbortController().signal;
+    await call(signal);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn.mock.calls[0][0]).toBe(url);
+    expect(fn.mock.calls[0][1]?.signal).toBe(signal);
   });
 
   it('rejects a refused merge with the server sentence, verbatim', async () => {

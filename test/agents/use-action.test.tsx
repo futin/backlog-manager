@@ -6,6 +6,7 @@ import '@testing-library/jest-dom';
 
 import { errorMessage, useAction, type ActionHandlers } from '../../client/src/hooks/useAction';
 import { ApiError } from '../../client/src/lib/agents';
+import { postJson, WRITE_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 
 /*
   #286 — the one home of a click-fired mutation's guard, `busy`, `error` and message mapping. Every case drives the hook through a tiny component that
@@ -70,6 +71,40 @@ const busyText = () => screen.getByTestId('busy').textContent;
 const errorText = () => screen.getByTestId('error').textContent;
 
 describe('useAction', () => {
+  // #804: the guard is cleared only when the call settles, so a POST nothing ever answered left its control dead until a reload.
+  it('frees the control when a write never answers, saying so, and the next click sends again', async () => {
+    const realFetch = global.fetch;
+    jest.useFakeTimers();
+    try {
+      const fn = jest.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          })
+      );
+      global.fetch = fn as unknown as typeof fetch;
+      const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+      render(<Harness call={() => postJson('/api/agents/resume', { project: '/p' })} />);
+
+      click(button());
+      await advance(WRITE_FETCH_TIMEOUT_MS - 1);
+      expect(busyText()).toBe('true');
+      click(button());
+      expect(fn).toHaveBeenCalledTimes(1);
+
+      await advance(1);
+      expect(busyText()).toBe('false');
+      expect(errorText()).toBe('no answer in 120 s');
+
+      click(button());
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(busyText()).toBe('true');
+    } finally {
+      jest.useRealTimers();
+      global.fetch = realFetch;
+    }
+  });
+
   it('runs the thunk once for two clicks inside one tick', () => {
     const d = deferred();
     const call = jest.fn(() => d.promise);

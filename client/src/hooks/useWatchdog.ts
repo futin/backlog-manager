@@ -123,10 +123,12 @@ export function useWatchdog(opts: { live?: boolean } = {}): {
   const mountedRef = useMountedRef();
 
   // The read itself; what `reload` and the poll tick both run, through
-  // `useCoalescedFetch` below so it is never in flight twice.
-  const load = useCallback(async () => {
+  // `useCoalescedFetch` below so it is never in flight twice. `signal` is
+  // the poller's deadline (#758): a read that never answers is aborted and
+  // lands in the catch below.
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const fresh = await fetchWatchdog();
+      const fresh = await fetchWatchdog(signal);
       if (mountedRef.current) {
         setStatus(fresh);
         setError(null);

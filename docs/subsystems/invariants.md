@@ -5425,6 +5425,14 @@ one — the server bounds its git reads at 10 s, and the 2026-10-15 stall saw `/
 timers have the same hole (their timer is set only inside the read's `then`/`catch`) and carry the same deadline; there it is the read's deadline only,
 never supersession, which stays their sequence counter's job.
 
+**The race frees the chain; only the abort frees the connection (#804).** #758 handed every task the signal but changed only some of the fetchers, so five
+polls (`useWatchdog`, `useSubagents`, `usePullRequests`, `useJiraSessions`, `useTicks`) kept re-arming while each hung request held its socket, one more per
+deadline, until the browser's ~6 per origin were gone and every poll stalled. So a fetcher a poll task calls takes the signal and passes it to `fetch`. Writes
+had the other half of the hole: nothing bounded them, and the in-flight guard each one holds is cleared only when the request settles, so a single POST lost to
+a dropped link left its control dead until a reload. `sendJson`, the one place a POST is built, now aborts one with no answer in `WRITE_FETCH_TIMEOUT_MS`.
+That is 120 s, twice the poll's, because a write may chain several server steps bounded at 10 s each and a deadline firing on a live one reports a slow success
+as a failure. The abort does not undo the write, and nothing retries it: the server may have applied it, and the next poll shows which.
+
 **A hidden tab parks the timer; it never parks a trigger.** When the timer fires while `document.visibilityState` is `hidden`, the poller starts
 nothing and does not re-arm: nobody can see the answer, and a board left in a background tab all afternoon would otherwise keep every armed poll ticking
 for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no poller that checked visibility). The skipped tick is owed, not lost:

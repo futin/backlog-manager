@@ -41,9 +41,10 @@ export function useTicks(opts: { live?: boolean } = {}): {
   // A request can land after the component is gone; every setState below checks this first.
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async () => {
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch below.
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const fresh = await fetchTicks();
+      const fresh = await fetchTicks(signal);
       if (mountedRef.current) {
         setData(fresh);
         setError(null);

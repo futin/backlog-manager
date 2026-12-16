@@ -62,14 +62,16 @@ export function usePullRequests(): PullRequestsRead {
   // is a new slot for the follow-up, never lost and never merged into a POST already on the wire.
   const pendingPress = useRef<Press | null>(null);
 
-  const load = useCallback(async (): Promise<PullRequestsPayload | null> => {
+  // `signal` is the poller's deadline (#758), handed to every request of the tick — a press's POST included: one that never answers is aborted, and the PR
+  // read lands in the catch below.
+  const load = useCallback(async (signal: AbortSignal): Promise<PullRequestsPayload | null> => {
     const press = pendingPress.current;
     pendingPress.current = null;
     if (press !== null && mountedRef.current) setPressing(press);
     // Both reads leave in the same tick, the PR read first. The resolves read's own rejection handler turns a failure into "keep the last", so it can
     // never reject the `Promise.all` below and land in `error`; the PR read's rejection still does.
-    const prsRead = press === null ? fetchPullRequests() : refreshPullRequests(press.repo ?? undefined);
-    const resolvesRead = fetchPrResolves().then(
+    const prsRead = press === null ? fetchPullRequests(signal) : refreshPullRequests(press.repo ?? undefined, signal);
+    const resolvesRead = fetchPrResolves(signal).then(
       (payload) => {
         if (mountedRef.current) setResolves(payload.resolves);
       },

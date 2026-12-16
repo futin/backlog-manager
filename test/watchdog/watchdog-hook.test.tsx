@@ -4,6 +4,8 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useWatchdog, WATCHDOG_IDLE_POLL_MS, WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
+import { fetchWatchdog } from '../../client/src/lib/agents';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { WatchdogPhase, WatchdogStatus } from '../../shared/types';
 
@@ -38,6 +40,13 @@ function stubFetch(body: WatchdogStatus): jest.Mock {
   const fn = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response));
   global.fetch = fn as unknown as typeof fetch;
   return fn;
+}
+
+/** A fetch that never answers until its `signal` aborts — what a request does on a dropped link, given the poll's deadline (#804). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
 }
 
 const realFetch = global.fetch;
@@ -75,12 +84,39 @@ describe('useWatchdog', () => {
 
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/agents/watchdog');
+    expect(fetchMock).toHaveBeenCalledWith('/api/agents/watchdog', { signal: expect.any(AbortSignal) });
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(WATCHDOG_POLL_MS);
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // --- 10b: the poller's deadline reaches the network (#804) -------------------
+
+  it('fetchWatchdog hands its signal to fetch', async () => {
+    const fetchMock = stubFetch(status('armed'));
+    const signal = new AbortController().signal;
+    await fetchWatchdog(signal);
+    expect(fetchMock).toHaveBeenCalledWith('/api/agents/watchdog', { signal });
+  });
+
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS, keeping the last status and saying why', async () => {
+    const fetchMock = stubFetch(status('armed'));
+    const { result } = renderHook(() => useWatchdog());
+    await flush();
+    fetchMock.mockImplementation(hungUntilAborted as never);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(WATCHDOG_POLL_MS + POLL_FETCH_TIMEOUT_MS - 1);
+    });
+    const { signal } = (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1];
+    expect(signal?.aborted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.error).toBe('no answer in 60 s');
+    expect(result.current.status?.phase).toBe('armed');
   });
 
   // --- 11: idle polls slowly (#270) -------------------------------------------

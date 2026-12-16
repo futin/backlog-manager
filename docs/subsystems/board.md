@@ -811,9 +811,12 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   rather than by the wall clock. Where a hook below says "poll", read a `setTimeout` chain re-armed `intervalMs` after each answer, never a `setInterval`.
   A tick that comes due while the tab is hidden asks nothing and parks the chain; `visibilitychange` back to visible runs it at once. Mount, focus and an
   explicit refresh are never parked. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s, `lib/http.ts`, #758): the task is handed its
-  `AbortSignal` (`useBoard`, `ProjectsProvider`, `useGitlab`, `useJiraBoard`, `useAgents` and `useOrchestratorRuns` pass it to `fetch`), and a flight with no
-  answer by then is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
-  `useJiraMentions` put the same deadline on their own reads.
+  `AbortSignal`, which frees the connection once it reaches `fetch` (every hook above passes it except `useOrchestratorArchive` and `useMachines`; of the
+  two providers, `ProjectsProvider` does and `TimeZoneProvider` does not), and a flight with no answer by then
+  is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
+  `useJiraMentions` put the same deadline on their own reads. A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
+  for every POST the board makes: one that never answers is aborted and reported as `no answer in 120 s`, so the control waiting on it is usable again. The
+  abort does not undo the write — the next poll shows whether the server applied it.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry those pollers go through, `useMachines`
   among them, and `TimeZoneProvider`'s read (#241) and `ProjectsProvider`'s, which like `useOrchestratorArchive` pass no `armed` and never poll.
 - `hooks/useFetched.ts` (#285) — the keyed one-shot read: `idle | pending | ok | failed`, a key change reads `pending` on the render that carries it, and a

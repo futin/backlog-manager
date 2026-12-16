@@ -132,10 +132,10 @@ export function subagentRowFacts(job: SubagentJob, detail: SubagentDetail, nowMs
 /**
  * `GET /api/agents/sessions/:id/subagents`, fresh — the route caches nothing and neither does this. Rejects with the route's own `error` sentence (the 400,
  * 404, 409 and 502 words are the spec's copy, drawn verbatim), `HTTP <status>` for a body without one, and `malformed response` for a 200 with no `agents`
- * array, so a render never maps over something that is not a list.
+ * array, so a render never maps over something that is not a list. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758).
  */
-export async function fetchSubagents(sessionId: string): Promise<SubagentDetail> {
-  const res = await fetch(`/api/agents/sessions/${encodeURIComponent(sessionId)}/subagents`);
+export async function fetchSubagents(sessionId: string, signal?: AbortSignal): Promise<SubagentDetail> {
+  const res = await fetch(`/api/agents/sessions/${encodeURIComponent(sessionId)}/subagents`, { signal });
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
   if (typeof body !== 'object' || body === null || !Array.isArray((body as { agents?: unknown }).agents)) throw new Error('malformed response');

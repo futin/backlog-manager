@@ -34,9 +34,10 @@ export function useSubagents(sessionId: string): SubagentsState {
   const [state, setState] = useState<SubagentsState>({ data: null, error: null, loading: true });
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async () => {
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch below.
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const data = await fetchSubagents(sessionId);
+      const data = await fetchSubagents(sessionId, signal);
       if (mountedRef.current) setState({ data, error: null, loading: false });
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);

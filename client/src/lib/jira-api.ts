@@ -350,10 +350,12 @@ export async function stopJira(key: string, sessionId: string): Promise<void> {
 
 /**
  * `GET /api/jira/sessions` — every link, live and ended. `open` adds `?open=1`, which is the Jira section saying a page is on screen (what quickens the
- * server's reconciler); the rail badge's own read leaves it off. Rejects with `failureOf`'s sentence, or `malformed response` for a body without `links`.
+ * server's reconciler); the rail badge's own read leaves it off. Rejects with `failureOf`'s sentence, `malformed response` for a body without `links`, or
+ * the abort's reason when `signal` aborts (the poller's deadline, #758).
  */
-export async function fetchJiraSessions(open: boolean): Promise<JiraSessionsPayload> {
-  const res = await fetch(open ? '/api/jira/sessions?open=1' : '/api/jira/sessions');
+export async function fetchJiraSessions(open: boolean, signal?: AbortSignal): Promise<JiraSessionsPayload> {
+  const url = open ? '/api/jira/sessions?open=1' : '/api/jira/sessions';
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(await failureOf(res));
   const body: unknown = await res.json().catch(() => null);
   if (typeof body !== 'object' || body === null || !Array.isArray((body as { links?: unknown }).links)) throw new Error('malformed response');

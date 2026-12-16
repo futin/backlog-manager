@@ -45,9 +45,10 @@ async function ticksFrom(res: Response, route: string): Promise<TicksPayload> {
   return data;
 }
 
-/** `GET /api/ticks` — every project under the tick home, with the breaker's verdict derived per project, and the effective `haltAfter`. */
-export async function fetchTicks(): Promise<TicksPayload> {
-  return ticksFrom(await fetch('/api/ticks'), '/api/ticks');
+/** `GET /api/ticks` — every project under the tick home, with the breaker's verdict derived per project, and the effective `haltAfter`. Rejects with the
+ *  abort's reason when `signal` aborts (the poller's deadline, #758). */
+export async function fetchTicks(signal?: AbortSignal): Promise<TicksPayload> {
+  return ticksFrom(await fetch('/api/ticks', { signal }), '/api/ticks');
 }
 
 /** `POST /api/ticks/config` — the Settings card's one write, carrying exactly the keys `patch` names (one per pick; a key it leaves out keeps its value on

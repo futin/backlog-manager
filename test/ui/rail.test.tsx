@@ -818,7 +818,7 @@ describe('the Jira row’s Needs-you badge', () => {
       rerender(wired(true));
       await act(async () => {});
       expect(fn).toHaveBeenCalledTimes(1);
-      expect(fn).toHaveBeenCalledWith('/api/jira/sessions');
+      expect(fn).toHaveBeenCalledWith('/api/jira/sessions', { signal: expect.any(AbortSignal) });
       expect(badge()).toHaveTextContent('1');
     } finally {
       global.fetch = realFetch;

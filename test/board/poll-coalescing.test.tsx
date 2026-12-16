@@ -13,6 +13,7 @@ import { SUBAGENTS_POLL_MS, useSubagents } from '../../client/src/hooks/useSubag
 import { TICKS_POLL_MS, useTicks } from '../../client/src/hooks/useTicks';
 import { useWatchdog, WATCHDOG_IDLE_POLL_MS, WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { fetchSubagents } from '../../client/src/lib/subagents';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { AgentsStatus, GitlabPayload, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, TicksPayload, WatchdogPhase, WatchdogStatus } from '../../shared/types';
@@ -285,6 +286,26 @@ describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (s
     await advance(1);
     expect(f.fn).toHaveBeenCalledTimes(3 * subject.perRequest);
   });
+
+  // #804: ending the flight frees the chain, but only the abort frees the CONNECTION — and it gets there only if the hook passes the signal to `fetch`.
+  it('aborts every request of a flight that never answers at POLL_FETCH_TIMEOUT_MS (#804)', async () => {
+    const f = controlledFetch(subject);
+    subject.mount();
+    const aborted = (): unknown[] => f.fn.mock.calls.slice(0, subject.perRequest).map((call) => (call[1] as RequestInit | undefined)?.signal?.aborted);
+
+    await advance(POLL_FETCH_TIMEOUT_MS - 1);
+    expect(aborted()).toEqual(Array(subject.perRequest).fill(false));
+    await advance(1);
+    expect(aborted()).toEqual(Array(subject.perRequest).fill(true));
+  });
+});
+
+it('fetchSubagents hands its signal to fetch (#804)', async () => {
+  const fn = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ agents: [] }) } as Response));
+  global.fetch = fn as unknown as typeof fetch;
+  const signal = new AbortController().signal;
+  await fetchSubagents('s-1', signal);
+  expect(fn).toHaveBeenCalledWith('/api/agents/sessions/s-1/subagents', { signal });
 });
 
 /** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event the shell listens for. */
