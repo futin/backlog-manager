@@ -7,7 +7,8 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS } from '../../shared/types';
 
 // The streak table and the file cases below are the SAME rows and expectations `skills/backlog-tick/tools/tick-breaker.test.mjs` pins for the skill's copy of
 // the rule. Two copies, one table: a change to the rule on one side fails the other side's suite rather than letting `tick.mjs decide` stop a project the
-// board shows as healthy (or the reverse). Keep the rows byte-for-byte in step with that file.
+// board shows as healthy (or the reverse). Keep the rows byte-for-byte in step with that file. The check that the two copies still AGREE is not this
+// hand-kept table but `test/guards/tick-breaker-twin.test.ts`, which runs both copies over one shared set of cases.
 
 // Times are strictly increasing minutes of one hour unless a case says otherwise.
 const T = (n: number): string => `2026-10-22T10:${String(n).padStart(2, '0')}:00.000Z`;

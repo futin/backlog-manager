@@ -483,7 +483,7 @@ never be too short to see a streak.
 
 **The rule has two copies, pinned by one table.** `skills/backlog-tick/tools/tick-breaker.mjs` (`streakOf`) and `server/src/tick/tick-breaker.util.ts` each
 carry it, because a skill's `tools/` never imports from `server/` or `shared/` and the server never imports from `skills/` — the `pauseRequestEffective`
-precedent. The guard against drift is a suite on each side holding the SAME `streakOf` table row for row (`tick-breaker.test.mjs`, `test/tick/tick-breaker.test.ts`),
+precedent. The guard against drift is `test/guards/tick-breaker-twin.test.ts`, which runs both copies over one case set, beside a suite on each side holding the SAME `streakOf` table row for row (`tick-breaker.test.mjs`, `test/tick/tick-breaker.test.ts`),
 so changing the rule on one side fails the other side's tests instead of letting `decide` stop a project the board shows as healthy, or the reverse. "Parseable"
 is `Date.parse` not being `NaN` in both, for the same reason.
 
