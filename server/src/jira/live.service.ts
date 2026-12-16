@@ -650,7 +650,7 @@ export class JiraLiveService implements OnModuleDestroy {
   }
 
   /**
-   * Mongo lost the store's documents while the server ran (`MigrationService.repairLost`): memory is still the truth, but every write-through's `sent` snapshot
+   * Mongo lost the store's documents while the server ran (`MigrationService.resendLost`): memory is still the truth, but every write-through's `sent` snapshot
    * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `prime([])` empties that snapshot — every current document is
    * dirty again — and `mirror` hands each write-through the whole state to send. Awaited with `Promise.all`, not `settled()`'s `allSettled`: a failure must
    * reach the repair, which records the store only once the resend landed. A flight already running when `prime` empties `sent` re-adds its keys on success,

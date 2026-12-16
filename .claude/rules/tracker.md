@@ -12,7 +12,8 @@ paths: ["server/src/tracker/**"]
   their writers give them (`run` and `finished` held to the write routes' vocabularies), and a heartbeat past the comment's `updated_at` plus
   `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
   is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
-  eventually consistent. A LOSER deletes its own comment; a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
+  eventually consistent. A LOSER deletes its own comment — or, when the DELETE answers neither 2xx nor 404, releases it as `lost`,
+  which `newestClaim` skips (#807); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
   it is the permanent record of work somebody did and carries the counters to prove it. **Who may release is a quadruple: the holder always, the RUN that owns
   the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is dead** (bug-42, bug-48) — the second clause is task-47
   §7.6's same-run takeover, which `claim` enforced and `release` did not, so a board force stop's spawned `--abort` could not release the dead driver's claims.
@@ -53,7 +54,7 @@ paths: ["server/src/tracker/**"]
   because naming ours beside their blank invites the reading that a claim nothing local accounts for is litter. The four counters live in the claim (§6.4: never in the body), are SEEDED by the server from the
   newest prior claim and are BILLED by the CLI on
   release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
-  consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release. Why:
+  consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
   (`server/src/tracker/claim.ts`) is the ONE trust rule over an `author_association`, for an issue, a claim comment and an attention comment alike —

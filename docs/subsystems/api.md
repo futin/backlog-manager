@@ -721,7 +721,8 @@ mid-import — arms one retry pass, because a connection that stays up sends no 
 unref'd, cleared on module destroy, through the same serialised `run()`, and never capped, since a transient fault and a deterministic one look alike and each
 retry re-reads the file. A refused store arms none. **A connected pass also repairs a store that is ready but whose `migrations` row has vanished** — Mongo lost
 its data while the server ran (a volume removed under a live container), and `connected` alone never re-imports a store that already settled (#757). A tier-2
-store goes un-ready and is imported again through steps 2–4 above; a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
+store goes un-ready before the pass rebuilds any index (#807), so nothing reads or writes the empty database meanwhile, and is imported again through steps
+2–4 above; after the index build, a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
 store's write-through and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the same
 retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails skips the repair for that pass. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
 `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.

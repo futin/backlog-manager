@@ -285,6 +285,14 @@ describe('newestClaim and winner', () => {
     expect(newestClaim(claims)?.commentId).toBe(40);
   });
 
+  /* A `lost` claim is a race loser's comment whose delete failed (#807): its counters are a copy of the seed it was posted with, so as the newest it would
+     hide everything the winner billed after it. */
+  it('skips a claim released as lost, however new', () => {
+    const lost = { commentId: 41, record: record({ released: { at: '2026-09-18T11:00:00Z', reason: 'lost', by: 'B' } }) };
+    expect(newestClaim([{ commentId: 40, record: record() }, lost])?.commentId).toBe(40);
+    expect(newestClaim([lost])).toBeNull();
+  });
+
   it('answers null for an issue nobody has claimed', () => {
     expect(newestClaim([])).toBeNull();
   });

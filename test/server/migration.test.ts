@@ -19,6 +19,7 @@ import { MigrationService } from '../../server/src/database/migration.service';
 import type { StoreImporter } from '../../server/src/database/store-importer';
 import { listenLoopback } from '../helpers/app';
 import { resetStore, seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
+import { waitUntil } from '../helpers/wait-until';
 
 interface Entry {
   key: string;
@@ -65,9 +66,9 @@ interface BuildOpts {
   locked?: boolean;
   /**
    * Makes the store tier 1: `load` fills `Built.memory` from the collection and `resync` re-sends all of it. `resyncError.message` set makes `resync` reject for
-   * as long as the case leaves it set.
+   * as long as the case leaves it set. `onResync` runs at the start of each `resync`, before it writes anything.
    */
-  tier1?: { resyncError?: { message: string | null } };
+  tier1?: { resyncError?: { message: string | null }; onResync?: () => Promise<void> };
 }
 
 const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
@@ -108,6 +109,7 @@ async function build(opts: BuildOpts = {}): Promise<Built> {
           memory.splice(0, memory.length, ...(await fake.find().sort({ key: 1 }).lean()).map((d) => ({ key: d.key, value: d.value })));
         },
         resync: async () => {
+          await opts.tier1?.onResync?.();
           if (opts.tier1?.resyncError?.message) throw new Error(opts.tier1.resyncError.message);
           for (const e of memory) await fake.updateOne({ key: e.key }, { $set: { value: e.value } }, { upsert: true });
         }
@@ -211,6 +213,23 @@ const migratedCopy = (b: Built): string => {
 async function loseVolume(b: Built): Promise<void> {
   await b.fake.deleteMany({});
   await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+}
+
+/**
+ * Holds the store model's NEXT index build open until `release` is called: the window in which a wiped database is being rebuilt. `started` says the pass has
+ * reached it. Only the first build waits, so a queued second pass cannot hang a case that has already released.
+ */
+function holdIndexBuild(b: Built): { started: () => boolean; release: () => void } {
+  const real = b.fake.createIndexes.bind(b.fake);
+  let begun = false;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  jest.spyOn(b.fake, 'createIndexes').mockImplementationOnce(async () => {
+    begun = true;
+    await gate;
+    await real();
+  });
+  return { started: () => begun, release };
 }
 
 let warn: jest.SpyInstance;
@@ -657,6 +676,136 @@ describe('MigrationService repairs a ready store whose record vanished under a r
     } finally {
       delay.mockRestore();
     }
+  });
+
+  it('tier 2: not ready while the indexes rebuild, then ready with the copy imported', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a', value: 1 }]) });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    const copy = migratedCopy(b);
+    await loseVolume(b);
+    const build2 = holdIndexBuild(b);
+    await withMongoDown(b.app, async () => undefined);
+    const pass = b.mig.run();
+    try {
+      await waitUntil(build2.started);
+      expect(b.mig.isReady('timezone')).toBe(false);
+    } finally {
+      build2.release();
+      await pass;
+    }
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await entries(b)).toEqual([['a', 1]]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: copy });
+  });
+
+  it('tier 2: a write attempted while the indexes rebuild is refused, so the copy is imported instead of skipped', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a', value: 'saved' }]) });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    const copy = migratedCopy(b);
+    await loseVolume(b);
+    // What every repository's write does: the gate, then the model. A default written past the gate is a document `importOne` would keep over the copy.
+    const save = async (): Promise<void> => {
+      b.mig.assertReady('timezone');
+      await b.fake.create({ key: 'a', value: 'default' });
+    };
+    const build2 = holdIndexBuild(b);
+    await withMongoDown(b.app, async () => undefined);
+    const pass = b.mig.run();
+    try {
+      await waitUntil(build2.started);
+      await expect(save()).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    } finally {
+      build2.release();
+      await pass;
+    }
+    expect(await entries(b)).toEqual([['a', 'saved']]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: copy });
+  });
+
+  it('tier 1: memory is re-sent only after the indexes exist, and the store keeps serving meanwhile', async () => {
+    const resyncs: string[][] = [];
+    // `indexes()` on the dropped collection throws, and a throw here would fail the resend instead of recording that it came too early: read it as none.
+    const indexNames = async (): Promise<string[]> => (await b.fake.collection.indexes().catch(() => [])).map((i) => String(i.name));
+    const b = await build({ tier1: { onResync: async () => void resyncs.push(await indexNames()) } });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    await b.fake.collection.drop();
+    await b.connection.model<MigrationDoc>(MIGRATION_MODEL).deleteMany({});
+    const build2 = holdIndexBuild(b);
+    await withMongoDown(b.app, async () => undefined);
+    const pass = b.mig.run();
+    try {
+      await waitUntil(build2.started);
+      expect(b.mig.isReady('timezone')).toBe(true);
+      expect(resyncs).toEqual([]);
+    } finally {
+      build2.release();
+      await pass;
+    }
+    expect(resyncs).toHaveLength(1);
+    expect(resyncs[0]).toContain('key_1');
+    expect(await row(b)).toMatchObject({ status: 'restored' });
+  });
+
+  it('tier 2: an index build that fails after the detection leaves the store not ready, and the next pass imports the copy', async () => {
+    const b = await build({ text: JSON.stringify([{ key: 'a', value: 1 }]) });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    const copy = migratedCopy(b);
+    await loseVolume(b);
+    // Failing for as long as it stands, not once: `run()` below joins the pass `connected` started and queues one more, which would heal a single failure.
+    const broken = jest.spyOn(b.fake, 'createIndexes').mockRejectedValue(new Error('index build refused'));
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(false);
+    expect(() => b.mig.assertReady('timezone')).toThrow(/indexes could not be built/);
+    expect(await row(b)).toBeNull();
+    broken.mockRestore();
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await entries(b)).toEqual([['a', 1]]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: copy });
+  });
+
+  it('tier 1: an index build that fails after the detection keeps the store serving, and the resend lands on the next pass with one detection line', async () => {
+    const b = await build({ tier1: {} });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    await loseVolume(b);
+    warn.mockClear();
+    // Failing for as long as it stands, not once: `run()` below joins the pass `connected` started and queues one more, which would heal a single failure.
+    const broken = jest.spyOn(b.fake, 'createIndexes').mockRejectedValue(new Error('index build refused'));
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(await row(b)).toBeNull();
+    broken.mockRestore();
+    await b.mig.run();
+    expect(await row(b)).toMatchObject({ status: 'restored' });
+    expect(await entries(b)).toEqual([
+      ['a', 1],
+      ['b', 2]
+    ]);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('its import record is gone'))).toHaveLength(1);
+  });
+
+  it('tier 1: a resend that fails after an index build failed is still logged, once', async () => {
+    const resyncError = { message: null as string | null };
+    const b = await build({ tier1: { resyncError } });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    await loseVolume(b);
+    const broken = jest.spyOn(b.fake, 'createIndexes').mockRejectedValue(new Error('index build refused'));
+    await withMongoDown(b.app, async () => undefined);
+    await b.mig.run();
+    broken.mockRestore();
+    resyncError.message = 'write concern timed out';
+    warn.mockClear();
+    await b.mig.run();
+    await b.mig.run();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('resend after a lost volume failed'))).toHaveLength(1);
   });
 
   it('register refuses a store that has load() but no resync()', async () => {

@@ -413,7 +413,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   /**
-   * Mongo lost the marks while the server ran (`MigrationService.repairLost`): `prime([])` empties the write-through's snapshot of what Mongo holds, so every
+   * Mongo lost the marks while the server ran (`MigrationService.resendLost`): `prime([])` empties the write-through's snapshot of what Mongo holds, so every
    * current mark is dirty again, and the flush resolves once all of them landed — or rejects, which the repair needs to see.
    */
   private async resyncMarks(): Promise<void> {
