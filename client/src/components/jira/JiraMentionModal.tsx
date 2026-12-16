@@ -11,6 +11,7 @@ import {
   type JiraThreadComment,
   type JiraThreadPayload
 } from '../../../../shared/types';
+import { errorMessage, useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
 import type { JiraMentionsWrite, JiraReplyWrite } from '../../hooks/useJiraMentions';
 import { useMountedRef } from '../../hooks/useMountedRef';
@@ -153,11 +154,13 @@ export function JiraMentionModal({
   const mounted = useMountedRef();
   const thread = useFetched(() => fetchJiraThread(issue.key), [issue.key]);
   const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
-  // `dismissedHere` tells the two dismissed footers apart (the Undo line after this dialog's own Dismiss, Restore for a ticket opened dismissed); both it
-  // and `busy` belong to ONE ticket, so a step to another drops them on the render that carries the new key, the shownKey pattern `JiraDetail` uses.
+  // `dismissedHere` tells the two dismissed footers apart (the Undo line after this dialog's own Dismiss, Restore for a ticket opened dismissed); it belongs
+  // to ONE ticket, so a step to another drops it on the render that carries the new key, the shownKey pattern `JiraDetail` uses.
   const [shownKey, setShownKey] = useState(issue.key);
   const [dismissedHere, setDismissedHere] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // The in-flight guard and `busy` are `useAction`'s (#822), so two clicks in one tick post once. The guard is the dialog's, not the ticket's: a step to
+  // another ticket while a write is out keeps that ticket's controls held until the write settles, so no second write can overlap the first on any ticket.
+  const { busy, run } = useAction();
   // The last write's refusal, the server's own sentence; cleared by the next write and by a step to another ticket.
   const [refused, setRefused] = useState<string | null>(null);
   // The reply this dialog posted on the shown ticket, and the repo picked for the next draft — both one ticket's, so both go with the shownKey reset.
@@ -166,36 +169,42 @@ export function JiraMentionModal({
   if (shownKey !== issue.key) {
     setShownKey(issue.key);
     setDismissedHere(false);
-    setBusy(false);
     setRefused(null);
     setPosted(null);
     setPickedRepo(null);
   }
-  // The key the dialog shows NOW and the newest write's number, both read by a write's settle — refs, because the settle closure was made on the render that
-  // sent it (`JiraDetail`'s `keyRef`). A write belongs to the ticket it was made on: Dismiss on A, Next to B before the post answers, and A's outcome must not
-  // run `setBusy(false)` on B (re-enabling B's Dismiss while B's own write is out, which is the double click `busy` exists to stop), nor draw A's refusal
-  // (`<id> is not an open mention on A`) as B's alert, nor put A's `before` back as B's `dismissedHere`. The number covers the walk back (A → B → A): a
-  // second write on A supersedes the first, so only the newest settle may clear `busy`.
+  // The key the dialog shows NOW, read by a write's settle — a ref, because the settle closure was made on the render that sent it (`JiraDetail`'s
+  // `keyRef`). A write belongs to the ticket it was made on: Dismiss on A, a step to B before the post answers, and A's outcome must not draw A's refusal
+  // (`<id> is not an open mention on A`) as B's alert, nor put A's `before` back as B's `dismissedHere`. `busy` needs no such check: one guard for the
+  // dialog means B cannot have a write of its own out while A's is.
   const keyRef = useRef(issue.key);
   keyRef.current = issue.key;
-  const writeSeq = useRef(0);
 
   // `here` is the `dismissedHere` the write means to leave behind (a draft write leaves it as it is); set before the post so the footer answers the click at
-  // once, and put back on a refusal. `onOk` runs on the ticket's own success only — the posted state is drawn from it.
-  const write = <W extends JiraMentionsWrite>(run: () => Promise<W>, opts: { here?: boolean; onOk?: (outcome: W) => void } = {}): void => {
+  // once, and put back on a refusal. `onOk` runs on the ticket's own success only — the posted state is drawn from it. A write while one is out sends
+  // nothing and changes nothing on screen.
+  const write = <W extends JiraMentionsWrite>(call: () => Promise<W>, opts: { here?: boolean; onOk?: (outcome: W) => void } = {}): void => {
+    if (busy) return;
     const before = dismissedHere;
     const key = issue.key;
-    const seq = ++writeSeq.current;
-    setBusy(true);
     setRefused(null);
     if (opts.here !== undefined) setDismissedHere(opts.here);
-    void run().then((outcome) => {
-      if (!mounted.current || keyRef.current !== key || writeSeq.current !== seq) return;
-      setBusy(false);
-      if (!outcome.ok) {
-        setRefused(outcome.message);
-        setDismissedHere(before);
-      } else opts.onOk?.(outcome);
+    run(call, {
+      onSuccess: (outcome) => {
+        if (!mounted.current || keyRef.current !== key) return;
+        if (!outcome.ok) {
+          setRefused(outcome.message);
+          setDismissedHere(before);
+        } else opts.onOk?.(outcome);
+      },
+      // The write helpers answer a refusal as `{ ok: false }` rather than rejecting; a rejection is a defect, drawn in the same alert all the same.
+      onError: (err) => {
+        if (mounted.current && keyRef.current === key) {
+          setRefused(errorMessage(err));
+          setDismissedHere(before);
+        }
+        return true;
+      }
     });
   };
 

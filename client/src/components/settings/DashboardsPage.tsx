@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useAction } from '../../hooks/useAction';
 import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useMachines } from '../../hooks/useMachines';
@@ -63,7 +64,7 @@ import { SuggestCard } from './SuggestCard';
  * **Every write answers the whole fresh view** (`lib/dashboards.ts`) and the page draws that, never an optimistic copy; a refusal (400 with the field's
  * sentence, 404 for a row another tab removed, 503 `database unavailable`) is shown in the server's own words under the control that sent it — `form` in the
  * sheet, `list` under the detail head, `suggest` in the Suggest card — and changes nothing locally. One write is in flight at a time — the guard is a ref
- * and `busy` is the rendering (`JiraSkillsGroup`'s split, bug-19), so a double click cannot send an add twice.
+ * and `busy` is the rendering, both `useAction`'s (bug-19, #822), so a double click cannot send an add twice.
  *
  * **The threshold's commit-on-blur and its re-seed after a refusal** are the Suggest card's paragraph now — `SuggestCard.tsx`'s header, beside the field.
  *
@@ -83,8 +84,8 @@ export function DashboardsPage() {
   const [written, setWritten] = useState<DashboardsView | null>(null);
   const view = written ?? loaded;
   const mounted = useMountedRef();
-  const busyRef = useRef(false);
-  const [busy, setBusy] = useState(false);
+  // `useAction`'s guard and `busy` (#822); the refusal goes to `notice` rather than its error slot, because each write names where its sentence shows.
+  const { busy, run } = useAction();
   const [editing, setEditing] = useState<Editing>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ scope: Scope; message: string } | null>(null);
@@ -119,25 +120,34 @@ export function DashboardsPage() {
 
   const locked = busy;
 
-  /** One write at a time. Resolves `true` when the server stored it; the sentence for a refusal goes where `scope` says. */
-  async function write(scope: Scope, send: () => Promise<DashboardsView>): Promise<boolean> {
-    if (busyRef.current) return false;
-    busyRef.current = true;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const fresh = await send();
-      if (mounted.current) setWritten(fresh);
-      // A write can add, rename or remove a machine, so health and usage are asked again now rather than at the next minute.
-      void reloadMachines();
-      return true;
-    } catch (e) {
-      if (mounted.current) setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
-      return false;
-    } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
-    }
+  /**
+   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says, and
+   * `refused` runs after it. A write while one is out sends nothing and leaves the notice on screen as it is.
+   */
+  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void; refused?: () => void } = {}): void {
+    run(
+      () => {
+        setNotice(null);
+        return send();
+      },
+      {
+        onSuccess: (fresh) => {
+          if (mounted.current) {
+            setWritten(fresh);
+            on.landed?.();
+          }
+          // A write can add, rename or remove a machine, so health and usage are asked again now rather than at the next minute.
+          void reloadMachines();
+        },
+        onError: (e) => {
+          if (mounted.current) {
+            setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
+            on.refused?.();
+          }
+          return true;
+        }
+      }
+    );
   }
 
   const remotes = new Map(view.dashboards.map((d) => [d.name, d]));
@@ -165,12 +175,12 @@ export function DashboardsPage() {
     [next[at], next[at + by]] = [next[at + by], next[at]];
     // By id, so the selection follows the machine to its new place — `wanted` may still be `null` from load.
     setWanted(id);
-    void write('list', () => saveSuggestion({ order: next }));
+    write('list', () => saveSuggestion({ order: next }));
   };
 
-  const remove = async (name: string): Promise<void> => {
+  const remove = (name: string): void => {
     setAsking(null);
-    if (await write('list', () => deleteEntry(name))) setEditing((cur) => (cur?.kind === 'edit' && cur.name === name ? null : cur));
+    write('list', () => deleteEntry(name), { landed: () => setEditing((cur) => (cur?.kind === 'edit' && cur.name === name ? null : cur)) });
   };
 
   const choose = (id: string): void => {
@@ -251,12 +261,8 @@ export function DashboardsPage() {
         threshold={view.threshold}
         locked={locked}
         thresholdKey={thresholdNonce}
-        onStrategy={(s) => void write('suggest', () => saveSuggestion({ strategy: s }))}
-        onThreshold={(v) =>
-          void write('suggest', () => saveSuggestion({ threshold: v })).then((ok) => {
-            if (!ok && mounted.current) setThresholdNonce((n) => n + 1);
-          })
-        }
+        onStrategy={(s) => write('suggest', () => saveSuggestion({ strategy: s }))}
+        onThreshold={(v) => write('suggest', () => saveSuggestion({ threshold: v }), { refused: () => setThresholdNonce((n) => n + 1) })}
         notice={noticeFor('suggest')}
       />
 
@@ -306,9 +312,7 @@ export function DashboardsPage() {
           view={view}
           busy={busy}
           onClose={closeForm}
-          onSave={async (patch) => {
-            if (await write('form', () => saveHome(patch))) closeForm();
-          }}
+          onSave={(patch) => write('form', () => saveHome(patch), { landed: closeForm })}
           error={noticeFor('form', true)}
         />
       )}
@@ -319,13 +323,15 @@ export function DashboardsPage() {
           taken={view.dashboards.map((d) => d.name).filter((n) => editing.kind !== 'edit' || n !== editing.name)}
           busy={busy}
           onClose={closeForm}
-          onSave={async (entry) => {
-            if (await write('form', () => saveEntry(entry, editing.kind === 'edit' ? editing.name : undefined))) {
-              closeForm();
-              // An Add or a rename: the fresh view the write answered already lists this name, so the selection lands on it.
-              if (mounted.current) setWanted(entry.name);
-            }
-          }}
+          onSave={(entry) =>
+            write('form', () => saveEntry(entry, editing.kind === 'edit' ? editing.name : undefined), {
+              landed: () => {
+                closeForm();
+                // An Add or a rename: the fresh view the write answered already lists this name, so the selection lands on it.
+                setWanted(entry.name);
+              }
+            })
+          }
           error={noticeFor('form', true)}
         />
       )}

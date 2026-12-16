@@ -96,6 +96,9 @@ const RULES: readonly Rule[] = [
   // #822: the board sheet and the Setup cards each called `/api/jira/*` by hand, so a malformed answer reached a render unguarded and each card wrote its own
   // refusal sentence. Both quote styles, since a path with a parameter is a template literal.
   { what: 'a Jira call from a component', home: 'client/src/lib/jira-api.ts', scope: 'client/src/components', needles: ["'/api/jira", '`/api/jira'] },
+  // #822: the Repos, Skills and GitLab sync cards and the Dashboards page each wrote a click's in-flight guard by hand, and the Repos card's had no ref, so
+  // two clicks in one tick posted twice. `useAction` is the guard's home; its ref is named `busyRef` there and a hand copy has always borrowed the name.
+  { what: 'a click\u2019s in-flight guard', home: 'client/src/hooks/useAction.ts', scope: 'client/src/components', needles: ['busyRef'] },
   // #743: the crashed rule was typed inline in the hub's run tile and the watchdog's `annotate()` while the client had `isCrashed`. Its home is now
   // `shared/agent.ts`, outside both scopes, so no file in either tree may spell it — the client's callers reach it through `lib/run-watchdog.ts`'s
   // re-export. Two rules because a rule scans one directory. The needles carry the `=== 'running' && !` half and a variable's `.fresh`: never a bare

@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
+import { useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
@@ -67,8 +68,8 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   const mounted = useMountedRef();
   const [project, setProject] = useState('');
   const [path, setPath] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // One `useAction` for the path writes and the defaults saves alike (#822): one guard, so two clicks on `Add` in one tick post once, and one alert slot.
+  const { busy, error, run } = useAction();
   // The `data` object on screen when the last path write LANDED, and whether the status was readable then. While the context still holds that very object
   // the reload has not answered, and the lists drawn are the pre-write ones — see the header's "waits for the status" paragraph (#587). The refs are the
   // latest render's, read when the POST answers rather than when it was sent, so a poll that landed mid-write does not end the hold before the reload it
@@ -96,44 +97,42 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   else if (trees.status === 'failed') keptTrees.current = null;
   const kept = keptTrees.current;
 
-  /** POST the project's whole new list. Resolves `true` when the server stored it. */
-  async function write(key: string, paths: string[]): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveJiraRepos({ project: key, paths });
-      // Set in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the card enabled and unheld.
-      if (mounted.current) setWroteAgainst(latest.current);
-      reload();
-      return true;
-    } catch (e) {
-      if (mounted.current) setError((e as Error).message);
-      return false;
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+  /**
+   * POST the project's whole new list. `onLanded` runs when the server stored it and the card is still mounted; the hold is recorded in the same batch of
+   * updates as `busy` clearing, so no frame draws the card enabled and unheld.
+   */
+  function write(key: string, paths: string[], onLanded?: () => void): void {
+    run(() => saveJiraRepos({ project: key, paths }), {
+      onSuccess: () => {
+        if (mounted.current) {
+          setWroteAgainst(latest.current);
+          onLanded?.();
+        }
+        reload();
+      }
+    });
   }
 
-  /** POST one path's two defaults. Resolves `true` when the server stored them; the refusal is the server's sentence, in the same slot as the path writes'. */
-  async function saveDefaults(target: string, base: string | null, namePattern: string | null): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveRepoDefaults(target, base, namePattern);
-      reload();
-      return true;
-    } catch (e) {
-      if (mounted.current) setError(defaultsFailure(e));
-      return false;
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+  /** POST one path's two defaults; `onLanded` runs when the server stored them. The refusal is the server's sentence, in the same slot as the path writes'. */
+  function saveDefaults(target: string, base: string | null, namePattern: string | null, onLanded: () => void): void {
+    run(
+      () =>
+        saveRepoDefaults(target, base, namePattern).catch((e: unknown) => {
+          throw new Error(defaultsFailure(e));
+        }),
+      {
+        onSuccess: () => {
+          onLanded();
+          reload();
+        }
+      }
+    );
   }
 
-  async function add(): Promise<void> {
+  function add(): void {
     const typed = path.trim();
     if (held || project === '' || typed === '') return;
-    if (await write(project, [...listOf(repos, project), typed]) && mounted.current) setPath('');
+    write(project, [...listOf(repos, project), typed], () => setPath(''));
   }
 
   const options = [{ value: '', label: 'project…' }, ...(projects.list ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))];
@@ -158,7 +157,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
               busy={busy || held}
               defaultsBusy={busy}
               onRemove={() => {
-                if (!held) void write(key, paths.filter((q) => q !== p));
+                if (!held) write(key, paths.filter((q) => q !== p));
               }}
               own={first ? { trees: kept === null ? [] : repoWorktrees(p, kept), liveKeys, stored: data?.repoDefaults?.[p], onSave: saveDefaults } : null}
             />
@@ -183,10 +182,10 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
           disabled={busy || held}
           onChange={(e) => setPath(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void add();
+            if (e.key === 'Enter') add();
           }}
         />
-        <Chip size={28} disabled={busy || held || project === '' || path.trim() === ''} onClick={() => void add()}>
+        <Chip size={28} disabled={busy || held || project === '' || path.trim() === ''} onClick={add}>
           Add
         </Chip>
       </div>
@@ -251,7 +250,7 @@ function RepoRow({
     trees: readonly JiraWorktree[];
     liveKeys: readonly string[];
     stored: JiraRepoDefaults | undefined;
-    onSave: (path: string, base: string | null, namePattern: string | null) => Promise<boolean>;
+    onSave: (path: string, base: string | null, namePattern: string | null, onLanded: () => void) => void;
   } | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -305,7 +304,7 @@ function RepoDefaults({
   home: string | null;
   stored: JiraRepoDefaults | undefined;
   busy: boolean;
-  onSave: (path: string, base: string | null, namePattern: string | null) => Promise<boolean>;
+  onSave: (path: string, base: string | null, namePattern: string | null, onLanded: () => void) => void;
 }) {
   const mounted = useMountedRef();
   const listId = useId();
@@ -329,10 +328,12 @@ function RepoDefaults({
   // Prefixed with the field's name, as the server's 400 is, because the base's own rule reads as nothing on its own (`is a branch name, without origin/`).
   const baseProblem = sentBase === null ? null : defaultBaseProblem(sentBase);
 
-  async function save(): Promise<void> {
-    if (!(await onSave(path, sentBase, sentPattern)) || !mounted.current) return;
-    setBase(sentBase ?? '');
-    setPattern(sentPattern ?? '');
+  function save(): void {
+    onSave(path, sentBase, sentPattern, () => {
+      if (!mounted.current) return;
+      setBase(sentBase ?? '');
+      setPattern(sentPattern ?? '');
+    });
   }
 
   return (
@@ -369,7 +370,7 @@ function RepoDefaults({
           onChange={(e) => setPattern(e.target.value)}
         />
       </div>
-      <Chip size={28} disabled={busy || !changed} aria-label={`Save defaults for ${shown}`} onClick={() => void save()}>
+      <Chip size={28} disabled={busy || !changed} aria-label={`Save defaults for ${shown}`} onClick={save}>
         Save
       </Chip>
       {baseProblem !== null && <span className="set-hint jira-setup-warn jira-setup-defaults-hint">base {baseProblem}</span>}

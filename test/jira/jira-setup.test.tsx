@@ -789,6 +789,25 @@ async function addRepo(project: string, path: string): Promise<void> {
 }
 
 describe('the Repositories card', () => {
+  /* #822: the card's path writes are `useAction`'s now. Before, the guard was the `busy` state alone, which a second click dispatched before React re-renders
+     reads as `false` — so two clicks in ONE act, the window a fast double-click lands in, posted the list twice. */
+  it('#822: two clicks on `Add` in one tick send ONE post, and a 500 still reads as the card printed it', async () => {
+    statusAnswer = status({ projects: PROJECTS });
+    reposAnswer = () => answer(null, 500);
+    await renderSetup();
+    await pickProject('OPS');
+    await userEvent.type(addField(), '/x');
+    const add = within(reposCard()).getByRole('button', { name: 'Add' });
+
+    act(() => {
+      fireEvent.click(add);
+      fireEvent.click(add);
+    });
+
+    expect(await within(reposCard()).findByText('the repositories were not saved (HTTP 500)')).toHaveClass('set-error');
+    expect(repoPosts()).toEqual([{ project: 'OPS', paths: ['/x'] }]);
+  });
+
   it('draws one row per mapped path through displayPath, and × on the second POSTs the project\'s remaining list', async () => {
     statusAnswer = status({ projects: PROJECTS, repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-2'] }, home: '/Users/ada' });
     await renderSetup();
@@ -1529,6 +1548,22 @@ const skillPrompt = (): HTMLTextAreaElement => within(skillsCard()).getByRole('t
 const addSkillChip = (): HTMLElement => within(skillsCard()).getByRole('button', { name: 'Add' });
 
 describe('the Skills card', () => {
+  it('#822: two clicks on `Add` in one tick send ONE post, and a 500 still reads as the card printed it', async () => {
+    statusAnswer = status({ skills: [] });
+    skillsAnswer = () => answer(null, 500);
+    await renderSetup();
+    await userEvent.type(skillName(), 'Groom ticket');
+    await userEvent.type(skillPrompt(), '/jira-groom {{key}');
+
+    act(() => {
+      fireEvent.click(addSkillChip());
+      fireEvent.click(addSkillChip());
+    });
+
+    expect(await within(skillsCard()).findByText('the skill was not saved (HTTP 500)')).toBeInTheDocument();
+    expect(skillPosts()).toHaveLength(1);
+  });
+
   it('draws the built-ins under `Built in`, then `Your run skills · N` with a row per skill: its command sub-line and a ×', async () => {
     statusAnswer = status({ skills: [GROOM, SUMMARISE] });
     await renderSetup();
@@ -2284,6 +2319,22 @@ describe('the GitLab card', () => {
     await userEvent.click(within(gitlabPill()).getByRole('button', { name: 'off' }));
     expect(await within(gitlabCard() as HTMLElement).findByText('could not save — Failed to fetch')).toBeInTheDocument();
     expect(pressed()).toEqual(['5m']);
+  });
+
+  it('#822: two picks in one tick send ONE post, and a 500 reads `could not save (HTTP 500)` in the hint', async () => {
+    syncAnswer = () => answer(null, 500);
+    await renderSetupWithGitlab(gitlabValue(gitlabPayload()));
+    const fifteen = within(gitlabPill()).getByRole('button', { name: '15s' });
+    const off = within(gitlabPill()).getByRole('button', { name: 'off' });
+
+    act(() => {
+      fireEvent.click(fifteen);
+      fireEvent.click(off);
+    });
+
+    expect(await within(gitlabCard() as HTMLElement).findByText('could not save (HTTP 500)')).toBeInTheDocument();
+    expect(syncPosts()).toHaveLength(1);
+    expect(JSON.parse(String(syncPosts()[0].init?.body))).toEqual({ interval: '15s' });
   });
 
   it('says the settings are stored on the API host, naming no file, in the band’s sub-line (case 34)', async () => {
