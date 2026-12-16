@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
-import { deadline, POLL_FETCH_TIMEOUT_MS } from '../lib/http';
 import { fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsWriteBodies } from '../lib/jira-api';
 import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload, type JiraPostedComment } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from './useJira';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
-import { useWindowFocus } from './useWindowFocus';
+import { useMountedRef } from './useMountedRef';
+import { useNewestReadPoll } from './useNewestReadPoll';
 
 /**
  * `GET /api/jira/mentions` for the Mentions page (Jira mentions phase 1) — `useJira`'s mechanics aimed at the mentions cache's own clock.
@@ -21,6 +21,9 @@ import { useWindowFocus } from './useWindowFocus';
  *   that same path: the timer is set only once a read settles, so one read that never did would otherwise stop the poll for good. The controller is the
  *   DEADLINE only — a superseded read is never aborted; the counter below stays the supersession rule.
  * - **While any ticket's reply-draft session is live** the same timer is shortened to `JIRA_REPLY_REREAD_MS` (phase 2), so a draft shows within 15 s.
+ * - **A hidden tab parks the timer** (#822): a timer that fires while the page is hidden asks nothing, and the read runs the moment the tab is visible again.
+ * - The counter, the timer, the deadline, the park, focus and the `enabled` gate below are `lib/newest-read-poll.ts`'s, through
+ *   `hooks/useNewestReadPoll.ts` (#822), one home for this hook, `useJira` and `useTrackers`; a POST's answer enters it through `supersede`.
  *
  * - **`enabled` (default true)** gates all of the above: while false there is no read on mount, no timer, and focus is a no-op, but `data` is kept; the
  *   false → true edge reads at once, and true → false clears the timer and retires reads in flight (a late answer neither writes nor re-arms). A write's
@@ -90,63 +93,23 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
   // Keys whose dismiss or restore is still out: a double click would send a second POST that the server answers 400 ("not an open mention"), and that
   // refusal would land in the band over a click that had in fact worked.
   const writing = useRef(new Set<string>());
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mounted = useRef(true);
-  const latest = useRef(0);
-  // Read through a ref so `reload`, `landed` and the failure branch stay stable (their identities feed `useWindowFocus`'s subscription and the write
-  // callbacks) while still seeing the flag a late answer arrives under.
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
+  // Guards the writes' state against a hook that unmounted while a POST was out; the poll's own reads are retired by `useNewestReadPoll`.
+  const mounted = useMountedRef();
 
-  const clear = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-
-  const reload = useCallback(() => {
-    // Disabled is "not our section": a no-op, so the focus listener, the status trigger and a stray caller cannot start a read the provider switched off.
-    if (!enabledRef.current) return;
-    clear();
-    const seq = ++latest.current;
-    const current = (): boolean => mounted.current && seq === latest.current;
-    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
-    fetchJiraMentions(limit.signal)
-      .then((data) => {
-        limit.clear();
-        if (!current()) return;
-        setState({ data, loading: false, error: null });
-        const ms = nextDelay(data, Date.now());
-        clear();
-        if (ms !== null && enabledRef.current) timer.current = setTimeout(reload, ms);
-      })
-      .catch((e: unknown) => {
-        limit.clear();
-        if (!current()) return;
-        setState((prev) => ({ data: prev.data, loading: false, error: asMentionsFailure(e) }));
-        clear();
-        if (enabledRef.current) timer.current = setTimeout(reload, JIRA_STATUS_FLOOR_MS);
-      });
-  }, [clear]);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      clear();
-    };
-  }, [clear]);
-
-  // The enabled edge. true: read at once (today's page mount, now the section's). false: stop the timer and retire any read still out — bumping the
-  // sequence is what makes a late GET write nothing and re-arm nothing. `data` is deliberately kept, so re-entering the section draws the old markers
-  // while the read refreshes them. On mount this is the first read when enabled, and a harmless no-op when not.
-  useEffect(() => {
-    if (enabled) {
-      reload();
-    } else {
-      clear();
-      latest.current += 1;
+  // The scheduling — one timer, newest read wins, the #758 deadline, the hidden-tab park, focus and the `enabled` gate (no read, no timer and focus a
+  // no-op while false; the false → true edge reads at once; true → false clears the timer and retires reads in flight, so a late GET writes nothing and
+  // re-arms nothing, while `data` is kept) — is `useNewestReadPoll`'s (#822). What is this hook's is the read, the state and `nextDelay`.
+  const { reload, supersede } = useNewestReadPoll((signal) => fetchJiraMentions(signal), {
+    enabled,
+    onAnswer: (data) => {
+      setState({ data, loading: false, error: null });
+      return nextDelay(data, Date.now());
+    },
+    onFailure: (e) => {
+      setState((prev) => ({ data: prev.data, loading: false, error: asMentionsFailure(e) }));
+      return JIRA_STATUS_FLOOR_MS;
     }
-  }, [enabled, reload, clear]);
+  });
 
   // The status-newer trigger: a check started outside this hook (the Jira chip's Sync now / Mentions refresh) re-reads only the shell status, so the
   // rail count moves at once while this hook would wait out its own timer. A strictly later `mentions.polledAt` in the status than in our payload means
@@ -161,24 +124,19 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     if (!Number.isNaN(theirs) && !Number.isNaN(mine) && theirs > mine) reload();
   }, [statusPolled, ownPolled, reload]);
 
-  useWindowFocus(reload);
-
-  // A write's answer replaces `data` and re-arms the timer from its stamp. Taking a sequence number here retires any read still in flight. A success
-  // also re-reads the SHELL status: the rail's Jira › Mentions count and the popover's `Mentions · N` come from `status.mentions.count`, which would
-  // otherwise disagree with this page for up to a poll interval after the reader's own click.
+  // A write's answer replaces `data` and re-arms the timer from its stamp. `supersede` retires any read still in flight, so an older GET cannot land over
+  // it, and arms nothing while the hook is disabled — a write answered then still lands its data, but nothing is polling. A success also re-reads the
+  // SHELL status: the rail's Jira › Mentions count and the popover's `Mentions · N` come from `status.mentions.count`, which would otherwise disagree with
+  // this page for up to a poll interval after the reader's own click.
   const landed = useCallback(
     (data: JiraMentionsPayload): { ok: true } => {
       if (!mounted.current) return { ok: true };
-      latest.current += 1;
+      supersede(nextDelay(data, Date.now()));
       setState({ data, loading: false, error: null });
-      clear();
-      const ms = nextDelay(data, Date.now());
-      // A write answered after the hook was disabled still lands its data, but must not re-arm: nothing is polling.
-      if (ms !== null && enabledRef.current) timer.current = setTimeout(reload, ms);
       reloadStatus.current();
       return { ok: true };
     },
-    [clear, reload]
+    [mounted, supersede]
   );
   const failed = useCallback((e: unknown): { ok: false; message: string } => {
     const failure = asMentionsFailure(e);

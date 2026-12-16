@@ -227,7 +227,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   nothing re-arms after it) and on unmount, which also drops a queued follow-up. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s,
   `lib/http.ts`, #758): the task is handed its `AbortSignal`, the flight is raced against it, and a flight with no answer by then ends and re-arms as a
   failed one would, while the trigger's caller still gets the task's own promise; `useTrackers`, `useJira` and `useJiraMentions` put the same deadline on
-  their own reads, never using it for supersession. Every fetcher a poll task calls threads that signal to `fetch` — the race ends the flight, only the
+  their own reads (through `lib/newest-read-poll.ts`), never using it for supersession. Every fetcher a poll task calls threads that signal to `fetch` — the race ends the flight, only the
   abort frees the connection (#804; `useMachines`, `useOrchestratorArchive` and `TimeZoneProvider` still drop it). A write carries its own deadline,
   `WRITE_FETCH_TIMEOUT_MS` (120 s), set once in `sendJson`; a caller already under a poll's signal (the PR press) passes that instead.
   A timer that fires while `document.visibilityState` is `hidden` starts
@@ -251,11 +251,15 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `issues` or `dismissed` carries
   a reply-draft `session` (phase 2), `nextDelay` caps that same timer at `JIRA_REPLY_REREAD_MS` (15 s) — the 15 s re-read is the one timer shortened, never a
   second one, and it is the same sequence-numbered `reload`, so a POST's answer still wins over an older GET; once no `session` is left it is the cache clock
-  again. `useJiraBoard` IS built on `useCoalescedFetch`. Why:
+  again. `useJiraBoard` IS built on `useCoalescedFetch`. The three exceptions share one home (#822): `lib/newest-read-poll.ts` (`createNewestReadPoll`,
+  pure of React) and its shell `hooks/useNewestReadPoll.ts` own the sequence counter, the one timer each answer's `onAnswer`/`onFailure` delay aims
+  (`null`: none), the deadline, the hidden-tab park and `wake`, the focus refetch, the `enabled` gate and `supersede` (a write's answer retiring older
+  reads); each hook keeps only its read, payload guard, state and `nextDelay`, and `test/guards/one-home.test.ts` keeps `deadline(POLL_FETCH_TIMEOUT_MS)`
+  out of `hooks/`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Ten behaviours once copied by hand
-  — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile, initials disc, and from #739 the path basename, execute
-  branch name, Jira poll tick and unreachable-project warning — are pinned to theirs by `test/guards/one-home.test.ts` (#658).
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Fifteen behaviours once copied by
+  hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739 and
+  five from #822 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**

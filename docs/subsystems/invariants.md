@@ -5455,7 +5455,9 @@ for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no polle
 `useCoalescedFetch` listens for `visibilitychange` and calls `wake()`, which runs it at once on the way back to visible, so the screen a person returns
 to is asked about after they returned and the chain re-arms from that answer. A mount, a focus or an explicit refresh is someone asking right now and
 always runs, hidden or not, and any request that starts clears the park. `coalesced-poll.ts` takes `hidden` as an injected predicate so it stays pure of
-the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`) schedule their own timers and are not parked.
+the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`) schedule their own timers, and since #822 park the same way: their
+scheduling is `lib/newest-read-poll.ts`, which takes the same injected `hidden`, and its shell `hooks/useNewestReadPoll.ts` calls `wake()` on the same
+event.
 
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a
 request is in the air must not start another one, but it must not be swallowed either: the request already in flight was issued before whatever the trigger is
@@ -5477,9 +5479,14 @@ server's clock (the soonest syncing board's `polledAt` plus its interval plus `u
 `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
 git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
-server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing`,
-`useTrackers` and `useJira` all subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is
-heard.
+server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
+`useNewestReadPoll` both subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is heard.
+
+**The exceptions share one scheduler, not one hand copy each (#822).** `useTrackers`, `useJira` and `useJiraMentions` each carried the same timer ref,
+sequence counter, clear, arm and #758 deadline, written three times; the copies could drift — only one of them could learn the hidden-tab park, say, and
+none had. So the overlap-allowing shape has one home beside `coalesced-poll.ts`: `lib/newest-read-poll.ts`, pure of React, with `hooks/useNewestReadPoll.ts`
+as its shell. Each hook hands it the read and two handlers that write state and return the next delay, and keeps only what is its own — the clock it aims
+at, its floors and its payload guard. `test/guards/one-home.test.ts` keeps a hook from setting the poll deadline itself again.
 
 ## ui-kit draws the version chip and the What's new drawer; this board only maps its tokens and places the chip
 

@@ -357,7 +357,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   both pages and the Sources card's Jira row read one answer on one clock. `useJira` (`hooks/useJira.ts`) is `useTrackers`' shape: one read on mount and focus,
   a timer aimed at the sooner of the soonest syncing board's `polledAt + interval + TRACKER_FETCH_SLACK_MS` and the mentions deadline (`mentions.polledAt +
   JIRA_MENTIONS_POLL_MS + slack`) with a `JIRA_STATUS_FLOOR_MS` (15 s) floor, no timer while
-  unconfigured or with neither a syncing board nor a mentions summary, only the newest read allowed to write, and the last payload kept through a failed read — it is the second
+  unconfigured or with neither a syncing board nor a mentions summary, only the newest read allowed to write, a hidden tab parking the timer, and the last
+  payload kept through a failed read, its scheduling `hooks/useNewestReadPoll.ts`'s since #822 — it is the second
   deliberate exception to the `useCoalescedFetch` rule
   ([invariants.md](invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)). `useJiraBoard(id, interval, nudge)`
   (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, once and then only on

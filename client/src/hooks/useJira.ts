@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
-import { deadline, POLL_FETCH_TIMEOUT_MS } from '../lib/http';
 import { isJiraStatusPayload } from '../lib/jira-api';
 import { soonestBoard } from '../lib/jira-boards';
 import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, JIRA_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
-import { useWindowFocus } from './useWindowFocus';
+import { useNewestReadPoll } from './useNewestReadPoll';
 
 /**
  * `GET /api/jira` — the shell's one instance (Jira phase 2, §6), provided through `JiraContext` to the rail (which draws the Jira entry only while
@@ -28,11 +27,14 @@ import { useWindowFocus } from './useWindowFocus';
  *   can be in flight together and settle out of order; a superseded read does nothing at all when it settles — no state, no timer, no `error`. A counter
  *   rather than an `AbortController`, because an abort rejects the fetch and `catch` would then have to tell a superseded read from a real failure. The
  *   one controller here is the read's DEADLINE (`POLL_FETCH_TIMEOUT_MS`, #758), never supersession: a read with no answer in that time IS a failure.
+ * - **A hidden tab parks the timer** (#822): a timer that fires while the page is hidden asks nothing, and the read runs the moment the tab is visible again.
  *
  * A failed read — a network error, a non-2xx, or a 200 that is not a status payload — keeps whatever is in state, raises `error` and retries at the floor:
  * there is no stamp in a failed answer to aim at, and a page that emptied itself on one blip would claim `No boards yet`, a stronger statement than a
  * failure supports. This hook is NOT built on `useCoalescedFetch`, for `useTrackers`'s reason (see its header and CLAUDE.md's #231 exception): the timer is
- * aimed at the server's clock, and the sequence counter, not a single flight, is what keeps an older answer from landing over a newer one.
+ * aimed at the server's clock, and the sequence counter, not a single flight, is what keeps an older answer from landing over a newer one. The counter, the
+ * timer, the deadline and the park are `lib/newest-read-poll.ts`'s, through `hooks/useNewestReadPoll.ts` (#822) — one home for the three hooks that share
+ * this shape; this file keeps only the read, the guard, the state and `nextDelay`.
  */
 export const JIRA_STATUS_FLOOR_MS = JIRA_POLL_MS;
 
@@ -70,63 +72,32 @@ function boardDelay(data: JiraStatusPayload, now: number): number | null {
 
 export function useJira(): JiraState {
   const [state, setState] = useState<Pick<JiraState, 'data' | 'loading' | 'error'>>({ data: null, loading: true, error: false });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // An answer that lands after unmount must not arm a timer nobody will clear.
-  const mounted = useRef(true);
-  // The newest read's sequence number — see "Only the newest read may write" in the header.
-  const latest = useRef(0);
-
-  const clear = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-
-  const reload = useCallback(() => {
-    clear();
-    const seq = ++latest.current;
-    const current = (): boolean => mounted.current && seq === latest.current;
-    const arm = (ms: number | null): void => {
-      clear();
-      if (ms === null || !mounted.current) return;
-      timer.current = setTimeout(reload, ms);
-    };
-    // The deadline (#758): the timer is set only once a read settles, so one that never answered would stop this poll for good. Aborted, it lands in
-    // the catch below like any other failed read and re-arms there.
-    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
-    fetch('/api/jira', { signal: limit.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.json() as Promise<unknown>;
-      })
-      .then((data) => {
-        // Cleared once the BODY is in, not at the headers: a body that never finishes is the same hang.
-        limit.clear();
-        // Checked here rather than trusted in the readers: they map over the collections, so a wrong-shaped 200 would throw inside a render and take the
-        // page down with it. A malformed body lands on the same `error` path an unreachable API does.
-        if (!isJiraStatusPayload(data)) throw new Error('malformed /api/jira response');
-        if (!current()) return;
+  // The scheduling — one timer, newest read wins, the #758 deadline, the hidden-tab park, focus — is `useNewestReadPoll`'s (#822); what is this hook's
+  // is the read, its guard, the state it writes and where the next timer is aimed.
+  const { reload } = useNewestReadPoll(
+    (signal) =>
+      fetch('/api/jira', { signal })
+        .then((res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          return res.json() as Promise<unknown>;
+        })
+        .then((data) => {
+          // Checked here rather than trusted in the readers: they map over the collections, so a wrong-shaped 200 would throw inside a render and take
+          // the page down with it. A malformed body lands on the same `error` path an unreachable API does.
+          if (!isJiraStatusPayload(data)) throw new Error('malformed /api/jira response');
+          return data;
+        }),
+    {
+      onAnswer: (data) => {
         setState({ data, loading: false, error: false });
-        arm(nextDelay(data, Date.now()));
-      })
-      .catch(() => {
-        limit.clear();
-        if (!current()) return;
+        return nextDelay(data, Date.now());
+      },
+      onFailure: () => {
         setState((prev) => ({ data: prev.data, loading: false, error: true }));
-        arm(JIRA_STATUS_FLOOR_MS);
-      });
-  }, [clear]);
-
-  useEffect(() => {
-    mounted.current = true;
-    reload();
-    return () => {
-      mounted.current = false;
-      clear();
-    };
-  }, [reload, clear]);
-
-  // Not `useRefreshing`: that is `useCoalescedFetch`, which exists to prevent the overlapping reads this hook allows under its newest-read-wins counter (#231).
-  useWindowFocus(reload);
+        return JIRA_STATUS_FLOOR_MS;
+      }
+    }
+  );
 
   return { ...state, reload };
 }
