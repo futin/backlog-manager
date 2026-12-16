@@ -433,6 +433,20 @@ describe('the board sheet — new', () => {
     expect(await within(dialog).findByText('Jira refused the search: reserved character')).toBeInTheDocument();
   });
 
+  it('#808: a search that gets no answer closes the last term’s matches, so none of them can be picked for the new term', async () => {
+    searchAnswer = (q) => (q === 'pay' ? answer([issue('PAY-1', 'Payments epic')]) : Promise.reject(new TypeError('Failed to fetch')));
+    await renderSetup();
+    const dialog = await openNew();
+    const search = within(dialog).getByRole('textbox', { name: 'Search issues' });
+
+    await userEvent.type(search, 'pay');
+    expect(await screen.findByRole('dialog', { name: 'Matches' })).toBeInTheDocument();
+
+    await userEvent.type(search, 'x');
+    expect(await within(dialog).findByText('the search failed — the server did not answer')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Matches' })).toBeNull();
+  });
+
   it('`+ Assigned to me` adds a row with the preset’s label and JQL', async () => {
     await renderSetup();
     const dialog = await openNew();

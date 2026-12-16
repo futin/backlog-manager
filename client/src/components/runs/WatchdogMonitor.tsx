@@ -161,21 +161,30 @@ export function WatchdogMonitor({
   // is not a single row to age.
   const now = useNow(running.length > 0 || status?.phase === 'armed', 5_000);
 
-  // `useWatchdog` never throws — a failed GET lands in `error` and leaves
-  // `status` at `null`. There is nothing honest to render from that: this
+  // `useWatchdog` never throws, and `status` is null in two states told
+  // apart by `error` alone (#808, the reading #644 gave the Settings cards):
+  // the first GET still out, which is loading, and a GET that failed, which
+  // lands in `error`. There is nothing honest to render from either: this
   // whole page reports on the watchdog, so a fallback that looked like a
-  // reading would tell someone the sweeper is idle when the truth is this
-  // tab could not reach the server. The band stays, because the page still
-  // has to say which page it is.
+  // reading would tell someone the sweeper is idle when this tab has no
+  // reading. Only the second is an outage — "could not reach" while the
+  // first read is in flight reported a false one on every mount. The band
+  // stays, because the page still has to say which page it is.
   if (status === null) {
     return (
       <div className="watchdog-monitor" data-testid="watchdog-monitor">
         <Band title="Runs · Watchdog" />
         <Sheet>
           <div className="watchdog-state" data-testid="watchdog-state">
-            <span className="watchdog-hint">
-              Could not reach the watchdog{error ? ` — ${error}` : ''}. This page will fill in once the API answers <code>GET /api/agents/watchdog</code> again.
-            </span>
+            {error === null ? (
+              <span className="watchdog-hint" data-testid="watchdog-loading">
+                Loading the watchdog…
+              </span>
+            ) : (
+              <span className="watchdog-hint">
+                Could not reach the watchdog — {error}. This page will fill in once the API answers <code>GET /api/agents/watchdog</code> again.
+              </span>
+            )}
           </div>
         </Sheet>
       </div>

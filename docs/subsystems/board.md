@@ -408,8 +408,10 @@ cannot be read — showing the default` when the server answers `source: "unread
 first (`sortTickProjects`) — the name, a `N failures in a row` pill (red on a halted project, with a `since <clock> · last: <reason> on <id>` line; amber on a project with a streak that is not halted), a strip of its newest twelve ticks (`tickStrip`, oldest left, a cell per tick, green ok / red failed / grey other, titled with the clock, kind, id and outcome, summarised once for a screen reader), the lock, the last-tick line and a `Reset` button on a halted row — and an activity ledger of the newest records across projects
 (`tickActivity`, its outcome a `Pill`). `streak`, `halted` and `haltedSince` arrive derived by the server (the rule is `server/src/tick/tick-breaker.util.ts`, never recomputed in the
 browser), so a row prints a verdict rather than computing one. Reset is guarded twice, both in the component: a ref-held in-flight set closes the button before
-the first POST settles, and the refusal (`saveError`, hook-wide) is shown under the one row last asked. A failed first read draws a notice, not an empty list,
-so a page that could not reach the server never says the breaker is quiet.
+the first POST settles, and each refusal is kept per project root from that call's own answer (`reset` resolves to its error or `null`), so two Resets in
+flight each land under their own row whatever order they settle in (#808) — the hook-wide `saveError` holds only the last one. A failed first read draws a
+notice, not an empty list, so a page that could not reach the server never says the breaker is quiet; before the first read answers the page says `Loading the
+tick history…` instead, since a read still out is no outage (the Watchdog page splits its own null `status` the same way).
 
 ### Settings
 
@@ -841,7 +843,8 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   neither.
 - `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read: `{ data, error, saveError, save, reset }` over `lib/ticks.ts`. Mount and window focus, plus
   the 15 s poll only while `live` — the Runs › Ticks page passes `true`, Settings' card `false`. A save or a reset redraws from the POST's own answer, never a
-  follow-up GET, and a refused write lands in `saveError`, beside the failed-GET `error`, so a refusal never blanks `data`.
+  follow-up GET, and a refused write lands in `saveError`, beside the failed-GET `error`, so a refusal never blanks `data`. `save` and `reset` also resolve to
+  their own outcome (`null`, or the refusal), which is what Runs › Ticks keeps per row; `saveError` is the Settings card's.
 - `lib/subagents.ts` and `hooks/useSubagents.ts` (#611) — one session's subagents: `fetchSubagents` (the route's own error sentence, `malformed response` for a 200
   with no `agents` array), the copy table's wording (`subagentSummary`, `subagentRowFacts`, `subagentBadge`, `subagentDuration`) over `shared/agent.ts`'s
   `subagentState`, `isOrphan` and `waitingOnSubagent`, and the hook — `{ data, error, loading }`, a 10 s poll through `useRefreshing` with `armed` constant
