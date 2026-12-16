@@ -1,7 +1,8 @@
 /**
  * One request at a time, one follow-up at most, and a timer that is only ever armed by an answer (#277). The scheduling half of every board poller that
  * used to be a `setInterval`; `hooks/useCoalescedFetch.ts` is the React shell around it, and `hooks/useTrackers.ts` — which aims its own timer at the
- * server's clock and is the shape this was lifted from — deliberately is not built on it.
+ * server's clock and is the shape this was lifted from — deliberately is not built on it: it, `useJira` and `useJiraMentions` are built on
+ * `lib/newest-read-poll.ts` (#822), which lets reads overlap and lets only the newest write.
  *
  * Why a timer chain instead of an interval. A `setInterval` ticks on the wall clock whether or not the last request has come back. While the server was
  * stalled (2026-10-15: a slow bind-mount froze the event loop, `/api/health` took 23 s) that stacked a fresh request on every tick, so the moment the

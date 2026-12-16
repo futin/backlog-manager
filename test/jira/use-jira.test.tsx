@@ -647,3 +647,32 @@ describe('reload-after-write', () => {
     expect(screen.getByTestId('strip')).toHaveTextContent('none');
   });
 });
+
+/** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event `useNewestReadPoll` listens for. */
+function setVisibility(state: 'hidden' | 'visible'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+describe('useJira in a hidden tab (#822)', () => {
+  afterEach(() => {
+    // Back to jsdom's own getter, so no later case inherits a hidden page.
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  it('asks nothing while hidden however far the clock runs, then once the moment the tab is visible again', async () => {
+    render(<Probe />);
+    await flush();
+    expect(jiraCalls()).toBe(1);
+    setVisibility('hidden');
+    // The answer aimed the timer 50.5 s out; ten minutes of a hidden tab must not ask once.
+    await advance(10 * 60_000);
+    expect(jiraCalls()).toBe(1);
+    setVisibility('visible');
+    await flush();
+    expect(jiraCalls()).toBe(2);
+    expect(jest.getTimerCount()).toBe(1);
+  });
+});

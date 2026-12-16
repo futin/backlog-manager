@@ -38,6 +38,11 @@ import {
   saveRepoDefaults,
   stopJira,
   postJiraWrite,
+  searchJira,
+  checkJql,
+  saveJiraBoard,
+  saveJiraRepos,
+  postJiraSkillsWrite,
   isJiraStatusPayload,
   parseJiraBoardIssues,
   dispatchReply
@@ -2842,5 +2847,66 @@ describe('postJiraWrite', () => {
   it("rejects with failureOf's sentence on a refusal", async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 400, json: () => Promise.resolve({ error: 'transition not offered' }) }) as unknown as typeof fetch;
     await expect(postJiraWrite('transition', { key: 'A-1', transitionId: '99' })).rejects.toThrow('transition not offered');
+  });
+});
+
+// #822: every Jira call a Setup card made by hand now goes through lib/jira-api.ts. These pin the read guards and the sentences the cards printed before.
+describe('the Setup cards\u2019 Jira calls', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+  const answer = (status: number, body: unknown): jest.Mock =>
+    (global.fetch = jest.fn().mockResolvedValue({ ok: status < 300, status, json: () => Promise.resolve(body) }) as unknown as typeof fetch) as unknown as jest.Mock;
+
+  it('searchJira keeps only the rows that are issues, and reads a non-array answer as no rows', async () => {
+    const f = answer(200, [{ key: 'A-1', summary: 'x', status: 'Open' }, null, { key: 1 }]);
+    const got = await searchJira('a b&c');
+    expect(f.mock.calls[0][0]).toBe('/api/jira/search?q=a%20b%26c');
+    expect(got.ok && got.issues.map((i) => i.key)).toEqual(['A-1']);
+    answer(200, { not: 'an array' });
+    await expect(searchJira('x')).resolves.toEqual({ ok: true, issues: [] });
+  });
+
+  it('searchJira answers a refusal with the server\u2019s sentence, and rejects when the server never answered', async () => {
+    answer(409, { error: 'Jira refused the search: reserved character' });
+    await expect(searchJira('x')).resolves.toEqual({ ok: false, error: 'Jira refused the search: reserved character' });
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    await expect(searchJira('x')).rejects.toThrow('the search failed — the server did not answer');
+  });
+
+  it('checkJql never rejects: a count, Jira\u2019s refusal, a malformed answer and a dropped request each read as one check line', async () => {
+    answer(200, { ok: true, count: 4 });
+    await expect(checkJql('project = OPS')).resolves.toEqual({ kind: 'ok', count: 4 });
+    answer(200, { ok: false, message: 'Field foo does not exist' });
+    await expect(checkJql('foo = 1')).resolves.toEqual({ kind: 'bad', message: 'Field foo does not exist' });
+    answer(502, null);
+    await expect(checkJql('x')).resolves.toEqual({ kind: 'bad', message: 'the check failed (HTTP 502)' });
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    await expect(checkJql('x')).resolves.toEqual({ kind: 'bad', message: 'the check failed — the server did not answer' });
+  });
+
+  it('saveJiraBoard rejects an answer that is not a board, so the sheet never selects it', async () => {
+    answer(200, { ok: true });
+    await expect(saveJiraBoard({ id: null, name: 'Ops', roots: [], queries: [], interval: '5m' } as never)).rejects.toThrow(
+      'the board was not saved — malformed response'
+    );
+  });
+
+  it('a Setup write prints the server\u2019s sentence, else the card\u2019s fallback with the status, else that the server did not answer', async () => {
+    answer(400, { error: 'not a git repository' });
+    await expect(saveJiraRepos({ project: 'OPS', paths: ['/x'] } as never)).rejects.toThrow('not a git repository');
+    answer(500, null);
+    await expect(saveJiraRepos({ project: 'OPS', paths: ['/x'] } as never)).rejects.toThrow('the repositories were not saved (HTTP 500)');
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    await expect(postJiraSkillsWrite('skills/delete', { id: 's1' }, 'the skill was not removed')).rejects.toThrow(
+      'the skill was not removed — the server did not answer'
+    );
+  });
+
+  it('postJiraSkillsWrite posts under /api/jira/', async () => {
+    const f = answer(200, {});
+    await postJiraSkillsWrite('skills/order', { ids: ['a', 'b'] } as never, 'the order was not saved');
+    expect(f.mock.calls[0][0]).toBe('/api/jira/skills/order');
   });
 });

@@ -15,9 +15,9 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEn
  * This is the SECOND COPY of the streak rule; the first is `skills/backlog-tick/tools/tick-breaker.mjs`, and each header points at the other. They are two
  * copies and not one import because this server may not import from `skills/` and a plugin skill's `tools/` may never import from `server/` or `shared/`
  * (an install is a copy of whatever shipped) — the `pauseRequestEffective` precedent: `pause-control.util.ts` here and `orchestrate.mjs` each carry a
- * byte-equivalent rule, and the guard against drift is a suite on each side. `test/tick/tick-breaker.test.ts` carries the SAME `streakOf` table, row for row, as
- * `tick-breaker.test.mjs`, so changing the rule on one side fails the other side's tests rather than letting `tick.mjs decide` stop a project the board shows
- * as healthy, or the reverse. "Parseable" is `Date.parse` not being NaN on both sides, for the same reason.
+ * byte-equivalent rule. The drift check is `test/guards/tick-breaker-twin.test.ts`, which RUNS this file and the tool's copy over one shared case table — the
+ * limits, `streakOf`, and `readTickFile` against the tool's `readTickSettings` — so changing the rule on one side fails that guard rather than letting
+ * `tick.mjs decide` stop a project the board shows as healthy, or the reverse. "Parseable" is `Date.parse` not being NaN on both sides, for the same reason.
  *
  * Nothing stores a `halted` flag. The streak is derived from a project's `recent` on every read, so lowering N below a streak halts the project at the next
  * `decide`, raising N un-halts it, and a Reset is nothing but a `resetAt` timestamp this file's writer records.

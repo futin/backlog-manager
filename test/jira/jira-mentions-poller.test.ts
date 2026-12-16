@@ -614,7 +614,7 @@ describe('the site-wide sweeps are bounded (#586)', () => {
   beforeEach(() => jest.useFakeTimers({ doNotFake: ['Date'] }));
   afterEach(() => jest.useRealTimers());
 
-  type Inner = { inFlight: Promise<void> | null; checkMentions: (...args: unknown[]) => Promise<void>; wake: () => void };
+  type Inner = { chain: { inFlight: Promise<void> | null }; checkMentions: (...args: unknown[]) => Promise<void>; wake: () => void };
   const inner = () => poller as unknown as Inner;
 
   /** A promise that settles only when the returned `release` is called. */
@@ -653,13 +653,13 @@ describe('the site-wide sweeps are bounded (#586)', () => {
   it('sweepNow joining a sweep that never settles answers done at the bound, and the sweep stays in flight', async () => {
     await poller.tick();
     const sweep = held();
-    inner().inFlight = sweep.promise;
+    inner().chain.inFlight = sweep.promise;
     const press = watch(poller.sweepNow());
     await jest.advanceTimersByTimeAsync(JIRA_SAVE_SWEEP_WAIT_MS);
     expect(press.value()).toEqual({ kind: 'done' });
-    expect(inner().inFlight).toBe(sweep.promise);
+    expect(inner().chain.inFlight).toBe(sweep.promise);
     sweep.release();
-    inner().inFlight = null;
+    inner().chain.inFlight = null;
   });
 
   it('mentionsSweepNow answers done at the bound, and wakes the chain once, when the check really ends', async () => {

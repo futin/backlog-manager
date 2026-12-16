@@ -241,7 +241,9 @@ and backs off 15 s, doubling to 5 min; a 429 opens the window instead. No board 
 **Arming.** A `setTimeout` chain on `JIRA_POLL_MS` (15 s), `unref`'d, never overlapping: armed at bootstrap while the site is configured, `unsupported`
 excepted, whatever the boards say — the mentions check (below) is owed every `JIRA_MENTIONS_POLL_MS` and needs no board, so a site with no boards, or every board
 `off`, keeps its chain. The boards' own states (a syncing one, one owed its cold sweep, a forced one) now decide only which board a tick sweeps. Judged again at
-the end of every sweep, so a boot that turns out `unsupported` stops the chain on the tick that finds it.
+the end of every sweep, so a boot that turns out `unsupported` stops the chain on the tick that finds it. The chain is `PollChain`
+(`server/src/poll-chain.util.ts`, #822), shared with the GitHub and GitLab pollers: a sweep that throws is logged `jira sweep failed:` and `recover` makes the
+successor `owed()` allows, so one bad sweep never ends the chain (#712); an `arm()` that lands mid-sweep re-arms once after it when that sweep left no successor.
 
 **Due.** A board never swept successfully is due at once, whatever its interval — `off` included, which is how an `off` board gets one honest list per
 process. Otherwise it is due when `SYNC_INTERVALS[interval]` has passed since its `polledAt`; `off` is then never due.
@@ -357,7 +359,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   both pages and the Sources card's Jira row read one answer on one clock. `useJira` (`hooks/useJira.ts`) is `useTrackers`' shape: one read on mount and focus,
   a timer aimed at the sooner of the soonest syncing board's `polledAt + interval + TRACKER_FETCH_SLACK_MS` and the mentions deadline (`mentions.polledAt +
   JIRA_MENTIONS_POLL_MS + slack`) with a `JIRA_STATUS_FLOOR_MS` (15 s) floor, no timer while
-  unconfigured or with neither a syncing board nor a mentions summary, only the newest read allowed to write, and the last payload kept through a failed read — it is the second
+  unconfigured or with neither a syncing board nor a mentions summary, only the newest read allowed to write, a hidden tab parking the timer, and the last
+  payload kept through a failed read, its scheduling `hooks/useNewestReadPoll.ts`'s since #822 — it is the second
   deliberate exception to the `useCoalescedFetch` rule
   ([invariants.md](invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)). `useJiraBoard(id, interval, nudge)`
   (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, once and then only on

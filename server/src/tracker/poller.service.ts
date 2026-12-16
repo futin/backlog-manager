@@ -16,6 +16,7 @@ import type { SourceSummary } from '../items/sources/source';
 import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
 import { ATTENTION_PREFIX } from '../orchestrator/remote-runs.util';
 import { boundedWait } from '../outbound.util';
+import { PollChain } from '../poll-chain.util';
 
 /**
  * poller.service.ts — the tracker's read loop (task-45, spec §5.1).
@@ -35,6 +36,10 @@ import { boundedWait } from '../outbound.util';
  * on a slow api.github.com can never be re-entered by its own successor with
  * two syncs racing for one repo's cache. The in-flight guard is the second,
  * independent belt for a caller that is not the timer.
+ *
+ * The chain itself — the one pending link, the joined sweep, the link consumed on a sweep's entry, the re-arm owed to an `arm()` that landed mid-sweep, `unref`, the hard stop on shutdown, and a thrown sweep
+ * logged as `tracker sweep failed:` and rescheduled rather than ending the loop — is `PollChain` (`server/src/poll-chain.util.ts`), one home for this
+ * poller, the Jira one and the GitLab one since #822. What stays here is when to be armed and how long each link waits.
  *
  * *Armed*: at least one registered project resolves to `github` AND a token is
  * present. *Off/idle*: neither, or either missing — the chain disarms on the
@@ -441,11 +446,25 @@ interface RepoState {
 
 @Injectable()
 export class TrackerPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
-  private timer: NodeJS.Timeout | null = null;
-  private inFlight: Promise<void> | null = null;
-  /** An `arm()` that wanted the chain alive found a sweep mid-flight and returned; the sweep's end re-asks if it left no timer. */
-  private armedWhileSweeping = false;
-  private stopped = false;
+  /**
+   * The timer, the in-flight sweep, the mid-sweep re-arm and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws — a bug, nothing in it throws by design —
+   * is logged `tracker sweep failed:` and rescheduled at `TRACKER_POLL_MS`; before #822 it was an unhandled rejection with no successor, and the chain
+   * stayed down until the next board read re-armed it.
+   */
+  private readonly chain = new PollChain('tracker', {
+    sweep: async () => {
+      try {
+        await this.sweep();
+      } finally {
+        this.sweepRun = null;
+        this.lastSweepEndAt = Date.now();
+      }
+    },
+    recover: () => this.schedule(),
+    // An `arm()` that found this sweep in flight returned early (`noteArm`). If the sweep then ended with no successor — its final settings read was issued
+    // before the write that made `arm()` say "on" — nothing would restart the chain until the next board read, so the chain asks again once it is finished.
+    rearm: () => void this.arm()
+  });
   /** When the last sweep finished, for `SWEEP_FLOOR_MS`. `null` until one has. */
   private lastSweepEndAt: number | null = null;
   /** Repos a "Sync now" asked to have synced whether or not they are due. Taken (and emptied) by the next sweep before its first await. */
@@ -526,7 +545,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *  the watchdog gives: two sources of truth for "is a tick coming" is how a
    *  disarmed loop ends up still reporting armed. */
   get armed(): boolean {
-    return this.timer !== null;
+    return this.chain.armed;
   }
 
   onApplicationBootstrap(): void {
@@ -534,8 +553,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   onApplicationShutdown(): void {
-    this.stopped = true;
-    this.disarm();
+    this.chain.stop();
   }
 
   /**
@@ -548,24 +566,24 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * read that touches it, with no restart.
    */
   async arm(): Promise<void> {
-    if (this.stopped) return;
+    if (this.chain.stopped) return;
     const intervals = await this.intervals();
     // Everything after the read is synchronous, so two concurrent arms cannot both pass the timer check below and start two chains.
-    if (this.stopped) return;
+    if (this.chain.stopped) return;
     if (!this.shouldPoll(intervals)) {
-      this.clearTimer();
+      this.chain.disarm();
       return;
     }
     // A pending timer OR a tick mid-flight both mean the chain is alive: a
     // tick clears its own timer on entry, so checking the timer alone would
     // let a concurrent `arm()` start a second chain in that window.
-    if (this.inFlight !== null) this.armedWhileSweeping = true;
-    if (this.timer !== null || this.inFlight !== null) return;
+    this.chain.noteArm();
+    if (this.chain.armed || this.chain.running !== null) return;
     void this.tick();
   }
 
   disarm(): void {
-    this.clearTimer();
+    this.chain.disarm();
   }
 
   /**
@@ -575,27 +593,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * honest answer.
    */
   tick(): Promise<void> {
-    if (this.inFlight !== null) return this.inFlight;
-    const running = this.sweep().finally(() => {
-      this.inFlight = null;
-      this.sweepRun = null;
-      this.lastSweepEndAt = Date.now();
-    });
-    this.inFlight = running;
-    // An `arm()` that found this sweep in flight returned early (`armedWhileSweeping`). If the sweep then ended with no successor — its final settings read was
-    // issued before the write that made `arm()` say "on" — nothing would restart the chain until the next board read, so ask again now that it is finished. A
-    // sweep that threw is not asked again (it must not restart itself in a loop).
-    running.then(
-      () => {
-        const again = this.armedWhileSweeping;
-        this.armedWhileSweeping = false;
-        if (again && this.timer === null && this.inFlight === null) void this.arm();
-      },
-      () => {
-        this.armedWhileSweeping = false;
-      }
-    );
-    return running;
+    return this.chain.tick();
   }
 
   /**
@@ -615,13 +613,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Read first, so everything from here to the `await`s below stays synchronous and two presses still see the same `inFlight`.
     const intervals = await this.intervals();
     const now = Date.now();
-    if (this.stopped || (this.timer === null && this.inFlight === null)) return { kind: 'not-armed' };
+    if (this.chain.stopped || (!this.chain.armed && this.chain.running === null)) return { kind: 'not-armed' };
     if (repo !== undefined) {
       if (!this.connectedRepos().includes(repo)) return { kind: 'unknown' };
       const until = this.sleepEnd(repo, now);
       if (until !== null) return { kind: 'wait', retryAt: until };
     }
-    const running = this.inFlight;
+    const running = this.chain.running;
     if (running !== null) {
       if (repo === undefined || this.sweepRun?.has(repo) === true) {
         await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
@@ -637,7 +635,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       // the running sweep's rejection, and the press still answers `done` at `GITHUB_SWEEP_WAIT_MS` with the follow-up finishing behind it.
       this.forceNow.add(repo);
       // Re-checked after the wait: a shutdown while this press waited must not start one more sweep's worth of GitHub requests behind it.
-      const follow = (): Promise<void> | undefined => (this.stopped ? undefined : this.tick());
+      const follow = (): Promise<void> | undefined => (this.chain.stopped ? undefined : this.tick());
       const after = running.then(follow, follow);
       await boundedWait(after, GITHUB_SWEEP_WAIT_MS);
       return { kind: 'done' };
@@ -1034,31 +1032,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     return last === null || now - last >= ms;
   }
 
-  private clearTimer(): void {
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-  }
-
+  /** The next link, `TRACKER_POLL_MS` out; the chain refuses it after shutdown and while one is already pending. */
   private schedule(): void {
-    if (this.stopped) return;
-    if (this.timer !== null) return;
-    // `unref()` so a pending poll never keeps the process alive on its own —
-    // the same treatment the watchdog's timer gets, and the reason a test that
-    // forgets to shut the module down still exits.
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick();
-    }, TRACKER_POLL_MS);
-    this.timer.unref?.();
+    this.chain.arm(TRACKER_POLL_MS);
   }
 
   private async sweep(): Promise<void> {
-    // Consumed by this tick, before any await, so `armed` cannot read true for
-    // a chain whose next link this tick has not created yet.
-    this.clearTimer();
-
     const token = githubToken();
     const repos = this.connectedRepos();
     // Disarmed the tick that finds either half missing (spec §5.1): no token,
@@ -1443,9 +1422,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *
    * `Array.isArray` rather than a bare `?? []`, here as there: a 200 whose body
    * is not the array this endpoint documents (a proxy's error page, an API
-   * change) would otherwise throw inside a `for…of`, and this code runs from a
-   * timer chain where a throw is an unhandled rejection that kills the poll
-   * loop rather than one bad tick. Every other failure in this file is a value
+   * change) would otherwise throw inside a `for…of`, and a throw here ends the
+   * whole sweep — every repo after this one unsynced, the board told nothing
+   * but a log line (`PollChain` keeps the loop alive since #822; before it a
+   * throw killed the loop outright). Every other failure in this file is a value
    * the board renders; this one must be too.
    */
   private absorbComments(state: RepoState, comments: GithubComment[]): void {
@@ -1530,8 +1510,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private async ensureLabels(repo: string, token: string, state: RepoState): Promise<void> {
     const listed = await this.client.labels(repo, { token });
     // `Array.isArray`, not `!== null`, for the reason the issues and comments
-    // reads above give: this runs from the timer chain, where a throw is an
-    // unhandled rejection that kills the poll loop rather than one bad tick.
+    // reads above give: a throw here ends the whole sweep rather than costing
+    // one read (and, before `PollChain`'s catch in #822, ended the loop).
     // A 200 whose body is valid JSON but not an array is the only way to get
     // here with something unmappable (a non-JSON body already leaves `data`
     // null, since the client's own `JSON.parse` catch handles it) — unlikely,
@@ -1544,8 +1524,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // Filtered to the elements that actually carry a string `name`, not just
     // to "the container is an array": `[1]` or `[{}]` would throw on
     // `undefined.toLowerCase()` one line down, which is the same
-    // unhandled-rejection-kills-the-timer-chain hazard the guard above exists
-    // for, one level in. An element this drops is a label this process cannot
+    // throw-ends-the-sweep hazard the guard above exists for, one level in. An element this drops is a label this process cannot
     // name, so it cannot be compared against the ten either way.
     const present = new Set(
       listed.data.filter((l): l is { name: string } => typeof (l as { name?: unknown })?.name === 'string').map((l) => l.name.toLowerCase())

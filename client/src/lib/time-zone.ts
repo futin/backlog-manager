@@ -153,6 +153,26 @@ export function formatZonedClock(ms: number, zone: string): string {
 }
 
 /**
+ * The weekday names every surface prints, in `ZonedParts.weekday` order (the platform's `getUTCDay` convention — index 0 is Sunday). A fixed English table
+ * rather than `Intl` so a line, and its tests, do not move with the machine's locale. One home (#822): four hand copies of it had grown across `lib/`, and a
+ * lowercase reader (`run-stats.ts`'s day headings) lower-cases this one rather than keeping a fifth.
+ */
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+/**
+ * `at` as a wall clock in `zone`, named by weekday once it is not on `now`'s day: `09:00` when `at` falls on `now`'s calendar day in `zone`, else
+ * `Sat 03:10`. "Today" is the zone's calendar day, not UTC's: an instant at 23:30 UTC is already the next day in Berlin, and a person reads the clock on their
+ * wall. The one home of the today-or-weekday split (#822) the usage meter's reset, the Runs head's hold pill and the Jira Sessions' Started column each
+ * wrote by hand — the prefixes around it (`resets`, `held until`, `~`) stay with each caller, which is where they differ.
+ */
+export function zonedDayClock(at: number, now: number, zone: string): string {
+  const clock = formatZonedClock(at, zone);
+  const then = zonedParts(at, zone);
+  const today = zonedParts(now, zone);
+  return then.year === today.year && then.month === today.month && then.day === today.day ? clock : `${WEEKDAYS[then.weekday]} ${clock}`;
+}
+
+/**
  * The zone a reading may actually be drawn in: `stored` when this browser's engine accepts it, else `browser`. The stored id was picked on whichever device
  * last saved it, from THAT engine's list, so a newer IANA id (`America/Coyhaique`) can reach a browser whose ICU predates it — and `Intl.DateTimeFormat`
  * throws a `RangeError` on an id it does not know, which mid-render takes the whole board down on that device, on every reload. Falling back to the

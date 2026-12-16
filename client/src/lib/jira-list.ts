@@ -5,7 +5,7 @@ import { projectLabel } from './project-label';
 import { deckGroup, deckOrder, type DeckGroup } from './jira-deck';
 import { MONTHS, elapsedSince } from './item-age';
 import { runLabel, sessionDuration, type SessionLink } from './jira-sessions';
-import { formatZonedClock, startOfZonedDay, zonedParts } from './time-zone';
+import { startOfZonedDay, zonedDayClock, zonedParts } from './time-zone';
 
 /**
  * jira-list.ts — what the Sessions page's session table draws: one row per session, live above ended, filtered and counted (Jira sessions spec §7.2, C7; DESIGN.md
@@ -395,8 +395,6 @@ export function rowOpens(row: Element, target: EventTarget | null, selection: st
   return selection === '';
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 /**
  * The Started column: the clock (`14:02`, the one the whole app prints, in the shared zone) for a session that began today, `Mon 14:02` within the last six
  * days, and `12 oct` beyond (`item-age`'s lowercase months, so a date reads the same on every machine) — a clock alone would say nothing about which day an ended row belongs to, and a date alone would hide the hour of a live one.
@@ -405,11 +403,10 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function startedLabel(iso: string, now: number, zone: string): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return '—';
-  const today = startOfZonedDay(now, zone);
-  const clock = formatZonedClock(t, zone);
-  if (t >= today) return clock;
+  // Today and the last six days are `zonedDayClock`'s split (#822): a past instant is on `now`'s zoned day exactly when it is at or after that day's start,
+  // so the shared helper's calendar-day test and the `startOfZonedDay` bound agree here. A stamp on a LATER zoned day (clock skew) now names its weekday.
+  if (t >= startOfZonedDay(now, zone) - 6 * 24 * HOUR_MS) return zonedDayClock(t, now, zone);
   const p = zonedParts(t, zone);
-  if (t >= today - 6 * 24 * HOUR_MS) return `${WEEKDAYS[p.weekday]} ${clock}`;
   return `${p.day} ${MONTHS[p.month - 1]}`;
 }
 

@@ -1,9 +1,8 @@
-import { useState } from 'react';
-
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { Segmented } from '../ui/Segmented';
 import { useGitlabContext } from '../../hooks/GitlabContext';
-import { errorOf, postJson } from '../../lib/http';
+import { useAction } from '../../hooks/useAction';
+import { updateGitlabSync } from '../../lib/settings-api';
 import { SYNC_INTERVALS, isSyncInterval } from '../../../../shared/types';
 import type { SyncInterval } from '../../../../shared/types';
 
@@ -30,36 +29,34 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  */
 export function GitlabSyncGroup() {
   const { data, refresh } = useGitlabContext();
-  const [saving, setSaving] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  // `useAction` (#822): its guard keeps two picks in one tick from posting twice, and `busy` holds the control until the status re-read lands too.
+  const { busy, error, run } = useAction();
 
   if (data === null || data.status.state === 'unconfigured' || !isSyncInterval(data.status.interval)) return null;
   const current = data.status.interval;
 
-  const save = async (interval: SyncInterval): Promise<void> => {
-    setSaving(true);
-    setRefusal(null);
-    try {
-      const res = await postJson('/api/gitlab/sync', { interval });
-      if (!res.ok) setRefusal(errorOf(res.body, `could not save (HTTP ${res.status})`));
-      await refresh();
-    } catch (e) {
-      setRefusal(`could not save — ${(e as Error).message}`);
-    } finally {
-      setSaving(false);
-    }
+  // The status is re-read whether the write landed or not, so the control shows what is stored; a refusal still reaches the hint, the re-read's own
+  // failure never replaces it.
+  const save = (interval: SyncInterval): void => {
+    run(async () => {
+      try {
+        await updateGitlabSync(interval);
+      } finally {
+        await refresh().catch(() => undefined);
+      }
+    });
   };
 
   return (
     <SettingsGroup title="GitLab" scope="this machine">
-      <SettingsRow name="Sync interval" hint={refusal ?? `${data.status.site ?? 'GitLab'} · every mapped repo, one sweep`}>
+      <SettingsRow name="Sync interval" hint={error ?? `${data.status.site ?? 'GitLab'} · every mapped repo, one sweep`}>
         <Segmented
           value={current}
           options={INTERVAL_OPTIONS}
           onChange={(interval) => {
-            if (interval !== current) void save(interval);
+            if (interval !== current) save(interval);
           }}
-          disabled={saving}
+          disabled={busy}
           label="Sync interval"
           skin="pill"
         />

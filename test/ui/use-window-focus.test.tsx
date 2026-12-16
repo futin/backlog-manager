@@ -6,7 +6,7 @@ import { render } from '@testing-library/react';
 import { useWindowFocus } from '../../client/src/hooks/useWindowFocus';
 
 /**
- * `useWindowFocus` (#376) is the one `focus` listener in `hooks/` — `useRefreshing`, `useTrackers` and `useJira` all subscribe through it — so its two
+ * `useWindowFocus` (#376) is the one `focus` listener in `hooks/` — `useRefreshing` and `useNewestReadPoll` (#822) both subscribe through it — so its two
  * promises are pinned here directly: a focus calls the callback once, and an unmounted caller is never called again (a leaked listener would refetch
  * from a hook whose state no longer exists).
  */

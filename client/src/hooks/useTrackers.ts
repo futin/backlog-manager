@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
-import { deadline, errorOf, POLL_FETCH_TIMEOUT_MS, sendJson } from '../lib/http';
+import { errorOf, sendJson } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
 import type { SyncInterval, TrackersPayload } from '../../../shared/types';
-import { useWindowFocus } from './useWindowFocus';
+import { useMountedRef } from './useMountedRef';
+import { useNewestReadPoll } from './useNewestReadPoll';
 
 /**
  * `GET /api/trackers` — the shell's one instance (the tracker strip spec, §4), provided through `TrackersContext` to the strip chip and to Settings ›
@@ -37,6 +38,10 @@ import { useWindowFocus } from './useWindowFocus';
  *   holds. A counter rather than an `AbortController`: an abort rejects the fetch, and `catch` would then have to tell a superseded read from a real
  *   failure or every overlap would raise `error` and arm a cycle-long retry. The one controller here is the read's DEADLINE (`POLL_FETCH_TIMEOUT_MS`,
  *   #758), never supersession: a read with no answer in that time IS a failure, and the timer — set only once a read settles — needs it to re-arm.
+ * - **A hidden tab parks the timer** (#822): a timer that fires while the page is hidden asks nothing, and the read runs the moment the tab is visible again.
+ *
+ * The counter, the timer, the deadline and the park are `lib/newest-read-poll.ts`'s, through `hooks/useNewestReadPoll.ts` (#822) — the shape this hook
+ * had by hand, lifted into one home for it, `useJira` and `useJiraMentions`; this file keeps only the read, the guard, the state and `nextDelay`.
  *
  * A failed fetch keeps whatever is in state and raises `error`, exactly as `useBoard` does: a card that emptied itself on one failed poll would report
  * "no trackers" for a network blip, which is a stronger claim than the failure supports.
@@ -104,44 +109,29 @@ export function useTrackers(): TrackersState {
   const [state, setState] = useState<Pick<TrackersState, 'data' | 'loading' | 'error'>>({ data: null, loading: true, error: false });
   // Each refusal remembers the interval its repo had when it was refused, so a read can tell "still true" from "superseded".
   const [refused, setRefused] = useState<Readonly<Record<string, { error: string; interval: SyncInterval | null }>>>({});
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // An answer that lands after unmount must not arm a timer nobody will clear.
-  const mounted = useRef(true);
-  // The newest read's sequence number — see "Only the newest read may write" in the header.
-  const latest = useRef(0);
+  // Guards `saveInterval`'s refusal against a hook that unmounted while its POST was out; the poll's own reads are retired by `useNewestReadPoll`.
+  const mounted = useMountedRef();
 
-  const clear = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-
-  const reload = useCallback(() => {
-    clear();
-    const seq = ++latest.current;
-    const current = (): boolean => mounted.current && seq === latest.current;
-    const arm = (ms: number | null): void => {
-      clear();
-      if (ms === null || !mounted.current) return;
-      timer.current = setTimeout(reload, ms);
-    };
-    // The deadline (#758): the timer is set only once a read settles, so one that never answered would stop this poll for good. Aborted, it lands in
-    // the catch below like any other failed read and re-arms there.
-    const limit = deadline(POLL_FETCH_TIMEOUT_MS);
-    fetch('/api/trackers', { signal: limit.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.json() as Promise<unknown>;
-      })
-      .then((data) => {
-        // Cleared once the BODY is in, not at the headers: a body that never finishes is the same hang.
-        limit.clear();
-        // Checked here rather than trusted in the readers: both map over the
-        // two arrays, so a wrong-shaped 200 would throw inside a render and
-        // take the page down with it. A malformed body lands on the same
-        // `error` path an unreachable API does — one "no usable answer"
-        // state, not two.
-        if (!isTrackersPayload(data)) throw new Error('malformed /api/trackers response');
-        if (!current()) return;
+  // The scheduling — one timer, newest read wins (see "Only the newest read may write" in the header), the #758 deadline, the hidden-tab park and focus —
+  // is `useNewestReadPoll`'s (#822); what is this hook's is the read, its guard, the state it writes and `nextDelay`.
+  const { reload } = useNewestReadPoll(
+    (signal) =>
+      fetch('/api/trackers', { signal })
+        .then((res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          return res.json() as Promise<unknown>;
+        })
+        .then((data) => {
+          // Checked here rather than trusted in the readers: both map over the
+          // two arrays, so a wrong-shaped 200 would throw inside a render and
+          // take the page down with it. A malformed body lands on the same
+          // `error` path an unreachable API does — one "no usable answer"
+          // state, not two.
+          if (!isTrackersPayload(data)) throw new Error('malformed /api/trackers response');
+          return data;
+        }),
+    {
+      onAnswer: (data) => {
         setState({ data, loading: false, error: false });
         // A refusal survives a read that still shows the value it was refused against; one whose repo has since moved is about a setting that is gone.
         setRefused((prev) => {
@@ -151,27 +141,14 @@ export function useTrackers(): TrackersState {
           }
           return next;
         });
-        arm(nextDelay(data, Date.now()));
-      })
-      .catch(() => {
-        limit.clear();
-        if (!current()) return;
+        return nextDelay(data, Date.now());
+      },
+      onFailure: () => {
         setState((prev) => ({ data: prev.data, loading: false, error: true }));
-        arm(TRACKER_CYCLE_MS);
-      });
-  }, [clear]);
-
-  useEffect(() => {
-    mounted.current = true;
-    reload();
-    return () => {
-      mounted.current = false;
-      clear();
-    };
-  }, [reload, clear]);
-
-  // Not `useRefreshing`: that is `useCoalescedFetch`, which exists to prevent the overlapping reads this hook allows under its newest-read-wins counter (#231).
-  useWindowFocus(reload);
+        return TRACKER_CYCLE_MS;
+      }
+    }
+  );
 
   /*
    * Refetch on success, and ONLY on success: the refetch is what moves the pill, and a refusal must leave the old value selected with the reason beside it —

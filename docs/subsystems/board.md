@@ -816,7 +816,7 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   `AbortSignal`, which frees the connection once it reaches `fetch` (every hook above passes it except `useOrchestratorArchive` and `useMachines`; of the
   two providers, `ProjectsProvider` does and `TimeZoneProvider` does not), and a flight with no answer by then
   is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
-  `useJiraMentions` put the same deadline on their own reads. A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
+  `useJiraMentions` put the same deadline on their own reads, and park the same way, through `hooks/useNewestReadPoll.ts` (below). A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
   for every POST the board makes: one that never answers is aborted and reported as `no answer in 120 s`, so the control waiting on it is usable again. The
   abort does not undo the write — the next poll shows whether the server applied it.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry those pollers go through, `useMachines`
@@ -830,8 +830,10 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 - `hooks/useAgents.ts` — status poll on mount and window focus, plus the one re-ask a click against a project-visibility block provokes.
 - `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
   `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
-  `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards) and
-  each session surface's desktop hand-over keep only their own success and refusal branches.
+  `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards),
+  each session surface's desktop hand-over, and since #822 the Settings cards — Jira Setup's Repositories (path writes and defaults on one guard) and Skills,
+  the GitLab sync interval, the Dashboards page and the mention modal's writes — keep only their own success and refusal branches. No component under
+  `client/src/components` writes a `busyRef` of its own (`test/guards/one-home.test.ts`).
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
   `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click.
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or
@@ -864,6 +866,10 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
   `syncCycleMs`: the deadline is the EARLIEST next stamp still ahead, a row is due for one base cycle after its own cycle ends, `off` rows are skipped, and a
   payload whose every github row is off sets no timer — nothing on the server moves it, and the card's own save refetches. Reads that overlap (focus, timer,
   the save's refetch) are sequenced, not cancelled (#231): only the newest may set state or arm the timer, so an older answer that settles last does nothing.
+- `lib/newest-read-poll.ts` and `hooks/useNewestReadPoll.ts` (#822) — the scheduling `useTrackers`, `useJira` and `useJiraMentions` share: reads that may
+  overlap, a sequence number per read so only the newest writes, one timer aimed by the delay each answer's (or failure's) handler returns, `null` for none,
+  the #758 deadline, the hidden-tab park with `wake()` on `visibilitychange`, the window-focus refetch, an `enabled` gate (the mentions provider's) and
+  `supersede(delay)` for a write's answer that replaces the data and retires older reads. Each hook keeps its read, payload guard, state and `nextDelay`.
 - `hooks/useJira.ts` and `hooks/useJiraBoard.ts` (Jira phase 2) — the shell's one `GET /api/jira` instance, provided by `JiraProvider`
   (`hooks/JiraContext.tsx`) on `useTrackers`' shape, and the Jira Board page's issue list on `useCoalescedFetch`; both are described in
   [jira.md](jira.md#the-client-phase-2-the-modals-controls-phase-3).

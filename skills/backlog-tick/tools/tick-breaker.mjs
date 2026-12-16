@@ -4,8 +4,9 @@
 // This is ONE OF TWO COPIES of the streak rule. The other is `server/src/tick/tick-breaker.util.ts` (it cites this file back), and they are two
 // copies and not one import because a plugin skill's `tools/` may never import from `server/` or `shared/` (CLAUDE.md Invariants — an install is a copy of
 // whatever shipped). It is the `pauseRequestEffective` precedent exactly: `server/src/orchestrator/pause-control.util.ts` and `orchestrate.mjs` each carry a
-// byte-equivalent rule, and the guard against drift is a suite on each side. Here that guard is `tick-breaker.test.mjs`'s `streakOf` table; the server's suite
-// carries the SAME table, so changing the rule on one side fails the other side's tests rather than letting `decide` stop a project the board shows as healthy.
+// byte-equivalent rule. The drift check is `test/guards/tick-breaker-twin.test.ts`, which RUNS this file and the server's copy over one shared case table —
+// the constants below against `shared/types.ts`'s limits, `streakOf`, and `readTickSettings` against the server's `readTickFile` — so changing the rule on one
+// side fails that guard rather than letting `decide` stop a project the board shows as healthy. Each side's own suite still pins its rows by hand.
 //
 // Nothing stores a `halted` flag. The streak is derived from `state.json`'s `recent` on every read (`tick-state.mjs` writes it), so lowering N below a
 // project's streak halts it at the next `decide`, raising N un-halts it, and a Reset is nothing but a `resetAt` timestamp the server writes into `tick.json`.

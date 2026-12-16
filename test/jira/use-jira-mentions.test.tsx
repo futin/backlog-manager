@@ -566,3 +566,41 @@ describe('useJiraMentions', () => {
     });
   });
 });
+
+/** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event `useNewestReadPoll` listens for. */
+function setVisibility(state: 'hidden' | 'visible'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+describe('useJiraMentions in a hidden tab (#822)', () => {
+  afterEach(() => {
+    // Back to jsdom's own getter, so no later case inherits a hidden page.
+    delete (document as { visibilityState?: unknown }).visibilityState;
+  });
+
+  it('asks nothing while hidden however far the clock runs, then once the moment the tab is visible again', async () => {
+    render(tree());
+    await flush();
+    expect(calls()).toBe(1);
+    setVisibility('hidden');
+    await advance(JIRA_MENTIONS_POLL_MS * 4);
+    expect(calls()).toBe(1);
+    setVisibility('visible');
+    await flush();
+    expect(calls()).toBe(2);
+  });
+
+  it('wakes nothing while disabled: a tab coming back to a section that is not on screen reads nothing', async () => {
+    enabled = false;
+    render(tree());
+    await flush();
+    setVisibility('hidden');
+    await advance(JIRA_MENTIONS_POLL_MS * 4);
+    setVisibility('visible');
+    await flush();
+    expect(calls()).toBe(0);
+  });
+});

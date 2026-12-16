@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
+import { useAction } from '../../hooks/useAction';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
@@ -10,7 +11,6 @@ import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
-  JiraModelEffort,
   JiraSkill,
   JiraSkillGroup,
   JiraSkillOrderWrite,
@@ -25,7 +25,7 @@ import type { GlyphName } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
-import { errorOf, postJson } from '../../lib/http';
+import { postJiraSkillsWrite, type JiraSkillsWriteBodies } from '../../lib/jira-api';
 
 /**
  * The six names the server substitutes into a template (spec §6.4, and §5.4 for the last three, which carry the branch choice made on Run), in the order the
@@ -115,7 +115,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   asks at a time, and asking closes an open editor. The sub-line is the template's
  *   first word when it is a slash command (`skillCommand`, as the menu draws it) in a code span, the pair after it; the whole template is the row's title, for a long one.
  * - **↑ and ↓** (2026-11-17 skill-order spec) sit on every skill row before the `Edit` chip, never on a built-in — those stay pinned above. A click
- *   swaps the skill with its neighbour and POSTs the WHOLE order to `/api/jira/skills/order`; the server refuses (409) a set that is not exactly what it stores,
+ *   swaps the skill with its neighbour and sends the WHOLE order as `POST /api/jira/skills/order`; the server refuses (409) a set that is not exactly what it stores,
  *   so a stale tab cannot drop or invent a skill. The order is built from the DISTINCT ids, first occurrence winning, so a hand-duplicated id is sent once
  *   and its repeated row draws the same arrows as its first. The arrows move a skill WITHIN its group: the group's slice is permuted and written back
  *   into the slots that group holds, every other id keeping its own, so the route still gets the whole list. `↑` is disabled on the group's first skill, `↓`
@@ -153,12 +153,9 @@ export function JiraSkillsGroup() {
   const [shown, setShown] = useState<JiraSkillGroup>('run');
   // The ROW KEY whose editor is open, not the skill id: a hand-duplicated id draws two rows, and keying on the id would open an editor in both.
   const [editing, setEditing] = useState<string | null>(null);
-  // The GUARD is a ref and `busy` is the RENDERING, the split `useAction` makes (bug-19): `setBusy(true)` does not change what `busy` holds in this render's
-  // closure, so a second click dispatched before React re-renders reads `false` and would POST again — and each POST mints its own `s_` id, so the result is
-  // two identical skills. One guard serves Add, Save and `×` alike, as one `busy` does.
-  const busyRef = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // `useAction`'s guard (#822; the card wrote the same guard by hand before): a second click dispatched before React re-renders would POST again — and each
+  // POST mints its own `s_` id, so the result is two identical skills. One guard serves Add, Save, `×` and ↑/↓ alike, as one `busy` does.
+  const { busy, error, run, clearError } = useAction();
   // The `data` object on screen when the last move LANDED, and whether the status was readable then. While the context still holds that very object the
   // reload has not answered, and the list drawn is the pre-move one — see the header's ↑/↓ bullet. `latest` is the latest render's, read when the order POST
   // answers rather than when it was sent, so a `useJira` poll that landed mid-POST does not end the hold before the reload the move triggers has answered.
@@ -180,44 +177,32 @@ export function JiraSkillsGroup() {
   const stale = movedAgainst !== null && data === movedAgainst.data && !(unreadable && movedAgainst.readable);
 
   /**
-   * POST one write. Resolves `true` when the server stored it; the sentence for a refusal goes in the card's alert row. `onLanded` runs when the server stored
-   * it and the card is still mounted, in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the
-   * arrows enabled and unheld. Only `move()` passes one: Add, Save and `×` never post a list derived from what is drawn, so they have nothing stale to send.
+   * POST one write through the card's one `useAction`; the sentence for a refusal goes in the card's alert row. `onLanded` runs when the server stored it and
+   * the card is still mounted, before `busy` clears and in the same batch of updates, so no frame draws the arrows enabled and unheld. Add, Save and `×`
+   * pass one to reset what was typed; only `move()`'s records a hold, since only it posts a list derived from what is drawn.
    */
-  async function write(url: string, body: unknown, fallback: string, onLanded?: () => void): Promise<boolean> {
-    if (busyRef.current) return false;
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const answer = await postJson(url, body);
-      if (answer.ok && mounted.current) onLanded?.();
-      if (answer.ok) reload();
-      if (!mounted.current) return answer.ok;
-      if (!answer.ok) setError(errorOf(answer.body, `${fallback} (HTTP ${answer.status})`));
-      return answer.ok;
-    } catch {
-      if (mounted.current) setError(`${fallback} — the server did not answer`);
-      return false;
-    } finally {
-      busyRef.current = false;
-      if (mounted.current) setBusy(false);
-    }
+  function write<P extends keyof JiraSkillsWriteBodies>(path: P, body: JiraSkillsWriteBodies[P], fallback: string, onLanded?: () => void): void {
+    run(() => postJiraSkillsWrite(path, body, fallback), {
+      onSuccess: () => {
+        if (mounted.current) onLanded?.();
+        reload();
+      }
+    });
   }
 
-  async function add(): Promise<void> {
+  function add(): void {
     if (!ready) return;
     // `group` is the segment on screen: the add row sits under one group and adds to it (spec §2).
     const body = { name: name.trim(), prompt: prompt.trim(), group: shown } satisfies JiraSkillWrite;
-    if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) {
+    write('skills', body, 'the skill was not saved', () => {
       setName('');
       setPrompt('');
-    }
+    });
   }
 
   /** An update: the id makes the server keep the skill's place in the list, and a changed `group` moves it to the other segment — which this card does not
    *  follow (spec §2), so the editor closes on a segment that no longer draws the row. A refusal leaves the editor open with what was typed. */
-  async function save(skill: JiraSkill, draft: { name: string; prompt: string; group: JiraSkillGroup; model: string; effort: string }): Promise<void> {
+  function save(skill: JiraSkill, draft: { name: string; prompt: string; group: JiraSkillGroup; model: string; effort: string }): void {
     // `Settings default` is `''`, which stays OUT of the body: absent and `''` both mean unset to the server, and an update that omits the key clears it.
     const body = {
       id: skill.id,
@@ -227,24 +212,24 @@ export function JiraSkillsGroup() {
       ...(draft.model !== '' ? { model: draft.model } : {}),
       ...(draft.effort !== '' ? { effort: draft.effort } : {})
     } satisfies JiraSkillWrite;
-    if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) setEditing(null);
+    write('skills', body, 'the skill was not saved', () => setEditing(null));
   }
 
   /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
    *  save reloads the status and the sub-line follows what is stored. */
-  async function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): Promise<void> {
+  function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): void {
     // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
-    const body: { builtin: JiraBuiltinModelKey } & Record<keyof JiraModelEffort, string | null> = {
+    const body: JiraSkillsWriteBodies['builtin-models'] = {
       builtin,
       model: draft.model || null,
       effort: draft.effort || null
     };
-    if ((await write('/api/jira/builtin-models', body, 'the model and effort were not saved')) && mounted.current) setEditing(null);
+    write('builtin-models', body, 'the model and effort were not saved', () => setEditing(null));
   }
 
-  async function remove(skill: JiraSkill): Promise<void> {
+  function remove(skill: JiraSkill): void {
     setAsking(null);
-    await write('/api/jira/skills/delete', { id: skill.id }, 'the skill was not removed');
+    write('skills/delete', { id: skill.id }, 'the skill was not removed');
   }
 
   /**
@@ -252,7 +237,7 @@ export function JiraSkillsGroup() {
    * group's permuted slice is written back into the slots the group already holds and every other group's id keeps its slot — run A, review R1, run B,
    * review R2 with ↓ on R1 posts A, R2, B, R1.
    */
-  async function move(id: string, by: -1 | 1): Promise<void> {
+  function move(id: string, by: -1 | 1): void {
     const at = slice.indexOf(id);
     const to = at + by;
     if (at < 0 || to < 0 || to >= slice.length) return;
@@ -261,7 +246,7 @@ export function JiraSkillsGroup() {
     let next = 0;
     const ids = order.map((x) => (groupOf.get(x) === shown ? permuted[next++] : x));
     // The hold is recorded from `latest` when the POST ANSWERS, not from the `data` this render captured when it was sent — see `movedAgainst`.
-    await write('/api/jira/skills/order', { ids } satisfies JiraSkillOrderWrite, 'the order was not saved', () => setMovedAgainst(latest.current));
+    write('skills/order', { ids } satisfies JiraSkillOrderWrite, 'the order was not saved', () => setMovedAgainst(latest.current));
   }
 
   /** The ↑/↓ pair for one skill row; a repeated id gets its first row's pair, since both act on the same place in the group's slice. */
@@ -270,7 +255,7 @@ export function JiraSkillsGroup() {
     const locked = busy || stale || asking === skill.id;
     return (
       <span className="jira-setup-move">
-        <Chip variant="flat" size={28} aria-label={`Move ${skill.name} up`} disabled={locked || at <= 0} onClick={() => void move(skill.id, -1)}>
+        <Chip variant="flat" size={28} aria-label={`Move ${skill.name} up`} disabled={locked || at <= 0} onClick={() => move(skill.id, -1)}>
           ↑
         </Chip>
         <Chip
@@ -278,7 +263,7 @@ export function JiraSkillsGroup() {
           size={28}
           aria-label={`Move ${skill.name} down`}
           disabled={locked || at >= slice.length - 1}
-          onClick={() => void move(skill.id, 1)}
+          onClick={() => move(skill.id, 1)}
         >
           ↓
         </Chip>
@@ -333,10 +318,10 @@ export function JiraSkillsGroup() {
           title={label}
           initial={pair}
           busy={busy}
-          onSave={(draft) => void saveBuiltin(id, draft)}
+          onSave={(draft) => saveBuiltin(id, draft)}
           onCancel={() => {
             setEditing(null);
-            setError(null);
+            clearError();
           }}
         />
       );
@@ -350,7 +335,7 @@ export function JiraSkillsGroup() {
         onClick={() => {
           setAsking(null);
           setEditing(editKey);
-          setError(null);
+          clearError();
         }}
       >
         Edit
@@ -369,11 +354,11 @@ export function JiraSkillsGroup() {
           key={key}
           skill={skill}
           busy={busy}
-          onSave={(draft) => void save(skill, draft)}
+          onSave={(draft) => save(skill, draft)}
           onCancel={() => {
             // The alert row may hold this editor's refusal; with the editor gone it would speak about nothing on screen.
             setEditing(null);
-            setError(null);
+            clearError();
           }}
         />
       ];
@@ -385,7 +370,7 @@ export function JiraSkillsGroup() {
           acceptLabel="Remove"
           dismissLabel="Keep"
           testId={`jira-skill-delete-${skill.id}`}
-          onAccept={() => void remove(skill)}
+          onAccept={() => remove(skill)}
           onDismiss={() => setAsking(null)}
         >
           Remove {skill.name}? {copy.stops}
@@ -417,7 +402,7 @@ export function JiraSkillsGroup() {
             // A refusal left by the previous editor would otherwise read as this one's.
             setAsking(null);
             setEditing(key);
-            setError(null);
+            clearError();
           }}
         >
           Edit
@@ -486,7 +471,7 @@ export function JiraSkillsGroup() {
           disabled={busy}
           onChange={(e) => setPrompt(e.target.value)}
         />
-        <Chip size={28} disabled={busy || !ready} onClick={() => void add()}>
+        <Chip size={28} disabled={busy || !ready} onClick={add}>
           Add
         </Chip>
       </div>

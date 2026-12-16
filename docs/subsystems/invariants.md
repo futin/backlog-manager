@@ -483,7 +483,7 @@ never be too short to see a streak.
 
 **The rule has two copies, pinned by one table.** `skills/backlog-tick/tools/tick-breaker.mjs` (`streakOf`) and `server/src/tick/tick-breaker.util.ts` each
 carry it, because a skill's `tools/` never imports from `server/` or `shared/` and the server never imports from `skills/` — the `pauseRequestEffective`
-precedent. The guard against drift is a suite on each side holding the SAME `streakOf` table row for row (`tick-breaker.test.mjs`, `test/tick/tick-breaker.test.ts`),
+precedent. The guard against drift is `test/guards/tick-breaker-twin.test.ts`, which runs both copies over one case set, beside a suite on each side holding the SAME `streakOf` table row for row (`tick-breaker.test.mjs`, `test/tick/tick-breaker.test.ts`),
 so changing the rule on one side fails the other side's tests instead of letting `decide` stop a project the board shows as healthy, or the reverse. "Parseable"
 is `Date.parse` not being `NaN` in both, for the same reason.
 
@@ -3832,7 +3832,9 @@ re-entered by its own successor with two syncs racing for one repo's cache. It a
 is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
 cost the watchdog's own rule exists to refuse — and this loop would make HTTP requests rather than directory reads. `arm()` is called from the bootstrap hook
 and from `GithubSource.list`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
-reason a repo connected after boot is polled from the first board read that touches it.
+reason a repo connected after boot is polled from the first board read that touches it. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
+one home for the GitHub, Jira and GitLab pollers' timer, joined sweep, mid-sweep re-arm and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
+lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
 
 **Since #17, "connected" means connected and on.** Each repo has a sync interval (`15s`, `1m`, `5m`, `off`; see the settings-file exception for where it
 lives), and `shouldPoll` is a token plus at least one connected repo that is either not `off` or still owed its cold-boot sync. That one sync is the exception
@@ -5455,7 +5457,9 @@ for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no polle
 `useCoalescedFetch` listens for `visibilitychange` and calls `wake()`, which runs it at once on the way back to visible, so the screen a person returns
 to is asked about after they returned and the chain re-arms from that answer. A mount, a focus or an explicit refresh is someone asking right now and
 always runs, hidden or not, and any request that starts clears the park. `coalesced-poll.ts` takes `hidden` as an injected predicate so it stays pure of
-the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`) schedule their own timers and are not parked.
+the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`) schedule their own timers, and since #822 park the same way: their
+scheduling is `lib/newest-read-poll.ts`, which takes the same injected `hidden`, and its shell `hooks/useNewestReadPoll.ts` calls `wake()` on the same
+event.
 
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a
 request is in the air must not start another one, but it must not be swallowed either: the request already in flight was issued before whatever the trigger is
@@ -5477,9 +5481,14 @@ server's clock (the soonest syncing board's `polledAt` plus its interval plus `u
 `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
 git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
-server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing`,
-`useTrackers` and `useJira` all subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is
-heard.
+server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
+`useNewestReadPoll` both subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is heard.
+
+**The exceptions share one scheduler, not one hand copy each (#822).** `useTrackers`, `useJira` and `useJiraMentions` each carried the same timer ref,
+sequence counter, clear, arm and #758 deadline, written three times; the copies could drift — only one of them could learn the hidden-tab park, say, and
+none had. So the overlap-allowing shape has one home beside `coalesced-poll.ts`: `lib/newest-read-poll.ts`, pure of React, with `hooks/useNewestReadPoll.ts`
+as its shell. Each hook hands it the read and two handlers that write state and return the next delay, and keeps only what is its own — the clock it aims
+at, its floors and its payload guard. `test/guards/one-home.test.ts` keeps a hook from setting the poll deadline itself again.
 
 ## ui-kit draws the version chip and the What's new drawer; this board only maps its tokens and places the chip
 
