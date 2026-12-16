@@ -44,10 +44,11 @@ export function useJiraSessions({ open, enabled = true }: { open: boolean; enabl
   const [data, setData] = useState<JiraSessionsPayload | null>(null);
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async () => {
+  // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch below.
+  const load = useCallback(async (signal: AbortSignal) => {
     if (!enabled) return;
     try {
-      const fresh = await fetchJiraSessions(open);
+      const fresh = await fetchJiraSessions(open, signal);
       if (mountedRef.current) setData(fresh);
     } catch {
       // Keep what is on screen; see the hook's comment.

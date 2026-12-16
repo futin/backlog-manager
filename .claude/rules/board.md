@@ -227,7 +227,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   nothing re-arms after it) and on unmount, which also drops a queued follow-up. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s,
   `lib/http.ts`, #758): the task is handed its `AbortSignal`, the flight is raced against it, and a flight with no answer by then ends and re-arms as a
   failed one would, while the trigger's caller still gets the task's own promise; `useTrackers`, `useJira` and `useJiraMentions` put the same deadline on
-  their own reads, never using it for supersession. A timer that fires while `document.visibilityState` is `hidden` starts
+  their own reads, never using it for supersession. Every fetcher a poll task calls threads that signal to `fetch` — the race ends the flight, only the
+  abort frees the connection (#804; `useMachines`, `useOrchestratorArchive` and `TimeZoneProvider` still drop it). A write carries its own deadline,
+  `WRITE_FETCH_TIMEOUT_MS` (120 s), set once in `sendJson`; a caller already under a poll's signal (the PR press) passes that instead.
+  A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
   the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. `armed`
   stays each hook's OWN condition for "something is moving" — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the

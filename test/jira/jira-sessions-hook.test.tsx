@@ -4,6 +4,8 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { JIRA_SESSIONS_POLL_MS, useJiraSessions } from '../../client/src/hooks/useJiraSessions';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { fetchJiraSessions } from '../../client/src/lib/jira-api';
 import type { JiraSessionsPayload } from '../../shared/types';
 
 /**
@@ -15,6 +17,13 @@ import type { JiraSessionsPayload } from '../../shared/types';
 const payload = (rowsAt: string): JiraSessionsPayload => ({ links: [], reachable: true, rowsAt });
 const okResponse = (body: unknown): Response => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as Response;
 const realFetch = global.fetch;
+
+/** A fetch that never answers until its `signal` aborts — what a request does on a dropped link, given the poll's deadline (#804). */
+function hungUntilAborted(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
+}
 
 async function flush(): Promise<void> {
   await act(async () => {
@@ -40,7 +49,7 @@ describe('useJiraSessions', () => {
     expect(result.current.data).toBeNull();
     await flush();
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith('/api/jira/sessions?open=1');
+    expect(fn).toHaveBeenCalledWith('/api/jira/sessions?open=1', { signal: expect.any(AbortSignal) });
     expect(result.current.data).toEqual(payload('a'));
 
     await act(async () => {
@@ -49,12 +58,37 @@ describe('useJiraSessions', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it('fetchJiraSessions hands its signal to fetch (#804)', async () => {
+    const fn = jest.fn(() => Promise.resolve(okResponse(payload('a'))));
+    global.fetch = fn as unknown as typeof fetch;
+    const signal = new AbortController().signal;
+    await fetchJiraSessions(true, signal);
+    expect(fn).toHaveBeenCalledWith('/api/jira/sessions?open=1', { signal });
+  });
+
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS and keeps the last answer (#804)', async () => {
+    const fn = jest.fn(hungUntilAborted).mockImplementationOnce(() => Promise.resolve(okResponse(payload('first'))));
+    global.fetch = fn as unknown as typeof fetch;
+    const { result } = renderHook(() => useJiraSessions({ open: true }));
+    await flush();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(JIRA_SESSIONS_POLL_MS + POLL_FETCH_TIMEOUT_MS - 1);
+    });
+    const signal = fn.mock.calls[1][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.data).toEqual(payload('first'));
+  });
+
   it('asks without ?open=1 when the reader is not a page', async () => {
     const fn = jest.fn(() => Promise.resolve(okResponse(payload('a'))));
     global.fetch = fn as unknown as typeof fetch;
     renderHook(() => useJiraSessions({ open: false }));
     await flush();
-    expect(fn).toHaveBeenCalledWith('/api/jira/sessions');
+    expect(fn).toHaveBeenCalledWith('/api/jira/sessions', { signal: expect.any(AbortSignal) });
   });
 
   it('keeps the last answer through a rejected read and through a malformed one', async () => {
@@ -106,7 +140,7 @@ describe('useJiraSessions', () => {
     rerender({ enabled: true });
     await flush();
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith('/api/jira/sessions');
+    expect(fn).toHaveBeenCalledWith('/api/jira/sessions', { signal: expect.any(AbortSignal) });
     expect(result.current.data).toEqual(payload('a'));
   });
 
@@ -116,10 +150,10 @@ describe('useJiraSessions', () => {
     const { rerender } = renderHook(({ open }) => useJiraSessions({ open }), { initialProps: { open: false } });
     await flush();
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenLastCalledWith('/api/jira/sessions');
+    expect(fn).toHaveBeenLastCalledWith('/api/jira/sessions', { signal: expect.any(AbortSignal) });
     rerender({ open: true });
     await flush();
     expect(fn).toHaveBeenCalledTimes(2);
-    expect(fn).toHaveBeenLastCalledWith('/api/jira/sessions?open=1');
+    expect(fn).toHaveBeenLastCalledWith('/api/jira/sessions?open=1', { signal: expect.any(AbortSignal) });
   });
 });

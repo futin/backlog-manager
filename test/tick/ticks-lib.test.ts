@@ -150,10 +150,12 @@ describe('fetchers', () => {
     await expect(fetchTicks()).rejects.toThrow();
   });
 
-  it('fetchTicks GETs /api/ticks and returns the payload', async () => {
+  it('fetchTicks GETs /api/ticks with the poller’s signal and returns the payload', async () => {
     const fn = stub(payload);
-    await expect(fetchTicks()).resolves.toEqual(payload);
-    expect(fn).toHaveBeenCalledWith('/api/ticks');
+    const signal = new AbortController().signal;
+    await expect(fetchTicks(signal)).resolves.toEqual(payload);
+    // The deadline (#804) reaches `fetch`, and nothing else does: still a plain GET. The hook's half is in `test/board/poll-coalescing.test.tsx`.
+    expect(fn).toHaveBeenCalledWith('/api/ticks', { signal });
   });
 
   it('updateTickConfig POSTs {haltAfter} as JSON', async () => {
@@ -162,7 +164,8 @@ describe('fetchers', () => {
     expect(fn).toHaveBeenCalledWith('/api/ticks/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ haltAfter: 5 })
+      body: JSON.stringify({ haltAfter: 5 }),
+      signal: expect.any(AbortSignal)
     });
   });
 
@@ -178,7 +181,8 @@ describe('fetchers', () => {
     expect(fn).toHaveBeenCalledWith('/api/ticks/reset', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ project: '/r/a' })
+      body: JSON.stringify({ project: '/r/a' }),
+      signal: expect.any(AbortSignal)
     });
   });
 

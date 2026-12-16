@@ -1,6 +1,6 @@
 /**
- * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a JSON write goes out, and the deadline a
- * polled GET carries (#758).
+ * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a JSON write goes out, and the deadlines a
+ * polled GET (#758) and a write (#804) carry.
  *
  * Both used to live where they were first needed — `errorOf` and `postJson` were exported from `components/jira/JiraBoardSheet.tsx` and imported by three
  * sibling components, while `failureOf` (lib/jira-api.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
@@ -26,17 +26,32 @@ export function errorOf(body: unknown, fallback: string): string {
  * type with a 403, so every write the board makes goes out through here — 21 sites once built this init by hand, one typo from a 403.
  *
  * It reads nothing: the caller's own reader takes the `Response` (`unwrap`, `failureOf`, `ticksFrom`, a status branch), so its error sentences, status
- * handling and thrown types stay its own. Rejects only when `fetch` itself rejects (the network, not the server).
+ * handling and thrown types stay its own. Rejects only when `fetch` itself rejects (the network or the deadline below, not the server).
+ *
+ * Every write carries a deadline, `WRITE_FETCH_TIMEOUT_MS` (#804), set here so no caller can forget it: the in-flight guards the board's controls hold
+ * (`useAction`, `useSweep`, `useJiraBoardSweeps`) are cleared only when the request settles, so a POST that never answers would lock its control until a
+ * reload. It covers the request up to the response headers and is cleared the moment `fetch` settles; the caller's later body read is not bounded by it.
+ * A caller already under a deadline — the PR press, which rides a poll's flight — passes its `signal`, which is then the only one: no second timer.
  */
-export function sendJson(url: string, body: unknown): Promise<Response> {
-  return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+export async function sendJson(url: string, body: unknown, opts: { signal?: AbortSignal } = {}): Promise<Response> {
+  const limit = opts.signal === undefined ? deadline(WRITE_FETCH_TIMEOUT_MS) : null;
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: opts.signal ?? limit?.signal
+    });
+  } finally {
+    limit?.clear();
+  }
 }
 
 /**
  * `sendJson` with the body read for you, for a caller with no reader of its own.
  *
  * Resolves `{ ok, status, body }` whatever the status — `body` is `null` when the answer is not JSON — so the caller decides what a refusal means; it
- * rejects only when `fetch` itself rejects (the network, not the server).
+ * rejects only when `fetch` itself rejects (the network or `sendJson`'s deadline, not the server).
  */
 export async function postJson(url: string, body: unknown): Promise<{ ok: boolean; status: number; body: unknown }> {
   const res = await sendJson(url, body);
@@ -56,6 +71,18 @@ export async function postJson(url: string, body: unknown): Promise<{ ok: boolea
  * — because a deadline that fires on a live answer turns a slow board into an erroring one. A hung poll recovering a minute late costs little by comparison.
  */
 export const POLL_FETCH_TIMEOUT_MS = 60_000;
+
+/**
+ * How long a write may go unanswered before the board gives up on it (#804): the deadline `sendJson` puts on every POST that brings no signal of its own.
+ *
+ * Why longer than a poll's. One write may do several bounded server steps in a single request — a spawn (10 s), a Jira or GitHub sweep making several
+ * outbound calls of 10 s each — and a deadline that fires on a live write turns a slow success into a false failure. A stuck control freed two minutes
+ * late costs little by comparison.
+ *
+ * The abort does NOT undo the write. The server may have applied it, or may still: the control is released, the error reads `no answer in 120 s`, and the
+ * next poll shows what actually happened. Nothing is retried, because a second POST could do the thing twice.
+ */
+export const WRITE_FETCH_TIMEOUT_MS = 120_000;
 
 /** The error a deadline aborts with: named `TimeoutError`, as `AbortSignal.timeout`'s is, so a reader can tell it from any other failure. */
 export function timeoutError(ms: number): Error {
