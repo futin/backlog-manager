@@ -6198,6 +6198,8 @@ function githubRoutes({ projectPath = '', repo = 'futin/x', seed = [], firstNumb
   const bodies = new Map()
   const numbers = []
   const statuses = new Map()
+  // The four counters a seeded issue's newest claim already carries, as the index reports them.
+  const counted = new Map()
   let created = 0
   let claims = 0
   const numberOf = (ref) => Number(String(ref).replace(/^.*#/, ''))
@@ -6207,12 +6209,20 @@ function githubRoutes({ projectPath = '', repo = 'futin/x', seed = [], firstNumb
     numbers.push(issue.number)
     bodies.set(issue.number, issue.body)
     statuses.set(issue.number, issue.status ?? 'open')
+    if (issue.counters !== undefined) counted.set(issue.number, issue.counters)
   }
   const routes = {
     '/api/items': () => ({
       body: {
         items: numbers.map((n) =>
-          apiItem({ id: `#${n}`, projectPath, path: `gh:${repo}#${n}`, updated: `2026-09-21T10:00:0${n}Z`, status: statuses.get(n) ?? 'open' }),
+          apiItem({
+            id: `#${n}`,
+            projectPath,
+            path: `gh:${repo}#${n}`,
+            updated: `2026-09-21T10:00:0${n}Z`,
+            status: statuses.get(n) ?? 'open',
+            ...counted.get(n),
+          }),
         ),
         errors: [],
       },
@@ -6414,7 +6424,8 @@ test('import repairs a rejected item whose close failed, and claims nothing a se
     items: [REJECTED_BUG, { relPath: 'source.json', text: JSON.stringify({ kind: 'github', repo: 'futin/x' }, null, 2) + '\n' }],
   })
   const body = '## Symptom\n\ns\n\n<!-- bm:imported from=bug-9 created=2026-04-01 -->\n_Imported from backlog/out-of-scope/bug-9-x.md_'
-  const seed = [{ number: 4, status: 'open', body }]
+  // Billed by the run whose close failed, so the index reports a non-zero counter and the resume has nothing to add (#806).
+  const seed = [{ number: 4, status: 'open', counters: { executeElapsed: 1 }, body }]
   const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
 
   const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
@@ -6635,9 +6646,17 @@ const seededBody = (id, relPath, text) => `${text}\n\n<!-- bm:imported from=${id
 
 const RESUME_SEED = [
   { number: 4, status: 'open', body: seededBody('task-1', 'tasks/open/task-1-one.md', 'Blocked on bug-2 and task-99.') },
-  // Its close failed last time: the issue exists and is still open, while the file is under `done/`.
-  { number: 6, status: 'open', body: seededBody('task-3', 'tasks/done/task-3-three.md', '## Plan\n\nplan text') },
+  // Its close failed last time: the issue exists and is still open with its counters billed, while the file is under `done/`.
+  {
+    number: 6,
+    status: 'open',
+    counters: { executeElapsed: 120, executeTokens: 3400 },
+    body: seededBody('task-3', 'tasks/done/task-3-three.md', '## Plan\n\nplan text'),
+  },
 ]
+
+/** The same stopped run, killed one step earlier: task-3's issue exists, and its counters never reached the tracker (#806). */
+const UNBILLED_SEED = [RESUME_SEED[0], { ...RESUME_SEED[1], counters: undefined }]
 
 test('import resumes from the bm:imported footers and creates only what is missing', async () => {
   const { dir } = resumeFixture()
@@ -6667,6 +6686,90 @@ test('import repairs a done item whose close failed, and claims nothing a second
   // The counters were billed by the run that created the issue; a second claim would double them, and a duplicate is worse than a missing one.
   assert.equal(posts(requests, 'claim').length, 0)
   assert.equal(posts(requests, 'release').length, 0)
+})
+
+// #806: a run killed between an item's `create` and its `release` left an open issue with no counters, and the resume skipped it for good.
+test('a resumed import bills an open item whose tracker counters are all zero, before it closes it', async () => {
+  const { dir } = resumeFixture()
+  const { routes } = githubRoutes({ projectPath: dir, seed: UNBILLED_SEED, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.deepEqual(
+    requests.filter((r) => r.method === 'POST' && r.body.id === '#6').map((r) => r.path),
+    ['/api/items/claim', '/api/items/release', '/api/items/state', '/api/items/body'],
+  )
+  const [claim] = posts(requests, 'claim')
+  const [release] = posts(requests, 'release')
+  assert.equal(posts(requests, 'claim').length, 1)
+  assert.equal(posts(requests, 'release').length, 1)
+  assert.equal(claim.body.phase, 'execute')
+  assert.equal(release.body.session, claim.body.session)
+  assert.equal(release.body.commentId, 901)
+  assert.equal(release.body.reason, 'imported')
+  assert.deepEqual(release.body.counters, { groomElapsed: 0, executeElapsed: 120, groomTokens: 0, executeTokens: 3400 })
+  assert.match(out.stdout, /^task-3 → #6 \(already imported; counters billed\)$/m)
+})
+
+test('a resumed import leaves a closed issue unbilled, since no claim can be taken on it', async () => {
+  const { dir } = resumeFixture()
+  const seed = [UNBILLED_SEED[0], { ...UNBILLED_SEED[1], status: 'done' }]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(posts(requests, 'claim').length, 0)
+  assert.match(out.stdout, /^task-3 → #6 \(already imported\)$/m)
+})
+
+// The killed run's own claim is live for 15 minutes. The rest of the import goes on, but the item is neither closed nor deleted: a closed issue takes no claim
+// and a deleted file is the only copy of the counters, so either one would make the promised re-run unable to bill them.
+test('a resumed import whose billing claim is still held leaves that item open, keeps every file and says when to re-run', async () => {
+  const { dir, backlog } = resumeFixture()
+  const held = { status: 409, body: { error: '#6 is already in progress', holder: { session: 'import-old', ageMs: 42_000, commentId: 7 } } }
+  const { routes } = githubRoutes({ projectPath: dir, seed: UNBILLED_SEED, firstNumber: 8, overrides: { '/api/items/claim': () => held } })
+  const before = backlogItemFiles(backlog)
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  const lines = out.stderr.split('\n').filter((line) => line.includes('task-3'))
+  assert.equal(lines.length, 1, out.stderr)
+  assert.match(lines[0], /15 minutes/)
+  assert.equal(posts(requests, 'release').length, 0)
+  assert.equal(posts(requests, 'state').length, 0)
+  assert.deepEqual(posts(requests, 'create').map((r) => r.body.title), ['two', 'five'])
+  assert.ok(posts(requests, 'body').some((r) => r.body.id === '#4'), 'the second pass still runs')
+  assert.deepEqual(backlogItemFiles(backlog), before)
+  assert.doesNotMatch(out.stdout, /commit these files/)
+})
+
+// Only a live holder is worth waiting out. Any other refusal — sync switched off, GitHub saying no — is the import's ordinary stop.
+test('a resumed import stops on a billing claim refused with no holder', async () => {
+  const { dir, backlog } = resumeFixture()
+  const refused = { status: 409, body: { error: 'sync is off for futin/x' } }
+  const { routes } = githubRoutes({ projectPath: dir, seed: UNBILLED_SEED, firstNumber: 8, overrides: { '/api/items/claim': () => refused } })
+  const before = backlogItemFiles(backlog)
+
+  const { out } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /import stopped at task-3: sync is off for futin\/x/)
+  assert.deepEqual(backlogItemFiles(backlog), before)
+})
+
+test('a resumed import names the item whose unbilled counters are malformed, and prints no stack', async () => {
+  const bad = { relPath: 'tasks/open/task-1-one.md', text: itemText('id: task-1\ntitle: one\ncreated: 2026-01-01\nexecute-elapsed: soon', 'x') }
+  const { dir } = importFixture({ items: [bad, { relPath: 'source.json', text: JSON.stringify({ kind: 'github', repo: 'futin/x' }, null, 2) + '\n' }] })
+  const { routes } = githubRoutes({ projectPath: dir, seed: [RESUME_SEED[0]], firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 1)
+  assert.equal(out.stderr.trim(), 'import stopped at task-1: execute-elapsed: expected a non-negative integer, got "soon"')
+  assert.equal(posts(requests, 'claim').length, 0)
 })
 
 test('import’s second pass patches issues an earlier run created', async () => {
@@ -6796,6 +6899,13 @@ test('backlog/SKILL.md documents the import command in a copyable fence', () => 
     fences.some((fence) => fence.includes('import github [owner/repo] [--no-forms]')),
     'backlog/SKILL.md does not carry the import usage line inside a fenced block',
   )
+})
+
+// #806: one paced write a second outlasts the two-minute Bash default on a store of some fifty items, and a killed run costs a resume.
+test('backlog/SKILL.md tells a session to raise the Bash timeout for an import', () => {
+  const text = fs.readFileSync(BACKLOG_SKILL_MD, 'utf8')
+  const section = text.slice(text.indexOf('## Moving an existing project onto GitHub'), text.indexOf('## Next'))
+  assert.ok(section.includes('`timeout: 600000`'), 'the import section names no Bash timeout')
 })
 
 test('neither backlog/SKILL.md nor backlog.mjs still calls import a later phase', () => {

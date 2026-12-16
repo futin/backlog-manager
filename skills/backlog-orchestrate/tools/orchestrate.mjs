@@ -151,10 +151,14 @@ function apiCall(method, requestPath, body) {
   // backstop read the same.
   if (res.status === HELPER_EXIT_TIMEOUT || res.error?.code === 'ETIMEDOUT') {
     const said = (res.stderr || '').trim();
-    throw new OrchestrateError(
+    const stalled = new OrchestrateError(
       said || `the backlog-manager API did not answer ${method} ${requestPath} within ${API_CALL_SPAWN_TIMEOUT_MS / 1000} s — a write may have landed; re-read before retrying`,
       EXIT_API_REFUSED
     );
+    // Beside the code, never a code of its own: every command still exits `9` on a stall, and only a loop over many requests needs to tell it from a
+    // one-item refusal (`trackerQueueLabel`, #806).
+    stalled.timedOut = true;
+    throw stalled;
   }
   // A child that could not be spawned at all, or died on a signal. Neither is
   // an API answer, and treating it as one would let a broken node install read
@@ -2677,7 +2681,7 @@ function trackerRelease(run, item, reason, counters = undefined) {
  * hint, where failing or parking over it would trade real work for that
  * hint. This function never throws and never changes a command's exit code.
  *
- * Three shapes of failure, reported differently on purpose:
+ * Four shapes of failure, reported differently on purpose:
  *
  *   * **A refusal** (non-2xx) is one line per item, naming it: the next item
  *     may well succeed, and whoever reads stderr wants to know which issue
@@ -2686,6 +2690,9 @@ function trackerRelease(run, item, reason, counters = undefined) {
  *     batch, and the loop stops. Every later request would fail the same way,
  *     and a `finish` sweep over a twelve-item queue printing twelve copies of
  *     "the API is not running" buries the one line that matters.
+ *   * **A stall** (`timedOut` — the API took the request and did not finish answering it) is ONE line for the whole batch too, and the loop stops. A
+ *     wedged server stalls every next request the same way, up to 35 s each, so going on would hold the driver past its ten-minute Bash cap on a queue
+ *     of some eighteen items (#806). This item's own write may have landed; it is counted with the rest, because nothing here can tell.
  *   * **Anything else the helper throws** (it could not be spawned) is treated
  *     as a per-item refusal, so the "never throws" contract holds for it too.
  *
@@ -2710,6 +2717,10 @@ function trackerQueueLabel(run, items, queued) {
       // were answered, and naming the whole batch would overstate the damage.
       if (e instanceof OrchestrateError && e.code === EXIT_API_DOWN) {
         console.error(`orchestrator:queued: API down — label not ${queued ? 'added' : 'removed'} on ${items.length - index} item(s)`);
+        return;
+      }
+      if (e instanceof OrchestrateError && e.timedOut === true) {
+        console.error(`orchestrator:queued: API not answering — label not ${queued ? 'added' : 'removed'} on ${items.length - index} item(s)`);
         return;
       }
       console.error(`orchestrator:queued: ${verb} failed for ${item.id} — ${e.message}`);

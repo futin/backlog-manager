@@ -139,6 +139,10 @@ under `backlog/` (that is `import`'s job), and on a project that already has a m
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" import github [owner/repo] [--no-forms]
 ```
 
+Run it with the Bash tool's `timeout: 600000`. The writes are paced, so an item costs about 2-4 seconds and a store of some 50 items already outlasts the
+two-minute default; about 150 fit in the ten-minute maximum. A run that is killed or times out is resumed by running the same command again, as often as it
+takes: it picks up from the `bm:imported` footers.
+
 The order is the whole design. It writes `backlog/source.json` and the issue forms FIRST, because the server refuses every item write to a project whose marker
 still says `files`. Then one issue per item, open items by `created` then done then out-of-scope, one request a second (`BM_IMPORT_PACE_MS`): each body keeps
 the item's own text and gains a `bm:imported` footer carrying the old id, the `created` date and the `tags:`. An item with any of the four counters is given one
@@ -157,7 +161,9 @@ nor `debt`, an OPEN item with a `started:` stamp — somebody is working it — 
 at creation where no claim can bill them (remove them from the frontmatter first). Exit `5` means the stack is not running; nothing has been written.
 
 A failure mid-run stops at the item it names, writes nothing further and deletes nothing. Run the same command again: `import` reads the `bm:imported` footer off
-every issue on the tracker, skips the items it finds there, closes a `done/` or `out-of-scope/` item whose issue is still open, and carries on. The footer is
+every issue on the tracker, skips the items it finds there, bills the counters of an item whose open issue shows none, closes a `done/` or `out-of-scope/`
+item whose issue is still open, and carries on. When the stopped run's own claim still blocks that billing, the import says which item, leaves its issue open,
+does the rest, and ends with `import not finished`: every item file is kept and nothing is to be committed — run it again after 15 minutes. The footer is
 the whole record — it is on the tracker, where a crash cannot lose it. The `backlog/source.json` the first run wrote needs no commit first: while no commit
 carries it (untracked or staged), a resume leaves it out of the uncommitted-changes check. Every other change under `backlog/` — a hand edit to a committed
 marker included — still refuses.

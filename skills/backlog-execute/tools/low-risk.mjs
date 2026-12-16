@@ -23,9 +23,15 @@ const DOC_BASENAME = /^(readme|license|changelog|notice|authors|contributing)(\.
 // Markdown that is behaviour, never docs (still patch-eligible: not on the deny list).
 const AGENT_INSTRUCTIONS = /^(claude|agents|gemini)\.md$/i;
 
-// A test file is a test only when it is not a runner config: those change how every suite runs.
+// A test file is a test only when it is not a runner config, and not harness: both change how many suites run, not what one of them asserts. Harness has no
+// name to match on — this repo's jest setup files are `test/helpers/env.ts` and `act-guard.ts` — so it is whatever source sits under a test dir WITHOUT a test
+// name (#806). A suite whose runner goes by directory alone (`__tests__/foo.js`) reads as harness too; that costs it auto-merge above the patch limits, never
+// the reverse. Anything under a test dir that is not source — a fixture, a snapshot — is test data and stays a test.
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec']);
 const TEST_NAME = /\.(test|spec)\.|_test\.|^test_[^/]*\./;
+const SOURCE_EXTENSIONS = new Set([
+  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rb', '.go', '.rs', '.java', '.kt', '.php', '.cs', '.swift',
+]);
 const RUNNER_CONFIG = /^((jest|vitest|playwright)\.config\..*|pytest\.ini|conftest\.py)$/;
 
 // Basenames denied at any depth: manifests, lockfiles, CI and container config.
@@ -71,10 +77,10 @@ function isDocs(file) {
 function isTest(file) {
   const segments = file.split('/');
   const base = segments[segments.length - 1];
-  const inTestDir = segments.slice(0, -1).some((segment) => TEST_DIRS.has(segment));
   if (RUNNER_CONFIG.test(base)) return false;
-  if (inTestDir && /^setup.*\.ts$/.test(base)) return false;
-  return inTestDir || TEST_NAME.test(base);
+  if (TEST_NAME.test(base)) return true;
+  const inTestDir = segments.slice(0, -1).some((segment) => TEST_DIRS.has(segment));
+  return inTestDir && !SOURCE_EXTENSIONS.has(path.extname(base).toLowerCase());
 }
 
 // The store's leaf directories, where item files live. Mirrors `LEAF_DIRS` in `skills/backlog/tools/backlog.mjs` — copied, not imported, because a skill's

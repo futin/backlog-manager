@@ -110,8 +110,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   skips those items — the footer is on the tracker, where a crash cannot lose it, and the readable `_Imported from …_` line beside it is never parsed. Counters
   ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
   `bug`/`task`/`idea`/`ref` item are created open and closed by a later `state` request, only a born-rejected `oos-N` is created closed, and an `oos-N` carrying
-  counters is refused before the marker — and a resumed repair deliberately does not re-bill them. An over-cap body is cut at a `## ` boundary and links the
-  file at HEAD, which is why HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
+  counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's
+  claim is still live it leaves that issue open, finishes the rest and deletes no file, so the next re-run can. An over-cap body is cut at a
+  `## ` boundary and links the file at HEAD, which is why HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
   (`?? backlog/source.json` or `A  backlog/source.json`, via `withoutResumeMarker`), which a stopped run always leaves and the link never points at;
   ` M backlog/source.json` still refuses. Every refusal leaves the project byte-identical, a mid-run
   failure deletes nothing, and `import` never commits. Why:

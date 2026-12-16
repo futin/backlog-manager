@@ -94,7 +94,7 @@ checked in this order:
 2. **tests** — every file is a test file: under a `test/`, `tests/`, `__tests__/` or `spec/` directory at any depth, or named `*.test.*`, `*.spec.*`,
    `*_test.*` or `test_*.*`. No size limit. Docs files may be mixed in (a test plus its README change is still tests). Exception: a test-runner config file
    (`jest.config.*`, `vitest.config.*`, `playwright.config.*`, `pytest.ini`, `conftest.py`, `setup*.ts` under a test dir) is not a test file — it changes
-   how every suite runs.
+   how every suite runs. Narrowed by #806: source code under a test directory with no test name is harness, not a test; fixtures and snapshots stay tests.
 3. **patch** — a small change of any kind, judged over the **whole** diff (after `backlog/` item files are ignored): at most **3 files** in total and at most **40
    changed lines** in total (added + deleted summed over every file's numstat), and no added file. Every file counts toward both limits, docs and test files
    included, and an added file of any kind — a new test included — fails patch. A diff that mixes code with docs or tests is only ever a patch, since it
