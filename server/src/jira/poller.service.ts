@@ -31,6 +31,7 @@ import {
   JIRA_POLL_MS
 } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
+import { PollChain } from '../poll-chain.util';
 import { adfToMarkdown, replyDoc } from './adf';
 import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { WriteThrough } from '../database/write-through';
@@ -51,7 +52,8 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * poller.service.ts — the Jira ticker, the per-board caches, and the handful of fresh reads the routes make (Jira phase 1; spec §3 `poller.service.ts` and
  * `identity.ts`, §5's read routes, §8's error mapping). The shape is `tracker/poller.service.ts`'s, deliberately: one `setTimeout` chain whose next link is
  * made only after the current sweep's awaits finish, an in-flight promise that `tick()` hands back instead of starting a second sweep, `unref` on the timer,
- * and `stopped` on shutdown. Every route answers from the cache this file fills, or from ONE fresh read this file performs — nothing else in the server
+ * and `stopped` on shutdown — since #822 not a copy but the same `PollChain` (`server/src/poll-chain.util.ts`) the tracker and GitLab pollers run on, which
+ * also logs a thrown sweep (`jira sweep failed:`) and makes the successor through `owed()`. Every route answers from the cache this file fills, or from ONE fresh read this file performs — nothing else in the server
  * talks to Jira, so the 429 window and the 401 reset below have one place to be true.
  *
  * ## The arming rule (Jira › Mentions spec "Poller arming")
@@ -334,9 +336,22 @@ interface Pages {
 
 @Injectable()
 export class JiraPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
-  private timer: NodeJS.Timeout | null = null;
-  private inFlight: Promise<void> | null = null;
-  private stopped = false;
+  /**
+   * The timer, the in-flight sweep and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `jira sweep failed:` and gets the
+   * successor its own end would have made (`owed()`) — #712's catch, moved into the chain the three pollers share.
+   */
+  private readonly chain = new PollChain('jira', {
+    sweep: async () => {
+      try {
+        await this.sweep();
+      } finally {
+        this.lastSweepEndAt = Date.now();
+      }
+    },
+    recover: () => {
+      if (this.owed()) this.schedule();
+    }
+  });
 
   private readonly boot = new JiraBootState();
   private readonly caches = new Map<string, JiraBoardCache>();
@@ -460,7 +475,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /** A tick is scheduled. Derived from the timer, for the reason the tracker poller gives: two sources of truth for "is a tick coming" drift apart. */
   get armed(): boolean {
-    return this.timer !== null;
+    return this.chain.armed;
   }
 
   onApplicationBootstrap(): void {
@@ -476,37 +491,30 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   onApplicationShutdown(): void {
-    this.stopped = true;
-    this.disarm();
+    this.chain.stop();
   }
 
   /** Start the chain if anything is owed, or confirm it is running. Idempotent — phase 2's board saves call it after they write. */
   arm(): void {
-    if (this.stopped) return;
+    if (this.chain.stopped) return;
     if (!jiraEnv().configured || !this.owed()) {
-      this.clearTimer();
+      this.chain.disarm();
       return;
     }
     // A pending timer OR a tick mid-flight both mean the chain is alive: a tick clears its own timer on entry, so checking the timer alone would let a
     // concurrent `arm()` start a second chain in that window.
-    if (this.timer !== null || this.inFlight !== null) return;
+    if (this.chain.armed || this.chain.running !== null) return;
     void this.tick();
   }
 
   /** Drops the pending link. Not a hard stop: a sweep in flight still schedules its successor when it ends — `onApplicationShutdown` is the hard stop. */
   disarm(): void {
-    this.clearTimer();
+    this.chain.disarm();
   }
 
   /** One sweep, or the one already running — a caller awaiting `tick()` is asking "has a sweep including right now finished". */
   tick(): Promise<void> {
-    if (this.inFlight !== null) return this.inFlight;
-    const running = this.sweep().finally(() => {
-      this.inFlight = null;
-      this.lastSweepEndAt = Date.now();
-    });
-    this.inFlight = running;
-    return running;
+    return this.chain.tick();
   }
 
   /**
@@ -515,11 +523,11 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * run (boot unanswered, a 429 window, `unsupported`) it returns early, as `run()` does, and this resolves with the board still owed.
    */
   async boardSaved(id: string): Promise<void> {
-    if (this.stopped) return;
+    if (this.chain.stopped) return;
     this.forced.set(id, ++this.forceSeq);
     const swept = (async (): Promise<void> => {
       // The in-flight sweep read the file before the save, so it cannot spend this force (its generation is older); the sweep after it can.
-      if (this.inFlight !== null) await this.inFlight.catch(() => undefined);
+      await this.chain.running?.catch(() => undefined);
       // `tick()` is `sweep()`, which clears the pending link on entry — the one place that is done.
       await this.tick();
     })();
@@ -540,19 +548,19 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    */
   async sweepNow(): Promise<SweepNowResult> {
     const now = Date.now();
-    if (this.stopped || (this.timer === null && this.inFlight === null)) return { kind: 'not-armed' };
+    if (this.chain.stopped || (!this.chain.armed && this.chain.running === null)) return { kind: 'not-armed' };
     this.expireWindow(now);
     if (this.inWindow(now)) return { kind: 'wait', retryAt: this.boot.retryAt! };
-    if (this.inFlight !== null) {
-      await this.bounded(this.inFlight);
+    if (this.chain.running !== null) {
+      await this.bounded(this.chain.running);
       return { kind: 'done' };
     }
     if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
     // The one read a press needs before it can name the boards to force: a store that is down answers 503 (nothing was asked of Jira), where the sweep itself
     // degrades. The await is the one place this method yields before forcing, so a second press that slipped in meanwhile joins the sweep it started.
     const config = await this.config.read();
-    if (this.inFlight !== null) {
-      await this.bounded(this.inFlight);
+    if (this.chain.running !== null) {
+      await this.bounded(this.chain.running);
       return { kind: 'done' };
     }
     // A press that slipped in meanwhile may have run its whole sweep inside this read: the floor is judged again, on the clock as it is now.
@@ -574,7 +582,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    */
   async mentionsSweepNow(): Promise<SweepNowResult> {
     const now = Date.now();
-    if (this.stopped || !this.mentionsArmed()) return { kind: 'not-armed' };
+    if (this.chain.stopped || !this.mentionsArmed()) return { kind: 'not-armed' };
     this.expireWindow(now);
     if (this.inWindow(now)) return { kind: 'wait', retryAt: this.boot.retryAt! };
     if (this.mentionsInFlight !== null) {
@@ -669,7 +677,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       live: {},
       // A sweep clears the timer on entry, so the `armed` getter reads false for its whole length — the poller's busiest moment, which the Connection card
       // and the chip would then call `idle`. A tick in flight is a chain that is alive, so status counts it; the getter stays timer-only, as `arm()` needs.
-      armed: this.timer !== null || this.inFlight !== null,
+      armed: this.chain.armed || this.chain.running !== null,
       home: homedir(),
       mentions: this.mentionsSummary()
     };
@@ -1163,27 +1171,14 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   // ── the chain ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private clearTimer(): void {
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-  }
-
+  /** The next link, `JIRA_POLL_MS` out; the chain refuses it after shutdown and while one is already pending. */
   private schedule(): void {
-    if (this.stopped) return;
-    if (this.timer !== null) return;
-    // `unref()` so a pending poll never keeps the process alive on its own — the tracker poller's and the watchdog's treatment.
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick();
-    }, JIRA_POLL_MS);
-    this.timer.unref?.();
+    this.chain.arm(JIRA_POLL_MS);
   }
 
   /** Make sure a link is coming — for a route that just put the boot back into "owed" (a 401). A sweep in flight schedules its own successor. */
   private wake(): void {
-    if (this.timer === null && this.inFlight === null) this.schedule();
+    if (!this.chain.armed && this.chain.running === null) this.schedule();
   }
 
   /**
@@ -1236,8 +1231,6 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   }
 
   private async sweep(): Promise<void> {
-    // Consumed by this tick, before any await, so `armed` cannot read true for a chain whose next link this tick has not created yet.
-    this.clearTimer();
     const env = jiraEnv();
     // Unconfigured is the whole "off" state; `unsupported` is final (P5). Neither schedules a successor.
     if (!env.configured || this.boot.access === 'unsupported') return;
@@ -1258,18 +1251,15 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     // The calls the routes made since the last tick are not this sweep's.
     this.client.takeCalls();
     this.pressCalls = 0;
+    // A throw from `run` — a bug, nothing in it throws by design — skips the `schedule()` below; the chain's catch logs it and its `recover` makes the
+    // successor instead (#712's defence, `poll-chain.util.ts` since #822).
     try {
       await this.run(env, config, seen);
-    } catch (e) {
-      // Nothing above throws by design (every failure is a value), so this is a bug; keep the chain alive and let the next sweep re-decide — the GitLab
-      // poller's catch, word for word. Without it a throw skipped the `schedule()` below, so the chain stopped until restart, and the rejection escaped
-      // through `void this.tick()` as an unhandled one (#712).
-      console.warn(`jira sweep failed: ${(e as Error).message}`);
     } finally {
       // Nor are a mentions press's made WHILE it ran (header): the client's counter cannot tell them apart, so the press counted its own.
       this.sweepCalls = Math.max(0, this.client.takeCalls() - this.pressCalls);
     }
-    // Judged after the awaits — see the header: a boot that turned out `unsupported` mid-sweep stops the chain here. Reached after a throw too (above).
+    // Judged after the awaits — see the header: a boot that turned out `unsupported` mid-sweep stops the chain here. A throw is judged the same, in `recover`.
     if (this.owed()) this.schedule();
   }
 

@@ -22,6 +22,7 @@ import { REVIEW_REREAD_MS, reviewState } from '../../../shared/review';
 import type { JiraLiveService } from '../jira/live.service';
 import { runGit } from '../git-run.util';
 import { boundedWait } from '../outbound.util';
+import { PollChain } from '../poll-chain.util';
 import { GITLAB_REVIEW_PAGES, gitlabEnv, gitlabReviewBot } from './env.util';
 import { GITLAB_PER_PAGE, GitlabClient, type GitlabResponse, type RawMr } from './gitlab.client';
 import { foldReview, parseMrChanges, type RawDiscussion } from './review.util';
@@ -30,8 +31,8 @@ import { DatabaseUnavailableError } from '../database/database-unavailable.error
 
 /**
  * The GitLab poller: the one writer of the in-memory MR cache `GET /api/gitlab` serves, and of the identity and state the Sources row draws (spec §5.2,
- * §6.3, §6.4). The tracker poller's shape — a `setTimeout` chain armed only while there is something to poll, one sweep in flight that every caller joins —
- * with the Jira poller's 429 window: one stored `retryAt`, expired where it is read rather than by a timer.
+ * §6.3, §6.4). The tracker poller's shape — a `setTimeout` chain armed only while there is something to poll, one sweep in flight that every caller joins,
+ * since #822 the same `PollChain` (`server/src/poll-chain.util.ts`) that poller and the Jira one run on — with the Jira poller's 429 window: one stored `retryAt`, expired where it is read rather than by a timer.
  *
  * **The cadence is this machine's setting** (#527): the `gitlab-sync` setting's interval (`GitlabSyncRepository.readInterval`, `1m` by default and while Mongo is down), read fresh at every `schedule()`
  * and chosen in Jira › Setup › GitLab. `off` PARKS the poller rather than disarming it — armed, with no schedule: one cold-boot sweep, then only `Sync now`
@@ -126,9 +127,26 @@ const unansweredStatus = (status: number): boolean => status === 0 || status >= 
 
 @Injectable()
 export class GitlabPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
-  private timer: NodeJS.Timeout | null = null;
-  private inFlight: Promise<void> | null = null;
-  private stopped = false;
+  /**
+   * The timer, the in-flight sweep and the hard stop (`server/src/poll-chain.util.ts`, #822). A sweep that throws is logged `gitlab sweep failed:` and
+   * rescheduled at the stored interval — this poller's catch since #527, now the chain's for all three pollers.
+   */
+  private readonly chain = new PollChain('gitlab', {
+    // `parked` is consumed on entry, as the chain consumes the timer, so a sweep that finds zero projects on the site still disarms; `armed` reads true
+    // meanwhile through the sweep in flight.
+    sweep: async () => {
+      this.parked = false;
+      if (await this.sweepOnce()) await this.schedule();
+    },
+    recover: () => this.schedule(),
+    settled: () => {
+      if (!this.armWhileSweeping) return;
+      this.armWhileSweeping = false;
+      // The sweep that just ended may have read the repos before the save that armed it; if it left no successor, sweep once more with the new ones.
+      // "No timer", never `!this.armed`: a sweep that parked (interval `off`) reads armed, and must still get its one extra sweep.
+      if (!this.chain.armed && !this.chain.stopped) this.arm();
+    }
+  });
   /** An `arm()` that landed while a sweep was running: that sweep may have derived its mapping before the save it signals, so if it then disarms, it re-arms. */
   private armWhileSweeping = false;
   /**
@@ -189,7 +207,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
    * poller has mapped projects and answers `Sync now` — a timer-or-sweep answer would make every delivery surface vanish the moment someone picks `off`.
    */
   get armed(): boolean {
-    return this.timer !== null || this.inFlight !== null || this.parked;
+    return this.chain.armed || this.chain.running !== null || this.parked;
   }
 
   onApplicationBootstrap(): void {
@@ -209,14 +227,14 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     // `whenReady` never rejects once the store is registered; if it ever does, arm anyway — a sweep that cannot read the repos skips on its own.
     await ready().catch(() => undefined);
     // A sweep a `Sync now` started in the boot window may still be running; let it end first, so the check below sees what it left.
-    if (this.inFlight !== null) await this.inFlight;
-    if (this.reposSkipped) this.clearTimer();
+    if (this.chain.running !== null) await this.chain.running;
+    if (this.reposSkipped) this.chain.disarm();
     this.arm();
   }
 
   onApplicationShutdown(): void {
-    this.stopped = true;
-    this.disarm();
+    this.chain.stop();
+    this.parked = false;
   }
 
   /**
@@ -224,24 +242,24 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
    * whether there is anything to poll is the sweep's to find out (it re-derives the mapping and disarms on zero projects).
    */
   arm(): void {
-    if (this.stopped) return;
+    if (this.chain.stopped) return;
     if (!gitlabEnv(this.env()).configured) {
-      this.clearTimer();
+      this.chain.disarm();
       this.parked = false;
       return;
     }
-    if (this.inFlight !== null) {
+    if (this.chain.running !== null) {
       this.armWhileSweeping = true;
       return;
     }
-    if (this.timer !== null) return;
+    if (this.chain.armed) return;
     // No timer: unarmed, or parked under `off`. Either way sweep once now — a mapping change must not wait for someone to press `Sync now` — and the
     // sweep's own `schedule()` parks it again if the interval is still `off`.
     void this.tick();
   }
 
   disarm(): void {
-    this.clearTimer();
+    this.chain.disarm();
     this.parked = false;
   }
 
@@ -252,11 +270,11 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
    * later. Never an immediate sweep: that is `Sync now`.
    */
   async reschedule(): Promise<void> {
-    if (this.stopped || !this.armed || this.inFlight !== null) return;
+    if (this.chain.stopped || !this.armed || this.chain.running !== null) return;
     // Read BEFORE touching the timer: `armed` is `timer || inFlight || parked`, so clearing first and awaiting after would blink it false for a request or two.
     const interval = await this.interval();
-    if (this.stopped || !this.armed || this.inFlight !== null) return;
-    this.clearTimer();
+    if (this.chain.stopped || !this.armed || this.chain.running !== null) return;
+    this.chain.disarm();
     this.parked = false;
     this.scheduleWith(interval);
   }
@@ -295,19 +313,9 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   /** One sweep — the running one when there is one, so an older sweep can never write the cache after a newer one (spec §6.3). */
   tick(): Promise<void> {
-    if (this.inFlight !== null) return this.inFlight;
-    this.armWhileSweeping = false;
-    const running = this.sweep().finally(() => {
-      this.inFlight = null;
-      if (this.armWhileSweeping) {
-        this.armWhileSweeping = false;
-        // The sweep that just ended may have read the repos before the save that armed it; if it left no successor, sweep once more with the new ones.
-        // "No timer", never `!this.armed`: a sweep that parked (interval `off`) reads armed, and must still get its one extra sweep.
-        if (this.timer === null && !this.stopped) this.arm();
-      }
-    });
-    this.inFlight = running;
-    return running;
+    // A new sweep reads the repos afresh, so a signal from before it is spent; a joiner leaves the flag for the sweep it joined to answer (`settled`).
+    if (this.chain.running === null) this.armWhileSweeping = false;
+    return this.chain.tick();
   }
 
   /**
@@ -319,13 +327,13 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   async sweepNow(): Promise<GitlabSweepResult> {
     const retryAt = this.retryAtNow(this.now());
     if (retryAt !== null) return { kind: 'wait', retryAt };
-    if (this.inFlight !== null) {
-      const finished = await this.bounded(this.inFlight);
+    if (this.chain.running !== null) {
+      const finished = await this.bounded(this.chain.running);
       // `armed`, not `timer === null`: a re-arm sweep an `arm()` that landed mid-sweep starts in the finally is in flight with no timer yet.
       if (finished && !this.armed) return { kind: 'not-armed' };
       return { kind: 'done' };
     }
-    if (this.stopped || !this.armed) return { kind: 'not-armed' };
+    if (this.chain.stopped || !this.armed) return { kind: 'not-armed' };
     await this.bounded(this.tick());
     return { kind: 'done' };
   }
@@ -518,26 +526,10 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   // ---- the sweep ------------------------------------------------------------------------------------------------------------------------------------
 
-  private async sweep(): Promise<void> {
-    // Consumed on entry; the successor is made at the end, and `armed` still reads true meanwhile through `inFlight`. `parked` is consumed the same way, so
-    // a sweep that finds zero projects on the site still disarms.
-    this.clearTimer();
-    this.parked = false;
-    let successor = false;
-    try {
-      successor = await this.sweepOnce();
-    } catch (e) {
-      // Nothing above throws by design (every failure is a value), so this is a bug; keep the chain alive and let the next sweep re-decide.
-      console.warn(`gitlab sweep failed: ${(e as Error).message}`);
-      successor = true;
-    }
-    if (successor) await this.schedule();
-  }
-
   /** One sweep's work; answers whether a successor should be scheduled. */
   private async sweepOnce(): Promise<boolean> {
     const env = gitlabEnv(this.env());
-    if (this.stopped || !env.configured) return false;
+    if (this.chain.stopped || !env.configured) return false;
     const { site, token } = env;
     const startedAt = this.now();
 
@@ -787,14 +779,14 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   // ---- timers -----------------------------------------------------------------------------------------------------------------------------------------
 
   private async schedule(): Promise<void> {
-    if (this.stopped || this.timer !== null) return;
+    if (this.chain.stopped || this.chain.armed) return;
     // Read fresh every time: the setting has one writer and no notification but `reschedule()`, so the store is the truth.
     this.scheduleWith(await this.interval());
   }
 
   /** The synchronous half of `schedule()`: re-checks what the read's await may have changed, then arms (or parks) for `interval`. */
   private scheduleWith(interval: SyncInterval): void {
-    if (this.stopped || this.timer !== null) return;
+    if (this.chain.stopped || this.chain.armed) return;
     const ms = SYNC_INTERVALS[interval];
     if (ms === null) {
       this.parked = true;
@@ -804,18 +796,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
     const now = this.now();
     const retryAt = this.retryAtNow(now);
     const delay = retryAt === null ? ms : Math.max(ms, retryAt - now);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick();
-    }, delay);
-    // A pending poll never keeps the process alive on its own — the tracker's and the watchdog's treatment.
-    this.timer.unref?.();
-  }
-
-  private clearTimer(): void {
-    if (this.timer === null) return;
-    clearTimeout(this.timer);
-    this.timer = null;
+    this.chain.arm(delay);
   }
 
   /** Wait for `p`, at most `GITLAB_SWEEP_WAIT_MS`; answers whether it finished in time. `boundedWait` (`outbound.util.ts`), shared with Jira and GitHub. */

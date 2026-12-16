@@ -424,6 +424,30 @@ describe('a GitHub that never answers (#584)', () => {
   });
 });
 
+/**
+ * #822: the tracker chain had no catch — a throw inside a sweep (a bug: nothing in `syncRepo` throws by design) rejected `tick()`, escaped the timer's
+ * `void this.tick()` as an unhandled rejection and skipped `schedule()`, so polling stopped until the next board read re-armed it. The shared `PollChain`
+ * logs it and makes the next link.
+ */
+describe('a sweep that throws (#822)', () => {
+  it('logs tracker sweep failed:, does not reject, and leaves the chain armed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { poller: p } = poller(registryOf(githubProject()), [
+      ['/issues?', { status: 200, body: [] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    jest.spyOn(p as unknown as { syncRepo: () => Promise<void> }, 'syncRepo').mockRejectedValueOnce(new Error('boom'));
+    try {
+      await expect(p.tick()).resolves.toBeUndefined();
+      expect(warn.mock.calls.map((c) => String(c[0]))).toContain('tracker sweep failed: boom');
+      expect(p.armed).toBe(true);
+    } finally {
+      p.disarm();
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('rate limits', () => {
   it('records rate-limited with the reset time and makes no further request until it', async () => {
     const reset = Math.floor(Date.now() / 1000) + 600;
@@ -584,9 +608,9 @@ describe('the label bootstrap', () => {
     const { poller: p } = poller(registryOf(githubProject()), [
       ['/issues?', { status: 200, body: [] }],
       // A 200 carrying valid JSON that is not the array the endpoint
-      // documents. This runs inside the timer chain, where a `TypeError` is an
-      // unhandled rejection that kills the poll loop rather than costing one
-      // tick — so the read is guarded by `Array.isArray`, like every other
+      // documents. A `TypeError` here would end the whole sweep (and, before
+      // #822's `PollChain`, the poll loop) rather than costing one read — so
+      // the read is guarded by `Array.isArray`, like every other
       // list read in the file, and the repo stays `ok` rather than blowing up.
       ['GET /labels', { status: 200, body: { message: 'not a list' } }]
     ]);

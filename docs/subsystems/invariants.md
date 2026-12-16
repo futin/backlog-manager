@@ -3832,7 +3832,9 @@ re-entered by its own successor with two syncs racing for one repo's cache. It a
 is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
 cost the watchdog's own rule exists to refuse — and this loop would make HTTP requests rather than directory reads. `arm()` is called from the bootstrap hook
 and from `GithubSource.list`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
-reason a repo connected after boot is polled from the first board read that touches it.
+reason a repo connected after boot is polled from the first board read that touches it. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
+one home for the GitHub, Jira and GitLab pollers' timer, joined sweep and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
+lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
 
 **Since #17, "connected" means connected and on.** Each repo has a sync interval (`15s`, `1m`, `5m`, `off`; see the settings-file exception for where it
 lives), and `shouldPoll` is a token plus at least one connected repo that is either not `off` or still owed its cold-boot sync. That one sync is the exception

@@ -48,7 +48,9 @@ with, so the two can never disagree. An MR that names none of its project's keys
 A `setTimeout` chain, the tracker poller's shape, with an immediate sweep on `arm()`. `arm()` runs at bootstrap — at once when the poller has no `ready` gate, otherwise through `armWhenReady`, which waits for the Jira settings import to settle,
 so an import that never settles (a refused `jira.json`) leaves the poller unarmed — on every repos save
 (`JiraLiveService.onReposChanged`, never awaited by the save) and from the sweep route; a sweep that maps zero projects on the site disarms, and an `arm()`
-that lands mid-sweep re-arms after it. One sweep is in flight at a time and every caller joins it; `armed` is a timer, a flight or `parked`.
+that lands mid-sweep re-arms after it. One sweep is in flight at a time and every caller joins it; `armed` is a timer, a flight or `parked`. The timer, the
+flight and the hard stop are `PollChain`'s (`server/src/poll-chain.util.ts`, #822, shared with the GitHub and Jira pollers): a thrown sweep is logged
+`gitlab sweep failed:` and rescheduled at the stored interval.
 
 **The cadence is a setting** (#527): the `gitlab-sync` settings document (`GitlabSyncRepository`; `settings/gitlab-sync.json` is only the first-boot import's source), `{ "interval": "15s" | "1m" | "5m" | "off" }` — `SYNC_INTERVALS`, the same four tokens
 GitHub's sync and a Jira board use — picked on Jira › Setup's `GitLab` card and `DEFAULT_GITLAB_INTERVAL` (`1m`) when nothing is stored, the database is unavailable or the value is
