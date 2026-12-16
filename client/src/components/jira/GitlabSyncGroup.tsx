@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { Segmented } from '../ui/Segmented';
 import { useGitlabContext } from '../../hooks/GitlabContext';
-import { errorOf, postJson } from '../../lib/http';
+import { updateGitlabSync } from '../../lib/settings-api';
 import { SYNC_INTERVALS, isSyncInterval } from '../../../../shared/types';
 import type { SyncInterval } from '../../../../shared/types';
 
@@ -40,11 +40,12 @@ export function GitlabSyncGroup() {
     setSaving(true);
     setRefusal(null);
     try {
-      const res = await postJson('/api/gitlab/sync', { interval });
-      if (!res.ok) setRefusal(errorOf(res.body, `could not save (HTTP ${res.status})`));
-      await refresh();
+      await updateGitlabSync(interval);
     } catch (e) {
-      setRefusal(`could not save — ${(e as Error).message}`);
+      setRefusal((e as Error).message);
+    }
+    try {
+      await refresh();
     } finally {
       setSaving(false);
     }

@@ -1,7 +1,7 @@
 import { unwrap } from './agents';
-import { sendJson } from './http';
+import { errorOf, postJson, sendJson } from './http';
 import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
-import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, TimeZoneSetting } from '../../../shared/types';
+import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, SyncInterval, TimeZoneSetting } from '../../../shared/types';
 
 /**
  * settings-api.ts — the board-wide display settings stored on the API host (#241). Today one: the shared time zone, the `timezone` settings document.
@@ -90,4 +90,19 @@ export async function updateHeadlessSetting(config: HeadlessConfig): Promise<Hea
   const parsed = parseHeadlessConfig(data);
   if (!parsed.ok) throw new Error('malformed /api/settings/headless response');
   return parsed.config;
+}
+
+/**
+ * `POST /api/gitlab/sync` — the GitLab card's one write, the machine's sweep interval (#822: lifted out of `GitlabSyncGroup` beside the other Settings cards'
+ * writes, so the card's components call no route by hand). A refusal rejects with the server's sentence, else `could not save (HTTP n)`; a dropped request
+ * with `could not save — <the network's error>` — the two sentences the card printed before.
+ */
+export async function updateGitlabSync(interval: SyncInterval): Promise<void> {
+  let res: Awaited<ReturnType<typeof postJson>>;
+  try {
+    res = await postJson('/api/gitlab/sync', { interval });
+  } catch (e) {
+    throw new Error(`could not save — ${(e as Error).message}`);
+  }
+  if (!res.ok) throw new Error(errorOf(res.body, `could not save (HTTP ${res.status})`));
 }

@@ -93,6 +93,9 @@ const RULES: readonly Rule[] = [
   // carry either half alone.
   { what: 'the weekday table', home: 'client/src/lib/time-zone.ts', scope: 'client/src', needles: ['const WEEKDAYS'] },
   { what: 'the zoned today-or-weekday clock', home: 'client/src/lib/time-zone.ts', scope: 'client/src', needles: ['.day === today.day'] },
+  // #822: the board sheet and the Setup cards each called `/api/jira/*` by hand, so a malformed answer reached a render unguarded and each card wrote its own
+  // refusal sentence. Both quote styles, since a path with a parameter is a template literal.
+  { what: 'a Jira call from a component', home: 'client/src/lib/jira-api.ts', scope: 'client/src/components', needles: ["'/api/jira", '`/api/jira'] },
   // #743: the crashed rule was typed inline in the hub's run tile and the watchdog's `annotate()` while the client had `isCrashed`. Its home is now
   // `shared/agent.ts`, outside both scopes, so no file in either tree may spell it — the client's callers reach it through `lib/run-watchdog.ts`'s
   // re-export. Two rules because a rule scans one directory. The needles carry the `=== 'running' && !` half and a variable's `.fresh`: never a bare

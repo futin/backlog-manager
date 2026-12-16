@@ -44,7 +44,7 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * initializer as it mounts. The value is JSON, as that hook stores it; `pickBoard` resolves it against the live list, so a stale value can never become a
  * request (Review Focus 3).
  *
- * **The ONE `/api/jira/projects` read** is this page's, per mount (spec §5: fetched when Setup opens, never on the poll). The sheet's `Unresolved in a
+ * **The ONE `GET /api/jira/projects` read** is this page's, per mount (spec §5: fetched when Setup opens, never on the poll). The sheet's `Unresolved in a
  * project…` `Select` and the Repositories card are handed the list; neither fetches it, so opening the sheet five times costs Jira nothing.
  */
 export function JiraSetupView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraPage) => void }) {

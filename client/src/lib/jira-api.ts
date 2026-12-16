@@ -4,6 +4,13 @@ import { jiraActionParam } from '../../../shared/types';
 import type {
   ReviewHalf,
   JiraAction,
+  JiraBoard,
+  JiraBoardWrite,
+  JiraBuiltinModelKey,
+  JiraJqlCheckResult,
+  JiraReposWrite,
+  JiraSkillOrderWrite,
+  JiraSkillWrite,
   JiraBoardIssuesPayload,
   JiraBoardStatusesPayload,
   JiraBranchChoice,
@@ -471,4 +478,114 @@ export async function fetchJiraThread(key: string): Promise<JiraThreadPayload> {
   if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
   if (!isJiraThreadPayload(body)) throw new Error('malformed response');
   return body;
+}
+
+// ── Setup's writes and the board sheet's reads (#822 — every Jira call a component made by hand now comes through here) ───────────────────────────────
+
+/**
+ * A row a person can pick from a Jira answer: a string `key` and a string `summary`, the two fields `JiraBoardSheet`'s search list renders as React children
+ * without a null-safe expression. A `null` or an object without them is dropped rather than rendered — one bad row must not throw inside the list's render.
+ */
+export function isJiraIssue(value: unknown): value is JiraIssue {
+  if (typeof value !== 'object' || value === null) return false;
+  const { key, summary } = value as Unchecked<JiraIssue>;
+  return typeof key === 'string' && typeof summary === 'string';
+}
+
+/** A stored board as `POST /api/jira/boards` answers it: the fields the sheet's caller reads to close and select it, each of its own type. */
+export function isJiraBoard(value: unknown): value is JiraBoard {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, name, roots, queries, interval } = value as Unchecked<JiraBoard>;
+  return typeof id === 'string' && typeof name === 'string' && Array.isArray(roots) && Array.isArray(queries) && typeof interval === 'string';
+}
+
+/**
+ * `GET /api/jira/boards/:id/issues` for one board, through `parseJiraBoardIssues`. `null` for a refusal or a body that is no list at all — the edit sheet's
+ * roots read their bare keys then, as before the answer landed; a dropped request rejects with the network's error, which that caller swallows the same way.
+ */
+export async function fetchJiraBoardIssuesFor(boardId: string): Promise<JiraBoardIssuesPayload | null> {
+  const res = await fetch(`/api/jira/boards/${encodeURIComponent(boardId)}/issues`);
+  if (!res.ok) return null;
+  return parseJiraBoardIssues(await res.json().catch(() => null));
+}
+
+/**
+ * `GET /api/jira/search?q=` — the board sheet's roots search. A refusal resolves `{ ok: false, error }` with the server's sentence (the caller closes its list
+ * then); an answer resolves the rows that pass `isJiraIssue`, `[]` for a body that is not a list. A dropped request rejects with the sentence the sheet shows.
+ */
+export async function searchJira(term: string, signal?: AbortSignal): Promise<{ ok: true; issues: JiraIssue[] } | { ok: false; error: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/jira/search?q=${encodeURIComponent(term)}`, signal === undefined ? undefined : { signal });
+  } catch {
+    throw new Error('the search failed — the server did not answer');
+  }
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) return { ok: false, error: errorOf(body, `the search failed (HTTP ${res.status})`) };
+  return { ok: true, issues: Array.isArray(body) ? body.filter(isJiraIssue) : [] };
+}
+
+/**
+ * `GET /api/jira/jql/check?jql=` — one query row's check line. Never rejects: a count is `ok`, Jira's own refusal of the JQL is `bad` with Jira's message, and
+ * anything else — the server's refusal, a malformed answer, a dropped request — is `bad` with the sentence the row shows.
+ */
+export async function checkJql(jql: string, signal?: AbortSignal): Promise<{ kind: 'ok'; count: number } | { kind: 'bad'; message: string }> {
+  let res: Response;
+  let body: unknown;
+  try {
+    res = await fetch(`/api/jira/jql/check?jql=${encodeURIComponent(jql)}`, signal === undefined ? undefined : { signal });
+    body = await res.json().catch(() => null);
+  } catch {
+    return { kind: 'bad', message: 'the check failed — the server did not answer' };
+  }
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Unchecked<JiraJqlCheckResult>;
+  if (res.ok && b.ok === true && typeof b.count === 'number') return { kind: 'ok', count: b.count };
+  if (res.ok && b.ok === false && typeof b.message === 'string') return { kind: 'bad', message: b.message };
+  return { kind: 'bad', message: errorOf(body, `the check failed (HTTP ${res.status})`) };
+}
+
+/**
+ * One Setup write: POST `body` to `url`, resolve the parsed answer when it landed, reject with `<fallback> (HTTP n)` or the server's own sentence on a
+ * refusal and `<fallback> — the server did not answer` when the request never landed. Each caller's `fallback` is the sentence its card printed by hand.
+ */
+async function postSetupWrite(url: string, body: unknown, fallback: string): Promise<unknown> {
+  let answer: Awaited<ReturnType<typeof postJson>>;
+  try {
+    answer = await postJson(url, body);
+  } catch {
+    throw new Error(`${fallback} — the server did not answer`);
+  }
+  if (!answer.ok) throw new Error(errorOf(answer.body, `${fallback} (HTTP ${answer.status})`));
+  return answer.body;
+}
+
+/** `POST /api/jira/boards` — create (`id: null`) or update a board. Resolves the stored board; an answer that is not one rejects, so the caller never selects it. */
+export async function saveJiraBoard(write: JiraBoardWrite): Promise<JiraBoard> {
+  const stored = await postSetupWrite('/api/jira/boards', write, 'the board was not saved');
+  if (!isJiraBoard(stored)) throw new Error('the board was not saved — malformed response');
+  return stored;
+}
+
+/** `POST /api/jira/boards/delete`. */
+export async function deleteJiraBoard(id: string): Promise<void> {
+  await postSetupWrite('/api/jira/boards/delete', { id }, 'the board was not deleted');
+}
+
+/** `POST /api/jira/repos` — one project's WHOLE new list of paths (spec §5). */
+export async function saveJiraRepos(write: JiraReposWrite): Promise<void> {
+  await postSetupWrite('/api/jira/repos', write, 'the repositories were not saved');
+}
+
+/** The Skills card's four write routes under `/api/jira/`, each mapped to the body it reads, so a misspelled field is a compile error at the card (`JiraIssueWriteBodies`' shape). */
+export interface JiraSkillsWriteBodies {
+  skills: JiraSkillWrite;
+  'skills/delete': { id: string };
+  'skills/order': JiraSkillOrderWrite;
+  // `null` means unset, as the route's doc says; `JiraBuiltinModelsWrite` types the pair as optional strings.
+  'builtin-models': { builtin: JiraBuiltinModelKey; model: string | null; effort: string | null };
+}
+
+/** One Skills card write; `fallback` is the card's sentence for that write (`the skill was not saved`, …). */
+export async function postJiraSkillsWrite<P extends keyof JiraSkillsWriteBodies>(path: P, body: JiraSkillsWriteBodies[P], fallback: string): Promise<void> {
+  await postSetupWrite(`/api/jira/${path}`, body, fallback);
 }

@@ -4,15 +4,14 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useFetched } from '../../hooks/useFetched';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
-import { fetchJiraRefs, fetchJiraWorktrees, saveRepoDefaults } from '../../lib/jira-api';
+import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
-import type { JiraRepoDefaults, JiraReposWrite, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
+import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
-import { errorOf, postJson } from '../../lib/http';
 import type { JiraProjectList } from './JiraBoardSheet';
 import { WorktreeRow } from './JiraWorktreeRow';
 
@@ -24,7 +23,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
  *   (`$HOME` as `~`, from the status' own `home`), a worktree toggle chip under the path's first row, and a `×`. The names come from the STATUS' `projects`,
  *   the union of every key seen on a board and every mapped key, so a mapped project no board shows any more still reads by key.
  * - **A warning row per `unmappedProjects` entry** — a project with issues on some board and no path — in the words the spec gives, after the mapped rows.
- * - **The add row**: a project `Select` over `/api/jira/projects`, a path field and `Add`. That list is `JiraSetupView`'s ONE read, handed down: this card
+ * - **The add row**: a project `Select` over `GET /api/jira/projects`, a path field and `Add`. That list is `JiraSetupView`'s ONE read, handed down: this card
  *   never fetches it, so a status reload (a save here, a focus, the poll) costs Jira nothing. A list that could not be read is said under the row, in the
  *   server's sentence, and the Select stays disabled — mapped rows above it still read and still remove.
  *
@@ -102,15 +101,13 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
     setBusy(true);
     setError(null);
     try {
-      const answer = await postJson('/api/jira/repos', { project: key, paths } satisfies JiraReposWrite);
+      await saveJiraRepos({ project: key, paths });
       // Set in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the card enabled and unheld.
-      if (answer.ok && mounted.current) setWroteAgainst(latest.current);
-      if (answer.ok) reload();
-      if (!mounted.current) return answer.ok;
-      if (!answer.ok) setError(errorOf(answer.body, `the repositories were not saved (HTTP ${answer.status})`));
-      return answer.ok;
-    } catch {
-      if (mounted.current) setError('the repositories were not saved — the server did not answer');
+      if (mounted.current) setWroteAgainst(latest.current);
+      reload();
+      return true;
+    } catch (e) {
+      if (mounted.current) setError((e as Error).message);
       return false;
     } finally {
       if (mounted.current) setBusy(false);

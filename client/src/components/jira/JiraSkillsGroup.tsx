@@ -10,7 +10,6 @@ import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
-  JiraModelEffort,
   JiraSkill,
   JiraSkillGroup,
   JiraSkillOrderWrite,
@@ -25,7 +24,7 @@ import type { GlyphName } from '../ui/Glyphs';
 import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
-import { errorOf, postJson } from '../../lib/http';
+import { postJiraSkillsWrite, type JiraSkillsWriteBodies } from '../../lib/jira-api';
 
 /**
  * The six names the server substitutes into a template (spec §6.4, and §5.4 for the last three, which carry the branch choice made on Run), in the order the
@@ -115,7 +114,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  *   asks at a time, and asking closes an open editor. The sub-line is the template's
  *   first word when it is a slash command (`skillCommand`, as the menu draws it) in a code span, the pair after it; the whole template is the row's title, for a long one.
  * - **↑ and ↓** (2026-11-17 skill-order spec) sit on every skill row before the `Edit` chip, never on a built-in — those stay pinned above. A click
- *   swaps the skill with its neighbour and POSTs the WHOLE order to `/api/jira/skills/order`; the server refuses (409) a set that is not exactly what it stores,
+ *   swaps the skill with its neighbour and POSTs the WHOLE order to `POST /api/jira/skills/order`; the server refuses (409) a set that is not exactly what it stores,
  *   so a stale tab cannot drop or invent a skill. The order is built from the DISTINCT ids, first occurrence winning, so a hand-duplicated id is sent once
  *   and its repeated row draws the same arrows as its first. The arrows move a skill WITHIN its group: the group's slice is permuted and written back
  *   into the slots that group holds, every other id keeping its own, so the route still gets the whole list. `↑` is disabled on the group's first skill, `↓`
@@ -184,20 +183,23 @@ export function JiraSkillsGroup() {
    * it and the card is still mounted, in the same continuation as the `finally`'s `setBusy(false)`, so the two batch into one render and no frame draws the
    * arrows enabled and unheld. Only `move()` passes one: Add, Save and `×` never post a list derived from what is drawn, so they have nothing stale to send.
    */
-  async function write(url: string, body: unknown, fallback: string, onLanded?: () => void): Promise<boolean> {
+  async function write<P extends keyof JiraSkillsWriteBodies>(
+    path: P,
+    body: JiraSkillsWriteBodies[P],
+    fallback: string,
+    onLanded?: () => void
+  ): Promise<boolean> {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      const answer = await postJson(url, body);
-      if (answer.ok && mounted.current) onLanded?.();
-      if (answer.ok) reload();
-      if (!mounted.current) return answer.ok;
-      if (!answer.ok) setError(errorOf(answer.body, `${fallback} (HTTP ${answer.status})`));
-      return answer.ok;
-    } catch {
-      if (mounted.current) setError(`${fallback} — the server did not answer`);
+      await postJiraSkillsWrite(path, body, fallback);
+      if (mounted.current) onLanded?.();
+      reload();
+      return true;
+    } catch (e) {
+      if (mounted.current) setError((e as Error).message);
       return false;
     } finally {
       busyRef.current = false;
@@ -209,7 +211,7 @@ export function JiraSkillsGroup() {
     if (!ready) return;
     // `group` is the segment on screen: the add row sits under one group and adds to it (spec §2).
     const body = { name: name.trim(), prompt: prompt.trim(), group: shown } satisfies JiraSkillWrite;
-    if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) {
+    if ((await write('skills', body, 'the skill was not saved')) && mounted.current) {
       setName('');
       setPrompt('');
     }
@@ -227,24 +229,24 @@ export function JiraSkillsGroup() {
       ...(draft.model !== '' ? { model: draft.model } : {}),
       ...(draft.effort !== '' ? { effort: draft.effort } : {})
     } satisfies JiraSkillWrite;
-    if ((await write('/api/jira/skills', body, 'the skill was not saved')) && mounted.current) setEditing(null);
+    if ((await write('skills', body, 'the skill was not saved')) && mounted.current) setEditing(null);
   }
 
   /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
    *  save reloads the status and the sub-line follows what is stored. */
   async function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): Promise<void> {
     // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
-    const body: { builtin: JiraBuiltinModelKey } & Record<keyof JiraModelEffort, string | null> = {
+    const body: JiraSkillsWriteBodies['builtin-models'] = {
       builtin,
       model: draft.model || null,
       effort: draft.effort || null
     };
-    if ((await write('/api/jira/builtin-models', body, 'the model and effort were not saved')) && mounted.current) setEditing(null);
+    if ((await write('builtin-models', body, 'the model and effort were not saved')) && mounted.current) setEditing(null);
   }
 
   async function remove(skill: JiraSkill): Promise<void> {
     setAsking(null);
-    await write('/api/jira/skills/delete', { id: skill.id }, 'the skill was not removed');
+    await write('skills/delete', { id: skill.id }, 'the skill was not removed');
   }
 
   /**
@@ -261,7 +263,7 @@ export function JiraSkillsGroup() {
     let next = 0;
     const ids = order.map((x) => (groupOf.get(x) === shown ? permuted[next++] : x));
     // The hold is recorded from `latest` when the POST ANSWERS, not from the `data` this render captured when it was sent — see `movedAgainst`.
-    await write('/api/jira/skills/order', { ids } satisfies JiraSkillOrderWrite, 'the order was not saved', () => setMovedAgainst(latest.current));
+    await write('skills/order', { ids } satisfies JiraSkillOrderWrite, 'the order was not saved', () => setMovedAgainst(latest.current));
   }
 
   /** The ↑/↓ pair for one skill row; a repeated id gets its first row's pair, since both act on the same place in the group's slice. */

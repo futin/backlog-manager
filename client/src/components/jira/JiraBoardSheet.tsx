@@ -5,19 +5,15 @@ import { useAction } from '../../hooks/useAction';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNow } from '../../hooks/useNow';
 import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, type JiraQueryPreset } from '../../lib/jira';
-import { parseJiraBoardIssues } from '../../lib/jira-api';
-import { errorOf, postJson } from '../../lib/http';
+import { checkJql, deleteJiraBoard, fetchJiraBoardIssuesFor, saveJiraBoard, searchJira } from '../../lib/jira-api';
 import { pollAge } from '../../lib/tracker';
 import {
   DEFAULT_JIRA_INTERVAL,
   SYNC_INTERVALS,
   type JiraBoard,
-  type JiraBoardWrite,
   type JiraIssue,
-  type JiraJqlCheckResult,
   type JiraProjectRef,
-  type SyncInterval,
-  type Unchecked
+  type SyncInterval
 } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
@@ -39,9 +35,9 @@ import { SettingsRow } from '../ui/SettingsRow';
  *
  * - **Name & sync** — two `SettingsRow`s (§8.6's row, the same one Setup's cards draw): the name in a `.set-text`, the interval as a `Segmented` pill over
  *   `SYNC_INTERVALS`, the same control GitHub › Settings' Sync card draws for a GitHub repo's interval, so the two read alike.
- * - **Roots** — the keys, one row each with ×, and a search field whose `Popover` lists `/api/jira/search` answers; a pick adds the key. Only the KEY is
+ * - **Roots** — the keys, one row each with ×, and a search field whose `Popover` lists `GET /api/jira/search` answers; a pick adds the key. Only the KEY is
  *   stored (`JiraBoard.roots` is `string[]`), so the summary a row reads beside it is display-only and comes from one of two places that cost no Jira call:
- *   the search answer a root was picked from, or — for an edited board — ONE read of the board's cached list (`/api/jira/boards/:id/issues`, served from the
+ *   the search answer a root was picked from, or — for an edited board — ONE read of the board's cached list (`GET /api/jira/boards/:id/issues`, served from the
  *   poller's cache), which holds every root the last sweep reached. Fetching each root fresh would be twenty Jira calls to decorate a list. A root the cache
  *   does not hold (not swept yet, or one Jira no longer knows — the Band names that failure) reads its key alone; the read is never retried and a failed one
  *   is silent, because a missing summary costs the person nothing the key does not already say.
@@ -67,7 +63,7 @@ export const JIRA_JQL_CHECK_DEBOUNCE_MS = 500;
 
 /**
  * The same wait for the roots search, shorter: a search is a pick a person is waiting to see, where the check line is a verdict they read once they stop.
- * Debounced at all because every keystroke would otherwise be one Jira search (`/api/jira/search` calls Jira per request; nothing caches it).
+ * Debounced at all because every keystroke would otherwise be one Jira search (`GET /api/jira/search` calls Jira per request; nothing caches it).
  */
 export const JIRA_ROOT_SEARCH_DEBOUNCE_MS = 300;
 
@@ -91,7 +87,7 @@ export function JiraBoardSheet({
 }: {
   /** The board to edit, or `null` for a new one. Read once, at mount (see the header). */
   board: JiraBoard | null;
-  /** `JiraSetupView`'s one `/api/jira/projects` read, for the `Unresolved in a project…` chip's `Select`. The sheet never fetches it itself. */
+  /** `JiraSetupView`'s one `GET /api/jira/projects` read, for the `Unresolved in a project…` chip's `Select`. The sheet never fetches it itself. */
   projects: JiraProjectList;
   onClose: () => void;
   /** Called with the board as the server stored it, after the status reload has been asked for. The caller closes the sheet. */
@@ -122,9 +118,7 @@ export function JiraBoardSheet({
     if (boardId === null) return;
     void (async () => {
       try {
-        const res = await fetch(`/api/jira/boards/${encodeURIComponent(boardId)}/issues`);
-        if (!res.ok) return;
-        const parsed = parseJiraBoardIssues(await res.json());
+        const parsed = await fetchJiraBoardIssuesFor(boardId);
         if (!mounted.current || parsed === null) return;
         setSummaries((prev) => {
           const next = new Map(prev);
@@ -157,24 +151,18 @@ export function JiraBoardSheet({
     run(
       async () => {
         setDoing('save');
-        let answer: Awaited<ReturnType<typeof postJson>>;
-        try {
-          answer = await postJson('/api/jira/boards', {
-            id: board?.id ?? null,
-            name,
-            interval,
-            roots,
-            queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
-          } satisfies JiraBoardWrite);
-        } catch {
-          throw new Error('the board was not saved — the server did not answer');
-        }
-        if (!answer.ok) throw new Error(errorOf(answer.body, `the board was not saved (HTTP ${answer.status})`));
+        const saved = await saveJiraBoard({
+          id: board?.id ?? null,
+          name,
+          interval,
+          roots,
+          queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
+        });
         // A landed save reloads the status even when the sheet was closed (Escape, Cancel) while it was in flight: the write happened, and the card under the
         // sheet would otherwise read the pre-save board until the next status poll — which, for a page of `off` boards, is never (the reason the route waits for the sweep at all).
         // Called inside the thunk, so the reload stays tied to the write rather than to whether the sheet is still mounted.
         reload();
-        return answer.body as JiraBoard;
+        return saved;
       },
       // `useAction` calls its handlers after unmount too, and a sheet closed mid-save must not hand its caller a board to close it again.
       {
@@ -191,13 +179,7 @@ export function JiraBoardSheet({
     run(
       async () => {
         setDoing('delete');
-        let answer: Awaited<ReturnType<typeof postJson>>;
-        try {
-          answer = await postJson('/api/jira/boards/delete', { id: board.id });
-        } catch {
-          throw new Error('the board was not deleted — the server did not answer');
-        }
-        if (!answer.ok) throw new Error(errorOf(answer.body, `the board was not deleted (HTTP ${answer.status})`));
+        await deleteJiraBoard(board.id);
         // Reloaded even if the sheet is already gone, for the reason Save gives.
         reload();
       },
@@ -376,19 +358,19 @@ function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (pick
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const res = await fetch(`/api/jira/search?q=${encodeURIComponent(term)}`);
-          const body: unknown = await res.json().catch(() => null);
+          const answer = await searchJira(term);
           if (!mounted.current || mine !== latest.current) return;
-          if (!res.ok) {
-            setError(errorOf(body, `the search failed (HTTP ${res.status})`));
+          if (!answer.ok) {
+            setError(answer.error);
             setOpen(false);
             return;
           }
           setError(null);
-          setMatches(Array.isArray(body) ? (body as JiraIssue[]) : []);
+          // Malformed rows were dropped by `searchJira`'s guard, so the list renders only rows with a string key and summary (#822).
+          setMatches(answer.issues);
           setOpen(true);
-        } catch {
-          if (mounted.current && mine === latest.current) setError('the search failed — the server did not answer');
+        } catch (e) {
+          if (mounted.current && mine === latest.current) setError((e as Error).message);
         }
       })();
     }, JIRA_ROOT_SEARCH_DEBOUNCE_MS);
@@ -436,7 +418,7 @@ function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (pick
 type Check = { kind: 'idle' } | { kind: 'checking' } | { kind: 'ok'; count: number; at: string } | { kind: 'bad'; message: string; at: string };
 
 /**
- * One query row: label, JQL, and the check line — `/api/jira/jql/check` for the row's JQL, `JIRA_JQL_CHECK_DEBOUNCE_MS` after the last edit (so three
+ * One query row: label, JQL, and the check line — `GET /api/jira/jql/check` for the row's JQL, `JIRA_JQL_CHECK_DEBOUNCE_MS` after the last edit (so three
  * keystrokes 100 ms apart are ONE request), and again for a row that arrives with JQL (a preset, or an edited board's stored query), so every row says
  * whether Jira accepts it before Save is pressed. `4 issues match · checked 3 s ago` (the age through `pollAge`), or Jira's parse message in red — the
  * server folds a parse error and the count call's refusal of an unbounded query into one `{ ok: false, message }` (spec §5). A refused CHECK (400, 503) is
@@ -466,19 +448,9 @@ function QueryRow({
     const timer = setTimeout(() => {
       setCheck({ kind: 'checking' });
       void (async () => {
-        try {
-          const res = await fetch(`/api/jira/jql/check?jql=${encodeURIComponent(jql)}`);
-          const body: unknown = await res.json().catch(() => null);
-          if (!mounted.current || mine !== latest.current) return;
-          const at = new Date().toISOString();
-          const b = (typeof body === 'object' && body !== null ? body : {}) as Unchecked<JiraJqlCheckResult>;
-          if (res.ok && b.ok === true && typeof b.count === 'number') setCheck({ kind: 'ok', count: b.count, at });
-          else if (res.ok && b.ok === false && typeof b.message === 'string') setCheck({ kind: 'bad', message: b.message, at });
-          else setCheck({ kind: 'bad', message: errorOf(body, `the check failed (HTTP ${res.status})`), at });
-        } catch {
-          if (!mounted.current || mine !== latest.current) return;
-          setCheck({ kind: 'bad', message: 'the check failed — the server did not answer', at: new Date().toISOString() });
-        }
+        const answer = await checkJql(jql);
+        if (!mounted.current || mine !== latest.current) return;
+        setCheck({ ...answer, at: new Date().toISOString() });
       })();
     }, JIRA_JQL_CHECK_DEBOUNCE_MS);
     return () => clearTimeout(timer);

@@ -36,7 +36,7 @@ import { OpenChip } from './SessionOpen';
 /** Where the opened ticket stands in the page's latest answer: still waiting, dismissed, or gone from both (answered, or aged out of the window). */
 export type MentionTicketState = 'open' | 'dismissed' | 'gone';
 
-/** A sessions-context link as `/api/jira/sessions` answers it: the link plus its dashboard state, row and since-stamp. */
+/** A sessions-context link as `GET /api/jira/sessions` answers it: the link plus its dashboard state, row and since-stamp. */
 export type MentionSessionLink = JiraSessionsPayload['links'][number];
 
 /** The reply this dialog posted, held until the walk leaves the ticket: what the thread appends and the posted line links. */
