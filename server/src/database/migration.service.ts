@@ -28,11 +28,12 @@ interface StoreState {
    */
   pending: { promise: Promise<void>; resolve: () => void } | undefined;
   /**
-   * Tier 1 only: the store's record vanished under a running server and the resend of its memory has not landed yet (`repairLost`). The store stays ready —
+   * Tier 1 only: the store's record vanished under a running server and the resend of its memory has not landed yet (`resendLost`). The store stays ready —
    * memory is the truth and keeps serving — so `scheduleRetry` cannot read "failing" from `ready`; this is what it reads instead. Cleared once the resend and
-   * its `restored` record have both landed.
+   * its `restored` record have both landed. `failed` is a resend that was tried, and logged: the next failure of the same detection stays quiet. `owed` is one
+   * an index build that failed first never let start, so its own first failure is still news.
    */
-  resyncPending: boolean;
+  resyncPending: false | 'owed' | 'failed';
 }
 
 /** First retry delay after a failed pass; doubles per consecutive failure. 2 s is `DbStateService`'s reopen cadence, the other "try again" in this module. */
@@ -178,7 +179,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
    * resend after a lost volume failed is failing too, though it stays ready (`resyncPending`): its record is still missing, so the retried pass finds it again.
    */
   private scheduleRetry(): void {
-    const failing = this.indexesFailed || [...this.stores.values()].some((s) => (!s.ready && s.refusal === undefined) || s.resyncPending);
+    const failing = this.indexesFailed || [...this.stores.values()].some((s) => (!s.ready && s.refusal === undefined) || s.resyncPending !== false);
     if (!failing) {
       this.retryAttempt = 0;
       return;
@@ -213,7 +214,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   async reset(store: StoreName): Promise<void> {
     const state = this.requireState(store);
     // Let a pass in flight finish, so it cannot re-record what is deleted below — but never START one: a case that deleted a ready store's row before calling
-    // this would have that pass repair the store (`repairLost`) and import its copy once more than the case asked for.
+    // this would have that pass repair the store (`detectLost`) and import its copy once more than the case asked for.
     await this.running;
     state.ready = false;
     state.refusal = undefined;
@@ -241,6 +242,9 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   private async pass(): Promise<void> {
     if (this.connection.readyState !== 1) return;
     const all = [...this.stores.values()];
+    // Detection BEFORE the indexes: building them takes as long as every model of every store takes, and until a lost tier-2 store is closed its repository
+    // reads and writes the empty database.
+    const lost = await this.detectLost(all);
     // Indexes BEFORE any import, and for EVERY registered store, not only the pending ones: a `connected` event after a restart of Mongo (or a lost volume)
     // is exactly when a ready store's indexes may be missing. The import's upserts rely on the unique keys, and a failed build leaves the stores not ready —
     // the next `connected` retries, or, with Mongo still up, the retry timer (`scheduleRetry`).
@@ -251,11 +255,14 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       this.log.warn(`index build failed, stores stay unavailable: ${err instanceof Error ? err.message : String(err)}`);
       const down = this.isOutage(err);
       this.indexesFailed = !down;
+      // The tier-2 stores the detection just closed are not ready, so they get this copy too and stay closed until a pass gets through.
       for (const state of all) if (!down && !state.ready) state.failure = failureCopy(state.importer.store, 'its indexes could not be built');
+      // The tier-1 stores it found keep serving from memory, but their resend never ran: owed, so `scheduleRetry` and the next pass see it.
+      for (const state of lost) state.resyncPending ||= 'owed';
       return;
     }
-    await this.repairLost(all);
-    // Read after the repair: a tier-2 store it found lost is not ready any more, and imports below like any other.
+    await this.resendLost(lost);
+    // Read after `detectLost`: a tier-2 store it found lost is not ready any more, and imports below like any other.
     const pending = all.filter((s) => !s.ready);
     for (const state of pending) {
       try {
@@ -278,28 +285,31 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   /**
    * A ready store whose `migrations` row is gone lost its data under a running server — the volume was wiped while the server kept running (a `docker compose
    * down -v && up` beside a host server). Only `importOne`'s step 1 ever read the row, and a ready store never reaches it, so before this nothing noticed: every
-   * store stayed ready with nothing behind it. Riding the `connected` event a restarted Mongo produces, each such store is repaired here, while Mongo is up:
+   * store stayed ready with nothing behind it. Riding the `connected` event a restarted Mongo produces, each such store is found here, while Mongo is up:
    *
-   * - Tier 1 (`resync`): memory is the truth and keeps serving. It is re-sent whole, and only THEN recorded `restored` — a crash between the two leaves no
-   *   record, so the next boot's step 2 finds the re-sent documents and keeps them; the other order would record a store whose documents never landed. A resend
-   *   that fails records nothing and sets `resyncPending`, which `scheduleRetry` reads; the record is still missing at the next pass, which tries again.
-   * - Tier 2: the store goes back to not ready (the plain 503, `whenReady` waits) and `pass` imports it as on a first boot — no record, no file, so step 2
-   *   imports the copy, unless documents written since the loss are there, which it keeps. A gate read fails closed meanwhile; answering defaults over a copy
-   *   that exists is the silent-empty state step 2 refuses at boot.
+   * - Tier 2: the store goes back to not ready at once (the plain 503, `whenReady` waits) and `pass` imports it as on a first boot — no record, no file, so
+   *   step 2 imports the copy, unless documents written since the loss are there, which it keeps. A gate read fails closed meanwhile; answering defaults over a
+   *   copy that exists is the silent-empty state step 2 refuses at boot.
+   * - Tier 1 (`resync`): memory is the truth and keeps serving. Returned, for `resendLost` to re-send once the indexes are there.
+   *
+   * It runs before the index build because that build is the window (#807): every model of every store, one after another, with each lost tier-2 store still
+   * ready. A watchdog sweep then read `enabled: true` off a default, and a Settings save wrote a `rev: 1` document over defaults that step 2 went on to keep
+   * INSTEAD of the copy. It can run first because it only reads `migrations`, and a find on a collection the wipe took answers an empty list.
    *
    * A database dropped with no disconnect sends no `connected` and is not seen here; step 2 still protects the next boot from it.
    */
-  private async repairLost(all: StoreState[]): Promise<void> {
+  private async detectLost(all: StoreState[]): Promise<StoreState[]> {
     const ready = all.filter((s) => s.ready);
-    if (ready.length === 0) return;
+    if (ready.length === 0) return [];
     let recorded: Set<string>;
     try {
       recorded = new Set((await this.migrations.find({}, { _id: 1 }).lean()).map((d) => String(d._id)));
     } catch (err) {
       // Nothing is known about the records, so nothing is repaired; the imports below meet the same fault and report it their own way.
       this.log.warn(`could not read the import records: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+      return [];
     }
+    const resend: StoreState[] = [];
     for (const state of ready) {
       const { importer } = state;
       const store = importer.store;
@@ -309,17 +319,30 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       }
       // Once per detection: a failed resend retried on the timer is the same detection, and repeating the line every pass would only bury the failure's.
       if (!state.resyncPending) this.log.warn(`${store}: its import record is gone — Mongo lost its data while the server ran; repairing`);
-      if (!importer.resync) {
-        state.ready = false;
-        continue;
-      }
+      if (importer.resync) resend.push(state);
+      else state.ready = false;
+    }
+    return resend;
+  }
+
+  /**
+   * The tier-1 half of the repair: each store `detectLost` returned is re-sent whole, and only THEN recorded `restored` — a crash between the two leaves no
+   * record, so the next boot's step 2 finds the re-sent documents and keeps them; the other order would record a store whose documents never landed. A resend
+   * that fails records nothing and sets `resyncPending`, which `scheduleRetry` reads; the record is still missing at the next pass, which tries again.
+   *
+   * After the index build, unlike the detection: this half WRITES, and its upserts rely on the collections and unique keys that build creates.
+   */
+  private async resendLost(states: StoreState[]): Promise<void> {
+    for (const state of states) {
+      const { importer } = state;
+      const store = importer.store;
       try {
-        await importer.resync();
+        await importer.resync?.();
         await this.record(store, { status: 'restored', from: null, imported: 0, unplaced: 0 });
         state.resyncPending = false;
       } catch (err) {
-        if (!state.resyncPending) this.log.warn(`${store}: resend after a lost volume failed: ${err instanceof Error ? err.message : String(err)}`);
-        state.resyncPending = true;
+        if (state.resyncPending !== 'failed') this.log.warn(`${store}: resend after a lost volume failed: ${err instanceof Error ? err.message : String(err)}`);
+        state.resyncPending = 'failed';
       }
     }
   }

@@ -1072,6 +1072,80 @@ describe('claim', () => {
     expect(gh.matching('/labels', 'POST')).toEqual([]);
   });
 
+  /** The comment ids the poller's cache holds for this repo — what every board read and the cached claim read are drawn from. */
+  const cachedIds = (): number[] => [...app.get(TrackerPollerService).comments(REPO)].map((c) => c.id);
+
+  /* `GithubClient` never throws, so a DELETE that failed looks like any other answer. The comment is still on GitHub, live and unreleased: once the winner
+     releases it is the lowest live claim and every later claimant loses to a session that already gave up (#807). */
+  it('releases its own comment when the delete fails, so it cannot outlive the race as a live claim', async () => {
+    gh.issue();
+    gh.claim(record({ session: 'A' }), 31, 100);
+    await sync();
+
+    gh.failNext = { fragment: '/issues/comments/101', method: 'DELETE', status: 502 };
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(409);
+    expect(res.body.holder).toMatchObject({ session: 'A', commentId: 100 });
+
+    expect(gh.matching('/issues/comments/101', 'PATCH')).toHaveLength(1);
+    expect(claimIn(101)?.released).toMatchObject({ reason: 'lost', by: 'B' });
+    // The cache says what GitHub says: still there, and released.
+    const cached = [...app.get(TrackerPollerService).comments(REPO)].find((c) => c.id === 101);
+    expect(parseClaim(cached as never, () => undefined)?.released?.reason).toBe('lost');
+    // A's claim is untouched.
+    expect(claimIn(100)?.released).toBeUndefined();
+    expect(gh.matching('/issues/comments/100', 'PATCH')).toEqual([]);
+  });
+
+  it('keeps its comment cached when the delete AND the release fail, because GitHub still holds it live', async () => {
+    gh.issue();
+    gh.claim(record({ session: 'A' }), 31, 100);
+    await sync();
+
+    // `failNext` fails one call; the PATCH is armed as the failed DELETE answers.
+    const client = app.get(GithubClient);
+    const realDelete = client.deleteComment.bind(client);
+    jest.spyOn(client, 'deleteComment').mockImplementationOnce(async (...args) => {
+      gh.failNext = { fragment: '/issues/comments/101', method: 'DELETE', status: 502 };
+      const answer = await realDelete(...args);
+      gh.failNext = { fragment: '/issues/comments/101', method: 'PATCH', status: 502 };
+      return answer;
+    });
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(409);
+    expect(res.body.holder).toMatchObject({ session: 'A', commentId: 100 });
+
+    expect(gh.matching('/issues/comments/101', 'PATCH')).toHaveLength(1);
+    expect(claimIn(101)?.released).toBeUndefined();
+    expect(cachedIds()).toContain(101);
+    const claim = await request(app.getHttpServer()).get('/api/items/claim').query({ project: trackerPath, id: '#31' }).expect(200);
+    expect(claim.body.commentId).toBe(100);
+  });
+
+  it('treats a 404 from the delete as deleted: no release, and the cache forgets it', async () => {
+    gh.issue();
+    gh.claim(record({ session: 'A' }), 31, 100);
+    await sync();
+
+    gh.failNext = { fragment: '/issues/comments/101', method: 'DELETE', status: 404 };
+    await post('claim', { project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(409);
+
+    expect(gh.matching('/issues/comments/101', 'PATCH')).toEqual([]);
+    expect(cachedIds()).not.toContain(101);
+  });
+
+  it('does not block a later claimant once the winner releases, and that claimant inherits the winner-s counters', async () => {
+    gh.issue();
+    gh.claim(record({ session: 'A' }), 31, 100);
+    await sync();
+    gh.failNext = { fragment: '/issues/comments/101', method: 'DELETE', status: 502 };
+    await post('claim', { project: trackerPath, id: '#31', phase: 'groom', session: 'B' }).expect(409);
+
+    const counters = { groomElapsed: 500, executeElapsed: 0, groomTokens: 9000, executeTokens: 0 };
+    await post('release', { project: trackerPath, id: '#31', commentId: 100, session: 'A', reason: 'stopped', counters }).expect(201);
+
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'C' }).expect(201);
+    expect(claimIn(res.body.commentId)).toMatchObject({ session: 'C', counters });
+  });
+
   /* The UNION decides, never the second list alone: GitHub's listing is
      eventually consistent, so the winner's comment can be missing from one of
      the two reads. Here it is missing from the FIRST. */

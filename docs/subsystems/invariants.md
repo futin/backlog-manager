@@ -3876,7 +3876,9 @@ settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: no
 `.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start — unless the store already holds documents written
 since the loss, which are newer than any copy and are kept (#757). A volume lost while the server runs is repaired by the next connected pass, not left for a
 restart: a ready store whose `migrations` row is gone is re-imported (tier 2), or re-sent whole from its memory and recorded `restored` (tier 1), because by then
-the copy is older than what the server has accepted since. An entry with no usable identity goes raw to
+the copy is older than what the server has accepted since. The pass looks for those missing rows BEFORE it rebuilds the indexes and closes each lost tier-2
+store there (#807): the rebuild walks every model of every store, and while it ran a still-open store answered defaults off the empty database and took writes
+that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. An entry with no usable identity goes raw to
 `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
@@ -4754,6 +4756,12 @@ losing claim is litter this call chain created seconds ago and nobody has read. 
 counters to prove it — deleting one to tidy up a flag would erase the only evidence that the work happened. The retiring session writes
 `released: { reason: 'stale', by: <itself> }`, so the record even says who retired it.
 
+**A loser whose DELETE fails releases its comment instead, as `lost` (#807).** The client answers a network error or a 5xx as a status rather than throwing,
+and `claim` used to drop the comment from the cache without reading it — leaving a live claim on GitHub that became the lowest one the moment the winner
+released, so every later claimant lost to a session that had already given up, for up to `CLAIM_STALE_MS`. A 2xx or a 404 forgets the comment; anything else
+edits `released: { reason: 'lost' }` into it; and when that fails too the cache keeps it, because GitHub does. `newestClaim` skips a `lost` claim: its counters
+are the seed it was posted with, and as the highest id it would hide everything the winner billed afterwards.
+
 **Who may release: the holder always, the RUN that owns the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is
 dead.** The last clause is the same rule seen from the other side. A
 dead claim is not somebody's property, and requiring the original session to come back and clear it would wedge an issue on the crash of a process that is
@@ -4913,7 +4921,8 @@ a race loser's comment is newer and stays unreleased until it is deleted; #348) 
 for a files item is "ANY stamp, fresh or stale" (`progressBlock`), and what retires a stale claim is the PROTOCOL, at the moment another session contests the
 issue. A mapper that expired claims on its own would show an item as free while the next `claim` call still had to fight for it. The BOARD ages it instead
 (#227): `claimReading` on the client reads `holder.heartbeat` by the reader's clock, so a stale claim still carries `started` and reads `stale`, not `executing`. The counters come off the
-newest claim whether or not it is released, because they are the item's running totals rather than a fact about who holds it.
+newest claim whether or not it is released — only a `lost` one is skipped (#807) — because they are the item's running totals rather than a fact about who
+holds it.
 
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 

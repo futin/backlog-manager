@@ -83,7 +83,7 @@ export class JiraMentionsRepository implements OnModuleInit {
   }
 
   /**
-   * The store's record vanished under a running server (`MigrationService.repairLost`): re-sends the dismissals and drafts memory holds, and the poller's
+   * The store's record vanished under a running server (`MigrationService.resendLost`): re-sends the dismissals and drafts memory holds, and the poller's
    * marks, resolving once all of it landed and rejecting when any part did not — the repair records the store only after this resolves.
    */
   async resync(): Promise<void> {

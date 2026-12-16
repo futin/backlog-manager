@@ -7,6 +7,7 @@ import {
   currentClaim,
   isLive,
   liveClaims,
+  LOST_REASON,
   newestClaim,
   renderClaim,
   unresolvedClaimants,
@@ -393,8 +394,8 @@ export class GithubSource implements ItemSource, ItemWriter {
    *    start, and a claim comment on a closed issue is litter nobody will
    *    notice to clean up.
    * 2. **List the comments.** Two things come off this list: the counters to
-   *    seed (from the newest prior claim, so ONE comment is a whole history —
-   *    see Decision 5 in the item) and the claims already in play.
+   *    seed (from the newest prior claim that was not a race loser's, so ONE
+   *    comment is a whole history — see Decision 5 in the item) and the claims already in play.
    * 3. **Post our claim.** Its comment id is our ticket in the race.
    * 4. **Wait `settleMs`, then list again, and take the UNION of both lists.**
    *    GitHub's listing is eventually consistent by a fraction of a second, so
@@ -525,8 +526,23 @@ export class GithubSource implements ItemSource, ItemWriter {
       if (held === null || held.commentId !== mine.id) {
         // Lost. Our comment is deleted — the ONE thing this protocol ever
         // deletes, and only ever a comment this same call posted seconds ago.
-        await this.client.deleteComment(repo, mine.id, { token });
-        this.poller.forgetComment(repo, mine.id);
+        // The client never throws, so a failed DELETE is a status like any
+        // other, and the cache forgets the comment only when it is really gone
+        // (a 404 says so too). Anything else leaves a live claim on GitHub, the
+        // LOWEST one as soon as the winner releases: every later claimant would
+        // lose to a session that already gave up, for up to `CLAIM_STALE_MS`
+        // (#807). So it is released instead, as `lost`, which `isLive` reads as
+        // dead. If that edit fails too the cache keeps the comment, because
+        // GitHub does, and it goes stale on its own. The refusal below is the
+        // same in every case: the race is lost whatever became of the comment.
+        const deleted = await this.client.deleteComment(repo, mine.id, { token });
+        if ((deleted.status >= 200 && deleted.status < 300) || deleted.status === 404) {
+          this.poller.forgetComment(repo, mine.id);
+        } else {
+          const lost: ClaimRecord = { ...record, released: { at: new Date().toISOString(), reason: LOST_REASON, by: req.session } };
+          const edited = await this.client.updateComment(repo, mine.id, renderClaim(lost), { token });
+          if (edited.status === 200 && edited.data !== null) this.poller.absorbComment(repo, edited.data);
+        }
         // `held === null` cannot normally happen (our own claim was live a
         // moment ago), but a clock that jumped could make it so; refusing with
         // ourselves named is the honest answer rather than a 500.
@@ -1142,9 +1158,10 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Answering the newest there named the LOSER to every caller: `stop` refused
    * the winner, or later released the loser's comment and orphaned the
    * winner's; `heartbeat` was refused and let the winner's claim go stale.
-   * `claim` leaves the loser's comment behind on two paths — a failed
-   * `deleteComment`, and the after-read failure, which by design never deletes
-   * — and on those the window is the full `CLAIM_STALE_MS`, not a poll tick.
+   * `claim` leaves the loser's comment behind LIVE on two paths — a failed
+   * `deleteComment` whose fallback release failed as well (#807), and the
+   * after-read failure, which by design never deletes — and on those the window
+   * is the full `CLAIM_STALE_MS`, not a poll tick.
    * `currentClaim` resolves the holder the way `claim` does.
    *
    * **Cache first, then one fresh read on a miss.** The cache is the fast path

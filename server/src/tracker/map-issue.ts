@@ -237,7 +237,8 @@ export function mapIssue(
   //     that expired claims on its own would show an item as free while the
   //     next `claim` call still had to fight for it.
   //   * **What has this item accumulated?** The counters come off the NEWEST
-  //     claim — highest comment id — whether or not it is released, because they
+  //     claim — highest comment id — whether or not it is released (`lost` ones
+  //     excepted, see `newestClaim`), because they
   //     are the item's running totals, seeded forward claim to claim — the
   //     tracker's answer to the four frontmatter counters, which a files item
   //     keeps after a `stop` too.
