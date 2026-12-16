@@ -61,6 +61,12 @@ describe('isAllowedHost', () => {
     expect(isAllowedHost('evil.test:4322', {})).toBe(false);
   });
 
+  /* Where this rule is stricter than Vite's `.ts.net` spelling, which admits
+     the apex too: `ts.net` is Tailscale's own domain, never a node of ours. */
+  it.each(['ts.net', 'ts.net:4322', 'TS.NET:4322', 'ts.net.:4322'])('refuses %s — the bare apex is not a tailnet name', (host) => {
+    expect(isAllowedHost(host, {})).toBe(false);
+  });
+
   it.each([
     ['evilts.net:4322', 'the suffix is dot-anchored, not a substring'],
     ['ts.net.evil.test:4322', 'the suffix must be at the END of the hostname'],

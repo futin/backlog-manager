@@ -270,6 +270,13 @@ describe('the dashboards settings routes', () => {
       }
     });
 
+    it.each([1, 100])('accepts and persists the threshold limit %i', async (threshold) => {
+      await createApp();
+      const res = await post('/settings', { threshold }).expect(200);
+      expect(res.body.threshold).toBe(threshold);
+      expect((await onDisk()).threshold).toBe(threshold);
+    });
+
     it('rejects an order that repeats a machine, omits one or names a stranger', async () => {
       await createApp();
       await post('/entries', { entry: pro }).expect(200);
@@ -312,6 +319,47 @@ describe('the dashboards settings routes', () => {
       await createApp();
       const res = await post('/home', { models: ['gpt'] }).expect(400);
       expect(res.body.error).toMatch(/^models must be a non-empty subset of/);
+    });
+
+    it.each<[string, unknown]>([
+      ['an unknown effort', ['turbo']],
+      ['an empty list', []],
+      ['a bare string', 'low']
+    ])('rejects efforts given as %s', async (_label, efforts) => {
+      await createApp();
+      const res = await post('/home', { efforts }).expect(400);
+      expect(res.body.error).toMatch(/^efforts must be a non-empty subset of/);
+    });
+
+    it('takes a 24-character label and rejects a 25-character one, keeping what is stored', async () => {
+      await createApp();
+      const label = 'x'.repeat(24);
+      expect((await post('/home', { label }).expect(200)).body.home.label).toBe(label);
+      expect((await post('/home', { label: 'y'.repeat(25) }).expect(400)).body.error).toBe('label must be 1–24 characters');
+      expect(await onDisk()).toMatchObject({ home: { label } });
+    });
+
+    it('rejects an account that is not a string', async () => {
+      await createApp();
+      const res = await post('/home', { account: 7 }).expect(400);
+      expect(res.body.error).toBe('account must be a string');
+    });
+
+    it('takes a 40-character account and rejects a 41-character one, keeping what is stored', async () => {
+      await createApp();
+      const account = 'a'.repeat(40);
+      expect((await post('/home', { account }).expect(200)).body.home.account).toBe(account);
+      expect((await post('/home', { account: 'b'.repeat(41) }).expect(400)).body.error).toBe('account must be at most 40 characters');
+      expect(await onDisk()).toMatchObject({ home: { account } });
+    });
+
+    // A form that empties the field sends the empty string, not `null` — and the key must leave the document, not sit there as ''.
+    it.each(['', '   '])('clears the stored account on %p, keeping the label', async (account) => {
+      await createApp();
+      await post('/home', { label: 'Max', account: 'me@x' }).expect(200);
+      const res = await post('/home', { account }).expect(200);
+      expect(res.body.home).toMatchObject({ label: 'Max', account: null });
+      expect((await onDisk()) as unknown as { home: unknown }).toHaveProperty('home', { label: 'Max' });
     });
   });
 

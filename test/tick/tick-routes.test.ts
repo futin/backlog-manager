@@ -297,6 +297,12 @@ describe('the tick breaker routes', () => {
       expect((off.body as TicksPayload).config.maxUsage).toBeNull();
     });
 
+    it.each([1, 100])('takes the maxUsage limit %i', async (maxUsage) => {
+      const res = await post((await createApp()).getHttpServer(), { maxUsage }).expect(200);
+      expect((res.body as TicksPayload).config.maxUsage).toBe(maxUsage);
+      expect(readFile()).toMatchObject({ haltAfter: 5, maxUsage });
+    });
+
     it.each([0, 101, 79.5, '80'])('refuses maxUsage %p with a 400 and leaves the file alone', async (bad) => {
       const bytes = readFileSync(file, 'utf8');
       const res = await post((await createApp()).getHttpServer(), { maxUsage: bad }).expect(400);

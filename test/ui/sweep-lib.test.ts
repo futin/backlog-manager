@@ -30,4 +30,10 @@ describe('postSweep', () => {
     answer(409, () => Promise.resolve({ message: 'GitHub is not being polled' }));
     await expect(postSweep('github')).resolves.toMatchObject({ message: 'sweep failed (409)' });
   });
+
+  // The API down or the connection reset: no answer at all, so there is no status to name. Resolved, never rejected — every caller awaits it with no catch.
+  it.each(['github', 'jira', 'gitlab'] as const)('folds a rejected %s fetch into the status-0 `API unreachable` outcome', async (service) => {
+    global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    await expect(postSweep(service)).resolves.toEqual({ ok: false, status: 0, message: 'API unreachable', retryAt: null });
+  });
 });

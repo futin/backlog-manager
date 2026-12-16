@@ -270,6 +270,48 @@ describe('useTrackers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  /*
+   * The two guards between the fetch and the state. Each body below carries a login the probe would print, so a guard that let it through shows as `other`
+   * on screen rather than only as a missing `error`.
+   */
+  describe('an answer that is not a usable payload', () => {
+    function StateProbe() {
+      const { data, error } = useTrackers();
+      return <span data-testid="state">{`${data?.platforms[0]?.login ?? 'none'} ${error ? 'error' : 'fine'}`}</span>;
+    }
+    const other = { ...healthy(), platforms: [{ ...healthy().platforms[0]!, login: 'other' }] };
+    const wrongShaped = () => answer({ platforms: other.platforms });
+    const notOk = () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve(other) } as Response);
+
+    const bads: [string, () => Promise<Response>][] = [
+      ['a wrong-shaped 200', wrongShaped],
+      ['a non-ok status', notOk]
+    ];
+
+    it.each(bads)('treats %s as a failed read, keeping nothing from it and re-arming at one cycle', async (_label, bad) => {
+      fetchMock.mockImplementation(bad);
+      render(<StateProbe />);
+      await flush();
+      expect(screen.getByTestId('state')).toHaveTextContent('none error');
+      await advance(TRACKER_CYCLE_MS - 1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(bads)('keeps the previous answer on screen when the next read is %s', async (_label, bad) => {
+      fetchMock.mockImplementationOnce(() => answer(healthy())).mockImplementation(bad);
+      render(<StateProbe />);
+      await flush();
+      expect(screen.getByTestId('state')).toHaveTextContent('futin fine');
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await flush();
+      expect(screen.getByTestId('state')).toHaveTextContent('futin error');
+    });
+  });
+
   it('refetches on focus and re-arms from that answer', async () => {
     // First answer: stamp 5 s old → deadline 12_500. Second (the focus fetch): stamp 1 s old → deadline 16_500.
     fetchMock

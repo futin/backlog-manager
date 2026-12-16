@@ -352,6 +352,20 @@ describe('Sync now and a row’s sync icon', () => {
     expect(syncNow()).toBeEnabled();
   });
 
+  it('a fetch that rejects reads `API unreachable`, and puts the buttons back to enabled', async () => {
+    let fail: (err: Error) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    renderChip(payload());
+    await user.click(chip());
+    await user.click(syncNow());
+    expect(syncNow()).toBeDisabled();
+    await act(async () => fail(new TypeError('Failed to fetch')));
+    expect(screen.getByText('API unreachable')).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
+    expect(syncNow()).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sync futin/alpha' })).toBeEnabled();
+  });
+
   it('a 409 disables the buttons and puts the server’s sentence in their title', async () => {
     renderChip(payload());
     await user.click(chip());
