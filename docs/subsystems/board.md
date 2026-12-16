@@ -363,8 +363,11 @@ rail appears only with content width set to full. Watchdog renders no wrapper.
   when the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, the number a link-out opened with `rel="noopener noreferrer"`; then the
   facts grid (glyph-labelled cells: Started with the wall and the finish under it, Machine for a remote run, Base · mode with the question mode under it, Cost), the mode and question notes (`mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded
   one), the count pills (the same testids as the chips they replaced), `git merge --no-ff <branch>` per branched item, the items in pipeline order — each with
-  an outcome pill reading its real stage word (`stagePillTone`), its `RowTime` reading, a `stage span · stage span` line, its seven-node `StageTrack`, its usage line, its assumptions under `decide`, and its last verification as a disclosure, open when failed — plus, on a LOCAL run's item with a
-  session id while the dashboard has agents on (`agentsOn`, from `RunsView`'s `useAgents()`), a closed `Subagents` disclosure (`SubagentDisclosure`, #611), kept
+  an outcome pill reading its real stage word (`stagePillTone`), its `RowTime` reading, a `stage span · stage span` line, its seven-node `StageTrack`, its usage line, its assumptions under `decide`, and its last verification as a disclosure, open when failed.
+  Items the run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `lib/run-detail.ts`) are the exception to that order: `notRunLast` moves
+  them below the rest, receded, with a plain `not run` where the other rows read their span line, because at the top with a `queue 43s` they read as items
+  still waiting their turn. On a LOCAL run's item with a
+  session id while the dashboard has agents on (`agentsOn`, from `RunsView`'s `useAgents()`), a closed `Subagents` disclosure (`SubagentDisclosure`, #611) follows, kept
   on an ended item as its post-mortem. Machine time by stage
   for this run alone comes after the items, and the attention entries last of all — an empty attention list is the common case and the chip row already carries
   its count, so the section earns the screen only when it has something in it. Selection is one run across both sheets: the first live run is selected on
@@ -898,5 +901,5 @@ with the failure each one encodes. Not restated here.
     - client/src
     - shared/types.ts
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
 -->

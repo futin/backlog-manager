@@ -4113,8 +4113,9 @@ due every few minutes for as long as the site is configured, and it needs no boa
 board `off` and already swept, and the boards' own states (one that polls, one owed its cold sweep, a forced one) now decide only which board a tick sweeps. An
 unconfigured install makes no call to Atlassian at all — and `unsupported` (a Server/DC site) disarms for good, because no retry will make it Cloud. Compose passes the three keys as
 interpolations with empty defaults, never literals — bug-25's rule, where a literal is an account committed to a public repository. A person's ask is the one
-exception, and only for the board asked about: a board save, or since #472 the chip popover's per-board `now` (`POST /api/jira/boards/sweep`), marks that
-board `forced` — `off` included — which keeps the poller armed until a sweep that includes it lands.
+exception, and only for the board asked about: a board save, or since #472 one board's `now` (`POST /api/jira/boards/sweep`, pressed on the chip popover's
+per-board icon or on the Jira › Board band's `Sync now`), marks that board `forced` — `off` included — which keeps the poller armed until a
+sweep that includes it lands.
 
 **`jira.mjs` goes through the server too, though it could call Jira itself** (Jira phase 4, spec §10). A CLI with the three variables in its environment
 could reach the gateway directly, and it deliberately does not: the server is Jira's ONE caller on this machine, so there is one rate-limit budget, one 429
@@ -5490,5 +5491,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
 -->

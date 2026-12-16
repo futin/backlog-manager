@@ -278,9 +278,12 @@ fresh (`?format=text` for the ticket block), the roots search, the project list,
 filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
 the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
 eighteen guarded POSTs: eight config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
-`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`; since the per-skill model and effort work `/builtin-models`), `/boards/sweep` (the chip's per-board `now`, which writes nothing and asks the poller for a save's sweep),
+`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`; since the per-skill model and effort work `/builtin-models`),
+`/boards/sweep` (one board's `now`, from the chip popover's per-board icon or the Board page band's `Sync now`, which writes nothing and asks the poller for
+a save's sweep),
 `/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
-checks now behind the same 409/429 refusals as the board sweep, `/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
+checks now behind the same 409/429 refusals as the site-wide `/sweep` — `/boards/sweep` has neither,
+`/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
 `/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in `jiraMentionDrafts`, and `/mentions/reply`, which posts it)
 and three writes to Jira itself (since phase 3, `/issue/assign` and `/issue/transition`; since mentions phase 2, the reply comment through `/mentions/reply`), each followed by a re-read of the issue that is spliced into every board cache
 holding it. Since 5a the module also owns `JiraLiveService`, the ticket–session link store (memory, written through to the `jiraLinks` and `jiraLinkPairs` collections) behind the status
@@ -780,5 +783,5 @@ origin guard, the derive-never-accept rule for dispatch, and the watchdog's armi
   sources:
     - server/src
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
 -->

@@ -24,7 +24,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   every `order` update run in one transaction, a document the validator rejects keeps its relative order after the ordered ones, and an order already stored
   writes nothing. A handler runs guard (`SameOriginPostGuard`) → validate (400) → configured (503) → write → re-aim, and config writes stay open under `access:
   unauthorized`, because they touch only the database. A saved board then awaits `boardSaved` (sweeps that board, bounded by `JIRA_SAVE_SWEEP_WAIT_MS`, never
-  rejects, so the route adds no second timer) — and so does `POST /api/jira/boards/sweep` `{ id }`, the chip's per-board `now`, which writes nothing: guard → 400
+  rejects, so the route adds no second timer) — and so does `POST /api/jira/boards/sweep` `{ id }`, one board's `now` (the
+  chip's per-board icon, the Board page band's `Sync now`), which writes nothing: guard → 400
   → 503 → 404 `unknown board` → `boardSaved`, never a second sweep path; a deleted one calls `boardDeleted` and `arm()`; repos and skills re-aim no Jira poller
   work, since no Jira sweep reads them (a repos save only calls `JiraLiveService.reposChanged`, whose `onReposChanged` listeners arm the session reconciler and
   the GitLab poller, which re-derives its mapping from the saved repos; neither is awaited by the save). `repoDefaults` (absolute normalised path → `{ base?,

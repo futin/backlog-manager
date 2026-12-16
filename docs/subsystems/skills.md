@@ -512,5 +512,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
 -->
