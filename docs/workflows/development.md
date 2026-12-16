@@ -20,10 +20,11 @@ cp .env.example .env
 ```
 
 Everything in [`.env.example`](../../.env.example) but `PORT=4322` is commented out and documents its own default — `PORT` is set live, to the same 4322
-`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for six things — moving the host-side
+`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for seven things — moving the host-side
 ports, pointing the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that
 isn't `~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its
-`BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, and giving the GitLab connection its two.
+`BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, giving the GitLab connection its two, and naming this machine (`BM_MACHINE_NAME`, which
+each machine sets in its own board's `.env`, so a PR card can link to the session that opened the PR).
 `BM_AGENTS` is **off** by default, and compose passes it through as
 `${BM_AGENTS:-off}` rather than setting a literal, so that documented default survives the documented quick start. `BM_GITHUB_TOKEN` is passed through the
 same way (`${BM_GITHUB_TOKEN:-}`), because a literal there would be a token committed to the repo; absent is a supported state, and the poller stays disarmed.
