@@ -29,46 +29,67 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  *
  * The Reset button's two guards are this component's own, not the hook's. `useTicks.reset` is a bare awaited call; a double-click would fire two POSTs
  * (two stamps, `max(now, newest at)` each) unless the button is closed before the first settles — and `disabled` alone is a re-render away, so the in-flight
- * set is a REF read synchronously by the handler, with state only to draw the disabled button. `saveError` is hook-wide (one slot for both writes), so the
- * component remembers which root it last asked to reset and shows the error under THAT row alone; every other row stays quiet about a refusal that was not
- * theirs.
+ * set is a REF read synchronously by the handler, with state only to draw the disabled button. A refusal is shown under the row it belongs to and no other,
+ * so the component keeps one error per root, written from each call's OWN answer (`reset` resolves to its error, or `null`). The hook-wide `saveError` cannot
+ * do that (#808): it is one slot for both writes, so with two Resets in flight the first to fail lands under whichever row was clicked last — and the Settings
+ * card is now its only reader.
  *
  * Every row, figure and sheet is drawn from ONE payload, so a figure and the rows under it cannot disagree. The 24 h figure is the one reading that moves
  * with no new payload (a tick ages out of the window), so the clock is enabled at a minute — the cadence the figure's own resolution deserves.
  */
 export function TickMonitor() {
   const { zone } = useTimeZone();
-  const { data, error, saveError, reset } = useTicks({ live: true });
+  const { data, error, reset } = useTicks({ live: true });
   const now = useNow(true, 60_000);
 
   // Synchronous guard first, drawn state second — see the header for why one cannot stand in for the other.
   const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [lastReset, setLastReset] = useState<string | null>(null);
+  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
+
+  /** Keyed by root, so each call writes only its own row: cleared before the await (a retry must not sit under its last attempt's message, the posture
+   *  `useTicks`' `write` has), then set or cleared from what THIS call answered — in whatever order two calls settle. */
+  function setFailure(root: string, failure: string | null): void {
+    setFailures((prev) => {
+      if (failure === null && !prev.has(root)) return prev;
+      const next = new Map(prev);
+      if (failure === null) next.delete(root);
+      else next.set(root, failure);
+      return next;
+    });
+  }
 
   async function onReset(root: string): Promise<void> {
     if (inFlight.current.has(root)) return;
     inFlight.current.add(root);
     setPending(new Set(inFlight.current));
-    setLastReset(root);
+    setFailure(root, null);
     try {
-      await reset(root);
+      setFailure(root, await reset(root));
     } finally {
       inFlight.current.delete(root);
       setPending(new Set(inFlight.current));
     }
   }
 
-  // `useTicks` never throws — a failed first GET lands in `error` and leaves `data` null. There is nothing honest to draw from that: a page of "none halted"
-  // would tell someone the breaker is quiet when this tab could not reach the server. The band stays, because the page still has to say which page it is.
+  // `useTicks` never throws, and `data` is null in two states told apart by `error` alone (#808, the reading #644 gave the Settings cards): the first GET
+  // still out, which is loading, and a first GET that failed, which lands in `error`. There is nothing honest to draw from either: a page of "none halted"
+  // would tell someone the breaker is quiet when this tab has no reading. But only the second is an outage — saying "could not reach" while the first read is
+  // merely in flight reported a false one on every mount. The band stays, because the page still has to say which page it is.
   if (data === null) {
     return (
       <div className="watchdog-monitor" data-testid="tick-monitor">
         <Band title="Runs · Ticks" />
         <Sheet>
-          <span className="watchdog-hint" data-testid="tick-unreachable">
-            Could not reach the tick history{error ? ` — ${error}` : ''}. This page will fill in once the API answers <code>GET /api/ticks</code> again.
-          </span>
+          {error === null ? (
+            <span className="watchdog-hint" data-testid="tick-loading">
+              Loading the tick history…
+            </span>
+          ) : (
+            <span className="watchdog-hint" data-testid="tick-unreachable">
+              Could not reach the tick history — {error}. This page will fill in once the API answers <code>GET /api/ticks</code> again.
+            </span>
+          )}
         </Sheet>
       </div>
     );
@@ -138,7 +159,7 @@ export function TickMonitor() {
                   key={p.root}
                   project={p}
                   pending={pending.has(p.root)}
-                  failure={lastReset === p.root ? saveError : null}
+                  failure={failures.get(p.root) ?? null}
                   onReset={() => void onReset(p.root)}
                 />
               ))}
