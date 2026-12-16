@@ -242,6 +242,19 @@ describe('the popover', () => {
     expect(syncNow()).toBeEnabled();
   });
 
+  it('a fetch that rejects reads `API unreachable`, and puts Sync now back to enabled', async () => {
+    let fail: (err: Error) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    renderChip(status());
+    await user.click(chip());
+    await user.click(syncNow());
+    expect(syncNow()).toBeDisabled();
+    await act(async () => fail(new TypeError('Failed to fetch')));
+    expect(screen.getByText('API unreachable')).toBeInTheDocument();
+    expect(reloadMock).not.toHaveBeenCalled();
+    expect(syncNow()).toBeEnabled();
+  });
+
   it('a 409 disables Sync now and puts the server’s sentence in its title', async () => {
     renderChip(status());
     await user.click(chip());

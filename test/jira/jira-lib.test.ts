@@ -21,6 +21,7 @@ import {
   issueDatesLine,
   sortForBoard,
   priorityTone,
+  typeKind,
   typeTone,
   statusTone
 } from '../../client/src/lib/jira';
@@ -2424,6 +2425,21 @@ describe('card tone helpers', () => {
     expect(typeTone({ name: 'Task', level: 0, subtask: false })).toBe('neutral');
     expect(typeTone({ name: 'Bug', level: -1, subtask: true })).toBe('neutral');
     expect(typeTone({ name: 'Story', level: 1, subtask: false })).toBe('neutral');
+  });
+
+  // `typeTone` folds three of these five to `neutral`, so only this table sees which glyph `JiraTypeIcon` draws for them.
+  it.each<[string, { name: string; level: number; subtask: boolean }, ReturnType<typeof typeKind>]>([
+    ['Jira’s own flag, before the name', { name: 'Bug', level: -1, subtask: true }, 'subtask'],
+    ['the flag before the level too', { name: 'Epic', level: 1, subtask: true }, 'subtask'],
+    ['level 1, an epic', { name: 'Epic', level: 1, subtask: false }, 'high'],
+    ['level 1 before the name', { name: 'Story', level: 1, subtask: false }, 'high'],
+    ['anything above an epic', { name: 'Initiative', level: 2, subtask: false }, 'high'],
+    ['a bug by name, any case', { name: 'BUG', level: 0, subtask: false }, 'bug'],
+    ['a story by name, any case', { name: 'story', level: 0, subtask: false }, 'story'],
+    ['a task', { name: 'Task', level: 0, subtask: false }, 'task'],
+    ['a type a team named', { name: 'Spike', level: 0, subtask: false }, 'task']
+  ])('typeKind: %s', (_label, type, kind) => {
+    expect(typeKind(type)).toBe(kind);
   });
 
   it('statusTone maps the three categories to the three column slugs', () => {

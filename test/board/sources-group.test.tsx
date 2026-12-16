@@ -505,6 +505,19 @@ describe('the foot: Last read and Read again', () => {
     expect(jiraReload).toHaveBeenCalledTimes(1);
   });
 
+  it('says `API unreachable`, still reloads, and enables Read again, when a sweep’s fetch rejects', async () => {
+    await renderWithStub();
+    const answered = global.fetch;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/jira/sweep') ? Promise.reject(new TypeError('Failed to fetch')) : answered(input, init)
+    ) as unknown as typeof fetch;
+    await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('API unreachable');
+    expect(jiraReload).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled());
+  });
+
   it('adds no notice when only the GitLab sweep answers 409 (not armed)', async () => {
     await renderWithStub({ gitlab: 409 });
     await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
