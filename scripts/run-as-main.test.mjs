@@ -22,7 +22,8 @@ after(() => fs.rmSync(work, { recursive: true, force: true }))
 const PROBE = path.join(work, 'probe.test.mjs')
 fs.writeFileSync(PROBE, "import { test } from 'node:test'\ntest('probe-through-a-link', () => {})\n")
 
-// `sync-plugin.mjs` is the eleventh copy and has no row: its main() reinstalls the plugin, so no test may ever start it. The source guards below are its coverage.
+// `sync-plugin.mjs` is the eleventh copy and has no row: started as a process its main() reinstalls the plugin, so no test may ever start it that way — its
+// `sync-plugin.test.mjs` calls main() directly with a fake `claude` instead. The source guards below are its isMain coverage.
 const ROWS = [
   { script: 'skills/backlog/tools/backlog.mjs', args: ['zzz-nope'], status: 1, output: 'unknown command: zzz-nope' },
   { script: 'skills/backlog-orchestrate/tools/orchestrate.mjs', args: ['zzz-nope'], status: 1, output: 'unknown command: zzz-nope' },

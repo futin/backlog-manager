@@ -1006,6 +1006,7 @@ test('record refuses a candidate whose kind is outside the three', (t) => {
   const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
   assert.equal(r.status, 1);
   assert.ok(r.stderr.includes('refactor'), r.stderr);
+  assert.deepEqual(fs.readdirSync(fx.retro), []);
 });
 
 test('record refuses a missing input path', (t) => {
@@ -1190,4 +1191,37 @@ test('a sweep larger than the pipe buffer arrives whole', (t) => {
   assert.ok(r.stdout.length > 65536, `only ${r.stdout.length} bytes reached the pipe`);
   const sweep = JSON.parse(r.stdout);
   assert.equal(sweep.items.length, 300);
+});
+
+// #809: validateLabels' shape refusals, none of which any case ran. `[]` is the sharp one — `typeof [] === 'object'`, so it used to pass the first guard
+// and write a zero-label record.
+test('record refuses a labels file whose shape is wrong — top level, reviews, candidates, one candidate — and writes nothing', (t) => {
+  const fx = retroFixture(t);
+  const inputs = recordInputs(t);
+  const cases = [
+    ['labels an array', [], 'labels must be an object'],
+    ['labels a string', 'x', 'labels must be an object'],
+    ['labels null', null, 'labels must be an object'],
+    ['reviews an array', { reviews: [], candidates: [] }, 'labels.reviews must be an object keyed by review file'],
+    ['reviews a string', { reviews: 'x', candidates: [] }, 'labels.reviews must be an object keyed by review file'],
+    ['candidates an object', { reviews: {}, candidates: {} }, 'labels.candidates must be an array'],
+    ['candidates a string', { reviews: {}, candidates: 'x' }, 'labels.candidates must be an array'],
+    ['a candidate a string', { reviews: {}, candidates: ['x'] }, 'labels.candidates[0] is not an object'],
+    ['a candidate null', { reviews: {}, candidates: [null] }, 'labels.candidates[0] is not an object']
+  ];
+  for (const [label, labels, needle] of cases) {
+    fs.writeFileSync(inputs.labels, JSON.stringify(labels));
+    const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+    assertRecordRefused(fx, r, needle, label);
+  }
+});
+
+test('record refuses a missing or unreadable --report and writes nothing', (t) => {
+  const fx = retroFixture(t);
+  const inputs = recordInputs(t);
+  const left = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels);
+  assertRecordRefused(fx, left, '--report is required', 'no --report');
+  const gone = path.join(inputs.dir, 'no-report.md');
+  const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', gone);
+  assertRecordRefused(fx, r, `cannot read --report ${gone}`, 'unreadable --report');
 });

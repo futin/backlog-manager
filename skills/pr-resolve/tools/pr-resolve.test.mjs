@@ -76,6 +76,11 @@ test('takeLock: stale by age at the 3 h boundary', (t) => {
   fs.rmSync(file);
   lockAt(dir, 's1', NOW - H + 1000);
   assert.deepEqual(takeLock(file, { sessionId: 's2', now: NOW, reclaim: null }), { taken: false });
+  // Exactly 3 h is still live: stale is strictly OLDER than the ttl, so a `>=` would take over a resolve's lock at its boundary.
+  fs.rmSync(file);
+  lockAt(dir, 's1', NOW - H);
+  assert.deepEqual(takeLock(file, { sessionId: 's2', now: NOW, reclaim: null }), { taken: false });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).sessionId, 's1');
 });
 
 test('takeLock: reclaim matches the recorded session; a null never matches', (t) => {
@@ -118,13 +123,29 @@ test('claimStale: a newer lock written after the judge is restored, not claimed'
 test('releaseLock removes only the matching session (null matches null)', (t) => {
   const dir = tmp(t);
   const file = lockAt(dir, 's1', NOW);
-  releaseLock(file, 's2');
+  assert.equal(releaseLock(file, 's2'), false);
   assert.equal(fs.existsSync(file), true);
-  releaseLock(file, 's1');
+  assert.equal(releaseLock(file, 's1'), true);
   assert.equal(fs.existsSync(file), false);
   lockAt(dir, null, NOW);
-  releaseLock(file, null);
+  assert.equal(releaseLock(file, null), true);
   assert.equal(fs.existsSync(file), false);
+});
+
+// The two refusals before the session check: no lock to release, and a lock nobody can read. A corrupt lock is left byte-identical — it may be a
+// successor's half-written `wx` create, which `takeLock` judges by mtime, and deleting it would free the PR under a live resolve.
+test('releaseLock answers false for a missing lock and for an unparseable one, which it leaves in place', (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'locks', 'x.lock');
+  assert.equal(releaseLock(file, 's1'), false);
+  assert.equal(fs.existsSync(file), false);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const raw of ['garbage', '{"sessionId":', 'null', '"s1"']) {
+    fs.writeFileSync(file, raw);
+    assert.equal(releaseLock(file, 's1'), false, raw);
+    assert.equal(releaseLock(file, null), false, raw);
+    assert.equal(fs.readFileSync(file, 'utf8'), raw, raw);
+  }
 });
 
 test('writeOutcome writes the exact shape and leaves no temp file', (t) => {
