@@ -163,9 +163,18 @@ export function readSettings(settingsPath = SETTINGS) {
 // The installed record is the only thing that knows where the copy landed
 // and which commit it came from; neither is reconstructable from the repo
 // once the two have drifted.
+//
+// A malformed file is NOT the missing-file case: answering undefined would send main() to "not installed — run claude plugin install", which is false
+// and would hide a corrupt record behind a reinstall. It throws naming the file instead, so the sync stops with a line that says what to look at.
 export function readInstall(installedPath = INSTALLED) {
   if (!existsSync(installedPath)) return undefined;
-  const entries = JSON.parse(readFileSync(installedPath, 'utf8'))?.plugins?.[PLUGIN_ID];
+  let record;
+  try {
+    record = JSON.parse(readFileSync(installedPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`${installedPath} is not valid JSON (${error.message}) — fix or restore it, then run this again`);
+  }
+  const entries = record?.plugins?.[PLUGIN_ID];
   if (!Array.isArray(entries)) return undefined;
   return entries.find((entry) => entry.scope === 'user') ?? entries[0];
 }
@@ -222,16 +231,26 @@ export function pruneOldVersions(installPath, keptVersion) {
   return removed;
 }
 
-function main() {
-  const install = readInstall();
+// Every outside effect main() has — the installed record, the settings file, the repo it measures, git and the `claude` CLI — is a parameter with the real
+// one as its default, and main() answers an exit code instead of calling process.exit. That is what lets sync-plugin.test.mjs drive the whole sequence
+// (uninstall then install, the recovery message when the install fails in between, the post-install drift check) against a throwaway repo and a fake
+// `claude`: without it the only way to run main() was to really reinstall this machine's plugin, so no test ever did and only the helpers were pinned.
+export function main({
+  installedPath = INSTALLED,
+  settingsPath = SETTINGS,
+  repoRoot = REPO_ROOT,
+  git: runGit = (args) => git(args, repoRoot),
+  claude = (args) => execFileSync('claude', args, { stdio: 'inherit' })
+} = {}) {
+  const install = readInstall(installedPath);
   if (!install) {
     console.error(`${PLUGIN_ID} is not installed. Install it once, then this script keeps it current:`);
     console.error(`  claude plugin install ${PLUGIN_ID}`);
-    process.exit(1);
+    return 1;
   }
 
-  const head = git(['rev-parse', 'HEAD']);
-  const repoDigests = publishedDigests(REPO_ROOT, { tracked: true });
+  const head = runGit(['rev-parse', 'HEAD']);
+  const repoDigests = publishedDigests(repoRoot, { tracked: true });
   const drifted = driftedPaths(repoDigests, publishedDigests(install.installPath));
 
   if (drifted.length === 0 && install.gitCommitSha === head) {
@@ -239,7 +258,7 @@ function main() {
     // tree" — was true and read as "the install is current", which is how an
     // install with no agents/ at all went unnoticed through repeated syncs.
     console.log(`in sync — installed v${install.version} is ${head.slice(0, 7)}, same ${PUBLISHED_PATHS.join(', ')} as the working tree`);
-    return;
+    return 0;
   }
 
   console.log(
@@ -251,17 +270,17 @@ function main() {
   // origin is the marketplace's actual source, so its idea of main is what
   // gets installed. Fetch before comparing or a stale ref makes a pushed
   // tree look unpushed.
-  git(['fetch', '--quiet', 'origin', 'main']);
+  runGit(['fetch', '--quiet', 'origin', 'main']);
   const blocker = publishBlocker({
-    dirty: git(['status', '--porcelain', '--', ...PUBLISHED_PATHS])
+    dirty: runGit(['status', '--porcelain', '--', ...PUBLISHED_PATHS])
       .split('\n')
       .filter(Boolean),
-    ahead: Number(git(['rev-list', '--count', 'origin/main..HEAD'])),
-    behind: Number(git(['rev-list', '--count', 'HEAD..origin/main']))
+    ahead: Number(runGit(['rev-list', '--count', 'origin/main..HEAD'])),
+    behind: Number(runGit(['rev-list', '--count', 'HEAD..origin/main']))
   });
   if (blocker) {
     console.error(blocker);
-    process.exit(1);
+    return 1;
   }
 
   // Before anything is removed, not after: the actionable line has to be
@@ -269,14 +288,14 @@ function main() {
   // aborting here is fine, but this check must never be able to abort between
   // the uninstall and the install, the one window that leaves the machine with
   // no plugin at all.
-  const undeclared = missingSparsePaths(readSettings());
+  const undeclared = missingSparsePaths(readSettings(settingsPath));
   if (undeclared.length > 0) {
-    console.warn(`warning: ${SETTINGS} declares this marketplace without ${undeclared.join(', ')} —`);
+    console.warn(`warning: ${settingsPath} declares this marketplace without ${undeclared.join(', ')} —`);
     console.warn(`  extraKnownMarketplaces.${MARKETPLACE}.source.sparsePaths`);
     console.warn('  the install will come up short of the repo until those are added there.');
   }
 
-  const run = (args) => execFileSync('claude', args, { stdio: 'inherit' });
+  const run = claude;
   run(['plugin', 'marketplace', 'update', MARKETPLACE]);
 
   // Not `plugin update`: that compares the version in plugin.json and stops
@@ -298,10 +317,10 @@ function main() {
     throw error;
   }
 
-  const after = readInstall();
+  const after = readInstall(installedPath);
   if (!after) {
     console.error('the plugin is no longer installed after the update');
-    process.exit(1);
+    return 1;
   }
   const afterDigests = publishedDigests(after.installPath);
   const stillDrifted = driftedPaths(repoDigests, afterDigests);
@@ -319,7 +338,7 @@ function main() {
       console.error(
         `\n${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} absent from the install entirely, which is the sparse checkout, not this sync. Add ${absent.length === 1 ? 'it' : 'them'} here:`
       );
-      console.error(`  ${SETTINGS} → extraKnownMarketplaces.${MARKETPLACE}.source.sparsePaths`);
+      console.error(`  ${settingsPath} → extraKnownMarketplaces.${MARKETPLACE}.source.sparsePaths`);
       console.error(
         'Not known_marketplaces.json — that file is a cache reconciled from the above on the next session start, so an edit to it is reverted (and is itself what triggers the revert).'
       );
@@ -330,13 +349,14 @@ function main() {
       // overwrite in place. When it doesn't, a version bump is the lever.
       console.error('the install carries every published path but not the current bytes — a version bump in plugin.json is the lever.');
     }
-    process.exit(1);
+    return 1;
   }
 
   console.log(`installed v${after.version} @ ${after.gitCommitSha?.slice(0, 7) ?? '?'} → ${after.installPath} (${du(after.installPath)})`);
   const removed = pruneOldVersions(after.installPath, after.version);
   if (removed.length > 0) console.log(`pruned ${removed.length} stale copy/copies: ${removed.join(', ')}`);
   console.log('restart Claude Code for the new skills to load');
+  return 0;
 }
 
 // Twin of `isMain` in `skills/backlog/tools/backlog.mjs`, which carries the reasoning; `scripts/run-as-main.test.mjs` pins every copy.
@@ -352,9 +372,9 @@ function isMain(url) {
 // anything as a side effect.
 if (isMain(import.meta.url)) {
   try {
-    main();
+    process.exitCode = main();
   } catch (error) {
     console.error(error.message);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

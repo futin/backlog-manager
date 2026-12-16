@@ -283,7 +283,9 @@ function readJsonInput(file, flag) {
 // key, because a session that has to guess which of forty labels was wrong
 // will re-run the whole retro rather than look.
 function validateLabels(labels) {
-  if (!labels || typeof labels !== 'object') throw new RetroError('labels must be an object', 1);
+  // `Array.isArray` because `typeof [] === 'object'`: a `--labels` file holding `[]` got past this guard and fell through to the `?? {}` / `?? []` defaults
+  // below, writing a zero-label record where this refusal was meant.
+  if (!labels || typeof labels !== 'object' || Array.isArray(labels)) throw new RetroError('labels must be an object', 1);
   const reviews = labels.reviews ?? {};
   if (typeof reviews !== 'object' || Array.isArray(reviews)) {
     throw new RetroError('labels.reviews must be an object keyed by review file', 1);
