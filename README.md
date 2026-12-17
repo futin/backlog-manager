@@ -297,26 +297,27 @@ Five sections behind a side rail, each loaded on first visit. A source's section
 - **Files** and **GitHub** — a Board and an Archive per source. The Board is four kanban columns by type; a card carries its derived state (groomed, claimed, in
   review, queued for a run) and the one action it allows. A filter picks out the plans a tick groomed that wait for a person's approval (`plan-review`); a
   tracker plan is approved from its modal, a files plan by a prompt the modal copies. Items untouched for 30 days move to Archive on their own ([what leaves the
-  Board](docs/subsystems/board.md#what-leaves-the-board)). - **GitHub › PRs** — every open pull request on the registered GitHub repos, as a List grouped by
-  next move (Ready to merge, Needs you, Update, In motion, Parked) or a Card per repo. Each row carries a Checks, Review, Base, Merge track and one split button
-  whose main half is its next move (merge, auto-merge, update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no
-  confirm. **Resolve conflicts** starts a `pr-resolve` session that merges the base in and pushes, or stops and says which files need a person. Refresh chips
-  re-read GitHub at once; GitHub › Settings holds each repo's sync interval ([the PRs page](docs/subsystems/board.md)). - **Jira** — drawn only while the three
-  `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or
-  lift it with Space); Setup holds the boards, the repositories each project maps to, the skills a Run or a merge request's review can start (each with an
-  optional model and effort the launch sheet preselects), and the launch default (permission). A card's Run ▾ opens a menu of skills, and a pick starts a
-  session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket,
-  Delivery, Agent, Children & comments), in a modal or on a full ticket page whose address you can reload or share. Board's view switch draws the same tickets
-  as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before finishing** switch (on by default) reviews its commit
-  against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions of you: dismiss one, or draft a reply with a read-only
-  session, edit it and post it. With GitLab connected, a ticket's Delivery tab draws one row per target branch, each with its merge requests and the Pushed → MR
-  open → Review → Pipeline → Merged track, and a **Request review** or **Fix review** button that opens the launch sheet for a session on the merge request's
-  CodeRabbit review; `Review ▾` on an open MR offers your review skills instead. - **Runs** — History (live and finished orchestrator runs, their cost, time and
-  rework, with pause, resume and stop), Watchdog (the sweeper that resumes a crashed run), Ticks (each project's tick record, its halt, and its Reset) and
-  Settings (the orchestrator's launch defaults, the watchdog policy, the backlog tick's caps and the plugins an orchestrator run's sessions keep). While the
-  Claude usage limit is hit, orchestrator runs, the watchdog and scheduled ticks hold until it resets, and the page says when the hold ends. - **Settings** —
-  General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and the reviewer's
-  model and effort) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
+  Board](docs/subsystems/board.md#what-leaves-the-board)).
+- **GitHub › PRs** — every open pull request on the registered GitHub repos, as a List grouped by next move (Ready to merge, Needs you, Update, In motion,
+  Parked) or a Card per repo. Each row carries a Checks, Review, Base, Merge track and one split button whose main half is its next move (merge, auto-merge,
+  update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no confirm. **Resolve conflicts** starts a `pr-resolve`
+  session that merges the base in and pushes, or stops and says which files need a person. Refresh chips re-read GitHub at once; GitHub › Settings holds each
+  repo's sync interval ([the PRs page](docs/subsystems/board.md)).
+- **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
+  the repositories each project maps to, the skills a Run or a merge request's review can start (each with an optional model and effort the launch sheet preselects), and the launch default (permission).
+  A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
+  Children & comments), in a modal or on a full ticket page whose address you can reload or share.
+  Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before
+  finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions
+  of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab draws one row per
+  target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix review** button
+  that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills instead.
+- **Runs** — History (live and finished orchestrator runs, their cost, time and rework, with pause, resume and stop), Watchdog (the sweeper that resumes a
+  crashed run), Ticks (each project's tick record, its halt, and its Reset) and Settings (the orchestrator's launch defaults, the watchdog policy, the backlog
+  tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and
+  scheduled ticks hold until it resets, and the page says when the hold ends.
+- **Settings** — General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and
+  the reviewer's model and effort) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
 
 Two chips sit above the well while a source is connected: the GitHub poller's status pill, and Jira's. A version chip at the foot of the rail opens a
 **What's new** drawer with every release ([releases](docs/subsystems/releases.md)).

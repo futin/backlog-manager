@@ -145,11 +145,13 @@ on purpose, each copy naming its original and pinned by its own tool's suite. No
 the linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, never "`.git` is a file"), `orchestrate.mjs` and `retro.mjs` each carry
 `orchHome()` and `projectDir()` (`tick.mjs` a third copy), `orchestrate.mjs` and `jira.mjs` each carry `ensureExcludeLines`, and `jira.mjs` carries Tables A and
 B (`branchNameProblem`, `branchCarriesKey`) whose other home is `shared/jira-branch.ts`, which the server and the client import and no skill can —
-`jira.test.mjs` pins the same rows as `test/jira/jira-branch.test.ts` — and a copy of `backlog.mjs`'s `apiRequest`, its API deadline included (#643). One helper
-crosses every border but one: `isMain`, the run-as-main guard, which compares `process.argv[1]` and `import.meta.url` through `realpathSync` so a script started
-through a symlinked path still runs `main()` instead of exiting `0` having done nothing (#453). `backlog.mjs`'s copy carries the reasoning; every other CLI, and
-`scripts/sync-plugin.mjs`, `ci-scope.mjs`, `tailnet.mjs` and `test-tmpdir.mjs`, carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs` rather than
-by their own suites. `tick.mjs` has none: it calls `main` unguarded.
+`jira.test.mjs` pins the same rows as `test/jira/jira-branch.test.ts` — and a copy of `backlog.mjs`'s `apiRequest`, its API deadline included (#643).
+`retro.mjs` has no discriminator at all — it needs no git root, because its subject is every project at once — and `backlog.mjs` has neither path helper,
+because the run-state directory is none of its business. One helper crosses every border but one: `isMain`, the run-as-main guard, which compares
+`process.argv[1]` and `import.meta.url` through `realpathSync` so a script started through a symlinked path still runs `main()` instead of exiting `0` having
+done nothing (#453). `backlog.mjs`'s copy carries the reasoning; every other CLI, and `scripts/sync-plugin.mjs`, `ci-scope.mjs`, `tailnet.mjs` and
+`test-tmpdir.mjs`, carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs` rather than by their own suites. `tick.mjs` has none: it calls `main`
+unguarded.
 
 #### `backlog.mjs`'s two modes (task-46, spec §6.5)
 
