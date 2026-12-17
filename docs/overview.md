@@ -132,7 +132,8 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
   imports the old settings files once at first boot. Not an outbound-calling module; the server boots without it. → [docs/subsystems/api.md](subsystems/api.md#database--the-state-store).
 - **`settings/`** — `GET` and a guarded `POST /api/settings/timezone`, the reader and writer of the `timezone` setting, the zone every clock, day group
   and date on the board is drawn in (#241). The server only stores, validates and canonicalises the IANA id; it never formats a date itself. Not an
-  outbound-calling module. Beside it, `GET` and a guarded `POST /api/settings/review`, the reader and writer of `settings/review.json` — which model and
+  outbound-calling module. Beside it, `GET` and a guarded `POST /api/settings/table-columns`, the reader and writer of the `table-columns` setting, the resizable
+  board tables' saved column widths (a read that degrades to `{}`). And `GET` and a guarded `POST /api/settings/review`, the reader and writer of `settings/review.json` — which model and
   effort review a change, read by `review.mjs` too. And `GET` and a guarded `POST /api/settings/headless`, the reader and writer of `settings/headless.json`,
   the orchestrator's plugin allowlist, read by `orchestrate.mjs` too.
 - **`static.ts` / `security.ts` / `allowed-hosts.ts`** — the built client is served only if it was built; the served build carries a CSP whose `script-src` pins
@@ -210,7 +211,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   `lookout-widgets`, no actions), `releases/` (`GET /api/releases`, this checkout's release tags for the rail's version chip — read-only, git only — not an
   outbound-calling module), `tick/` (`tick.json`'s reader/writer and the three `/api/ticks` routes — read-only on `~/.backlog-manager/tick/`, not an
   outbound-calling module either), `settings/` (the `timezone` setting's reader/writer and `GET`/`POST /api/settings/timezone`, the board's one shared
-  time zone, `settings/review.json`'s through `GET`/`POST /api/settings/review`, the reviewer, and `settings/headless.json`'s through
+  time zone, the `table-columns` setting's through `GET`/`POST /api/settings/table-columns`, the saved column widths, `settings/review.json`'s through `GET`/`POST /api/settings/review`, the reviewer, and `settings/headless.json`'s through
   `GET`/`POST /api/settings/headless`, the orchestrator's plugin allowlist),
   `registry/`, `static.ts` (serves `client/dist` only when built), `security.ts`, `allowed-hosts.ts` (the Host allowlist every
   route is gated by), `origin.guard.ts` (`SameOriginPostGuard`, the content-type and origin check every module's POSTs carry),

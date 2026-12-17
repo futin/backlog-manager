@@ -807,6 +807,11 @@ The sheet needed no change to follow: its `uncommitted` column already renders n
 - `hooks/TimeZoneContext.tsx` (#241) — `TimeZoneProvider`, the shell's one read of `GET /api/settings/timezone` (through `useRefreshing` with no `armed`: mount
   and window focus, never a poll — the value changes on a person's pick), and `useTimeZone()`: `{ zone, stored, browser, save, saveError }`, `zone` being
   `stored ?? browser`. A component mounted without the provider reads the browser's zone, which is what the jsdom suites rely on.
+- `hooks/TableColumnsContext.tsx` and `hooks/useResizableTable.ts` (§8.12) — `TableColumnsProvider`, the shell's one read of `GET /api/settings/table-columns` (mount only,
+  no focus refetch, so a late answer cannot overwrite a drag in progress; a failed read leaves `{}`) with a `save` that updates state at once and queues
+  `POST /api/settings/table-columns` per table in call order; and `useResizableTable(tableId, drawnKeys)`, which every board `<table>` draws its headers through
+  — `tableProps`, `headerProps(key)` (`data-col`, the column's label as the header's accessible name, the applied width) and `handle(key)` (a `ResizeHandle`, none on
+  the last drawn column or in a narrow viewport). The registry of columns, floors and defaults is `shared/table-columns.ts`, which the server validates against too.
 - `lib/coalesced-poll.ts` and `hooks/useCoalescedFetch.ts` (#277) — the one home of poll scheduling for `useAgents`, `useBoard`, `useOrchestratorRuns`,
   `useWatchdog`, `useTicks`, `useOrchestratorArchive`, `useJiraSessions`, `useMachines`, `usePullRequests`, `useGitlab` and `useSubagents` (all through
   `useRefreshing`, below), and of `useJiraBoard` directly:
