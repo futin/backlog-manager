@@ -25,10 +25,15 @@
 - Accessible name `Resize {label} column`; `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` = width.
 - Keyboard step 8 px, Shift 32 px; keyboard save 500 ms after the last key; pointer save on `pointerup`; no POST when the width did not change.
 - Reset (double-click, Delete, Backspace) is whole-table: POST `widths: null`.
-- Handle look: 8 px hit area centred on the cell's right border, full height, `cursor: col-resize`; nothing at rest; 2 px `--ink3` line on hover/drag;
-  focus uses the board's focus ring (`outline: 2px solid var(--ink3)` as `styles.css`'s other `:focus-visible` rules).
+- Handle look: 8 px hit area flush INSIDE the header cell's right edge (`right: 0`, not overhanging — the Runs `th`s clip with `overflow: hidden` once resized),
+  full height, `cursor: col-resize`; nothing at rest; 2 px `--ink3` line at the cell's right edge on hover/drag; on `:focus-visible` the board's ring —
+  `outline: 2px solid var(--cyan); outline-offset: 1px`, the values of `styles.css:1110-1112`, stated on `.ui-resize-handle:focus-visible` (that `:where`
+  list does not include `[role=separator]`). The handle is `position: absolute`; its containing block is the `th`: the Jira `th`s get `position: relative`,
+  the Runs `th`s keep their `position: sticky` (`styles.css:3117-3118`), which is already a containing block — never override it.
 - Every new component cites its `.claude/DESIGN.md` subsection in a header comment; a shared look lives in `client/src/components/ui/` (`.claude/rules/board.md`).
-- Comments: one sentence on why, wrapped at 160 columns.
+- Comments follow `CLAUDE.md`'s convention (why, at the file's existing density), wrapped at 160 columns.
+- Test runs: touched suites plus `test/guards`, and `grep -l <symbol> test/` for each shared symbol a task adds a caller of (`CLAUDE.md` "Touched includes the
+  source guards"); never the full `pnpm test` locally — CI runs it.
 
 ## Review Focus
 
@@ -37,7 +42,7 @@
    so the POST is never a silent 400.
 3. **Double-click on a handle**: the two clicks POST nothing; only the reset `null` goes out.
 4. **Stored entry missing a key** (a column added later) or naming an unknown table: ignored, CSS layout drawn, no crash.
-5. **Two tables saved concurrently**: the server's `apply` keeps the other table's entry.
+5. **Two tables saved concurrently**: the server's `apply` keeps the other table's entry (both POSTs in flight at once).
 
 ---
 
@@ -109,18 +114,23 @@ All floors not listed are 40.
   - `table-columns.controller.test.ts` (real `AppModule`, test Mongo):
     - GET with no document → 200 `{}`.
     - POST valid `runs-watchdog` entry → 200 whole value containing it; a following GET returns the same.
-    - POST `jira-issues` entry, then POST `runs-watchdog` entry → GET holds both (Review Focus 5).
+    - POST `jira-issues` entry and POST `runs-watchdog` entry sent together with `Promise.all` → both 200 (or one 409 that a retry clears) and GET holds both
+      (Review Focus 5).
+    - Repository unit case: `writeTable('runs-watchdog', w)` over a stored value already holding a `jira-issues` entry keeps that entry — the merge lives in
+      `apply`, not outside it.
     - POST `{ tableId: 'runs-watchdog', widths: null }` after saving it → entry gone, others kept.
     - POST invalid (missing key) → 400 `{ error: 'invalid table columns' }` and the stored document is unchanged.
     - POST without same-origin headers → refused by the guard exactly as the timezone suite asserts.
-    - Mongo down (`withMongoDown`): GET → 200 `{}`; POST → 503 `{ error: 'database unavailable' }`.
+    - Mongo down (`withMongoDown`): GET → 200 `{}` with nothing logged; POST → 503 `{ error: 'database unavailable' }`.
+    - A non-outage read failure (stub `TableColumnsRepository.read` to throw a plain `Error` twice) → GET 200 `{}` both times, logged exactly once.
     - A stored value that is not an object (seed `'garbage'` via `seedStore`) → GET answers `{}`.
 - [ ] **Step 2: Run** `pnpm test:jest test/server/table-columns.controller.test.ts test/server/timezone-config.test.ts test/guards/test-mongo.test.ts` — expect FAIL.
 - [ ] **Step 3: Implement.** Repository mirrors `timezone.repository.ts`: registers `settingsImporter({ store: 'table-columns', id: 'table-columns', file: () =>
   tableColumnsFile(), badRule: 'empty', parse: parseJsonObject, model })`. `read()` returns the stored object or `{}` for any non-object.
   `writeTable` calls `settings.update('table-columns', apply)` where `apply` is a pure function of the raw value that copies the other tables' entries and sets
-  or deletes this one. Controller GET catches only `DatabaseUnavailableError` → `{}`, logging once per outage (the decoration rule in
-  `.claude/rules/database.md`); POST lets every error propagate. Header comments cite the spec and the database rule.
+  or deletes this one. Controller GET is a decoration (`.claude/rules/database.md`): any read failure answers `{}`;
+  `DatabaseUnavailableError` silently, any other failure logged once (the pattern of `server/src/tracker/poller.service.ts:524-536`); POST lets every error
+  propagate. Header comments cite the spec and the database rule.
 - [ ] **Step 4: Run** the tests — expect PASS; `pnpm typecheck` clean.
 - [ ] **Step 5: Commit** `feat(settings): table-columns settings store and routes`.
 
@@ -146,21 +156,30 @@ provider) default: `widths: null`, `save` a no-op, never fetches.
 
 - [ ] **Step 1: Write failing tests:**
   - With GET answering `{ 'runs-watchdog': full entry }`, `useColumnWidths('runs-watchdog').widths` equals it after settle; `'jira-issues'` → `null`.
-  - GET answering an entry missing a key → `null` (Review Focus 4); GET rejecting → `null`, no throw.
+  - GET answering an entry missing a key → `null` (Review Focus 4); GET answering `{ nope: { a: 50 }, 'runs-watchdog': full entry }` → watchdog entry read,
+    no throw; GET rejecting → `null`, no throw.
+  - GET answering full entries for `runs-watchdog` and `runs-ticks` (distinct widths); `save` on watchdog → ticks' `widths` unchanged.
   - `save(w)` → `widths` is `w` immediately; exactly one POST to `/api/settings/table-columns` with body `{ tableId, widths: w }`.
   - Two `save` calls back to back with the first POST held pending → the second POST is not sent until the first resolves, and the bodies arrive in order.
   - A POST answering 503 → `widths` stays the saved value; `console.error` called.
   - No provider: `widths` `null`, `save` sends nothing.
 - [ ] **Step 2: Run** `pnpm test:jest test/settings/table-columns-context.test.tsx` — expect FAIL.
 - [ ] **Step 3: Implement** per the rules above; `updateTableColumns` uses `sendJson` + `unwrap` like `updateTimeZone`.
-- [ ] **Step 4: Run** — expect PASS; existing `test/settings/settings-timezone.test.tsx` still green.
+- [ ] **Step 4: Run** — expect PASS; also the nine suites that render `<App>` with their own fetch stubs under the act guard, since the provider's GET
+  now runs in each: `test/ui/shell-strip.test.tsx`, `test/ui/deep-link-app.test.tsx`, `test/ui/section-settle-race.test.tsx`, `test/ui/nav.test.tsx`,
+  `test/settings/releases-app.test.tsx`, `test/board/source-sections.test.tsx`, `test/jira/jira-chip.test.tsx`, `test/jira/jira-ticket-page.test.tsx`,
+  `test/jira/jira-sections.test.tsx`, plus `test/settings/settings-timezone.test.tsx` and `test/guards`. A stub that 404s the new route must still pass
+  (a failed GET is `{}`).
 - [ ] **Step 5: Commit** `feat(client): table-columns provider and useColumnWidths`.
 
 ### Task 4: `ResizeHandle` primitive and `useResizableTable`
 
 **Files:**
 - Create: `client/src/components/ui/ResizeHandle.tsx`, `client/src/hooks/useResizableTable.ts`
-- Modify: `client/src/styles.css` (one `.ui-resize-handle` class family, plus `[data-resized]` table rules: `table-layout: fixed`, `min-width: 0`)
+- Modify: `client/src/styles.css` (one `.ui-resize-handle` class family in the ui block; add `.ui-resize-handle` to guard 7's `FAMILIES` in
+  `test/guards/design-guards.test.ts:324-359` per that guard's rules). The resized table's `table-layout: fixed`, `width` and `minWidth: 0` go in
+  `tableProps.style` (inline), because `.jira-issues-scroll[data-delivery] .jira-issues-table { min-width: 1456px }` (`styles.css:2020`) would out-rank a
+  plain `[data-resized]` selector.
 - Modify: `.claude/DESIGN.md` (new `### 8.12 Resizable columns` subsection: the look, the rules, the narrow-screen fold; both files cite it)
 - Test: `test/ui/resize-handle.test.tsx`, `test/ui/use-resizable-table.test.tsx` (jsdom)
 
@@ -171,17 +190,24 @@ provider) default: `widths: null`, `save` a no-op, never fetches.
     last key, `onReset()` on double-click / Delete / Backspace.
   - `useResizableTable(tableId: TableId, drawn: readonly string[]): { tableProps: { ref; style?; 'data-resized'?: '' }; headerProps(key: string): { 'data-col': string; style? }; handle(key: string): ReactNode | null }`
     — `drawn` is the column keys rendered now (Issues passes it without `delivery` when there is no GitLab).
+  - Pointer events: `pointerdown` on the handle, then `pointermove` / `pointerup` listened on `window` until the up (jsdom has no `setPointerCapture`).
 
 Rules (spec "Layout of a resized table", "Resizing", "Saving"):
 - Applied entry (not narrow, `widths !== null`): every drawn `<th>` gets `style.width` px, the table `style.width` = sum over drawn keys only, `data-resized`.
 - No entry or narrow: no styles, no `data-resized`; `handle()` returns `null` when narrow.
 - `handle(key)` is `null` for the last drawn key.
-- First drag with no entry: measure each drawn `<th>` (`getBoundingClientRect().width` via `[data-col]` under the table ref), `clampWidth` each, fill every
-  undrawn registry key with its `defaultWidth` (or its floor when it has none), then apply the drag delta to the dragged column only.
-- During drag/keys the width lives in local state; `onCommit` calls `save` only if the final width differs from the width at drag/key start.
+- A handle's `width` (and `aria-valuenow`) is the applied entry's width for that key, or with no entry the `<th>`'s measured width, clamped.
+- First interaction with no entry — a drag's first move OR a first key press: measure each drawn `<th>` (`getBoundingClientRect().width` via `[data-col]`
+  under the table ref), `clampWidth` each, fill every undrawn registry key with its `defaultWidth` (or its floor when it has none); that snapshot is held
+  locally (the hook's own draft state, not `save`) and the change applies to the interacted column only.
+- Every width set during a drag or by a key is `clampWidth`ed (drag −500 → floor; past 1200 → 1200; ArrowLeft at the floor stays at the floor).
+- `onCommit` calls `save(draft)` only if the final width differs from the width at drag/key start; otherwise the draft is dropped, so a table with no entry
+  keeps `widths === null`, no `data-resized`, no inline widths.
 - `onReset` cancels a pending keyboard commit and calls `save(null)`.
 
 - [ ] **Step 1: Write failing tests:**
+  - Both files install the minimal `PointerEvent` on `MouseEvent` that `test/jira/jira-board-dnd.test.tsx:31-74` defines (jsdom 20 has none), copied
+    into each suite as that file's comment asks.
   - `resize-handle.test.tsx`: has role `separator`, name `Resize Ticket column`, `aria-valuenow` = width; ArrowRight → `onResize(width + 8)`, Shift+ArrowLeft →
     `onResize(width - 32)`; `onCommit` fires once 500 ms after the last of three keys (fake timers), not before; double-click → `onReset` and no `onCommit`;
     Delete and Backspace → `onReset`; pointerdown at x=100, pointermove to x=130, pointerup → `onResize(width + 30)` then `onCommit` once.
@@ -190,7 +216,12 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
     - `jira-issues` with `drawn` lacking `delivery`, stubbed widths incl. `summary` 333.4 and `type` 12: dragging `status` by +20 POSTs a full entry with
       `delivery: 256`, `summary: 333`, `type: 40`, `status` = measured + 20; table width = sum excluding delivery (Review Focus 1, 2).
     - `jira-mentions` stubbed `summary` 1500 → POSTed `summary: 1200`.
-    - Pointer down/up without movement → no POST; double-click → only one POST, body `widths: null` (Review Focus 3).
+    - Pointer down/up without movement → no POST, and the table still has no `data-resized` and no inline widths; double-click → only one POST, body
+      `widths: null` (Review Focus 3).
+    - Keyboard on a no-entry `runs-watchdog` table: three ArrowRight on `time` (measured 90) → after 500 ms one POST, a full snapshot with `time: 114`.
+    - ArrowRight then Delete within 500 ms (stored entry present) → exactly one POST, body `widths: null`.
+    - Clamp: drag `time` by −500 → POSTed `time: 40`; drag `project` (measured 120) by +2000 → `project: 1200`; with a stored entry at `time: 40`, ArrowLeft
+      then wait 500 ms → no POST.
     - `useNarrow` true (stub `matchMedia`): with a stored entry → no inline widths, `handle()` null.
     - Last drawn column has no handle.
 - [ ] **Step 2: Run** `pnpm test:jest test/ui/resize-handle.test.tsx test/ui/use-resizable-table.test.tsx` — expect FAIL.
@@ -205,7 +236,10 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
   `client/src/components/jira/JiraMentionList.tsx:60-71`
 - Modify: `client/src/styles.css` near `1906-1913` and `1997-2006`: `.jira-list-scroll` / `.jira-issues-scroll` get `overflow-x: auto` whenever their table has
   `data-resized` (e.g. `:has(> table[data-resized])` or a `data-resized` mirrored on the scroll box — implementer's choice, outside the container queries).
-- Test: extend the existing suites for each list under `test/jira/` (grep for the component name) with one case each.
+- Modify: `test/guards/design-guards.test.ts:479-520` — the "scroll box scrolls only in the container query" guards: allow exactly the resized-case rule
+  and pin it (the rule exists and is keyed on `data-resized`), and update the guard's comment to say a resized table is the one exception and why.
+- Test: `test/jira/jira-sessions-view.test.tsx` (Sessions), `test/jira/jira-delivery-surfaces.test.tsx` (Issues, with and without Delivery),
+  `test/jira/jira-mentions-page.test.tsx` (Mentions) — one case each.
 
 **Interfaces:**
 - Consumes: Task 4's `useResizableTable`.
@@ -214,8 +248,8 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
   `Resize {label} column` separator; the last `<th>` has none. Issues without GitLab: no `delivery` header, table width excludes 256.
 - [ ] **Step 2: Run** the three suites — expect FAIL on the new cases only.
 - [ ] **Step 3: Implement**: spread `tableProps` on `<table>`, `headerProps(key)` on each `<th>` (keys from Task 1's registry), render `handle(key)` inside it;
-  `<th>` needs `position: relative` for the handle (in the `.ui-resize-handle` rules from Task 4 if not already).
-- [ ] **Step 4: Run** the full Jira test directory — expect PASS.
+  the three Jira tables' `thead th` get `position: relative` in their own table rules (not a global `th` rule — the Runs `th`s are sticky).
+- [ ] **Step 4: Run** the three suites above, `test/guards`, and every hit of `grep -l useResizableTable test/` — expect PASS.
 - [ ] **Step 5: Commit** `feat(jira): resizable columns on Sessions, Issues and Mentions tables`.
 
 ### Task 6: Wire the two Runs tables
@@ -224,16 +258,17 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
 - Modify: `client/src/components/runs/TickMonitor.tsx:172-181`, `client/src/components/runs/WatchdogMonitor.tsx:487-495`
 - Modify: `client/src/styles.css` near `3113-3131`: under `.watchdog-table[data-resized]`, `th` and non-detail `td` get `overflow: hidden; text-overflow: ellipsis`;
   `td.watchdog-table-detail` keeps wrapping.
-- Test: extend the existing TickMonitor / WatchdogMonitor suites under `test/runs/` or `test/watchdog/` (grep) with one case each.
+- Test: `test/tick/tick-monitor.test.tsx` and `test/watchdog/watchdog-monitor.test.tsx`, one case each.
 
 - [ ] **Step 1: Write failing tests**: with a stored entry, `<th>`s carry the inline widths and the table has `data-resized`; `detail` has no handle (last).
 - [ ] **Step 2: Run** — expect FAIL on the new cases.
-- [ ] **Step 3: Implement** as Task 5.
-- [ ] **Step 4: Run** `pnpm test` (all suites) — expect PASS; `pnpm typecheck` and `pnpm build` clean.
+- [ ] **Step 3: Implement** as Task 5, except the Runs `th`s keep `position: sticky` (no `relative`).
+- [ ] **Step 4: Run** the two suites, `test/guards`, and every hit of `grep -l useResizableTable test/` — expect PASS; `pnpm typecheck` and `pnpm build` clean.
 - [ ] **Step 5: Commit** `feat(runs): resizable columns on Ticks and Watchdog tables`.
 
 ### Task 7: `/ui-verify`
 
 - [ ] Run `/ui-verify` against the spec (no mocks exist; the spec's "Layout of a resized table", "Look" and "Narrow screens" sections are the reference) on all
   five tables: at 1440 px drag a column on each, reload, confirm the width holds; confirm the box scrolls sideways and the page does not; confirm Runs cells
-  ellipsise when narrowed; at 375 px confirm no handles and the CSS layout. Fix defects on the branch; commit `fix(ui): <defect>` per fix.
+  ellipsise when narrowed; the Runs header still sticks while scrolling the activity list; the Issues table with GitLab's Delivery column draws at the sum of
+  its saved widths (not stretched to 1456); at 375 px confirm no handles and the CSS layout. Fix defects on the branch; commit `fix(ui): <defect>` per fix.

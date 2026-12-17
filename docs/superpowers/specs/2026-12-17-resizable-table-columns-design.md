@@ -93,7 +93,7 @@ draws what the server holds.
 **Narrow screens.** Below 700 px (the breakpoint `styles.css` already uses) no handle is drawn and no entry is applied: the CSS layout, as today.
 
 **Look.** `ResizeHandle` lives in `components/ui/` (a look several surfaces draw, per `.claude/rules/board.md`) and the work adds a `.claude/DESIGN.md`
-subsection for it, which its header comment cites. Hit area 8 px wide, centred on the header cell's right border, the cell's full height, cursor
+subsection for it, which its header comment cites. Hit area 8 px wide, flush inside the header cell's right edge (a resized Runs header clips its overflow), the cell's full height, cursor
 `col-resize`. At rest it draws nothing; on hover and while dragging a 2 px vertical line in `--ink3`; on keyboard focus the board's existing focus ring.
 
 ## Non-goals
