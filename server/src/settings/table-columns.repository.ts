@@ -8,7 +8,7 @@ import { tableColumnsFile } from './timezone-config.util';
 import type { ColumnWidths, TableColumnsValue, TableId } from '../../../shared/table-columns';
 
 /**
- * The board tables' saved column widths (spec `2026-12-17-resizable-table-columns-design.md`): the `table-columns` settings document, `{ [tableId]: { [column]:
+ * The board tables' saved column widths (`.claude/DESIGN.md` §8.12, `docs/subsystems/api.md`): the `table-columns` settings document, `{ [tableId]: { [column]:
  * px } }`, shared by every device like the time zone. The document is stored as the route validated it and returned as stored; the client's `readEntry` repairs
  * whatever a hand-edited value got wrong, so this side never second-guesses it beyond "is it an object".
  *
