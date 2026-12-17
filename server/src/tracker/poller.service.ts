@@ -523,7 +523,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   /**
    * Every repo's stored interval, for the call sites that DEGRADE: any failure of the read — Mongo down, the import not ready, or a bug — answers the empty map,
    * so `intervalFor` reads every repo as `15s` and the sweep keeps its schedule (a throw here would end the chain). A database outage is the expected case and
-   * silent; anything else is logged once. The gate (`syncOffBlock`) reads the repository itself and lets the outage through as a 503.
+   * silent; anything else is logged once. The gate (`syncOffBlocks`) reads the repository itself and lets the outage through as a 503.
    */
   private async intervals(): Promise<Map<string, SyncInterval>> {
     try {
@@ -961,14 +961,30 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.
    */
   async syncOffBlock(projectPath: string): Promise<string | null> {
-    const resolved = resolveSource(projectPath, TRACKER_SOURCE_KINDS);
-    if (resolved.kind !== 'tracker') return null;
-    const repo = resolved.marker.repo;
-    if (!isRepo(repo)) return null;
+    return (await this.syncOffBlocks([projectPath])).get(projectPath) ?? null;
+  }
+
+  /**
+   * `syncOffBlock` for many projects at once, keyed by the path given, from ONE read of the `trackerSync` collection however many there are — the PR list asks
+   * about every registered repo on a 60 s poll, and one read per repo fetched the same whole collection each time (#826). No read at all when no path resolves
+   * to a tracker with a valid repo, so a files-only caller answers whatever the store's state.
+   */
+  async syncOffBlocks(projectPaths: string[]): Promise<Map<string, string | null>> {
+    const blocks = new Map<string, string | null>();
+    const repos = new Map<string, string>();
+    for (const path of projectPaths) {
+      blocks.set(path, null);
+      const resolved = resolveSource(path, TRACKER_SOURCE_KINDS);
+      if (resolved.kind === 'tracker' && isRepo(resolved.marker.repo)) repos.set(path, resolved.marker.repo);
+    }
+    if (repos.size === 0) return blocks;
     // The GATE, not a degrade: with the store down (or its file refused) the answer is unknown, and "not off" would let a write through that `off` would refuse.
     // `DatabaseUnavailableError` propagates to the global filter's 503; a files project never reaches the read.
-    if (intervalFor(await this.syncStore.readAll(), repo) !== 'off') return null;
-    return `sync is off for ${repo} — turn it on in GitHub › Settings`;
+    const intervals = await this.syncStore.readAll();
+    for (const [path, repo] of repos) {
+      if (intervalFor(intervals, repo) === 'off') blocks.set(path, `sync is off for ${repo} — turn it on in GitHub › Settings`);
+    }
+    return blocks;
   }
 
   /** The repos the registry currently resolves to `github`, de-duplicated.

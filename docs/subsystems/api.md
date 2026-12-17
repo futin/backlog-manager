@@ -151,7 +151,10 @@ each with its OWN high-water mark — sharing one mark was a task-46 defect that
 phase 2 and is what the claim protocol maps from since task-46), paginates the first sync to the end, upserts by issue number against an inclusive `since` sent five minutes behind each mark (`SINCE_OVERLAP_MS` — the
 listing is eventually consistent, so a `since` equal to the mark lost brickwright#28 for good),
 drops pull requests, and sleeps a rate-limited repo until its reset. A repo's first successful sync in a process logs one line,
-`tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, and no later sync logs anything (#332). Since bug-55 a tick also makes one conditional per-issue comments read for every issue the
+`tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read is unbounded, and the repos
+are read one after another, on purpose (#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and
+concurrent repos risk a secondary rate limit, which sleeps all of them. The one way out left is a cache that survives a restart. Since bug-55 a tick
+also makes one conditional per-issue comments read for every issue the
 cache holds an UNRELEASED claim on — none at all when nothing is held — and lets that list be the truth for that issue, because the repo-wide `since` read can
 never report a deletion and a loser deleted by another machine's server otherwise stayed cached as a phantom claim. Since #411 a tick also makes one
 `GET /pulls/<n>` for each merged PR that could lift an OPEN issue's `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
@@ -176,7 +179,9 @@ entry — and an unavailable database — reading `15s`, written by the reposito
 `TRACKER_POLL_MS`; `sweep` syncs only the repos that are DUE — a `15s` repo every tick with no clock check, a slower one once its interval has elapsed since
 its last sync (success or failure), an `off` one never, except the one cold-boot sync a never-filled cache is owed. `shouldPoll` narrows to "a token, and some
 connected repo that is not `off` or still owes that cold sync". `TrackerPollerService.syncOffBlock(projectPath)` is the ONE server home of the refusal
-sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`, and `RemoteRunsService` derives nothing for an `off` repo. Both
+sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings` — it delegates to `syncOffBlocks(projectPaths)`, which answers many projects from
+one read of the collection and is what the PR list calls, once per request and after its GitHub reads — and `RemoteRunsService` derives
+nothing for an `off` repo. Both
 `ProjectSummary` and `TrackerProjectRow` carry `interval` — the effective token for a `github` row, `null` for every other.
 
 `POST /api/trackers/sync` (`{ repo, interval }`) is `orchestrator/tracker-sync.controller.ts`, in `OrchestratorModule` rather than beside `GET /api/trackers`

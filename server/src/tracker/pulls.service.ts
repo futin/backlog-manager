@@ -78,7 +78,7 @@ import {
  * ## One view per repo
  *
  * Keyed by repo, never by project: two checkouts of one repo are one list on GitHub. `syncOff` is resolved through the FIRST registered project on the repo,
- * because `syncOffBlock` is keyed by project path and is the one home of its sentence; sync is per repo, so every checkout answers the same.
+ * because the poller's `syncOffBlocks` is keyed by project path and is the one home of its sentence; sync is per repo, so every checkout answers the same.
  */
 
 /** How long a successful read is served before the next `list()` re-reads it — the page's own poll period, so a page open alone costs one query per minute
@@ -234,13 +234,11 @@ export class PullRequestsService {
   private async build(repos: Map<string, string>, now: number, token: string): Promise<PullRequestsPayload> {
     // Every repo's read starts synchronously inside `map` (no await before `refresh` registers its promise), which is what lets a concurrent `list()`
     // find the in-flight read and join it.
-    const views = await Promise.all(
-      [...repos].map(async ([repo, path]) => {
-        await this.refresh(repo, now, token);
-        return this.view(repo, path, now);
-      })
-    );
-    return { token: true, repos: views };
+    await Promise.all([...repos.keys()].map((repo) => this.refresh(repo, now, token)));
+    // One read of the sync setting for the whole list (#826), and after the GitHub reads rather than beside them: a repo switched off while they ran is
+    // reported off at once, and a down store's 503 still leaves those reads cached for the next GET.
+    const syncOff = await this.poller.syncOffBlocks([...repos.values()]);
+    return { token: true, repos: [...repos].map(([repo, path]) => this.view(repo, syncOff.get(path) ?? null, now)) };
   }
 
   /**
@@ -655,8 +653,8 @@ export class PullRequestsService {
     return `secondary rate limit — backing off until ${new Date(until).toISOString()}`;
   }
 
-  /** Repo → its FIRST registered project's path, in registry order — the path `syncOffBlock` is asked about. Resolved per call, as everywhere else: a
-   *  marker committed a second ago counts. Throws `registryProjectsOr503`'s 503 for a registry that cannot be read. */
+  /** Repo → its FIRST registered project's path, in registry order — the path the poller's sync-off check is asked about. Resolved per call, as everywhere
+   *  else: a marker committed a second ago counts. Throws `registryProjectsOr503`'s 503 for a registry that cannot be read. */
   private registeredRepos(): Map<string, string> {
     const repos = new Map<string, string>();
     for (const project of registryProjectsOr503(this.registry)) {
@@ -764,7 +762,7 @@ export class PullRequestsService {
     return entry;
   }
 
-  private async view(repo: string, path: string, now: number): Promise<PrRepoView> {
+  private view(repo: string, syncOff: string | null, now: number): PrRepoView {
     const entry = this.entries.get(repo);
     let access: Access = entry?.access ?? 'ok';
     let detail = entry?.detail ?? null;
@@ -782,7 +780,7 @@ export class PullRequestsService {
       polledAt: entry?.polledAt == null ? null : new Date(entry.polledAt).toISOString(),
       access,
       detail,
-      syncOff: await this.poller.syncOffBlock(path),
+      syncOff,
       methods: entry?.methods ?? [],
       autoMergeAllowed: entry?.autoMergeAllowed ?? false,
       checksDetail: entry?.checksDetail ?? null,
