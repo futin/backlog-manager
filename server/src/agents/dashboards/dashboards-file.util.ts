@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES } from '../../../../shared/types';
+import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES, dashboardHostProblem, dashboardNameProblem } from '../../../../shared/types';
 import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
 
 /**
@@ -31,11 +31,10 @@ import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from 
 export const DEFAULT_STRATEGY: SuggestStrategy = 'prefer';
 export const DEFAULT_THRESHOLD = 80;
 
-const NAME_RULE = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
 export const STRATEGIES: readonly string[] = ['prefer', 'headroom', 'runway'];
 export const HOME_ID = 'home';
-// The label and account lengths and the remote cap are `DASHBOARD_*` in `shared/types.ts` (#778), because the Settings sheet enforces them too.
-const HOST_MAX = 64;
+// The lengths, the remote cap and the name and machine-name rules are `DASHBOARD_*` and `dashboard*Problem` in `shared/types.ts` (#778, #824), because the
+// Settings sheet enforces them too.
 
 /** The first-boot import's source: `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
 export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -101,16 +100,17 @@ export function subsetOf(v: unknown, allowed: readonly string[]): string[] | nul
  */
 export function validateEntry(body: unknown): DashboardEntry | string {
   if (!isPlainObject(body)) return 'entry must be an object';
-  const { name } = body;
-  if (typeof name !== 'string' || !NAME_RULE.test(name)) return 'name must match ^[A-Za-z][A-Za-z0-9]{0,23}$';
-  if (name.toLowerCase() === HOME_ID) return `name "${HOME_ID}" is reserved`;
+  // A value that is not a string is judged as `''`, which fails both string rules with the sentence a wrong string gets.
+  const name = typeof body.name === 'string' ? body.name : '';
+  const nameProblem = dashboardNameProblem(name);
+  if (nameProblem !== null) return nameProblem;
   const url = originOf(body.url);
   if (url === null) return 'url must be an http(s) origin';
   const bmUrl = isBlank(body.bmUrl) ? defaultBoardUrl(url) : originOf(body.bmUrl);
   if (bmUrl === null) return 'bmUrl must be an http(s) origin';
-  const host = isBlank(body.host) ? name : body.host;
-  if (typeof host !== 'string' || host.length < 1 || host.length > HOST_MAX || /\s/.test(host))
-    return `host must be 1–${HOST_MAX} characters with no whitespace`;
+  const host = isBlank(body.host) ? name : typeof body.host === 'string' ? body.host : '';
+  const hostProblem = dashboardHostProblem(host);
+  if (hostProblem !== null) return hostProblem;
   const entry: DashboardEntry = { name, url, bmUrl, host };
   if (body.account !== undefined && body.account !== null) {
     if (typeof body.account !== 'string') return 'account must be a string';

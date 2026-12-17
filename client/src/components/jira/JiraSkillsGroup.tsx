@@ -8,9 +8,10 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
 import { skillCommand } from '../../lib/jira-actions';
 import { knownPair, pairLabel } from '../../lib/jira-model-effort';
-import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
+import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
+  JiraIdRequest,
   JiraSkill,
   JiraSkillGroup,
   JiraSkillOrderWrite,
@@ -128,6 +129,8 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * - **The add row**: a name field, a template textarea and `Add`, which stays disabled until both hold something after trim. The template is sent trimmed
  *   and otherwise as typed — placeholders are the SERVER's to expand, so this card holds no second parser to drift from it. It adds to the segment
  *   on screen (`group` in the body), and its placeholders are that group's example.
+ *   A name or template past the server's limit (`skillLimitWhy`, #824) holds `Add` too, with the server's sentence under the two fields — the one case
+ *   drawn, since a blank field explains itself. The editor's `Save` is held the same way.
  * - **`Edit`** opens `SkillEditor` in the row's place — inline, not the mock's sheet: a head naming the skill and `Esc cancels`, name (focused on open), template, a `Group` toggle, `Model` and `Effort` selects (first option `Settings default`, with the hint `preselected on Run · still
  *   changeable there`), `Save` / `Cancel`. Save is an
  *   update (the id keeps the skill's place); a group change moves it to the other segment, which the card does not follow. A refusal shows in the alert row
@@ -166,7 +169,8 @@ export function JiraSkillsGroup() {
   latest.current = { data, readable: !unreadable };
 
   const skills: JiraSkill[] = data?.skills ?? [];
-  const ready = name.trim() !== '' && prompt.trim() !== '';
+  const limit = skillLimitWhy(name, prompt);
+  const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   const order = [...new Set(skills.map((k) => k.id))];
   // Each distinct id's group, its FIRST row's — the same first-occurrence rule `order` follows, so a hand-duplicated id is one slot in one group.
   const groupOf = new Map<string, JiraSkillGroup>();
@@ -229,7 +233,7 @@ export function JiraSkillsGroup() {
 
   function remove(skill: JiraSkill): void {
     setAsking(null);
-    write('skills/delete', { id: skill.id }, 'the skill was not removed');
+    write('skills/delete', { id: skill.id } satisfies JiraIdRequest, 'the skill was not removed');
   }
 
   /**
@@ -458,6 +462,7 @@ export function JiraSkillsGroup() {
           type="text"
           aria-label="Skill name"
           placeholder={copy.name}
+          maxLength={JIRA_SKILL_NAME_MAX_CHARS}
           value={name}
           disabled={busy}
           onChange={(e) => setName(e.target.value)}
@@ -471,6 +476,7 @@ export function JiraSkillsGroup() {
           disabled={busy}
           onChange={(e) => setPrompt(e.target.value)}
         />
+        {limit !== null && <span className="set-error">{limit}</span>}
         <Chip size={28} disabled={busy || !ready} onClick={add}>
           Add
         </Chip>
@@ -519,6 +525,18 @@ export function JiraSkillsGroup() {
 }
 
 /**
+ * The two length rules `parseSkillWrite` applies (#824), in the server's own words, so `Add` and `Save` are held before the 400 rather than after it. Trimmed,
+ * because the card sends the trimmed text and the server measures what it is sent. That is also why only the name inputs carry a `maxLength` and the template
+ * boxes do not: `maxLength` counts the raw text, so it would refuse a template that fits once its trailing newline goes, and it cuts a long paste short
+ * without a word. A blank field is not a limit: it holds the button through `ready` and draws no sentence.
+ */
+function skillLimitWhy(name: string, prompt: string): string | null {
+  if (name.trim().length > JIRA_SKILL_NAME_MAX_CHARS) return `name must be 1–${JIRA_SKILL_NAME_MAX_CHARS} characters`;
+  if (prompt.trim().length > JIRA_SKILL_PROMPT_MAX_CHARS) return `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters`;
+  return null;
+}
+
+/**
  * The inline editor (spec §2 — inline, not the mock's sheet): drawn in place of the row it edits, the add row's two fields pre-filled, a `Group` toggle with
  * Review's sub-line while Review is pressed, the `Model` and `Effort` selects, then `Save` / `Cancel`. Its own component so its draft lives and dies with it — a cancelled edit leaves nothing
  * behind for the next one — and so `useDialogEscape` is called exactly while it is open: Escape has one owner (bug-23), and this editor joins the stack as
@@ -546,7 +564,8 @@ function SkillEditor({
   useEffect(() => {
     nameRef.current?.focus();
   }, []);
-  const ready = name.trim() !== '' && prompt.trim() !== '';
+  const limit = skillLimitWhy(name, prompt);
+  const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   return (
     <div className="set-row set-row-stacked jira-skill-add jira-skill-edit">
       {/* The row this editor replaced said which skill it was; without a head the editor read as an anonymous form that had pushed the list around, and
@@ -560,6 +579,7 @@ function SkillEditor({
         className="set-text jira-skill-add-name"
         type="text"
         aria-label="Edited skill name"
+        maxLength={JIRA_SKILL_NAME_MAX_CHARS}
         value={name}
         disabled={busy}
         onChange={(e) => setName(e.target.value)}
@@ -572,6 +592,7 @@ function SkillEditor({
         disabled={busy}
         onChange={(e) => setPrompt(e.target.value)}
       />
+      {limit !== null && <span className="set-error">{limit}</span>}
       <div className="jira-skill-edit-group">
         <span className="jira-setup-field-name">Group</span>
         <Segmented skin="pill" label="Group" value={group} options={GROUP_OPTIONS} disabled={busy} onChange={setGroup} />

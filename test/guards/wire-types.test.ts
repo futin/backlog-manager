@@ -131,3 +131,51 @@ describe('dispatch-pr-resolve answers the shared AgentDispatchResult', () => {
     expect('interface Entry {\n  startedAt: number;\n  sessionId: string | null;\n}').not.toMatch(INLINE);
   });
 });
+
+/**
+ * #824: sharing a REQUEST type couples nothing while neither side names it. These seven writes had a shared type nobody read (the three item routes) or none at
+ * all (the four Jira ones): the client posted a bare object literal and the route read an untyped record, so a field renamed on one side typechecked on both and
+ * became a 400 on every click. The pair that couples them is the client's literal checked with `satisfies <Type>` (or typed as it in the Skills card's body map)
+ * and the server's read through `Unchecked<Type>`, and it is invisible to the cases above: dropping either leaves no second declaration to find.
+ *
+ * `call` is the client's literal as written, read across line breaks so a formatter cannot turn the case red.
+ */
+describe('a write body is named by one shared type on both sides (#824)', () => {
+  const AGENTS = join('client', 'src', 'lib', 'agents.ts');
+  const JIRA_API = join('client', 'src', 'lib', 'jira-api.ts');
+  const SWEEPS = join('client', 'src', 'hooks', 'useJiraBoardSweeps.ts');
+  const SKILLS = join('client', 'src', 'components', 'jira', 'JiraSkillsGroup.tsx');
+  const ITEMS_WRITE = join('server', 'src', 'items', 'items-write.controller.ts');
+  const ITEMS_ABORT = join('server', 'src', 'agents', 'items-abort.controller.ts');
+  const JIRA_WRITE = join('server', 'src', 'jira', 'jira-write.controller.ts');
+  const JIRA_CONFIG = join('server', 'src', 'jira', 'config.util.ts');
+
+  const ROUTES = [
+    { route: 'items/abort', type: 'ItemAbortRequest', client: AGENTS, call: /'\/api\/items\/abort',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: ITEMS_ABORT },
+    { route: 'items/review', type: 'ItemReviewRequest', client: AGENTS, call: /'\/api\/items\/review',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: ITEMS_WRITE },
+    {
+      route: 'items/plan-review',
+      type: 'ItemPlanReviewRequest',
+      client: AGENTS,
+      call: /'\/api\/items\/plan-review',\s*\{[^}]*\}\s*satisfies\s+(\w+)/,
+      server: ITEMS_WRITE
+    },
+    { route: 'jira/boards/delete', type: 'JiraIdRequest', client: JIRA_API, call: /'\/api\/jira\/boards\/delete',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: JIRA_WRITE },
+    { route: 'jira/boards/sweep', type: 'JiraIdRequest', client: SWEEPS, call: /'\/api\/jira\/boards\/sweep',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: JIRA_WRITE },
+    { route: 'jira/skills/delete', type: 'JiraIdRequest', client: SKILLS, call: /'skills\/delete',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: JIRA_WRITE },
+    { route: 'jira/repo-defaults', type: 'JiraRepoDefaultsWrite', client: JIRA_API, call: /'\/api\/jira\/repo-defaults',\s*\{[^}]*\}\s*satisfies\s+(\w+)/, server: JIRA_CONFIG }
+  ];
+
+  it.each(ROUTES)('POST /api/$route is $type on the client call and on the server read', ({ type, client, call, server }) => {
+    expect(WIRE_TYPES).toContain(type);
+    expect(readFileSync(join(ROOT, client), 'utf8').match(call)?.[1]).toBe(type);
+    expect(readFileSync(join(ROOT, server), 'utf8')).toContain(`Unchecked<${type}>`);
+  });
+
+  it('reads the three { id } routes through one helper, so one Unchecked read covers all three', () => {
+    // The file-level check above is satisfied by one read; this is what makes that one read the one every `{ id }` route uses.
+    const source = readFileSync(join(ROOT, JIRA_WRITE), 'utf8');
+    expect(source.match(/this\.entryId\(body\)/g)).toHaveLength(3);
+    expect(source.match(/id must be a non-empty string/g)).toHaveLength(1);
+  });
+});

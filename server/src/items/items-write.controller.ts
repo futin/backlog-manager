@@ -8,7 +8,20 @@ import { CLAIM_FINISHED_STATUSES, MERGE_MODES, QUESTION_MODES } from '../../../s
 import type { CreatedItem } from './sources/source';
 import { answer } from './write-answer.util';
 import { optional, required, text, writable } from './write-gate.util';
-import type { ClaimCounters, ClaimFinished, ClaimFinishedStatus, ClaimResult, ClaimRun, ItemBodyResult, ItemPlanReviewResult, ItemReviewResult, Section } from '../../../shared/types';
+import type {
+  ClaimCounters,
+  ClaimFinished,
+  ClaimFinishedStatus,
+  ClaimResult,
+  ClaimRun,
+  ItemBodyResult,
+  ItemPlanReviewRequest,
+  ItemPlanReviewResult,
+  ItemReviewRequest,
+  ItemReviewResult,
+  Section,
+  Unchecked
+} from '../../../shared/types';
 
 /**
  * items-write.controller.ts — ten of a tracker project's eleven item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
@@ -279,8 +292,8 @@ export class ItemsWriteController {
    * lift, and a stuck guard hides a ready item from every gate.
    */
   @Post('review')
-  async review(@Body() body: Record<string, unknown> | undefined): Promise<ItemReviewResult> {
-    const raw = body ?? {};
+  async review(@Body() body: Unchecked<ItemReviewRequest> | undefined): Promise<ItemReviewResult> {
+    const raw: Unchecked<ItemReviewRequest> = body ?? {};
     const project = required(raw.project, 'project');
     const id = required(raw.id, 'id');
     if (typeof raw.inReview !== 'boolean') throw new HttpException({ error: 'inReview must be a boolean' }, 400);
@@ -298,8 +311,8 @@ export class ItemsWriteController {
    * lift, and coercing `'true'` the other way would leave an unreviewed plan looking approved.
    */
   @Post('plan-review')
-  async planReview(@Body() body: Record<string, unknown> | undefined): Promise<ItemPlanReviewResult> {
-    const raw = body ?? {};
+  async planReview(@Body() body: Unchecked<ItemPlanReviewRequest> | undefined): Promise<ItemPlanReviewResult> {
+    const raw: Unchecked<ItemPlanReviewRequest> = body ?? {};
     const project = required(raw.project, 'project');
     const id = required(raw.id, 'id');
     if (typeof raw.planReview !== 'boolean') throw new HttpException({ error: 'planReview must be a boolean' }, 400);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { formatTagMessage } from 'release-kit';
+import { formatRollupMessage, formatTagMessage, type Release as KitRelease, type ReleaseItem as KitReleaseItem } from 'release-kit';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
@@ -13,6 +13,7 @@ import * as gitRun from '../../server/src/git-run.util';
 import { ReleasesService, findRepoRoot } from '../../server/src/releases/releases.service';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
+import type { Release, ReleaseItem } from '../../shared/types';
 
 /*
  * GET /api/releases over real tmpdir repositories, through the real route table. Each case points `BM_RELEASES_ROOT` at its own fixture (the variable is
@@ -73,6 +74,14 @@ function populated(origin?: string): string {
 }
 
 const EMPTY = { current: null, releases: [] };
+
+/**
+ * The keys release-kit puts on the wire and `shared/types.ts` does not name, which must be none (#824): the service returns the reader's answer as the shared
+ * `ReleasesResponse`, and an extra key is assignable, so `items` crossed the wire untyped for as long as nothing asked. A key the kit adds makes the tuple a
+ * type error under `pnpm run typecheck`, naming the key.
+ */
+type Unnamed<Kit, Shared> = [Exclude<keyof Kit, keyof Shared>] extends [never] ? true : Exclude<keyof Kit, keyof Shared>;
+const NAMES_EVERY_KIT_KEY: [Unnamed<KitRelease, Release>, Unnamed<KitReleaseItem, ReleaseItem>] = [true, true];
 
 let app: INestApplication;
 
@@ -143,6 +152,39 @@ describe('GET /api/releases — a populated checkout', () => {
     expect(typeof feat.date).toBe('string');
     expect(Number.isNaN(Date.parse(feat.date))).toBe(false);
     expect(body.current).toEqual({ version: '0.2.1', ahead: 0 });
+  });
+
+  it('gives a per-PR release its one item and the baseline none', async () => {
+    const [, feat, base] = (await releasesAt(populated())).body.releases as Release[];
+    expect(feat.items).toEqual([
+      { pr: 12, type: 'feat', scope: 'releases', breaking: false, title: 'feat(releases): version chip', notes: '- Shows the running version' }
+    ]);
+    expect(base.items).toEqual([]);
+    expect(NAMES_EVERY_KIT_KEY).toEqual([true, true]);
+  });
+
+  it('gives a nightly rollup over two PRs one item per PR, and no release-level pr', async () => {
+    const root = repo();
+    commit(root, 'chore: start');
+    baseline(root);
+    commit(root, 'feat(board): two PRs later (#21)');
+    const file = join(root, '.git', 'msg-rollup');
+    writeFileSync(
+      file,
+      formatRollupMessage([
+        { title: 'fix(api): bound the read', type: 'fix', scope: 'api', pr: 20, breaking: false, notes: '- Bounded read' },
+        { title: 'feat(board): new lane', type: 'feat', scope: 'board', pr: 21, breaking: false, notes: '- New lane' }
+      ])
+    );
+    git(root, ['tag', '-a', 'v0.2.0', 'HEAD', '-F', file, '--cleanup=verbatim']);
+    const rollup = ((await releasesAt(root)).body.releases as Release[])[0];
+    expect(rollup.version).toBe('0.2.0');
+    expect('pr' in rollup).toBe(false);
+    expect(rollup.items).toHaveLength(2);
+    expect(rollup.items).toEqual([
+      expect.objectContaining({ pr: 20, type: 'fix', scope: 'api' }),
+      expect.objectContaining({ pr: 21, type: 'feat', scope: 'board' })
+    ]);
   });
 
   it('a commit after the first read moves ahead to 1, and a tag cut without moving HEAD appears', async () => {

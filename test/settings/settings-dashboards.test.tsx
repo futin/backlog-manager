@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -927,6 +927,69 @@ describe('DashboardsPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       expect(screen.getByText('a dashboard named "Pro" already exists')).toBeInTheDocument();
       expect(posts(fn)).toHaveLength(0);
+    });
+
+    // #824: the name and machine-name rules, held before the POST in the server's own words.
+    describe('the name and machine-name rules', () => {
+      const NAME_RULE = 'name must match ^[A-Za-z][A-Za-z0-9]{0,23}$';
+      const HOST_RULE = 'host must be 1–64 characters with no whitespace';
+      const field = (name: string) => screen.getByRole('textbox', { name });
+      const save = () => screen.getByRole('button', { name: 'Save' });
+
+      async function openWithUrl() {
+        const fn = stubFetch();
+        await renderPage();
+        await openAdd();
+        fireEvent.change(field('Dashboard URL'), { target: { value: 'http://team:4310' } });
+        return fn;
+      }
+
+      it('caps Name at 24 and Machine name at 64 characters', async () => {
+        await openWithUrl();
+        expect(field('Name')).toHaveAttribute('maxLength', '24');
+        expect(field('Machine name')).toHaveAttribute('maxLength', '64');
+      });
+
+      it.each([
+        ['pro-2', NAME_RULE],
+        ['2pro', NAME_RULE],
+        ['T'.repeat(25), NAME_RULE],
+        ['Home', 'name "home" is reserved']
+      ])('holds Save on the name %s and posts nothing', async (name, sentence) => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: name } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText(sentence)).toBeInTheDocument();
+        fireEvent.click(save());
+        expect(posts(fn)).toHaveLength(0);
+      });
+
+      it.each([['team mac'], ['m'.repeat(65)]])('holds Save on the machine name %s and posts nothing', async (host) => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        fireEvent.change(field('Machine name'), { target: { value: host } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText(HOST_RULE)).toBeInTheDocument();
+        fireEvent.click(save());
+        expect(posts(fn)).toHaveLength(0);
+      });
+
+      it('asks for a blank Name rather than quoting the rule at it', async () => {
+        await openWithUrl();
+        expect(save()).toBeDisabled();
+        expect(screen.getByText('needs a Name and a Dashboard URL')).toBeInTheDocument();
+        expect(screen.queryByText(NAME_RULE)).toBeNull();
+      });
+
+      it('judges what it sends, so spaces around a name and a blank Machine name still save', async () => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: ' Team ' } });
+        fireEvent.change(field('Machine name'), { target: { value: '   ' } });
+        expect(save()).toBeEnabled();
+        await userEvent.click(save());
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0]).toEqual({ route: 'entries', body: { entry: { name: 'Team', url: 'http://team:4310' } } });
+      });
     });
 
     it('cancels without posting', async () => {

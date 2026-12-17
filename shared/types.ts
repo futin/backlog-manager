@@ -1096,6 +1096,21 @@ export interface JiraSkillWrite {
 }
 
 /**
+ * A stored skill's length limits, one declaration each (#824). `parseSkillWrite` enforces them on the TRIMMED text and answers a 400 naming the number; the
+ * Skills card reads the same two, so `Add` and `Save` are held before that 400 rather than after it. No reader enforces either: a longer stored value survives.
+ */
+export const JIRA_SKILL_NAME_MAX_CHARS = 60;
+export const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
+
+/**
+ * The body of the three Jira routes that name one stored entry and say nothing else about it: `POST /api/jira/boards/delete`, `/boards/sweep` (a board's id) and
+ * `/skills/delete` (a skill's). An `id` that is not a non-empty string is a 400; one the store does not hold is the route's 404.
+ */
+export interface JiraIdRequest {
+  id: string;
+}
+
+/**
  * The built-ins that carry a model/effort pair (`reply` is a read-only draft and has none): a subset of `JIRA_BUILTINS`, held as a tuple so a reader asks
  * `isJiraBuiltinModelKey` rather than spelling the three words as a `!==` chain — the negated copy `test/jira/jira-builtins.test.ts` refuses since #811.
  */
@@ -1700,12 +1715,18 @@ export interface JiraJqlCheckBad {
   message: string;
 }
 
-/** 200 body of `POST /api/jira/repo-defaults` — the entry as stored: the path normalised, each default `null` when unset (the write is a full replace). */
-export interface JiraRepoDefaultsWriteResult {
+/**
+ * `POST /api/jira/repo-defaults`'s body (`parseRepoDefaultsWrite`, `server/src/jira/config.util.ts`). Every key is required and `null` means unset: the write
+ * replaces the path's whole entry, so a key left out would not say whether to keep or clear what is stored.
+ */
+export interface JiraRepoDefaultsWrite {
   path: string;
   base: string | null;
   namePattern: string | null;
 }
+
+/** 200 body of `POST /api/jira/repo-defaults` — the entry as stored: the request's own shape, with the path normalised. */
+export type JiraRepoDefaultsWriteResult = JiraRepoDefaultsWrite;
 
 /** What a board with no `interval` of its own polls at. Jira allows more headroom than GitHub, so the default is `1m`, not `DEFAULT_SYNC_INTERVAL`. */
 export const DEFAULT_JIRA_INTERVAL: SyncInterval = '1m';
@@ -3222,10 +3243,29 @@ export interface ProjectOffers {
  * enforce them and answer a 400 naming the number; the client reads the same constants so Settings › Dashboards can stop typing at the limit (`maxLength`),
  * gate Save on a value already longer, and disable `Add dashboard` at the cap — before this they were a server constant plus a hand-kept client mirror of one of
  * the three, and the sheet only learned about the other two from the 400 after Save.
+ *
+ * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
+ * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
 export const DASHBOARD_MAX_REMOTES = 8;
+export const DASHBOARD_NAME_MAX = 24;
+export const DASHBOARD_HOST_MAX = 64;
+
+/** A letter, then up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`), so it holds nothing else. */
+const DASHBOARD_NAME_RULE = new RegExp(`^[A-Za-z][A-Za-z0-9]{0,${DASHBOARD_NAME_MAX - 1}}$`);
+
+/** Why `name` cannot name a remote dashboard, or `null`. `home` is this machine's own id in every list, so it is refused in any case. */
+export function dashboardNameProblem(name: string): string | null {
+  if (!DASHBOARD_NAME_RULE.test(name)) return `name must match ${DASHBOARD_NAME_RULE.source}`;
+  return name.toLowerCase() === 'home' ? 'name "home" is reserved' : null;
+}
+
+/** Why `host` cannot be a machine name, or `null`. An empty one is a problem here; that a BLANK field means "use the name" is each caller's own rule. */
+export function dashboardHostProblem(host: string): string | null {
+  return host.length < 1 || host.length > DASHBOARD_HOST_MAX || /\s/.test(host) ? `host must be 1–${DASHBOARD_HOST_MAX} characters with no whitespace` : null;
+}
 
 /**
  * Answer to `GET /api/dashboards` — what Settings draws. Carries each entry's URLs (the card edits them) but never a token: `tokenSet` says whether
@@ -4301,6 +4341,19 @@ export interface ClaimRefused {
  */
 export type ReleaseType = 'feat' | 'fix' | 'perf' | 'baseline';
 
+/** One PR inside a release. `title` is the full PR title on a per-PR tag's item, and the prefix-stripped one on a rollup's item that has no notes. */
+export interface ReleaseItem {
+  pr: number;
+  type: Exclude<ReleaseType, 'baseline'>;
+  scope?: string;
+  breaking: boolean;
+  title?: string;
+  /** That PR's `## What's new` section, markdown; empty when it had none. */
+  notes: string;
+  /** The PR page, present only when `origin` is a GitHub remote. */
+  url?: string;
+}
+
 /** One annotated `vX.Y.Z` tag of this app's own checkout, as release-kit's `parseTagMessage` reads its message (`docs/subsystems/releases.md`). */
 export interface Release {
   /** No leading `v`: `0.2.0`. */
@@ -4317,6 +4370,8 @@ export interface Release {
   notes: string;
   /** The PR page, present only when `pr` is and `origin` is a GitHub remote. */
   url?: string;
+  /** The PRs this release carries: none for the baseline, one for a per-PR tag, one per PR for a rollup tag — which has no `pr` or `scope` of its own. */
+  items: ReleaseItem[];
 }
 
 /**

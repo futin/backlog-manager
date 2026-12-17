@@ -5,6 +5,7 @@ import { isJiraKey } from '../../../shared/types';
 import type {
   JiraBoard,
   JiraBuiltinModelsWrite,
+  JiraIdRequest,
   JiraIssueTransitionRequest,
   JiraIssueWriteResult,
   JiraRepoDefaultsWriteResult,
@@ -94,8 +95,7 @@ export class JiraWriteController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async deleteBoard(@Body() body: unknown): Promise<{ ok: true }> {
-    const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
-    if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
+    const id = this.entryId(body);
     this.requireConfigured();
     await this.writing(() => this.config.deleteBoard(id));
     this.poller.boardDeleted(id);
@@ -136,8 +136,7 @@ export class JiraWriteController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async sweepBoard(@Body() body: unknown): Promise<{ ok: true }> {
-    const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
-    if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
+    const id = this.entryId(body);
     this.requireConfigured();
     const config = await this.config.read();
     if (!config.boards.some((b) => b.id === id)) throw new HttpException({ error: 'unknown board' }, 404);
@@ -201,8 +200,7 @@ export class JiraWriteController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async deleteSkill(@Body() body: unknown): Promise<{ ok: true }> {
-    const id = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).id : undefined;
-    if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
+    const id = this.entryId(body);
     this.requireConfigured();
     await this.writing(() => this.config.deleteSkill(id));
     return { ok: true };
@@ -281,6 +279,16 @@ export class JiraWriteController {
     const key = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIssueTransitionRequest>).key : undefined;
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
+  }
+
+  /**
+   * The body's `id`, or the 400 the three routes that name one stored entry share. Read through `Unchecked<JiraIdRequest>` (#824), as `issueKey` reads its own,
+   * so renaming the field the client sends breaks this read at compile time. Whether the store HOLDS the id is each route's 404, asked after the 503 gate.
+   */
+  private entryId(body: unknown): string {
+    const id = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIdRequest>).id : undefined;
+    if (typeof id !== 'string' || id === '') throw new HttpException({ error: 'id must be a non-empty string' }, 400);
+    return id;
   }
 
   private requireConfigured(): void {

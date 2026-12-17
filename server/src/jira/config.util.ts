@@ -7,6 +7,8 @@ import { defaultBaseProblem, patternProblem } from '../../../shared/jira-branch'
 import {
   DEFAULT_JIRA_INTERVAL,
   JIRA_BUILTIN_MODEL_KEYS,
+  JIRA_SKILL_NAME_MAX_CHARS,
+  JIRA_SKILL_PROMPT_MAX_CHARS,
   SYNC_INTERVALS,
   isJiraKey,
   isSyncInterval,
@@ -17,6 +19,7 @@ import {
   type JiraModelEffort,
   type JiraQuery,
   type JiraRepoDefaults,
+  type JiraRepoDefaultsWrite,
   type JiraRepoDefaultsWriteResult,
   type JiraReposWrite,
   type JiraSkill,
@@ -282,10 +285,8 @@ export class JiraSkillOrderStaleError extends Error {
   }
 }
 
-/** Spec §5's write-time bounds. The reader enforces none of them (see the header). */
+/** Spec §5's write-time bounds. The reader enforces none of them (see the header). A skill's two are in `shared/types.ts` (#824): the Skills card reads them too. */
 const JIRA_NAME_MAX_CHARS = 80;
-const JIRA_SKILL_NAME_MAX_CHARS = 60;
-const JIRA_SKILL_PROMPT_MAX_CHARS = 2000;
 const JIRA_ROOTS_MAX = 20;
 const JIRA_QUERIES_MAX = 10;
 const JIRA_REPO_PATHS_MAX = 10;
@@ -456,20 +457,22 @@ export function parseReposWrite(body: unknown, home: string): Parsed<JiraReposWr
  */
 export function parseRepoDefaultsWrite(body: unknown, home: string): Parsed<JiraRepoDefaultsWriteResult> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
-  if (typeof body.path !== 'string' || body.path.trim() === '') return { ok: false, error: 'path is required' };
-  const path = normaliseRepoPath(body.path, home);
-  if (path === null) return { ok: false, error: `path must be absolute and normalised: ${body.path}` };
-  if (body.base !== null && typeof body.base !== 'string') return { ok: false, error: 'base must be a string or null' };
-  if (body.namePattern !== null && typeof body.namePattern !== 'string') return { ok: false, error: 'namePattern must be a string or null' };
-  if (body.base !== null) {
-    const problem = defaultBaseProblem(body.base);
+  // Read through the shared request type's keys (#824), as `parseReposWrite` reads its own.
+  const { path: rawPath, base, namePattern } = body as Unchecked<JiraRepoDefaultsWrite>;
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') return { ok: false, error: 'path is required' };
+  const path = normaliseRepoPath(rawPath, home);
+  if (path === null) return { ok: false, error: `path must be absolute and normalised: ${rawPath}` };
+  if (base !== null && typeof base !== 'string') return { ok: false, error: 'base must be a string or null' };
+  if (namePattern !== null && typeof namePattern !== 'string') return { ok: false, error: 'namePattern must be a string or null' };
+  if (base !== null) {
+    const problem = defaultBaseProblem(base);
     if (problem !== null) return { ok: false, error: `base ${problem}` };
   }
-  if (body.namePattern !== null) {
-    const problem = patternProblem(body.namePattern);
+  if (namePattern !== null) {
+    const problem = patternProblem(namePattern);
     if (problem !== null) return { ok: false, error: `namePattern ${problem}` };
   }
-  return { ok: true, value: { path, base: body.base, namePattern: body.namePattern } };
+  return { ok: true, value: { path, base, namePattern } };
 }
 
 /** A fresh id of one kind: the prefix and eight lower-case hex digits from four random bytes. Uniqueness among the stored ids is `JiraConfigRepository`'s job. */

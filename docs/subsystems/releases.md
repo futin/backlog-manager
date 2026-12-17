@@ -14,7 +14,8 @@ Escape stack, the phone reading and the notes renderer, and themes the kit throu
 
 Answers `ReleasesResponse` (`shared/types.ts`): `current` is the newest release tag reachable from HEAD and how many commits HEAD is past it, `releases`
 every release tag, newest first. Read-only and git only — not one of the outbound-calling modules. A tag with no `Release-Type` trailer is the
-**baseline**: where numbering starts, not a release of anything. Lightweight tags and names that are not exactly `vX.Y.Z` are ignored.
+**baseline**: where numbering starts, not a release of anything. Lightweight tags and names that are not exactly `vX.Y.Z` are ignored. Each release carries
+`items`, the PRs inside it (`ReleaseItem`): none for the baseline, one for a per-PR tag, and one per PR for a nightly rollup, which has no `pr` of its own.
 
 **The git port.** The reader is [release-kit](https://github.com/futin/release-kit)'s `createReleasesReader` (since `v1.2.0`) owns the filters, the
 ordering, the GitHub-remote pattern and the memo below; `findRepoRoot` is its too. The service hands it one thing, `runGit` as the git port, because this
