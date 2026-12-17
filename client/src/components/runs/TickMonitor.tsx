@@ -150,8 +150,11 @@ export function TickMonitor() {
           </span>
         </Sheet>
       ) : (
-        <>
-          <Sheet>
+        // The frame is the container the split measures (`.tick-frame` in styles.css): on a board wide enough, Projects and Activity stand side by side
+        // and each scrolls itself, so the Activity ledger stops bottoming out at its floor under a tall Projects sheet (DESIGN.md §8.4, 2026-12-17).
+        <div className="tick-frame">
+          <div className="tick-split" data-testid="tick-split">
+          <Sheet className="tick-projects">
             <SheetHead title="Projects" />
             <div className="watchdog-rows" data-testid="tick-rows">
               {sorted.map((p) => (
@@ -200,7 +203,8 @@ export function TickMonitor() {
               </table>
             </Ledger>
           </Sheet>
-        </>
+          </div>
+        </div>
       )}
     </div>
   );
