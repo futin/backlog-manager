@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { ACTIONS_CONCURRENCY, PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { CHECKS_REFUSED, FAKE_REPO, FakeGithub } from '../helpers/github';
@@ -279,6 +280,70 @@ describe('PullRequestsService.list', () => {
     expect(y.syncOff).toBe('sync is off for futin/y — turn it on in GitHub › Settings');
     expect(numbers(y)).toEqual([12]);
     expect(view(out.repos, FAKE_REPO).syncOff).toBeNull();
+  });
+
+  it('reads the sync setting once per list, however many repos are registered', async () => {
+    const { prs, store } = rig();
+    const readAll = jest.spyOn(store.repo, 'readAll');
+    const first = await prs.list(NOW);
+    expect(first.repos.map((r) => r.repo)).toEqual([FAKE_REPO, 'futin/y']);
+    expect(readAll).toHaveBeenCalledTimes(1);
+
+    // Inside the TTL: no GitHub read, and still exactly one more setting read rather than one per repo.
+    clock = NOW + 1_000;
+    await prs.list(clock);
+    expect(readAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('a forced refresh of every repo reads the sync setting once too', async () => {
+    const { gh, prs, store } = rig();
+    const readAll = jest.spyOn(store.repo, 'readAll');
+    const out = await prs.forceRefresh(null, NOW);
+    expect(out.repos).toHaveLength(2);
+    expect(lists(gh)).toBe(2);
+    expect(readAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a repo switched off while its GitHub read was still out', async () => {
+    const { gh, prs, store } = rig();
+    const release = gh.holdAnswers();
+    const pending = prs.list(NOW);
+    await settle();
+    expect(lists(gh)).toBe(2);
+    store.set('futin/y', 'off');
+    release();
+
+    const out = await pending;
+    expect(view(out.repos, 'futin/y').syncOff).toBe('sync is off for futin/y — turn it on in GitHub › Settings');
+    expect(view(out.repos, FAKE_REPO).syncOff).toBeNull();
+  });
+
+  it('a down store refuses the list, with the GitHub reads already made and cached', async () => {
+    const { gh, prs, store } = rig();
+    store.down();
+    await expect(prs.list(NOW)).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    expect(lists(gh, FAKE_REPO)).toBe(1);
+    expect(lists(gh, 'futin/y')).toBe(1);
+
+    store.up();
+    clock = NOW + 1_000;
+    const out = await prs.list(clock);
+    expect(lists(gh)).toBe(2);
+    expect(numbers(view(out.repos, FAKE_REPO))).toEqual([9, 7]);
+    expect(numbers(view(out.repos, 'futin/y'))).toEqual([12]);
+  });
+
+  it('never reads the sync setting when no GitHub project is registered, so a down store cannot refuse the empty list', async () => {
+    const files = makeProject('prs-cache-files', []);
+    dirs.push(files);
+    const registry = registryOf(files);
+    const store = fakeSyncStore();
+    const client = new GithubClient(new FakeGithub().fetch);
+    const prs = new PullRequestsService(registry, client, new TrackerPollerService(registry, client, store.repo));
+    store.down();
+    const readAll = jest.spyOn(store.repo, 'readAll');
+    expect(await prs.list(NOW)).toEqual({ token: true, repos: [] });
+    expect(readAll).not.toHaveBeenCalled();
   });
 
   it('says when GitHub had more open PRs than one page', async () => {

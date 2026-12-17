@@ -70,6 +70,9 @@ export class DashboardStatusService {
    *  silent cross-contamination between cases — and, since multi-dashboard,
    *  so that reading a remote's map never evicts home's. */
   private readonly maps = new Map<string, { at: number; map: Map<string, string> }>();
+  /** The `/api/configs` reads still out, for `projectMap` to join. Keyed by url, token AND deadline, never the url alone: a caller must not be handed the
+   *  failure of a token that has since been changed, nor the timeout of a deadline shorter than its own (home 15 s, a remote 5 s). */
+  private readonly inFlight = new Map<string, Promise<Map<string, string>>>();
 
   /**
    * Any machine's dashboard, judged exactly as `AgentsService.status()` has always judged home's: health first (a failure is `reachable: false` with the
@@ -155,6 +158,12 @@ export class DashboardStatusService {
   /**
    * Absolute project path → that dashboard's own dirName key, cached per dashboard `url` for `PROJECT_TTL_MS`. `managementMs` is the budget for a fetch this
    * call has to make; a cached answer costs nothing whatever budget it is asked under.
+   *
+   * Concurrent callers with nothing cached share one request and its outcome, map or 502 (#826): the call walks every recent project's .claude tree, and a
+   * board poll, an offers read and a dispatch arriving together each started a scan of their own. **A failure is never remembered.** The sharing already
+   * holds a failing dashboard to one scan at a time per key, and the gates — dispatch, orchestrate, resume, stop — read this directly, so a remembered
+   * failure would refuse a launch on a dashboard that has recovered, and would blunt the click-time re-ask bug-13 added. `UsageService` declines a back-off
+   * for the same reason.
    */
   async projectMap(cfg: AgentsConfig, managementMs: number = MANAGEMENT_TIMEOUT_MS): Promise<Map<string, string>> {
     const now = Date.now();
@@ -162,6 +171,16 @@ export class DashboardStatusService {
     if (held !== undefined && now - held.at < PROJECT_TTL_MS) {
       return held.map;
     }
+    const key = JSON.stringify([cfg.url, cfg.token, managementMs]);
+    const running = this.inFlight.get(key);
+    if (running !== undefined) return running;
+    const p = this.fetchProjectMap(cfg, managementMs, now).finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, p);
+    return p;
+  }
+
+  /** The read behind `projectMap`, which stores its answer as the url's slot — stamped `startedAt`, when the request went out, not when it came back. */
+  private async fetchProjectMap(cfg: AgentsConfig, managementMs: number, startedAt: number): Promise<Map<string, string>> {
     // The second escaping seam bug-26 names, and wider than the spawn one:
     // `get()` rejects on a connection failure or a timeout AND throws a plain
     // Error for a non-ok answer, so a dashboard that merely 500s its own
@@ -195,8 +214,8 @@ export class DashboardStatusService {
       if (typeof p.path === 'string' && typeof p.dirName === 'string') map.set(p.path, p.dirName);
     }
     // Expired slots are dropped on every write, so a URL edited away in Settings does not keep its map for the life of the process.
-    for (const [url, slot] of this.maps) if (now - slot.at >= PROJECT_TTL_MS) this.maps.delete(url);
-    this.maps.set(cfg.url, { at: now, map });
+    for (const [url, slot] of this.maps) if (startedAt - slot.at >= PROJECT_TTL_MS) this.maps.delete(url);
+    this.maps.set(cfg.url, { at: startedAt, map });
     return map;
   }
 

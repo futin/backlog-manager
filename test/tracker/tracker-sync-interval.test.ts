@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { RemoteRunsService } from '../../server/src/orchestrator/remote-runs.service';
 import { renderClaim } from '../../server/src/tracker/claim';
 import { GithubClient } from '../../server/src/tracker/github.client';
@@ -294,6 +295,35 @@ describe('summary and syncOffBlock', () => {
     const bare = mkdtempSync(join(tmpdir(), 'bm-no-backlog-'));
     dirs.push(bare);
     expect(await f.poller.syncOffBlock(bare)).toBeNull();
+  });
+
+  it('syncOffBlocks answers many projects from one read of the setting', async () => {
+    const f = fake();
+    const files = makeProject('files', []);
+    dirs.push(files);
+    const off = githubProject('futin/x');
+    const on = githubProject('futin/y');
+    store.set('futin/x', 'off');
+    const readAll = jest.spyOn(store.repo, 'readAll');
+    const blocks = await f.poller.syncOffBlocks([files, off, on]);
+    expect([...blocks]).toEqual([
+      [files, null],
+      [off, 'sync is off for futin/x — turn it on in GitHub › Settings'],
+      [on, null]
+    ]);
+    expect(readAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncOffBlocks never reads the store for files projects, and lets its outage through for a tracker one', async () => {
+    const f = fake();
+    const files = makeProject('files', []);
+    dirs.push(files);
+    const tracker = githubProject('futin/x');
+    store.down();
+    const readAll = jest.spyOn(store.repo, 'readAll');
+    expect((await f.poller.syncOffBlocks([files])).get(files)).toBeNull();
+    expect(readAll).not.toHaveBeenCalled();
+    await expect(f.poller.syncOffBlocks([files, tracker])).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 });
 

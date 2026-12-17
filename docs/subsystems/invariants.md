@@ -3895,8 +3895,8 @@ outcome, so failing it would turn a store outage into a board outage for no safe
 `null`, `unavailable`), and the page keeps working with a value that is at worst stale.
 
 The test for which half a read is on is what happens next, not where the read sits: the same `trackerSync` collection is read by `intervals()`, which only
-paces a sweep and degrades, and by `readAll()` inside `syncOffBlock`, which gates every tracker write and throws. A read that is about to become a gate — a
-decorating value a route starts to branch on — moves to the throwing call, never the other way.
+paces a sweep and degrades, and by `readAll()` inside `syncOffBlocks` (`syncOffBlock` for one project), which gates every tracker write
+and throws. A read that is about to become a gate — a decorating value a route starts to branch on — moves to the throwing call, never the other way.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
@@ -3904,8 +3904,8 @@ decorating value a route starts to branch on — moves to the throwing call, nev
 knows about its issues and claims is as old as the last sync — and every write path decides something from that cache: whether a claim is held, what the body
 was, which label to remove. A write against a frozen view is the same class of failure bug-55's phantom claim was, reached on purpose instead of by accident.
 So `off` refuses them all, with one sentence naming the repo and the fix — `sync is off for <owner/name> — turn it on in GitHub › Settings` —
-composed in exactly one server place (`TrackerPollerService.syncOffBlock`) and pinned byte for byte against the client's copy (`syncOffReason`), since the
-client cannot import the server's composer.
+composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
+client's copy (`syncOffReason`), since the client cannot import the server's composer.
 
 The ten `/api/items/*` writes refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
 before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
@@ -5190,7 +5190,8 @@ Task-48, spec §7.3. `GET /api/orchestrator/runs` carries a third top-level arra
 (`deriveRemoteRuns`, `server/src/orchestrator/remote-runs.util.ts`): group the repo's claims by `run.runId`, one queue item per issue from its newest claim,
 the run facts off any member, `finished` off whichever claim `finish` stamped. A remote item carries a verification `tail` on its LAST entry only, every
 earlier entry's emptied to `''` (#761): tails were 504 KB of a 1.09 MB payload sent every 5 s per open tab, and the client draws only the last entry's tail
-(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own.
+(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own. Measured again on
+2026-12-17 (#826), the whole runs route took 45–61 ms and 730 KB, against about 65 ms and 1.09 MB when #761 declined the memo, so nothing has reopened that.
 
 **It is never a member of `runs`, for a stronger reason than `starting`'s.** `runs` means "this machine's run files, one per project", and three things lean on
 exactly that: the `RUN_IN_PROGRESS_CODE` lock, which would 409 a local Orchestrate because another machine is draining the same project — spec §7.4 says two
@@ -5389,6 +5390,12 @@ During the incident `ls -R` of a backlog took 76 ms while git took 38 s; they we
 behind it. The grep guard is for spawns only, and scoped to `server/src` — the skills' own CLIs (`skills/**/tools/*.mjs`) legitimately `spawnSync`, because
 nothing there serves requests. The one later exception is `archive()`'s per-file read (#751):
 it reads every run file ever archived, so it is `fs/promises` (`readOneRunAsync`), while `runs()` and its other readers stay synchronous.
+
+The item scan (`scan.util.ts`) was looked at again on 2026-12-17 (#826), after an audit flagged its synchronous `stat` of every item file, and kept. Measured
+on the WSL2 machine: a synchronous `readdir` plus `stat` of 5,000 item files blocked for 34–96 ms, the same work through `fs/promises` took 145–177 ms, and
+the registry there held 9 projects, all tracker-backed, so the scan had zero files to stat. Skipping `done/` while its directory's mtime stands still is not
+an option either: an in-place edit of a file does not move its directory's mtime, so that memo would serve a stale row — exactly what the per-file
+`ino`/`size`/`mtimeMs`/`ctimeMs` key exists to prevent. What would reopen it: a files project whose scan shows up in a measurement.
 
 ## The server never writes git
 

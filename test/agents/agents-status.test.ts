@@ -2,6 +2,8 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
+import type { AgentsConfig } from '../../server/src/agents/config.util';
+import { DashboardStatusService } from '../../server/src/agents/dashboard-status.service';
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
@@ -139,5 +141,100 @@ describe('GET /api/agents/status', () => {
     clock.mockReturnValue(start + 61_000);
     await request(app.getHttpServer()).get('/api/agents/status').expect(200);
     expect(calls.filter((u) => u.endsWith('/api/configs'))).toHaveLength(2);
+  });
+});
+
+/**
+ * The project map's in-flight sharing (#826), on the service itself: the cases are about what two callers get while one `/api/configs` is still out, which
+ * needs the answer held open. Every request is recorded with its `authorization` header and settled by hand, in the order it was made.
+ */
+describe('DashboardStatusService.projectMap, concurrent callers', () => {
+  const realFetch = global.fetch;
+  const HOME: AgentsConfig = { enabled: true, url: 'http://dash.test:4173', token: 'one' };
+  interface Held {
+    url: string;
+    authorization: string | null;
+    answer: (body?: unknown) => void;
+    fail: (error: Error) => void;
+  }
+  let held: Held[];
+
+  beforeEach(() => {
+    held = [];
+    global.fetch = jest.fn(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          held.push({
+            url: String(input),
+            authorization: new Headers(init?.headers).get('authorization'),
+            answer: (body = MANAGEMENT) => resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response),
+            fail: reject
+          });
+        })
+    ) as jest.Mock;
+  });
+
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it('shares one /api/configs request between two concurrent callers', async () => {
+    const service = new DashboardStatusService();
+    const both = [service.projectMap(HOME), service.projectMap(HOME)];
+    expect(held.map((h) => h.url)).toEqual(['http://dash.test:4173/api/configs']);
+    held[0].answer();
+    for (const map of await Promise.all(both)) expect([...map.keys()]).toEqual(['/abs/alpha', '/abs/beta']);
+    // Settled: the answer is the cached slot now, so a third caller asks nothing.
+    await service.projectMap(HOME);
+    expect(held).toHaveLength(1);
+  });
+
+  it('hands one failure to everyone who joined it, and remembers none of it', async () => {
+    const service = new DashboardStatusService();
+    const both = Promise.allSettled([service.projectMap(HOME), service.projectMap(HOME)]);
+    expect(held).toHaveLength(1);
+    held[0].fail(new Error('connect ECONNREFUSED'));
+    for (const outcome of await both) {
+      expect(outcome.status).toBe('rejected');
+      const { reason } = outcome as PromiseRejectedResult;
+      expect(reason.getStatus()).toBe(502);
+      expect(reason.getResponse()).toEqual({ error: 'connect ECONNREFUSED' });
+    }
+
+    // The next caller asks again at once — a gate read must not be refused on a dashboard that has already recovered.
+    const retry = service.projectMap(HOME);
+    // Handled here so that a remembered failure fails the next line instead of ending the worker on an unhandled rejection.
+    retry.catch(() => undefined);
+    expect(held).toHaveLength(2);
+    held[1].answer();
+    expect([...(await retry).keys()]).toEqual(['/abs/alpha', '/abs/beta']);
+  });
+
+  it("does not join a request carrying another token: each caller's answer is its own credential's", async () => {
+    const service = new DashboardStatusService();
+    const stale = service.projectMap(HOME);
+    const current = service.projectMap({ ...HOME, token: 'two' });
+    expect(held.map((h) => h.authorization)).toEqual(['Bearer one', 'Bearer two']);
+    held[0].fail(new Error('/api/configs answered 401'));
+    held[1].answer();
+    await expect(stale).rejects.toMatchObject({ status: 502 });
+    expect((await current).size).toBe(2);
+  });
+
+  it('does not join a request with another deadline, whose timeout would come sooner than its own', async () => {
+    const service = new DashboardStatusService();
+    const both = [service.projectMap(HOME, 15_000), service.projectMap(HOME, 5_000)];
+    expect(held).toHaveLength(2);
+    for (const h of held) h.answer();
+    await Promise.all(both);
+  });
+
+  it('does not share between dashboards', async () => {
+    const service = new DashboardStatusService();
+    const both = [service.projectMap(HOME), service.projectMap({ ...HOME, url: 'http://other.test:4173' })];
+    expect(held.map((h) => h.url)).toEqual(['http://dash.test:4173/api/configs', 'http://other.test:4173/api/configs']);
+    held[0].answer();
+    held[1].answer({ projects: [{ dirName: '-o', path: '/other' }] });
+    expect((await Promise.all(both)).map((m) => [...m.keys()])).toEqual([['/abs/alpha', '/abs/beta'], ['/other']]);
   });
 });
