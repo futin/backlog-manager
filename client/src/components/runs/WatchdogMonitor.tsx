@@ -20,6 +20,8 @@ import { RUN_STALE_MS, WATCHDOG_EVENT_CAP } from '../../../../shared/types';
 import type { OrchestratorRunsPayload, RunWatchdog } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
+const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) => tableColumn.key);
+
 /**
  * Runs › Watchdog (task-18, spec §3) — the sweeper's live surface: what
  * phase it is in, which runs it is watching, and what it has actually done.
@@ -104,8 +106,6 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * kind-badged feed: the same facts, in shapes that can be read without
  * being parsed.
  */
-const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) => tableColumn.key);
-
 export function WatchdogMonitor({
   runs,
   onSelectRun,
