@@ -5162,6 +5162,16 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
   .ui-subagents-tool { order: 3 }
 }
 
+/* ResizeHandle — a column's grip (§8.12). An 8 px strip flush INSIDE its header cell's right edge, never overhanging it: a resized Runs header clips its
+   overflow, and an overhang would be cut in half. Its containing block is the `th` — the Jira headers are `position: relative`, the Runs ones already
+   sticky. Nothing at rest; on hover and while dragging a 2 px `--ink3` line at the cell's edge; the focus ring is the quality floor's, restated here
+   because that `:where` list does not name `[role=separator]`. */
+.ui-resize-handle { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; user-select: none }
+.ui-resize-handle::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: 2px; background: transparent }
+.ui-resize-handle:hover::after { background: var(--ink3) }
+.ui-resize-handle[data-dragging]::after { background: var(--ink3) }
+.ui-resize-handle:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px }
+
 /* ── end ui primitives ────────────────────────────────────────────────────────
    A closing marker, not decoration. Guard 7 has to be able to say whether a
    selector is inside this block, and the block sits last in the file: with an

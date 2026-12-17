@@ -355,6 +355,7 @@ describe('guard 7 — one home per primitive', () => {
     '.ui-repo',
     '.ui-tree',
     '.ui-subagents',
+    '.ui-resize-handle',
     '.chev'
   ];
 
