@@ -88,7 +88,7 @@ All floors not listed are 40.
 - [ ] **Step 2: Run** `pnpm test:jest test/settings/table-columns-registry.test.ts` — expect FAIL (module missing).
 - [ ] **Step 3: Implement** `shared/table-columns.ts` with the interfaces above. `parseTableColumnsBody` requires exactly the registry key set, every value a
   `Number.isInteger` in `[floor, 1200]`. `readEntry` requires every registry key present as a finite number, drops extras, clamps.
-- [ ] **Step 4: Run** the test — expect PASS; `pnpm typecheck` clean.
+- [ ] **Step 4: Run** the test and `test/guards` (it reads `shared/`) — expect PASS; `pnpm typecheck` clean.
 - [ ] **Step 5: Commit** `feat(settings): shared table-columns registry and validation`.
 
 ### Task 2: Server `table-columns` store and routes
@@ -114,7 +114,7 @@ All floors not listed are 40.
   - `table-columns.controller.test.ts` (real `AppModule`, test Mongo):
     - GET with no document → 200 `{}`.
     - POST valid `runs-watchdog` entry → 200 whole value containing it; a following GET returns the same.
-    - POST `jira-issues` entry and POST `runs-watchdog` entry sent together with `Promise.all` → both 200 (or one 409 that a retry clears) and GET holds both
+    - POST `jira-issues` entry and POST `runs-watchdog` entry sent together with `Promise.all` → both 200 (`SettingsRepository.update` retries a lost race once) and GET holds both
       (Review Focus 5).
     - Repository unit case: `writeTable('runs-watchdog', w)` over a stored value already holding a `jira-issues` entry keeps that entry — the merge lives in
       `apply`, not outside it.
@@ -131,7 +131,7 @@ All floors not listed are 40.
   or deletes this one. Controller GET is a decoration (`.claude/rules/database.md`): any read failure answers `{}`;
   `DatabaseUnavailableError` silently, any other failure logged once (the pattern of `server/src/tracker/poller.service.ts:524-536`); POST lets every error
   propagate. Header comments cite the spec and the database rule.
-- [ ] **Step 4: Run** the tests — expect PASS; `pnpm typecheck` clean.
+- [ ] **Step 4: Run** the tests and all of `test/guards` (server-write-paths, server-layering and wire-types read the new server files) — expect PASS; `pnpm typecheck` clean.
 - [ ] **Step 5: Commit** `feat(settings): table-columns settings store and routes`.
 
 ### Task 3: Client API and `TableColumnsProvider`
@@ -244,7 +244,7 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
 **Interfaces:**
 - Consumes: Task 4's `useResizableTable`.
 
-- [ ] **Step 1: Write failing tests** (one per table): with a stored entry for the table, the first `<th>` has the stored inline width and a
+- [ ] **Step 1: Write failing tests** (one per table; each new case wraps its render in `TableColumnsProvider`, stubs `GET /api/settings/table-columns` with the entry in its fetch mock, and settles under the act guard — the suites render bare today, and the bare default never fetches): with a stored entry for the table, the first `<th>` has the stored inline width and a
   `Resize {label} column` separator; the last `<th>` has none. Issues without GitLab: no `delivery` header, table width excludes 256.
 - [ ] **Step 2: Run** the three suites — expect FAIL on the new cases only.
 - [ ] **Step 3: Implement**: spread `tableProps` on `<table>`, `headerProps(key)` on each `<th>` (keys from Task 1's registry), render `handle(key)` inside it;
@@ -260,7 +260,7 @@ Rules (spec "Layout of a resized table", "Resizing", "Saving"):
   `td.watchdog-table-detail` keeps wrapping.
 - Test: `test/tick/tick-monitor.test.tsx` and `test/watchdog/watchdog-monitor.test.tsx`, one case each.
 
-- [ ] **Step 1: Write failing tests**: with a stored entry, `<th>`s carry the inline widths and the table has `data-resized`; `detail` has no handle (last).
+- [ ] **Step 1: Write failing tests** (provider-wrapped and GET-stubbed as in Task 5 Step 1): with a stored entry, `<th>`s carry the inline widths and the table has `data-resized`; `detail` has no handle (last).
 - [ ] **Step 2: Run** — expect FAIL on the new cases.
 - [ ] **Step 3: Implement** as Task 5, except the Runs `th`s keep `position: sticky` (no `relative`).
 - [ ] **Step 4: Run** the two suites, `test/guards`, and every hit of `grep -l useResizableTable test/` — expect PASS; `pnpm typecheck` and `pnpm build` clean.
