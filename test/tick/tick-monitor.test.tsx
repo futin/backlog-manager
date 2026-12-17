@@ -418,7 +418,7 @@ describe('TickMonitor resizable columns', () => {
     const table = screen.getByTestId('tick-events');
     expect(table).toHaveAttribute('data-resized');
     const heads = within(table).getAllByRole('columnheader');
-    expect(heads.map((head) => head.style.width)).toEqual(['70px', '90px', '110px', '80px', '100px', '300px']);
+    expect(heads.map((head) => head.style.width)).toEqual(['70px', '90px', '110px', '80px', '100px', 'auto']);
     expect(within(table).getAllByRole('separator')).toHaveLength(5);
     expect(heads[5].querySelector('[role="separator"]')).toBeNull();
   });

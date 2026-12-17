@@ -1330,7 +1330,9 @@ Backspace resets the whole table to its CSS layout (and cancels a pending keyboa
 header as it stands — `22%`, `auto` and auto-layout columns included — rounds and clamps each, gives a column not drawn now its default width (Issues'
 Delivery without GitLab: 256 px), and only the touched column then changes. A table with saved widths is laid out from them alone: `table-layout: fixed`,
 each drawn header at its px width and the table at the sum of the drawn ones (inline styles, since `.jira-issues-scroll[data-delivery] .jira-issues-table`'s
-`min-width` would out-rank a sheet rule), marked `data-resized` so its scroll box can scroll sideways; a sum narrower than the box leaves space at the right.
+`min-width` would out-rank a sheet rule), marked `data-resized` so its scroll box can scroll sideways. The table is never narrower than its box
+(`min-width: 100%`): the last drawn column, which carries no handle, is `width: auto` and takes any slack, so on a wide screen the rows reach the sheet's edge
+instead of ending mid-sheet (2026-12-17; it left the space bare until then), and every column a person can drag still draws at its saved width.
 
 **The narrow-screen fold.** At `max-width: 700px` (`useNarrow`) no handle is drawn and no saved width applies: every table draws its CSS layout, as it did
 before resizing existed. The widths stay stored and return at desktop width.

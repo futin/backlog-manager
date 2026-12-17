@@ -9,7 +9,8 @@ import { useNarrow } from './useNarrow';
  * useResizableTable — everything a board table needs to draw resizable columns (.claude/DESIGN.md §8.12): props for the `<table>` and for each `<th>`, and
  * the `ResizeHandle` each header carries.
  *
- * A table with an applied entry is laid out from that entry alone — `table-layout: fixed`, every drawn header at its px width and the table at their sum —
+ * A table with an applied entry is laid out from that entry alone — `table-layout: fixed`, every drawn header but the last at its px width and the table at
+ * their sum, never narrower than its box (the last column takes any slack) —
  * because the five tables' own CSS widths differ in kind (fixed with an auto column, `22%`, fully auto) and none of them can be trusted to honour a saved
  * width. Those three go inline rather than under `[data-resized]` in the sheet: `.jira-issues-scroll[data-delivery] .jira-issues-table` sets a `min-width`
  * that would out-rank a plain attribute selector. With no entry, or on a narrow screen, the hook adds nothing and the table draws its CSS layout.
@@ -114,10 +115,16 @@ export function useResizableTable(tableId: TableId, drawn: readonly string[]): R
   const drawnColumns = columns.filter((tableColumn) => drawn.includes(tableColumn.key));
   const lastDrawnKey = drawn[drawn.length - 1];
 
+  // `minWidth: '100%'` replaces the CSS `min-width` (0 would do that too) and keeps a table whose widths sum to less than its box from stopping short of
+  // the box's right edge, its rows and header ending in mid-sheet on a wide screen. The leftover goes to the last drawn column, the one that carries no
+  // handle: headerProps gives it `width: auto`, and under `table-layout: fixed` an auto column takes what the table's width leaves. While the sum
+  // is at least the box, the table is the sum and that remainder is the column's own saved width, so nothing moves; every column a person can drag still
+  // draws at exactly the width its handle reports. The last columns are the Jira tables' right-aligned action cells and the Runs tables' wrapping detail.
+  // Measured on the live Issues list (2026-12-17): saved widths summing to 2326 px in a wider box left the rows and header short of the sheet's edge.
   const tableProps: ResizableTable['tableProps'] = applied
     ? {
         ref: tableRef,
-        style: { tableLayout: 'fixed', width: drawnColumns.reduce((sum, tableColumn) => sum + applied[tableColumn.key], 0), minWidth: 0 },
+        style: { tableLayout: 'fixed', width: drawnColumns.reduce((sum, tableColumn) => sum + applied[tableColumn.key], 0), minWidth: '100%' },
         'data-resized': ''
       }
     : { ref: tableRef };
@@ -126,7 +133,9 @@ export function useResizableTable(tableId: TableId, drawn: readonly string[]): R
   const headerProps = (key: string) => {
     const label = columns.find((tableColumn) => tableColumn.key === key)?.label;
     const base = { 'data-col': key, ...(label === undefined ? {} : { 'aria-label': label }) };
-    return applied && key in applied ? { ...base, style: { width: applied[key] } } : base;
+    if (!applied || !(key in applied)) return base;
+    // `auto`, not no width: the sheet sizes every table's last column (Run 164, Open 192, Actions 132), and that rule would otherwise stand.
+    return { ...base, style: { width: key === lastDrawnKey ? 'auto' : applied[key] } };
   };
 
   const handle = (key: string): ReactNode | null => {

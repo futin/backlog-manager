@@ -397,17 +397,18 @@ describe('the List’s Delivery column', () => {
     const withColumns = (list: ReactNode) => <TableColumnsProvider>{list}</TableColumnsProvider>;
     const th = (): HTMLElement[] => screen.getAllByRole('columnheader');
 
-    it('draws every saved width, a handle on every header but Run, and the table at their sum', async () => {
+    it('draws every saved width but Run, which takes the slack, a handle on every header but Run, and the table at their sum', async () => {
       stubColumns({ 'jira-issues': STORED });
       drawList([issue('TIMIFY-123')], payload([mr()]), withColumns);
       await settle();
       expect(th()[0].style.width).toBe('100px');
       expect(screen.getByRole('separator', { name: 'Resize Type column' })).toBeInTheDocument();
-      expect(th()[th().length - 1].style.width).toBe('164px');
+      expect(th()[th().length - 1].style.width).toBe('auto');
       expect(th()[th().length - 1].querySelector('[role="separator"]')).toBeNull();
       const table = document.querySelector<HTMLElement>('.jira-issues-table')!;
       expect(table).toHaveAttribute('data-resized');
       expect(table.style.width).toBe(`${Object.values(STORED).reduce((sum, width) => sum + width, 0)}px`);
+      expect(table.style.minWidth).toBe('100%');
     });
 
     it('leaves Delivery out of the table width without GitLab, and the first drag still saves a full entry with Delivery at 256', async () => {
@@ -426,7 +427,7 @@ describe('the List’s Delivery column', () => {
       expect(saved.widths?.delivery).toBe(256);
       const total = Object.entries(saved.widths ?? {}).reduce((sum, [key, width]) => (key === 'delivery' ? sum : sum + width), 0);
       expect(table.style.width).toBe(`${total}px`);
-      expect(table.style.minWidth).toBe('0');
+      expect(table.style.minWidth).toBe('100%');
     });
   });
 
