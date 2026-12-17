@@ -120,6 +120,13 @@ describe('useResizableTable', () => {
     Reflect.deleteProperty(window as unknown as Record<string, unknown>, 'matchMedia');
   });
 
+  it('names each header by its column label, not by the separator inside it', async () => {
+    await mount('jira-issues', ISSUES_DRAWN);
+    expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Summary' })).toBeInTheDocument();
+    expect(handleFor('Type')).toBeInTheDocument();
+  });
+
   it('draws the CSS layout when nothing is stored', async () => {
     MEASURED = WATCHDOG_MEASURED;
     await mount('runs-watchdog', WATCHDOG_DRAWN);

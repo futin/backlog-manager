@@ -20,7 +20,7 @@ import { useNarrow } from './useNarrow';
  */
 export interface ResizableTable {
   tableProps: { ref: RefObject<HTMLTableElement>; style?: CSSProperties; 'data-resized'?: '' };
-  headerProps: (key: string) => { 'data-col': string; style?: CSSProperties };
+  headerProps: (key: string) => { 'data-col': string; 'aria-label'?: string; style?: CSSProperties };
   handle: (key: string) => ReactNode | null;
 }
 
@@ -122,7 +122,12 @@ export function useResizableTable(tableId: TableId, drawn: readonly string[]): R
       }
     : { ref: tableRef };
 
-  const headerProps = (key: string) => (applied && key in applied ? { 'data-col': key, style: { width: applied[key] } } : { 'data-col': key });
+  // The separator inside the header would otherwise join its own name ("Ticket Resize Ticket column") into the header's accessible name.
+  const headerProps = (key: string) => {
+    const label = columns.find((tableColumn) => tableColumn.key === key)?.label;
+    const base = { 'data-col': key, ...(label === undefined ? {} : { 'aria-label': label }) };
+    return applied && key in applied ? { ...base, style: { width: applied[key] } } : base;
+  };
 
   const handle = (key: string): ReactNode | null => {
     const tableColumn = drawnColumns.find((candidate) => candidate.key === key);
