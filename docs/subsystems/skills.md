@@ -1,12 +1,11 @@
 # The skills
 
-Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and seven CLIs beneath the skills — two of which do all
-the writing to items, the registry and the run file, a third that only reads them, `tick.mjs`, which owns the one directory a scheduled tick keeps its lock and
-its failure record in, and `jira.mjs`, which writes no file of its own and reaches Jira only through the local API, its one git command (`worktree`) aside,
-`review.mjs`, which scopes a change into reviewer groups and merges their reports, and `pr-resolve.mjs`, which owns the one directory a PR resolve keeps its
-locks and outcome files in — plus one single-purpose helper `orchestrate.mjs` runs as a child (`api-call.mjs`, task-47). This is the plugin's skill root — never
-duplicated under `.claude/skills/`, which would load the same skills twice and drift. `backlog-execute` carries one more single-purpose tool, `low-risk.mjs`,
-the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open.
+Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and seven CLIs beneath the skills, each the only writer
+of what it owns: `backlog.mjs` (items and the registry), `orchestrate.mjs` (the run file), `tick.mjs` (the tick home), `pr-resolve.mjs` (the pr-resolve home),
+`retro.mjs` (the retro home) and `review.mjs` (the review home); `jira.mjs` writes no file of its own and reaches Jira only through the local API, its one git
+command (`worktree`) aside. `orchestrate.mjs` also runs one single-purpose helper as a child (`api-call.mjs`, task-47), and `backlog-execute` carries
+`low-risk.mjs`, the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open. This is the plugin's skill root — never duplicated under
+`.claude/skills/`, which would load the same skills twice and drift.
 
 ## Mechanism
 
@@ -25,57 +24,54 @@ the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open
 | `pr-resolve`          | resolves a conflicting GitHub PR unattended, started by the board's Resolve conflicts: merges the base into the PR's head in a detached worktree, resolves only the mechanical conflicts, proves the merge with the project's checks and pushes it, never forced — or pushes nothing and says why on the PR when any conflict is a judgment call |
 | `jira`                | reads one Jira ticket and moves it — prints it, lists and applies its transitions, assigns it to me, checks the connection — all through `/api/jira`; links or unlinks the calling session through `/api/agents/jira-link`/`jira-unlink`; on a Jira Run, makes the ticket's git worktree in a mapped repo (git only)           |
 
-`backlog-orchestrate` is the largest of the eight and the only one that merges. Told to drain a queue, it works every ready bug and task one at a time —
-each in its own worktree and its own headless `backlog-execute` session — then commits that item, has it reviewed and verified, and merges it into the run's
-base branch before the next one starts. The base is `main` unless the run was started with `--base <ref>`, and it is the ref items are gated at, worktrees are
-cut from and merges land in. Told to leave branches instead, it stops at a reviewed `backlog/<id>` branch per item and merges nothing at all.
-
-Told `--merge-mode pr` — tracker projects only; `init` refuses any other with exit `1` and nothing written — it merges the same way, but onto a run branch of
-its own, `backlog/run-<date>-<n>`, which `init` creates at the tip of the branch `--base` named. The run file's `base` is then the run branch and the new
-`prTarget` is what `--base` named, so every command that reads `base` needs no change. The tool makes no GitHub call: at the finish the driver runs
-`orchestrate.mjs pr-draft` (writes the body, prints the title and the two branch names), opens the pull request with `gh pr create`, and records the URL with
-`orchestrate.mjs pr --url`. A run that merged nothing has its empty run branch deleted by `finish`. The mechanism and its reasoning are in
+Told `--merge-mode pr` — tracker projects only; `init` refuses any other with exit `1` and nothing written — it merges onto a run branch of its own,
+`backlog/run-<date>-<n>`, which `init` creates at the tip of the branch `--base` named. The run file's `base` is then the run branch and the new `prTarget` is
+what `--base` named, so every command that reads `base` needs no change. The tool makes no GitHub call: at the finish the driver runs `orchestrate.mjs pr-draft`
+(writes the body, prints the title and the two branch names), opens the pull request with `gh pr create`, and records the URL with `orchestrate.mjs pr --url`. A
+run that merged nothing has its empty run branch deleted by `finish`. The mechanism and its reasoning are in
 [invariants.md](invariants.md#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run).
 
 `backlog-execute` has a per-run **finish mode**, read from its trigger: `--finish in-place|pr`, with `--base <ref>` beside `pr`. `in-place` — the default, and
-what an absent flag means — is execute as it always was: it works in the tree it starts in and never commits or pushes. In a tracker project an `in-place` execute never closes the issue either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one of the two other
-skills that write git (groom is the other, below): it works in its own
-worktree (`.worktrees/execute-<id>` on `execute/<id>`, cut from local `base`, or a clean reused linked worktree), commits there, has `backlog-reviewer` review
-the diff (at most two fix rounds), pushes that branch and opens a pull request into `base` with `gh pr create`. It never merges, never pushes `base`, never
-force-pushes, and under an `[orchestrator-run` marker ignores the mode entirely — inside a run the orchestrator still owns git. `base` is the trigger's
-`--base`, else the remote's default branch (`origin/HEAD`), else `main`. An unknown or doubled `--finish` stops execute rather than falling back to either mode.
-In a tracker project nothing is archived: the claim is held through the review, and after the push
-`backlog.mjs review <id> on` puts the `in-review` label on, so every gate reads the open issue as `a PR is open for this item` until the PR merges (the board and the server say `in review, but no open PR
-references this item` while none does; the skills' copies keep the first sentence, reading the label alone) — a
-`Closes #<n>` merge shuts the issue, and a `Refs #<n>` one into the default branch lifts the guard by derivation (#411) while the issue stays open. In a files
-project a new tree's branch and directory are the guard (#427), and a reused tree on its own branch has neither name, so nothing guards its item until the PR merges: `orchestrate.mjs`'s `executeHeldGate`, applied over `planReviewGate`, turns the item `ungroomed` with
-`an execute branch or worktree already holds this item` (a hand-kept copy of `EXECUTE_HELD_REASON`), and the server's `plan`/`dispatch` refuse it with the same
-sentence, while a leftover branch blocks until a person deletes it. The board's execute launch sheet is where the flag normally comes from: its Finish picker (seeded from the `executeDefaultFinish` setting) and Base select
-make the server append the clause, and a typed trigger carries the same flag by hand.
+what an absent flag means — works in the tree it starts in and never commits or pushes. In a tracker project an `in-place` execute never closes the issue
+either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit
+carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one
+of the two other skills that write git (groom is the other, below): it works in its own worktree (`.worktrees/execute-<id>` on `execute/<id>`), commits there,
+has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a pull request into `base` with `gh pr create`. It never merges,
+never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode entirely — inside a run the orchestrator still owns git.
+`base` is the trigger's `--base`, else the remote's default branch (`origin/HEAD`), else `main`. An unknown or doubled `--finish` stops execute rather than
+falling back to either mode.
+In a tracker project nothing is archived: the claim is held through the review, and after the push `backlog.mjs review <id> on` puts the `in-review` label on,
+so every gate reads the open issue as `a PR is open for this item` until the PR merges (the board and the server say `in review, but no open PR references this
+item` while none does; the skills' copies keep the first sentence, reading the label alone) — a `Closes #<n>` merge shuts the issue, and a `Refs #<n>` one into
+the default branch lifts the guard by derivation (#411) while the issue stays open. In a files project a new tree's branch and directory are the guard (#427),
+and a reused tree on its own branch has neither name, so nothing guards its item until the PR merges: `orchestrate.mjs`'s `executeHeldGate`, applied over
+`planReviewGate`, turns the item `ungroomed` with `an execute branch or worktree already holds this item` (a hand-kept copy of `EXECUTE_HELD_REASON`), and the
+server's `plan`/`dispatch` refuse it with the same sentence, while a leftover branch blocks until a person deletes it. The board's execute launch sheet is where
+the flag normally comes from: its Finish picker (seeded from `executeDefaultFinish`) and Base select make the server append the clause.
 `--auto-merge` and `--fix` ride beside `--finish pr` (never beside `in-place`, and `--fix` only with `--auto-merge`): after the PR is open, execute arms GitHub
-auto-merge on it (`gh pr merge <pr> --auto --<method>`, squash over merge over rebase, only when the repo's `allow_auto_merge` is on), waits up to 45
-minutes in the foreground for GitHub to land it and, under `--fix`, repairs a red check or a base conflict in at most three rounds, the one `git merge` being
+auto-merge on it (`gh pr merge <pr> --auto --<method>`, squash over merge over rebase, only when the repo's `allow_auto_merge` is on), waits up to 45 minutes in
+the foreground for GitHub to land it and, under `--fix`, repairs a red check or a base conflict in at most three rounds, the one `git merge` being
 `origin/<base>` into the PR's own branch. A non-merge outcome leaves auto-merge armed and says so; the skill never merges without `--auto`. The procedure is
 `skills/backlog-execute/references/auto-merge.md`, shared with groom, and the sheet's Auto-merge and Fix toggles are seeded from `prAutoMergeDefault` and
 `prFixDefault`.
 `--low-risk-auto-merge` is the opt-in form of both: legal only beside `--finish pr` (refused otherwise), redundant and ignored beside `--auto-merge`, and
-ignored
-under an `[orchestrator-run` marker. After the PR is open execute runs `tools/low-risk.mjs --base <base>` once; a low-risk verdict (docs-only, tests-only or a
-small patch) proceeds exactly as `--auto-merge --fix`, anything else — including a classifier that was denied, failed or never ran for want of a PR — prints
-one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from `prLowRiskAutoMergeDefault`, and a
-tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
-The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`) is
-behaviour and denies like `skills/` or `.github/` (#759). Source under a test directory counts as a test only by its name (`*.test.*`, `*.spec.*`, `*_test.*`,
-`test_*.*`); without one it is harness — `test/helpers/env.ts` — and answers to the small-patch limits (#806).
+ignored under an `[orchestrator-run` marker. After the PR is open execute runs `tools/low-risk.mjs --base <base>` once; a low-risk verdict (docs-only,
+tests-only or a small patch) proceeds exactly as `--auto-merge --fix`, anything else — including a classifier that was denied, failed or never ran for want of a
+PR — prints one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from
+`prLowRiskAutoMergeDefault`, and a tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
+The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`)
+is behaviour and denies like `skills/` or `.github/` (#759). Source under a test directory counts as a test only by its name (`*.test.*`, `*.spec.*`,
+`*_test.*`, `test_*.*`); without one it is harness — `test/helpers/env.ts` — and answers to the small-patch limits (#806).
 `skills/backlog-execute/references/pr-mode.md` is the whole flow, and
-[invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge) the reasoning.
+[invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
+the reasoning.
 `backlog-groom` has the same finish modes: `--finish in-place|pr`, with `--base <ref>` and `--auto-merge`/`--fix` beside `pr`. In place — the default — a groom
 lands on disk only, so an item has to be committed before an orchestrator run can read it. Under `pr` it works in `.worktrees/groom-<id>` on `groom/<id>`
 (`<id>` without any `#`, cut from local `<base>`), stages only the item's own files, commits once, pushes `-u` and opens one PR into `<base>`; there is no
-reviewer, a PR that holds a plan is the person's review, and it never runs under a `[backlog-tick]` marker, so a tick's groom stays on disk. A tick treats
-that tree and branch as a groom already taken. `skills/backlog-groom/references/pr-mode.md` is the flow.
-A groom also writes a `## Verify` checklist — after `## Fix` on a bug, after `## Done when` on a task, 3–8 `- ` lines each answered by running something —
-and `backlog-capture` files a task with it as its fifth heading. Execute records one `Verify <n>:` line per item in `## Outcome`, the reviewer checks them off,
+reviewer, a PR that holds a plan is the person's review, and it never runs under a `[backlog-tick]` marker, so a tick's groom stays on disk. A tick treats that
+tree and branch as a groom already taken. `skills/backlog-groom/references/pr-mode.md` is the flow.
+A groom also writes a `## Verify` checklist — after `## Fix` on a bug, after `## Done when` on a task, 3–8 `- ` lines each answered by running something — and
+`backlog-capture` files a task with it as its fifth heading. Execute records one `Verify <n>:` line per item in `## Outcome`, the reviewer checks them off,
 nothing in the orchestrator reads it, and it is not part of groomed-ness, so an item without one executes as before (#631).
 
 #### Descriptions carry routing only
@@ -105,11 +101,10 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   session is launched with — the main tree's `settings.local.json` plus `enabledPlugins: false` for every enabled plugin `settings/headless.json`'s allowlist
   does not name — and every way it can fail prints nothing, so the launch falls back to `settings.local.json` alone.
 - `skills/backlog-tick/tools/tick.mjs` — `backlog-tick`'s own CLI, and the tick home's only writer (through `tick-state.mjs`, the one file that writes). Four
-  subcommands: `decide [--dry-run | --peek]` (`--peek` is the scheduler's pre-spawn gate and exits `10` for `idle`/`busy`; reads the project and prints ONE
-  JSON verdict — `execute`, `groom`, `recover`, `busy` or `idle` — taking the lock only for the first two), `record <id> ok|failed --kind groom|execute` (the
-  session's vocabulary stays `ok|failed`; on a tracker project the tool may store a `failed` as `released` — no hash — when the API was down or its `bootedAt`
-  differs from the lock's, at most once in a row, and `released` neither counts toward nor resets the breaker), `status` and `forget <id>`. See
-  [`backlog-tick`](#backlog-tick) below.
+  subcommands: `decide [--dry-run | --peek]` (reads the project and prints ONE JSON verdict — `execute`, `groom`, `recover`, `busy` or `idle` — taking the lock
+  only for the first two; `--peek` is the scheduler's pre-spawn gate and exits `10` for `idle`/`busy`), `record <id> ok|failed --kind groom|execute` (the
+  session's vocabulary stays `ok|failed`; the tool may store a `failed` as `released`, below), `status` and `forget <id>`. See [`backlog-tick`](#backlog-tick)
+  below.
 - `skills/pr-resolve/tools/pr-resolve.mjs` — `pr-resolve`'s own CLI, and the pr-resolve home's only writer. `parse <owner/repo#N> [--reclaim <id>]` prints
   the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused); `outcome` writes the record the board reads.
   See [`pr-resolve`](#pr-resolve) below.
@@ -136,49 +131,39 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
   them, once, refusing to overwrite.
-- `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope`
-  snapshots the tree (HEAD plus uncommitted and untracked work, without touching the index), diffs it against the merge base or — incrementally — against the
-  last complete review of the branch, skips lockfiles and generated files, partitions the rest into groups with a reviewer model and effort each, and writes
-  the manifest to `--out`; `--previous` keeps an earlier round's groups for a fix loop. `merge` reads the group reports, proves every reviewed file appears
-  under some report's `## Coverage`, resolves each finding's `anchor:` quote against `to`, de-duplicates by line, computes the verdict (`approve`, `fix`, or
-  `incomplete` when a file went unreviewed), counts Minor findings per kind (`bug`, `test`, `docs`, `trivial` — none of them ever changes the verdict),
-  writes the merged report, and records the branch's review state under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one directory it owns —
-  open Minors included, so the next incremental review — or a fix loop's `--previous` round — carries them forward instead of dropping them.
-  When the branch's state is not the previous round's own — its `merge` was incomplete and wrote none — `scope --previous` carries the earlier Minors that
-  round's manifest recorded instead (#720).
-  `config` prints the resolved reviewer config. It writes no git and no repo file.
+- - `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope` writes
+  the manifest of reviewer groups to `--out` (`--previous` keeps an earlier round's groups for a fix loop); `merge` reads the group reports, proves every
+  reviewed file appears under some report's `## Coverage`, resolves each finding's `anchor:` quote against `to`, computes the verdict (`approve`, `fix`, or
+  `incomplete` when a file went unreviewed; Minors, counted per kind `bug`, `test`, `docs`, `trivial`, never change it) and records the branch's review state,
+  open Minors included, under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one directory it owns, so the next incremental review — or a fix loop's
+  `--previous` round — carries them forward instead of dropping them. When the branch's state is not the previous round's own — its `merge` was incomplete and
+  wrote none — `scope --previous` carries the earlier Minors that round's manifest recorded instead (#720). `config` prints the resolved reviewer config. It
+  writes no git and no repo file.
 
-No skill's tools may import another skill's: one skill's `tools/` directory is not on another's path once installed, so a helper two of them need exists
-twice, on purpose. No helper is shared by all of them, and the two pairs are different pairs — `backlog.mjs` and `orchestrate.mjs` each carry the
-linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, never "`.git` is a file"), while `orchestrate.mjs` and `retro.mjs` each carry
-`orchHome()` and `projectDir()`.
-The Jira repo/branch work added two more pairs, each across a different border: `orchestrate.mjs` and `jira.mjs` each carry `ensureExcludeLines` (the
-idempotent append to `<common dir>/info/exclude` that keeps `.worktrees/` and the `node_modules` link out of `git status`), and `jira.mjs` carries Tables A
-and B — `branchNameProblem` and `branchCarriesKey` — whose other home is not a tool at all but `shared/jira-branch.ts`, which the server and the client import
-and no skill can. `jira.test.mjs` pins the same Table A and B rows as `test/jira/jira-branch.test.ts`. `jira.mjs`'s `apiRequest` is also a copy of
-`backlog.mjs`'s, its API deadline (exit `6`, `BM_API_TIMEOUT_MS`) included (#643).
-`tick.mjs` carries the most, in `tick-lib.mjs` and its own source — `orchHome()` and `projectDir()` among them, so that pair has a third copy — each with a
-comment naming its original ([`backlog-tick`](#backlog-tick)).
+No skill's tools may import another skill's: one skill's `tools/` directory is not on another's path once installed, so a helper two of them need exists twice,
+on purpose, each copy naming its original and pinned by its own tool's suite. No helper is shared by all of them: `backlog.mjs` and `orchestrate.mjs` each carry
+the linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, never "`.git` is a file"), `orchestrate.mjs` and `retro.mjs` each carry
+`orchHome()` and `projectDir()` (`tick.mjs` a third copy), `orchestrate.mjs` and `jira.mjs` each carry `ensureExcludeLines`, and `jira.mjs` carries Tables A and
+B (`branchNameProblem`, `branchCarriesKey`) whose other home is `shared/jira-branch.ts`, which the server and the client import and no skill can —
+`jira.test.mjs` pins the same rows as `test/jira/jira-branch.test.ts` — and a copy of `backlog.mjs`'s `apiRequest`, its API deadline included (#643).
 `retro.mjs` has no discriminator at all — it needs no git root, because its subject is every project at once — and `backlog.mjs` has neither path helper,
-because the run-state directory is none of its business. Each copy is pinned by its own tool's suite.
-One helper crosses every border but one: `isMain`, the run-as-main guard, which compares `process.argv[1]` and `import.meta.url` through `realpathSync` so a
-script started through a symlinked path still runs `main()` instead of exiting `0` having done nothing (#453). `backlog.mjs`'s copy carries the reasoning;
-`orchestrate.mjs`, `api-call.mjs`, `retro.mjs`, `jira.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs` — and `scripts/sync-plugin.mjs`,
-`ci-scope.mjs`, `tailnet.mjs` and `test-tmpdir.mjs` — each carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs`
-rather than by their own suites. `tick.mjs` has none: it calls `main` unguarded.
+because the run-state directory is none of its business. One helper crosses every border but one: `isMain`, the run-as-main guard, which compares
+`process.argv[1]` and `import.meta.url` through `realpathSync` so a script started through a symlinked path still runs `main()` instead of exiting `0` having
+done nothing (#453). `backlog.mjs`'s copy carries the reasoning; every other CLI, and `scripts/sync-plugin.mjs`, `ci-scope.mjs`, `tailnet.mjs` and
+`test-tmpdir.mjs`, carry a twin naming it, all pinned by `scripts/run-as-main.test.mjs` rather than by their own suites. `tick.mjs` has none: it calls `main`
+unguarded.
 
 #### `backlog.mjs`'s two modes (task-46, spec §6.5)
 
-No marker, or `{"kind":"files"}`, is **files mode** — today's synchronous code, byte for byte, making no HTTP request on any verb. `{"kind":"github"}` with a
-valid repo is **API mode**: the project has no item files, so every command routes through `http://127.0.0.1:${BM_API_PORT || 4322}`, where the server holds
-`BM_GITHUB_TOKEN` and does the writing. Anything else is exit `1` naming the marker — never a fallback to files, which would write item files into a project
-whose items live on GitHub.
+No marker, or `{"kind":"files"}`, is **files mode** — synchronous, making no HTTP request on any verb. `{"kind":"github"}` with a valid repo is **API mode**:
+the project has no item files, so every command routes through `http://127.0.0.1:${BM_API_PORT || 4322}`, where the server holds `BM_GITHUB_TOKEN` and does the
+writing. Anything else is exit `1` naming the marker — never a fallback to files, which would write item files into a project whose items live on GitHub.
 
-The stack has to be running: there is no offline queue, because a write parked on one laptop would be a second source of truth invisible to every other machine.
-A refused connection is **exit `5`**, a new code, naming the port and both ways to start the stack. A request the API takes and never answers is **exit `6`**,
-after 90 s (`BM_API_TIMEOUT_MS`): a read says `nothing was written`, a write says it may have landed and names the `show <id> --json` to run before retrying.
-An answer whose connection drops after the headers is exit `6` too, with the same split (#760) — `api-call.mjs` prints `null` and exits `6` for it, and
-`jira.mjs` exits `3`, each in its own file's vocabulary.
+A refused connection is **exit `5`**, naming the port and both ways to start the stack; a request the API takes and never answers is **exit `6`**, after 90 s
+(`BM_API_TIMEOUT_MS`): a read says `nothing was written`, a write says it may have landed and names the `show <id> --json` to run before retrying. There is no
+offline queue — a parked write would be a second source of truth on one laptop
+([invariants.md](invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)). An answer whose connection drops after the headers is exit `6` too, with
+the same split (#760) — `api-call.mjs` prints `null` and exits `6` for it, and `jira.mjs` exits `3`, each in its own file's vocabulary.
 
 What each verb does differently, and the six that exist only here:
 
@@ -199,27 +184,21 @@ What each verb does differently, and the six that exist only here:
 | `review`         | new — `review <id> on\|off` sets or clears the `in-review` label through `POST /api/items/review` (execute `pr` mode). Files mode: exit `1`         |
 | `plan-review`    | new — `plan-review <id> on\|off` sets or clears the `plan-review` label through `POST /api/items/plan-review` (backlog-tick); `review`'s twin, and `off` is how a plan is approved. `new` and `body` also take `--plan-review`, so the mark lands in the same write as the plan. Files mode: exit `1`, naming the `plan-review: true` line to delete |
 
-Ids are `31`, `#31` or this project's own URN, all meaning one issue; a file-shaped id and another repo's URN are each refused with their own sentence. Session
-identity is `CLAUDE_CODE_SESSION_ID`, falling back to `<user>@<host>` — stable across the two processes `start` and `stop` run in. The MACHINE a claim records
-(`hostIdentity()`, bug-46) rides beside the session, never inside it: `BM_MACHINE_NAME` when set and not blank, else `<user>@<host>`. `orchestrate.mjs` reads
-the same variable, because the server's release clause compares the two tools' strings for equality — and on a public repository the claim comment publishes
-that string, so the variable is a privacy setting first.
+Session identity is `CLAUDE_CODE_SESSION_ID`, falling back to `<user>@<host>` — stable across the two processes `start` and `stop` run in. The MACHINE a claim
+records (`hostIdentity()`, bug-46) rides beside the session, never inside it: `BM_MACHINE_NAME` when set and not blank, else `<user>@<host>`. `orchestrate.mjs`
+reads the same variable, because the server's release clause compares the two tools' strings for equality — and on a public repository the claim comment
+publishes that string, so the variable is a privacy setting first.
 
-What every one of them _does_ share is how it ends: `process.exitCode = main(...)`, never `process.exit(main(...))`. Writing to a pipe is asynchronous, so
-`process.exit()` tears the process down before stdout drains and a `--json` payload is silently cut at exactly 65,536 bytes — while a `> file.json` redirect,
-synchronous on POSIX, stays perfectly fine, which is why the shipped instance (a 442,757-byte `retro.mjs sweep --json` that arrived through `| jq` as 65,536
-bytes and a parse error) survived every hand check. Setting the code instead lets node flush and exit on its own. That is only safe because none of them
-holds the event loop open: all reads are synchronous `fs`, every child is `spawnSync`, and `orchestrate.mjs watch` sleeps by blocking on `Atomics.wait` rather
-than on a timer. Whoever adds a timer, a server or an async child closes its handle — restoring `process.exit()` would restore the truncation. One rule, one
-comment per file; `retro.mjs`'s is the long-form copy the others point at, and `backlog.test.mjs`'s source guard reads every one of them.
+Every CLI ends `process.exitCode = main(...)`, never `process.exit(main(...))` — the rule is in [rules/skills.md](../../.claude/rules/skills.md) and
+[invariants.md](invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit). The shipped instance was a 442,757-byte `retro.mjs sweep --json`
+that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.json` redirect stayed fine, which is why it survived every hand check;
+`retro.mjs`'s comment is the long-form copy the others point at, and `backlog.test.mjs`'s source guard reads every one of them.
 
-`backlog.mjs` (task-46), `api-call.mjs` (task-47), `jira.mjs` (Jira phase 4) and `tick.mjs` (backlog-tick) end `process.exitCode = await main(...)`, and the
-rule is untouched by the `await`: it is `process.exit()` that truncates a pipe, and what the rule actually requires is that nothing hold the event loop open
-when `main` returns. Each awaits every `fetch` to completion and sends `connection: close`, so no pooled socket outlives the call — the request
-timeouts of `tick.mjs`, `backlog.mjs` and `api-call.mjs` are each an `AbortSignal.timeout`, an unref'd timer, and every child `tick.mjs` runs is `spawnSync`;
-the source guard accepts the awaited form for those four files
-and still requires the synchronous one of `orchestrate.mjs`, `retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`, which hold no asynchronous
-work at all. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+`backlog.mjs`, `api-call.mjs`, `jira.mjs` and `tick.mjs` end `process.exitCode = await main(...)`: the rule is that nothing holds the event loop open when
+`main` returns, and each awaits every `fetch` to completion with `connection: close`; their request timeouts are an unref'd `AbortSignal.timeout` and every
+child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form for those four and requires the synchronous one of `orchestrate.mjs`,
+`retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and
 nothing is deleted.
@@ -248,10 +227,9 @@ flag, which is required for `merged` in a tracker project and refused in a files
 A reviewer's `fix` verdict used to resume the item's last session every time, and that session had already read everything the execute pass read.
 `orchestrate.mjs fix-mode <id>` now decides, read-only: it reads the last `usage` entry's `peakContextTokens` (the largest context any one turn carried,
 recorded by `usage`) and answers `fresh` at or above 150,000 tokens, or when there is no session id to resume, and `resume` otherwise — an entry without the
-field resumes, so a run from before the change behaves as it did. `SKILL.md` §7 copies the verdict into one of two launchers: `--resume` as before, or a new
-`claude -p` handed the findings and pointers in a prompt file. `retro.mjs` splits `totals.fixLoops` into `byMode.resumed` and `byMode.fresh`, derived from
-session ids alone (a resumed session keeps the id it was handed), each with its cost, median peak and the next review pass's verdicts, so the threshold can
-be tuned from what each mode came to. Design: `docs/superpowers/specs/2026-09-25-fresh-session-fix-loop-design.md`.
+field resumes, so a run from before the change behaves as it did. `SKILL.md` §7 copies the verdict into one of two launchers: `--resume`, or a new `claude -p`
+handed the findings and pointers in a prompt file. `retro.mjs` splits `totals.fixLoops` into `byMode.resumed` and `byMode.fresh`, so the threshold can be tuned
+from what each mode came to. Design: `docs/superpowers/specs/2026-09-25-fresh-session-fix-loop-design.md`.
 
 #### Groom drift: the anchor, `drift`, the marker and the mark (#322)
 
@@ -311,111 +289,94 @@ reports `record`. The skill never runs by hand and never decides anything itself
 
 **`decide` prints one JSON line.** `execute <id>` (the next ready bug or task, off the working tree, while fewer than `--max-prs` `execute/*` pull requests are
 open), `groom <id>` (an ungroomed bug's fix, or a refactor promoted to a task, while fewer than `--max-plans` items carry `plan-review`), `recover` (a lock
-older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — a `running` or `paused` run, a board-started run with no run file, a
-`started:` marker anywhere in the main checkout or a linked worktree, a live claim or a fresh remote run) or `idle` (nothing worth starting, or a tracker
-project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An omitted `--max-prs` / `--max-plans` is
-`tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378). `tick.json`'s
-boolean `lowRiskAutoMerge`
-(default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's args and print a `lowRiskAutoMerge` field on
-every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
+older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — what counts is in [rules/skills.md](../../.claude/rules/skills.md)) or
+`idle` (nothing worth starting, or a tracker project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An
+omitted `--max-prs` / `--max-plans` is `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378).
+`tick.json`'s boolean `lowRiskAutoMerge` (default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's
+args and print a `lowRiskAutoMerge` field on every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 
 **Gate 3d, the five-hour usage cap.** `--max-usage P` (an integer 1–100, range-checked at parse time so `--peek --max-usage 0` is a usage error and never an
-`idle`), else `tick.json`'s `maxUsage` (Runs › Settings › Backlog tick), else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until
-<resetsAt>]` while this machine's five-hour Claude window is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact
-`until` — and before any other read of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is
-`GET /api/dashboards/usage` (`{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, a 10 s budget), asked only when a cap is in force. The gate FAILS
-OPEN: the route answers `null` for any reading it will not vouch for (BM_AGENTS off, unreachable, stale, a window already past its reset) and a down stack, a
-timeout, a non-200 or a malformed body count as no reading too, because blocking on a missing reading would stop a files project's ticks whenever the board is
-off. The peek gate must repeat `--max-usage` like every other `decide` flag.
+`idle`), else `tick.json`'s `maxUsage`, else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]` while this machine's
+five-hour Claude window is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact `until` — and before any other read
+of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is `GET /api/dashboards/usage` (`{ usage:
+{ fiveHour: { pct, resetsAt }, fetchedAt } | null }`, a 10 s budget), asked only when a cap is in force. The gate FAILS OPEN: the route answers `null` for any
+reading it will not vouch for (BM_AGENTS off, unreachable, stale, a window already past its reset) and a down stack, a timeout, a non-200 or a malformed body
+count as no reading too, because blocking on a missing reading would stop a files project's ticks whenever the board is off. The peek gate must repeat
+`--max-usage` like every other `decide` flag.
 
 **A tracker project's index is believed only once the poller has read its repo.** The server's cache is in memory and per repo, so after every restart
 `/api/items` lists no rows for a project until that repo's first sync lands — and an empty list read as it stands is `nothing to do`. So `decide` also reads
 `GET /api/trackers` and finds the project's row by `path`: no row, or a `null` `polledAt`, is `idle: tracker not polled yet: <repo>`; an `access` other than
 `ok` is `idle: tracker <access>: <detail ?? repo>` (checked first, since a failed first sync leaves both); and a polled repo with not one row of any status for
 this project is `idle: tracker cache holds no items for <repo> (polled <polledAt>)`. All three come before the busy check, lock nothing and record nothing; the
-next tick is the retry. A future `until` in `<orchHome>/usage-hold.json` is `idle: held: Claude usage limit until <until>` (step 3c, #628),
-read by `readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this project's failure, so it records nothing either. `trackerPolledAt` in `orchestrate.mjs` is the precedent, not a twin — the orchestrator re-reads on the stamp, the tick never waits.
-The server's half is one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first
-successful sync, so an empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock, and `--peek` is the same
-read as a scheduler's gate: no lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, and exit `10` for `idle`/`busy` so the
-scheduler skips the spawn (the gate must repeat every `decide` flag the job's prompt carries, in the same values). Defaults: 2 open PRs, 3 plans awaiting
-review, a 180-minute lock.
+next tick is the retry. A future `until` in `<orchHome>/usage-hold.json` is `idle: held: Claude usage limit until <until>` (step 3c, #628), read by
+`readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this project's failure, so it records nothing either. The server's half is
+one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first successful sync, so an
+empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock; `--peek` is the scheduler's pre-spawn gate (no
+lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, exit `10` for `idle`/`busy`) and must repeat every `decide` flag the
+job's prompt carries, in the same values.
 
-**The breaker is `decide`'s step 3b.** After the lock step (`busy` for a held lock, `recover` for a stale one) and before any API read, `decide` derives a
-streak from `state.json`'s `recent` and answers `idle`, reason `halted: N failures in a row (halt after M) — reset on the board, Runs › Ticks`, once the streak
-reaches `haltAfter` (`~/.backlog-manager/settings/tick.json`, `$BM_TICK_FILE`; an integer 1–10, default 3). The walk is newest first: an unparseable `at` or one
-at or before the project's `resetAt` stops it, `ok` stops it, `failed` counts, and `released` (below) does neither. A halt is never stored — lowering `haltAfter` below a streak halts at the next
-`decide`, raising it un-halts — and only a person's Reset clears it: the board stamps `resetAt` into `tick.json`, and the tool never writes that file. A halted
-project costs one call and no API traffic, a stale lock is still recovered while halted, and `forget <id>` leaves the streak alone. An unreadable `tick.json` is
-`idle` too, reason `<path> unreadable — fix or remove it by hand`, never a default. The streak rule is `tools/tick-breaker.mjs`;
-`server/src/tick/tick-breaker.util.ts` carries the second copy, and one `streakOf` table is pinned on each side
-([invariants.md](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it)). `status` prints the
-reading as one line — `breaker: N of M failures in a row` or `breaker: HALTED — N failures in a row (halt after M) since <at>`, with ` (reset <resetAt>)`
-appended when a Reset is on file — and `status --json` carries it as `breaker: { streak, haltAfter, halted, resetAt, settings }`. A second line,
-`caps: plans N, PRs M (tick.json|default|unreadable)`, is what a flagless `decide` would apply, and `status --json` carries it as
-`caps: { maxPlans, maxPrs, source }`.
+**The breaker is `decide`'s step 3b.** After the lock step and before any API read, `decide` answers `idle`, reason `halted: N failures in a row (halt after M)
+— reset on the board, Runs › Ticks`, once the streak of `state.json`'s `recent` reaches `haltAfter` (`$BM_TICK_FILE`, 1–10, default 3). A halt is never stored,
+and only a person's Reset clears it; `released` (below) neither counts nor resets. The walk, the two `streakOf` copies and their pins, the
+unreadable-`tick.json` case and `status`'s `breaker:` / `caps:` lines (`status --json` carries `breaker: { streak, haltAfter, halted, resetAt, settings }` and
+`caps: { maxPlans, maxPrs, source }`) are in [rules/skills.md](../../.claude/rules/skills.md) and
+[invariants.md](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it).
 
 **`released` is an environment failure, proved by the boot stamp.** On a tracker project a tick's lock records the `bootedAt` that `GET /api/health` answered;
-when `record … failed` runs under its own lock and health is now down or answers a different `bootedAt`, the API restarted under the tick and the item is not
-at fault, so the tool stores `released` (no hash, so the item is offered again) instead of `failed`. It happens at most once in a row — a second environment
-result is a `failed` with `environment twice: ` in its reason — and it neither counts toward the breaker streak nor resets it.
+when `record … failed` finds health down or a different `bootedAt`, the API restarted under the tick and the item is not at fault, so the tool stores `released`
+(no hash, so the item is offered again) instead of `failed`. At most once in a row — a second is a `failed` with `environment twice: ` — and it neither counts
+toward the breaker streak nor resets it.
 
 **Unattended means a gate.** A groom a tick runs lands the plan in the same write as the `plan-review` mark (a label, or a `plan-review: true` frontmatter
 line), and every gate that could execute the item refuses it with `this plan awaits review` until a person removes the mark — `backlog.mjs plan-review <id>
-off`, or delete-and-commit on a files project. A tick's groom never promotes an idea, never rejects, never commits and never asks a question. Why it is built
-this way: [invariants.md](invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review).
+off`, or delete-and-commit on a files project. A tick's groom never promotes an idea, never rejects, never commits and never asks a question. Why:
+[invariants.md](invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review).
 
 **Except a plan for an issue a repo writer filed.** The mark is written for a tracker item an outsider filed and on every files project. A tick's groom of a
-tracker issue whose API row carries `filedByUs: true` — set by the server's `mapIssue` when the author is `OWNER` or a `MEMBER`/`COLLABORATOR` with write
-access, the same test as `unvetted` (#595) — writes none: `tick.mjs decide` prints `planReview: false` on the groom verdict and puts `--own-item` before the
-`[backlog-tick]` marker, the groom reference drops `--plan-review` from its one plan write on seeing that token, and the tick skill accepts the groom unmarked.
-The session never reads the author itself. Such a plan is executable at once, so its review moves to the PR an execute opens, and its
-`## Assumptions (unattended)` are read on the issue — unless Settings' low-risk auto-merge is on: then the tick's execute carries `--low-risk-auto-merge`, and
-a diff the classifier calls low-risk can merge with nobody reading the plan or the PR. That is the trust the setting already grants every executed plan, now
-reaching own plans one step earlier. Own items are groomed only while execute is not capped — the open `execute/*` PRs were counted and are
-under `maxPrs` — and otherwise the groom half of an `idle` reason reads `own-item grooms wait while execute is capped`; a full `maxPlans` pile still blocks
-every groom, own items included.
+tracker issue whose API row carries `filedByUs: true` (the server's `mapIssue`: author `OWNER`, or `MEMBER`/`COLLABORATOR` with write access, the test
+`unvetted` uses, #595) writes none: `decide` prints `planReview: false` on the groom verdict and puts `--own-item` before the `[backlog-tick]` marker, and the
+groom reference drops `--plan-review` on seeing it. The session never reads the author itself. Such a plan is executable at once, so its review moves to the PR
+an execute opens — unless Settings' low-risk auto-merge is on: then the tick's execute carries `--low-risk-auto-merge`, and a diff the classifier calls low-risk
+can merge with nobody reading the plan or the PR. That is the trust the setting already grants every executed plan, now reaching own plans one step earlier. Own
+items are groomed only while execute is not capped; otherwise the groom half of an `idle` reason reads `own-item grooms wait while execute is capped`, and a
+full `maxPlans` pile blocks every groom, own items included.
 
 **A plan an outsider wrote is gated the same way, one rung earlier** (#341). A tracker bug or task whose issue author is neither `OWNER` nor a
-`MEMBER`/`COLLABORATOR` with write access (#595) carries `unvetted` on its API item until a trusted groom's `body` write pins the body it wrote (below), and
-every gate that reads `planReview` reads it too, with `filed from outside the repo — groom it to vet the plan`: `trackerExecuteCandidate` in `tick.mjs` skips
-it; `orchestrate.mjs`'s `unvettedGate` (a hand-kept copy of `UNVETTED_REASON`) turns it `ungroomed` in `trackerCandidates`, applied over `planReviewGate` and
-under `inReviewGate` so the reasons read in-review, unvetted, plan-review; and `backlog-execute` refuses an item whose `show --json` carries `item.unvetted`.
-Removing `plan-review` does not lift it, and a tick never grooms one — an outsider's bug with Cause and Fix filled is already `groomed`, so it is a person's
-groom, or a trusted session's ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
+`MEMBER`/`COLLABORATOR` with write access (#595) carries `unvetted` on its API item until a trusted groom's `body` write pins the body it wrote, and every gate
+that reads `planReview` reads it too, with `filed from outside the repo — groom it to vet the plan`: `tick.mjs`'s `trackerExecuteCandidate` skips it,
+`orchestrate.mjs`'s `unvettedGate` (a hand-kept copy of `UNVETTED_REASON`) turns it `ungroomed` (over `planReviewGate`, under `inReviewGate`), and
+`backlog-execute` refuses an item whose `show --json` carries `item.unvetted`. Removing `plan-review` does not lift it, and a tick never grooms one — an
+outsider's bug with Cause and Fix filled is already `groomed`, so it is a person's groom, or a trusted session's
+([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
 
 **State lives in `~/.backlog-manager/tick/<project-key>/`** (`$BM_TICK_HOME`): a `lock`, a `last-decide.json` (#367 — the caps the last `decide` that took the
 lock, or answered `idle`, saw, for the board's plan-review reading; written without the lock and never read back) and a `state.json` recording each item the
-tick failed on by content hash, so an item that cannot be done is skipped until it changes — by the same kind of unit, except that a failed groom holds back execute too, because its
-plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and `forget` follow one
-to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names another id. The tool
-is self-contained — it imports from no other skill, `server/` or `shared/`, runs
-neither `orchestrate.mjs` nor `backlog.mjs`, and writes no git — and the twins it carries name their originals; four of them (the claim window, the
-execute names, the `source.json` reader, the stale-lock claim) are run against those originals by `test/guards/*-twin.test.ts`. A killed tick's lock is
-recovered by the next one, and the only marker it ever clears is the groom `started:` its own stale lock proves was its own
-([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
+tick failed on by content hash, so an item that cannot be done is skipped until it changes — by the same kind of unit, except that a failed groom holds back
+execute too, because its plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and
+`forget` follow one to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names
+another id. The tool is self-contained and writes no git; its twins, and the four guards that run them against their originals, are in
+[rules/skills.md](../../.claude/rules/skills.md). A killed tick's lock is recovered by the next one, which clears only the groom `started:` its own stale lock
+proves was its own ([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
 [invariants.md](invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state).
 
 ### `pr-resolve`
 
-Spec: [2026-11-17-pr-conflict-resolve-design.md](../superpowers/specs/2026-11-17-pr-conflict-resolve-design.md). The board's Resolve conflicts on a
-conflicting PR spawns `/backlog-manager:pr-resolve <owner>/<repo>#<N>` headless, in the repo's main checkout, on the default model and effort; a terminal can
-run the same trigger. The session never asks. It reads the PR with `gh pr view` (open, `CONFLICTING`, not from a fork), takes the PR's lock, cuts a
-**detached** worktree at `origin/<head>` (`.worktrees/pr-resolve-<N>`, with `node_modules` symlinked and the excludes `backlog-execute`'s `pr` mode sets),
-runs `git merge --no-ff --no-commit origin/<base>`, and classifies every conflicted hunk as mechanical or judgment — the worked examples are
-`skills/pr-resolve/references/classify.md`. One judgment hunk aborts the whole resolve with nothing pushed. A mechanical resolution is proved with the project's
-own checks; a check that fails is re-run on the base in a second detached tree (`.worktrees/pr-resolve-<N>-base`), and only a failure the merge added stops
-it. The merge is committed with paths staged one by one, never `-A`, and pushed `git push origin HEAD:<head>`, never forced. Every exit after the lock removes
-the trees this session made, releases the lock, writes the outcome file, posts one `gh pr comment` and ends on one of three lines — `pr-resolve: pushed`,
-`pr-resolve: up to date — nothing pushed`, `pr-resolve: stopped — <one-line reason>`.
+Spec: [2026-11-17-pr-conflict-resolve-design.md](../superpowers/specs/2026-11-17-pr-conflict-resolve-design.md). The board's Resolve conflicts on a conflicting
+PR spawns `/backlog-manager:pr-resolve <owner>/<repo>#<N>` headless, in the repo's main checkout, on the default model and effort; a terminal can run the same
+trigger. The session never asks. In a **detached** worktree at `origin/<head>` (`.worktrees/pr-resolve-<N>`) it runs `git merge --no-ff --no-commit
+origin/<base>` and classifies every conflicted hunk as mechanical or judgment (worked examples: `skills/pr-resolve/references/classify.md`); one judgment hunk
+aborts the whole resolve with nothing pushed. A mechanical resolution is proved with the project's own checks; a check that fails is re-run on the base in a
+second detached tree (`.worktrees/pr-resolve-<N>-base`), and only a failure the merge added stops it. The merge is committed with paths staged one by one, never
+`-A`, and pushed `git push origin HEAD:<head>`, never forced. Every exit after the lock removes the trees this session made, releases the lock, writes the
+outcome file, posts one `gh pr comment` and ends on one of three lines — `pr-resolve: pushed`, `pr-resolve: up to date — nothing pushed`, `pr-resolve: stopped —
+<one-line reason>`.
 
-**State lives in `~/.backlog-manager/pr-resolve/`** (`$BM_PR_RESOLVE_HOME`): one outcome file per PR, `<owner>__<repo>__<N>.json`
-(`{ sessionId, outcome, reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. Every outcome write then prunes, best-effort, every other outcome
-file older than 30 days (#747) — the board shows an outcome only while its PR sits at the head it names, so a month-old one is invisible, and without the prune
-the home only grew. The lock is an exclusive create; a lock older than 3 hours, or
-one whose session the board's `--reclaim` names, is claimed by a TWIN of `backlog-tick`'s `claimStaleLock` (pinned by
-`test/guards/lock-claim-twin.test.ts`), and the claimer removes the trees the dead resolve
-left. The server reads both and writes neither
+**State lives in `~/.backlog-manager/pr-resolve/`** (`$BM_PR_RESOLVE_HOME`): one outcome file per PR, `<owner>__<repo>__<N>.json` (`{ sessionId, outcome,
+reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. Every outcome write then prunes, best-effort, every other outcome file older than 30 days
+(#747) — the board shows an outcome only while its PR sits at the head it names, so a month-old one is invisible, and without the prune the home only grew. The
+lock mechanics (exclusive create, the 3-hour stale window, `--reclaim`, the `claimStaleLock` twin) are in [rules/skills.md](../../.claude/rules/skills.md), and
+the claimer removes the trees the dead resolve left. The server reads both and writes neither
 ([invariants.md](invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)). The skill is the third, beside execute's and
 groom's `pr` modes, that writes git outside an orchestrator run — into a PR's own head, never into a base
 ([invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)).
@@ -434,17 +395,13 @@ size is printed as a `t.diagnostic` line by every `pnpm run test:skills` run, as
 `skills/backlog-retro/references/rationale.md` is the same idea: why a tool computes and a session labels, why the label set is closed, and the 2026-09-06
 baseline the first record is measured against.
 
-`backlog-execute` and `backlog-groom` keep the same split for the paths an ordinary session never takes. `skills/backlog-execute/references/pr-mode.md` is the
-whole `--finish pr` flow, read in full once the trigger chose `pr`; `skills/backlog-execute/references/backlog-tick.md` is the reasoning and the stops behind a
-session dispatched under a `[backlog-tick]` marker, read when a stop happens; and `skills/backlog-groom/references/backlog-tick.md` is read in full, before
-`show`, by a groom carrying that marker — the two verdicts a tick may groom, the `## Assumptions (unattended)` heading and the `plan-review` mark's spelling per
-source.
+`backlog-execute` and `backlog-groom` keep the same split for the paths an ordinary session never takes: `skills/backlog-execute/references/pr-mode.md` (the
+whole `--finish pr` flow), `skills/backlog-execute/references/backlog-tick.md` (the reasoning and stops behind a session dispatched under a `[backlog-tick]`
+marker) and `skills/backlog-groom/references/backlog-tick.md` (read in full, before `show`, by a groom carrying that marker).
 
-`skills/pr-resolve/references/classify.md` is `pr-resolve`'s one reference: the worked examples of a mechanical and a judgment conflict, read in full at the
-step that classifies them, every time — the line between the two classes is that skill's main content.
-
-`skills/jira/references/review.md` is the `jira` skill's one reference: how a Jira Execute Run with `review` on reviews its own commit before the ticket moves or
-anything is pushed — read only when the prompt sends the session there.
+`skills/pr-resolve/references/classify.md` (the worked examples of a mechanical and a judgment conflict, read in full at the classifying step every time — the
+line between the two is that skill's main content) and `skills/jira/references/review.md` (how a Jira Execute Run with `review` on reviews its own commit before
+the ticket moves or anything is pushed, read only when the prompt sends the session there) are each their skill's one reference.
 
 `skills/backlog-review/references/procedure.md` is the other way round: not a rare branch of one skill but the one description of how any change is reviewed —
 scope, dispatch every group in one message, merge, one coverage retry, a check of each new finding and `[risk]` clean claim, and the `--previous` re-review a
@@ -453,25 +410,24 @@ fix loop uses. `/backlog-review`, orchestrate's §7 and execute's `pr`-mode §7 
 ### `agents/`
 
 The plugin's own agents, one file each, discovered from this root-level directory by Claude Code's own convention — no `.claude-plugin/plugin.json` declaration
-needed. Currently two. `backlog-reviewer.md` is the read-only reviewer `backlog-orchestrate` dispatches before every merge and `backlog-execute` before a
-`pr`-mode push, and `/backlog-review` on a person's own checkout. Each dispatch is one group of the manifest `review.mjs scope` wrote: the agent diffs
-the manifest's `from` and `to`, never `base` by name, lists every file of its group under `## Coverage`, quotes each finding's line in an `anchor:`, and marks
-any earlier finding it was handed `resolved` or `open` — the report grammar `review.mjs merge` parses. Prose-only drift keeps its severity only where an agent
-or tool acts on the stale text — an instruction file, a contract a reader runs, text a tool parses or a test asserts — and is otherwise a Minor tagged
-`drift: `, which `/backlog-retro` totals as `totals.driftMinors` and drafts a per-project sweep from (#559). It reads the item's `## Plan` / `## Fix` first
-and its `## Outcome` last, for the contract-sweep, red-proof and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one Important, a `fail`
-on a change offered as done Critical), so the executor's own verdict cannot anchor the review; quotes the plan line, as
-`plan: "…"`, in every unkept-promise finding; files an observable behaviour change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never
-Critical or Important on that ground; and runs two named lenses inside its correctness check — a silent-failure lens over every hunk, and a git-history lens
-(`git log -L` against the merge base, at most 5 hunks per group) over the lines the change deletes or rewrites, looking for an undone fix (#568). A clean claim
-about a path that decides allow/deny, filters a set, or handles a default or an empty set is tagged `[risk]`, at most 3 per group, so it gets checked like a
-finding; and a test-mutation lens asks of each rule a new or changed test claims to pin whether a one-step mutation of the code would leave that test green
-(#799). `backlog-finding-checker.md` (Sonnet, read-only) is the procedure's §4b: after `merge`, one checker per new code-located Critical or Important finding
-reads that one statement against `to` and writes `check: confirmed` or `check: refuted` plus one line of evidence; a second `merge --checks` demotes every
-refuted finding to a Minor that keeps its record, drops it from the findings `--previous` hands on, and lets the verdict approve once nothing else holds it at
-`fix` (#558). One checker per `[risk]` clean claim runs in the same pass, on an `approve` as well as a `fix`, and a refuted claim becomes a new Important
-finding that holds the verdict at `fix` (#799). A checker that wrote nothing readable leaves its finding confirmed and its claim standing. Both are published
-only because `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) names `agents` alongside `skills/`.
+needed. `backlog-reviewer.md` is the read-only reviewer `backlog-orchestrate` dispatches before every merge, `backlog-execute` before a `pr`-mode push, and
+`/backlog-review` on a person's own checkout; each dispatch is one group of the manifest `review.mjs scope` wrote, and its report grammar (`## Coverage`, a
+quoted `anchor:` per finding, earlier findings marked `resolved` or `open`) is the one `review.mjs merge` parses. What its prompt encodes that the file does not
+explain: prose-only drift keeps its severity only where an agent or tool acts on the stale text, and is otherwise a Minor tagged `drift: `, which
+`/backlog-retro` totals as `totals.driftMinors` (#559). It reads the item's `## Plan` / `## Fix` first and its `## Outcome` last, for the contract-sweep,
+red-proof and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one Important, a `fail` on a change offered as done Critical), so the
+executor's own verdict cannot anchor the review; it quotes the plan line, as `plan: "…"`, in every unkept-promise finding, and files an observable behaviour
+change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never Critical or Important on that ground. Two named lenses run inside its
+correctness check — a silent-failure lens over every hunk, and a git-history lens (`git log -L` against the merge base, at most 5 hunks per group) over the
+lines the change deletes or rewrites, looking for an undone fix (#568). A clean claim about a path that decides allow/deny, filters a set, or handles a default
+or an empty set is tagged `[risk]`, at most 3 per group, so it gets checked like a finding; and a test-mutation lens asks of each rule a new or changed test
+claims to pin whether a one-step mutation of the code would leave that test green (#799). `backlog-finding-checker.md` (Sonnet, read-only) is the procedure's
+§4b: after `merge`, one checker per new code-located Critical or Important finding reads that one statement against `to` and writes `check: confirmed` or
+`check: refuted` plus one line of evidence; a second `merge --checks` demotes every refuted finding to a Minor that keeps its record, drops it from the findings
+`--previous` hands on, and lets the verdict approve once nothing else holds it at `fix` (#558). One checker per `[risk]` clean claim runs in the same pass, on
+an `approve` as well as a `fix`, and a refuted claim becomes a new Important finding that holds the verdict at `fix` (#799). A checker that wrote nothing
+readable leaves its finding confirmed and its claim standing. Both agents are published only because `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) names
+`agents` alongside `skills/`.
 
 ## Interfaces
 

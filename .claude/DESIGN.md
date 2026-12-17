@@ -366,6 +366,12 @@ Watchdog still fits, with Activity at 215 px of a 902 px board). Ticks has less 
 Activity bottoms out at its 120 px floor — so it stands ~72 px taller than the viewport at 1440 × 1000 and the page scrolls by that much. That is the price of
 drawing the figures at their height, and the right one.
 
+**Amended 2026-12-17 — Ticks splits on a wide board.** Once the board itself is at least 1100 px wide (a container query on `.tick-frame`, for
+`.runs-frame`'s reason: the rail, the body padding and the text zoom all come out of the window first), Projects and Activity stand side by side under the
+figures, a 5 : 7 grid with Projects never under 360 px, and each sheet scrolls itself inside the height the band and the figures leave. At 1440 × 1000 that
+is Projects 474 px and Activity 664 px, both 695 px tall, and the page fits the viewport. Under 1100 px of board the two stack as before, and the paragraph
+above still describes them.
+
 #### 8.4.0 Settings (the fourth page)
 
 `Runs · Settings` (`RunsSettings`, runs mode `settings`) is the page for what a run, the watchdog and the tick may do: a `Band` titled `Settings` with the sub-line `how runs start, and what the watchdog and the tick may do on this machine`, no pill and no run counts or filters, over Settings' own `.set-cols` of `SettingsGroup` cards — `Orchestrator` (`this browser`: default merge and question mode), `Orchestrator watchdog`, `Backlog tick` and `Orchestrator plugins` (`this machine`). The cards are the ones §8.6 describes, drawn here because they govern what Runs › History and Runs › Ticks show; the Watchdog page's `Policy in Settings ›` chip opens this page.

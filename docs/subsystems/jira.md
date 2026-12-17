@@ -2,20 +2,14 @@
 
 The Jira Cloud integration ([spec](../superpowers/specs/2026-10-15-jira-integration-design.md)): a parallel subsystem beside the item
 sources, not a third source. A Jira board is a set of issue keys and saved JQL held in this machine's MongoDB; it has no `backlog/`, no `source.json` and no
-registry entry, and nothing in `items/` knows it exists. This doc describes **phases 1 to 5** (spec §12) — phase 5 as 5a, the server half, and 5b, the client half. Phase 1 is the server's read half — the Jira
-client, the config reader, the poller and its caches, the issue mapping, the ADF converter, the ticket block and the read routes (six, then seven with phase
-5a's `/prompt`, nine with the repo/branch work's `/refs` and `/worktrees`, ten with the sessions page's `/sessions`). Phase 2 adds the Jira settings' writers behind
-three guarded write routes (five since
-5a's skills, six with `/repo-defaults`) and the whole client section: a rail entry with three pages (Board, Sessions and Setup; Jira mentions added a fourth, Mentions, between Sessions and Setup), the Detail dialog, the shell chip and
-a read-only Jira row on Settings › General (the Trackers card's then, the Sources card's since the source-sections change). Phase 3 adds the first two writes to
-Jira itself — assign the issue to me and transition it — behind two more guarded routes, each followed
-by a re-read of the issue that is spliced into the board caches, and the modal's two controls that call them. Phase 4 adds the `jira` skill and its CLI,
-`jira.mjs`, which reach those same routes from any Claude session on this machine — and changes nothing in the server. Phase 5a is the server half of Run: the
-skills writers and their two routes, the prompt composer and `GET /api/jira/prompt`, the live map (persisted since the Jira sessions work, as [the link
-store](#the-link-store)), and — in `agents/`, because they call the dashboard —
-`POST /api/agents/dispatch-jira`, `/jira-stop` and the reconciler that keeps the store honest. Phase 5b is the client half: `Run ▾`, the launch sheet, the
-card's
-live strip, the modal's session fact and `Stop session`, the Skills card and its per-skill model and effort — [below](#the-client-half-of-run-phase-5b).
+registry entry, and nothing in `items/` knows it exists. This doc describes **phases 1 to 5** (spec §12): the server's read half (the Jira client, the config
+reader, the poller and its caches, the issue mapping, the ADF converter, the ticket block, the read routes), the Jira settings' writers behind guarded POSTs and
+the whole client section (a rail entry with the Board, Sessions, Mentions and Setup pages, the Detail dialog, the shell chip, and a read-only Jira row on
+Settings › General's Sources card), the first two writes to Jira itself (assign the issue to me, transition it — each followed by a re-read spliced into the
+board caches), the `jira` skill and its CLI `jira.mjs` (which reach those same routes from any Claude session on this machine and change nothing in the
+server), and Run — 5a the server half (the skills writers, the prompt composer, the live map persisted as [the link store](#the-link-store), and, in
+`agents/` because they call the dashboard, `POST /api/agents/dispatch-jira`, `/jira-stop` and the reconciler) and 5b the client half
+([below](#the-client-half-of-run-phase-5b)).
 
 The **repo/branch work** ([spec](../superpowers/specs/2026-10-20-jira-repo-branch-design.md)) gives a Run a branch and its own git worktree. The launch sheet
 picks New, Continue or No branch from the mapped repo's refs (`GET /api/jira/refs`); the server checks the choice and opens the prompt with a workspace block
@@ -56,55 +50,43 @@ trees a ticket has (`GET /api/jira/worktrees`) with a Remove that only copies th
 
 ## The module, file by file
 
-| file                 | what it holds                                                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `env.util.ts`        | `jiraEnv()` — the three variables, read per call, trimmed, never cached; `JIRA_ENV` is their one spelling and `isJiraHostname` the site check; `repoRoots()` reads `BM_REPO_ROOTS` (`REPO_ROOTS_ENV`), `null` on a host-run API |
-| `config.util.ts`     | the per-entry readers and parsers (`readBoard`, `readQuery`, `readRepos`, `readRepoDefaults`, `readSkill`) the repository and the import share; `jiraConfigFile` (the import's source); `isJiraId`, `JIRA_JQL_MAX_CHARS`; since phase 2 the write half's validators — `parseBoardWrite`, `parseReposWrite`, `normaliseRepoPath`, `mintJiraId`, `parseRepoDefaultsWrite`, `parseSkillWrite`, `parseSkillOrder`, `parseBuiltinModelsWrite` (and `readBuiltinModels`, the shared `readModelEffort`) — and the refusals `JiraUnknownIdError` (which carries the entry kind, `board` or `skill`) and `JiraSkillOrderStaleError` |
-| `jira-config.repository.ts` | `JiraConfigRepository` — `read()` and the eight writers `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder`, `writeBuiltinModels`, over the Jira collections; the first-boot import |
-| `jira-config.schemas.ts`, `jira-links.schemas.ts`, `mentions.schemas.ts` | the Mongoose schemas and model names behind the config collections, the link store's two and the mentions' three (the `jiraMentionDismissals`, `jiraMentionDrafts` and `jiraMentionMarks` collections) |
-| `jira.client.ts`     | `JiraClient` — one `fetch` wrapper over the endpoints read and, since phase 3, the two it writes (`assign`, `transition`), plus since the mention reply a third, `addComment`; the gateway, the one auth header, the call counter, the deadline; `jqlString` |
-| `errors.util.ts`     | `accessOf` and `jiraHttpError` — the one mapping from a Jira response to an access state and to an HTTP error (spec §8)                        |
-| `identity.ts`        | `JiraBootState` — the four boot answers, the token kind, the site-level `access`/`detail`, the 429 window and the 15 s → 5 min back-off        |
-| `map-issue.ts`       | `mapJiraIssue`, `pickSprintField`, `categoryOf`, `JIRA_ISSUE_FIELDS` and the Done window (`JIRA_DONE_WINDOW_DAYS`)                             |
-| `adf.ts`             | `adfToMarkdown` — Atlassian Document Format to Markdown, the read side (a `hardBreak` is written as a Markdown hard break, two trailing spaces or a backslash, never a bare `\n` — #573); `ADF_PLACEHOLDER_RE`; re-exports `replyDoc` |
-| `adf-write.ts`       | `replyDoc` — the write side, the one document this server sends Jira: a mention reply's Markdown, lexed by `marked` (the client preview's tokenizer), into the ADF subset a comment body may hold, opening with the @-mention; a construct a container does not allow degrades to text, never an error (#571) |
-| `block.ts`           | `renderTicketBlock` — one issue as plain text: the facts, the description, the subtasks (capped at `JIRA_BLOCK_CHILDREN_CAP`, 30); read by `?format=text` and `jira.mjs show` — no Run prompt carries it since 2026-11-11 |
-| `poller.service.ts`  | `JiraPollerService` — the ticker, the boot sequence, the per-board caches, every fresh read the routes make, and since phase 3 `assignToMe`, `transitionIssue`, the splice and the sweep's newest-wins rule |
-| `unwrap.util.ts`     | `unwrapJira` — a poller outcome as its value or its §8 error, shared by both controllers so a failure means the same on every route (phase 3); `jiraWriteOrThrow` (phase 5a) — an issue write's outcome with its two own refusals, hoisted out of the write controller so the two write routes and `dispatch-jira` answer a failure in the same words |
-| `prompt.util.ts`     | `composeJiraPrompt` — what a Run session is told, the ticket framed as data (phase 5a); `resolveJiraActionOrThrow`; `JIRA_PROMPT_MAX`; since the repo/branch work `workspaceBlock` and the Open MR closing rule; since the CodeRabbit review work the review action's text and its two shape checks, `parseReviewMr` and `parseReviewHalf`; since the review gate the execute text's review-before-finishing order |
-| `refs.util.ts`       | the repo/branch work's one reader of git: `readRepoRefs` (`JiraRepoRefs`), `readWorktrees`, `checkRepo` (the unavailable reasons) — every call a read through `runGit` |
-| `branch-choice.util.ts` | `parseBranchChoice` (the branch choice's shape, 400s) and `resolveWorkspace` (the choice against the refs, 409s), shared by `/prompt` and `dispatch-jira` |
-| `live.service.ts`    | `JiraLiveService` — the ticket–session link store, in memory and written through to MongoDB (`jiraLinks` and `jiraLinkPairs`, through `JiraLinksRepository`; phase 5a's map, persisted since the Jira sessions work, → [the link store](#the-link-store)); not `JiraService`, the spec's name for it |
-| `links.store.ts`     | the link store's FILE FORMAT — the version, the per-entry validators `readLink` and `readPair`, `parseLinksFile`, `jiraLinksFile` (`BM_JIRA_LINKS_FILE`), the first-boot import's source; no rule about what is kept |
-| `links.repository.ts` | the link store's MongoDB side — `jiraLinks` and `jiraLinkPairs`, the import, the load and the write-through |
-| `jira.controller.ts` | the twelve read routes (six, phase 5's `GET /prompt`, the repo/branch work's `GET /refs` and `GET /worktrees`, the sessions page's `GET /sessions`, and the board's `GET /statuses` (#679) and `GET /issue/:key/transitions` (#684)) — the other two of `/api/jira`'s fourteen reads are in `mentions.controller.ts` |
-| `jira-write.controller.ts` | the twelve POST routes — eight config writes (three in phase 2, the two skills routes in 5a, `/repo-defaults` in the repo/branch work, `/skills/order` in the skill-order work, `/builtin-models` in the per-skill model and effort work), the two sweeps that write nothing (`/sweep`, `/boards/sweep`) and the two issue writes (phase 3), each behind `SameOriginPostGuard` |
-| `mentions.controller.ts` | the mentions routes: `GET /mentions`, `GET /issue/:key/thread` and the six POSTs `/mentions/sweep`, `/mentions/dismiss`, `/mentions/restore`, `/mentions/draft`, `/mentions/draft/discard` and `/mentions/reply` (→ [Mentions](#mentions-jira-mentions-phase-1-spec)) |
-| `mentions-check.util.ts` | the pure judge of one ticket's comments: is an open mention the user's own, newer than their latest comment, not dismissed |
-| `mentions.util.ts` | the mentions' shared shapes and helpers (the excerpt, the ADF walk's output, the summary) |
-| `mentions.store.ts` | the dismissals' and reply drafts' in-memory store (the marks are `JiraPollerService`'s), written to MongoDB through `mentions.repository.ts` (`mentions-file.ts` keeps the import's file format, `BM_JIRA_MENTIONS_FILE`); the server is its one writer, no skill reads it |
-| `session-id.util.ts` | `isSessionId`, `SESSION_ID_RE` — the shape a session id must have to be compared, named and put in the dashboard's stop URL; here so the draft route and store can use it, re-exported by `agents/jira-agents.controller.ts` |
-| `jira.module.ts`     | `JiraModule` — the three controllers (`JiraMentionsController` since Jira mentions), the poller, the client (a factory value, the one place a suite swaps in a fake `fetch`), since phase 5a `JiraLiveService` and since Jira mentions `JiraMentionsStore`; it imports `SettingsModule` and registers the ten Mongoose models; `JiraConfigRepository`, `JiraLinksRepository` and `JiraMentionsRepository` are providers, the first two exported beside the poller, the client, `JiraLiveService` and `JiraMentionsStore` for `AgentsModule` and `GitlabModule` to import, never the reverse |
+The files are named for what they hold; what the names do not say:
 
-`agents/` holds the other half of Run, in `jira-agents.controller.ts` (five POSTs: `dispatch-jira`, `jira-stop`, `jira-link`, `jira-unlink` and
-`jira-open-desktop`), `jira-dispatch.service.ts` (`JiraDispatchService`: dispatch, stop, link, unlink and the desktop hand-over),
-`jira-live.service.ts` (`JiraLiveReconciler`) and `session-stop.util.ts` (the dashboard stop call, hoisted out of the item abort) — see
-[Run](#run-phase-5a). The edge runs agents → jira and never back.
+- `env.util.ts` reads the three variables per call, trimmed, never cached (`JIRA_ENV` is their one spelling); `repoRoots()` reads `BM_REPO_ROOTS`, `null` on a
+  host-run API.
+- `errors.util.ts`'s `jiraHttpError` is the one mapping from a Jira response to an access state and to an HTTP error (spec §8); `unwrap.util.ts`'s `unwrapJira`
+  (phase 3) and `jiraWriteOrThrow` (phase 5a, an issue write's outcome with its two own refusals) are shared by both controllers and `dispatch-jira`, so a
+  failure means the same on every route.
+- `adf.ts` is the read side, ADF to Markdown (a `hardBreak` is written as a Markdown hard break, two trailing spaces or a backslash, never a bare `\n` — #573);
+  `adf-write.ts`'s `replyDoc` is the write side and the one document this server sends Jira: a mention reply's Markdown, lexed by `marked` (the client
+  preview's tokenizer), into the ADF subset a comment body may hold, opening with the @-mention; a construct a container does not allow degrades to text,
+  never an error (#571).
+- `block.ts`'s `renderTicketBlock` renders one issue as plain text, the subtasks capped at `JIRA_BLOCK_CHILDREN_CAP` (30); read by `?format=text` and `jira.mjs
+  show` — no Run prompt carries it since 2026-11-11.
+- `live.service.ts` is the ticket–session link store (not `JiraService`, the spec's name for it); `links.store.ts` is only its FILE FORMAT (the first-boot
+  import's source, `BM_JIRA_LINKS_FILE`) with no rule about what is kept; `links.repository.ts` is its MongoDB side. Likewise `mentions.store.ts` keeps the
+  dismissals and reply drafts in memory (the marks are `JiraPollerService`'s), written to MongoDB through `mentions.repository.ts` (`mentions-file.ts` keeps
+  the import's format, `BM_JIRA_MENTIONS_FILE`); the server is its one writer, no skill reads it.
+- `refs.util.ts` is the repo/branch work's one reader of git — every call a read through `runGit`; `branch-choice.util.ts`'s `parseBranchChoice` (400s) and
+  `resolveWorkspace` (409s) are shared by `/prompt` and `dispatch-jira`.
+- `session-id.util.ts` holds `isSessionId`, the shape a session id must have to be compared, named and put in the dashboard's stop URL; it sits here so the
+  draft route and store can use it, and `agents/jira-agents.controller.ts` re-exports it.
+- `jira.module.ts` provides the client as a factory value, the one place a suite swaps in a fake `fetch`. `JiraConfigRepository`, `JiraLinksRepository` and
+  `JiraMentionsRepository` are providers; the first two, the poller, the client, `JiraLiveService` and `JiraMentionsStore` are exported for `AgentsModule` and
+  `GitlabModule` to import, never the reverse.
+
+`agents/` holds the other half of Run (`jira-agents.controller.ts`'s five POSTs, `jira-dispatch.service.ts`, `jira-live.service.ts`'s `JiraLiveReconciler`, and
+`session-stop.util.ts`, the dashboard stop call hoisted out of the item abort) — see [Run](#run-phase-5a). The edge runs agents → jira and never back.
 
 ## Shapes
 
-All in `shared/types.ts`: `JiraIssue` (one issue as the board draws it — key, url, summary, project, type with its hierarchy `level`, status with its
-category, priority, assignee, reporter, parent, a subtask count, labels, sprint, created/updated/resolved), `JiraQuery`, `JiraBoard` (`interval` is the existing
-`SyncInterval`; `DEFAULT_JIRA_INTERVAL` is `1m`), `JiraSkill`, `JiraBoardFailure`, `JiraBoardStatus` (a board plus `polledAt`, `count`, `truncated`,
-`failures`), `JiraTransition`, `JiraIssueDetail` (an issue plus the Markdown description, children, transitions and the ids of the boards holding it) and
-`JiraStatusPayload`; phase 3 adds `JiraIssueWriteResult`, `{ ok: true, reread: boolean }`, the answer of both issue writes. Phase 5a gives two existing
-fields their data — `JiraStatusPayload.live`, `Record<key, JiraLiveSession>` (`name`, `startedAt`, `repo`, `starting`), and `JiraIssueDetail.session`, the
-key's `JiraLiveSession` or `null` — and adds `JiraAction` (`'execute' | 'context' | { skill: <s_ id> }`, and `'review'` since the CodeRabbit review work,
-with `ReviewHalf`), `JiraDispatchRequest` and `JiraDispatchResult`.
-Phase 2 widened the payload by two fields: `armed`, the poller's `armed` getter — the Connection card's `every 15 s` / `idle`
-(the figure is `jiraPollEvery()`, derived from `JIRA_POLL_MS`, #739)
-has no other source — and `home`, `os.homedir()` read per call, `null` while unconfigured, because the Repositories card shows a path under `$HOME` as `~`
-and the browser has no other way to know `$HOME` (compose passes the host's `HOME` through, so the container's `homedir()` is the host's). `JiraAccess` is `ok |
+All in `shared/types.ts`, the code's own list (`JiraIssue`, `JiraBoard`, `JiraBoardStatus`, `JiraIssueDetail`, `JiraStatusPayload`, `JiraSkill`, `JiraAction`,
+`JiraDispatchRequest`/`Result`, …). What the types do not say: `JiraBoard.interval` is the existing `SyncInterval` and `DEFAULT_JIRA_INTERVAL` is `1m`;
+`JiraIssueWriteResult` is `{ ok: true, reread: boolean }`, the answer of both issue writes; `JiraStatusPayload.live` (`Record<key, JiraLiveSession>`) and
+`JiraIssueDetail.session` (the key's `JiraLiveSession` or `null`) are filled by the controller from the link store, not by the poller. The payload carries
+`armed`, the poller's `armed` getter — the Connection card's `every 15 s` / `idle` (the figure is `jiraPollEvery()`, derived from `JIRA_POLL_MS`, #739) has no
+other source — and `home`, `os.homedir()` read per call, `null` while unconfigured, because the Repositories card shows a path under `$HOME` as `~` and the
+browser has no other way to know `$HOME` (compose passes the host's `HOME` through, so the container's `homedir()` is the host's). `JiraAccess` is `ok |
 unconfigured | unsupported | unauthorized | forbidden | rate-limited | unreachable`; `JiraTokenKind` is `classic | scoped`. `isJiraKey`
 (`^[A-Z][A-Z0-9_]+-\d+$`) and `JIRA_KEY_RE` live there too, beside the existing `SYNC_INTERVALS`.
 
@@ -369,19 +351,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   string `key` and `summary` is dropped rather than blanking the board. A CHANGE of `nudge` — a counter `JiraView` owns and bumps when the Detail dialog
   reports a landed write — asks at once through the same coalesced request, whatever the interval, `off` included (spec §6.1).
 - **The `lib/jira*.ts` modules** are the one home of every derivation the five surfaces print, split by job since #699 — flat, no barrel, no import cycle,
-  and only `jira-api.ts` calls the network. **`lib/jira.ts`** keeps the core: the constants (`JIRA_429_RED_MS` = 15 min,
-  `JIRA_QUERY_PRESETS`), the columns (`JIRA_COLUMNS`, `columnOf`, `sortForBoard`), the card's crumb (`crumbOf`/`crumbText`), initials, age (`cardAgeStamp`) and
-  `browseUrl`. **`jira-lanes.ts`** holds the lanes (`laneBoard` — the one walk of the parent chain, into the lanes in drawing order, the `childrenOf` index and
-  each issue's kept parent, `parentOf` — then `laneViews` for the filtered reading, `laneCell` and `LANE_CELL_LIMIT`, `foldProgress` and the modal's
-  `modalTree`) and the lane folds' storage (`JIRA_LANE_FOLDS_KEY`, `clampLaneFolds`, `setLaneFold`). **`jira-copy.ts`** holds their sentences (`progressLine`,
-  `laneCountText`), the band line (`bandSub`, whose issue and `M parents` counts, `laneParents`, come from the lanes once the list has loaded), a Setup row's
-  sentence (`boardRowLine`) and the failure phrase. **`jira-boards.ts`** holds `recent429` (red inside `JIRA_429_RED_MS` of the last 429, read by
-  `sweepLine`), the Connection card's `sweepLine` and `accessPhrase`, the board pick (`JIRA_BOARD_KEY`, `pickBoard`,
-  `boardsByName`) and `unmappedProjects`; **`jira-filters.ts`** the filters; **`jira-moves.ts`** the transitions a drag or a sheet offers; **`jira-actions.ts`**
-  the Run chip's state and the launch sheet's action and mode; **`jira-model-effort.ts`** the sheet's model and effort derivation and the Skills card's pair
-  reading (`actionModelEffort`, `deriveModelEffort`, `knownPair`, `pairLabel`); **`jira-branch-choice.ts`** the branch choice and `displayPath`; **`jira-api.ts`** every
-  HTTP call and its response guard. Nothing in any of them reads a clock: `now` is a required parameter, and every poll or check age goes through `pollAge` (a
-  card's age is `elapsedSince`'s own reading).
+  and only `jira-api.ts` calls the network. Nothing in any of them reads a clock: `now` is a required parameter, and every poll or check age goes through
+  `pollAge` (a card's age is `elapsedSince`'s own reading).
 - **Jira › Board** (`components/jira/JiraBoardView.tsx`, `JiraCard.tsx`). The board pick and its load are shared with Jira › Sessions: `usePickedJiraBoard(nudge)`
   (`hooks/usePickedJiraBoard.ts`) and the `JiraBoardPicker` chip, one stored pick for both pages. The stored pick is a preference: `pickBoard` resolves it against the status's live
   list on every render, and `useJiraBoard` is handed only the id that resolution returns — a deleted or hand-edited pick falls to the first board by name and
@@ -393,23 +364,16 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   also take the board's workflow catalogue (`GET /api/jira/statuses`, re-read on a board switch and each new `polledAt`), so a status no loaded ticket sits in
   still gets a chip, and a picked status stays in force and drawn even when neither offers it (`statusChips`). A failed catalogue read leaves the loaded list's.
   `configUnreadable` draws `Jira settings cannot be read — <reason>`, never `No boards yet`. The board draws one lane per parent (`JiraLaneBoard`, `JiraLaneHeader`; DESIGN.md §8.9.1): `laneBoard` reads the loaded list once and every
-  issue is drawn once — a header issue (the parent of something on the board) heads its own lane, every other issue is a card in its parent's lane, in
-  `No parent`, or in an off-board lane whose header is a stub built from the freshest card under it. A lane's cards sit in To Do, In Progress and Done cells, each a
-  `--steel` tile headed by its category and its count (no page-wide header), each cell cut at `LANE_CELL_LIMIT` (5) plus any card past it with a live session, and the nested lanes follow their parent's cells.
-  Matching is per issue — `matchesBoardFilters`, then `matchesDelivery` while a delivery filter is picked — and `laneViews` keeps a lane while anything in its
-  subtree matches. A lane folds from its chevron: settled lanes start closed, a person's toggle is stored per board as an override
-  (`JIRA_LANE_FOLDS_KEY`, one key holding a board id to overrides map, clamped on read by `clampLaneFolds`), and while the search box holds text every lane draws open.
-  `JiraBoardView` owns the folds (`useLaneFolds`) and the off-board parent read (`useOffBoardParent`, one `askParent` on a click — drawing requests nothing) and
-  hands both to the Board and the List, so a fold made in either view is the other's. A card click lands in `JiraView`'s open-issue
-  slot with the lanes' `childrenOf` beside the issue. The band's `Board | List` switch (`JiraViewSwitch`, `hooks/useJiraView.ts`) picks the deck over the lanes or
-  `JiraIssueList`: the same lanes as rows of one table, a header row per lane and one row per card, uncut, each row with its own issue's session cell
-  (`sessionCells` in `lib/jira-deck.ts`, keyed by the row's own issue key) and its own `updated`; a row opens Detail through `rowOpens` (`lib/jira-list.ts`).
-  Since the GitLab connection, while `useDeliveryIndex` answers an index: `MrChip` on each card (`components/jira/MrChip.tsx`), `GitlabBandLine` on
-  `JiraBandSub`'s row, the List's Delivery column after Status (`DeliveryTrack`'s compact shape), and a `Delivery` section in the Filters popover beside a
-  List-only segmented control, stored with the board filters (`lib/jira-filters.ts`'s `delivery`) — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
-  **The drag** (`JiraLaneBoard`'s `DndContext`, `JiraDropZones`, `jira-drag-keys.ts`, `JiraDragEscape`, `hooks/useJiraMoves.ts`; DESIGN.md §8.9.1): a lane card lifts
-  by pointer, touch (long press) or keyboard (Space lifts and drops, arrows walk the zones, Enter still opens the modal and is ignored mid-drag), and the lane's tiles
-  draw one zone per transition of that issue, read when the card lifts through `GET /api/jira/issue/:key/transitions` (`fetchJiraTransitions`) — the status
+  issue is drawn once — under its parent's lane, in `No parent`, or in an off-board lane whose header is a stub built from the freshest card under it; each
+  lane's To Do, In Progress and Done cells are cut at `LANE_CELL_LIMIT` (5) plus any card past it with a live session. A lane stays drawn while anything in its
+  subtree matches the filters. A lane folds from its chevron: settled lanes start closed, a person's toggle is stored per board as an override
+  (`JIRA_LANE_FOLDS_KEY`, clamped on read by `clampLaneFolds`), and while the search box holds text every lane draws open. `JiraBoardView` owns the folds and
+  the off-board parent read (one `askParent` on a click — drawing requests nothing) and hands both to the Board and the List, so a fold made in either view is
+  the other's. The band's `Board | List` switch picks the deck over the lanes or `JiraIssueList`: the same lanes as rows of one table, uncut, each row with its
+  own issue's session cell and its own `updated`. Since the GitLab connection the cards, the band and the List draw the merge requests `useDeliveryIndex`
+  answers — [gitlab.md](gitlab.md#the-client-half), DESIGN.md §8.9.6.
+  **The drag** (DESIGN.md §8.9.1): a lane card lifts by pointer, touch (long press) or keyboard, and the lane's tiles draw one zone per transition of that
+  issue, read when the card lifts through `GET /api/jira/issue/:key/transitions` (`fetchJiraTransitions`) — the status
   and transitions from one Jira call (`?fields=status&expand=transitions`), not the modal's three-call detail read. A drop posts `{ key, transitionId }` to
   `POST /api/jira/issue/transition` through `postJiraWrite` (`lib/jira-api.ts`, the one home of the issue write, shared with the Detail's Status chip), and that is the
   Board's only write path besides the modal's — no new route. The card is held in its landing status by `useJiraMoves` (applied before the filters and `laneViews`,
@@ -421,18 +385,13 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   to every linked ticket whatever the board is doing, so the rail badge's click (page `sessions`, filters `{ chip: 'needs-you', allTickets: true }`) never waits on a
   board read. With All tickets off, a live session that needs you is drawn even off the board (`buildListRows`), so the page always holds what the rail's
   Needs-you badge counts. The five list filters stay `useJiraListFilters`' module store.
-- **The Detail dialog** (`components/jira/JiraDetail.tsx`, the former issue modal) composes `ui/Modal` and `ui/Fact` as `ItemModal` does, and keeps the
-  modal's slot on the Escape stack. Its facts column is the ticket's sessions (below); everything the issue modal drew sits on the right. It draws every fact
-  the card carried at once, and reads `GET /api/jira/issue/:key` fresh on open for the description (through `renderMarkdown`, `lib/markdown.ts`, the sanitising
-  `marked` config
-  `ItemModal` also uses), the children and the boards holding it. The held answer is stamped with its key, so a late answer for an issue the modal has left
-  is dropped. The children draw as a tree: the detail's direct children with their descendants from the `childrenOf` snapshot the card click carried, each
-  key once; a row click swaps the one modal's issue through the same `JiraView` setter, never a second `Modal`.
-  **The Delivery pane (the GitLab connection)** — `DeliveryPane` (`components/jira/DeliveryPane.tsx`) sits in the agent column under the sessions band,
-  above History: the lead MR's head, `DeliveryTrack`'s full shape and an `Also:` line, or the no-MR or not-yet-known sentence (DESIGN.md §8.9.6).
-  **The controls row (phase 3)** sits under the facts: an `Assign to me` chip and a `Move to…` select (DESIGN.md §8.9.2). Assign posts `{ key }` to
-  `/api/jira/issue/assign`; a pick in the select posts `{ key, transitionId }` to `/issue/transition` at once, the select staying controlled at its
-  placeholder. Both go through ONE `useAction`, so its ref guard holds across them — a double click, or a Move picked while Assign is out, sends one POST — and
+- **The Detail dialog** (`components/jira/JiraDetail.tsx`) keeps the modal's slot on the Escape stack and reads `GET /api/jira/issue/:key` fresh on open for the
+  description (through `renderMarkdown`, the sanitising `marked` config `ItemModal` also uses), the children and the boards holding it. The held answer is
+  stamped with its key, so a late answer for an issue the modal has left is dropped. The children draw as a tree (the detail's direct children with their
+  descendants from the `childrenOf` snapshot the card click carried, each key once); a row click swaps the one modal's issue through the same `JiraView` setter,
+  never a second `Modal`.
+  **The controls row (phase 3)** (DESIGN.md §8.9.2): `Assign to me` and a `Move to…` select post to the two issue-write routes at once. Both go through ONE
+  `useAction`, so its ref guard holds across them — a double click, or a Move picked while Assign is out, sends one POST — and
   both are disabled while a write is out. A write carries the key it was sent for: a refusal, or a detail re-read, arriving after the modal swapped to another
   issue is dropped rather than drawn under it. A failure is the server's sentence (else `HTTP <status>`, else the network's) in a `role="alert"` line under
   the row, and the modal stays open. A landed write reloads three things: the shell's status (`useJiraContext().reload()`), the board's list (`onWrote`, the
@@ -728,12 +687,10 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
-  Repositories`), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled by `runBlockTitle` as
-  `a Run on <KEY> is <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run
-  on the key quiet: a `Popover` of the two built-ins, the skills with `skillCommand`'s slash command as a hint,
-  and the note `opens the launch sheet`), no row marked. It is ONE button, `Run <KEY>` with a chevron, that only opens the menu — it was a split whose left half
-  ran a default action straight away until the per-skill model and effort work removed that action — and it is drawn with agents off. On a card
-  its wrapper stops the click and Enter/Space, the link-out's precedent, and `jira-run-open` lets the card overflow while the panel is open.
+  Repositories`), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled `a Run on <KEY> is
+  <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run on the key quiet: a
+  `Popover` of the two built-ins and the skills). It is ONE button, `Run <KEY>` with a chevron, that only opens the menu — it was a split whose left half ran a
+  default action straight away until the per-skill model and effort work removed that action — and it is drawn with agents off.
 - **The launch sheet** (`components/jira/JiraLaunchSheet.tsx`) composes `ui/FormSheet` and is hosted ONCE, in `JiraView`, after the modal; both homes of `Run ▾`
   call `onRun(issue, action)`, and the slot is cleared on a page switch like the open issue. It reads the server's prompt (`fetchJiraPrompt`, keyed on action and
   repository through `useFetched`), the ticket's transitions and assignee (`GET /issue/:key`, on open) and the agents status (`useAgents`, on open — never the
@@ -758,18 +715,14 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   applies `Assign to me` and `Move to` BEFORE the spawn, so a Start refused after a write landed ends its sentence `— the assign stands` or `— the Jira writes
   stand`; the sheet reads that (`jiraWritesStand`) as `onWrote` — the same reload and nudge — and puts `Move to` back to `leave as is`, the refusal staying on
   screen. A refusal before any write changes nothing.
-- **The deck.** The Board page's live sessions are the agent deck above the parent lanes (`JiraAgentDeck`; DESIGN.md §8.9.1). The
-  sessions come from the one `useJiraSessionsContext()` provider — never a second poll — and `boardAgents` (`lib/jira-deck.ts`) turns the loaded issues, the lanes'
-  `parentOf` and `GET /api/jira/sessions` into entries: every non-ended link whose key is on the loaded list, plus a `starting` entry for each `status.live[key]`
-  that carries `starting`, because the sessions payload never does. An off-board lane head's key counts as well (DESIGN.md §8.9.1): `offBoardLaneIssues`
-  (`lib/jira-list.ts`) builds a stub issue from each off lane's stub, with no parent, so a session on a parent that only heads a lane still draws a card; a key
-  off every list that heads no lane still shows on no board. `deckGroup` orders them (needs you, working, quiet, then starting and lost, newest first).
-  Nothing leaves a lane for the deck: a card with a live session keeps its cell and wears the session's state line (`sessionCells`), so the deck and the lane are
-  two views of one session. An entry shows when the issue its session runs on passes the filters and search, the rule every card follows; an off-board lane
-  head's entry, whose stub cannot be matched, shows while the filters and search leave its lane drawn. A ticket's newest ended
-  session is the card's `ended` line. `status.live` is still the shell's reservation source and still what the Run chip gates on; a `live` entry with no payload
-  link yet (before the first sessions answer) draws no deck card and no state line until that answer lands. The deck, like Detail, clears on the next read of
-  the sessions provider.
+- **The deck.** The Board page's live sessions are the agent deck above the parent lanes (`JiraAgentDeck`; DESIGN.md §8.9.1), built from the one
+  `useJiraSessionsContext()` provider — never a second poll — by `boardAgents` (`lib/jira-deck.ts`): every non-ended link whose key is on the loaded list, plus
+  a `starting` entry for each `status.live[key]` that carries `starting`, because the sessions payload never does. An off-board lane head's key counts as well
+  (`offBoardLaneIssues` builds a stub issue from each off lane's stub), so a session on a parent that only heads a lane still draws a card. Nothing leaves a
+  lane for the deck: a card with a live session keeps its cell and wears the session's state line, so the deck and the lane are two views of one session. An
+  entry shows when the issue its session runs on passes the filters and search, the rule every card follows; an off-board lane head's entry, whose stub cannot
+  be matched, shows while the filters and search leave its lane drawn. `status.live` is still the shell's reservation source and what the Run chip gates on; a
+  `live` entry with no payload link yet draws no deck card and no state line until the first sessions answer lands.
 - **The modal's session.** A `session` fact (`<name> · <repo> · <elapsed>`, `starting`, or `—`) and `Stop session`, a row of `SessionOpen`'s `Session actions` menu whose
   `Stop session` is replaced in place by `ui/Confirm` (focus returns to the split's chevron after `Keep running`, and to the session card — focusable, `tabIndex={-1}` — after an accepted Stop, whose write guard disables the chevron, #475), offered only while agents are enabled AND the
   key has a confirmed, non-`starting` entry — the `stoppable && agentsOn` gate `JiraSessionCard` applies before it passes `onStop`. It posts `stopJira(key, sessionId)` (`POST /api/agents/jira-stop`, naming the session the entry holds) through the same
@@ -848,34 +801,10 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
 
 ## Tests
 
-jest, in `test/jira/`, none reaching a real Jira: `jira-env`, `jira-config`, `jira-client`, `jira-adf`, `jira-map-issue`, `jira-block`, `jira-poller` and
-`jira-routes` (supertest through `listenLoopback`); phase 2 adds `jira-config-write` (the writers), `jira-write-routes` (the config POSTs, supertest; three in phase 2, five since 5a), the pure
-`jira-lib` (the `lib/jira*.ts` modules), and the jsdom suites `use-jira`, `jira-sections`, `jira-board`, `jira-detail`, `jira-setup` and `jira-chip`, which mock `fetch`. Phase 3 adds `jira-issue-writes` (the two routes, supertest: the guard, validation, the refusals, the 429 window, a 401 on the
-write, the identity gate) and widens `jira-client` (the two calls), `jira-poller` (the splice, in-place-never-add, newest-wins) and `jira-detail` (the controls row, the
-in-flight guard, the key stamp, the held detail).
-Phase 5a adds `jira-prompt` (the composer and `GET /prompt`), `jira-live` (the map), and — under `agents-` because the route lives there — `agents-dispatch-jira`,
-`agents-jira-stop` and `agents-jira-live` (the reconciler), widens `jira-config-write` and `jira-write-routes` (the skills writers and routes), `jira-routes` (`live`,
-`session`) and `agents-origin-guard` (the two new POSTs). Phase 5b adds the jsdom suite `jira-launch` (the sheet: preview, gates, Start, Copy prompt) and widens
-`jira-lib`, `jira-board` (`Run ▾`, the strip), `jira-detail` (the session fact, Stop), `jira-setup` (the Skills card), `settings-view` and `settings`
-(`jiraDefaultPermission`), `use-jira` and `dialog-count-docs`. The per-skill model and effort work adds `jira-model-effort` (`lib/jira-model-effort.ts`) and widens
-`jira-config`, `jira-config-write`, `jira-config-repository-writes`, `jira-write-routes`, `jira-launch`, `jira-setup`, `jira-run-menu`, `jira-board` and `jira-detail`.
-The repo/branch work adds `jira-branch` (Tables A–E of `shared/jira-branch.ts`), `jira-branch-choice` (`parseBranchChoice`, `resolveWorkspace`) and `jira-refs`
-(`refs.util.ts` over real temp repos), and widens `jira-config`, `jira-config-write`, `jira-write-routes` (`repoDefaults`, `/repo-defaults`), `jira-routes`
-(`/refs`, `/worktrees`, the prompt's branch parameters), `jira-prompt` (the workspace block, the placeholders, Open MR), `agents-dispatch-jira`, `compose-env`
-(the second mount, `BM_REPO_ROOTS`), `jira-lib`, `jira-launch` (the Branch section), `jira-setup` (the row defaults and the path's worktrees), `jira-board`
-(the chip) and `jira-detail` (the Worktrees list). `skills/jira/tools/jira.test.mjs` (node) covers `worktree` over real temp repos and its own Tables A and B.
-The CodeRabbit review work adds `review-state`, `review-copy` and `gitlab-review-fold` (all three in `test/gitlab/`), and widens `agents-dispatch-jira`
-(the review dispatch, the branch gate), `agents-jira-live`, `jira-prompt`, `jira-routes`, `jira-launch` (the review sheet), `jira-delivery-pane`,
-`jira-delivery-surfaces`, `jira-board`, `jira-lib` and `delivery-lib`.
-`test/helpers/jira.ts` is `FakeJira`, an in-memory Jira over the endpoints above with a call log and a per-request failure hook; `test/helpers/env.ts` blanks
-the three keys so no suite inherits a developer's credentials. `test/guards/compose-env.test.ts` pins the compose passthrough.
-The Jira sessions work adds `jira-sessions-state` (`sessionState` and `needsYou`) and widens `jira-live` (the store, its file, retention, the quiet-only Run gate),
-`agents-jira-live` (the quiet clock, re-attach, the pace), `agents-jira-stop` (`{ key, sessionId }`) and `jira-routes` (`GET /sessions`),
-and adds `agents-jira-link` (the link and unlink routes, supertest), the pure `jira-sessions-lib` (`lib/jira-sessions.ts`: the Open buttons, durations, the
-ticket's sessions) and the jsdom suites `jira-list` (the Sessions page's session table; the Board's issue List is in `jira-board`), `jira-view-store` (the Board and List switch's module store) and `jira-sessions-hook`
-(`useJiraSessions`), and widens `rail` (the Needs-you badge), `jira-board` (the agent deck and the parent lanes) and `jira-detail` (the live session cards and
-history; it was `jira-modal` before the dialog was renamed);
-the Sessions-page work then widens `jira-list` (the Sessions page), `jira-board` (the issue List, the shared pick, the Board | List switch), `jira-lib` (`JIRA_PAGES`), `rail` (the badge opens Sessions) and `jira-sections` (the page store);
+jest in `test/jira/` (the routes that live in `agents/` have `agents-*` suites; the review state suites are in `test/gitlab/`), none reaching a real Jira;
+`skills/jira/tools/jira.test.mjs` (node) covers `worktree` over real temp repos and its own Tables A and B, and holds the source guard that the CLI carries no
+credential. `test/helpers/jira.ts` is `FakeJira`, an in-memory Jira over the endpoints above with a call log and a per-request failure hook;
+`test/helpers/env.ts` blanks the three keys so no suite inherits a developer's credentials; `test/guards/compose-env.test.ts` pins the compose passthrough.
 `test/helpers/jira-links-env.ts` gives every test its own `BM_JIRA_LINKS_FILE` and `BM_JIRA_MENTIONS_FILE` in a temp directory, so none touches a developer's
 real ones; the link store is Mongo now and the file is only its first-boot import source, but the import renames it once imported, so a shared path would
 hand one case's file to whichever case imports next.
