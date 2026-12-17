@@ -138,7 +138,7 @@ beforeEach(() => {
 });
 
 describe('Jira › Mentions — the List view', () => {
-  it('draws the saved widths, a handle on every header but the last, and the table at their sum', async () => {
+  it('draws the saved widths but the last, which takes the slack, a handle on every header but the last, and the table at their sum', async () => {
     const stored = { key: 108, summary: 200, 'asked-by': 150, comment: 300, status: 116, boards: 124, when: 76, actions: 132 };
     fetchMock.mockImplementation((url: string) =>
       url === '/api/settings/table-columns' ? res({ 'jira-mentions': stored }) : url.startsWith('/api/jira/mentions') ? res(answer) : res({}, 404)
@@ -148,9 +148,10 @@ describe('Jira › Mentions — the List view', () => {
     const heads = screen.getAllByRole('columnheader');
     expect(heads[0].style.width).toBe('108px');
     expect(screen.getByRole('separator', { name: 'Resize Key column' })).toBeInTheDocument();
-    expect(heads[heads.length - 1].style.width).toBe('132px');
+    expect(heads[heads.length - 1].style.width).toBe('auto');
     expect(heads[heads.length - 1].querySelector('[role="separator"]')).toBeNull();
     expect(document.querySelector<HTMLElement>('.jira-mentions-table')!.style.width).toBe(`${Object.values(stored).reduce((sum, width) => sum + width, 0)}px`);
+    expect(document.querySelector<HTMLElement>('.jira-mentions-table')!.style.minWidth).toBe('100%');
   });
 
   it('says how many wait, the window and the check age; a truncated check ends on the cap', async () => {
