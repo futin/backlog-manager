@@ -3107,7 +3107,19 @@ button.rail-count { cursor: pointer }
    the element the header scrolls inside. `Ledger` keeps the `overflow-x` half,
    which is the axis a five-column table actually overflows on; that is why
    `.watchdog-table-wrap` is gone rather than renamed. */
-.watchdog-activity { flex: 1 1 auto; min-height: 120px; overflow: auto; overscroll-behavior: contain }
+/* 2026-12-17 (ui-verify D1): the paragraph above held for the sheet but not for the header. `Ledger`'s `overflow-x` makes the ledger itself the `th`'s
+   sticky scrollport (see `.ui-ledger`), so the header stuck inside a box that never scrolled and rode away with the rows while this sheet scrolled
+   around it. The sheet is now a flex column: its head keeps its height, and the ledger — whose definite `min-height` exists for exactly this — shrinks to the
+   height left under it and scrolls on BOTH axes, so the header pins to the ledger's top edge, just under the sheet head, and the sideways scrollbar
+   sits at the bottom of the visible box rather than under the last of a few hundred rows. The sheet keeps `overflow: auto` for its floor: at 120 px
+   the head and the ledger's own minimum do not both fit, and the sheet scrolls the head away to show the ledger whole. It still names no primitive's
+   class. Where nothing bounds the sheet — under 1100 px, where `.runs-board` drops its height and the page scrolls — the ledger grows with its rows
+   exactly as it did before, and the header cannot stick to the page there: the ledger's sideways box is its scrollport, and a nested vertical box is
+   what that layout refuses on purpose (see the 1100 px block). */
+.watchdog-activity {
+  flex: 1 1 auto; min-height: 120px; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column;
+}
 
 /* Runs › Ticks: Projects and Activity side by side once the board is wide enough (2026-12-17). Stacked, a tall Projects sheet kept its height and pushed
    Activity down to its 120 px floor, so the page outgrew the viewport (DESIGN.md §8.4's "Only the Activity sheet gives up height"). Side by side, the
@@ -4642,7 +4654,20 @@ button.rail-count { cursor: pointer }
 /* Ledger — "every table scrolls inside its own sheet" (§8.4). This element
    owns the overflow box; without it a wide table scrolls the PAGE and takes
    the rail and the band sideways with it. */
-.ui-ledger { overflow-x: auto; min-width: 0 }
+/* `overflow-x: auto` computes `overflow-y` to `auto` as well (CSS Overflow §3: one axis `visible` beside a scrolling one becomes `auto`), so this box is
+   the scrollport of every `position: sticky` inside it whether or not it ever scrolls vertically. A `th { position: sticky }` in a ledger therefore
+   sticks to the LEDGER, never to the sheet or page around it — and a ledger sized to its content never scrolls on that axis, so the header used to scroll
+   away with the rows (Runs › Ticks and Watchdog, broken since task-38; ui-verify D1, 2026-12-17). No CSS sticks an element on one axis only, so the fix
+   is to make this box the one that scrolls vertically too, wherever its parent bounds it: a definite minimum lets it shrink below its content as a flex
+   item in a height-bounded flex column (the default `min-height: auto` refuses to), and it then scrolls both ways with the sticky header pinned to its
+   top.
+     Why `min(7rem, 100%)` and not `0`: at 0 a sheet sitting on its own floor (Watchdog's Activity at 1440 × 650, 120 px tall) squeezed the ledger to
+   9 px under the sheet head — no header, no rows. 7rem is the header and two rows; `100%` caps that at the parent's own content height, so on a floor
+   that short the ledger fills the whole visible window and the sheet's own scroll moves the head out of the way. The percentage is also what keeps the
+   rule inert where it should be: it resolves only against a DEFINITE parent height, and against an unbounded one (a block parent, or the one-column
+   layout under 700 px where the page scrolls) the whole `min()` behaves as `auto`, so the ledger grows with its rows exactly as before and a short
+   table is never padded out to 7rem. */
+.ui-ledger { overflow-x: auto; min-width: 0; min-height: min(7rem, 100%) }
 .ui-ledger-grid { display: grid; align-items: center; gap: 0; min-width: min-content }
 /* Sticky against whichever box is scrolling it (task-38), which on Runs ›
    History is the sheet the day groups sit in: once a long list has scrolled
