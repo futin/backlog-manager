@@ -1,4 +1,6 @@
+import { TABLE_COLUMNS } from '../../../../shared/table-columns';
 import type { JiraMentionIssue } from '../../../../shared/types';
+import { useResizableTable } from '../../hooks/useResizableTable';
 import { elapsedSince } from '../../lib/item-age';
 import { statusTone } from '../../lib/jira';
 import { excerptParts, type JiraMentionRow } from '../../lib/jira-mentions';
@@ -8,6 +10,8 @@ import { Glyph } from '../ui/Glyphs';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { InitialsDisc } from '../ui/PersonMark';
 import { Pill } from '../ui/Pill';
+
+const MENTION_COLUMN_KEYS = TABLE_COLUMNS['jira-mentions'].map((tableColumn) => tableColumn.key);
 
 /**
  * DESIGN.md §8.9.7 — Jira › Mentions › List: one row per open mention, in the Board › List's table language (Jira mentions phase 1, Task 8; spec "The page";
@@ -54,20 +58,42 @@ export function JiraMentionList({
   /** Opens the ticket's full page: the `Open ticket page` icon chip, and a Cmd-, Ctrl- or middle-click on the key (`wantsPage`). */
   onOpenPage: (issue: JiraMentionIssue) => void;
 }) {
+  const { tableProps, headerProps, handle } = useResizableTable('jira-mentions', MENTION_COLUMN_KEYS);
   return (
     <div className="jira-issues-frame">
       <div className="jira-issues-scroll" role="region" aria-label="Mentions">
-        <table className="jira-issues-table jira-mentions-table">
+        <table className="jira-issues-table jira-mentions-table" {...tableProps}>
           <thead>
             <tr>
-              <th scope="col">Key</th>
-              <th scope="col">Summary</th>
-              <th scope="col">Asked by</th>
-              <th scope="col">Comment</th>
-              <th scope="col">Status</th>
-              <th scope="col">Boards</th>
-              <th scope="col">When</th>
-              <th scope="col" aria-label="Actions" />
+              <th scope="col" {...headerProps('key')}>
+                Key
+                {handle('key')}
+              </th>
+              <th scope="col" {...headerProps('summary')}>
+                Summary
+                {handle('summary')}
+              </th>
+              <th scope="col" {...headerProps('asked-by')}>
+                Asked by
+                {handle('asked-by')}
+              </th>
+              <th scope="col" {...headerProps('comment')}>
+                Comment
+                {handle('comment')}
+              </th>
+              <th scope="col" {...headerProps('status')}>
+                Status
+                {handle('status')}
+              </th>
+              <th scope="col" {...headerProps('boards')}>
+                Boards
+                {handle('boards')}
+              </th>
+              <th scope="col" {...headerProps('when')}>
+                When
+                {handle('when')}
+              </th>
+              <th scope="col" aria-label="Actions" {...headerProps('actions')} />
             </tr>
           </thead>
           <tbody>

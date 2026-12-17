@@ -2,9 +2,14 @@
  * @jest-environment jsdom
  */
 import { render, screen } from '@testing-library/react';
+import type { ComponentType } from 'react';
 import '@testing-library/jest-dom';
 
 import { JiraSessionsView } from '../../client/src/components/jira/JiraSessionsView';
+import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
+import { TableColumnsProvider } from '../../client/src/hooks/TableColumnsContext';
+import type { JiraSessionsPayload } from '../../shared/types';
+import { settle } from '../helpers/settle';
 
 /*
   The Sessions page's two renderings of an unreadable Jira config (Mongo spec, "Reads that render"): the band's sub-line carries the no-reason form and the
@@ -29,5 +34,40 @@ describe('JiraSessionsView unreadable config', () => {
     render(<JiraSessionsView onOpenJiraPage={jest.fn()} onOpenIssue={jest.fn()} onRun={jest.fn()} nudge={0} />);
     expect(screen.getByTestId('table')).toHaveTextContent(/^Jira settings cannot be read — database unavailable$/);
     expect(screen.getByText('Jira settings cannot be read')).toBeInTheDocument();
+  });
+});
+
+describe('JiraSessionList resizable columns', () => {
+  const STORED = { ticket: 200, state: 190, run: 88, repository: 104, where: 88, model: 68, context: 96, started: 96, for: 52, open: 192 };
+  const { JiraSessionList } = jest.requireActual('../../client/src/components/jira/JiraSessionList') as { JiraSessionList: ComponentType<Record<string, unknown>> };
+
+  it('draws the saved widths, a handle on every header but Open, and the table at their sum', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ 'jira-sessions': STORED }) } as unknown as Response)
+    ) as unknown as typeof fetch;
+    const link = {
+      key: 'PAY-1', sessionId: 's1', how: 'started', action: null, name: 'pay one', repo: 'api', branch: null, surface: 'desktop', model: null, effort: null,
+      snapshot: { summary: 'Pay one', type: 'Story', parentKey: null }, startedAt: new Date(Date.now() - 7_200_000).toISOString(),
+      endedAt: new Date(Date.now() - 3_600_000).toISOString(), endReason: null, quietSince: null, reattachedAt: null, state: 'ended', row: null, stateSince: new Date().toISOString()
+    };
+    const payload = { links: [link], reachable: true, rowsAt: null } as unknown as JiraSessionsPayload;
+    render(
+      <TableColumnsProvider>
+        <JiraSessionsContext.Provider value={{ data: payload, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionList
+            issues={[{ key: 'PAY-1', type: { name: 'Story', level: 0, subtask: false }, parent: null }]} search="" now={Date.now()} childrenOf={new Map()} onOpenIssue={jest.fn()} onRun={jest.fn()} unavailable={null} boardName="Board"
+            onOpenJiraPage={jest.fn()}
+          />
+        </JiraSessionsContext.Provider>
+      </TableColumnsProvider>
+    );
+    await settle();
+    const heads = screen.getAllByRole('columnheader').filter((head) => head.hasAttribute('data-col'));
+    expect(heads).toHaveLength(10);
+    expect(heads[0].style.width).toBe('200px');
+    expect(screen.getByRole('separator', { name: 'Resize Ticket column' })).toBeInTheDocument();
+    expect(heads[9].style.width).toBe('192px');
+    expect(heads[9].querySelector('[role="separator"]')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.jira-list-table')!.style.width).toBe(`${Object.values(STORED).reduce((sum, width) => sum + width, 0)}px`);
   });
 });

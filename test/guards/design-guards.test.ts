@@ -480,7 +480,9 @@ describe('guard 9 — the strip’s height and the well’s gap are one token', 
   /**
    * jsdom never sees layout, so the two CSS facts the List's Run menu depends on are pinned as text. (1) The action cell must out-rank
    * `.jira-issues-row td { overflow: hidden }` or the menu hanging under the cell is clipped on every row. (2) `.jira-issues-scroll` may scroll only inside
-   * the `@container` block: an `overflow-x: auto` anywhere else clips the menu's panel on the bottom rows even where the table fits.
+   * the `@container` block: an `overflow-x: auto` anywhere else clips the menu's panel on the bottom rows even where the table fits. The one exception is a
+   * table the person has resized: its inline width can exceed the box at any frame width, so its box scrolls keyed on the table's `data-resized`, accepting
+   * the clipped menus the narrow fold already accepts.
    */
   it('the issue List keeps its Run menu visible: the action cell out-ranks the td rule and the scroll box scrolls only in the container query', () => {
     const act = styleRules.find((r) => r.selector.includes('.jira-issues-act') && /overflow:\s*visible/.test(r.body ?? ''));
@@ -503,12 +505,17 @@ describe('guard 9 — the strip’s height and the well’s gap are one token', 
     expect(styles.slice(dlvAt, dlv[0].index)).not.toMatch(/\n\}/);
     const minWidth = Number(/\.jira-issues-scroll\[data-delivery\] \.jira-issues-table \{ min-width: (\d+)px \}/.exec(styles)?.[1]);
     expect(threshold).toBe(minWidth + 1);
+    // The resized case is the only other scroll rule, keyed on the table's `data-resized` and outside every container query.
+    const resized = [...styles.matchAll(/\.jira-issues-scroll:has\(> table\[data-resized\]\)\s*\{[^}]*overflow-x:\s*auto/g)];
+    expect(resized).toHaveLength(1);
+    expect(styles.slice(styles.lastIndexOf('\n@', resized[0].index), resized[0].index)).toMatch(/\n\}/);
   });
 
   /**
    * The Sessions table's twin of the guard above, plus the fit: its action cell holds `Session actions` and Run's panel, so it must out-rank
    * `.jira-list-row td { overflow: hidden }`, its box may scroll only inside the `@container` block, and its columns must leave the table's `min-width`
-   * (1120) at or under the 1150 px a 1440 viewport gives it, so nothing scrolls sideways there.
+   * (1120) at or under the 1150 px a 1440 viewport gives it, so nothing scrolls sideways there. As on the issue table, a resized table is the one
+   * exception to the container-query-only scroll: its box scrolls keyed on `data-resized`.
    */
   it('the Sessions table keeps its menus visible and fits a 1440 px viewport', () => {
     const act = styleRules.find((r) => r.selector.includes('.jira-list-act') && /overflow:\s*visible/.test(r.body ?? ''));
@@ -529,6 +536,9 @@ describe('guard 9 — the strip’s height and the well’s gap are one token', 
     expect(min - widths.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(170);
     // State (column 2) must hold `Waiting for plan approval` whole, or wrap it: never hard-clip.
     expect(widths[0]).toBeGreaterThanOrEqual(190);
+    const resized = [...styles.matchAll(/\.jira-list-scroll:has\(> table\[data-resized\]\)\s*\{[^}]*overflow-x:\s*auto/g)];
+    expect(resized).toHaveLength(1);
+    expect(styles.slice(styles.lastIndexOf('\n@', resized[0].index), resized[0].index)).toMatch(/\n\}/);
   });
 
   /**

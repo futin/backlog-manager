@@ -6,6 +6,7 @@ import { useJiraListFilters } from '../../hooks/useJiraListFilters';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useAction } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
+import { useResizableTable } from '../../hooks/useResizableTable';
 import { openDesktopJira } from '../../lib/jira-api';
 import { runChipState } from '../../lib/jira-actions';
 import { type JiraChildrenIndex } from '../../lib/jira-lanes';
@@ -30,6 +31,7 @@ import { projectLabel } from '../../lib/project-label';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
+import { TABLE_COLUMNS } from '../../../../shared/table-columns';
 import type { JiraAction, JiraIssue, JiraLiveSession } from '../../../../shared/types';
 import { FilterBar, FilterSection } from '../FilterBar';
 import { Chip } from '../ui/Chip';
@@ -37,6 +39,7 @@ import { Segmented } from '../ui/Segmented';
 import { JiraRunMenu } from './JiraRunMenu';
 import { SessionOpen } from './SessionOpen';
 
+const SESSION_COLUMN_KEYS = TABLE_COLUMNS['jira-sessions'].map((tableColumn) => tableColumn.key);
 const NO_LIVE: Readonly<Record<string, JiraLiveSession>> = {};
 
 const CHIP_LABEL: Record<ListChip, string> = { all: 'All', 'needs-you': 'Needs you', working: 'Working', ended: 'Ended' };
@@ -105,6 +108,7 @@ export function JiraSessionList({
   const { zone } = useTimeZone();
   const [want, setFilters] = useJiraListFilters();
   const handover = useAction();
+  const { tableProps, headerProps, handle } = useResizableTable('jira-sessions', SESSION_COLUMN_KEYS);
   const live = data?.live ?? NO_LIVE;
   const skills = data?.skills ?? [];
   const site = data?.site ?? '';
@@ -208,19 +212,46 @@ export function JiraSessionList({
       ) : (
         <div className="jira-list-frame">
           <div className="jira-list-scroll">
-          <table className="jira-list-table">
+          <table className="jira-list-table" {...tableProps}>
             <thead>
               <tr>
-                <th scope="col">Ticket</th>
-                <th scope="col">State</th>
-                <th scope="col">Run</th>
-                <th scope="col">Repository</th>
-                <th scope="col">Where</th>
-                <th scope="col">Model</th>
-                <th scope="col">Context</th>
-                <th scope="col">Started</th>
-                <th scope="col">For</th>
-                <th scope="col" aria-label="Open" />
+                <th scope="col" {...headerProps('ticket')}>
+                  Ticket
+                  {handle('ticket')}
+                </th>
+                <th scope="col" {...headerProps('state')}>
+                  State
+                  {handle('state')}
+                </th>
+                <th scope="col" {...headerProps('run')}>
+                  Run
+                  {handle('run')}
+                </th>
+                <th scope="col" {...headerProps('repository')}>
+                  Repository
+                  {handle('repository')}
+                </th>
+                <th scope="col" {...headerProps('where')}>
+                  Where
+                  {handle('where')}
+                </th>
+                <th scope="col" {...headerProps('model')}>
+                  Model
+                  {handle('model')}
+                </th>
+                <th scope="col" {...headerProps('context')}>
+                  Context
+                  {handle('context')}
+                </th>
+                <th scope="col" {...headerProps('started')}>
+                  Started
+                  {handle('started')}
+                </th>
+                <th scope="col" {...headerProps('for')}>
+                  For
+                  {handle('for')}
+                </th>
+                <th scope="col" aria-label="Open" {...headerProps('open')} />
               </tr>
             </thead>
             {view.live.length > 0 && (
