@@ -3108,6 +3108,27 @@ button.rail-count { cursor: pointer }
    which is the axis a five-column table actually overflows on; that is why
    `.watchdog-table-wrap` is gone rather than renamed. */
 .watchdog-activity { flex: 1 1 auto; min-height: 120px; overflow: auto; overscroll-behavior: contain }
+
+/* Runs › Ticks: Projects and Activity side by side once the board is wide enough (2026-12-17). Stacked, a tall Projects sheet kept its height and pushed
+   Activity down to its 120 px floor, so the page outgrew the viewport (DESIGN.md §8.4's "Only the Activity sheet gives up height"). Side by side, the
+   split takes the height the band and figures leave and each sheet scrolls itself.
+
+   The frame, not the split, is the monitor's flex child: it has to shrink, so it opts out of `.watchdog-monitor > :not(.watchdog-activity)`'s
+   `flex-shrink: 0` (same specificity, later rule). It is a CONTAINER for the reason `.runs-frame` is — what decides whether two columns fit is the board's
+   width after the rail, the body padding and `.shell`'s zoom, not the window's — and a container query styles descendants only, hence the inner split.
+   `container-type` makes the frame the containing block of any `position: fixed` descendant; nothing under it is fixed (rows hold a plain Reset button),
+   and anything that becomes so must portal to `body`.
+
+   Narrow, the split is the old column: Projects at its height, Activity taking the rest down to its floor. Wide (1100 px of board, the fold every other
+   two-column page uses), a 5 : 7 grid with Projects never under 360 px, where a row's strip, its tick line and Reset still sit on their lines. */
+.watchdog-monitor > .tick-frame { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; container-type: inline-size }
+.tick-split { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--group-gap) }
+.tick-projects { flex-shrink: 0 }
+@container (min-width: 1100px) {
+  .tick-split { display: grid; grid-template-columns: minmax(360px, 5fr) minmax(0, 7fr); align-items: stretch }
+  .tick-projects { min-height: 0; overflow: auto; overscroll-behavior: contain }
+  .tick-split > .watchdog-activity { min-height: 0 }
+}
 .watchdog-events-empty { font-size: 12px; color: var(--ink3) }
 
 .watchdog-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--ink2) }
