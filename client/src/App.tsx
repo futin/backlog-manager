@@ -26,6 +26,7 @@ import { OrchestratorRunsProvider, useOrchestratorRunsContext } from './hooks/Or
 import { setFilesPage, setGithubPage, useFilesPage, useGithubPage } from './hooks/useSourcePage';
 import { PullRequestsProvider, usePullRequestsContext } from './hooks/PullRequestsContext';
 import { TrackersProvider, useTrackersContext } from './hooks/TrackersContext';
+import { TableColumnsProvider } from './hooks/TableColumnsContext';
 import { TimeZoneProvider } from './hooks/TimeZoneContext';
 import { useNarrow } from './hooks/useNarrow';
 import { setRunsMode } from './hooks/useRunsMode';
@@ -83,6 +84,8 @@ export function App() {
       <TrackersProvider>
         {/* The board's one shared time zone (#241), beside the trackers' for the same reason: every clock, day group and week window reads one answer. */}
         <TimeZoneProvider>
+          {/* The board's saved table column widths, read once beside the time zone: every resizable table draws from this one answer. */}
+          <TableColumnsProvider>
           {/* The shell's one `useJira` (Jira phase 2, spec §6.1), beside the trackers' for the same reason: the rail's Jira row, the shell's hold-and-fall
               below, the chip and both Jira pages read one answer on one clock. Above `AppShell`, because the fall is decided there. */}
           <JiraProvider>
@@ -103,6 +106,7 @@ export function App() {
               </OrchestratorRunsProvider>
             </ProjectsProvider>
           </JiraProvider>
+          </TableColumnsProvider>
         </TimeZoneProvider>
       </TrackersProvider>
     </SettingsProvider>
