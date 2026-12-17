@@ -38,11 +38,15 @@ The layouts differ (fixed with one auto column vs fully auto), so the design nev
 
 **Column registry.** One shared module (in `shared/`, read by server and client) lists the five `tableId`s and, per table, its ordered columns: a stable
 `columnKey`, the label used in the handle's accessible name, and a minimum width (default 40 px; the action columns — Sessions' Open, Issues' Run, Mentions'
-Actions — take their current CSS width as their floor so their buttons never clip). It is the only source of valid ids and keys.
+Actions — take their current CSS width as their floor so their buttons never clip). It is the only source of valid ids and keys. A column that is not
+always drawn (Issues' Delivery, only with a GitLab connection) also carries a default width (Delivery: 256 px, its CSS width today); a stored entry always
+holds every registry key, drawn or not, but the table's width and the inline widths cover only the columns drawn now.
 
 **Server.** A new settings store `table-columns` in the existing `settings` collection. `SettingsId` gains `'table-columns'` and `StoreName` gains
 `'table-columns'` (with its `STORE_OF` entry), and the store registers a `settingsImporter` like `timezone.repository.ts` does — `badRule: 'empty'`,
-`parse: parseJsonObject`, file `table-columns.json` in the same directory as the time-zone file. No such file has ever existed, so the import records it
+`parse: parseJsonObject`, file from a new `tableColumnsFile(env = process.env)` beside `timeZoneFile` (`server/src/settings/timezone-config.util.ts`):
+`BM_TABLE_COLUMNS_FILE` or `~/.backlog-manager/settings/table-columns.json`. `test/helpers/env.ts` pins `BM_TABLE_COLUMNS_FILE` to a temp path like the
+other settings files, and `test/guards/test-mongo.test.ts`'s list gains it. No such file has ever existed, so the import records it
 missing and the store is ready at once; registering it is what lets `MigrationService.assertReady` pass, since a store without an importer is never ready.
 
 Value shape: `{ [tableId]: { [columnKey]: number } }`, widths in integer CSS px.
@@ -67,15 +71,21 @@ extra keys are dropped and every width is clamped into [floor, 1200]. The client
 its saved width; a sum narrower than the box leaves space at the right. Its scroll box then scrolls sideways whenever the table is wider than the box
 (`overflow-x: auto` while an entry applies, keyed on a data attribute, alongside the existing container queries); the page never scrolls. That box clips the
 Run and `Session actions` menus the same way it already does under today's narrow-width container query — accepted, not new. On the Runs tables the detail
-column keeps wrapping inside its saved width.
+column keeps wrapping inside its saved width; their other (nowrap) cells and their sticky header cells get `overflow: hidden; text-overflow: ellipsis`
+while an entry applies, as the Jira rows already do, so a narrowed column clips instead of overprinting its neighbour.
 
 **Resizing.** The first drag on a table with no applied entry first measures every column's rendered width (so `22%`, `auto` and auto-layout columns start
-from what is on screen) and treats that as the entry; the dragged column then changes and only it. Every column, the auto ones included, has a handle,
+from what is on screen), rounds each to an integer, clamps it into [floor, 1200], fills every undrawn registry column with its default width, and treats
+that as the entry; the dragged column then changes and only it. Every column, the auto ones included, has a handle,
 except the last column of each table. Pointer: the width follows the pointer, clamped to [floor, 1200]; one POST on `pointerup`, never per move.
 Keyboard: the handle is a focusable `role="separator"` with `aria-orientation="vertical"`, `aria-valuenow` the width; ArrowLeft / ArrowRight change it by
 8 px (Shift: 32 px), and the POST is sent 500 ms after the last key. Double-click on a handle, or Delete / Backspace while it has focus, resets the WHOLE
 table: POST `widths: null`, back to the CSS layout. Accessible name: `Resize {label} column`, the label from the registry (for the headers with no visible
 text: `Open`, `Run`, `Actions`).
+
+**Saving.** No POST when a drag or key sequence ends at the width it started from (so the two clicks of a double-click send nothing). A reset cancels a
+pending keyboard save before sending `null`. Saves per table go out one at a time in the order made; the client keeps its own local state and discards the
+POST's whole-value answer.
 
 **Failure.** A POST that fails (network, 400, 409, 503) keeps the local widths for this page load and shows nothing; the console logs it. The next reload
 draws what the server holds.
