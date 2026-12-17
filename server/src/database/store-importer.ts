@@ -1,6 +1,6 @@
 import type { ClientSession, Model } from 'mongoose';
 
-export type StoreName = 'jira' | 'jira-links' | 'jira-mentions' | 'dashboards' | 'timezone' | 'tracker-sync' | 'gitlab-sync' | 'watchdog';
+export type StoreName = 'jira' | 'jira-links' | 'jira-mentions' | 'dashboards' | 'timezone' | 'table-columns' | 'tracker-sync' | 'gitlab-sync' | 'watchdog';
 
 export type ParseResult = { ok: true; raw: unknown } | { ok: false; reason: string };
 

@@ -37,3 +37,8 @@ export function canonicalTimeZone(value: unknown): string | null {
     return null;
   }
 }
+
+/** The table column widths' import file, or `BM_TABLE_COLUMNS_FILE` when set. Nothing writes it; it exists so a hand-placed file is imported once, like the others. */
+export function tableColumnsFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.BM_TABLE_COLUMNS_FILE || join(homedir(), '.backlog-manager', 'settings', 'table-columns.json');
+}

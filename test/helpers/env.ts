@@ -150,7 +150,7 @@ process.env.BM_JIRA_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-')), 'jira.j
 process.env.BM_JIRA_LINKS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-links-')), 'jira-links.json');
 
 /**
- * `BM_DASHBOARDS_FILE`, `BM_WATCHDOG_FILE`, `BM_TIMEZONE_FILE`, `BM_JIRA_MENTIONS_FILE` — the four remaining settings files the Mongo import reads. Each untouched
+ * `BM_DASHBOARDS_FILE`, `BM_WATCHDOG_FILE`, `BM_TIMEZONE_FILE`, `BM_TABLE_COLUMNS_FILE`, `BM_JIRA_MENTIONS_FILE` — the five remaining settings files the Mongo import reads. Each untouched
  * default is the developer's real `~/.backlog-manager/settings/…`, which the import would RENAME the first time a suite booted `AppModule` (it moves a file
  * aside once it has imported it), so `pnpm test` could consume a real settings file. A path under a fresh temp directory that does not exist yet reads as that
  * store's empty state. `=`, not `||=`, like the sync and Jira file blocks above: a developer's exported path would be imported and renamed by a boot. A suite that wants a fixture assigns its own after this runs.
@@ -158,6 +158,7 @@ process.env.BM_JIRA_LINKS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-links-
 process.env.BM_DASHBOARDS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-dashboards-')), 'dashboards.json');
 process.env.BM_WATCHDOG_FILE = join(mkdtempSync(join(tmpdir(), 'bm-watchdog-')), 'watchdog.json');
 process.env.BM_TIMEZONE_FILE = join(mkdtempSync(join(tmpdir(), 'bm-timezone-')), 'timezone.json');
+process.env.BM_TABLE_COLUMNS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-table-columns-')), 'table-columns.json');
 process.env.BM_JIRA_MENTIONS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
 
 /**
