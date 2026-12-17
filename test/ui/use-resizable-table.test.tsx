@@ -134,16 +134,19 @@ describe('useResizableTable', () => {
     expect(handleFor('time')).toHaveAttribute('aria-valuenow', '90');
   });
 
-  it('lays a stored entry out from its widths alone', async () => {
+  // The last drawn column is `auto` and the table at least its box, so a sum narrower than the box gives the slack to that column instead of ending the
+  // rows short of the sheet's edge; jsdom has no layout, so the two inline styles that cause it are what this pins.
+  it('lays a stored entry out from its widths alone, never narrower than its box, the last column taking the slack', async () => {
     MEASURED = WATCHDOG_MEASURED;
     await mount('runs-watchdog', WATCHDOG_DRAWN, { 'runs-watchdog': WATCHDOG_STORED });
     const table = screen.getByTestId('table');
     expect(table).toHaveAttribute('data-resized', '');
     expect(table.style.tableLayout).toBe('fixed');
     expect(table.style.width).toBe('640px');
-    expect(table.style.minWidth).toBe('0');
+    expect(table.style.minWidth).toBe('100%');
     expect(header('time').style.width).toBe('40px');
-    expect(header('detail').style.width).toBe('300px');
+    expect(header('run').style.width).toBe('100px');
+    expect(header('detail').style.width).toBe('auto');
     expect(handleFor('time')).toHaveAttribute('aria-valuenow', '40');
   });
 
@@ -161,6 +164,8 @@ describe('useResizableTable', () => {
     expect(table).toHaveAttribute('data-resized', '');
     expect(table.style.width).toBe('1233px');
     expect(header('summary').style.width).toBe('333px');
+    expect(header('priority').style.width).toBe('70px');
+    expect(header('run').style.width).toBe('auto');
     expect(header('delivery')).toBeNull();
   });
 

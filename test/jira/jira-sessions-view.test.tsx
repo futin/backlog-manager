@@ -66,7 +66,7 @@ describe('JiraSessionList resizable columns', () => {
     expect(heads).toHaveLength(10);
     expect(heads[0].style.width).toBe('200px');
     expect(screen.getByRole('separator', { name: 'Resize Ticket column' })).toBeInTheDocument();
-    expect(heads[9].style.width).toBe('192px');
+    expect(heads[9].style.width).toBe('auto');
     expect(heads[9].querySelector('[role="separator"]')).toBeNull();
     expect(document.querySelector<HTMLElement>('.jira-list-table')!.style.width).toBe(`${Object.values(STORED).reduce((sum, width) => sum + width, 0)}px`);
   });
