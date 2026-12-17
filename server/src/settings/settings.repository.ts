@@ -15,6 +15,7 @@ import type { SettingsDoc, SettingsId } from './settings.schema';
  */
 const STORE_OF: Record<SettingsId, StoreName> = {
   timezone: 'timezone',
+  'table-columns': 'table-columns',
   dashboards: 'dashboards',
   watchdog: 'watchdog',
   'gitlab-sync': 'gitlab-sync',

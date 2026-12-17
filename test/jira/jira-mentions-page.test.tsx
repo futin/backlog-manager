@@ -3,12 +3,14 @@
  */
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
 
 import { IssueTypeTile } from '../../client/src/components/ui/IssueTypeTile';
 import { JiraMentionsView } from '../../client/src/components/jira/JiraMentionsView';
 import { JiraMentionsProvider } from '../../client/src/hooks/JiraMentionsContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
+import { TableColumnsProvider } from '../../client/src/hooks/TableColumnsContext';
 import { TimeZoneContext } from '../../client/src/hooks/TimeZoneContext';
 import type { JiraAccess, JiraMention, JiraMentionIssue, JiraMentionsPayload, JiraStatusPayload } from '../../shared/types';
 
@@ -100,15 +102,13 @@ let answer: JiraMentionsPayload;
 const onOpenJiraPage = jest.fn();
 const onOpenPage = jest.fn();
 
-function renderPage(access: JiraAccess = 'ok') {
+function renderPage(access: JiraAccess = 'ok', wrap: (page: ReactNode) => ReactNode = (page) => page) {
   const status = { data: { access, configured: true, site: 'acme.atlassian.net' } as JiraStatusPayload, loading: false, error: false, reload: () => {} };
   const zone = { zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(), saveError: null };
   return render(
     <TimeZoneContext.Provider value={zone}>
       <JiraContext.Provider value={status}>
-        <JiraMentionsProvider enabled>
-          <JiraMentionsView onOpenJiraPage={onOpenJiraPage} onOpenPage={onOpenPage} />
-        </JiraMentionsProvider>
+        <JiraMentionsProvider enabled>{wrap(<JiraMentionsView onOpenJiraPage={onOpenJiraPage} onOpenPage={onOpenPage} />)}</JiraMentionsProvider>
       </JiraContext.Provider>
     </TimeZoneContext.Provider>
   );
@@ -138,6 +138,21 @@ beforeEach(() => {
 });
 
 describe('Jira › Mentions — the List view', () => {
+  it('draws the saved widths, a handle on every header but the last, and the table at their sum', async () => {
+    const stored = { key: 108, summary: 200, 'asked-by': 150, comment: 300, status: 116, boards: 124, when: 76, actions: 132 };
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/settings/table-columns' ? res({ 'jira-mentions': stored }) : url.startsWith('/api/jira/mentions') ? res(answer) : res({}, 404)
+    );
+    renderPage('ok', (page) => <TableColumnsProvider>{page}</TableColumnsProvider>);
+    await settle();
+    const heads = screen.getAllByRole('columnheader');
+    expect(heads[0].style.width).toBe('108px');
+    expect(screen.getByRole('separator', { name: 'Resize Key column' })).toBeInTheDocument();
+    expect(heads[heads.length - 1].style.width).toBe('132px');
+    expect(heads[heads.length - 1].querySelector('[role="separator"]')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.jira-mentions-table')!.style.width).toBe(`${Object.values(stored).reduce((sum, width) => sum + width, 0)}px`);
+  });
+
   it('says how many wait, the window and the check age; a truncated check ends on the cap', async () => {
     const { unmount } = renderPage();
     await settle();

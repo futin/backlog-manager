@@ -5,6 +5,8 @@ import { HeadlessController } from './headless.controller';
 import { ReviewController } from './review.controller';
 import { SETTINGS_MODEL, settingsSchema } from './settings.schema';
 import { SettingsRepository } from './settings.repository';
+import { TableColumnsController } from './table-columns.controller';
+import { TableColumnsRepository } from './table-columns.repository';
 import { TimeZoneController } from './timezone.controller';
 import { TimeZoneRepository } from './timezone.repository';
 
@@ -16,8 +18,8 @@ import { TimeZoneRepository } from './timezone.repository';
  */
 @Module({
   imports: [MongooseModule.forFeature([{ name: SETTINGS_MODEL, schema: settingsSchema }])],
-  controllers: [TimeZoneController, ReviewController, HeadlessController],
-  providers: [SettingsRepository, TimeZoneRepository],
+  controllers: [TimeZoneController, TableColumnsController, ReviewController, HeadlessController],
+  providers: [SettingsRepository, TimeZoneRepository, TableColumnsRepository],
   exports: [SettingsRepository]
 })
 export class SettingsModule {}

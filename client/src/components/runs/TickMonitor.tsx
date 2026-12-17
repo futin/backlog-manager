@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 
 import { useNow } from '../../hooks/useNow';
+import { useResizableTable } from '../../hooks/useResizableTable';
 import { useTicks } from '../../hooks/useTicks';
 import { formatClock } from '../../lib/run-time';
 import { sortTickProjects, tickActivity, tickStrip, ticksLast24h } from '../../lib/ticks';
@@ -10,8 +11,11 @@ import { Figure, FigureStrip } from '../ui/Figure';
 import { Ledger } from '../ui/Ledger';
 import { Pill } from '../ui/Pill';
 import { Sheet, SheetHead } from '../ui/Sheet';
+import { TABLE_COLUMNS } from '../../../../shared/table-columns';
 import type { TickProject } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
+
+const TICK_COLUMN_KEYS = TABLE_COLUMNS['runs-ticks'].map((tableColumn) => tableColumn.key);
 
 /**
  * Runs › Ticks (tick-breaker spec, "Client"; .claude/DESIGN.md §8.4 and §8.4.2) — the third Runs page, built as the Watchdog page is: its own `Band`
@@ -41,6 +45,7 @@ export function TickMonitor() {
   const { zone } = useTimeZone();
   const { data, error, reset } = useTicks({ live: true });
   const now = useNow(true, 60_000);
+  const { tableProps, headerProps, handle } = useResizableTable('runs-ticks', TICK_COLUMN_KEYS);
 
   // Synchronous guard first, drawn state second — see the header for why one cannot stand in for the other.
   const inFlight = useRef(new Set<string>());
@@ -172,15 +177,33 @@ export function TickMonitor() {
           <Sheet className="watchdog-activity">
             <SheetHead title="Activity" sub="Newest first, across every project" />
             <Ledger label="Tick activity">
-              <table className="watchdog-table" data-testid="tick-events">
+              <table className="watchdog-table" data-testid="tick-events" {...tableProps}>
                 <thead>
                   <tr>
-                    <th scope="col">time</th>
-                    <th scope="col">outcome</th>
-                    <th scope="col">project</th>
-                    <th scope="col">did</th>
-                    <th scope="col">item</th>
-                    <th scope="col">what happened</th>
+                    <th scope="col" {...headerProps('time')}>
+                      time
+                      {handle('time')}
+                    </th>
+                    <th scope="col" {...headerProps('outcome')}>
+                      outcome
+                      {handle('outcome')}
+                    </th>
+                    <th scope="col" {...headerProps('project')}>
+                      project
+                      {handle('project')}
+                    </th>
+                    <th scope="col" {...headerProps('did')}>
+                      did
+                      {handle('did')}
+                    </th>
+                    <th scope="col" {...headerProps('item')}>
+                      item
+                      {handle('item')}
+                    </th>
+                    <th scope="col" {...headerProps('detail')}>
+                      what happened
+                      {handle('detail')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

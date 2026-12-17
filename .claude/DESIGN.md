@@ -1307,3 +1307,30 @@ whether it merged` in red; the POST is not aborted and a late answer is still ho
 **The outcome line.** `PrOutcomeLine` (`pr-outcome`, `role="status"`), the last of the row's sub-lines (`PrSubLines`) in every layout, never inside a collapsed part: one 13 px `--ink2` line: `outcomeLine`'s word for a write that stood (`merged`, `already merged`, `auto-merge armed`, `auto-merge off`, `no auto-merge was armed`), `branch updated` for an update that landed, or the server's refusal sentence verbatim in `--red` — a 409's `Head branch was modified…`, a 502's `the token lacks permission for this — …` — never a paraphrase. Every write re-reads afterwards, success or failure. A merge records no outcome line: its row is drawn merged in place, then folds into a receipt (Merging and merged in place), which is what says it. A non-merge write that takes the PR off the open list moves its line — to the foot of the repo's card in Cards, to the List's bottom block — as `#<n> <outcome>` rather than vanishing with the row that earned it. A PR's line clears the moment its next write leaves, and a repo keeps only its newest three departed lines (`DEPARTED_KEEP`), so a page left open through many writes does not pile them up.
 
 **`updating…`.** GitHub answers update-branch with a 202 and merges later, so the page marks the PR at the head SHA the update was asked from (`UpdateMark`), and the row says `updating…` — its outcome line, and `Update`'s reason — for as long as the mark is present: the mark has no clock of its own, so a render never frees `Update` before a read has judged the update. Any read that shows the head moved drops the mark and says `branch updated`; one that no longer lists the PR drops the mark alone. `UPDATING_MS` (30 s, `shared/types.ts`'s `PR_UPDATING_MS`) after the update the page re-reads once and judges that answer — a new head is `branch updated`, the same head or a failed read drops the mark and its `updating…` — and the server makes the repo due at that same moment, so the re-read is GitHub's answer and not the cache's 60 s TTL. The timer's verdict lands only while the page is mounted. The Base cell says `updating…` and so does the `Updating…` half; an `updating` outcome draws no outcome line of its own, though `Update` still carries it as its reason.
+
+### 8.12 Resizable columns
+
+Every `<table>` on the board — Jira's Sessions, Issues and Mentions lists, Runs' Ticks and Watchdog ledgers — lets the user widen or narrow a column by its
+header's right edge; grid lists that only look like tables (GitHub › PRs' List, a `Ledger` with `columns`) do not. One set of widths is stored board-wide
+(the `table-columns` settings document) and applied on every desktop. The grip is `ui/ResizeHandle`; the table's props and the rules below are
+`hooks/useResizableTable.ts`, the one place a table asks for them.
+
+**The look.** An 8 px hit area flush inside the header cell's right edge (`right: 0`, never overhanging — a resized Runs header clips its overflow), the
+cell's full height, `cursor: col-resize`. At rest it draws nothing. On hover and while dragging, a 2 px `--ink3` line at the cell's right edge; on keyboard
+focus the board's ring, `outline: 2px solid var(--cyan)`, stated on `.ui-resize-handle:focus-visible` because the quality floor's
+`:where` list does not name `[role=separator]`, and drawn inset (`outline-offset: -2px`) because a resized Runs header clips its overflow and would cut an
+outset ring down to a sliver. The handle is `position: absolute` in its `th`: the Jira headers take `position: relative`, the Runs headers
+keep their `position: sticky`, which is already a containing block and is never overridden. Every column has a handle except a table's last drawn one.
+
+**The rules.** The handle is a focusable `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` the column's width, named `Resize {label}
+column` from the registry (`shared/table-columns.ts`; the unlabelled headers read `Open`, `Run`, `Actions`). The pointer drags the width and one save goes
+out on release; ArrowLeft / ArrowRight step 8 px (Shift 32 px) and the save goes out 500 ms after the last key. Every width is held inside the column's
+floor and 1200 px. A drag or key run that ends where it began saves nothing, so the two clicks of a double-click send nothing. Double-click, Delete or
+Backspace resets the whole table to its CSS layout (and cancels a pending keyboard save). The first touch of a table nobody has resized measures every drawn
+header as it stands — `22%`, `auto` and auto-layout columns included — rounds and clamps each, gives a column not drawn now its default width (Issues'
+Delivery without GitLab: 256 px), and only the touched column then changes. A table with saved widths is laid out from them alone: `table-layout: fixed`,
+each drawn header at its px width and the table at the sum of the drawn ones (inline styles, since `.jira-issues-scroll[data-delivery] .jira-issues-table`'s
+`min-width` would out-rank a sheet rule), marked `data-resized` so its scroll box can scroll sideways; a sum narrower than the box leaves space at the right.
+
+**The narrow-screen fold.** At `max-width: 700px` (`useNarrow`) no handle is drawn and no saved width applies: every table draws its CSS layout, as it did
+before resizing existed. The widths stay stored and return at desktop width.

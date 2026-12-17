@@ -1,4 +1,5 @@
 import { useNow } from '../../hooks/useNow';
+import { useResizableTable } from '../../hooks/useResizableTable';
 import { useWatchdog } from '../../hooks/useWatchdog';
 import { projectLabel } from '../../lib/project-label';
 import { formatClock, formatSpanCompact, freshnessFraction, lastReportedEntry } from '../../lib/run-time';
@@ -14,9 +15,12 @@ import { Ledger } from '../ui/Ledger';
 import { Pill } from '../ui/Pill';
 import { ProgressRow } from '../ui/ProgressRow';
 import { Sheet, SheetHead } from '../ui/Sheet';
+import { TABLE_COLUMNS } from '../../../../shared/table-columns';
 import { RUN_STALE_MS, WATCHDOG_EVENT_CAP } from '../../../../shared/types';
 import type { OrchestratorRunsPayload, RunWatchdog } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
+
+const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) => tableColumn.key);
 
 /**
  * Runs › Watchdog (task-18, spec §3) — the sweeper's live surface: what
@@ -136,6 +140,7 @@ export function WatchdogMonitor({
 }) {
   const { zone } = useTimeZone();
   const { status, error } = useWatchdog();
+  const { tableProps, headerProps, handle } = useResizableTable('runs-watchdog', WATCHDOG_COLUMN_KEYS);
 
   // Every `running` run, fresh or crashed alike — a crashed run is exactly
   // the one this surface most needs to draw, and `isCrashed` below is what
@@ -484,14 +489,29 @@ export function WatchdogMonitor({
           // lays out its own five and the primitive only holds the box. See
           // `Ledger`'s own comment for why that variant exists.
           <Ledger label="Sweeper activity">
-            <table className="watchdog-table" data-testid="watchdog-events">
+            <table className="watchdog-table" data-testid="watchdog-events" {...tableProps}>
               <thead>
                 <tr>
-                  <th scope="col">time</th>
-                  <th scope="col">kind</th>
-                  <th scope="col">project</th>
-                  <th scope="col">run</th>
-                  <th scope="col">what the sweeper did</th>
+                  <th scope="col" {...headerProps('time')}>
+                    time
+                    {handle('time')}
+                  </th>
+                  <th scope="col" {...headerProps('kind')}>
+                    kind
+                    {handle('kind')}
+                  </th>
+                  <th scope="col" {...headerProps('project')}>
+                    project
+                    {handle('project')}
+                  </th>
+                  <th scope="col" {...headerProps('run')}>
+                    run
+                    {handle('run')}
+                  </th>
+                  <th scope="col" {...headerProps('detail')}>
+                    what the sweeper did
+                    {handle('detail')}
+                  </th>
                 </tr>
               </thead>
               <tbody>

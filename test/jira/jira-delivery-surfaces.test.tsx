@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -14,10 +14,13 @@ import { GitlabContext } from '../../client/src/hooks/GitlabContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
+import { TableColumnsProvider } from '../../client/src/hooks/TableColumnsContext';
 import { laneBoard, laneViews } from '../../client/src/lib/jira-lanes';
 import type { DeckEntry } from '../../client/src/lib/jira-deck';
 import type { GitlabMr, GitlabReview, GitlabPayload, GitlabProjectView, GitlabStatus, JiraBoard, JiraIssue, JiraStatusPayload } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
+import { settle } from '../helpers/settle';
+import type { ColumnWidths, TableColumnsValue, TableId } from '../../shared/table-columns';
 
 /**
  * The board's delivery surfaces (GitLab connection spec §7.2 and §7.3; mocks `Cards.dc.html` and `List.dc.html`): the MR chip in a shelf card's marker row and
@@ -276,10 +279,11 @@ describe('the deck card’s type tile', () => {
 describe('the List’s Delivery column', () => {
   /* The List as the page draws it — the loaded issues as lanes, nothing filtered, every lane open — without the page around it: the folds and the off-board
      read are the page's hooks, so they are stood in for here; the Delivery cell reads neither. */
-  function drawList(issues: JiraIssue[], data: GitlabPayload | null) {
+  function drawList(issues: JiraIssue[], data: GitlabPayload | null, wrap: (list: ReactNode) => ReactNode = (list) => list) {
     const lanes = laneBoard(issues);
     return shell(
       data,
+      wrap(
       <JiraIssueList
         views={laneViews(lanes, () => true)}
         folds={{ isOpen: () => true, toggle: () => {}, locked: false }}
@@ -292,6 +296,7 @@ describe('the List’s Delivery column', () => {
         onOpenIssue={jest.fn()}
         onRun={jest.fn()}
       />
+      )
     );
   }
   const headers = (): string[] => screen.getAllByRole('columnheader').map((h) => h.textContent || h.getAttribute('aria-label') || '');
@@ -356,6 +361,73 @@ describe('the List’s Delivery column', () => {
     expect(row.querySelectorAll('td')).toHaveLength(headers().length);
     expect(row.querySelectorAll('td')[at].textContent).toBe('');
     expect(cell('PAY-123').textContent).toBe('no MR');
+  });
+
+  describe('resizable columns', () => {
+    class TestPointerEvent extends MouseEvent {
+      pointerId = 1;
+      isPrimary = true;
+      pointerType = 'mouse';
+    }
+    const realPointer = (window as { PointerEvent?: unknown }).PointerEvent;
+    beforeAll(() => {
+      (window as { PointerEvent?: unknown }).PointerEvent = TestPointerEvent;
+    });
+    afterAll(() => {
+      (window as { PointerEvent?: unknown }).PointerEvent = realPointer;
+    });
+
+    const STORED: ColumnWidths = {
+      type: 100, status: 116, key: 110, summary: 300, updated: 60, delivery: 256, session: 126, assignee: 124, sprint: 76, priority: 116, run: 164
+    };
+    const UNCONFIGURED = (): GitlabPayload => payload([], {}, { state: 'unconfigured', armed: false });
+
+    /** Mocks the table-columns store: GETs answer `stored`, POSTs are collected. */
+    function stubColumns(stored: TableColumnsValue) {
+      const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const body = init?.method === 'POST' ? {} : stored;
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as unknown as Response);
+      });
+      global.fetch = fn as unknown as typeof fetch;
+      return () =>
+        fn.mock.calls
+          .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+          .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { tableId: TableId; widths: ColumnWidths | null });
+    }
+    const withColumns = (list: ReactNode) => <TableColumnsProvider>{list}</TableColumnsProvider>;
+    const th = (): HTMLElement[] => screen.getAllByRole('columnheader');
+
+    it('draws every saved width, a handle on every header but Run, and the table at their sum', async () => {
+      stubColumns({ 'jira-issues': STORED });
+      drawList([issue('TIMIFY-123')], payload([mr()]), withColumns);
+      await settle();
+      expect(th()[0].style.width).toBe('100px');
+      expect(screen.getByRole('separator', { name: 'Resize Type column' })).toBeInTheDocument();
+      expect(th()[th().length - 1].style.width).toBe('164px');
+      expect(th()[th().length - 1].querySelector('[role="separator"]')).toBeNull();
+      const table = document.querySelector<HTMLElement>('.jira-issues-table')!;
+      expect(table).toHaveAttribute('data-resized');
+      expect(table.style.width).toBe(`${Object.values(STORED).reduce((sum, width) => sum + width, 0)}px`);
+    });
+
+    it('leaves Delivery out of the table width without GitLab, and the first drag still saves a full entry with Delivery at 256', async () => {
+      const posts = stubColumns({});
+      drawList([issue('TIMIFY-123')], UNCONFIGURED(), withColumns);
+      await settle();
+      expect(headers()).not.toContain('Delivery');
+      const handle = screen.getByRole('separator', { name: 'Resize Type column' });
+      fireEvent.pointerDown(handle, { clientX: 500, button: 0 });
+      fireEvent.pointerMove(window, { clientX: 560 });
+      const table = document.querySelector<HTMLElement>('.jira-issues-table')!;
+      fireEvent.pointerUp(window, { clientX: 560 });
+      await settle();
+      const [saved] = posts();
+      expect(Object.keys(saved.widths ?? {})).toHaveLength(11);
+      expect(saved.widths?.delivery).toBe(256);
+      const total = Object.entries(saved.widths ?? {}).reduce((sum, [key, width]) => (key === 'delivery' ? sum : sum + width), 0);
+      expect(table.style.width).toBe(`${total}px`);
+      expect(table.style.minWidth).toBe('0');
+    });
   });
 
   it('draws no Delivery column while GitLab is unconfigured', () => {

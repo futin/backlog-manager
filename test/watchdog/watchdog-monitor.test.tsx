@@ -8,6 +8,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
+import { TableColumnsProvider } from '../../client/src/hooks/TableColumnsContext';
 import { WatchdogMonitor } from '../../client/src/components/runs/WatchdogMonitor';
 import type { RunControlsChange } from '../../client/src/components/RunControls';
 import { projectLabel } from '../../client/src/lib/project-label';
@@ -100,9 +101,12 @@ function liveRun(over: Partial<LiveRun> = {}): LiveRun {
 const realFetch = global.fetch;
 
 /** `'pending'` holds the GET open forever: the page before its first answer (#808). */
-function stubFetch(watchdog: WatchdogStatus | 'reject' | 'pending'): jest.Mock {
+function stubFetch(watchdog: WatchdogStatus | 'reject' | 'pending', columns: unknown = {}): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith('/api/settings/table-columns')) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(columns) } as unknown as Response);
+    }
     if (url.endsWith('/api/agents/watchdog')) {
       if (watchdog === 'pending') return new Promise<Response>(() => undefined);
       if (watchdog === 'reject') return Promise.reject(new Error('watchdog unreachable'));
@@ -740,5 +744,38 @@ describe('WatchdogMonitor — the stale line is read, never typed', () => {
   it('scales the meter by the same constant the labels name', async () => {
     await renderMonitor(watchdogStatus({ phase: 'armed', watching: ['run-1'] }), [liveRun({ queue: [queueItem('bug-1', 'dispatched')] })]);
     expect(within(screen.getByTestId('watchdog-meter')).getByRole('progressbar')).toHaveAttribute('aria-valuemax', String(RUN_STALE_MS / 1000));
+  });
+});
+
+describe('WatchdogMonitor resizable columns', () => {
+  const STORED = { time: 70, kind: 100, project: 110, run: 90, detail: 300 };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ advanceTimers: false });
+    jest.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = realFetch;
+  });
+
+  it('draws the saved widths on the sweeper table, a handle on every header but the last, and marks the table resized', async () => {
+    stubFetch(watchdogStatus({ events: [{ at: new Date(NOW - 60_000).toISOString(), kind: 'recovered', project: null, runId: null, detail: 'armed' }] }), {
+      'runs-watchdog': STORED
+    });
+    render(
+      <TableColumnsProvider>
+        <WatchdogMonitor runs={[]} onSelectRun={jest.fn()} gateFor={() => OPEN_GATE} resuming={new Set<string>()} onChanged={jest.fn()} />
+      </TableColumnsProvider>
+    );
+    await flush();
+
+    const table = screen.getByTestId('watchdog-events');
+    expect(table).toHaveAttribute('data-resized');
+    const heads = within(table).getAllByRole('columnheader');
+    expect(heads.map((head) => head.style.width)).toEqual(['70px', '100px', '110px', '90px', '300px']);
+    expect(within(table).getAllByRole('separator')).toHaveLength(4);
+    expect(heads[4].querySelector('[role="separator"]')).toBeNull();
   });
 });

@@ -21,6 +21,7 @@ describe('the test Mongo and the settings files', () => {
     'BM_JIRA_MENTIONS_FILE',
     'BM_DASHBOARDS_FILE',
     'BM_TIMEZONE_FILE',
+    'BM_TABLE_COLUMNS_FILE',
     'BM_TRACKER_SYNC_FILE',
     'BM_GITLAB_SYNC_FILE',
     'BM_WATCHDOG_FILE'

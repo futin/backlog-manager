@@ -570,7 +570,7 @@ through `writeJsonAtomic`, with `resetAt` merged key by key; the validation rule
 [`tick.json`'s](invariants.md#tickjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced) and [the
 halt's](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it).
 
-### `settings/` — the shared time zone
+### `settings/` — the shared time zone and table columns
 
 `GET /api/settings/timezone` answers `{ timeZone }` (`shared/types.ts`'s `TimeZoneSetting`) — the IANA zone every device draws the board in (#241), or `null`
 when nobody has chosen one and each browser keeps its own. It reads the `timezone` settings document (`TimeZoneRepository`; `~/.backlog-manager/settings/timezone.json`, `$BM_TIMEZONE_FILE`, is only the first-boot import's source) fresh on
@@ -583,6 +583,16 @@ platform accepts is canonicalised through `Intl.DateTimeFormat`'s `resolvedOptio
 anything else (an unknown id, a non-string, a missing key, a non-object body) is a `400`, nothing written. Unlike `tick.json` and the Jira settings, a
 `timezone.json` that does not parse is recorded `bad` at import and the zone starts unset: it holds one value and the write replaces that value whole, so there is nothing in it a write could lose. The
 server never formats or buckets a date itself; every reading is the client's (`client/src/lib/time-zone.ts`). Not an outbound-calling module.
+
+`GET /api/settings/table-columns` answers the whole saved value, `{ [tableId]: { [column]: px } }` (`shared/table-columns.ts`'s `TableColumnsValue`) — the
+widths every device draws the board's resizable tables at. It is a decoration read: `{}` when nothing is stored and also while the database is unavailable, so a
+table keeps its default widths instead of failing; a non-database failure is logged once until the next good read. The document is the `table-columns` settings
+document (`TableColumnsRepository`; `~/.backlog-manager/settings/table-columns.json`, `$BM_TABLE_COLUMNS_FILE`, is only the first-boot import's source),
+returned as stored. `POST /api/settings/table-columns` `{ tableId, widths }` is behind `SameOriginPostGuard` and the document's one writer (`writeTable`, a
+compare-and-set whose merge re-applies to the winner's document, so two tables saved from two devices both survive). `widths: null` resets that table, a valid
+body answers `200` with the whole value, and anything `parseTableColumnsBody` refuses (an unknown table, or widths that do not name exactly the table's columns
+as whole pixels between each floor and 1200) is a `400 { error: 'invalid table columns' }` with nothing written. The client's `readEntry` repairs a hand-edited
+stored value, so the server never second-guesses it beyond "is it an object".
 
 ### `settings/` — the reviewer
 
@@ -666,8 +676,9 @@ import is recorded it refuses. 1. A `migrations` document for the store means sk
 beside it (the volume was lost after an earlier import), in which case the newest such file is imported and a warning names it — unless the store's collections
 already hold documents (`holdsData`; a settings store asks for its own `_id` only, since `settings` is one shared collection), written since the loss: those are
 kept, the store is recorded `none` and a warning says the copy was not imported (#757). 3. A file that does not parse, or
-whose `version` is not one this code reads, imports nothing and is left untouched; the store's `badRule` decides the rest: `empty` (the links, the mentions and the
-time zone) records `status: 'bad'` — never retried — and starts empty, and `refuse` (the Jira settings, dashboards, tracker sync, GitLab sync and watchdog) records
+whose `version` is not one this code reads, imports nothing and is left untouched; the store's `badRule` decides the rest: `empty` (the links, the mentions, the
+time zone and the table columns) records `status: 'bad'` — never retried — and starts empty, and `refuse` (the Jira settings, dashboards, tracker sync, GitLab
+sync and watchdog) records
 nothing, retries at every boot and answers every read as unavailable and every write 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was
 written`. 4. Otherwise the importer upserts each document on its unique key and writes the `migrations` row (`{ status: 'imported', at, from, imported, unplaced }`) in one
 transaction, and only then renames the file `<name>.migrated-<ISO>` — one commit, so a crash leaves either nothing or both; a crash after it skips the store at the next boot and leaves the file un-renamed, which nothing reads again. An entry with no usable identity (a board or
@@ -694,6 +705,7 @@ retry pass. A store that registers `load` without `resync` is refused at `regist
 | `jira-mentions` | `jira/mentions.repository.ts` | `jiraMentionDismissals`, `jiraMentionDrafts`, `jiraMentionMarks` (tier 1) | empty |
 | `dashboards` | `agents/dashboards/dashboards.repository.ts` | `settings` `dashboards` | refuse |
 | `timezone` | `settings/timezone.repository.ts` | `settings` `timezone` | empty |
+| `table-columns` | `settings/table-columns.repository.ts` | `settings` `table-columns` | empty |
 | `tracker-sync` | `tracker/tracker-sync.repository.ts` | `trackerSync` | refuse |
 | `gitlab-sync` | `gitlab/gitlab-sync.repository.ts` | `settings` `gitlab-sync` | refuse |
 | `watchdog` | `orchestrator/watchdog-config.repository.ts` | `settings` `watchdog` | refuse |

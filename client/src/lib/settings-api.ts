@@ -1,6 +1,7 @@
 import { unwrap } from './agents';
 import { errorOf, postJson, sendJson } from './http';
 import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
+import type { ColumnWidths, TableColumnsValue, TableId } from '../../../shared/table-columns';
 import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, SyncInterval, TimeZoneSetting } from '../../../shared/types';
 
 /**
@@ -34,6 +35,18 @@ export async function updateTimeZone(timeZone: string | null): Promise<TimeZoneS
   );
   if (!isTimeZoneSetting(data)) throw new Error('malformed /api/settings/timezone response');
   return data;
+}
+
+/** `GET /api/settings/table-columns` — the whole saved value, `{}` when nothing is stored. Each entry is read through `readEntry` by the caller, not here. */
+export async function fetchTableColumns(): Promise<TableColumnsValue> {
+  const data = await unwrap<unknown>(await fetch('/api/settings/table-columns'));
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('malformed /api/settings/table-columns response');
+  return data as TableColumnsValue;
+}
+
+/** `POST /api/settings/table-columns` — one table's widths, or `null` to reset it. The answer (the whole value) is discarded: local state already holds it. */
+export async function updateTableColumns(tableId: TableId, widths: ColumnWidths | null): Promise<void> {
+  await unwrap<unknown>(await sendJson('/api/settings/table-columns', { tableId, widths }));
 }
 
 /**

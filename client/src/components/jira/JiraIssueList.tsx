@@ -1,9 +1,11 @@
 import type { MouseEvent, ReactNode } from 'react';
 
 import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
+import { useResizableTable } from '../../hooks/useResizableTable';
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
+import { TABLE_COLUMNS } from '../../../../shared/table-columns';
 import type { JiraAction, JiraIssue } from '../../../../shared/types';
 import { deliveryLook, ticketDelivery, type DeliveryIndex } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
@@ -109,6 +111,8 @@ export function JiraIssueList({
   onRun: (issue: JiraIssue, action: JiraAction) => void;
 }) {
   const index = useDeliveryIndex();
+  const drawnKeys = TABLE_COLUMNS['jira-issues'].map((tableColumn) => tableColumn.key).filter((key) => key !== 'delivery' || index !== null);
+  const { tableProps, headerProps, handle } = useResizableTable('jira-issues', drawnKeys);
   if (views.length === 0) return <div className="board-empty">{filtered ? 'No issues match' : 'No issues'}</div>;
 
   const row = (issue: JiraIssue, depth: number, head: HeadSlots | null = null): JSX.Element => (
@@ -154,24 +158,52 @@ export function JiraIssueList({
   return (
     <div className="jira-issues-frame">
       <div className="jira-issues-scroll" role="region" aria-label="Issues" data-delivery={index === null ? undefined : ''}>
-        <table className="jira-issues-table">
+        <table className="jira-issues-table" {...tableProps}>
           <thead>
             <tr>
-              <th scope="col">Type</th>
-              <th scope="col">Status</th>
-              <th scope="col">Key</th>
-              <th scope="col">Summary</th>
-              <th scope="col">Updated</th>
+              <th scope="col" {...headerProps('type')}>
+                Type
+                {handle('type')}
+              </th>
+              <th scope="col" {...headerProps('status')}>
+                Status
+                {handle('status')}
+              </th>
+              <th scope="col" {...headerProps('key')}>
+                Key
+                {handle('key')}
+              </th>
+              <th scope="col" {...headerProps('summary')}>
+                Summary
+                {handle('summary')}
+              </th>
+              <th scope="col" {...headerProps('updated')}>
+                Updated
+                {handle('updated')}
+              </th>
               {index !== null && (
-                <th scope="col" className="jira-issues-dlv-h">
+                <th scope="col" className="jira-issues-dlv-h" {...headerProps('delivery')}>
                   Delivery
+                  {handle('delivery')}
                 </th>
               )}
-              <th scope="col">Session</th>
-              <th scope="col">Assignee</th>
-              <th scope="col">Sprint</th>
-              <th scope="col">Priority</th>
-              <th scope="col" aria-label="Run" />
+              <th scope="col" {...headerProps('session')}>
+                Session
+                {handle('session')}
+              </th>
+              <th scope="col" {...headerProps('assignee')}>
+                Assignee
+                {handle('assignee')}
+              </th>
+              <th scope="col" {...headerProps('sprint')}>
+                Sprint
+                {handle('sprint')}
+              </th>
+              <th scope="col" {...headerProps('priority')}>
+                Priority
+                {handle('priority')}
+              </th>
+              <th scope="col" aria-label="Run" {...headerProps('run')} />
             </tr>
           </thead>
           <tbody>{views.flatMap(drawLane)}</tbody>

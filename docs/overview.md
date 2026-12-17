@@ -103,7 +103,8 @@ caches in this server render their age: tracker issues, Jira boards, PRs (60 s T
 - **`database/`** — one global module connecting to MongoDB (`BM_MONGO_URL`, a one-member replica set), 503 `database unavailable` while it is down; the server
   boots without it. → [docs/subsystems/api.md](subsystems/api.md#database--the-state-store).
 - **`settings/`** — the `timezone` setting (#241): the server only stores, validates and canonicalises the IANA id and never formats a date itself; beside it the
-  `review.json` and `headless.json` routes above.
+  `table-columns` setting (the resizable board tables' saved column widths, a read that degrades to `{}`) and the `review.json` and `headless.json` routes
+  above.
 - **`static.ts` / `security.ts` / `allowed-hosts.ts`** — the built client is served only if it was built; the served build carries a CSP whose `script-src` pins
   the inline theme script by hash; and every route, read or write, is gated by a `Host` allowlist, which is what a page that rebinds DNS onto loopback cannot
   pass.
@@ -159,8 +160,9 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   `orchestrator/` (a read-only view of the run-state directory, the in-memory watchdog and starting-run records, the remote-run derivation over the tracker cache,
   the one file the server does write, `pause-control.util.ts`'s, and `POST /api/trackers/sync`, which writes the database), `hub/` (`/api/hub/widgets`, no actions),
   `releases/` (read-only, git only), `tick/` (`tick.json`'s reader/writer and the three `/api/ticks` routes, read-only on `~/.backlog-manager/tick/`), `settings/`
-  (the `timezone`, `review.json` and `headless.json` readers/writers behind `/api/settings/*`), `registry/`, `static.ts` (serves `client/dist` only when built),
-  `security.ts`, `allowed-hosts.ts` (the Host allowlist every route is gated by), `origin.guard.ts` (`SameOriginPostGuard`, the content-type and origin check every
+  (the `timezone`, `table-columns`, `review.json` and `headless.json` readers/writers behind `/api/settings/*`), `registry/`, `static.ts` (serves `client/dist`
+  only when built), `security.ts`, `allowed-hosts.ts` (the Host allowlist every route is gated by), `origin.guard.ts` (`SameOriginPostGuard`, the content-type
+  and origin check every
   module's POSTs carry), `git-run.util.ts` (`runGit`, the one way this server runs git), `atomic-write.util.ts` (`writeJsonAtomic`, the one way this server
   replaces a JSON file it owns — now `tick.json`, `review.json`, `headless.json` and the control files), `outbound.util.ts` (`numberHeader`, `transportMessage` and
   `boundedWait`, the request helpers the GitHub, Jira and GitLab clients and pollers share, plus `startDeadline`/`raceDeadline`, the one request deadline those
