@@ -1311,8 +1311,9 @@ header's right edge; grid lists that only look like tables (GitHub › PRs' List
 
 **The look.** An 8 px hit area flush inside the header cell's right edge (`right: 0`, never overhanging — a resized Runs header clips its overflow), the
 cell's full height, `cursor: col-resize`. At rest it draws nothing. On hover and while dragging, a 2 px `--ink3` line at the cell's right edge; on keyboard
-focus the board's ring, `outline: 2px solid var(--cyan); outline-offset: 1px`, stated on `.ui-resize-handle:focus-visible` because the quality floor's
-`:where` list does not name `[role=separator]`. The handle is `position: absolute` in its `th`: the Jira headers take `position: relative`, the Runs headers
+focus the board's ring, `outline: 2px solid var(--cyan)`, stated on `.ui-resize-handle:focus-visible` because the quality floor's
+`:where` list does not name `[role=separator]`, and drawn inset (`outline-offset: -2px`) because a resized Runs header clips its overflow and would cut an
+outset ring down to a sliver. The handle is `position: absolute` in its `th`: the Jira headers take `position: relative`, the Runs headers
 keep their `position: sticky`, which is already a containing block and is never overridden. Every column has a handle except a table's last drawn one.
 
 **The rules.** The handle is a focusable `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` the column's width, named `Resize {label}
