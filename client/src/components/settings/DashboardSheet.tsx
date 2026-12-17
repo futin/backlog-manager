@@ -2,7 +2,16 @@ import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, type DashboardEntryInput, type DashboardsView } from '../../../../shared/types';
+import {
+  DASHBOARD_ACCOUNT_MAX,
+  DASHBOARD_HOST_MAX,
+  DASHBOARD_LABEL_MAX,
+  DASHBOARD_NAME_MAX,
+  dashboardHostProblem,
+  dashboardNameProblem,
+  type DashboardEntryInput,
+  type DashboardsView
+} from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
 
@@ -23,6 +32,9 @@ import { FormSheet } from '../ui/FormSheet';
  * full list would silently stop following `MODELS` the day it grows. None ticked disables Save with the reason — the server would refuse an empty list, and a
  * button that can only fail is the silent no-op this page avoids. A new entry whose name already exists is held here too: the server treats a same-name POST
  * as an UPDATE (that is how Save on an edit works), so without the hold `Add dashboard` would overwrite a row in silence.
+ * A name or machine name the server would refuse holds Save as well (#824), with the server's sentence in the footer: `dashboardNameProblem` and
+ * `dashboardHostProblem` are the functions `validateEntry` itself calls. Both judge the trimmed value, the one sent, and neither is asked about a blank field:
+ * a blank Name is `needs a Name and a Dashboard URL`, and a blank Machine name means "use the name".
  *
  * **Home's models and efforts are editable, and narrow nothing.** They are what a remote launch would be limited to if home were one, kept so a home entry
  * reads like the others; home's own launch sheets behave exactly as before, so this sheet puts no hint beside them that suggests otherwise.
@@ -144,9 +156,13 @@ function RemoteSheet({
   // A NEW entry that repeats an existing name would be an UPDATE of it on the server (the same-name POST is how Save on an edit works), so it is held here;
   // a case-only clash with another entry the server refuses itself, with its own sentence, and that sentence is shown.
   const clash = initial === null && taken.some((n) => n === trimmed);
+  const machine = host.trim();
   const why = clash
     ? `a dashboard named "${trimmed}" already exists`
-    : (lengthWhy(null, account) ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null));
+    : ((trimmed === '' ? null : dashboardNameProblem(trimmed)) ??
+      (machine === '' ? null : dashboardHostProblem(machine)) ??
+      lengthWhy(null, account) ??
+      (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null));
   const complete = trimmed !== '' && url.trim() !== '';
 
   return (
@@ -170,7 +186,7 @@ function RemoteSheet({
             // A blank Board URL or Machine name is left out, and the server stores the default the placeholder shows.
             const entry: DashboardEntryInput = { name: trimmed, url: url.trim() };
             if (bmUrl.trim() !== '') entry.bmUrl = bmUrl.trim();
-            if (host.trim() !== '') entry.host = host.trim();
+            if (machine !== '') entry.host = machine;
             if (account.trim() !== '') entry.account = account.trim();
             // Every box ticked is NO list: absent means the whole list, and follows `MODELS` when it grows.
             if (models.length !== MODELS.length) entry.models = models;
@@ -190,6 +206,7 @@ function RemoteSheet({
         value={name}
         onChange={setName}
         placeholder="Pro"
+        maxLength={DASHBOARD_NAME_MAX}
         disabled={busy}
       />
       <Field
@@ -218,6 +235,7 @@ function RemoteSheet({
         value={host}
         onChange={setHost}
         placeholder={trimmed === '' ? 'Pro' : trimmed}
+        maxLength={DASHBOARD_HOST_MAX}
         disabled={busy}
       />
       <Field

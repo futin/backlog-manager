@@ -5,10 +5,13 @@ import type {
   AgentPlan,
   AgentsStatus,
   ExecuteFinish,
+  ItemAbortRequest,
   ItemAbortResult,
   ItemDispatchResult,
   ItemHeld,
+  ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemReviewRequest,
   ItemReviewResult,
   LaunchSurface,
   MergeCheckResult,
@@ -376,7 +379,7 @@ export async function stopOrchestrate(project: string): Promise<StopResult> {
  */
 export async function abortClaim(project: string, id: string): Promise<ItemAbortResult> {
   return unwrap<ItemAbortResult>(
-    await sendJson('/api/items/abort', { project, id })
+    await sendJson('/api/items/abort', { project, id } satisfies ItemAbortRequest)
   );
 }
 
@@ -388,7 +391,7 @@ export async function abortClaim(project: string, id: string): Promise<ItemAbort
  */
 export async function approvePlan(project: string, id: string): Promise<ItemPlanReviewResult> {
   return unwrap<ItemPlanReviewResult>(
-    await sendJson('/api/items/plan-review', { project, id, planReview: false })
+    await sendJson('/api/items/plan-review', { project, id, planReview: false } satisfies ItemPlanReviewRequest)
   );
 }
 
@@ -409,7 +412,7 @@ export async function readHeld(project: string, id: string): Promise<ItemHeld> {
  */
 export async function liftReview(project: string, id: string): Promise<ItemReviewResult> {
   return unwrap<ItemReviewResult>(
-    await sendJson('/api/items/review', { project, id, inReview: false })
+    await sendJson('/api/items/review', { project, id, inReview: false } satisfies ItemReviewRequest)
   );
 }
 

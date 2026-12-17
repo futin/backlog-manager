@@ -269,7 +269,7 @@ const JIRA_STATUS: JiraStatusPayload = {
 
 const RELEASES: ReleasesResponse = {
   current: { version: '0.1.0', ahead: 0 },
-  releases: [{ version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '' }]
+  releases: [{ version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '', items: [] }]
 };
 
 /**

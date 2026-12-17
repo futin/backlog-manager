@@ -33,7 +33,17 @@ jest.mock('../../client/src/components/settings/SettingsView', () => ({
 const FIXTURE: ReleasesResponse = {
   current: { version: '0.2.1', ahead: 0 },
   releases: [
-    { version: '0.2.1', date: '2026-10-16T12:00:00+00:00', title: 'fix(api)!: tighten', type: 'fix', scope: 'api', pr: 13, breaking: true, notes: '' },
+    {
+      version: '0.2.1',
+      date: '2026-10-16T12:00:00+00:00',
+      title: 'fix(api)!: tighten',
+      type: 'fix',
+      scope: 'api',
+      pr: 13,
+      breaking: true,
+      notes: '',
+      items: [{ pr: 13, type: 'fix', scope: 'api', breaking: true, title: 'fix(api)!: tighten', notes: '' }]
+    },
     {
       version: '0.2.0',
       date: '2026-10-15T12:00:00+00:00',
@@ -43,9 +53,20 @@ const FIXTURE: ReleasesResponse = {
       pr: 12,
       url: 'https://github.com/futin/backlog-manager/pull/12',
       breaking: false,
-      notes: '- Shows the running version'
+      notes: '- Shows the running version',
+      items: [
+        {
+          pr: 12,
+          type: 'feat',
+          scope: 'releases',
+          breaking: false,
+          title: 'feat(releases): version chip',
+          notes: '- Shows the running version',
+          url: 'https://github.com/futin/backlog-manager/pull/12'
+        }
+      ]
     },
-    { version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '' }
+    { version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '', items: [] }
   ]
 };
 

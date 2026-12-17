@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { errorOf, postJson } from '../lib/http';
+import type { JiraIdRequest } from '../../../shared/types';
 
 /**
  * useJiraBoardSweeps / sweepJiraBoard — the one home of a single board's manual sync (`POST /api/jira/boards/sweep { id }`, #472), read by every surface that
@@ -41,7 +42,7 @@ function subscribe(listener: () => void): () => void {
 export function sweepJiraBoard(id: string, then: () => void): void {
   if (snapshot.sweeping.has(id)) return;
   publish({ sweeping: new Set(snapshot.sweeping).add(id), refused: without(snapshot.refused, id) });
-  void postJson('/api/jira/boards/sweep', { id })
+  void postJson('/api/jira/boards/sweep', { id } satisfies JiraIdRequest)
     .then(
       (answer) => (answer.ok ? null : errorOf(answer.body, `sweep failed (${answer.status})`)),
       () => 'API unreachable'

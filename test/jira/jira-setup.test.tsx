@@ -1660,6 +1660,61 @@ describe('the Skills card', () => {
     expect(addSkillChip()).toBeDisabled();
   });
 
+  // #824: the server's limits, learned before the POST. `fireEvent.change` because typing 2 000 characters one by one is seconds of keystrokes.
+  it('holds Add past the server’s limits, in its own words, and leaves the template box uncapped', async () => {
+    await renderSetup();
+    expect(skillName()).toHaveAttribute('maxLength', '60');
+    // No maxLength: it counts the raw text while the server measures it trimmed, and it cuts a long paste short without a word.
+    expect(skillPrompt()).not.toHaveAttribute('maxLength');
+    await userEvent.type(skillName(), 'Plan');
+
+    fireEvent.change(skillPrompt(), { target: { value: 'x'.repeat(2001) } });
+    expect(addSkillChip()).toBeDisabled();
+    expect(within(skillsCard()).getByText('prompt must be 1–2000 characters')).toHaveClass('set-error');
+    fireEvent.click(addSkillChip());
+    expect(skillPosts()).toHaveLength(0);
+
+    fireEvent.change(skillPrompt(), { target: { value: 'x'.repeat(2000) } });
+    expect(addSkillChip()).toBeEnabled();
+    expect(skillsCard().textContent).not.toContain('prompt must be');
+
+    // Measured trimmed, as the server does, so a paste's trailing newline is not charged.
+    fireEvent.change(skillPrompt(), { target: { value: `${'x'.repeat(2000)}\n` } });
+    expect(addSkillChip()).toBeEnabled();
+    expect(skillsCard().textContent).not.toContain('prompt must be');
+  });
+
+  it('says nothing about a limit while a field is only blank', async () => {
+    await renderSetup();
+    await userEvent.type(skillName(), 'Plan');
+    expect(addSkillChip()).toBeDisabled();
+    expect(skillsCard().textContent).not.toMatch(/must be 1–/);
+  });
+
+  it('holds the editor’s Save past the same limits, a stored name already too long included', async () => {
+    const long = 'n'.repeat(61);
+    statusAnswer = status({ skills: [{ ...GROOM, name: long }] });
+    await renderSetup();
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: `Edit ${long}` }));
+    const name = within(skillsCard()).getByRole('textbox', { name: 'Edited skill name' });
+    const prompt = within(skillsCard()).getByRole('textbox', { name: 'Edited skill prompt template' });
+    const save = within(skillsCard()).getByRole('button', { name: 'Save' });
+    expect(name).toHaveAttribute('maxLength', '60');
+    expect(prompt).not.toHaveAttribute('maxLength');
+    expect(save).toBeDisabled();
+    expect(within(skillsCard()).getByText('name must be 1–60 characters')).toHaveClass('set-error');
+
+    fireEvent.change(name, { target: { value: 'n'.repeat(60) } });
+    expect(save).toBeEnabled();
+    expect(skillsCard().textContent).not.toContain('name must be');
+
+    fireEvent.change(prompt, { target: { value: 'x'.repeat(2001) } });
+    expect(save).toBeDisabled();
+    expect(within(skillsCard()).getByText('prompt must be 1–2000 characters')).toBeInTheDocument();
+    fireEvent.click(save);
+    expect(skillPosts()).toHaveLength(0);
+  });
+
   it('Add POSTs { name, prompt, group: run } trimmed, reloads the status, clears both fields and draws the new row', async () => {
     await renderSetup();
     const before = statusReads();

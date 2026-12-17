@@ -17,7 +17,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder` and `writeBuiltinModels`, called by `POST /api/jira/boards`,
   `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete`, `/skills/order` and `/builtin-models` (`jira-write.controller.ts`) and by nothing else. Each touches ONE
   document — a board by id, one project's paths by key, one path's defaults by path, a built-in's model/effort pair by built-in key (`execute`, `context` or `review`; `reply` has none; a stored model or effort outside `MODELS` / `EFFORTS` reads as absent, never a drop), a skill by id (`s_` ids, a name of at most 60 characters, a prompt of at most
-  2 000) — so a malformed neighbour, or a key this code does not know, is never rewritten or dropped by another entry's save. An update or delete naming an id
+  2 000 — `JIRA_SKILL_NAME_MAX_CHARS` and `JIRA_SKILL_PROMPT_MAX_CHARS`, `shared/types.ts`, which the Skills card reads too) — so a malformed neighbour, or a key this code does not know, is never rewritten or dropped by another entry's save. An update or delete naming an id
   the store does not hold throws `JiraUnknownIdError`, which carries the entry kind and is a 404 `unknown board` or `unknown skill`. `writeSkillOrder` is the one
   writer that moves entries: `{ ids }` must be exactly the distinct ids `readSkill` accepts (400 for a non-array, an empty or non-string id, or an id twice;
   otherwise `JiraSkillOrderStaleError`, a 409 `the skill list changed since this page loaded — reload and try again; nothing was written`); the stale check and

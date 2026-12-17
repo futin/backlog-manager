@@ -19,7 +19,17 @@ import type { ReleasesResponse } from '../../shared/types';
 const DATA: ReleasesResponse = {
   current: { version: '0.2.1', ahead: 0 },
   releases: [
-    { version: '0.2.1', date: '2026-10-16T12:00:00+00:00', title: 'fix(api)!: tighten', type: 'fix', scope: 'api', pr: 13, breaking: true, notes: '' },
+    {
+      version: '0.2.1',
+      date: '2026-10-16T12:00:00+00:00',
+      title: 'fix(api)!: tighten',
+      type: 'fix',
+      scope: 'api',
+      pr: 13,
+      breaking: true,
+      notes: '',
+      items: [{ pr: 13, type: 'fix', scope: 'api', breaking: true, title: 'fix(api)!: tighten', notes: '' }]
+    },
     {
       version: '0.2.0',
       date: '2026-10-15T12:00:00+00:00',
@@ -29,9 +39,20 @@ const DATA: ReleasesResponse = {
       pr: 12,
       url: 'https://github.com/futin/backlog-manager/pull/12',
       breaking: false,
-      notes: '- Shows the running version\n\n### Sub'
+      notes: '- Shows the running version\n\n### Sub',
+      items: [
+        {
+          pr: 12,
+          type: 'feat',
+          scope: 'releases',
+          breaking: false,
+          title: 'feat(releases): version chip',
+          notes: '- Shows the running version\n\n### Sub',
+          url: 'https://github.com/futin/backlog-manager/pull/12'
+        }
+      ]
     },
-    { version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '' }
+    { version: '0.1.0', date: '2026-10-14T12:00:00+00:00', title: 'Baseline — versioning starts here', type: 'baseline', breaking: false, notes: '', items: [] }
   ]
 };
 
@@ -119,5 +140,33 @@ describe('ReleasesDrawer', () => {
     const e = entry('0.1.0');
     expect(within(e).getByText('Versioning starts here · v0.1.0')).toBeInTheDocument();
     expect(e.querySelector('.uk-releases-badge')).toBeNull();
+  });
+
+  // What every nightly release of this repo is: no PR of its own and one item per PR. Fed through this app's own `ReleasesResponse`, so the shared type has to
+  // name `items` for the fixture to compile at all (#824).
+  it('draws a rolled-up release as one group per scope rather than one title', () => {
+    const rollup: ReleasesResponse = {
+      current: { version: '0.3.0', ahead: 0 },
+      releases: [
+        {
+          version: '0.3.0',
+          date: '2026-10-17T02:00:00+00:00',
+          title: '2 changes',
+          type: 'feat',
+          breaking: false,
+          notes: '### Api\n\n- Bounded read\n\n### Board\n\n- New lane',
+          items: [
+            { pr: 20, type: 'fix', scope: 'api', breaking: false, notes: '- Bounded read' },
+            { pr: 21, type: 'feat', scope: 'board', breaking: false, notes: '- New lane' }
+          ]
+        }
+      ]
+    };
+    render(<ReleasesDrawer data={rollup} onClose={() => {}} />);
+    const e = entry('0.3.0');
+    expect(Array.from(e.querySelectorAll('.uk-releases-scope')).map((n) => n.textContent)).toEqual(['Api', 'Board']);
+    expect(within(e).getByText('Bounded read')).toBeInTheDocument();
+    expect(within(e).getByText('New lane')).toBeInTheDocument();
+    expect(e.querySelector('.uk-releases-title')).toBeNull();
   });
 });

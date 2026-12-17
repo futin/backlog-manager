@@ -16,6 +16,7 @@ import type {
   JiraBranchChoice,
   JiraDispatchRequest,
   JiraDispatchResult,
+  JiraIdRequest,
   JiraIssue,
   JiraIssueAssignRequest,
   JiraIssueDetail,
@@ -23,6 +24,7 @@ import type {
   JiraIssueTransitionRequest,
   JiraParentRef,
   JiraProjectRef,
+  JiraRepoDefaultsWrite,
   JiraRepoDefaultsWriteResult,
   JiraRepoRefs,
   ReviewSkillMr,
@@ -311,7 +313,7 @@ export async function saveRepoDefaults(
   base: string | null,
   namePattern: string | null
 ): Promise<JiraRepoDefaultsWriteResult> {
-  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern });
+  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern } satisfies JiraRepoDefaultsWrite);
   if (!res.ok) throw new Error(await failureOf(res));
   return (await res.json()) as JiraRepoDefaultsWriteResult;
 }
@@ -568,7 +570,7 @@ export async function saveJiraBoard(write: JiraBoardWrite): Promise<JiraBoard> {
 
 /** `POST /api/jira/boards/delete`. */
 export async function deleteJiraBoard(id: string): Promise<void> {
-  await postSetupWrite('/api/jira/boards/delete', { id }, 'the board was not deleted');
+  await postSetupWrite('/api/jira/boards/delete', { id } satisfies JiraIdRequest, 'the board was not deleted');
 }
 
 /** `POST /api/jira/repos` — one project's WHOLE new list of paths (spec §5). */
@@ -579,7 +581,7 @@ export async function saveJiraRepos(write: JiraReposWrite): Promise<void> {
 /** The Skills card's four write routes under `/api/jira/`, each mapped to the body it reads, so a misspelled field is a compile error at the card (`JiraIssueWriteBodies`' shape). */
 export interface JiraSkillsWriteBodies {
   skills: JiraSkillWrite;
-  'skills/delete': { id: string };
+  'skills/delete': JiraIdRequest;
   'skills/order': JiraSkillOrderWrite;
   // `null` means unset, as the route's doc says; `JiraBuiltinModelsWrite` types the pair as optional strings.
   'builtin-models': { builtin: JiraBuiltinModelKey; model: string | null; effort: string | null };

@@ -256,15 +256,14 @@ describe('configured, against a healthy Jira', () => {
       expect(fake.calls.length).toBe(callsBefore);
     });
 
-    it.each([[{}], [{ id: '' }], [{ id: 7 }]])('%j is 400 naming id', async (body) => {
-      const res = await post('/boards/sweep', body).expect(400);
-      expect(res.body.error).toContain('id');
-    });
   });
 
-  it('POST /boards/delete with {} is 400 naming id', async () => {
-    const res = await post('/boards/delete', {}).expect(400);
-    expect(res.body.error).toContain('id');
+  // One sentence for the three routes that name a stored entry (#824), down to a request with no body at all.
+  describe.each([['/boards/delete'], ['/boards/sweep'], ['/skills/delete']])('POST %s without an id', (path) => {
+    it.each([[undefined], [{}], [{ id: '' }], [{ id: 3 }]])('%j is 400 id must be a non-empty string', async (body) => {
+      const res = await (body === undefined ? request(app.getHttpServer()).post(`/api/jira${path}`).set('content-type', 'application/json') : post(path, body)).expect(400);
+      expect(res.body).toEqual({ error: 'id must be a non-empty string' });
+    });
   });
 
   describe('builtin-models', () => {
@@ -355,10 +354,6 @@ describe('configured, against a healthy Jira', () => {
       expect((await post('/skills/delete', { id: created.id }).expect(200)).body).toEqual({ ok: true });
       expect((await status()).skills.some((s) => s.id === created.id)).toBe(false);
       expect((await post('/skills/delete', { id: created.id }).expect(404)).body).toEqual({ error: 'unknown skill' });
-    });
-
-    it('POST /skills/delete with {} is 400 naming id', async () => {
-      expect((await post('/skills/delete', {}).expect(400)).body.error).toContain('id');
     });
 
     it('a board id sent to /skills/delete is 404 unknown skill, and the board survives', async () => {

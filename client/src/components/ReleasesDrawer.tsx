@@ -1,6 +1,5 @@
-import { ReleasesDrawer as KitReleasesDrawer } from 'ui-kit';
+import { ReleasesDrawer as KitReleasesDrawer, type ReleasesResponse } from 'ui-kit';
 
-import type { ReleasesResponse } from '../../../shared/types';
 import { useDialogEscape } from '../hooks/useDialogEscape';
 import { useNarrow } from '../hooks/useNarrow';
 
@@ -18,6 +17,9 @@ import { useNarrow } from '../hooks/useNarrow';
  * Notes: ui-kit's own `renderNotesHtml` — escape-first, so a PR body's `## What's new` section, written by whoever opened the PR, is safe to set as HTML with
  * no sanitiser behind it, and it reads the same in every app (ui-kit v0.3.0 removed the `renderNotes` prop). This board's `renderMarkdown` is no longer
  * used here; it stays the item modal's.
+ *
+ * `data` is typed as ui-kit's own `ReleasesResponse`, the type `useWhatsNew` hands over: the hook fetches the answer itself and allows an older server whose
+ * releases carry no `items`, which this app's server type (`shared/types.ts`, `items` required) does not.
  *
  * Rendered by `AppShell`, never inside the rail: the phone menu is a transformed ancestor, and a transformed ancestor turns a `position: fixed` panel into
  * one positioned inside it (the dashboard's reason, measured there).
