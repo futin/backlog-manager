@@ -5,6 +5,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
+import { TableColumnsProvider } from '../../client/src/hooks/TableColumnsContext';
 import { TickMonitor } from '../../client/src/components/runs/TickMonitor';
 import type { TickProject, TickRecentEntry, TicksPayload } from '../../shared/types';
 
@@ -63,9 +64,10 @@ function ok(body: unknown): Promise<Response> {
 }
 
 /** `get` answers GET /api/ticks; `post` answers each POST /api/ticks/reset in turn (a function so a case can hold one open). */
-function stubFetch(get: Reply, post?: (body: { project: string }) => Promise<Response>): jest.Mock {
+function stubFetch(get: Reply, post?: (body: { project: string }) => Promise<Response>, columns: unknown = {}): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith('/api/settings/table-columns')) return ok(columns);
     if (url.endsWith('/api/ticks/reset')) {
       if (!post) return Promise.reject(new Error('tick-monitor.test.tsx: unexpected reset'));
       return post(JSON.parse(String(init?.body)) as { project: string });
@@ -388,5 +390,36 @@ describe('TickMonitor', () => {
       await renderMonitor(payload([project(), project({ root: '/abs/err', name: 'err', error: 'state.json unreadable', ...caps(2, 2, 1) })]));
       expect(screen.queryByTestId('tick-row-caps')).toBeNull();
     });
+  });
+});
+
+describe('TickMonitor resizable columns', () => {
+  const STORED = { time: 70, outcome: 90, project: 110, did: 80, item: 100, detail: 300 };
+
+  beforeEach(() => {
+    jest.useFakeTimers({ advanceTimers: false });
+    jest.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = realFetch;
+  });
+
+  it('draws the saved widths on the activity table, a handle on every header but the last, and marks the table resized', async () => {
+    stubFetch(payload([QUIET]), undefined, { 'runs-ticks': STORED });
+    render(
+      <TableColumnsProvider>
+        <TickMonitor />
+      </TableColumnsProvider>
+    );
+    await flush();
+
+    const table = screen.getByTestId('tick-events');
+    expect(table).toHaveAttribute('data-resized');
+    const heads = within(table).getAllByRole('columnheader');
+    expect(heads.map((head) => head.style.width)).toEqual(['70px', '90px', '110px', '80px', '100px', '300px']);
+    expect(within(table).getAllByRole('separator')).toHaveLength(5);
+    expect(heads[5].querySelector('[role="separator"]')).toBeNull();
   });
 });

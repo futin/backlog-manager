@@ -3138,6 +3138,9 @@ button.rail-count { cursor: pointer }
    min-content, which is what an auto-layout table sizes by, and a reason can carry one long path. */
 .watchdog-table td.watchdog-table-detail { white-space: normal; overflow-wrap: anywhere; color: var(--ink) }
 .watchdog-table time { font-size: 12px; color: var(--ink3) }
+/* A resized table is fixed-layout at the sum of its saved widths, so a narrowed column has to clip rather than overprint its neighbour: the headers (which keep
+   their `position: sticky`, the handle's containing block) and every nowrap cell ellipsise, and only the detail keeps wrapping inside its width. */
+.watchdog-table[data-resized] th, .watchdog-table[data-resized] td:not(.watchdog-table-detail) { overflow: hidden; text-overflow: ellipsis }
 
 /* The stage-chip idiom applied to the kind column. Five tones, each a MEANING
    rather than a colour name — `WATCHDOG_KIND_TONE` decides which kind wears
