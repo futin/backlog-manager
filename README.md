@@ -64,36 +64,21 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 
 ### The skills
 
-| Skill                  | What it does                                                                                                     | CLI it drives        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `/backlog`             | Prints the open board for the current repo; never writes                                                         | `backlog.mjs`        |
-| `/backlog-capture`     | Files one new item, creating the store if the repo has none                                                      | `backlog.mjs`        |
-| `/backlog-groom`       | Promotes, plans, fills in a bug's Cause and Fix, or rejects; commits only in `--finish pr` mode                  | `backlog.mjs`        |
-| `/backlog-execute`     | Does the work on a groomed bug or task and archives it; commits only in `--finish pr` mode                       | `backlog.mjs`        |
-| `/backlog-orchestrate` | Drains the groomed queue, one worktree and one headless execute session per item; the only skill that merges     | `orchestrate.mjs`    |
-| `/backlog-tick`        | One unattended unit per scheduled tick, only when the project is idle; never merges                              | `tick.mjs`           |
-| `/backlog-retro`       | Sweeps every orchestrator run into a report and a pick-list of items, then records the sweep                     | `retro.mjs`          |
-| `/backlog-review`      | Reviews this checkout's change against its base in file groups, incrementally once reviewed; never commits       | `review.mjs`         |
-| `/jira`                | Reads and moves one Jira ticket through this machine's API, and makes its worktree on a Jira Run                 | `jira.mjs`           |
-| `/backlog-manager:pr-resolve` | Merges a conflicting GitHub PR's base into its head, resolves only the mechanical conflicts, proves it and pushes — or says why on the PR | `pr-resolve.mjs` |
+Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
+`pr-resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-ten).
 
-The plugin also ships two agents. `backlog-manager:backlog-reviewer` is the read-only reviewer `/backlog-orchestrate` dispatches before every merge, and
-`/backlog-execute` before it pushes in `--finish pr` mode. Those two, `/backlog-review` and a Jira Execute Run's review gate all go through one procedure
-(`skills/backlog-review/references/procedure.md`), which dispatches one reviewer per file group with the model and effort Settings › General › Reviewer picks,
-unless the launch overrides it. The same procedure then sends each new Critical or Important finding, and each clean claim about a risky path (tagged `[risk]`),
-to `backlog-manager:backlog-finding-checker`, which confirms it or refutes it against the code. A refuted finding becomes a Minor and no longer drives the fix;
-a refuted claim becomes an Important finding, even on a review that had approved.
+The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
+agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode push, a Jira Execute Run's
+and `/backlog-review` — goes through one procedure (`skills/backlog-review/references/procedure.md`), with the model and effort Settings › General › Reviewer
+picks unless the launch overrides it.
 
 ### Orchestrator runs
 
-`/backlog-orchestrate` is the largest of the skills and the only one that merges — `/backlog-execute` and `/backlog-groom` in `--finish pr` mode open a PR and
-may arm GitHub auto-merge on it, but GitHub does that merge, never the skill. Told to drain a project's groomed queue, it works every ready bug and task one at
-a time — each in its own git worktree and its own headless `/backlog-execute` session — then commits that item, has it reviewed and verified, and merges it into
-the run's base branch before the next one starts — `main` unless the run was started with `--base <ref>`, which lets a whole phased feature be drained onto a
-branch with `main` never written. Told to leave branches instead, it stops at a reviewed `backlog/<id>` branch per item and merges nothing at all. On a project
-whose items are GitHub issues it can also drain onto a run branch of its own and end by opening one pull request into the base for the whole run. A run's state
-lives in a `run.json` outside the repo, under `~/.backlog-manager/orchestrator/`; the app reads that file to render live runs, run history, and the watchdog
-that resumes a crashed run.
+`/backlog-orchestrate` is the largest of the skills and the only one that merges (GitHub does the merge for `--finish pr` runs, never the skill). It drains
+every ready bug and task one at a time, each in its own worktree and headless `/backlog-execute` session, into the run's base branch (`main` unless `--base
+<ref>`), or leaves a reviewed `backlog/<id>` branch per item, or — tracker projects — collects them onto a run branch and opens one pull request. A run's state
+lives in `run.json` under `~/.backlog-manager/orchestrator/`, outside the repo; the app reads it to render live runs, history and the watchdog that resumes a
+crashed run ([the orchestrator in the skills doc](docs/subsystems/skills.md)).
 
 Start runs from the board's Orchestrate control rather than by typing the trigger into a terminal: the board composes the prompt, picks the merge mode, and can
 pause, resume or stop the run afterwards.
@@ -103,10 +88,8 @@ pause, resume or stop the run afterwards.
 - **No auth, one database.** The registry file and each project's `backlog/` directory ARE the backlog data; MongoDB holds only the server's settings and Jira state; there is nothing here to log into.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
-  pause, resume or stop a run, and save its own server-side settings (the tick breaker's, the reviewer's model and effort and the plugins an orchestrator run's sessions keep under
-  `~/.backlog-manager/settings/`; the run watchdog's, the remote dashboards list, the Jira setup and its session links, the Jira mentions you dismissed and
-  your reply drafts, the GitLab sync interval and the shared time zone in MongoDB); every item on screen is rendered from what is
-  already on disk. A project connected to a tracker has no
+  pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/` and the MongoDB collections, listed in
+  [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through eleven guarded `/api/items/*` routes; an open pull request's
   merge, auto-merge and update-branch, from GitHub › PRs; a Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by
@@ -114,57 +97,10 @@ pause, resume or stop the run afterwards.
 
 ### Architecture
 
-```mermaid
-flowchart LR
-  subgraph session["Any Claude Code session"]
-    skills["backlog, capture,<br/>groom, execute"]
-    orch["backlog-orchestrate"]
-    tick["backlog-tick"]
-    retro["backlog-retro"]
-    review["backlog-review"]
-    jira["jira"]
-  end
+Who writes and who reads each file under `~/.backlog-manager/` is the table in [the data plane](docs/overview.md#the-data-plane): one writer per file, and the
+server only reads, apart from the settings files a tool reads back.
 
-  subgraph home["~/.backlog-manager/"]
-    registry["registry.json"]
-    runstate["orchestrator/<br/>run.json, runs/"]
-    tickdir["tick/"]
-    retrodir["retro/"]
-    reviewdir["reviews/"]
-    settings["settings/<br/>(most server settings now live in MongoDB)"]
-  end
-
-  files["#lt;project#gt;/backlog/*.md"]
-  api["Nest API (server/)"]
-  spa["React SPA (client/)"]
-  gh["GitHub"]
-  jc["Jira Cloud"]
-  gl["GitLab"]
-  dash["claude-agents-dashboard"]
-
-  skills -- "backlog.mjs" --> registry
-  skills -- "files project" --> files
-  skills -- "tracker project" --> api
-  orch -- "orchestrate.mjs" --> runstate
-  tick -- "tick.mjs" --> tickdir
-  retro -- "retro.mjs (reads run state)" --> retrodir
-  review -- "review.mjs" --> reviewdir
-  jira -- "jira.mjs" --> api
-
-  spa <--> api
-  api -. "reads" .-> registry
-  api -. "reads" .-> files
-  api -. "reads" .-> runstate
-  api -. "reads" .-> tickdir
-  api --> settings
-  api <--> gh
-  api <--> jc
-  api -. "reads" .-> gl
-  api -- "spawns sessions" --> dash
-  dash --> session
-```
-
-Solid arrows write, dotted arrows only read. The browser talks to the API alone — never to GitHub, Jira, GitLab or the dashboard — and every token stays in the
+The browser talks to the API alone — never to GitHub, Jira, GitLab or the dashboard — and every token stays in the
 server process.
 
 A project connected to a tracker takes one detour through that picture and nothing else changes: its items are GitHub issues rather than files, so `backlog.mjs`
@@ -291,11 +227,10 @@ project registered on both boards grows a `Run on` group with a card per machine
 `BM_AGENTS` switch; the setup, including the `BM_MACHINE_NAME` both sides must agree on, is
 [`docs/workflows/remote-machine.md`](docs/workflows/remote-machine.md).
 
-The board's Orchestrate control goes out the same way and through the same switch: with `BM_AGENTS` off there is nothing to spawn a run with. Pausing or
-cancelling a live run is deliberately not gated on it — a pause is a fact on this machine's own disk and calls nothing outbound, so it keeps working after that
-switch is turned off, which is what stops a run started while agents were on from becoming unstoppable. Stopping a run is the same: the stop request is written
-either way, and only the `--abort` session it then tries to spawn needs the switch — with it off, the response says to run `/backlog-orchestrate --abort` at the
-project root by hand.
+The board's Orchestrate control goes out the same way and through the same switch: with `BM_AGENTS` off there is nothing to spawn a run with. Pausing,
+cancelling and stopping a live run are deliberately not gated on it, so a run started while agents were on never becomes unstoppable
+([why](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)); with the switch off, a stop writes the request but the
+response says to run `/backlog-orchestrate --abort` at the project root by hand.
 
 ### 7. Optional: connect Jira
 
@@ -324,10 +259,9 @@ The second command prints the URL to open on the phone — for example `http://m
 | `pnpm run tailnet status` | What tailscaled is serving, plus whether the local port answers |
 | `pnpm run tailnet down`   | Unregister                                                      |
 
-The registration persists across reboots, so this is a once-per-machine step rather than part of the daily loop. It reads `BM_WEB_PORT` from `.env` — the same
-value compose reads — so the tailnet port and the local port are always the same number, and changing one changes both. That matters with several projects on
-one machine: each one's port is its own name, and there is no second copy of it inside tailscaled to drift out of date. Nothing is listening yet is a warning
-rather than an error; the registration is still made.
+The registration persists across reboots, so this is a once-per-machine step. It reads `BM_WEB_PORT` from `.env`, the same value compose reads, so the tailnet
+port and the local port are always the same number and there is no second copy inside tailscaled to drift out of date. Nothing listening yet is a warning, not
+an error.
 
 The web port is the only one on the tailnet. The API port answers the same board once `pnpm run build` has run, but it is loopback-bound like everything else
 and gets no serve of its own — put one in front of `BM_API_PORT` yourself if you want to read the production bundle from the phone instead of the dev server.
@@ -349,17 +283,12 @@ front of that, so treat the serve as a deliberate decision rather than part of t
 
 #### Why plain HTTP
 
-The URL says `http://`, but nothing crosses the internet in the clear: the hop between phone and this machine is WireGuard-encrypted end to end, and the HTTP
-exists only inside that tunnel, between tailscaled and a loopback socket. The dispatch POSTs work through it because the origin guard compares host and port and
-not the scheme — a serve that terminated TLS would otherwise 403 itself.
-
-The browser will still mark it Not secure, and secure-context APIs (service workers, clipboard, `getUserMedia`) stay unavailable. Nothing here needs one. If
-that ever changes, `tailscale serve --bg --https=443 http://127.0.0.1:$BM_WEB_PORT` gets a real Let's Encrypt cert on the node's MagicDNS name — at the cost of
-the matching-port property, since `--https` accepts only 443, 8443 and 10000.
-
-Do not use `tailscale funnel` for this. Funnel publishes to the public internet, and this board reads every registered project's backlog files off this
-filesystem with no authentication in front of them. Avoid mounting the app under a path (`--set-path`) either — the SPA references `/assets` and `/api`
-absolutely, so it breaks anywhere but a root.
+The URL says `http://`, but the hop between phone and this machine is WireGuard-encrypted end to end and the HTTP exists only inside that tunnel; the origin
+guard compares host and port, not scheme, so the dispatch POSTs work through it
+([why](docs/subsystems/invariants.md#the-tailnet-serve-is-a-script-and-its-port-is-read-where-compose-reads-it)). The browser still marks it Not secure, and
+secure-context APIs (service workers, clipboard, `getUserMedia`) stay unavailable; nothing here needs one. If that ever changes, `tailscale serve --bg
+--https=443 http://127.0.0.1:$BM_WEB_PORT` gets a real Let's Encrypt cert, at the cost of the matching-port property (`--https` accepts only 443, 8443 and
+10000). Never use `tailscale funnel` (it publishes to the public internet) or `--set-path` (the SPA references `/assets` and `/api` absolutely).
 
 ## What the board shows
 
@@ -369,13 +298,11 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   review, queued for a run) and the one action it allows. A filter picks out the plans a tick groomed that wait for a person's approval (`plan-review`); a
   tracker plan is approved from its modal, a files plan by a prompt the modal copies. Items untouched for 30 days move to Archive on their own ([what leaves the
   Board](docs/subsystems/board.md#what-leaves-the-board)).
-- **GitHub › PRs** — every open pull request on the registered GitHub repos, drawn as a List grouped by next move (Ready to merge, Needs you, Update, In
-  motion, Parked) or as a Card per repo. Every row carries the same four-cell track — Checks, Review, Base, Merge — and one split button whose main half is the
-  row's next move (merge, auto-merge, update, resolve); its chevron menu holds the merge methods, auto-merge, `Update branch` and `Resolve conflicts`, next to
-  an `Open ↗` link. Merge is one press with no confirm: the row shows a spinner, says `Merged into <base>` in place and then folds away. A blocked move is
-  disabled with its reason beside it. **Resolve conflicts** starts a `pr-resolve` session that merges the base in and pushes, or stops and says which files
-  need a person; its status line follows on the row. A Refresh chip in the band, and one per repo, read GitHub again at once. GitHub › Settings holds each
-  repo's sync interval.
+- **GitHub › PRs** — every open pull request on the registered GitHub repos, as a List grouped by next move (Ready to merge, Needs you, Update, In motion,
+  Parked) or a Card per repo. Each row carries a Checks, Review, Base, Merge track and one split button whose main half is its next move (merge, auto-merge,
+  update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no confirm. **Resolve conflicts** starts a `pr-resolve`
+  session that merges the base in and pushes, or stops and says which files need a person. Refresh chips re-read GitHub at once; GitHub › Settings holds each
+  repo's sync interval ([the PRs page](docs/subsystems/board.md)).
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
   the repositories each project maps to, the skills a Run or a merge request's review can start (each with an optional model and effort the launch sheet preselects), and the launch default (permission).
   A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
@@ -430,7 +357,7 @@ out, on purpose,
 | `BM_REPO_ROOTS`               | set by compose                     | Both roots (`BM_PROJECT_ROOT` and `BM_JIRA_REPO_ROOT`), `:`-joined, each with its mount's default — compose sets it for the server container, so do not set it yourself. It lets the server tell a path outside every mount from a missing one; unset on a host-run API, where that check is skipped |
 | `BM_MONGO_URL`                | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | The MongoDB a server run on the host connects to — the state store holding the settings and the Jira state. Compose sets its own, `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`, for the server container whatever this says, so this matters only for `pnpm run dev`. No auth and no secrets in the store, so never widen the publish |
 | `BM_MONGO_PORT`               | `27018`                            | Host side of the `mongo` service's publish, loopback only (`127.0.0.1:<port>:27017`; the container side is fixed). Set it only when something else already holds `27018`, and move `BM_MONGO_URL` with it |
-| `BM_MACHINE_NAME`             | `<user>@<host>`, for a claim only  | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) for two things. One is the board's **Release claim** on a session it did not dispatch, which it refuses unless the claim's host equals this name — or, for a STALE claim, only to ask the dashboard whether a holder on this machine is still working before releasing it or dispatching over it. The other is `GET /api/dashboards`, which reports it as this machine's name so the PRs page can match a PR's origin stamp. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname. It is also the label in the origin stamp on every PR a skill opens (session id and name only, never a URL), which the board matches to this machine or to a remote's host or name to link a PR card to its session — each machine sets its own. The stamp has no `<user>@<host>` fallback: unset, or with any character outside letters, digits, `.`, `_` and `-` (so no `@`) or over 64 of them, it carries no machine name |
+| `BM_MACHINE_NAME`             | `<user>@<host>`, for a claim only  | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) for the board's **Release claim** check on a session it did not dispatch ([the rule](docs/subsystems/api.md)) and for `GET /api/dashboards`, which reports it as this machine's name so the PRs page can match a PR's origin stamp. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname. It is also the label in the origin stamp on every PR a skill opens (session id and name only, never a URL), which the board matches to this machine or to a remote's host or name to link a PR card to its session — each machine sets its own. The stamp has no `<user>@<host>` fallback: unset, or with any character outside letters, digits, `.`, `_` and `-` (so no `@`) or over 64 of them, it carries no machine name |
 
 ### Dispatch and the watchdog
 
@@ -480,7 +407,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_ORCH_CONTROL_HOME` | `~/.backlog-manager/settings/orchestrator-control/` | Where this server writes a pause or stop request, which a live run reads back at its dispatch gates — the one file travelling server to tool. Not in `.env.example` |
 | `BM_TRACKER_SYNC_FILE` | `~/.backlog-manager/settings/tracker-sync.json`     | Import source only: read once at first boot into the `trackerSync` collection, then renamed `.migrated-<ISO>`. The interval is the one control on GitHub › Settings' Sync card. Not in `.env.example` |
 | `BM_GITLAB_SYNC_FILE`  | `~/.backlog-manager/settings/gitlab-sync.json`      | Import source only: read once at first boot into the `gitlab-sync` setting, then renamed `.migrated-<ISO>`. The interval (`15s`, `1m`, `5m` or `off`; `1m` when absent) is the one control on Jira › Setup's GitLab card. Not in `.env.example` |
-| `BM_JIRA_FILE`         | `~/.backlog-manager/settings/jira.json`             | Import source only: the per-machine Jira settings (`{ boards, repos, repoDefaults, skills }`; the built-in run actions' `builtinModels` has no file form and lives only in MongoDB) are read once at first boot into MongoDB, the file renamed `.migrated-<ISO>`; the server then writes them through eight guarded routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete`, `/skills/order` and `/builtin-models`. Not in `.env.example` |
+| `BM_JIRA_FILE`         | `~/.backlog-manager/settings/jira.json`             | Import source only: the per-machine Jira settings (`{ boards, repos, repoDefaults, skills }`; the built-in run actions' `builtinModels` has no file form and lives only in MongoDB) are read once at first boot into MongoDB, the file renamed `.migrated-<ISO>`; the server then writes them through eight guarded routes ([the Jira doc](docs/subsystems/jira.md)). Not in `.env.example` |
 | `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
 | `BM_DASHBOARDS_FILE`   | `~/.backlog-manager/settings/dashboards.json`       | Import source only: the other machines' dashboards this board can start work on, plus the strategy, threshold and prefer order its machine suggestion reads, imported once, at first boot, into MongoDB (Settings › Dashboards writes it there); a file that cannot be imported is never replaced and refuses every write until it is fixed. No machine list means home-only. Not in `.env.example` |
 | `BM_TICK_HOME`         | `~/.backlog-manager/tick/`                          | Where `tick.mjs` keeps each project's `state.json` and lock — its one writer. The server only reads it, per call, for Runs › Ticks and a project's halt; a Reset is written to `tick.json`, never here. Not in `.env.example` |
@@ -523,8 +450,8 @@ that command, see [Read it from your phone](#8-optional-read-it-from-your-phone)
 | Types (`tsc --noEmit`)                  | `pnpm run typecheck`                            |
 | Production build (nest + vite)          | `pnpm run build`                                |
 
-Jest suites sit in `test/<feature>/` (`test/jira/`, `test/runs/`, `test/guards/` …); node suites sit beside the tool they cover. Component suites opt into jsdom with a `@jest-environment jsdom` docblock;
-everything else runs in node.
+Jest suites sit in `test/<feature>/`, node suites beside the tool they cover
+([why](docs/subsystems/invariants.md#where-a-test-file-sits-decides-which-runner-executes-it)).
 
 Ports, binds, what the container mounts and the failure modes each of those has are in [`docs/workflows/development.md`](docs/workflows/development.md).
 
@@ -541,20 +468,12 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 [`docs/overview.md`](docs/overview.md) is the map, and the one place that lists every doc. One doc per seam, plus the rationale:
 
-- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`. Reads the registry, each project's store and the orchestrator's run state; the only
-  thing here that can spawn a session, and only when `BM_AGENTS` says so. Its tracker module also holds the GitHub › PRs cache (one GraphQL query per repo, kept
-  60 s, fetched on demand) behind `GET /api/prs` and its four guarded POSTs (merge, auto-merge, update-branch and a forced refresh).
-- [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail, with most of what you see derived in the browser from whole
-  corpora.
-- [**The skills**](docs/subsystems/skills.md) — the ten published skills (`pr-resolve` among them), their CLIs, the reviewer agent every review dispatches per file group, and the finding checker.
-- [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration: a client, a board poller and its caches, fourteen read routes under `/api/jira`, eight guarded
-  config writes to the stored Jira settings, the three writes to Jira itself (`/issue/assign`, `/issue/transition` and the mention reply's `/mentions/reply`), the Run
-  half in `agents/` (`POST
-  /api/agents/dispatch-jira` and `/jira-stop`) with a persisted store of the sessions linked to each ticket, and the `jira` skill (`jira.mjs`) that reaches those routes from any
-  session and, on a Run, makes the ticket's git worktree in a mapped repo.
-- [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection: a poller over the merge requests of the GitLab projects Jira's mapped repos
-  name, `GET /api/gitlab`, and the MR chip, band line, List column and Detail pane that show each ticket's delivery and CodeRabbit review.
-- [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer, read from this checkout's release tags.
+- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
+- [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail.
+- [**The skills**](docs/subsystems/skills.md) — the ten published skills, their CLIs and the two agents.
+- [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
+- [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
+- [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer.
 - [**Invariant rationale**](docs/subsystems/invariants.md) — the rules the others are held to, and the failure each one encodes.
 
 Four workflow docs cover the procedures: [running the app](docs/workflows/development.md), [publishing a skill edit](docs/workflows/publishing.md),
@@ -562,17 +481,9 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
 
 ## Repo layout
 
-| Path       | Contents                                                                                                                                                                                                                                 |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `skills/`  | The ten published skills, `pr-resolve` among them — the plugin's skill root ([doc](docs/subsystems/skills.md))                                                                                                                         |
-| `agents/`  | The plugin's two agents: the reviewer every review dispatches, and the finding checker that confirms or refutes a fix-driving finding or a `[risk]` clean claim, the latter on an `approve` verdict too ([doc](docs/subsystems/skills.md)) |
-| `server/`  | Nest API — items, projects, item bodies, the registry reader, the agents module, the run reader, the tracker poller, the tick breaker's routes, the release tags reader, the remote dashboards ([doc](docs/subsystems/api.md)), the Jira routes ([doc](docs/subsystems/jira.md)), the read-only GitLab poller ([doc](docs/subsystems/gitlab.md))                               |
-| `client/`  | React SPA — side rail, Files and GitHub boards and archives, GitHub › PRs, runs, Jira, settings, What's new ([doc](docs/subsystems/board.md))                                                                                       |
-| `shared/`  | Types, the derivations both sides must agree on (`agent.ts`), the Jira branch-name rule (`jira-branch.ts`), the Jira session state (`jira-sessions.ts`), the CodeRabbit review state (`review.ts`), the PR origin stamp (`pr-origin.ts`), theme tokens                                                                                                                         |
-| `backlog/` | This repo's own backlog marker — its items are GitHub issues since the repo connected itself to a tracker                                                                                                                                |
-| `scripts/` | `sync-plugin.mjs` ([doc](docs/workflows/publishing.md)), `test-all.mjs` and `test-tmpdir.mjs`, the per-run temp root `test:skills` runs through ([doc](docs/workflows/development.md)), `tailnet.mjs`, the `tailscale serve` wrapper, and `ci-scope.mjs`, CI's one check command ([doc](docs/workflows/ci.md)) |
-| `test/`    | Jest suites, one directory per feature; many read the client or server tree and pin its shape ([doc](docs/workflows/development.md))                                                                                                                         |
-| `docs/`    | The reference docs — start at [`overview.md`](docs/overview.md); `superpowers/` is the design spec and implementation plans, `audits/` the dated whole-repo audit reports                                                                |
+Each directory (`skills/`, `agents/`, `server/`, `client/`, `shared/`, `backlog/`, `scripts/`, `test/`, `docs/`) has its one-line description in
+[CLAUDE.md's Layout](CLAUDE.md#layout) and in [the overview's seam list](docs/overview.md#every-seam-in-detail). `docs/superpowers/` holds the design specs and
+in-flight plans, `audits/` the dated whole-repo audit reports.
 
 <!-- docs-sync:
   sources:

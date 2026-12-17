@@ -1,7 +1,8 @@
 # Running the app while you work on it
 
-Run this when you want the board in front of you — either the whole stack in Docker or the two processes on the host. The compose stack starts its own MongoDB for the settings; there is no fixture to load: the registry file and each registered project's `backlog/` directory _are_ the backlog data, so a working checkout plus a registered project is the
-whole setup.
+Run this when you want the board in front of you — either the whole stack in Docker or the two processes on the host. The compose stack starts its own MongoDB
+for the settings; there is no fixture to load: the registry file and each registered project's `backlog/` directory _are_ the backlog data, so a working
+checkout plus a registered project is the whole setup.
 
 Two processes, always. The Nest API serves `/api` and, once built, the client bundle; Vite serves the client in development and proxies `/api` through to the
 API. In development you open **Vite**, not the API — that is the one with hot reload.
@@ -20,20 +21,18 @@ cp .env.example .env
 ```
 
 Everything in [`.env.example`](../../.env.example) but `PORT=4322` is commented out and documents its own default — `PORT` is set live, to the same 4322
-`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for seven things — moving the host-side
-ports, pointing the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that
-isn't `~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its
-`BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, giving the GitLab connection its two, and naming this machine (`BM_MACHINE_NAME`, which
-each machine sets in its own board's `.env`, so a PR card can link to the session that opened the PR).
-`BM_AGENTS` is **off** by default, and compose passes it through as
-`${BM_AGENTS:-off}` rather than setting a literal, so that documented default survives the documented quick start. `BM_GITHUB_TOKEN` is passed through the
-same way (`${BM_GITHUB_TOKEN:-}`), because a literal there would be a token committed to the repo; absent is a supported state, and the poller stays disarmed.
-`BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` are passed through the same way (`${BM_JIRA_SITE:-}` and so on), all three and not only the token — the
-email and the site would commit one machine's account — and until all three are set the server reads Jira as not configured and its poller stays disarmed
-([jira.md](../subsystems/jira.md)). `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are passed through the same way, both or neither, and until both are set the board
-simply has no delivery marks; compose also passes `BM_GITLAB_REVIEW_BOT` through empty, which the server reads as its default `coderabbitai`.
-`BM_API_PORT` also moves the skills: in a tracker project `backlog.mjs` dials `http://127.0.0.1:${BM_API_PORT:-4322}`, so
-there is no second port setting for them.
+`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for seven things — moving the host-side ports, pointing
+the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that isn't
+`~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its `BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, giving the
+GitLab connection its two, and naming this machine (`BM_MACHINE_NAME`, which each machine sets in its own board's `.env`, so a PR card can link to the session
+that opened the PR). `BM_AGENTS` is **off** by default, and compose passes it through as `${BM_AGENTS:-off}` rather than setting a literal, so that documented
+default survives the documented quick start. `BM_GITHUB_TOKEN` is passed through the same way (`${BM_GITHUB_TOKEN:-}`), because a literal there would be a token
+committed to the repo; absent is a supported state, and the poller stays disarmed. `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` are passed through the
+same way (`${BM_JIRA_SITE:-}` and so on), all three and not only the token — the email and the site would commit one machine's account — and until all three are
+set the server reads Jira as not configured and its poller stays disarmed ([jira.md](../subsystems/jira.md)). `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are passed
+through the same way, both or neither, and until both are set the board simply has no delivery marks; compose also passes `BM_GITLAB_REVIEW_BOT` through empty,
+which the server reads as its default `coderabbitai`. `BM_API_PORT` also moves the skills: in a tracker project `backlog.mjs` dials
+`http://127.0.0.1:${BM_API_PORT:-4322}`, so there is no second port setting for them.
 
 ### The whole stack
 
@@ -81,11 +80,12 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 ### What the container mounts
 
 `~/.backlog-manager` and the project tree come in **read-only**, at their host paths, because the registry stores absolute host paths and they have to mean the
-same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause
-or stop request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state moved to
-MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git` and a system-config
-`safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}` (`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE` moves it only when it is set
-for both the server and the shell that runs the skill.
+same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause or stop
+request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state
+moved to MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git`
+and a system-config `safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}`
+(`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE`
+moves it only when it is set for both the server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →
 Repositories. The server reads their branches and worktrees and never writes them — `jira.mjs worktree` does, on the host. A host path that does not exist is
@@ -124,14 +124,13 @@ Suites run on jest's worker pool (one worker per core, less one), on a pinned ti
 wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's
 real orchestrator state directory unless the suite overrode `BM_ORCH_HOME` — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
 have `pnpm test` start a real agent session against the developer's own repo. A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
-`BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is
-only its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's
-file to whichever case imports next; a suite that sets the variable in its own `beforeEach` still wins.
-A second entry, `test/helpers/act-guard.ts`, fails any test that logs a React
-`not wrapped in act(...)` warning and names the component (#668): a component that fetches on mount gets its mocked answer a microtask later, and a test that
-awaits only what it asserts let that `setState` land after it ended — 114 such warnings from 9 suites on every run, which buried any real race among them. The
-guard fails rather than filters, so a real one cannot be hidden, and touches no other `console.error`. The remedy is to await what the fetch renders, or, when
-the test has nothing of the fetch's to await, `settle()` (`test/helpers/settle.ts`) once inside the suite's render helper.
+`BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is only
+its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's file to
+whichever case imports next; a suite that sets the variable in its own `beforeEach` still wins. A second entry, `test/helpers/act-guard.ts`, fails any test that
+logs a React `not wrapped in act(...)` warning and names the component (#668): a component that fetches on mount gets its mocked answer a microtask later, and a
+test that awaits only what it asserts let that `setState` land after it ended — 114 such warnings from 9 suites on every run, which buried any real race among
+them. The guard fails rather than filters, so a real one cannot be hidden, and touches no other `console.error`. The remedy is to await what the fetch renders,
+or, when the test has nothing of the fetch's to await, `settle()` (`test/helpers/settle.ts`) once inside the suite's render helper.
 
 Every fixture either runner creates lands in one per-run temp root, not in `/tmp` itself: jest's `globalSetup` points `TMPDIR` at a `bm-jest-<pid>-…`
 directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `test:skills` goes through `scripts/test-tmpdir.mjs`, which does the same around
@@ -145,17 +144,10 @@ database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It ne
 `~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it), because `pnpm-workspace.yaml` turns off `mongodb-memory-server`'s install-time download. So the
 first `pnpm test` on a fresh machine pauses on that download, and offline it fails in `globalSetup` before any suite runs; every later run reuses the cache.
 
-A suite that hands a Nest app to supertest listens once through `listenLoopback` (`test/helpers/app.ts`), never with a bare `app.listen(0)` and never by leaving
-the bind to supertest. A host-less bind lands on the IPv6 wildcard while supertest dials `127.0.0.1`, so another process holding that port on loopback answers
-instead — about one request in 1,500 on a loaded machine, which is one unreproducible failure per full run and therefore a false red at the merge gate (bug-33;
-the reasoning is in [invariants.md](../subsystems/invariants.md#a-supertest-suite-listens-once-on-127001-through-listenloopback)). `test/guards/supertest-bind.test.ts`
-fails the suite if a new one forgets.
-
-A jsdom suite's fixture dates are relative, never literal: `daysAgoDate(2)` / `daysAgoStamp(0)` from `test/helpers/dates.ts`, both read at call time. An
-absolute `created` is an expiry date rather than a constant — the card renders until the real clock passes `created + staleDays`, then `leavesBoard` moves the
-item to the Archive and the query that wanted it throws, on a tree nobody touched (bug-44; the reasoning is in
-[invariants.md](../subsystems/invariants.md#a-fixture-date-is-relative-to-the-clock-the-assertion-runs-under)). `test/guards/fixture-clock.test.ts` reads every
-`test/**/*.test.tsx` and fails on a literal, because a new one is green for thirty days and no behavioural test can be the guard.
+Two test-authoring rules have their mechanism in [`.claude/rules/tests.md`](../../.claude/rules/tests.md) and their reasoning in invariants.md: a supertest suite
+listens once on `127.0.0.1` through `listenLoopback` ([bug-33](../subsystems/invariants.md#a-supertest-suite-listens-once-on-127001-through-listenloopback),
+`test/guards/supertest-bind.test.ts`), and a jsdom fixture date is relative — `daysAgoDate` / `daysAgoStamp`
+([bug-44](../subsystems/invariants.md#a-fixture-date-is-relative-to-the-clock-the-assertion-runs-under), `test/guards/fixture-clock.test.ts`).
 
 A suite that needs a run file on disk writes it through `writeRunFile(orchHome, project, run)` (`test/helpers/store.ts`), which puts `run.json` where
 `orchestrate.mjs`'s own `runFilePath()` does and writes a string verbatim for the corrupt-file cases; `runStateDir` is the same directory for a suite that
@@ -176,13 +168,13 @@ on an image without `procps` the real server survived as an orphan holding the p
 
 **The server keeps serving the old build after a merge.** `nest start --watch` runs TypeScript's own watcher, not chokidar, and by default it binds one
 `fs.watch` to each source file's inode — which on Docker Desktop's virtiofs bind mount failed silently two ways (#15). A file replaced on the host (`git merge`,
-`git checkout`, an atomic-write editor) gets a new inode, the container never learns the old one died, and that path is never watched again. And the
-long-lived inotify instance can stop being fed at all, even for in-place writes a fresh `fs.watch` still sees. Either way Nest never recompiles or restarts, and
-nothing on the board says which build is live. The server service therefore sets `TSC_WATCHFILE: DynamicPriorityPolling` and
-`TSC_WATCHDIRECTORY: RecursiveDirectoryUsingDynamicPriorityPolling` in [`docker-compose.yml`](../../docker-compose.yml) — two vocabularies, and tsc treats any
-other directory value, the file variable's spelling included, as its inotify default without a word. tsc honours both only while no tsconfig carries `watchOptions` — keep it that way, or the host `pnpm run dev`
-polls too. `CHOKIDAR_USEPOLLING` cannot help here: tsc never reads it. A changed compose environment needs `docker compose up -d --force-recreate server` (or
-`pnpm run docker:sync`); a plain `docker compose restart` keeps the container's old environment.
+`git checkout`, an atomic-write editor) gets a new inode, the container never learns the old one died, and that path is never watched again. And the long-lived
+inotify instance can stop being fed at all, even for in-place writes a fresh `fs.watch` still sees. Either way Nest never recompiles or restarts, and nothing on
+the board says which build is live. The server service therefore sets `TSC_WATCHFILE: DynamicPriorityPolling` and `TSC_WATCHDIRECTORY:
+RecursiveDirectoryUsingDynamicPriorityPolling` in [`docker-compose.yml`](../../docker-compose.yml) — two vocabularies, and tsc treats any other directory value,
+the file variable's spelling included, as its inotify default without a word. tsc honours both only while no tsconfig carries `watchOptions` — keep it that way,
+or the host `pnpm run dev` polls too. `CHOKIDAR_USEPOLLING` cannot help here: tsc never reads it. A changed compose environment needs `docker compose up -d
+--force-recreate server` (or `pnpm run docker:sync`); a plain `docker compose restart` keeps the container's old environment.
 
 **Every item's date looks like its `created:` date.** `git` is missing from the container, or git refuses the read-only host mounts as dubiously owned. The scan
 derives each item's `lastCommit` through `git log` and **degrades silently** to `created` on any failure, which is the exact staleness bug that rung exists to

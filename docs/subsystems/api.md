@@ -1,15 +1,13 @@
 # The API
 
-Nest, one process, every route under `/api`. It owns ten things: reading the registry, listing each registered project's items through whichever source owns
-them (the files on disk, or a polled GitHub repo), reading the orchestrator's run state, polling the trackers projects are connected to, polling the Jira
-boards the Jira settings in MongoDB define (`jira/`), polling the merge requests of the GitLab projects those boards' mapped repos name
-(`gitlab/`), serving the Hub's four read-only Lookout widgets (`hub/`), reading this app's own release tags (`releases/`), deriving the tick breaker's board from the tick home (`tick/`), and — behind a switch that is off
-by default — asking another local process to start a Claude Code session, which since multi-dashboard may be a process on another machine. It writes no item
-file and no run file. Its own state is MongoDB (`database/`, [below](#database--the-state-store)): the Jira settings and link store, the Jira mentions' dismissals, drafts and marks, the
-machine list, the board's one time zone, the tracker and GitLab sync intervals and the watchdog's config. The only bytes it still owns as files are under
-`~/.backlog-manager/settings/` — the per-project control file, `tick.json` for the tick breaker, `review.json` for the reviewer and `headless.json` for the
-orchestrator's plugin allowlist — each of which a skill's tool reads. Its writes to
-Jira itself (phase 3's issue assign and transition, and the mentions' reply comment) are calls, not files.
+Nest, one process, every route under `/api`. It covers the registry, each registered project's items (files on disk or a polled GitHub repo), the orchestrator's
+run state, the GitHub, Jira and GitLab pollers, the Hub's Lookout widgets, this app's release tags, the tick breaker's board and — behind a switch that is off
+by default — asking another local process, which since multi-dashboard may be on another machine, to start a Claude Code session. It writes no item file and no
+run file. Its own state is MongoDB (`database/`, [below](#database--the-state-store)): the Jira settings and link store, the Jira mentions' dismissals, drafts
+and marks, the machine list, the board's one time zone, the tracker and GitLab sync intervals and the watchdog's config. The only bytes it still owns as files
+are under `~/.backlog-manager/settings/` — the per-project control file, `tick.json` for the tick breaker, `review.json` for the reviewer and `headless.json`
+for the orchestrator's plugin allowlist — each of which a skill's tool reads. Its writes to Jira itself (phase 3's issue assign and transition, and the
+mentions' reply comment) are calls, not files.
 
 ## Modules
 
@@ -43,20 +41,16 @@ moves none of those, so the same key would answer "clean" forever after its firs
 The held lookup (`held.util.ts`, below) is memoised nowhere too: a branch deleted a second ago has to read as gone on the next open.
 
 All three are async and time-bounded (the first two since #277): every git spawn in this server goes through `runGit` (`git-run.util.ts`) with a 10 s timeout,
-so a slow repository
-makes the routes that need git slow and leaves every other route (`/api/health` included) answering normally. A timeout lands in each site's existing failure
-branch — the date read falls back to `created`, the uncommitted read answers `known: false`, `originRepo` answers `null`, an unprovable base is the 400 a
-missing branch gets, an unreadable branch list is empty. The date read also shares one in-flight spawn between concurrent misses for the same project and
-fingerprint; the uncommitted read shares nothing. No `*Sync` spawn exists under `server/src`; the reasoning is in
+so a slow repository makes the routes that need git slow and leaves every other route (`/api/health` included) answering normally. A timeout lands in each
+site's existing failure branch; the date read also shares one in-flight spawn between concurrent misses for the same project and fingerprint, the uncommitted
+read shares nothing. No `*Sync` spawn exists under `server/src`; the per-site branches and the reasoning are in
 [invariants.md](invariants.md#the-server-never-spawns-git-synchronously-in-a-request-path).
 
 Two adapters are registered (`sources/files.source.ts`, `sources/github.source.ts`). `GET /api/items/body` dispatches on the ref's SHAPE, in `ItemsService` and
 nowhere else: a `gh:<owner>/<repo>#<n>` URN goes to the GitHub adapter, anything else is a filesystem path and goes to files. `ItemsService.find` makes the
 identical dispatch for the agents routes (task-46), which is why `AgentsService.findItem` is now a one-line delegate rather than a private second copy of the
 files adapter. The GitHub adapter answers both from the poller's cache and makes no network call of its own; a URN naming a repo no registered project is
-connected to answers `null`, so the route 404s. Each adapter also answers `summary(project, marker)` — the four connection fields (`repo`, `polledAt`, `access`,
-`detail`) on `ProjectSummary`, four `null`s from files. `GET /api/items/uncommitted` answers `known: false` for a tracker project: the question has no meaning
-where there are no item files.
+connected to answers `null`, so the route 404s.
 
 #### The write side (task-46, spec §6.2)
 
@@ -112,19 +106,16 @@ A files item has no label, so its rung is a git read (#427): `plan`/`dispatch` r
 worktree already holds this item` (`executeHeldBlock`, an uncoded 409 from
 `dispatch`). Through `runGit`, per request and memoised nowhere, and a failed read is not held. The orchestrator gate turns such an item `ungroomed` with the same sentence.
 
-`plan-review` is the label a tick's unattended groom leaves on the plan it writes, and it is read as exclusion exactly as `in-review` is: `planReviewBlock`
-(`shared/agent.ts`) makes `plan`/`dispatch` refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `inReviewBlock` in `itemLadderBlock`,
-and the orchestrator
-gate turns it `ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` is the one caller of the route, and `off` is how a person approves.
+`plan-review` is the label a tick's unattended groom leaves on the plan it writes, and it is read as exclusion exactly as `in-review` is: `plan`/`dispatch`
+refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `inReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it
+`ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` is the one caller of the route, and `off` is how a person approves.
 
-`unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` (`true` or absent) for a bug or task whose
-issue author is untrusted — `trustedAssociation` (`tracker/claim.ts`): not `OWNER`, and not a `MEMBER`/`COLLABORATOR` the poller has seen GitHub grant
-write access (#595) — and whose body does not hash to the newest
-well-formed `pin` a parsed claim carries. `unvettedBlock` makes `plan`/`dispatch` refuse it with `filed from outside the repo — groom it to vet the plan`, AFTER
-`inReviewBlock` and BEFORE `planReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it `ungroomed` with the same sentence. Removing `plan-review`
-does not lift it;
-only a `body` write by a session holding a live claim does, because that is what writes the pin
-([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
+`unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
+(`trustedAssociation`, `tracker/claim.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
+`filed from outside the repo — groom it to vet the plan`, AFTER `inReviewBlock` and BEFORE `planReviewBlock`, and the orchestrator gate turns it `ungroomed` with the same
+sentence. Removing `plan-review` does not lift it; only a `body` write by a session holding a live claim does, because that is what writes the pin
+([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)). The rungs' sentences and the client
+side are in [board.md](board.md#a-connected-tracker).
 
 The eleventh write route, `POST /api/items/abort` (#225, body `project, id`), is not in this file: it calls the dashboard, so it lives in
 `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`items/write-gate.util.ts`) and `answer`
@@ -140,37 +131,25 @@ Answers `{ id, released: true, stopped }`. The dispatch record is `DispatchRecor
 
 ### `tracker/`
 
-The second of four outbound-calling modules (`jira/` is the third, `gitlab/` the fourth): `github.client.ts` is a thin client over `fetch`, no Nest
-decorators — one constant host
-(`api.github.com`), rate-limit headers recorded from every response including a `304`, and no throw on any status: every failure is a value the poller turns
-into an `access` state. Every call is bounded at `GITHUB_TIMEOUT_MS`, the same 10 s the Jira and GitLab clients use (#584), so a stalled request ends as a
-`status: 0` transport failure instead of waiting out undici's 300 s defaults with the sweep, a board Sync and the item's write chain behind it. `poller.service.ts` is a `setTimeout` chain in the watchdog's shape — `PollChain`
-(`server/src/poll-chain.util.ts`, #822), which the Jira and GitLab pollers run on too and which logs a thrown sweep and reschedules it, and sweeps once more after a sweep an `arm()` landed in that left no successor — armed only while a registered project resolves to `github` and
-`BM_GITHUB_TOKEN` is set; each tick makes two conditional requests per connected repo (issues, then every comment in the repo, each paginated to the end and
-each with its OWN high-water mark — sharing one mark was a task-46 defect that hid every claim older than the newest issue — the second had no reader at all in
-phase 2 and is what the claim protocol maps from since task-46), paginates the first sync to the end, upserts by issue number against an inclusive `since` sent five minutes behind each mark (`SINCE_OVERLAP_MS` — the
-listing is eventually consistent, so a `since` equal to the mark lost brickwright#28 for good),
-drops pull requests, and sleeps a rate-limited repo until its reset. A repo's first successful sync in a process logs one line,
-`tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read is unbounded, and the repos
-are read one after another, on purpose (#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and
-concurrent repos risk a secondary rate limit, which sleeps all of them. The one way out left is a cache that survives a restart. Since bug-55 a tick
-also makes one conditional per-issue comments read for every issue the
-cache holds an UNRELEASED claim on — none at all when nothing is held — and lets that list be the truth for that issue, because the repo-wide `since` read can
-never report a deletion and a loser deleted by another machine's server otherwise stayed cached as a phantom claim. Since #411 a tick also makes one
-`GET /pulls/<n>` for each merged PR that could lift an OPEN issue's `in-review` label and whose base this process does not know yet (`learnReviewBases`) — a base, once
-learned, is never asked again, so a quiet repo spends nothing there; a limit stops the asking for that tick, and any other failure is that one PR's alone, which
-leaves the repo's `access` as it read and the next sync asks again (#441). Since #595 a sync also makes one
-`GET /repos/{repo}/collaborators/{login}/permission` per distinct `MEMBER`/`COLLABORATOR` login among its issues and comments whose verdict is missing or older
-than `WRITER_TTL_MS` (an hour) — none for a repo of owner-only comments — caching `admin`/`maintain`/`write` as true, anything else and a `404` as false, and a
-`5xx` or timeout as nothing; a limit stops the asking and the sync, like the reads above. A failed read holds off that login's next ask for `WRITER_RETRY_MS`
-(five minutes), and a `403` that is not a limit — the token cannot read permissions — stops the asking and holds off every login on the repo for the same
-time, so a repo whose permission reads keep failing cannot spend its budget on them. `GithubSource.allClaims` asks the same for the claimants in the comments
-it reads before deciding a claim, past both hold-offs — at most one request per unresolved claimant per claim operation.
-Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its
-`updated_at` (32 stamps per issue, a stamp seen with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's first successful sync if any is
-missing — the module's one write to GitHub. `map-issue.ts` is the pure issue → `BacklogItem` mapping (spec §5.3). `GET /api/trackers` is read-only and carries
-the platform's `hasToken`/`login`, its rate limit, and one row per registered project — **never the token**, which is read per call from the environment and
-leaves this process in no payload, log line or URL.
+The second of four outbound-calling modules (`jira/` is the third, `gitlab/` the fourth): `github.client.ts` is a thin client over `fetch`, no Nest decorators —
+one constant host (`api.github.com`), rate-limit headers recorded from every response including a `304`, and no throw on any status: every failure is a value
+the poller turns into an `access` state. Every call is bounded at `GITHUB_TIMEOUT_MS`, the same 10 s the Jira and GitLab clients use (#584), so a stalled
+request ends as a `status: 0` transport failure instead of waiting out undici's 300 s defaults with the sweep, a board Sync and the item's write chain behind
+it. `poller.service.ts` is a `PollChain` (`server/src/poll-chain.util.ts`, #822), which the Jira and GitLab pollers run on too and which logs a thrown sweep and
+reschedules it, armed only while a registered project resolves to `github` and `BM_GITHUB_TOKEN` is set. Each tick makes two conditional requests per connected
+repo (issues, then every comment in the repo, each paginated to the end with its OWN high-water mark — sharing one was a task-46 defect that hid every claim
+older than the newest issue), drops pull requests and sleeps a rate-limited repo until its reset; the high-water marks, the `since` overlap, the per-issue claim
+re-read (bug-55), the merged-PR base lookups behind `in-review` (#411) and the collaborator permission reads (#595) are specified in
+[tracker.md](../../.claude/rules/tracker.md). A repo's first successful sync in a process logs one line, `tracker <repo>: cold sync <status> — <n> issues
+cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read is unbounded, and the repos are read one after another, on purpose
+(#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and concurrent repos risk a secondary rate limit, which
+sleeps all of them. The one way out left is a cache that survives a restart. A merged PR whose base this process does not know yet costs one `GET /pulls/<n>`,
+once; a limit stops that asking for the tick, and any other failure is that one PR's alone, which leaves the repo's `access` as it read and the next sync asks
+again (#441). Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its `updated_at` (32 stamps per issue, a stamp seen
+with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's
+first successful sync if any is missing — the module's one write to GitHub. `GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
+rate limit, and one row per registered project — **never the token**, which is read per call from the environment and leaves this process in no payload, log
+line or URL.
 
 **Each repo on its own interval** (#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md)). `TrackerSyncRepository` owns
 the `trackerSync` collection (`tracker-sync.repository.ts`, one document per repo; `~/.backlog-manager/settings/tracker-sync.json`, `BM_TRACKER_SYNC_FILE`, is only the
@@ -192,11 +171,11 @@ outbound. The write answers one more refusal, for any interval (#270): a `tracke
 write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it is fixed, because importing it as empty would drop
 every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database unavailable`.
 
-While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the repo is not
-known to be off) before any request to GitHub or the dashboard: the ten
-`GithubSource` writes (through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check), `dispatch`, `orchestrate` and
-`resume` in `AgentsService`, and `ItemsAbortService.abort` as its first check after the files refusal — before its dashboard stop, not only before its release. `plan()` names the same sentence as its `blocked`, so the launch sheet never offers what dispatch refuses. `backlog.mjs` prints
-the `error` verbatim and exits `1` through its generic non-2xx path — not `5`: the stack is up, the setting is the refusal.
+While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the
+repo is not known to be off) before any request to GitHub or the dashboard — the ten `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
+`ItemsAbortService.abort` before its dashboard stop; `plan()` names the same sentence as its `blocked`. The list and the order are in
+[tracker.md](../../.claude/rules/tracker.md) (the sync-off rule). `backlog.mjs` prints the `error` verbatim and exits `1` through its generic non-2xx path — not
+`5`: the stack is up, the setting is the refusal.
 
 `GET /api/github/calls` (`tracker.controller.ts`) is read-only and token-free: what THIS server sent GitHub, per route template and repo (`GET /repos/:repo/issues` on `futin/x`), in each pool's current and previous rate window (`GithubClient.callStats`, in memory, gone on restart; a window rotates only when `x-ratelimit-reset` moves forward by more than `WINDOW_JITTER_S`, 60 s, since the header wobbles by a second inside one window). The hourly budget is the token owner's and every `gh` on the machine draws on it, so `total` beside `limit - remaining` says whether this server spent it. The first REST answer of a window with `remaining: 0` also logs the top ten rows once (`GitHub REST budget exhausted`), so the record outlives the process.
 
@@ -218,19 +197,15 @@ read as the whole sweep, every `GET /api/trackers` row carries `syncing`: whethe
 filled with the repos it judged due or was pressed for at its top, each dropped as its own sync settles, emptied when the sweep ends however it ends). A
 cold sweep after a restart reads repos one at a time for minutes; without it the popover drew a press that joined one as rows reading `not polled yet`.
 
-**The PRs page** ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2). `pulls.query.ts` holds the GraphQL — one list query per repo
-(open PRs and the repo's merge settings), the single-PR query, the two auto-merge mutations — sent through `GithubClient.graphql`, whose answers are recorded
-into GraphQL's own rate pool (`graphqlRate`), never REST's. `pulls.service.ts` (`PullRequestsService`) is the per-repo, on-demand cache: no timer, a read only
-inside `GET /api/prs` (or the hub's `prs` tile, which calls the same `list()`), a write's re-read, a GitHub sweep (`refreshNow`) or the resolve route's one-PR read (`readOne`, spliced like a re-read, below under
-`agents/`); an entry is re-read once the later of its last success (`polledAt`) and its last attempt is `PR_TTL_MS` (60 s) old, so a
-failing repo is retried once a minute too; a failure keeps the last rows and their `polledAt`; a limit sleeps one pool of the entry — `rest` or `graphql`, the one the
-failed request spent, since GitHub counts them apart (#395) — and a secondary one the poller's repo as well (marking it `rate-limited` there too). The list
-read checks `graphql`; merge and update-branch check `rest` and the poller's own REST sleep. A sweep naming the repo makes the entry due at once (above). An accepted update-branch makes the entry due again `PR_UPDATING_MS` (30 s) later, inside the TTL, so the
-page's one re-read after `updating…` reaches GitHub; a list read that lands after a write spliced the repo keeps its attempt time but drops its rows; a
-successful read clears only a `graphql` sleep that has run out. `PullRequestRow.origin` (`PrOrigin | null`) is the PR body's origin stamp, parsed by
-`parseOriginStamp` (`shared/pr-origin.ts`) in `toRow`: the body itself is selected for that and never reaches the wire. The tracker resolves no machine and builds
-no link — `AgentsModule` imports `TrackerModule`, so it cannot inject `DashboardsService` — so the client joins the row with `GET /api/dashboards`
-(`home.machine`, below); the stamp's grammar and its privacy rule are in [skills.md](skills.md#the-pr-origin-stamp). `pulls.controller.ts` serves the routes:
+**The PRs page** ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2). `pulls.query.ts` holds the GraphQL, sent through
+`GithubClient.graphql`, whose answers are recorded into GraphQL's own rate pool (`graphqlRate`), never REST's. The per-repo cache (`PullRequestsService`) is on
+demand: no timer, a read only inside `GET /api/prs` (or the hub's `prs` tile, which calls the same `list()`), a write's re-read, a GitHub sweep or the resolve
+route's one-PR read (`readOne`); an entry is re-read once the later of its last success (`polledAt`) and its last attempt is `PR_TTL_MS` (60 s) old, so a
+failing repo is retried once a minute too. The TTL, the per-pool rate sleeps (#395), `PR_UPDATING_MS` (30 s), the splice rules and the sweep's `dueAt` (#505)
+are in [tracker.md](../../.claude/rules/tracker.md). `PullRequestRow.origin` (`PrOrigin | null`) is the PR body's origin stamp, parsed by `parseOriginStamp`
+(`shared/pr-origin.ts`) in `toRow`: the body itself is selected for that and never reaches the wire. The tracker resolves no machine and builds no link —
+`AgentsModule` imports `TrackerModule`, so it cannot inject `DashboardsService` — so the client joins the row with `GET /api/dashboards` (`home.machine`,
+below); the stamp's grammar and its privacy rule are in [skills.md](skills.md#the-pr-origin-stamp). `pulls.controller.ts` serves the routes:
 
 - `GET /api/prs` → `PullRequestsPayload`, one view per distinct registered GitHub repo, `syncOff` a field and never a filter. Unguarded. No token is
   `{ token: false, repos: [] }`; an unreadable registry is the 503 `/api/trackers` answers. `checksDetail` is a field too, and the one partial GraphQL
@@ -243,8 +218,7 @@ no link — `AgentsModule` imports `TrackerModule`, so it cannot inject `Dashboa
   `PullRequestsService.checksFromActions` (the first refused row alone, then the rest up to `ACTIONS_CONCURRENCY` at a time, a limit met mid-way stopping every row not yet sent): the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
   `actionsChecks` in `latestChecks`' terms; it spends the `rest` pool and keeps its sleeps, a head with nothing on it stays `unknown` (another app's checks
   are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Each head's last answer is memoised per repo
-  (#709): the runs and status reads go out with its ETags, so a head nothing happened to answers two `304`s, and a newest run's jobs are re-read only while
-  it is not `completed` on the attempt last read; a failed read keeps the memo, and each successful list read prunes it to the list's heads. Until 2026-11-02 the
+  (#709, ETag-conditional reads — [tracker.md](../../.claude/rules/tracker.md)), so a head nothing happened to answers two `304`s. Until 2026-11-02 the
   client blanked `data` on any error, so three readable repos were hidden as `forbidden`. Each row's `checks` and `checkCounts` (`{ total, failing,
   running }`) come from the same rollup's `contexts(first: 100)` nodes with every superseded run dropped (`latestChecks`): GitHub's rollup keeps every check
   run of the commit, so a run a `cancel-in-progress` group cancelled, beside the rerun that passed, read `FAILURE` and `4 of 8 failing` on a PR with four
@@ -276,26 +250,15 @@ re-reads the PR. Each POST carries `SameOriginPostGuard`, and the Host allowlist
 
 ### `jira/`
 
-The third outbound-calling module (Jira integration phase 1): a `fetch` client on Atlassian's API gateway, a poller armed while the three `BM_JIRA_*`
-keys are set and the site is not `unsupported` (mentions are owed with no board at all), the per-board issue caches it fills (the second cache in this server whose age is rendered, as `polledAt`; the Jira mentions cache is the fifth), the
-Jira settings repository, the ADF converter and the ticket block. Fourteen read routes under `/api/jira` — the status payload, a board's cached issues, one issue read
-fresh (`?format=text` for the ticket block), the roots search, the project list, the JQL check, (phase 5a) `/prompt`, the composed Run prompt as `text/plain`,
-(Jira mentions) `/mentions`, the cached list, and `/issue/:key/thread`, a fresh read of the comments behind one, `/statuses?board=<id>`, the Status
-filter's catalogue of one board's workflow statuses, and `/issue/:key/transitions`, the issue's current status and offered transitions in one Jira call for
-the board's drag drop zones, plus the three routes below (`/refs`, `/worktrees`, `/sessions`) — and
-eighteen guarded POSTs: eight config writes that touch only the database (since phase 2 `/boards`, `/boards/delete`, `/repos`; since 5a `/skills`,
-`/skills/delete`; since the repo/branch work `/repo-defaults`; since the skill-order work `/skills/order`; since the per-skill model and effort work `/builtin-models`),
-`/boards/sweep` (one board's `now`, from the chip popover's per-board icon or the Board page band's `Sync now`, which writes nothing and asks the poller for
-a save's sweep),
-`/sweep` (the popover head's site-wide `Sync now`, which writes nothing either and answers the status payload), six for mentions (`/mentions/sweep`, which
-checks now behind the same 409/429 refusals as the site-wide `/sweep` — `/boards/sweep` has neither,
-`/mentions/dismiss` and `/mentions/restore`, which write the `jiraMentionDismissals` collection,
-`/mentions/draft` and `/mentions/draft/discard`, which keep or drop one reply draft per ticket in `jiraMentionDrafts`, and `/mentions/reply`, which posts it)
-and three writes to Jira itself (since phase 3, `/issue/assign` and `/issue/transition`; since mentions phase 2, the reply comment through `/mentions/reply`), each followed by a re-read of the issue that is spliced into every board cache
-holding it. Since 5a the module also owns `JiraLiveService`, the ticket–session link store (memory, written through to the `jiraLinks` and `jiraLinkPairs` collections) behind the status
-payload's `live`, an issue's `session` and `GET /sessions`; the two POSTs that
-fill and end its links live in `agents/`, below, because they call the dashboard. The credentials are read per call and reach no payload. → [jira.md](jira.md),
-the full doc.
+The third outbound-calling module (Jira integration phase 1): a `fetch` client on Atlassian's API gateway, a poller armed while the three `BM_JIRA_*` keys are
+set and the site is not `unsupported` (mentions are owed with no board at all), the per-board issue caches it fills (the second cache in this server whose age
+is rendered, as `polledAt`; the Jira mentions cache is the fifth), the Jira settings repository, the ADF converter and the ticket block. Every route under
+`/api/jira` — the read routes, the guarded config writes that touch only the database (boards, repos, skills, repo defaults, built-in models), the sweeps, the
+mentions routes (a cached list, dismissals, reply drafts and the reply) and the three writes to Jira itself (`/issue/assign`, `/issue/transition`, and the reply
+comment through `/mentions/reply`, each followed by a re-read of the issue that is spliced into every board cache holding it) — is tabled in jira.md's Routes,
+with the three git reads below. Since 5a the module also owns `JiraLiveService`, the ticket–session link store (memory, written through to the `jiraLinks` and
+`jiraLinkPairs` collections) behind the status payload's `live`, an issue's `session` and `GET /sessions`; the two POSTs that fill and end its links live in
+`agents/`, below, because they call the dashboard. The credentials are read per call and reach no payload. → [jira.md](jira.md#routes), the full doc.
 
 The repo/branch work (spec `2026-10-20-jira-repo-branch-design.md`) added the module's one reader of git, `refs.util.ts`, and three routes around it — all of
 them reads of git, never writes ([invariants](invariants.md#the-server-never-writes-git)):
@@ -415,28 +378,20 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   budget (`UNQUEUE_BUDGET_MS`), so the spawn waits at most that long whatever the queue's length; an id not confirmed in time is reported in `unqueueFailed`
   like a refused one.
 - `POST /api/agents/dispatch-jira` — a Jira ticket's Run (`jira-agents.controller.ts` → `JiraDispatchService.dispatch`): reserve the key in the link store,
-  optionally
-  assign and transition in Jira, then spawn a session in the mapped repository. The action is a pick from the body, never derived (`execute`, `context`, `review`, `reply` or `{ skill: <id> }`); the prompt is composed server-side
-  by `composeJiraPrompt` — unless the body carries the launch sheet's edited `prompt` (a non-empty string of at most 4 000, else a 400 before any write), which
-  is spawned as written. A failure after a Jira write says the write stands. Since the repo/branch work the body also carries the branch choice (`mode`,
-  `branch`, `base`, `openMr`, `review`, `target`, above), checked before anything is reserved or written. An optional `surface` (`dashboard` | `desktop`) is item
-  dispatch's, for any action: forwarded to the spawn as it came, `desktop` a 409 unless home's dashboard says `desktopAvailable`. Since the CodeRabbit review
-  work `action` may also be `review`, with `mr` (`{ project, iid }`) and `half` (`request` | `fix`), each a 400 when malformed; the service checks them
-  against the GitLab poller's cache before anything is reserved, and its prompt names the cached MR. → [jira.md](jira.md#run-phase-5a),
-  [the review action](jira.md#the-review-action)
+  optionally assign and transition in Jira, then spawn a session in the mapped repository. The action is a pick from the body, never derived (`execute`,
+  `context`, `review`, `reply` or `{ skill: <id> }`); the prompt is composed server-side unless the body carries the launch sheet's edited `prompt` (at most 4
+  000, else a 400 before any write); the branch choice is the one above, checked before anything is reserved or written; `surface` is item dispatch's. A failure
+  after a Jira write says the write stands. → [jira.md](jira.md#post-apiagentsdispatch-jira), [the review action](jira.md#the-review-action)
 - `POST /api/agents/jira-stop` `{ key, sessionId }` — stops ONE live session of the key through the dashboard (`session-stop.util.ts`, shared with the item
   abort) and ends its link as `stopped`; a ticket can hold several, so a bare key is a 400, and an id that is not a live link of the key a 409. Never calls
-  Jira. `JiraLiveReconciler` ends links whose session the dashboard has stopped reporting as working for two minutes. →
-  [jira.md](jira.md#post-apiagentsjira-stop)
+  Jira. → [jira.md](jira.md#post-apiagentsjira-stop)
 - `POST /api/agents/jira-link` `{ key, sessionId }` and `POST /api/agents/jira-unlink` `{ key, sessionId }` — the `jira` skill's `/jira link` and `/jira unlink`
-  (`JiraDispatchService.link` / `unlink`). Link: 409 when dispatch is off, the key checked by one poller read (`issueSummary`, its own status and sentence), the
-  session by the dashboard's `GET /api/sessions/:id/row` (`dashboardSessionRow`) — a 404 there is `the dashboard does not know session <id8>`, absence from the
-  capped list is not a refusal — then a `manual` link and `{ ok: true, linked: 'added' | 'exists' }`; an explicit link lifts an earlier unlink's suppression.
-  Unlink removes a `branch`/`manual` link and suppresses the pair so detection never re-adds it; a `run` link is a 409, an unknown pair a 404; it makes no
-  dashboard call. →  [jira.md](jira.md#post-apiagentsjira-link-and-jira-unlink)
-- `POST /api/agents/jira-open-desktop` `{ sessionId }` — Open in Desktop for a dashboard-surface session: the dashboard's own guarded hand-over
-  (`POST /api/spawn` with `{ resume, surface: 'desktop' }`), its status and `{ error }` passed through unchanged; 400 `invalid session id`, 409 when dispatch is
-  off, 502 for an unreachable dashboard or a 200 that does not say `surface: 'desktop'`. No key, and Jira is never called.
+  (`JiraDispatchService.link` / `unlink`): a `manual` link (`{ ok: true, linked: 'added' | 'exists' }`) after one issue read and the dashboard's one-session
+  row, and its removal, which suppresses the pair so detection never re-adds it. Unlink calls nothing and is not gated by dispatch. →
+  [jira.md](jira.md#post-apiagentsjira-link-and-jira-unlink)
+- `POST /api/agents/jira-open-desktop` `{ sessionId }` — Open in Desktop for a dashboard-surface session: the dashboard's own guarded hand-over, its status and
+  `{ error }` passed through unchanged; 400 `invalid session id`, 409 when dispatch is off, 502 for an unreachable dashboard or a 200 that does not say
+  `surface: 'desktop'`. No key, and Jira is never called. → [jira.md](jira.md#post-apiagentsjira-open-desktop)
 - `POST /api/agents/dispatch-pr-resolve` `{ repo, number }` — the board's Resolve conflicts (`pr-resolve.controller.ts` → `PrResolveService.dispatch`), behind
   `SameOriginPostGuard`. Nothing else is read: the trigger `/backlog-manager:pr-resolve <repo>#<n>` is composed from a fresh one-PR read
   (`PullRequestsService.readOne`) and the PR's lock file, never the body. The ladder, each refusal an `{ error }`: 400 malformed body; 404 / 409 from
@@ -583,11 +538,10 @@ the ones the release workflow cuts (docs/workflows/ci.md §Releases) — for the
 outbound-calling module: four `runGit` reads and nothing else. The root is `BM_RELEASES_ROOT` when set (the test seam), else the first ancestor of the server's
 own files holding a `.git` entry, never `process.cwd()`.
 
-The read is release-kit's memoised `createReleasesReader` (spec D3 of release-kit's `docs/superpowers/specs/2026-10-18-shared-releases-ui-design.md`),
-handed `runGit` as its git port, so every launch — the memo key's `rev-parse` included — is async and bounded at 10 s rather than release-kit's own `execFile`;
-`test/server/api-releases.test.ts` pins that every one of the four goes through `runGit`. Every failure is a shape, never a status: `for-each-ref` failing is the empty shape, `describe` failing is
-`current: null` with the releases kept, an origin that is not GitHub (or none) drops `url`. The memo is keyed by HEAD and the mtimes of `packed-refs` and
-`refs/tags` under the common git dir — a linked worktree's own git dir holds no tags — and a read in which a deciding call failed is never memoised.
+The read is release-kit's memoised `createReleasesReader` (spec D3 of release-kit's `docs/superpowers/specs/2026-10-18-shared-releases-ui-design.md`) handed
+`runGit` as its git port, so every launch is async and bounded at 10 s; every failure is a shape, never a status, and the memo is keyed by HEAD and the mtimes
+of `packed-refs` and `refs/tags` under the common git dir. The port, the root, the failure shapes and the memo are in
+[releases.md](releases.md#get-apireleases).
 
 ### `tick/` — the tick breaker's board
 
@@ -606,15 +560,13 @@ the file is missing or any field is the wrong shape — it rides on an errored r
 outbound-calling module: files only, no network.
 
 Two POSTs, both behind `SameOriginPostGuard` (content-type and origin, like every agents POST) and the only writes this module makes. `POST /api/ticks/config`
-takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage }` — a present integer key that is not an integer, `lowRiskAutoMerge`
-that is not a boolean, or `maxUsage` that is neither `null` nor an integer 1–100 (never clamped) is a `400` naming it, a body naming none of them is `400
-nothing to set`, unknown keys are ignored — clamps each of the three integers to
-`TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10), leaves the keys it was not sent as they are on
-file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{
-project }` is a `400` for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] =
-max(now, the newest parseable at in its recent)` into `settings/tick.json` and answers the new payload; it is allowed in every state and touches no lock. Both
-are a `409` naming the file when `tick.json` exists and cannot be read — `TickFileUnreadable`, thrown before any write, so the file is left byte-identical. The
-write itself (`writeTickFile`) goes through `writeJsonAtomic`, with `resetAt` merged key by key. The invariants are
+takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage }` — a bad value is a `400` naming the key, a body naming none of them
+is `400 nothing to set`, unknown keys are ignored, the three integers clamp to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10) and `maxUsage` (an integer 1–100 or
+`null`) never does — leaves the keys it was not sent as they are on file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{ project }` is a `400`
+for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] = max(now, the newest
+parseable at in its recent)` into `settings/tick.json` and answers the new payload; it is allowed in every state and touches no lock. Both are a `409` naming
+the file when `tick.json` exists and cannot be read — `TickFileUnreadable`, thrown before any write, so the file is left byte-identical. The write itself goes
+through `writeJsonAtomic`, with `resetAt` merged key by key; the validation rules are in [tick.md](../../.claude/rules/tick.md), and the invariants are
 [`tick.json`'s](invariants.md#tickjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced) and [the
 halt's](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it).
 
@@ -677,8 +629,8 @@ bundle would install a catch-all with nothing behind it. `security.ts` is the on
 so every app built from `AppModule` carries both, the tests' included, and ahead of the static module so both reach the served `index.html`.
 
 `allowed-hosts.ts` is that gate: `isAllowedHost` refuses any `Host` header that is not an IP literal, `localhost`, a `.ts.net` name or an entry in
-`BM_ALLOWED_HOSTS`, with 403 and `{ error }`. It answers the question the origin guard cannot — which host was this request _addressed_ to — and so closes DNS
-rebinding, which satisfies that guard with two matching lies. Global rather than scoped to `agents/`, because the read routes are exposed to the same page.
+`BM_ALLOWED_HOSTS`, with 403 and `{ error }`. It closes DNS rebinding, which satisfies the origin guard with two matching lies, and is global rather than scoped
+to `agents/` because the read routes are exposed to the same page ([security.md](../../.claude/rules/security.md), the Host-allowlist rule).
 
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
 module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
