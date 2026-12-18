@@ -18,6 +18,7 @@ import { GithubClient, isRepo, type GithubComment, type GithubIssue, type Github
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from '../../tracker/labels';
 import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-issue';
 import { TrackerPollerService, bodyHash } from '../../tracker/poller.service';
+import { tickOutcomesByIssue } from '../../tracker/tick-outcome';
 import { githubToken } from '../../tracker/token.util';
 import { DispatchRecordsService } from '../dispatch-records.service';
 import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
@@ -154,6 +155,8 @@ export class GithubSource implements ItemSource, ItemWriter {
     // per issue — see `claimsByIssue` for the arithmetic.
     const writers = this.poller.writerLookup(repo);
     const claims = claimsByIssue(this.poller.comments(repo), writers);
+    // #835 — the same pass's shape for published tick outcomes, so a failure another machine's tick recorded reaches this machine's `decide`.
+    const tickOutcomes = tickOutcomesByIssue(this.poller.comments(repo), writers);
     const items: BacklogItem[] = [];
     const errors: string[] = [];
     for (const issue of this.poller.issues(repo)) {
@@ -164,7 +167,8 @@ export class GithubSource implements ItemSource, ItemWriter {
         claims.get(issue.number) ?? [],
         writers,
         this.poller.reviewLifted(repo, issue.number),
-        this.poller.reviewPullOpen(repo, issue.number)
+        this.poller.reviewPullOpen(repo, issue.number),
+        tickOutcomes.get(issue.number) ?? null
       );
       // `null` is a pull request, which the issues endpoint returns alongside
       // real issues and which is not an item at all — dropped silently,
@@ -227,7 +231,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       claimsFor(found.issue.number, this.poller.comments(found.repo), this.poller.writerLookup(found.repo)),
       this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
-      this.poller.reviewPullOpen(found.repo, found.issue.number)
+      this.poller.reviewPullOpen(found.repo, found.issue.number),
+      tickOutcomesByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number) ?? null
     );
     return mapped === null ? null : mapped.item;
   }

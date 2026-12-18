@@ -18,6 +18,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
+import { TICK_OUTCOME_MARKER } from '../../shared/types';
 import type { ItemsIndex, ProjectSummary, TrackersPayload } from '../../shared/types';
 
 /**
@@ -78,10 +79,11 @@ const ISSUES = [
   }
 ];
 
-/** Answers the three endpoints a sync touches, and nothing else. */
-function fakeFetch(issues: unknown[] = ISSUES): typeof fetch {
+/** Answers the three endpoints a sync touches, and nothing else — plus, when given, the repo's comments listing. */
+function fakeFetch(issues: unknown[] = ISSUES, comments: unknown[] = []): typeof fetch {
   const impl = async (url: string): Promise<Response> => {
     if (url.includes('/issues?state=all')) return new Response(JSON.stringify(issues), { status: 200 });
+    if (url.includes('/issues/comments?')) return new Response(JSON.stringify(comments), { status: 200 });
     if (url.endsWith('/labels?per_page=100')) return new Response(JSON.stringify(TRACKER_LABELS.map((l) => ({ name: l.name }))), { status: 200 });
     if (url.endsWith('/user')) return new Response(JSON.stringify({ login: 'futin' }), { status: 200 });
     return new Response('[]', { status: 200 });
@@ -185,6 +187,11 @@ describe('both adapters in one payload', () => {
      label to read it off, so it carries no key at all — `'queued' in item`,
      not `toBeUndefined`, because a present-but-undefined key would fail the
      byte-identical payload the `true | absent` rule exists for. */
+  it('never puts a tickOutcome key on an item with no published tick record (#835)', async () => {
+    const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+    for (const it of (res.body as ItemsIndex).items) expect('tickOutcome' in it).toBe(false);
+  });
+
   it('never puts a queued key on a files item', async () => {
     const res = await request(app.getHttpServer()).get('/api/items').expect(200);
     const bug = (res.body as ItemsIndex).items.find((i) => i.source === 'files');
@@ -390,6 +397,36 @@ describe('a github marker with no valid repo', () => {
     for (const path of [badRepo, noRepo]) {
       expect(index.errors.filter((e) => e.startsWith(path))).toEqual([`${path}: backlog/source.json names no valid "repo" (expected "owner/name")`]);
       expect(index.items.filter((i) => i.projectPath === path)).toEqual([]);
+    }
+  });
+});
+
+// #835 — the seam from the cached comment to the row: a tick failure another machine published on #31 must survive the poller's body-blanking cache
+// (`keepsBody`) and reach `GithubSource.list`'s `mapIssue`, or `tick.mjs decide` on this machine never sees it.
+describe('a published tick outcome reaches the row', () => {
+  it('maps the newest tick-outcome comment onto its issue', async () => {
+    const tracker = project('tracker-tick', GITHUB_MARKER);
+    gitInit(tracker);
+    const record = { v: 1, outcome: 'failed', kind: 'execute', hash: 'c'.repeat(64), reason: 'tests red', host: 'a@mac', at: '2026-12-18T10:00:00.000Z' };
+    const comment = {
+      id: 900,
+      issue_url: 'https://api.github.com/repos/futin/x/issues/31',
+      body: `${TICK_OUTCOME_MARKER}\n\n\`\`\`json\n${JSON.stringify(record)}\n\`\`\`\n\ntick on a@mac recorded execute failed\n`,
+      html_url: 'https://github.com/futin/x/issues/31#issuecomment-900',
+      user: { login: 'futin' },
+      created_at: '2026-12-18T10:00:00Z',
+      updated_at: '2026-12-18T10:00:00Z'
+    };
+    const app = await build(makeRegistry([{ name: 'tracker-tick', path: tracker }]), fakeFetch(ISSUES, [comment]));
+    try {
+      await app.get(TrackerPollerService).tick();
+      const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+      const row = (res.body as ItemsIndex).items.find((i) => i.id === '#31');
+      expect(row?.tickOutcome).toEqual({ outcome: 'failed', kind: 'execute', hash: 'c'.repeat(64), at: record.at, host: 'a@mac' });
+      expect('tickOutcome' in ((res.body as ItemsIndex).items.find((i) => i.id === '#32') ?? {})).toBe(false);
+    } finally {
+      app.get(TrackerPollerService).disarm();
+      await app.close();
     }
   });
 });

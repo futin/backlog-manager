@@ -9,7 +9,7 @@ import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github
 import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
-import { CLAIM_MARKER } from '../../shared/types';
+import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
 import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/orchestrator/remote-runs.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
@@ -745,6 +745,8 @@ describe('comment bodies in the cache (#712)', () => {
     expect(ATTENTION_LINE.source.startsWith(`^${ATTENTION_PREFIX}`)).toBe(true);
     expect(keepsBody('<!-- bm:attention kind=parked run=run-20261201-100000 -->\nparked')).toBe(true);
     expect(keepsBody(`${CLAIM_MARKER}\n{}`)).toBe(true);
+    // #835 — a tick's published failure is the third body a parser here reads (`parseTickOutcome`); blanked, every machine would re-run that failure.
+    expect(keepsBody(`${TICK_OUTCOME_MARKER}\n{}`)).toBe(true);
     expect(keepsBody('LGTM, merging')).toBe(false);
     expect(keepsBody(null)).toBe(false);
     expect(keepsBody(undefined)).toBe(false);

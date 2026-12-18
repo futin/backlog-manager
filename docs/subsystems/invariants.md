@@ -286,13 +286,24 @@ prefixes, the Jira-free subset of the frontmatter reader — is a TWIN, with a c
 why each twin names its original and why the tool's own suite pins the behaviours that must agree. Since #657 the twins a change could split without a word —
 the live-claim window, the execute branch and tree names, the `source.json` reader and the stale-lock claim — are also run side by side with their originals by
 `test/guards/claim-window-twin.test.ts`, `execute-held-twin.test.ts`, `source-marker-twin.test.ts` and `lock-claim-twin.test.ts`, every answer stated by hand,
-so a red case names the copy that moved. Nor does it write git: every git call in the file is a read,
+so a red case names the copy that moved — and since #835 so is the tick-outcome comment, `test/guards/tick-outcome-twin.test.ts` rendering it with the tool
+and parsing it with the server, because the two halves agree on a comment shape rather than on a function either could import. Nor does it write git: every git call in the file is a read,
 because the tick's units do their own — an execute's `pr` finish owns its branch and its worktree — and a scheduler that also wrote git would be a second hand
 on the same refs.
 
 **The server reads this directory and writes none of it.** The tick breaker's board (`server/src/tick/`, `GET /api/ticks`) lists one row per project directory
 and derives each row's streak from `state.json`, so "exactly one writer" is a statement about writes, not about readers: `tick.mjs` writes the home, the server
 only reads it, and the one file the server does write for the breaker is `settings/tick.json`, outside the home (see the `tick.json` section below).
+
+**A tracker failure is published, because the home is per machine and the queue is not (#835).** Two machines ticking one tracker project each kept their own
+`state.json`, so an item that failed on one was a fresh candidate on the other, and could fail there the same way — every machine paid for the same dead end
+once. The record therefore has to live where every machine reads: the issue. `record … failed` posts it as a `<!-- bm:tick-outcome -->` comment through the
+API's comment route — the one write this tool makes outside its home, made through the server so the token never leaves it — and `forget` posts `forgotten`,
+because a person's retry has to reach every machine too and an append-only comment trail cannot be edited by anyone but its author. The newest record wins and
+is trusted only under `trustedAssociation`, so an outsider's comment cannot skip an item on every machine. It is not copied into `state.json` and never enters
+`recent`: a halt is a fact about THIS machine's ticks, and a failure elsewhere halting a machine that has not failed would stop work nobody here got wrong. A
+publish that does not land costs the other machines one re-run, which is today's behaviour, so `record` warns and keeps its exit rather than failing a
+session whose outcome is already recorded.
 
 ## `~/.backlog-manager/pr-resolve/` has exactly one writer, and the server only reads it
 

@@ -6,7 +6,8 @@
 // (the `UNKNOWN` regex below against `parse.util.ts`, the Jira-branch rule against `shared/`) live in this directory's tests and in `test/agents/agents-shared.test.ts`
 // so a drift in an original fails a suite rather than a tick at 3 a.m.
 //
-// Nothing in this file writes a byte. The one thing under `tickHome()` that a tick owns is written by `tick-state.mjs`, and only there.
+// Nothing in this file writes a byte. The one thing under `tickHome()` that a tick owns is written by `tick-state.mjs`, and only there; the one thing a tick
+// writes through the API (a tracker tick outcome, #835) is rendered here by `renderTickOutcome` and sent by `tick.mjs`.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,6 +46,37 @@ export function apiBase() {
 // (server/src/tracker/claim.ts) and the board's `claimReading` call — and of `backlog.mjs`'s own `CLAIM_STALE_MS`. All three are pinned equal by
 // `test/guards/claim-window-twin.test.ts`; a change to one is a change to all three.
 export const CLAIM_STALE_MS = 15 * 60 * 1000;
+
+// --- the shared tick outcome (#835) ---------------------------------------
+
+// A tick's `state.json` lives on one machine, but a tracker project's queue is shared by every machine that ticks it. So `record … failed` on a tracker project
+// also publishes the failure as an issue comment, and every machine's `decide` reads the newest one back off the API row (`BacklogItem.tickOutcome`) and skips
+// the item exactly as it would skip a local record — same hash rule, same kind rule (`isSkipped`). `forget` publishes `forgotten`, which skips nothing, so the
+// newest record wins and the person's retry reaches every machine.
+//
+// TWIN of `TICK_OUTCOME_MARKER` in shared/types.ts and of the comment `parseTickOutcome` (server/src/tracker/tick-outcome.ts) accepts. The server never
+// renders one — only this tool writes the record — so the pair is pinned by `test/guards/tick-outcome-twin.test.ts`, which renders here and parses there: a
+// change to either half that the other cannot read fails that guard, not a tick on another machine that silently re-runs a failed item.
+export const TICK_OUTCOME_MARKER = '<!-- bm:tick-outcome -->';
+
+// The comment body: the marker, the record as a fenced JSON block (the claim comment's shape, so a person reading the issue sees the same kind of block they
+// already know), and one line of prose for that person. `record` is `{ v: 1, outcome, kind, hash?, reason, host, at }`; the server reads only the JSON.
+export function renderTickOutcome(record) {
+  const line =
+    record.outcome === 'failed'
+      ? `tick on ${record.host} recorded ${record.kind} failed at ${record.at}: ${record.reason}`
+      : `tick record cleared on ${record.host} at ${record.at}`;
+  return `${TICK_OUTCOME_MARKER}\n\n\`\`\`json\n${JSON.stringify(record, null, 2)}\n\`\`\`\n\n${line}\n`;
+}
+
+// Twin: `hostIdentity()` in skills/backlog/tools/backlog.mjs and skills/backlog-orchestrate/tools/orchestrate.mjs — `BM_MACHINE_NAME`, a blank one read as
+// unset, else `<user>@<host>`. Only a label here (nothing compares it), but it is published on the issue like a claim's `host`, so it honours the same
+// override for the same reason: on a public repository the default spells out the OS username and the real hostname.
+export function hostIdentity(env = process.env) {
+  const nickname = env.BM_MACHINE_NAME;
+  if (typeof nickname === 'string' && nickname.trim() !== '') return nickname.trim();
+  return `${os.userInfo().username}@${os.hostname()}`;
+}
 
 // --- execute's names -----------------------------------------------------
 

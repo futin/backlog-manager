@@ -59,7 +59,7 @@ paths: ["server/src/tracker/**"]
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
   (`server/src/tracker/claim.ts`) is the ONE trust rule over an `author_association`, for an issue, a claim comment and an attention comment alike —
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
-  login — and `trustedAuthor`, `isUnvetted`, `parseAttention` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
+  login — and `trustedAuthor`, `isUnvetted`, `parseAttention`, `parseTickOutcome` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
   otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
   alone — a groom of an item carrying it skips the `plan-review` mark. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
@@ -100,8 +100,9 @@ paths: ["server/src/tracker/**"]
   `polledAt`: the rendered age means "since we last successfully checked", and a conditional request that came back `304` is a successful check (settled
   2026-09-18 in spec §12.2's favour, against task-45's own authoritative case, which is recorded as having been overturned). The comments request is made every
   tick the repo is synced and is read by `TrackerPollerService.comments()`, which is what the claim protocol maps an item's `started`/`phase` and counters
-  from — and, since task-48, what `RemoteRunsService` derives other machines' runs from, with no cache of its own. Those two are the only readers of a cached comment's BODY, so a comment carrying neither
-  `CLAIM_MARKER` nor `ATTENTION_PREFIX` is cached with `body: ''` and every other field kept (`keepsBody`, #712). **Issues and comments have SEPARATE high-water marks and each paginates to the end** — sharing one mark asked for comments `since` the newest
+  from — and, since task-48, what `RemoteRunsService` derives other machines' runs from, with no cache of its own. Those two, and `tickOutcomesByIssue` (#835, every machine's shared tick failure, mapped onto the row as
+  `tickOutcome`), are the only readers of a cached comment's BODY, so a comment carrying none of `CLAIM_MARKER`, `ATTENTION_PREFIX` and `TICK_OUTCOME_MARKER`
+  is cached with `body: ''` and every other field kept (`keepsBody`, #712). **Issues and comments have SEPARATE high-water marks and each paginates to the end** — sharing one mark asked for comments `since` the newest
   ISSUE's stamp, which hid every claim older than that from a fresh process, and `readClaim` therefore falls back to one fresh read on a cache miss
   rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself: GitHub's listing is
   eventually consistent, and a mark moved past a row a lagging response missed excludes that row until restart (brickwright#28, 2026-09-29). **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**

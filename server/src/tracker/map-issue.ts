@@ -3,7 +3,7 @@ import { heldClaim, newestClaim, trustedAssociation, type ParsedClaim, type Writ
 import { bodyHash } from './poller.service';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from './labels';
 import type { GithubIssue } from './github.client';
-import type { BacklogItem, ClaimCounters, RegistryProject, Section } from '../../../shared/types';
+import type { BacklogItem, ClaimCounters, RegistryProject, Section, TickOutcomeRecord } from '../../../shared/types';
 
 /**
  * One GitHub issue → one `BacklogItem`, per the table in spec §5.3 (task-45).
@@ -171,7 +171,8 @@ export function mapIssue(
   claims: readonly ParsedClaim[],
   writers: WriterLookup,
   reviewLifted = false,
-  reviewPullOpen = true
+  reviewPullOpen = true,
+  tickOutcome: TickOutcomeRecord | null = null
 ): MappedIssue | null {
   if (issue.pull_request !== undefined && issue.pull_request !== null) return null;
 
@@ -322,6 +323,19 @@ export function mapIssue(
     // it creates is a new issue we author. And no pin changes it — `unvetted` asks "has a trusted groom vouched for this body", which a pin answers; this
     // asks "who filed it", which nothing after the filing can change.
     ...(trustedAssociation(issue.author_association, issue.user?.login, writers) ? { filedByUs: true as const } : {}),
+    // #835 — the newest tick outcome a repo writer published on this issue (`tickOutcomesByIssue`, already trust-checked), spread-absent by the same rule.
+    // Only what `tick.mjs decide` reads rides on the row; the reason stays in the comment, where a person reading why finds it.
+    ...(tickOutcome !== null
+      ? {
+          tickOutcome: {
+            outcome: tickOutcome.outcome,
+            kind: tickOutcome.kind,
+            ...(tickOutcome.hash === undefined ? {} : { hash: tickOutcome.hash }),
+            at: tickOutcome.at,
+            host: tickOutcome.host
+          }
+        }
+      : {}),
     // #225 — the holding claim, off the same `held` reading `started` and `phase` use, spread-absent for the reason the two above give. Optional keys
     // inside it are spread too, so a claim with no `host` or `run` carries no such key. `dispatched` is not set here: the mapper knows claims, not which
     // sessions this server spawned — `GithubSource.list` adds it.

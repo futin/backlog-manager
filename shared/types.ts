@@ -368,6 +368,17 @@ export interface BacklogItem {
    */
   filedByUs?: true;
   /**
+   * The newest tick outcome a repo writer PUBLISHED on this TRACKER item's issue (#835) — a `TICK_OUTCOME_MARKER` comment `tick.mjs record … failed` posts,
+   * and `tick.mjs forget` answers with a `forgotten` one. Tick records are per machine (`~/.backlog-manager/tick/`), while a tracker project's queue is shared
+   * through the issue, so without this a failure one machine recorded was re-run by every other machine ticking the same project, on the same bytes.
+   *
+   * Its one reader is `tick.mjs decide`, which skips the item by the LOCAL record's rule (`isSkipped`: `failed`, the same kind or a groom, and `hash` equal to
+   * the issue body's hash now) — so an edited body re-queues the item on every machine at once, and a `forgotten` record skips nothing. Spread-absent by
+   * `planReview`'s rule, with ONE writer: `server/src/tracker/map-issue.ts`, from `tickOutcomesByIssue` (`server/src/tracker/tick-outcome.ts`). `reason` and
+   * `v` stay in the comment: the row carries what a gate reads, and the person reading why opens the issue. A files item never carries it.
+   */
+  tickOutcome?: { outcome: TickOutcomeKind; kind: 'execute' | 'groom'; hash?: string; at: string; host: string };
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
@@ -3979,6 +3990,31 @@ export interface ClaimState {
  * reads as the human sentence under it and nothing else.
  */
 export const CLAIM_MARKER = '<!-- bm:claim -->';
+
+/**
+ * The marker that makes a comment a published TICK OUTCOME (#835) — `CLAIM_MARKER`'s sibling, and an HTML comment for the same reason: GitHub renders the
+ * comment as the human sentence under it. `tick.mjs` writes it (its `tools/` import nothing from here, so `tick-lib.mjs` holds a hand copy, pinned by
+ * `test/guards/tick-outcome-twin.test.ts`), `parseTickOutcome` reads it, and `keepsBody` keeps a cached comment's body for it.
+ */
+export const TICK_OUTCOME_MARKER = '<!-- bm:tick-outcome -->';
+
+/** `failed` parks the item on every machine while its body hashes to `hash`; `forgotten` — what `tick.mjs forget` posts — is newer and so clears it. */
+export type TickOutcomeKind = 'failed' | 'forgotten';
+
+/**
+ * The fenced JSON inside a tick-outcome comment (#835). `hash` is the sha256 hex of the issue body the unit failed on (`contentHash` in `tick-state.mjs`),
+ * absent on `forgotten` — and on a `failed` whose body `record` could not read, though `record` publishes none of those, since a hashless failure skips
+ * nothing. `host` is `hostIdentity()`'s `<user>@<host>`, or `BM_MACHINE_NAME`, as a claim's is.
+ */
+export interface TickOutcomeRecord {
+  v: 1;
+  outcome: TickOutcomeKind;
+  kind: 'execute' | 'groom';
+  hash?: string;
+  reason: string;
+  host: string;
+  at: string;
+}
 
 /**
  * How long a claim stays live without a heartbeat.
