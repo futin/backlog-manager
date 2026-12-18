@@ -25,7 +25,10 @@
 //   - **It imports nothing from another skill's `tools/`, nor from `server/` or `shared/`**, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`: an
 //     install is a copy of whatever shipped, and a prune of one skill must never break another (CLAUDE.md Invariants). Every borrowed rule is a TWIN with a
 //     comment naming its original, in `tick-lib.mjs` or below.
-//   - **It never writes outside `tickHome()`.** The lock, `state.json` and `last-decide.json` are `tick-state.mjs`'s, and only there.
+//   - **It never writes outside `tickHome()` — save one API write on a tracker project.** The lock, `state.json` and `last-decide.json` are
+//     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed` and `forget` POST one comment to the issue through
+//     `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine run the same failed item again. Nothing else
+//     in this file writes, through the API or otherwise.
 //
 // Async on purpose, and safe to end with `process.exitCode = await main(...)` for the reason `backlog.mjs` and `jira.mjs` give (the skill-CLI exit invariant):
 // every `fetch` is awaited to completion with `connection: close`, its timeout is an `AbortSignal.timeout` (an unref'd timer), and every child is `spawnSync`,
@@ -42,6 +45,7 @@ import {
   executeBranchName,
   executeId,
   executeTreeName,
+  hostIdentity,
   isMarked,
   orchHome,
   orderExecute,
@@ -49,6 +53,7 @@ import {
   projectDir,
   projectSource,
   readFrontmatter,
+  renderTickOutcome,
   tickHome,
 } from './tick-lib.mjs';
 import {
@@ -275,6 +280,30 @@ async function apiGet(route, timeoutMs = API_TIMEOUT_MS) {
   } catch {
     return { ok: false, status: 0, text: '' };
   }
+}
+
+// One POST, `apiGet`'s shape and contract: a JSON body, no Origin header (the server's `SameOriginPostGuard` lets a request without one through — a CLI is
+// not a browser), and every transport failure as `ok: false, status: 0`. The only caller is the shared tick outcome (#835), so the only route is
+// `/api/items/comment`; a second caller is a second kind of write this file makes, and its header comment has to say so.
+async function apiPost(route, body, timeoutMs = API_TIMEOUT_MS) {
+  try {
+    const res = await fetch(`${apiBase()}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  } catch {
+    return { ok: false, status: 0, text: '' };
+  }
+}
+
+// Publish one tick outcome on a tracker issue (#835). Answers the `apiPost` result; the caller decides what a failure means — `record` warns and keeps its
+// exit, because the local record already stands, while `forget` fails, because a person who asked for a retry everywhere did not get one.
+function publishTickOutcome({ root }, id, record) {
+  return apiPost('/api/items/comment', { project: root, id, body: renderTickOutcome({ v: 1, ...record, host: hostIdentity(), at: new Date().toISOString() }) });
 }
 
 function parseJson(text) {
@@ -746,7 +775,10 @@ async function trackerExecuteCandidate({ root }, mine, state) {
     if (executeTaken(root, it.id)) continue;
     const body = await issueBody(it.path);
     if (body === null) continue;
-    if (isSkipped(state.items[it.id], contentHash(body), 'execute')) continue;
+    // This machine's record, then the one another machine published on the issue (#835) — the same rule over both, so a failure anywhere skips the item
+    // here until its body changes. The shared one is never copied into `state.json`: it is not this machine's history, and the breaker must not count it.
+    const hash = contentHash(body);
+    if (isSkipped(state.items[it.id], hash, 'execute') || isSkipped(it.tickOutcome, hash, 'execute')) continue;
     return it;
   }
   return null;
@@ -787,7 +819,8 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
     if (groomTaken(root, it.id)) continue;
     const body = await issueBody(it.path);
     if (body === null) continue;
-    if (isSkipped(state.items[it.id], contentHash(body), 'groom')) continue;
+    const hash = contentHash(body);
+    if (isSkipped(state.items[it.id], hash, 'groom') || isSkipped(it.tickOutcome, hash, 'groom')) continue; // #835, as in trackerExecuteCandidate
     return { item: it, throttled };
   }
   return { item: null, throttled };
@@ -934,6 +967,13 @@ async function cmdRecord(argv) {
 
   const released = releaseLock(dir, id);
   process.stdout.write(`recorded ${id} ${outcome} (${kind})${released ? '; lock released' : ''}\n`);
+  // #835: a tracker failure is published on the issue, so every other machine's `decide` skips it too. Only a `failed` WITH a hash — the record that skips
+  // something; a hashless one (the body could not be read) skips nothing here either, and `released`/`ok` are not failures. A publish that does not land
+  // costs the other machines one re-run, not this record, so it warns and leaves the exit code alone.
+  if (ctx.tracker && outcome === 'failed' && hash !== undefined) {
+    const posted = await publishTickOutcome(ctx, id, { outcome: 'failed', kind, hash, reason });
+    if (!posted.ok) process.stderr.write(`tick.mjs: could not publish the failure of ${id} to the tracker (${posted.status}); other machines may run it again\n`);
+  }
   if (environment !== null) process.stderr.write(`tick.mjs: recorded ${id} released, not failed — ${environment}, so the item is not at fault and runs again\n`);
   // Exit 3 when the lock names ANOTHER id (I3 of the final review). The record above stands — it is the outcome the caller saw — and the lock stays, because
   // it may be a live tick's. But the usual way here is the skill recording the wrong id: a promote prints a new task id, and recording that one left the
@@ -991,15 +1031,38 @@ function cmdStatus(argv) {
 }
 
 // The escape hatch for a failure that was the environment's fault: the item's record goes, so the next tick may pick it again. History stays.
-function cmdForget(argv) {
+//
+// On a tracker project the retry has to reach every machine (#835): when the issue's newest shared record is a `failed`, `forget` publishes `forgotten` —
+// which skips nothing, and as the newer comment wins — with the shared record's kind and no hash. A local record alone, or a shared one already `forgotten`,
+// posts nothing. Exit 1 `nothing recorded` only when neither machine-local nor shared has a record; a forgotten post that does not land is exit 1 too, since
+// the person asked for a retry everywhere and did not get one — the local half is already gone by then, and saying so is the honest answer. The items read
+// is `decide`'s own (`/api/items`, this root's row); an API that does not answer reads as "no shared record", so a forget with the stack down still clears
+// this machine and says nothing it cannot know.
+async function cmdForget(argv) {
   if (argv.length !== 1 || argv[0].startsWith('--')) throw new UsageError('forget needs exactly one item id');
   const ctx = requireProject();
   const id = stateKey(ctx, argv[0]);
-  if (!forgetItem(projectDir(tickHome(), ctx.root), id)) {
+  const local = forgetItem(projectDir(tickHome(), ctx.root), id);
+  let sharedOutcome = null;
+  if (ctx.tracker) {
+    const index = await apiJson('/api/items');
+    const row = Array.isArray(index?.items) ? index.items.find((it) => it && it.projectPath === ctx.root && it.id === id) : undefined;
+    if (row?.tickOutcome?.outcome === 'failed') sharedOutcome = row.tickOutcome;
+  }
+  if (!local && sharedOutcome === null) {
     process.stderr.write(`tick.mjs: nothing recorded for ${id}\n`);
     return 1;
   }
-  process.stdout.write(`forgot ${id}\n`);
+  if (sharedOutcome !== null) {
+    const posted = await publishTickOutcome(ctx, id, { outcome: 'forgotten', kind: sharedOutcome.kind, reason: 'forgotten by hand' });
+    if (!posted.ok) {
+      process.stderr.write(
+        `tick.mjs: could not clear the shared record of ${id} (${posted.status})${local ? '; forgot it on this machine only' : ''} — other machines still skip it\n`,
+      );
+      return 1;
+    }
+  }
+  process.stdout.write(`forgot ${id}${sharedOutcome !== null ? ' on every machine' : ''}\n`);
   return 0;
 }
 
@@ -1011,7 +1074,7 @@ async function main(argv) {
     if (cmd === 'decide') return await cmdDecide(rest);
     if (cmd === 'record') return await cmdRecord(rest);
     if (cmd === 'status') return cmdStatus(rest);
-    if (cmd === 'forget') return cmdForget(rest);
+    if (cmd === 'forget') return await cmdForget(rest);
     throw new UsageError(cmd === undefined ? 'no command' : `unknown command ${JSON.stringify(cmd)}`);
   } catch (e) {
     if (e instanceof UsageError) {

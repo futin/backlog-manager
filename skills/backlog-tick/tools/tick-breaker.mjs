@@ -129,6 +129,8 @@ export function readTickSettings(file = tickSettingsFile()) {
 //      not reset a streak, and a future one must not either.
 // `since` is the `at` of the OLDEST counted entry (what the `status` line and the board print), `null` when nothing counted. An unparseable `resetAt` is absent.
 // Anything malformed — `recent` not an array, an entry that is not an object — reads as an unparseable `at`, so this never throws.
+// Only THIS machine's `recent` is walked: a failure another machine published on a tracker issue (#835, `BacklogItem.tickOutcome`) skips the item here but
+// never enters `recent`, so it cannot halt a project that has not failed on this machine — a halt is a fact about this machine's ticks.
 export function streakOf(recent, resetAt) {
   const resetMs = atMs(resetAt);
   let streak = 0;

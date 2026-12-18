@@ -126,14 +126,22 @@ async function decide(fx, args = [], opts = {}) {
 }
 
 // The fake API, shaped after orchestrate-test-lib.mjs's: a route is a fixed `{ status?, body }` or a function of the request URL returning one; a string body is
-// served `text/plain`, as the real `/api/items/body` serves Markdown.
+// served `text/plain`, as the real `/api/items/body` serves Markdown. A function route also gets `{ method, body }` — the request body parsed as JSON when it
+// is JSON — so a case can record what a POST sent (#835's tick-outcome comment).
 async function withApi(routes, fn) {
   const server = http.createServer((req, res) => {
-    req.resume();
+    let raw = '';
+    req.on('data', (d) => (raw += d));
     req.on('end', () => {
       const url = new URL(req.url, 'http://127.0.0.1');
       const answer = routes[url.pathname];
-      const resolved = typeof answer === 'function' ? answer(url) : answer;
+      let sent = raw;
+      try {
+        sent = raw === '' ? null : JSON.parse(raw);
+      } catch {
+        sent = raw;
+      }
+      const resolved = typeof answer === 'function' ? answer(url, { method: req.method, body: sent }) : answer;
       if (resolved === undefined) {
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: `no fake route for ${url.pathname}` }));
@@ -2102,4 +2110,153 @@ test('lowRiskAutoMerge on: --dry-run and --peek print the field and take no lock
   assert.equal(fs.existsSync(fx.lockFile), false);
   assert.equal((await decide(fx, ['--dry-run'])).lowRiskAutoMerge, true);
   assert.equal(fs.existsSync(fx.lockFile), false);
+});
+
+// --- #835: a failure another machine published on the issue --------------------------------------------------------------------------------------------
+// Tick records are per machine; a tracker project's queue is shared. So `record … failed` publishes the failure as a `<!-- bm:tick-outcome -->` comment, the
+// server maps the newest one onto the row as `tickOutcome`, and `decide` honours it exactly like a local record — same hash rule, same kind rule.
+
+const TICK_OUTCOME_MARKER = '<!-- bm:tick-outcome -->';
+const SHARED_BODY = '## Cause\n\nc\n\n## Fix\n\nf\n';
+const shared = (over = {}) => ({ outcome: 'failed', kind: 'execute', hash: contentHash(SHARED_BODY), at: ago(MIN), host: 'other@box', ...over });
+
+/** The JSON inside a rendered tick-outcome comment body. */
+function outcomeJson(text) {
+  assert.ok(text.startsWith(`${TICK_OUTCOME_MARKER}\n`), `marker first: ${text}`);
+  return JSON.parse(/```json\s*\n([\s\S]*?)\n```/.exec(text)[1]);
+}
+
+test('tracker: decide skips a tracker item whose shared tickOutcome failed on the same body hash', async (t) => {
+  const fx = project(t, { tracker: true });
+  const pick = (outcome, body = SHARED_BODY) =>
+    withApi(trackerRoutes(fx, [apiItem(fx, 12, { tickOutcome: outcome })], { bodies: { 'gh:futin/x#12': body } }), (port) => decide(fx, ['--dry-run'], { port }));
+  assert.equal((await pick(shared())).verdict, 'idle');
+  // a failed GROOM blocks execute too — that plan was never reviewed
+  assert.equal((await pick(shared({ kind: 'groom' }))).verdict, 'idle');
+  // a forgotten record skips nothing, and nor does a failure with no hash
+  assert.equal((await pick(shared({ outcome: 'forgotten', hash: undefined }))).id, '#12');
+  assert.equal((await pick(shared({ hash: undefined }))).id, '#12');
+  // and the decide wrote nothing: a skip on another machine's failure is no record on this one
+  assert.equal(fs.existsSync(fx.stateFile), false);
+});
+
+test('tracker: decide picks it once the body changes', async (t) => {
+  const fx = project(t, { tracker: true });
+  const routes = trackerRoutes(fx, [apiItem(fx, 12, { tickOutcome: shared() })], { bodies: { 'gh:futin/x#12': SHARED_BODY + 'edited\n' } });
+  assert.equal((await withApi(routes, (port) => decide(fx, ['--dry-run'], { port }))).id, '#12');
+});
+
+test('tracker: a shared failed groom keeps the issue off the groom queue too', async (t) => {
+  const fx = project(t, { tracker: true });
+  const raw = '## Symptom\n\nx\n';
+  const item = apiItem(fx, 4, { groomed: false, tickOutcome: shared({ kind: 'groom', hash: contentHash(raw) }) });
+  const routes = trackerRoutes(fx, [item], { bodies: { 'gh:futin/x#4': raw } });
+  assert.equal((await withApi(routes, (port) => decide(fx, ['--dry-run'], { port }))).verdict, 'idle');
+  const edited = trackerRoutes(fx, [item], { bodies: { 'gh:futin/x#4': raw + 'more\n' } });
+  assert.equal((await withApi(edited, (port) => decide(fx, ['--dry-run'], { port }))).verdict, 'groom');
+});
+
+test('tracker: a shared failure never counts toward this machine\'s breaker streak', async (t) => {
+  const fx = project(t, { tracker: true });
+  const routes = trackerRoutes(fx, [apiItem(fx, 12, { tickOutcome: shared() })], { bodies: { 'gh:futin/x#12': SHARED_BODY } });
+  assert.equal((await withApi(routes, (port) => decide(fx, [], { port }))).verdict, 'idle');
+  const status = await tick(fx, ['status', '--json']);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(JSON.parse(status.stdout).breaker.streak, 0);
+});
+
+/** Tracker routes for `record`/`forget`: the item, its body, and a `/api/items/comment` that records every POST into `posts` and answers `status`. */
+function publishRoutes(fx, posts, { status = 201, items = [apiItem(fx, 12)] } = {}) {
+  return {
+    ...withHealth(fx, { body: { status: 'ok', bootedAt: BOOT_A } }, items),
+    '/api/items/body': { body: SHARED_BODY },
+    '/api/items/comment': (_url, req) => {
+      posts.push(req);
+      return { status, body: status < 300 ? { commentId: 7, url: 'https://github.com/futin/x/issues/12#issuecomment-7' } : { error: 'boom' } };
+    },
+  };
+}
+
+test('tracker: record failed POSTs one tick-outcome comment carrying the hash record stored', async (t) => {
+  const fx = project(t, { tracker: true });
+  takeLock(fx);
+  const posts = [];
+  const r = await recordFailed(fx, publishRoutes(fx, posts));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].method, 'POST');
+  assert.equal(posts[0].body.project, fx.root);
+  assert.equal(posts[0].body.id, '#12');
+  const json = outcomeJson(posts[0].body.body);
+  const rec = readJson(fx.stateFile).items['#12'];
+  assert.deepEqual(
+    { v: json.v, outcome: json.outcome, kind: json.kind, hash: json.hash, reason: json.reason },
+    { v: 1, outcome: 'failed', kind: 'execute', hash: rec.hash, reason: 'boom' },
+  );
+  assert.equal(json.hash, contentHash(SHARED_BODY));
+  assert.equal(typeof json.host, 'string');
+  assert.ok(!Number.isNaN(Date.parse(json.at)), json.at);
+});
+
+test('tracker: a refused publish still exits 0 and says other machines may run it again', async (t) => {
+  const fx = project(t, { tracker: true });
+  takeLock(fx);
+  const posts = [];
+  const r = await recordFailed(fx, publishRoutes(fx, posts, { status: 500 }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(posts.length, 1);
+  assert.match(r.stderr, /tick\.mjs: could not publish the failure of #12 to the tracker \(500\); other machines may run it again/);
+  assert.equal(readJson(fx.stateFile).items['#12'].outcome, 'failed');
+});
+
+test('tracker: record ok and an environment release publish nothing', async (t) => {
+  const fx = project(t, { tracker: true });
+  takeLock(fx);
+  const posts = [];
+  const routes = publishRoutes(fx, posts);
+  const ok = await withApi(routes, (port) => tick(fx, ['record', '#12', 'ok', '--kind', 'execute'], { port }));
+  assert.equal(ok.status, 0, ok.stderr);
+  takeLock(fx);
+  const released = await recordFailed(fx, { ...routes, '/api/health': { body: { status: 'ok', bootedAt: BOOT_B } } });
+  assert.equal(released.status, 0, released.stderr);
+  assert.equal(readJson(fx.stateFile).items['#12'].outcome, 'released');
+  assert.equal(posts.length, 0);
+});
+
+test('tracker: forget with only a shared record posts forgotten and exits 0', async (t) => {
+  const fx = project(t, { tracker: true });
+  const posts = [];
+  const routes = publishRoutes(fx, posts, { items: [apiItem(fx, 12, { tickOutcome: shared() })] });
+  const r = await withApi(routes, (port) => tick(fx, ['forget', '12'], { port }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.id, '#12');
+  const json = outcomeJson(posts[0].body.body);
+  assert.equal(json.outcome, 'forgotten');
+  assert.equal(json.kind, 'execute');
+  assert.equal('hash' in json, false);
+});
+
+test('tracker: forget with neither record exits 1; a refused forgotten post exits 1', async (t) => {
+  const fx = project(t, { tracker: true });
+  const posts = [];
+  const none = await withApi(publishRoutes(fx, posts), (port) => tick(fx, ['forget', '12'], { port }));
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /nothing recorded for #12/);
+  assert.equal(posts.length, 0);
+  const refused = await withApi(publishRoutes(fx, posts, { status: 500, items: [apiItem(fx, 12, { tickOutcome: shared() })] }), (port) =>
+    tick(fx, ['forget', '12'], { port }),
+  );
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /could not clear the shared record of #12/);
+});
+
+test('tracker: forget with a local record and a forgotten shared one posts nothing', async (t) => {
+  const fx = project(t, { tracker: true });
+  assert.equal((await tick(fx, ['record', '12', 'ok', '--kind', 'groom'])).status, 0);
+  const posts = [];
+  const routes = publishRoutes(fx, posts, { items: [apiItem(fx, 12, { tickOutcome: shared({ outcome: 'forgotten', hash: undefined }) })] });
+  const r = await withApi(routes, (port) => tick(fx, ['forget', '12'], { port }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(posts.length, 0);
 });

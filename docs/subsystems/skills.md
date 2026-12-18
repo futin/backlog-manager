@@ -328,6 +328,15 @@ when `record … failed` finds health down or a different `bootedAt`, the API re
 (no hash, so the item is offered again) instead of `failed`. At most once in a row — a second is a `failed` with `environment twice: ` — and it neither counts
 toward the breaker streak nor resets it.
 
+**A tracker failure is published on the issue, so every machine skips it (#835).** `state.json` is per machine and a tracker queue is shared, so a failure
+recorded only locally let every other machine's tick run the same failed item again. `record … failed` with a hash also POSTs a `<!-- bm:tick-outcome -->`
+comment (`renderTickOutcome`, `tick-lib.mjs`: the marker, a fenced `{ v: 1, outcome, kind, hash?, reason, host, at }`, a line of prose) through
+`/api/items/comment`; the server's poller keeps that comment's body (`keepsBody`), `parseTickOutcome` reads it under the one trust rule, and `mapIssue` puts the
+newest one on the row as `tickOutcome: { outcome, kind, hash?, at, host }`. `decide` runs `isSkipped` over it beside the local record — same hash rule, same
+kind rule — and never copies it into `state.json`, so it never reaches the breaker. `forget` posts `forgotten` (no hash, so it skips nothing; the newer comment
+wins) when the row's record is `failed`. A refused publish from `record` warns and keeps the exit; a refused `forgotten` is exit 1. `host` is `BM_MACHINE_NAME`,
+else `<user>@<host>`, `hostIdentity`'s rule, because the comment is public on a public repository.
+
 **Unattended means a gate.** A groom a tick runs lands the plan in the same write as the `plan-review` mark (a label, or a `plan-review: true` frontmatter
 line), and every gate that could execute the item refuses it with `this plan awaits review` until a person removes the mark — `backlog.mjs plan-review <id>
 off`, or delete-and-commit on a files project. A tick's groom never promotes an idea, never rejects, never commits and never asks a question. Why:

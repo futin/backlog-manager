@@ -23,10 +23,14 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   every write a temp file in the same directory plus a `rename`/`link`, never in place. `decide` opens the run-state home read-only, to see a `running` or
   `paused` run, and nothing else: no `run.json`, no control file, no sidecar. The tool is self-contained by the same rule every skill's is: it imports nothing
   from another skill's `tools/`, from `server/` or from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, so every rule it shares with
-  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Four of those twins are also RUN against their
+  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Five of those twins are also RUN against their
   originals, every answer stated by hand (#657): the claim window by `test/guards/claim-window-twin.test.ts`, the execute branch and tree names by
-  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts` and the stale-lock claim by `lock-claim-twin.test.ts` — a change to one
-  copy is a change to every copy. It writes no git either — every git call is a read.
+  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts`, the stale-lock claim by `lock-claim-twin.test.ts` and the tick-outcome
+  comment (#835, `renderTickOutcome` against the server's `parseTickOutcome`) by `tick-outcome-twin.test.ts` — a change to one copy is a change to every copy.
+  It writes no git either — every git call is a read. Its ONE write outside the home is on a tracker project: `record … failed` with a hash POSTs a
+  `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), and `forget` posts `forgotten` when the
+  row's `tickOutcome` is `failed` (exit 1 when that post is refused, or when neither a local nor a shared record exists); `decide` skips an item whose row
+  `tickOutcome` passes `isSkipped`, exactly as for a local record, and never copies it into `state.json`.
   The server reads this directory too (`GET /api/ticks`, the board's Runs › Ticks page) and writes none of it: a Reset is a stamp in `settings/tick.json`, never a
   file here. Why: [invariants.md](docs/subsystems/invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state)
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The home holds one outcome file per PR,
@@ -82,7 +86,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   outcome; an `at` at or before `resetAt` stops it; `ok` stops it; `failed` counts; any other outcome neither counts nor stops. `since` is the oldest counted
   `at`, and halted is `streak >= haltAfter` (`haltAfter` an integer 1–10, default 3, from `tick.json` via `readTickSettings`). Nothing writes a `halted` flag, so
   lowering N below a streak halts at the next `decide` and raising it un-halts; groom and execute failures count together, a `recover`'s `killed at timeout`
-  counts, and `forget <id>` leaves `recent` alone (it is the per-item retry, Reset the per-project one). `decide` checks it as step 3b — after the lock and
+  counts, and `forget <id>` leaves `recent` alone (it is the per-item retry, Reset the per-project one); a failure another machine published on a tracker
+  issue (#835, the row's `tickOutcome`) never enters `recent`, so it skips the item here and never counts. `decide` checks it as step 3b — after the lock and
   `recover` steps, before any API read — and answers `idle`, reason `halted: <streak> failures in a row (halt after <N>) — reset on the board, Runs › Ticks`, so
   a halted project costs one call and no API traffic and the check works with the stack down; a stale lock is still recovered while halted, and an unreadable
   `tick.json` is `idle` too (`<path> unreadable — fix or remove it by hand`), never a default. `status` prints `breaker: N of M failures in a row` or `breaker:

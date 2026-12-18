@@ -105,6 +105,8 @@ On a tracker project the tool may record a `failed` as `released` when the API w
 choose — the tool proves it, and a `released` item is simply offered again; `forget` is still how a person clears any other environment failure.
 A `failed` groom also keeps that item off the execute queue until its content changes, since its plan may be one nobody reviewed; once a person has reviewed
 it, `tick.mjs forget '<id>'` makes the item eligible again.
+On a tracker project a `failed` record is also published on the issue, so every machine's tick skips the item until its body changes, and `forget` clears it
+for every machine; a `could not publish` line from `record` is a warning, not a failure of this step — report it in the final message and carry on.
 A halted project is reset on the board (Runs › Ticks), not by `forget`, which only clears one item.
 
 ## 4. Final message

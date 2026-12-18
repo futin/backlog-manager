@@ -3,7 +3,7 @@ import { bodyHash } from '../../server/src/tracker/poller.service';
 import type { GithubIssue } from '../../server/src/tracker/github.client';
 import { claimsFor, renderClaim, type ParsedClaim, type WriterLookup } from '../../server/src/tracker/claim';
 import { CLAIM_STALE_MS } from '../../shared/types';
-import type { BacklogItem, ClaimRecord, RegistryProject } from '../../shared/types';
+import type { BacklogItem, ClaimRecord, RegistryProject, TickOutcomeRecord } from '../../shared/types';
 
 /**
  * The issue → `BacklogItem` mapping table, spec §5.3, one case per row
@@ -586,5 +586,34 @@ describe('the URN', () => {
     expect(parseUrn('gh:futin/x#0')).toBeNull();
     expect(parseUrn('gh:futin/x#abc')).toBeNull();
     expect(parseUrn('gh:../../etc/passwd#1')).toBeNull();
+  });
+});
+
+// #835 — a tick failure another machine published on the issue rides on the row, so `tick.mjs decide` on THIS machine skips the bytes that already failed.
+describe('tickOutcome', () => {
+  const failed: TickOutcomeRecord = {
+    v: 1,
+    outcome: 'failed',
+    kind: 'execute',
+    hash: 'b'.repeat(64),
+    reason: 'tests red',
+    host: 'me@box',
+    at: '2026-12-18T10:00:00.000Z'
+  };
+
+  it('spreads the record onto the row without its version or reason', () => {
+    const item = mapIssue(issue(), REPO, project, [], NO_WRITERS, false, true, failed)?.item;
+    expect(item).toEqual({ ...BASE, tickOutcome: { outcome: 'failed', kind: 'execute', hash: 'b'.repeat(64), at: failed.at, host: 'me@box' } });
+  });
+
+  it('carries no hash key for a record without one', () => {
+    const { hash: _hash, ...rest } = failed;
+    const item = mapIssue(issue(), REPO, project, [], NO_WRITERS, false, true, { ...rest, outcome: 'forgotten' })?.item;
+    expect(item?.tickOutcome).toEqual({ outcome: 'forgotten', kind: 'execute', at: failed.at, host: 'me@box' });
+  });
+
+  it('has no tickOutcome key with no record', () => {
+    expect('tickOutcome' in (map()?.item ?? {})).toBe(false);
+    expect('tickOutcome' in (mapIssue(issue(), REPO, project, [], NO_WRITERS, false, true, null)?.item ?? {})).toBe(false);
   });
 });
