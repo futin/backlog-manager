@@ -1711,7 +1711,8 @@ button.rail-count { cursor: pointer }
 .jira-tabpanel { min-width: 0 }
 /* The ticket page (Jira detail tabs spec §2.1, `Main.html` `.topbar`): the landed top bar is `JiraCrumbs` (`.jira-crumbs`, whose rules sit after
    `.jira-page-crumbs` below so its look wins) on the left, and `← <origin>`, `Open in Jira ↗` and `Run ▾` on the right, wrapping under the crumbs on a narrow
-   main. `.jira-page-crumbs` and its `b` now style only the pre-issue frame's `Jira / <KEY>`, in --ink3 with the key bold in --ink. The body sits at the main area's width; the tab
+   main. `.jira-page-crumbs` and its `b` now style only the pre-issue frame's `Jira / <KEY>`, in --ink3 with the key bold in --ink. The body sits at the main
+   area's width; the tab
    panes are capped at a readable ~900 px, the builder's single-column measure. `.jira-page-acts` is `Run ▾`'s row, so its popover hangs under the chip. */
 .jira-page { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .jira-page-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0 }
