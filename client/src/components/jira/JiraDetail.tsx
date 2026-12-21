@@ -1,11 +1,12 @@
 import { useId } from 'react';
 
+import { useParentWalk } from '../../hooks/useParentWalk';
 import { useTicketDetail } from '../../hooks/useTicketDetail';
 import type { JiraChildrenIndex } from '../../lib/jira-lanes';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
-import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { Modal } from '../ui/Modal';
+import { JiraCrumbs } from './JiraCrumbs';
 import { JiraRunMenu } from './JiraRunMenu';
 import { JiraTicketBody } from './JiraTicketBody';
 
@@ -19,10 +20,11 @@ import { JiraTicketBody } from './JiraTicketBody';
  * that stack, so the count of dialogs does not change. It passes a `head` and no `facts`: `Modal`'s single shape, one head band over one body at the split
  * shape's width (spec §7.1 keeps today's). The body brought its own strip and tabs, so a second column would only split one reading in two.
  *
- * **The head** holds the crumbs on the left — the type glyph, key and type, the parent as `· in <KEY> <summary>` and the sprint — and on the right
- * `Open full page ↗` (only when the frame was handed `onOpenPage`, which `JiraView` always is: it closes this dialog and opens the ticket page), `Open in Jira ↗` and `Run ▾`; the shell's close
- * sits past them. The parent here is TEXT, not today's link: the link is the strip's `Parent` cell, because the body owns the parent read and its alert
- * line (`useParentRead`), and a second link up here would be a click whose failure has nowhere to be said. `Run ▾` is `JiraRunMenu`, the card's own chip
+ * **The head** holds the Jira-style crumbs on the left (`JiraCrumbs`, `Issue path`: project, parent, this issue, then `· <sprint>` as its children) and on the
+ * right `Open full page ↗` (only when the frame was handed `onOpenPage`, which `JiraView` always is: it closes this dialog and opens the ticket page),
+ * `Open in Jira ↗` and `Run ▾`; the shell's close sits past them. The parent is the crumbs' ONE parent link, a button: the frame owns the walk
+ * (`useParentWalk`, called here and handed to the crumbs and to the body's Agent tab), so a failed parent read says its sentence in a `role="alert"` line UNDER the
+ * head's row — it has a home beside the click, which a link in the strip never did. `Run ▾` is `JiraRunMenu`, the card's own chip
  * (`home="modal"`), its pick handed up as `onRun`; the launch sheet is hosted by `JiraView`, ABOVE this dialog, so Escape closes the sheet alone and the
  * dialog under it on the next press. The link out is the issue's `url` as the SERVER built it, in a new tab with no referrer: the browser never talks to
  * Jira.
@@ -31,7 +33,8 @@ import { JiraTicketBody } from './JiraTicketBody';
  * once, which cannot drift from the heading the reader sees.
  *
  * **Who owns what** (`JiraTicketBody`'s header has the body's half). The FRAME owns the detail read and its re-read; the BODY owns the one `useAction` write
- * guard and its error line, the parent read, the Worktrees read and the tabs — so this file adds no guard of its own. A landed write calls the frame's
+ * guard and its error line, the Worktrees read and the tabs; the FRAME owns the parent read too (`useParentWalk`) — so this file adds no write guard of its
+ * own. A landed write calls the frame's
  * `onWrote(reread)`: the board nudge always (`onWrote`, which bumps `JiraView`'s list), and the detail re-read when `reread` says the write landed for the
  * key still shown (spec §6.1; rulings R7, R8). The status reload is the body's.
  *
@@ -45,7 +48,7 @@ import { JiraTicketBody } from './JiraTicketBody';
  * the last detail that LANDED for this same key is handed down while it is out (R8) — no `loading…` flash, and no strip controls blinking to disabled and
  * back. The held copy is dropped on a key change, so a walk back to an issue (A → B → A) opens on `loading…` like any open.
  *
- * **The walk is `JiraView`'s.** A Children row, a child-live line or the parent link swaps THIS dialog's issue through `onOpenIssue` — never a second
+ * **The walk is `JiraView`'s.** A Children row, a child-live line or the parent crumb swaps THIS dialog's issue through `onOpenIssue` — never a second
  * `Modal`, since Escape has one owner — and `back` is the issue one step up, which the body's heading draws as `← <key>`. Escape still closes the whole
  * dialog: Back is a step, close is leaving. A Children row Cmd-, Ctrl- or middle-clicked is not a step but an exit (spec §2.3): it goes to the ticket page on
  * that child through the same `onOpenPage` as the head's chip, so the walk is left behind with the dialog.
@@ -86,23 +89,14 @@ export function JiraDetail({
   const { detail, failure, reread } = useTicketDetail(issue.key);
   // The detail's copy is the fresher one; the card's is what the crumbs draw until it lands (or for good, when the read fails).
   const src: JiraIssue = detail ?? issue;
-  const parent = src.parent;
+  // The parent crumb's walk (read, busy flag, failure sentence): a landed parent swaps this dialog's issue with the board's index, as a Children row does.
+  const walk = useParentWalk(src, (p) => onOpenIssue(p, childrenOf));
 
   const head = (
     <div className="jira-detail-head">
-      <div className="jira-detail-crumbs">
-        <IssueTypeTile type={src.type} />
-        <span className="jira-detail-key">{src.key}</span>
-        {src.type.name !== '' && <span>{`· ${src.type.name}`}</span>}
-        {/* A stub's parent summary is `''`, so the crumb never ends on a stray space. Text, not a link: see the header. */}
-        {parent !== null && (
-          <span className="jira-detail-crumb-parent">
-            <span className="jira-detail-crumb-in">{'· in '}</span>
-            <span>{[parent.key, parent.summary].filter((p) => p !== '').join(' ')}</span>
-          </span>
-        )}
+      <JiraCrumbs issue={src} label="Issue path" className="jira-detail-crumbs" walk={walk}>
         {src.sprint !== null && src.sprint !== '' && <span>{`· ${src.sprint}`}</span>}
-      </div>
+      </JiraCrumbs>
       {/* The frame's actions, at the head's right edge; `Run ▾` is its own popover's positioning parent (`.jira-run`). */}
       <div className="jira-detail-acts">
         {onOpenPage !== undefined && (
@@ -116,6 +110,12 @@ export function JiraDetail({
         </a>
         <JiraRunMenu issue={issue} home="modal" onPick={onRun} />
       </div>
+      {/* The parent read's failure, the read's own sentence: a full row under the crumbs and actions (`flex-basis: 100%`), so it is read beside the click. */}
+      {walk.error !== null && (
+        <p className="jira-modal-error jira-detail-head-error" role="alert">
+          {walk.error}
+        </p>
+      )}
     </div>
   );
 
@@ -129,6 +129,7 @@ export function JiraDetail({
         back={back}
         onBack={onBack}
         onOpenIssue={onOpenIssue}
+        onOpenParent={walk.open}
         onWrote={(again) => {
           if (again) reread();
           onWrote();

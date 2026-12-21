@@ -463,11 +463,16 @@ export function ticketBodyCases(mount: (f: BodyFixture) => Promise<MountedBody>)
       expect(within(strip()).getByText('Dana Novak')).toBeInTheDocument();
     });
 
-    it('T11: an unassigned ticket reads `unassigned`; sprint and parent are cells, absent when the ticket has none', async () => {
+    it('T11: an unassigned ticket reads `unassigned`; sprint is a cell, absent when the ticket has none, and Parent is never a cell', async () => {
       const bare = { ...ISSUE, assignee: null, sprint: null, parent: null };
       await mount({ issue: bare, detail: detail({ ...bare }) });
       expect(within(strip()).getByText('unassigned')).toBeInTheDocument();
       expect(within(strip()).queryByText('Sprint')).toBeNull();
+      expect(within(strip()).queryByText('Parent')).toBeNull();
+    });
+
+    it('T11: a ticket WITH a parent has no Parent cell either — the link is the frame head\'s crumb', async () => {
+      await mount({});
       expect(within(strip()).queryByText('Parent')).toBeNull();
     });
 
@@ -480,7 +485,7 @@ export function ticketBodyCases(mount: (f: BodyFixture) => Promise<MountedBody>)
         ['demo · pipeline passed', 'green']
       ]);
       expect(within(strip()).getByText('Sprint 40')).toBeInTheDocument();
-      expect(within(strip()).getByRole('button', { name: 'PAY-3 Refund flows' })).toBeInTheDocument();
+      expect(within(strip()).queryByRole('button', { name: /PAY-3/ })).toBeNull();
       await press(pills[1]);
       expect(selected()).toBe('Delivery 2 targets');
       await press(within(strip()).getByRole('button', { name: new RegExp(STATE_LABEL.answer) }));

@@ -278,6 +278,7 @@ function tree(opts: Opts = {}) {
               back={null}
               onBack={jest.fn()}
               onOpenIssue={jest.fn()}
+              onOpenParent={jest.fn()}
               onWrote={jest.fn()}
               onReview={opts.noReview ? undefined : onReview}
               onReviewSkill={opts.noReview ? undefined : onReviewSkill}

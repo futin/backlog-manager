@@ -141,9 +141,15 @@ const storedKey = (): unknown => getJiraTicket().key;
 const main = (): HTMLElement => document.querySelector('main') as HTMLElement;
 const page = (): unknown => JSON.parse(localStorage.getItem(JIRA_PAGE_KEY) ?? 'null');
 const issueReads = (key: string): number => requested.filter((u) => u === `/api/jira/issue/${key}`).length;
-/** The top bar's crumbs, one per element, joined as they read: `Jira / <board> / <parent> / <KEY>`. */
+/**
+ * The top bar's crumbs, one per element, joined as they read: `Jira / <KEY>` pre-issue, `P PAY / PAY-3 / PAY-12` landed. Elements with no text are skipped —
+ * an issue-type tile is a glyph with no words, and an empty join slot would leave a double space.
+ */
 const crumbs = (): string =>
-  [...screen.getByRole('navigation', { name: 'Ticket path' }).children].map((c) => c.textContent ?? '').join(' ');
+  [...screen.getByRole('navigation', { name: 'Ticket path' }).children]
+    .map((c) => c.textContent ?? '')
+    .filter((t) => t !== '')
+    .join(' ');
 const middle = (el: Element): void => {
   fireEvent(el, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
 };
@@ -356,7 +362,7 @@ describe('modifier clicks reach the page from Sessions and from the modal’s Ch
 });
 
 describe('the frame', () => {
-  it('pre-issue: `Jira / PAY-12` and `← Board`, no `Open in Jira ↗` or `Run ▾`, then the full crumbs and actions once the read lands', async () => {
+  it('pre-issue: `Jira / PAY-12` and `← Board`, no `Open in Jira ↗` or `Run ▾`, then the Jira-style crumbs and actions once the read lands', async () => {
     let answer!: () => void;
     details['PAY-12'] = () => new Promise<Response>((resolve) => (answer = () => void ok(detail()).then(resolve)));
     mountSection('ticket', 'PAY-12');
@@ -371,16 +377,43 @@ describe('the frame', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await landed();
-    expect(crumbs()).toBe(`Jira / ${BOARD_NAME} / PAY-3 Refund flows / PAY-12`);
+    expect(crumbs()).toBe('P PAY / PAY-3 / PAY-12');
     expect(screen.getByRole('link', { name: 'Open in Jira ↗' })).toHaveAttribute('href', ISSUE.url);
     expect(screen.getByRole('button', { name: 'Run PAY-12' })).toBeInTheDocument();
   });
 
-  it('draws no board crumb for a ticket that is not on the picked board', async () => {
-    details['PAY-12'] = () => ok(detail({ boards: [] }));
+  it('the landed top bar draws no `Jira` and no board crumb, whatever board is picked', async () => {
+    details['PAY-12'] = () => ok(detail({ boards: [BOARD_ID] }));
     mountSection('ticket', 'PAY-12');
     await landed();
-    expect(crumbs()).toBe('Jira / PAY-3 Refund flows / PAY-12');
+    expect(crumbs()).not.toContain('Jira');
+    expect(crumbs()).not.toContain(BOARD_NAME);
+  });
+
+  it('the parent crumb walks the page up', async () => {
+    details['PAY-3'] = () => ok(detail({ ...ISSUE, key: 'PAY-3', id: '103', url: 'https://acme.atlassian.net/browse/PAY-3', summary: 'Refund flows', parent: null }));
+    mountSection('ticket', 'PAY-12');
+    await landed();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('navigation', { name: 'Ticket path' })).getByRole('button', { name: 'PAY-3' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(crumbs()).toMatch(/PAY-3$/));
+    expect(screen.getByRole('button', { name: 'Back to PAY-12' })).toBeInTheDocument();
+  });
+
+  it('a failed parent read says so under the top bar', async () => {
+    details['PAY-3'] = () => failed(500, 'boom');
+    mountSection('ticket', 'PAY-12');
+    await landed();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('navigation', { name: 'Ticket path' })).getByRole('button', { name: 'PAY-3' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('boom');
+    expect(alert.closest('.jira-page-body')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('T28: `Retry` reads again; `Forget PAY-12` empties the key and goes back to the origin', async () => {
@@ -450,7 +483,7 @@ describe('the walk (§2.3)', () => {
     await waitFor(() => expect(issueReads('PAY-12')).toBe(2));
     expect(await screen.findByText(/could not read the ticket — Jira answered 502/)).toBeInTheDocument();
     expect(screen.getByRole('tablist')).toBeInTheDocument();
-    expect(crumbs()).toBe(`Jira / ${BOARD_NAME} / PAY-3 Refund flows / PAY-12`);
+    expect(crumbs()).toBe('P PAY / PAY-3 / PAY-12');
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 

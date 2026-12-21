@@ -12,8 +12,10 @@ import { ticketSessions, type SessionLink } from './jira-sessions';
  * its project (whose repos decide the gate) and its summary (the branch default's slug). So the parent is read through the one route that gives that,
  * `GET /api/jira/issue/:key`, on demand.
  *
- * **Why the read is shared.** Up to four surfaces ask for the same parent in one open — the Detail's head crumb, its `Parent` fact, its parent-live line and
- * its `Run ▾` — and a board of sub-tasks under one story can put the same parent behind every card's menu. One read per parent key, module-wide: a pending
+ * **Why the read is shared.** Up to three surfaces ask for the same parent in one open — the frames' crumbs (the modal head's and the page's top bar, through
+ * `useParentWalk`), the
+ * Agent tab's parent-live line and the frame's `Run ▾` — and a board of sub-tasks under one story can put the same parent behind every card's menu. One read
+ * per parent key, module-wide: a pending
  * read is JOINED rather than repeated (so a double click, or the link then the menu, is one request), and a landed one is kept while at least one mounted
  * surface holds that key (`retainParent` / `releaseParent`, a count by mount) and dropped when the last lets go — "while the Detail or menu that asked is
  * open" (spec §7), nothing persisted, so a reopen after everything closed reads fresh.
