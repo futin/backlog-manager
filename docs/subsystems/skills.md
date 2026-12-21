@@ -36,11 +36,12 @@ what an absent flag means — works in the tree it starts in and never commits o
 either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit
 carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one
 of the two other skills that write git (groom is the other, below): it works in its own worktree (`.worktrees/execute-<id>` on `execute/<id>`), commits there,
-has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a pull request into `base` with `gh pr create`. It never merges,
+has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a pull request into `base` with `gh pr create` — on a tracker
+project the branch is pushed after each commit, before the review, so a session that takes over a stale claim continues from it (#834). It never merges,
 never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode entirely — inside a run the orchestrator still owns git.
 `base` is the trigger's `--base`, else the remote's default branch (`origin/HEAD`), else `main`. An unknown or doubled `--finish` stops execute rather than
 falling back to either mode.
-In a tracker project nothing is archived: the claim is held through the review, and after the push `backlog.mjs review <id> on` puts the `in-review` label on,
+In a tracker project nothing is archived: the claim is held through the review, and after the last push `backlog.mjs review <id> on` puts the `in-review` label on,
 so every gate reads the open issue as `a PR is open for this item` until the PR merges (the board and the server say `in review, but no open PR references this
 item` while none does; the skills' copies keep the first sentence, reading the label alone) — a `Closes #<n>` merge shuts the issue, and a `Refs #<n>` one into
 the default branch lifts the guard by derivation (#411) while the issue stays open. In a files project a new tree's branch and directory are the guard (#427),

@@ -787,7 +787,11 @@ Finish picker, or typed into a terminal) finishes as a pull request, and it firs
 for: `.worktrees/execute-<id>` on `execute/<id>`, cut from local `<base>` — named so it never collides with the orchestrator's `.worktrees/<id>` /
 `backlog/<id>` — or a linked worktree it starts in that is clean, on a named branch other than `<base>`, with no commits beyond it. That tree holds this item's
 work alone, so `git add -A` there is as safe as in the orchestrator's, for the same reason. In it execute commits, has `backlog-reviewer` review
-`<base>...<branch>` (at most two fix rounds), pushes `-u origin <branch>` and runs `gh pr create --base <base>` — and that is the whole of its git: never to
+`<base>...<branch>` (at most two fix rounds), pushes `-u origin <branch>` and runs `gh pr create --base <base>`. On a tracker project the push comes first:
+since #834 the branch is pushed right after each commit, before the review, because #828's session died mid-review (a usage limit) with its work as local
+commits on one machine, and the machine that retired its stale claim found no branch on the remote and redid the item (~3.46M billable tokens). A session that
+wins a tracker item on a fresh `execute/<id>` tree now reads the remote for that branch (`ls-remote`), merges it, re-runs the item's verification and its own
+full review, and opens the PR only on an `approve`; a files project, which no other machine can claim, keeps review-then-push. That is the whole of its git: never to
 `<base>`, never a force-push, never a merge (the merge is the PR's, done by a person — or by GitHub, when auto-merge was armed below), and never under an
 `[orchestrator-run` marker, where the run owns git and
 the old limit holds unchanged. The mode is a trigger flag, chosen per run, rather than a committed file: a project-wide setting made every hand run a PR run
