@@ -34,6 +34,9 @@ export type StripDeliveryCell =
  * the strip stay the body's (`JiraTicketBody`): the strip only says which was asked for, so the guard still spans every write the body sends, Stop and Unlink
  * included. The `Move to` panel's open state is the one piece of state here — it is this chip's, and nothing outside it reads it.
  *
+ * **No `Parent` cell.** The parent link is the frame head's crumb (`JiraCrumbs`, DESIGN.md §8.9.2), so the strip carries Status, Assignee, Sprint, Delivery, Agent
+ * and Mentions only — a second link up here would be a click whose failure line has no home beside it.
+ *
  * **The `@ N` mention mark** (DESIGN.md §8.9.7; Jira mentions <-> board link, Task 5): the last cell, `Mentions`, after Agent, drawn only when the mark will be
  * (the index holds the key and an opener exists), so an empty cell never shows. It is a `JiraMentionMarkFor`; a press on it is stopped inside `MentionMark`,
  * and `JiraView` answers it by swapping Detail for the mention modal — the strip sits INSIDE Detail, so the press never also opens it.
@@ -50,7 +53,6 @@ export function JiraTicketStrip({
   onMove,
   assignBlock,
   onAssign,
-  parentLink,
   delivery,
   agent,
   onDelivery,
@@ -66,8 +68,6 @@ export function JiraTicketStrip({
   onMove: (transitionId: string) => void;
   assignBlock: string | null;
   onAssign: () => void;
-  /** The body's one parent link element (the walk push), or `null` for a ticket with no parent — the cell is then not drawn. */
-  parentLink: ReactNode;
   delivery: StripDeliveryCell;
   agent: StripAgent;
   /** A Delivery pill's click: the row id to open, or `null` for `+N`, which only selects the tab. */
@@ -127,7 +127,6 @@ export function JiraTicketStrip({
         </Chip>
       </Cell>
       {src.sprint !== null && src.sprint !== '' && <Cell label="Sprint">{src.sprint}</Cell>}
-      {parentLink !== null && <Cell label="Parent">{parentLink}</Cell>}
       {delivery !== null && <Cell label="Delivery">{deliveryValue(delivery, onDelivery)}</Cell>}
       <Cell label="Agent">{agentValue(agent, onAgent)}</Cell>
       {mentioned && (

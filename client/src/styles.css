@@ -1455,7 +1455,7 @@ button.rail-count { cursor: pointer }
 .jira-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0 }
 .jira-detail-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink2) }
 .jira-detail-crumbs .jira-detail-key { font-weight: 600; color: var(--ink) }
-/* The parent link — in the head crumb and as the `Parent` fact's value (spec 2026-11-11-jira-run-on-parent §4.1, `parent-live-line.png`): the comments note's
+/* The parent link — the head crumb's one parent button, drawn by `JiraCrumbs` in the modal and the page (spec 2026-11-11-jira-run-on-parent §4.1, `parent-live-line.png`): the comments note's
    `<KEY> in Jira ↗` look without the arrow, since it navigates inside the board. A button, not an `<a>`: it pushes onto the walk and has no URL. Busy while
    the parent is read — inert, the pointer says so. */
 .jira-detail-parent {
@@ -1463,10 +1463,9 @@ button.rail-count { cursor: pointer }
   text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere
 }
 .jira-detail-parent[aria-busy='true'] { cursor: progress; opacity: .7 }
-/* `· in` and its link as one crumb that keeps them on one line: a button is an atomic inline box, so as plain inline content a long parent summary pushed the
-   whole link under an orphaned `· in` at phone width. As a flex row the link's own text wraps beside the words instead (ui-verify, 375 px). */
-.jira-detail-crumb-parent { display: inline-flex; align-items: baseline; gap: .25em; min-width: 0 }
-.jira-detail-crumb-in { flex: none; white-space: nowrap }
+/* The parent read's failure under the head's row: the head is a wrapping flex row, so a full-width basis puts the line on its own row below the crumbs and the
+   actions instead of squeezing it between them. Its look is `.jira-modal-error`'s. */
+.jira-detail-head-error { flex-basis: 100% }
 .jira-detail-out {
   display: inline-flex; align-items: center; height: 28px; padding: 0 10px;
   border: 1px solid var(--hairline2); border-radius: 9px; font-size: 12px; font-weight: 500; color: var(--ink); text-decoration: none; white-space: nowrap

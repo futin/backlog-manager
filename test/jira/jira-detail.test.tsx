@@ -291,10 +291,11 @@ describe('JiraDetail — the read', () => {
     await screen.findByText(/not/);
 
     expect(screen.getByRole('dialog', { name: 'Refund partial captures' })).toBeInTheDocument();
-    // The type, parent and sprint ride the head's crumbs, as the mock draws them (the flex gap is the space jsdom does not see); the parent and sprint
-    // are facts in the ticket pane too.
-    expect(document.querySelector('.jira-detail-crumbs')).toHaveTextContent('PAY-131· Story· in PAY-120 Refund flows· Sprint 42');
-    expect(fact('Parent')).toHaveTextContent('PAY-120 Refund flows');
+    // The project, parent, key and sprint ride the head's crumbs (the Jira-style path; the flex gap is the space jsdom does not see, so the text is
+    // collapsed); the sprint is a fact in the ticket pane too, and the parent is the crumb alone — the strip's Parent cell is gone.
+    const crumbs = screen.getByRole('navigation', { name: 'Issue path' });
+    expect((crumbs.textContent ?? '').replace(/\s+/g, ' ')).toBe('PPAY/PAY-120/PAY-131· Sprint 42');
+    expect(fact('Parent')).toBeNull();
     expect(fact('Status')).toHaveTextContent('In Review');
     expect(fact('Priority')).toHaveTextContent('High');
     expect(fact('Sprint')).toHaveTextContent('Sprint 42');
@@ -327,7 +328,7 @@ describe('JiraDetail — the frame (Jira detail tabs §7)', () => {
     mount({ onOpenPage: jest.fn() });
     await screen.findByText(/not/);
     expect(within(head()).getByText('PAY-131')).toBeInTheDocument();
-    expect(head().querySelector('.jira-detail-crumbs')).toHaveTextContent('PAY-131· Story· in PAY-120 Refund flows· Sprint 42');
+    expect((within(head()).getByRole('navigation', { name: 'Issue path' }).textContent ?? '').replace(/\s+/g, ' ')).toBe('PPAY/PAY-120/PAY-131· Sprint 42');
     expect(within(head()).getByRole('button', { name: 'Open full page ↗' })).toBeInTheDocument();
     expect(within(head()).getByRole('link', { name: 'Open in Jira ↗' })).toHaveAttribute('href', CARD.url);
     expect(within(head()).getByRole('button', { name: 'Run PAY-131' })).toBeInTheDocument();
@@ -1118,9 +1119,10 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
       expect.arrayContaining(['Reporter', 'Priority', 'Labels', 'Created · updated', 'Repository', 'Session'])
     );
     for (const d of dts) expect(d.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-    // Status, Assignee, Sprint and Parent are the strip's cells since the tabs (spec §1.2), label over value, with no glyph.
+    // Status, Assignee and Sprint are the strip's cells since the tabs (spec §1.2), label over value, with no glyph; the parent is the head crumb's.
     const cells = Array.from(screen.getByRole('group', { name: 'Summary' }).querySelectorAll('dt')).map((d) => d.textContent);
-    expect(cells).toEqual(expect.arrayContaining(['Status', 'Assignee', 'Sprint', 'Parent']));
+    expect(cells).toEqual(expect.arrayContaining(['Status', 'Assignee', 'Sprint']));
+    expect(cells).not.toContain('Parent');
   });
 });
 
@@ -1757,8 +1759,8 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
   const PARENT: JiraIssueDetail = detail({ key: 'P-1', id: '1001', summary: 'S', url: 'https://acme.atlassian.net/browse/P-1', project: { key: 'P', name: 'Parent project' }, parent: null });
   let parentAnswer: () => Response | Promise<Response>;
   const minutesAgo = (m: number): string => new Date(Date.now() - m * 60_000).toISOString();
-  // The one parent link since Task 7: the strip's Parent cell. The head crumb names the parent as text, so the link and its read have one home, the body.
-  const parentLink = (): HTMLElement => within(fact('Parent') as HTMLElement).getByRole('button', { name: 'P-1 S' });
+  // The one parent link: the head crumb's button (`JiraCrumbs`), titled with the parent's summary. Its read and its failure line are the head's too.
+  const parentLink = (): HTMLElement => within(screen.getByRole('navigation', { name: 'Issue path' })).getByRole('button', { name: 'P-1' });
   const alerts = (): string[] => within(modal()).queryAllByRole('alert').map((a) => a.textContent ?? '');
 
   beforeEach(() => {
@@ -1766,16 +1768,17 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     answer = () => (urls[urls.length - 1] === '/api/jira/issue/P-1' ? parentAnswer() : json(detail({ ...SUB })));
   });
 
-  it('names the parent in the head crumb as text and links it in the strip; a double click reads P-1 once and pushes it with the same childrenOf', async () => {
+  it('links the parent in the head crumb; a double click reads P-1 once and pushes it with the same childrenOf', async () => {
     const pending = held();
     parentAnswer = () => pending.promise;
     const index: JiraChildrenIndex = new Map();
     mount({ issue: SUB, childrenOf: index });
     await screen.findByText(/not/);
-    const crumbs = document.querySelector('.jira-detail-crumbs') as HTMLElement;
-    expect(crumbs).toHaveTextContent('PAY-175· Sub-task· in P-1 S· Sprint 42');
-    expect(within(crumbs).queryByRole('button')).toBeNull();
-    expect(within(modal()).getAllByRole('button', { name: 'P-1 S' })).toHaveLength(1);
+    const crumbs = screen.getByRole('navigation', { name: 'Issue path' });
+    expect((crumbs.textContent ?? '').replace(/\s+/g, ' ')).toBe('PPAY/P-1/PAY-175· Sprint 42');
+    expect(crumbs.querySelector('.jira-detail-crumb-in')).toBeNull();
+    expect(parentLink()).toHaveAttribute('title', 'S');
+    expect(within(modal()).getAllByRole('button', { name: 'P-1' })).toHaveLength(1);
     await userEvent.click(parentLink());
     await userEvent.click(parentLink());
     expect(reads('P-1')).toBe(1);
@@ -1792,6 +1795,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     await screen.findByText(/not/);
     await userEvent.click(parentLink());
     await waitFor(() => expect(alerts()).toEqual(['boom']));
+    expect(document.querySelector('.jira-detail-head')).toContainElement(within(modal()).getByRole('alert'));
     expect(onOpenIssue).not.toHaveBeenCalled();
   });
 
@@ -1800,7 +1804,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     answer = () => json(detail({ ...orphan }));
     mount({ issue: orphan });
     await screen.findByText(/not/);
-    expect(within(document.querySelector('.jira-detail-crumbs') as HTMLElement).queryByRole('button', { name: /P-1/ })).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Issue path' })).queryByRole('button')).toBeNull();
     expect(fact('Parent')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Run PAY-175' }));
     expect(screen.queryByRole('group', { name: 'Run on' })).toBeNull();
@@ -1882,7 +1886,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     expect(line).toHaveTextContent('+1 more');
   });
 
-  it('draws the read alert after the write alert, and the next link click clears only the read one', async () => {
+  it('draws the read alert in the head and the write alert under the strip; the next crumb click clears only the read one', async () => {
     parentAnswer = () => json({ error: 'boom' }, { status: 500 });
     post = () => json({ error: 'Jira refused: nope' }, { status: 502 });
     mount({ issue: SUB });
@@ -1890,7 +1894,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     await userEvent.click(parentLink());
     await waitFor(() => expect(alerts()).toEqual(['boom']));
     await userEvent.click(assignChip());
-    await waitFor(() => expect(alerts()).toEqual(['Jira refused: nope', 'boom']));
+    await waitFor(() => expect(alerts()).toEqual(['boom', 'Jira refused: nope']));
     const pending = held();
     parentAnswer = () => pending.promise;
     await userEvent.click(parentLink());

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { setJiraTicketKey, useJiraTicketKey } from '../../hooks/useJiraTicketKey';
 import { usePersistedState } from '../../hooks/usePersistedState';
+import { useParentWalk } from '../../hooks/useParentWalk';
 import { useTicketDetail } from '../../hooks/useTicketDetail';
 import { JIRA_BOARD_KEY, pickBoard } from '../../lib/jira-boards';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
@@ -125,6 +126,9 @@ export function JiraTicketFrame({
   const [storedBoard] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
   const picked = data === null || data.configUnreadable !== null ? null : pickBoard(storedBoard, data.boards);
   const issue: JiraIssue | null = kept;
+  // The parent crumb's walk, called ABOVE the pre-issue early return (rules of hooks): a null issue holds no key and reads nothing. Its failure sentence is not
+  // drawn here yet — the top bar's crumbs take the walk over with the page's own `JiraCrumbs`.
+  const walk = useParentWalk(issue, (p) => issue !== null && onOpenIssue(issue, p));
 
   const leave = (
     <Chip size={28} variant="flat" onClick={onLeave}>
@@ -210,6 +214,7 @@ export function JiraTicketFrame({
           back={back}
           onBack={onBack}
           onOpenIssue={(child) => onOpenIssue(issue, child)}
+          onOpenParent={walk.open}
           onWrote={(again) => {
             if (again) reread();
             onWrote();

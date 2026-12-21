@@ -7,7 +7,6 @@ import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useFetched } from '../../hooks/useFetched';
 import { setJiraDetailTab, useJiraDetailTab, type DetailTab } from '../../hooks/useJiraDetailTab';
 import { useNow } from '../../hooks/useNow';
-import { useParentRead } from '../../hooks/useParentRead';
 import { deliveryTargets, targetRowId, ticketDelivery, UNKNOWN_LINE } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
 import { fetchJiraWorktrees, postJiraWrite, stopJira, unlinkJira, type JiraIssueWriteBodies } from '../../lib/jira-api';
@@ -42,7 +41,8 @@ import { WorktreesFold } from './WorktreesList';
  *   session write also reloads the sessions payload, so the card goes without waiting for the timer.
  * - **The write-error line** (`role="alert"`) under the strip, on every tab — the strip is where the writes are, so the line that answers them sits under it,
  *   whichever pane is open. It clears when the next write leaves and when the key changes (during render, so the new ticket's first frame is clean).
- * - **The parent read** (`useParentRead`) and its own alert line, after the write error: the parent link is a strip cell on both frames.
+ * - **No parent read.** The parent link is the FRAME head's crumb now (`JiraCrumbs`, `useParentWalk`), so its read and its failure line live in the frame; the body
+ *   only forwards `onOpenParent` to the Agent tab's child-live line, whose `Parent` line is the one other place a walk up is offered.
  * - **The Worktrees read** (`GET /api/jira/worktrees`), keyed on the key and on whether a session is live on it — the moments a tree is made or becomes safe
  *   to remove. Liveness is read here, from the sessions the strip already reads, so a frame cannot hand down a list keyed on a different reading of it.
  *
@@ -69,6 +69,7 @@ export function JiraTicketBody({
   back,
   onBack,
   onOpenIssue,
+  onOpenParent,
   onWrote,
   onReview,
   onReviewSkill,
@@ -87,8 +88,10 @@ export function JiraTicketBody({
   /** One step up the walk, or `null` at its start — the heading draws `← <key>` only when there is one. */
   back: JiraIssue | null;
   onBack: () => void;
-  /** A walk step (a Children row, a child-live line, the parent link): the frame swaps its ticket. */
+  /** A walk step down (a Children row, a child-live line): the frame swaps its ticket. The walk UP is `onOpenParent`. */
   onOpenIssue: (issue: JiraIssue, childrenOf: JiraChildrenIndex | null) => void;
+  /** Step up to the parent — the frame's `useParentWalk(...).open`, the same function its head's crumb button calls. The Agent tab's parent line uses it. */
+  onOpenParent: () => void;
   /** A write landed: `reread` asks the frame for a detail re-read (an issue write for the key still shown); the board nudge is the frame's either way. */
   onWrote: (reread: boolean) => void;
   /** The Delivery pane's review button — the frame opens the launch sheet pre-set to a review. Absent, no button draws. */
@@ -112,13 +115,11 @@ export function JiraTicketBody({
   keyRef.current = issue.key;
 
   // Per-ticket state, reset DURING render on a key change (React's "adjust state when a prop changes"), so the swapped-in ticket's first frame carries none
-  // of the last one's: its refusal, its parent-read failure. The open Delivery rows reset the same way, inside `useOpenRows`.
+  // of the last one's: its refusal. The open Delivery rows reset the same way, inside `useOpenRows`.
   const [shownKey, setShownKey] = useState(issue.key);
-  const [parentAskedFor, setParentAskedFor] = useState<string | null>(null);
   if (shownKey !== issue.key) {
     setShownKey(issue.key);
     clearError();
-    setParentAskedFor(null);
   }
 
   const src: JiraIssue = detail ?? issue;
@@ -181,28 +182,6 @@ export function JiraTicketBody({
     select(tabs[to]);
     tabRefs.current[tabs[to]]?.focus();
   };
-
-  // The parent link: one read shared with the frame's `Run ▾` (`useParentRead`), a push onto the walk when it lands for the key still shown. A READ, so
-  // it does not take the write guard.
-  const parent = src.parent;
-  const { read: parentRead, ask: askParent } = useParentRead(parent === null ? null : parent.key);
-  const parentBusy = parentRead.state === 'loading';
-  const parentError = parentRead.state === 'failed' && parentAskedFor === issue.key ? parentRead.error : null;
-  const openParent = (): void => {
-    if (parentBusy) return;
-    const asked = issue.key;
-    setParentAskedFor(asked);
-    void askParent().then((p) => {
-      if (p !== null && keyRef.current === asked) onOpenIssue(p, childrenOf);
-    });
-  };
-  // A stub's parent summary is `''`, so the label never ends on a stray space.
-  const parentLink =
-    parent === null ? null : (
-      <button type="button" className="jira-detail-parent" aria-busy={parentBusy || undefined} aria-disabled={parentBusy || undefined} onClick={openParent}>
-        {[parent.key, parent.summary].filter((p) => p !== '').join(' ')}
-      </button>
-    );
 
   const me = data?.me ?? null;
   const assignBlock = me === null ? 'no identity' : src.assignee?.accountId === me.accountId ? 'already assigned to you' : null;
@@ -280,7 +259,7 @@ export function JiraTicketBody({
       underway={underway}
       now={now}
       busy={busy}
-      onOpenParent={openParent}
+      onOpenParent={onOpenParent}
       onOpenChild={() => onOpenIssue(underway[0].issue, childrenOf)}
       onUnlink={(sessionId) => sessionWrite((key) => unlinkJira(key, sessionId))}
       onStop={(sessionId) => sessionWrite((key) => stopJira(key, sessionId))}
@@ -345,7 +324,6 @@ export function JiraTicketBody({
         onMove={(id) => write('transition', { key: issue.key, transitionId: id })}
         assignBlock={assignBlock}
         onAssign={() => write('assign', { key: issue.key })}
-        parentLink={parentLink}
         delivery={deliveryCell}
         agent={stripAgent({ links: liveLinks, starting }, ended.length, now)}
         onDelivery={(row) => {
@@ -357,12 +335,6 @@ export function JiraTicketBody({
       {writeError !== null && (
         <p className="jira-modal-error" role="alert">
           {writeError}
-        </p>
-      )}
-      {/* The parent read's own failure — after the write error, so both show and neither hides the other. */}
-      {parentError !== null && (
-        <p className="jira-modal-error" role="alert">
-          {parentError}
         </p>
       )}
       <div className="jira-tabs" role="tablist" aria-label="Ticket sections">

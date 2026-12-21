@@ -280,6 +280,7 @@ function tree(opts: Opts = {}) {
               back={opts.back ?? null}
               onBack={onBack}
               onOpenIssue={onOpenIssue}
+              onOpenParent={jest.fn()}
               onWrote={onWrote}
               onRun={jest.fn()}
             />
