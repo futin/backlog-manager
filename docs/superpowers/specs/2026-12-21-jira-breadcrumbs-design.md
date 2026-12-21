@@ -25,7 +25,9 @@ type] PARENT / [type] KEY` — on both surfaces, so a ticket reads the way it do
 - The project crumb does not link anywhere (user's ruling): there is no in-app project page, and a Jira project URL would be a second link out built outside the
   server's `url` — the browser never builds a Jira link (DESIGN.md §8.9).
 - No project avatar image (the browser never talks to Jira) — the project tile is a letter tile.
-- The mention modal (`JiraMentionModal`) keeps its own head; it shows a mention, not the ticket body, and shares only the `.jira-detail-crumbs` class.
+- The mention modal (`JiraMentionModal`) keeps its own head; it shows a mention, not the ticket body. It wears `.jira-detail-head`, `.jira-detail-crumbs` and
+  `.jira-detail-key` (`JiraMentionModal.tsx:216-219`; the key's weight is the rule `.jira-detail-crumbs .jira-detail-key`, `styles.css:1457`), so all three
+  rules stay as they are; so does `.jira-page-crumbs`, which the page's pre-issue frame still wears (`styles.css:1718-1719`).
 - No Cmd/Ctrl/middle-click exit on the parent crumb (the Children rows have one; adding it here is a separate ask).
 - The ticket page's pre-issue frame (`Jira / <KEY>`, no issue landed yet) is unchanged — no project, type or parent is known there.
 
@@ -51,9 +53,15 @@ type] PARENT / [type] KEY` — on both surfaces, so a ticket reads the way it do
 
 ### The crumb line (`JiraCrumbs`, new, `client/src/components/jira/`)
 
-`<nav aria-label="Ticket path">`, flex-wrap, 12 px, `--ink2`, gap 6 px — the modal crumbs' type scale today. In order:
+ONE element: `JiraCrumbs` renders the `<nav>` itself (flex-wrap, 12 px, `--ink2`, gap 6 px — the modal crumbs' type scale today) and takes the frame's layout
+class as a `className` prop and its accessible name as a `label` prop; there is no second wrapper. The page passes `label="Ticket path"` (today's name, which
+`test/jira/jira-ticket-page.test.tsx:146,232,253,506` and `test/ui/deep-link-app.test.tsx:153-206` use as the "ticket page is on screen" detector inside
+`<main>` — `Modal` does not portal, so the modal must NOT carry that name); the modal passes `label="Issue path"`. A trailing `children` slot draws after the
+issue crumb, inside the nav — the modal's `· <sprint>` goes there. In order:
 
-1. **Project**: a letter tile (first character of `issue.project.key`) in the 18 px radius-5 neutral tile `IssueTypeTile` draws (`--strip-hi`, `--ink2`), then
+1. **Project**: a letter tile (first character of `issue.project.key`) in the 18 px radius-5 neutral tile `IssueTypeTile` draws (`--strip-hi`, `--ink2`) —
+   a new `components/ui/` component (e.g. `ProjectTile`) that wears `.ui-issue-type` with no `data-tone`, never a page-local copy of that look
+   (`.claude/rules/board.md`, "every look more than one surface draws has one home in `components/ui/`", guarded by `test/guards/one-home.test.ts:153`), then
    `issue.project.key` as text. `title` on both is `issue.project.name` (omitted when empty). Plain text, no link. *My call*: neutral tile, not the red the
    exploration mock used — red is the bug tone in this design (§8.9.1), and every project would read as one.
 2. `/` (`aria-hidden`, `--ink3`-ish separator).
@@ -66,14 +74,18 @@ The modal appends `· <sprint>` after the issue (kept from today, sprint non-nul
 `· in … summary` text go — the type name is the tile's `title`, the summary the parent button's `title`. The page drops `Jira /` and the board-name crumb
 (`onPicked`, `pickBoard`), and with them the page's only use of the board pick for the crumb (the pick may still be read for anything else; the builder checks).
 
-Both crumb components (the modal's `.jira-detail-crumbs` block and the page's `.jira-page-crumbs` nav) are replaced by `JiraCrumbs`; the wrapping element keeps
-whatever class its frame lays out by.
+Both crumb blocks (the modal's `.jira-detail-crumbs` div and the page's `.jira-page-crumbs` nav) are replaced by `JiraCrumbs`, which receives that same class
+through `className`, so the frame's layout rule still applies to the one element.
 
 ### The parent walk (`useParentWalk`, new hook)
 
-Takes the issue shown and the frame's walk step (`onOpenIssue`-shaped callback). Moves, unchanged in behaviour, what `JiraTicketBody` does today
-(`JiraTicketBody.tsx` ~185–205): `useParentRead(parent?.key ?? null)`, the `parentAskedFor` stamp, the key ref check so an answer for a ticket the reader has
-walked away from is dropped, busy while `loading`, and the failure sentence shown only for the key it was asked on. Returns `{ open, busy, error }`.
+Takes the issue shown as `JiraIssue | null` and the frame's walk step (`onOpenIssue`-shaped callback). `JiraTicketFrame` returns early on the pre-issue frame
+(`issue === null`, `JiraTicketPage.tsx:127,135`), so it calls the hook ABOVE that return with `null`; with `null` the hook holds no key, reads nothing and returns
+no error, and the pre-issue frame draws no failure line. Moves, unchanged in behaviour, what `JiraTicketBody` does today: `useParentRead(parent?.key ?? null)`,
+the `parentAskedFor` stamp and its during-render reset on a key change (`JiraTicketBody.tsx:114-122` — without it a parent failure redraws after a walk
+A → B → A, since the shared read keeps its failed state per key), its own key ref so an answer for a ticket the reader has walked away from is dropped
+(`JiraTicketBody.tsx:111-112`, `185-205`), busy while `loading`, and the failure sentence shown only for the key it was asked on. Returns
+`{ open, busy, error }`. The body keeps its own `keyRef` and key-change reset for the write-error line.
 
 - `JiraDetail` calls it with `JiraView`'s walk (`onOpenIssue(p, childrenOf)`); `JiraTicketFrame` with the page's walk (`onOpenIssue(issue, p)`, as the body's
   `onOpenIssue` wrapper does today).
@@ -83,22 +95,24 @@ walked away from is dropped, busy while `loading`, and the failure sentence show
 
 ### The failure line
 
-`<p role="alert">` with today's wording, drawn by the frame: in the modal as a full-width row at the end of the head (`flex-basis: 100%`), in the page under
+`<p role="alert">` with today's wording — the read's own sentence, no prefix (`JiraTicketBody.tsx:190,363-367`); the mock's `could not open <KEY> — …`
+prefix is illustrative and does NOT ship — drawn by the frame: in the modal as a full-width row at the end of the head (`flex-basis: 100%`), in the page under
 the top bar. It is the same sentence the strip's alert line draws today, just moved. The body's write-error line stays under the strip.
 
 ### Docs
 
-- `.claude/DESIGN.md` §8.9.2: the strip line naming `Parent` (~line 735), and "The parent link and the parent-live line" (~line 779), which says the link is
+- `.claude/DESIGN.md` §8.9.2: the modal's head-crumbs paragraph (~lines 708-709) and the ticket page's top-bar paragraph (~lines 715-716), both describing
+  today's shapes; the strip line naming `Parent` (~line 735), and "The parent link and the parent-live line" (~line 779), which says the link is
   drawn twice and its failure sits under the strip — now one crumb button and a line under the head / top bar.
 - Header comments of `JiraDetail`, `JiraTicketPage`, `JiraTicketBody` (the "who owns what" paragraphs and the "parent here is TEXT" paragraph, now wrong) and
   `JiraTicketStrip`.
 
 ## Left to the builder
 
-- Whether `useParentWalk` lives in `hooks/` or beside the frames; whether `JiraCrumbs` lives in `components/jira/` or `components/ui/` (CLAUDE.md: a look two
-  surfaces draw has one home in `components/ui/` — both callers are Jira frames, so `components/jira/` is the expected home; pick and say why).
+- Whether `useParentWalk` lives in `hooks/` or beside the frames; whether `JiraCrumbs` lives in `components/jira/` or `components/ui/` (`.claude/rules/board.md`: a look
+  more than one surface draws has one home in `components/ui/` — both callers are Jira frames, so `components/jira/` is the expected home; pick and say why).
 - The exact test reshuffle: the crumb and `Parent`-cell assertions in `test/jira/jira-detail.test.tsx`, `test/jira/jira-ticket-page.test.tsx`,
-  `test/jira/jira-ticket-body.test.tsx`, `test/jira/jira-parent.test.tsx` and `test/helpers/ticket-body-cases.ts` (all four name `useParentRead`, `parentLink`
-  or the `Parent` cell today).
+  `test/jira/jira-ticket-body.test.tsx`, `test/jira/jira-parent.test.tsx`, `test/helpers/ticket-body-cases.ts` (these name `useParentRead`, `parentLink`
+  or the `Parent` cell today) and `test/ui/deep-link-app.test.tsx` (reads the page's `Ticket path` nav, whose name stays).
 - The page's pre-issue frame keeps `Jira / <KEY>`; if the builder finds the crumb component can draw it cleanly from the key alone, that is fine, but the
   output must stay as it is.
