@@ -3482,6 +3482,7 @@ test('pr-mode §6 pushes a tracker branch before review', () => {
   assert.ok(section.includes('heartbeat <id>'), 'pr-mode §6 no longer heartbeats before its push')
   assert.ok(/tracker project/i.test(section), 'pr-mode §6 no longer scopes the early push to a tracker project')
   assert.ok(section.includes('files project pushes nothing'), 'pr-mode §6 no longer says a files project pushes nothing before §8')
+  assert.ok(section.includes('-m "Execute-Base: <base>"'), 'pr-mode §6 commits no longer carry the Execute-Base trailer the takeover checks')
 })
 
 // The same reason for every fix commit: a fix round left local is a fix round the next machine redoes.
@@ -3497,7 +3498,9 @@ test('pr-mode §3 takes over a pushed execute branch', () => {
   const section = prModeSection('## 3. Pick an item')
   const RULES = [
     ['ls-remote --exit-code --heads origin refs/heads/execute/<id>', 'the remote is read for a pushed execute branch'],
-    ['merge --no-edit FETCH_HEAD', 'the pushed branch is merged into the fresh tree'],
+    ['--no-edit FETCH_HEAD', 'the pushed branch is merged into the fresh tree'],
+    ['merge -m "<subject>"', 'the takeover merge carries §6’s subject, so a merge commit never titles the PR (#838 review F1)'],
+    ["grep -vxF '<base>'", 'a pushed branch not cut from this base is refused before the merge (#838 review F2)'],
     ['merge --abort', 'a takeover conflict is aborted, never resolved'],
     ['Continued from origin/execute/<id>', 'the Outcome names the branch the session continued from'],
     ['reused tree', 'a reused tree is never taken over'],

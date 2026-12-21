@@ -167,7 +167,7 @@ redoing work another machine had already done. Run this right after `start <id>`
 tree is a **new** tree §2 cut on `execute/<id>`. A reused tree is never taken over: its branch has another name, so no other machine could have pushed to it,
 and there is nothing on the remote to find.
 
-1. Read the remote for the branch:
+1. Read the remote for the branch (make `<tmp>` first, the way §5 does — every failure below writes its reason there):
 
    ```bash
    git -C <tree> ls-remote --exit-code --heads origin refs/heads/execute/<id>
@@ -176,11 +176,32 @@ and there is nothing on the remote to find.
    - Exit `2` — no such branch: today's flow, nothing else changes.
    - Exit `0` — a pushed branch exists: take it over, below.
    - Any other exit (no network, an auth failure) — fail closed. The remote this session must later push to cannot be read, and guessing "no branch" would
-     redo work that may be sitting there. Write the reason to `<tmp>/outcome.md` (make `<tmp>` now, the way §5 does),
+     redo work that may be sitting there. Write the reason to `<tmp>/outcome.md`,
      `comment <id> --body <tmp>/outcome.md`, plain `stop <id>`, remove what §2 cut by
      its rule in "A refusal before any work leaves nothing behind" (the branch still has no commits beyond `<base>`), and end with a `failed:` line.
-2. Take it over: `git -C <tree> fetch origin refs/heads/execute/<id>`, then `git -C <tree> merge --no-edit FETCH_HEAD`. The tree sits at `<base>` with nothing
-   of its own, so the result is the pushed work plus the current base, and a later push of it is a fast-forward of the remote branch — never a force.
+2. Fetch it and prove it was cut from THIS `<base>` before merging anything:
+
+   ```bash
+   git -C <tree> fetch origin refs/heads/execute/<id>
+   git -C <tree> log --format='%(trailers:key=Execute-Base,valueonly,separator=%x2C)' <base>..FETCH_HEAD | grep -vxF '<base>'
+   ```
+
+   Every commit this flow makes on `execute/<id>` carries an `Execute-Base: <base>` trailer (§6, each fix round, the takeover merge below), so the second
+   command prints nothing for a branch cut from this `<base>`. It prints a line — another base's name, or an empty line for a commit with no trailer — when
+   the dead session ran with another `--base` (a tick on `develop`, this one on `main`: every commit `develop` has beyond `main` sits in that range), or the
+   branch holds commits this flow did not make. Merging that would ride another base's work into this PR, reviewed as this item's change and perhaps
+   auto-merged. So any line printed fails closed, the way step 1's unreadable remote does: the reason and the printed lines to `<tmp>/outcome.md`, `comment`,
+   plain `stop <id>`, §2's cleanup, a `failed:` line. A branch pushed before the trailer existed is refused the same way — a person decides what it is.
+   Then merge, with §6's subject so a merge commit never becomes the PR's title (§8 takes the title from `HEAD`'s subject, and git's default
+   `Merge branch …` fails a PR-title rule such as this repo's `ci / pr-title`):
+
+   ```bash
+   git -C <tree> merge -m "<subject>" -m "Execute-Base: <base>" --no-edit FETCH_HEAD
+   ```
+
+   `<subject>` is the subject §6 would write for this item. A fast-forward makes no merge commit and `HEAD` is the dead session's own §6-shaped commit. The
+   tree sat at `<base>` with nothing of its own, so the result is the pushed work plus the current base, and a later push of it is a fast-forward of the
+   remote branch — never a force.
 3. A merge conflict: read the conflicting paths first (`git -C <tree> diff --name-only --diff-filter=U`), then `git -C <tree> merge --abort`. Never resolve it
    here — that is a person's call on two pieces of work, not a mechanical step. Write the branch and those paths to `<tmp>/outcome.md` (made as in step 1),
    `comment <id> --body <tmp>/outcome.md`, plain `stop <id>`, remove what §2 cut
@@ -235,8 +256,11 @@ so `git add -A` can never commit a file this flow writes there.
 
 ```bash
 cd <tree> && git status --short
-cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: <one sentence from the Outcome>"
+cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: <one sentence from the Outcome>" -m "Execute-Base: <base>"
 ```
+
+The `Execute-Base: <base>` trailer goes on every commit this flow makes on the branch, fix rounds included: it is how §3's takeover proves a pushed branch
+was cut from the base it is about to merge into, and the line costs nothing on a files project.
 
 **Tracker project: push right after the commit, before §7.** Then, still in `<tree>`:
 
@@ -297,7 +321,7 @@ measured: groups re-reviewed for wording fixes cost #828's fix round ~199k billa
 §8 forwards them to the person in the PR body. Run the two pre-review checks over what the fix changed; **re-run the
 Outcome's verification commands** and append a `### Fix loop <n>` record — what changed and their real output — under `## Outcome` (files: the item file in
 `<tree>`; tracker: `<tmp>/outcome.md`, rewriting `<tmp>/item.md` from it). Commit again in `<tree>` (`git add -A`, a conventional subject naming the
-round). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
+round, the same `Execute-Base: <base>` trailer as §6). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
 upstream §6 set), a rejected or denied push handled as §6 says; a files project's fix commits stay local until §8. Then review again with the next `<k>` through the procedure's re-review branch: `scope --previous <the latest manifest>`
 (`<tmp>/review-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest reports to `merge` as `--carried`.
 

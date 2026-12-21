@@ -790,7 +790,8 @@ work alone, so `git add -A` there is as safe as in the orchestrator's, for the s
 `<base>...<branch>` (at most two fix rounds), pushes `-u origin <branch>` and runs `gh pr create --base <base>`. On a tracker project the push comes first:
 since #834 the branch is pushed right after each commit, before the review, because #828's session died mid-review (a usage limit) with its work as local
 commits on one machine, and the machine that retired its stale claim found no branch on the remote and redid the item (~3.46M billable tokens). A session that
-wins a tracker item on a fresh `execute/<id>` tree now reads the remote for that branch (`ls-remote`), merges it, re-runs the item's verification and its own
+wins a tracker item on a fresh `execute/<id>` tree now reads the remote for that branch (`ls-remote`), merges it only when every commit's
+`Execute-Base:` trailer names its own base (a branch cut from another base fails closed), re-runs the item's verification and its own
 full review, and opens the PR only on an `approve`; a files project, which no other machine can claim, keeps review-then-push. That is the whole of its git: never to
 `<base>`, never a force-push, never a merge (the merge is the PR's, done by a person — or by GitHub, when auto-merge was armed below), and never under an
 `[orchestrator-run` marker, where the run owns git and
