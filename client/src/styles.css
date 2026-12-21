@@ -1723,6 +1723,12 @@ button.rail-count { cursor: pointer }
 .jira-page-pre { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .jira-page-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2) }
 .jira-page-failed p { margin: 0 }
+/* JiraCrumbs (§8.9.2, Jira breadcrumbs spec) — the one crumb line the modal head and the ticket page share. Declared AFTER `.jira-page-crumbs` on purpose: that
+   rule has the same specificity and sets `--ink3` and `baseline`, so a `.jira-crumbs` rule earlier in the sheet would lose to it on the page. The frame's own
+   class adds placement only. */
+.jira-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink2) }
+.jira-crumbs-sep { color: var(--ink3) }
+.jira-crumbs-key { font-weight: 600; color: var(--ink) }
 /* The Ticket pane (spec §1.4): the description and a 340 px Details pane, stacked under 700 px. */
 .jira-ticket-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; min-width: 0 }
 @media (max-width: 700px) { .jira-ticket-grid { grid-template-columns: minmax(0, 1fr) } }
@@ -5141,6 +5147,8 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 .ui-issue-type > svg { stroke: currentColor }
 .ui-issue-type[data-tone="bug"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }
 .ui-issue-type[data-tone="story"] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
+/* ProjectTile — the project key's first letter in the neutral tile (§8.9.1, §8.9.2): no glyph, so the size and weight are the letter's own. */
+.ui-issue-type[data-kind="project"] { font-size: 11px; font-weight: 600; line-height: 1 }
 /* PriorityPill — 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. Where it sits is the composer's. */
 .ui-prio {
   display: inline-flex; align-items: center; gap: 3px; flex: none; height: 18px; padding: 0 8px; border-radius: 999px;

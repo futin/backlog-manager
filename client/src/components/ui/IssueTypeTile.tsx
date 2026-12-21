@@ -23,3 +23,21 @@ export function IssueTypeTile({ type, hidden = false }: { type: JiraIssueType | 
     </span>
   );
 }
+
+/**
+ * ProjectTile — a Jira project as the same 18 px neutral tile, its key's first letter in place of a type glyph (.claude/DESIGN.md §8.9.1, §8.9.2).
+ *
+ * It lives beside `IssueTypeTile` and wears the same `.ui-issue-type` class, so the tile look has one home and design guard 7's family list needs no new entry;
+ * `data-kind="project"` is only the letter's own size and weight. The browser never talks to Jira, so there is no project avatar image to draw: the letter is
+ * the whole mark. No `data-tone` — a project has no bug/story tint. The project's name is the hover `title` when there is one (a board that knows a project
+ * only by key carries the key as its name, so a non-empty name is the only case worth a tooltip). An empty key draws nothing rather than an empty box.
+ * Always `aria-hidden`: the key text beside the tile already names the project.
+ */
+export function ProjectTile({ project }: { project: { key: string; name: string } }) {
+  if (project.key === '') return null;
+  return (
+    <span className="ui-issue-type" data-kind="project" title={project.name !== '' ? project.name : undefined} aria-hidden="true">
+      {project.key.charAt(0)}
+    </span>
+  );
+}
