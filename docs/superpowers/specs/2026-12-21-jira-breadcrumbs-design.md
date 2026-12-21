@@ -74,8 +74,11 @@ The modal appends `· <sprint>` after the issue (kept from today, sprint non-nul
 `· in … summary` text go — the type name is the tile's `title`, the summary the parent button's `title`. The page drops `Jira /` and the board-name crumb
 (`onPicked`, `pickBoard`), and with them the page's only use of the board pick for the crumb (the pick may still be read for anything else; the builder checks).
 
-Both crumb blocks (the modal's `.jira-detail-crumbs` div and the page's `.jira-page-crumbs` nav) are replaced by `JiraCrumbs`, which receives that same class
-through `className`, so the frame's layout rule still applies to the one element.
+Both crumb blocks (the modal's `.jira-detail-crumbs` div and the page's `.jira-page-crumbs` nav) are replaced by `JiraCrumbs`. The shared look — flex-wrap,
+`align-items: center`, gap 6 px, 12 px `--ink2`, the issue key at 600 `--ink` — lives in a rule on `JiraCrumbs`' OWN class (e.g. `.jira-crumbs`), never on
+the frame's: `.jira-page-crumbs` is `--ink3` and `baseline` (`styles.css:1718`) and the key weight today is `.jira-detail-crumbs .jira-detail-key`
+(`styles.css:1457`), which would not match on the page. The frame's `className` contributes placement only (`min-width`, its slot in the head / top bar), so
+the two surfaces cannot drift; `.jira-page-crumbs` and `.jira-detail-crumbs` keep their rules for the pre-issue frame and the mention modal.
 
 ### The parent walk (`useParentWalk`, new hook)
 
@@ -95,8 +98,8 @@ A → B → A, since the shared read keeps its failed state per key), its own ke
 
 ### The failure line
 
-`<p role="alert">` with today's wording — the read's own sentence, no prefix (`JiraTicketBody.tsx:190,363-367`); the mock's `could not open <KEY> — …`
-prefix is illustrative and does NOT ship — drawn by the frame: in the modal as a full-width row at the end of the head (`flex-basis: 100%`), in the page under
+`<p role="alert">` with today's wording — the read's own sentence, no prefix (`JiraTicketBody.tsx:190,363-367`; the mock shows a placeholder for it) —
+drawn by the frame: in the modal as a full-width row at the end of the head (`flex-basis: 100%`), in the page under
 the top bar. It is the same sentence the strip's alert line draws today, just moved. The body's write-error line stays under the strip.
 
 ### Docs
