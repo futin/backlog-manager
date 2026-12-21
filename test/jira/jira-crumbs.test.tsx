@@ -6,6 +6,7 @@ import '@testing-library/jest-dom';
 
 import { JiraCrumbs } from '../../client/src/components/jira/JiraCrumbs';
 import type { JiraIssue, JiraParentRef } from '../../shared/types';
+import { daysAgoStamp } from '../helpers/dates';
 
 /*
   JiraCrumbs (Jira breadcrumbs spec, DESIGN.md §8.9.2): the one crumb line the Jira modal and the ticket page both draw — project tile and key, the parent
@@ -30,8 +31,8 @@ function issue(over: Partial<JiraIssue> = {}): JiraIssue {
     subtasks: 0,
     labels: [],
     sprint: null,
-    created: '2026-01-01T00:00:00.000Z',
-    updated: '2026-01-01T00:00:00.000Z',
+    created: daysAgoStamp(3),
+    updated: daysAgoStamp(1),
     resolved: null,
     ...over,
   } as JiraIssue;
