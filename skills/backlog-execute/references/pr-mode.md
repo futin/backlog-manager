@@ -5,7 +5,8 @@ never opens it, and neither does a session under an `[orchestrator-run` marker: 
 read there.
 
 In `pr` mode execute works the item in a worktree that holds this item's work and nothing else, and on verified success commits it, has
-`backlog-manager:backlog-reviewer` review the commit, pushes the branch and opens one PR into the base. It never merges — a person (or GitHub) does that, and
+`backlog-manager:backlog-reviewer` review the commit, pushes the branch and opens one PR into the base — on a tracker project it pushes the branch right after
+each commit, before the review, and still opens the PR only once the review approves (#834, §6). It never merges — a person (or GitHub) does that, and
 `backlog-orchestrate` stays the only skill that merges into a base. With `--auto-merge` it arms GitHub auto-merge on that PR and waits for GitHub to merge it
 (§8, last; `references/auto-merge.md`) — still GitHub's merge, never this skill's. It never asks "should I push / open a PR?": the trigger already answered
 that, and asking is the exact step this mode exists to remove.
@@ -153,14 +154,88 @@ without one. A guarded no-op when the link or the directory already exists, so i
 
 (For a reused tree `<root>` is the main working tree, `git worktree list --porcelain | sed -n '1s/^worktree //p'`, as above.)
 
-## 3. Pick an item, refusal gate, mark in progress, dispatch, verify — unchanged
+## 3. Pick an item, refusal gate, mark in progress, dispatch, verify — unchanged, plus the tracker takeover
 
 All of it as SKILL.md says, inside `<tree>`. The "item absent from this tree → refuse" rule now also catches an item groomed but never committed — which is
 correct: say to commit the groom first, then remove what §2 cut. An item carrying `inReview: true` is refused by the gate in either mode with
 `a PR is open for this item`, naming the PR when it can.
 
+**Tracker: take over a pushed `execute/<id>` after winning the claim.** Since #834 a tracker session pushes its branch right after every commit (§6), so a
+session that died mid-review — a usage limit, a crash — leaves its work on the remote rather than as local commits on one machine. The session that wins the
+item next (the dead one's claim went stale and `start` retired it) continues from that branch instead of redoing the item: #828 lost ~3.46M billable tokens
+redoing work another machine had already done. Run this right after `start <id>` succeeds and before dispatch, and only when the project is a tracker AND the
+tree is a **new** tree §2 cut on `execute/<id>`. A reused tree is never taken over: its branch has another name, so no other machine could have pushed to it,
+and there is nothing on the remote to find.
+
+1. Read the remote for the branch (make `<tmp>` first, the way §5 does — every failure below writes its reason there):
+
+   ```bash
+   git -C <tree> ls-remote --exit-code --heads origin refs/heads/execute/<id>
+   ```
+
+   - Exit `2` — no such branch: today's flow, nothing else changes.
+   - Exit `0` — a pushed branch exists: take it over, below.
+   - Any other exit (no network, an auth failure) — fail closed. The remote this session must later push to cannot be read, and guessing "no branch" would
+     redo work that may be sitting there. Write the reason to `<tmp>/outcome.md`,
+     `comment <id> --body <tmp>/outcome.md`, plain `stop <id>`, remove what §2 cut by
+     its rule in "A refusal before any work leaves nothing behind" (the branch still has no commits beyond `<base>`), and end with a `failed:` line.
+2. Fetch it with the remote's `<base>`, and prove it was cut from THIS `<base>` before merging anything:
+
+   ```bash
+   git -C <tree> fetch origin <base> execute/<id>
+   git -C <tree> rev-list origin/execute/<id> --not <base> origin/<base> \
+     | while read c; do git -C <tree> log -1 --format=%B "$c" | grep -qxF 'Execute-Base: <base>' || echo "$c"; done
+   ```
+
+   Every commit this flow makes on `execute/<id>` carries an `Execute-Base: <base>` line (§6, each fix round, the takeover merge below), so the second
+   command prints nothing for a branch cut from this `<base>`. It prints the sha of each commit without that exact line — which is every commit another base
+   has beyond this one when the dead session ran with another `--base` (a tick on `develop`, this one on `main`), and any commit this flow did not make.
+   Merging that would ride another base's work into this PR, reviewed as this item's change and perhaps auto-merged. So any sha printed fails closed, the way
+   step 1's unreadable remote does: the reason and the printed shas to `<tmp>/outcome.md`, `comment`, plain `stop <id>`, §2's cleanup, a `failed:` line. A
+   branch pushed before the line existed is refused the same way — a person decides what it is. The line is read from each commit's whole message, never
+   through git's trailer parsing: git reads trailers from the last paragraph only, and a `Co-Authored-By:` paragraph a session appends after it would hide it and
+   refuse every legitimate takeover. The fetch updates `origin/<base>` and `origin/execute/<id>` (a configured remote's default refspec does), and the range
+   excludes `origin/<base>` as well as `<base>` because a tick never pulls: on a machine whose `<base>` trails the remote's, `<base>..origin/execute/<id>`
+   would hold the base's own newer commits, none with the line, and refuse for the wrong reason.
+
+   Then prove this tree's `<base>` holds the point the pushed branch was cut from:
+
+   ```bash
+   git -C <tree> merge-base --is-ancestor "$(git -C <tree> merge-base origin/<base> origin/execute/<id>)" <base>
+   ```
+
+   Exit `1` means this machine's `<base>` is behind the dead session's: merging would carry the base's newer commits into this branch, and §7's review —
+   which diffs from `merge-base(<base>, HEAD)` — would review them as this item's change. Fail closed the same way, with the reason
+   `<base> is behind origin/<base> — pull <base> in the main checkout`: the tick records it as the environment's fault, and a person pulls and runs
+   `tick.mjs forget`. Then merge, with §6's subject so a merge commit never becomes the PR's title (§8 takes the title from `HEAD`'s subject, and git's
+   default `Merge branch …` fails a PR-title rule such as this repo's `ci / pr-title`):
+
+   ```bash
+   git -C <tree> merge -m "<subject>" -m "Execute-Base: <base>" --no-edit origin/execute/<id>
+   ```
+
+   `<subject>` is the subject §6 would write for this item. A fast-forward makes no merge commit and `HEAD` is the dead session's own §6-shaped commit. The
+   tree sat at `<base>` with nothing of its own, so the result is the pushed work plus the current base, and a later push of it is a fast-forward of the
+   remote branch — never a force.
+3. A merge conflict: read the conflicting paths first (`git -C <tree> diff --name-only --diff-filter=U`), then `git -C <tree> merge --abort`. Never resolve it
+   here — that is a person's call on two pieces of work, not a mechanical step. Write the branch and those paths to `<tmp>/outcome.md` (made as in step 1),
+   `comment <id> --body <tmp>/outcome.md`, plain `stop <id>`, remove what §2 cut
+   (after the abort the branch is back at `<base>`, so the cleanup's `rev-list --count` rule still holds), and end with a `failed:` line.
+4. Merged: run the item's verification exactly as SKILL.md defines it — the plan's verification commands, `## Done when`'s fenced commands, `## Verify`.
+   Nothing the dead session claimed is trusted: its Outcome was a local temp file and is gone with it.
+   - Green → skip dispatch. §5 writes the Outcome as usual, its first line `Continued from origin/execute/<id> at <sha>`, the sha `origin/execute/<id>` held when fetched. §6 commits only if
+     the tree has changes (normally none) and pushes whatever the merge added — a merge commit; a fast-forward adds nothing — and §7 runs its own full
+     review (`mode: full`, the review counter from `1`, the fix rounds from `0`).
+   - Red → dispatch as usual, the work starting from this branch: check each plan step against what the branch already holds and do only what is missing or
+     broken. The Outcome's first line is the same `Continued from …` line, and the rest of the flow is unchanged.
+5. The final message and the PR body's Outcome each carry that one line, the branch and the sha the session continued from.
+
+A taking-over session that stops for good leaves the branch for the next one in turn, and the loop is bounded elsewhere: a tick records the stop `failed` and
+publishes it on the issue (#836), so other machines' ticks skip the item until its content changes.
+
 **Tracker: heartbeat across everything below.** A claim reads stale after 15 minutes without one, and a review loop easily crosses that. Run
-`heartbeat <id>` before §6's commit, before every reviewer dispatch, right after every verdict, and before §8's push. A refused heartbeat means another
+`heartbeat <id>` before §6's commit, before every reviewer dispatch, right after every verdict, and before every push (§6's, each fix round's and §8's). A
+refused heartbeat means another
 session has taken the item: stop right there — commit nothing more, push nothing — and report the branch and the tree. Nothing is lost at either point:
 before §6 the work sits uncommitted in `<tree>`, after it the work is committed on the branch.
 
@@ -196,8 +271,26 @@ so `git add -A` can never commit a file this flow writes there.
 
 ```bash
 cd <tree> && git status --short
-cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: <one sentence from the Outcome>"
+cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: <one sentence from the Outcome>" -m "Execute-Base: <base>"
 ```
+
+The `Execute-Base: <base>` line goes on every commit this flow makes on the branch, fix rounds included, exactly as written and on a line of its own: it is
+how §3's takeover proves a pushed branch was cut from the base it is about to merge into, and the line costs nothing on a files project. An attribution
+paragraph (`Co-Authored-By: …`) may follow it — §3 reads the whole message, not git's trailer block, so nothing after the line can hide it.
+
+**Tracker project: push right after the commit, before §7.** Then, still in `<tree>`:
+
+```bash
+cd <tree> && node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" heartbeat <id>
+cd <tree> && git push -u origin <branch>
+```
+
+A claim goes stale after 15 minutes without a heartbeat, and a review loop easily outlasts a session that dies inside it (a usage limit, a crash); the machine
+that then takes the item continues from this pushed branch (§3's takeover) instead of redoing it from scratch, which is what #828's run did (#834). A files
+project pushes nothing before §8: no other machine can claim its item, so there is no one to hand the branch to, and its order stays commit → review → push.
+The PR still waits for §7's `approve` either way. A push the remote rejects, or one the permission layer denies, follows §8's "When a step is refused": no
+PR has been opened, so it is §7's release. Never force, in any spelling — `--force`, `--force-with-lease`, `-f`, a `+` refspec: a rejected push here is how a
+session that lost its claim finds out (§3), and forcing would overwrite the work of the session that won it.
 
 `git add -A` is safe here for the reason it is safe in the orchestrator's tree: §2 guarantees the tree holds this item's work and nothing else. Read
 `git status --short` first anyway, and make every path in it this item's work: delete a file this session wrote only for verification, and **stop on any
@@ -229,25 +322,35 @@ report path. That stdout is the review's whole result: never read a report into 
 inside the same turn, and never end a turn waiting on one: a board-dispatched session is `claude -p` and exits when its turn ends.
 
 - **`"verdict":"approve"`** → §8.
-- **`merge` prints `"verdict":"incomplete"` after the procedure's one coverage retry, or `scope` prints `"files":0`** → **do not push.** An incomplete review
+- **`merge` prints `"verdict":"incomplete"` after the procedure's one coverage retry, or `scope` prints `"files":0`** → **open no PR.** An incomplete review
   proved nothing about the files it names, and an empty diff means the commit holds no change to publish. Report it the way §4 reports a failure: what is
-  uncovered (or that the diff is empty), the report path, the tree and the branch. Tracker: comment and release as the "Do not push" paragraph below does.
+  uncovered (or that the diff is empty), the report path, the tree and the branch. Tracker: comment and release as the "open no PR" paragraph below does.
 - **`scope` or `merge` exits `1`, so the procedure hands back its stderr line instead of a verdict** (a bad `--review-*` flag, an unreadable manifest, a git
-  failure) → **do not push.** No verdict is not an `approve`, and a review dispatched outside the procedure to stand in for it is not one either. Report it
-  the way §4 reports a failure: the line the procedure handed back, the tree and the branch. Tracker: comment and release as the "Do not push" paragraph
+  failure) → **open no PR.** No verdict is not an `approve`, and a review dispatched outside the procedure to stand in for it is not one either. Report it
+  the way §4 reports a failure: the line the procedure handed back, the tree and the branch. Tracker: comment and release as the "open no PR" paragraph
   below does.
 - **`"verdict":"fix"`** → a fix round, below.
 
-**`"verdict":"fix"` → a fix round, at most two.** Fix exactly what the findings name; run the two pre-review checks over what the fix changed; **re-run the
+**`"verdict":"fix"` → a fix round, at most two.** Fix exactly the Critical/Important lines `merge`'s stdout printed — never a Minor in a fix round. A
+Minor's fix touches a file whose group may already have approved, `scope --previous` re-runs every group a fix touched, and that re-review is the cost #834
+measured: groups re-reviewed for wording fixes cost #828's fix round ~199k billable tokens. Minors never enter this session's context (procedure.md §3);
+§8 forwards them to the person in the PR body. Run the two pre-review checks over what the fix changed; **re-run the
 Outcome's verification commands** and append a `### Fix loop <n>` record — what changed and their real output — under `## Outcome` (files: the item file in
 `<tree>`; tracker: `<tmp>/outcome.md`, rewriting `<tmp>/item.md` from it). Commit again in `<tree>` (`git add -A`, a conventional subject naming the
-round), then review again with the next `<k>` through the procedure's re-review branch: `scope --previous <the latest manifest>`
+round, the same `Execute-Base: <base>` line as §6). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
+upstream §6 set), a rejected or denied push handled as §6 says; a files project's fix commits stay local until §8. Then review again with the next `<k>` through the procedure's re-review branch: `scope --previous <the latest manifest>`
 (`<tmp>/review-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest reports to `merge` as `--carried`.
 
-**Do not push** when verification is red after a fix (commit nothing more), or when the review after the second fix round still says `fix`. Report it the way
+When verification is red after a fix (commit nothing more), or the review after the second fix round still says `fix` → **open no PR.** Report it the way
 §4 reports a failure: what failed, the findings, the report paths, the tree and the branch, and the §8 commands for the person who decides the findings are
-wrong. Tracker: post the Outcome — the reason it stopped included — with `comment <id> --body <tmp>/outcome.md`, then release with a plain `stop <id>`;
-nothing was pushed, so there is nothing for a label to guard.
+wrong.
+
+"Open no PR", in each of the three stops above, means: no `gh pr create`, no `review <id> on`, and no further push. A files project has pushed nothing. A
+tracker project's branch is already on the remote — §6's push and every fix round's — and it stays there for the next session to continue from (§3's
+takeover). Tracker: before posting, make `<tmp>/outcome.md` say what the next session inherits — the pushed branch, `origin/execute/<id>` (or the reused
+tree's `origin/<branch>`), and every open Critical/Important finding line from the last `merge` stdout, copied verbatim — and the reason it stopped. Then
+post it with `comment <id> --body <tmp>/outcome.md` and release with a plain `stop <id>`. No `in-review` label: no PR exists for it to point at, and the label
+would keep the next session off the very branch it is meant to continue.
 
 ## 8. Push, open the PR, hand a tracker item to the label
 
@@ -256,8 +359,10 @@ cd <tree> && git push -u origin <branch>
 cd <tree> && gh pr create --base <base> --title "$(git log -1 --format=%s)" --body-file <tmp>/pr.md
 ```
 
-`<branch>` is the tree's branch — `execute/<id>`, or the reused tree's own. **Never force-push**, in any spelling. A push the remote rejects stops here and is reported with git's own words — nothing after it runs
-except the tracker release in §7's shape (comment, plain `stop`), because there is still no pushed work to guard.
+`<branch>` is the tree's branch — `execute/<id>`, or the reused tree's own. On a tracker project §6 and every fix round already pushed it, so this push
+(after its `heartbeat <id>`) normally reports it up to date — run it anyway, as the check that nothing was left behind. **Never force-push**, in any
+spelling. A push the remote rejects stops here and is reported with git's own words — nothing after it runs except the tracker release in §7's shape
+(comment, plain `stop`), because no PR exists for a label to guard; what a tracker project pushed earlier stays on the remote for the next session.
 
 The PR body, written to `<tmp>/pr.md`:
 
@@ -269,6 +374,17 @@ The PR body, written to `<tmp>/pr.md`:
 - the Outcome summary — what was done, the verification command and the lines of its output that show it passing, the `Contract sweep:` and `Red proof:`
   lines, and the `Verify <n>:` lines (or `Verify: none on item`);
 - the review verdict, the number of fix rounds, and the one-line summary of every Critical/Important finding the rounds fixed — never a local report path;
+- when the final `merge` stdout's `minor` is greater than `0`: a `## Minor findings (not fixed)` section holding the merged report's `## Minor` entries inside
+  `<details><summary><n> Minor findings</summary>` … `</details>`, `<n>` that count. A fix round fixes no Minor (§7), so this is how they reach the person.
+  Copy them by shell, never by reading the report into context (procedure.md §3), with `<report>` the merged report path the last review handed back:
+
+  ```bash
+  { printf '## Minor findings (not fixed)\n\n<details><summary>%s Minor findings</summary>\n\n' <n>
+    sed -n '/^## Minor$/,/^## /{/^## /d;p;}' <report>
+    printf '\n</details>\n\n'; } >> <tmp>/pr.md
+  ```
+
+  `minor` `0` → no section;
 - tracker only: `Closes #<n>` when `<base>` is the repository's default branch, otherwise `Refs #<n>` — GitHub only auto-closes from a PR into the default
   branch. The default branch is `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` with its `origin/` prefix stripped (it prints `origin/main`,
   which never equals a `<base>` of `main`; §1's `<base>` fallback strips it the same way), else
@@ -296,8 +412,8 @@ undoes nothing** — the comment and the release still run — and the final mes
 
 - **The permission layer refuses a `git add`, `git commit`, `git push` or `gh` call** (a denial, as opposed to a rejection by the remote): stop the git and
   `gh` steps right there. Never retry it another way — another command, a wrapper shell, the API. Whatever is done stays done (a local commit stays
-  committed). **A denial stops only those steps; a tracker item's `backlog.mjs` steps still run, in the shape the push decides.** Before a successful push —
-  a denied `add`, `commit` or `push` — that is §7's release: the reason it stopped goes into `<tmp>/outcome.md`, then `comment <id> --body <tmp>/outcome.md`
+  committed). **A denial stops only those steps; a tracker item's `backlog.mjs` steps still run, in the shape the push decides.** Before §8's push succeeded —
+  a denied `add`, `commit` or `push`, at §6, in a fix round or here — that is §7's release: the reason it stopped goes into `<tmp>/outcome.md`, then `comment <id> --body <tmp>/outcome.md`
   and a plain `stop <id>`. After one — a denied `gh` — it is §8's sequence, `review <id> on`, `comment`, `stop <id> --keep-started`, exactly as when `gh` is
   missing. The final message lists the exact remaining git and `gh` commands, in order, to run by hand — and, when the push is among them, `review <id> on`
   right after it, because nothing guards pushed work until the label is on. The board's spawn permissions are not this skill's to change.
@@ -371,11 +487,12 @@ The design spec (`docs/superpowers/specs/2026-10-21-execute-pr-mode-design.md`) 
 - **Decision 5, reuse a clean worktree** — a linked worktree with no uncommitted change and no commits beyond the base is reused on its own branch; anything
   else gets a new tree from the base (§2).
 - **Decision 6, review before push** — the reviewer reviews the committed diff, Critical/Important findings are fixed in a bounded loop, and the PR body
-  summarises the verdict (§7, §8).
+  summarises the verdict (§7, §8). Since #834 a tracker project pushes before the review — after each commit, so a session that dies mid-review leaves its
+  work on the remote for the next one (§3, §6) — the PR still waits for an `approve`, and a fix round fixes no Minor; the PR body forwards them instead.
 - **Decision 7, verification fails** — nothing committed, nothing pushed, no PR; the tree is left and named (§4).
 - **Decision 8, the tracker issue closes when the PR merges** — no archive, the claim held through review and push, then comment and release, no `move` (§5,
   §8).
-- **Decision 9, the `in-review` label guards a tracker item while its PR is open** — added after a successful push, read by every gate, removed by the merge
+- **Decision 9, the `in-review` label guards a tracker item while its PR is open** — added after §8's push, read by every gate, removed by the merge
   or by the person (§3, §8, §9); since #411 also lifted, without a write, once the latest closed referencing PR merged into the default branch and none is open.
 
 And the calls the spec made itself: the mode is read once and never re-read in the new tree (§1); commands reach the tree by `cd`, never a new flag (§2); a

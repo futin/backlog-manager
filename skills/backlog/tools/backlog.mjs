@@ -3838,7 +3838,7 @@ export async function main(argv) {
   }
 
   // `review <id> on|off` — the in-review guard's writer (execute `pr` mode, spec decision 9). `on` adds the issue's `in-review` label, which every gate
-  // reads as "a PR is open for this item": execute runs it right after a successful push, so pushed work waiting on a reviewer is never executed twice.
+  // reads as "a PR is open for this item": execute runs it right after the push that opens its PR (§8), so pushed work waiting on a reviewer is never executed twice.
   // `off` is the person's way out when a PR closes WITHOUT merging, or targets a non-default base, and leaves the label on an open issue.
   //
   // Tracker-only: the guard is a label, and a files project has nothing to carry it (its nearest guard is a new tree's execute branch or directory, #427). The

@@ -3457,19 +3457,104 @@ test('pr-mode §7 follows the review procedure', () => {
   assert.ok(!raw.includes('it diffs `<base>...<branch>`'), 'pr-mode.md describes the reviewer dispatch itself again')
 })
 
-// An incomplete review and an empty diff are both "nothing was proven", and a push after either would publish unreviewed work.
-test('pr-mode §7 does not push on incomplete coverage or an empty diff', () => {
+// An incomplete review and an empty diff are both "nothing was proven", and a PR after either would offer unreviewed work for merge. Since #834 a tracker
+// branch is already on the remote by then, so the stop is "open no PR", not "do not push": the pushed commits stay for the next session to continue from.
+test('pr-mode §7 opens no PR on incomplete coverage or an empty diff', () => {
   const section = prModeSection('## 7. Review')
   assert.ok(section.includes('"verdict":"incomplete"'), 'pr-mode §7 no longer names the incomplete verdict')
   assert.ok(section.includes('"files":0'), 'pr-mode §7 no longer names the empty-diff scope result')
-  assert.ok(/do not push/i.test(section), 'pr-mode §7 no longer says do not push')
+  assert.ok(/open no PR/i.test(section), 'pr-mode §7 no longer says open no PR')
 })
 
-// review.mjs exiting 1 hands the session an error line and no verdict; without its own branch nothing stopped §8 from pushing an unreviewed commit.
-test('pr-mode §7 does not push when scope or merge exits 1', () => {
+// review.mjs exiting 1 hands the session an error line and no verdict; without its own branch nothing stopped §8 from opening a PR on an unreviewed commit.
+test('pr-mode §7 opens no PR when scope or merge exits 1', () => {
   const section = prModeSection('## 7. Review')
   assert.ok(section.includes('`scope` or `merge` exits `1`'), 'pr-mode §7 no longer has a branch for scope or merge exiting 1')
-  assert.ok(/exits `1`[^→]*→ \*\*do not push\.\*\*/.test(section), 'pr-mode §7 no longer refuses the push when scope or merge exits 1')
+  assert.ok(/exits `1`[^→]*→ \*\*open no PR\.\*\*/.test(section), 'pr-mode §7 no longer refuses the PR when scope or merge exits 1')
+})
+
+// #834: a session that died mid-review (#828, a usage limit) left its work as local commits on one machine, and the machine that retired the stale claim
+// redid the item from scratch. A tracker branch is pushed right after each commit, so whoever wins the claim next can continue from it. A files project has
+// no cross-machine claim and keeps pushing only in §8.
+test('pr-mode §6 pushes a tracker branch before review', () => {
+  const section = prModeSection('## 6. Commit')
+  assert.ok(section.includes('git push -u origin <branch>'), 'pr-mode §6 no longer pushes the branch right after the commit')
+  assert.ok(section.includes('heartbeat <id>'), 'pr-mode §6 no longer heartbeats before its push')
+  assert.ok(/tracker project/i.test(section), 'pr-mode §6 no longer scopes the early push to a tracker project')
+  assert.ok(section.includes('files project pushes nothing'), 'pr-mode §6 no longer says a files project pushes nothing before §8')
+  assert.ok(section.includes('-m "Execute-Base: <base>"'), 'pr-mode §6 commits no longer carry the Execute-Base trailer the takeover checks')
+})
+
+// The same reason for every fix commit: a fix round left local is a fix round the next machine redoes.
+test('pr-mode §7 pushes each tracker fix commit', () => {
+  const section = prModeSection('## 7. Review')
+  assert.ok(section.includes('git push origin <branch>'), 'pr-mode §7 no longer pushes a tracker fix commit')
+  assert.ok(section.includes('heartbeat <id>'), 'pr-mode §7 no longer heartbeats before a fix-commit push')
+})
+
+// The other half of the early push: the session that wins a stale claim reads the remote for `execute/<id>` and merges it, instead of starting over.
+// A failure to read the remote fails closed, a conflict is never resolved here, and a reused tree (another branch name) is never taken over.
+test('pr-mode §3 takes over a pushed execute branch', () => {
+  const section = prModeSection('## 3. Pick an item')
+  const RULES = [
+    ['ls-remote --exit-code --heads origin refs/heads/execute/<id>', 'the remote is read for a pushed execute branch'],
+    ['--no-edit origin/execute/<id>', 'the pushed branch is merged into the fresh tree'],
+    ['merge -m "<subject>"', 'the takeover merge carries §6’s subject, so a merge commit never titles the PR (#838 review F1)'],
+    ["grep -qxF 'Execute-Base: <base>'", 'a pushed branch not cut from this base is refused before the merge (#838 review F2)'],
+    ['fetch origin <base> execute/<id>', 'the takeover fetches the remote base too, so a stale local base does not read as another base (#838 review F4)'],
+    ['--not <base> origin/<base>', 'the base check excludes the remote base as well as the local one (#838 review F4)'],
+    ['merge-base --is-ancestor', 'a local base behind the pushed branch’s fork point fails closed with a pull reason (#838 review F4)'],
+    ['merge --abort', 'a takeover conflict is aborted, never resolved'],
+    ['Continued from origin/execute/<id>', 'the Outcome names the branch the session continued from'],
+    ['reused tree', 'a reused tree is never taken over'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `pr-mode §3 lost the takeover rule: ${rule} (${needle})`)
+  }
+  // #838 review F3: git parses trailers from the last paragraph only, so a `Co-Authored-By:` paragraph after `-m "Execute-Base: <base>"` hides it from
+  // `%(trailers:…)` and every legitimate takeover would fail closed. The check reads the body line instead.
+  assert.ok(!section.includes('%(trailers:'), 'pr-mode §3 checks Execute-Base by trailer parsing, which an attribution paragraph after it defeats')
+})
+
+// #838 review F5: the `review` write-route paragraph said the label goes on "right after a successful push, PR or not". Since #834 a tracker branch is
+// pushed at §6 and after every fix round while the claim is still held, and the label goes on only after §8's push — a session reading the old sentence
+// would label an early push and block the takeover the push exists for.
+test('invariants.md puts the in-review label after the PR push, not any push', () => {
+  const doc = fs.readFileSync(fileURLToPath(new URL('../../../docs/subsystems/invariants.md', import.meta.url)), 'utf8')
+  assert.ok(!doc.includes('right after a successful push, PR or not'), 'invariants.md still labels every push in-review')
+  assert.ok(doc.includes('after §8’s push'), 'invariants.md no longer says the in-review label goes on after §8’s push')
+})
+
+// Pushing earlier means pushing more often, and the race with a session that lost its claim is settled by the remote rejecting a non-fast-forward — which
+// holds only while nothing in the file ever forces.
+test('pr-mode never force-pushes', () => {
+  const raw = fs.readFileSync(PR_MODE_MD, 'utf8')
+  const forced = raw.split('\n').filter((line) => /git push[^\n]*(--force|--force-with-lease|\s-f\b|\s\+)/.test(line))
+  assert.deepEqual(forced, [], 'pr-mode.md has a git push line that forces')
+  assert.ok(raw.includes('Never force-push'), 'pr-mode.md no longer says never force-push')
+})
+
+// #834: a Minor fixed in a fix round touches a file whose group already approved, `scope --previous` re-runs that group, and #828 paid ~199k billable tokens
+// re-reviewing wording fixes. A fix round fixes the Critical/Important lines `merge` printed and nothing else.
+test('pr-mode §7 fixes no Minor in a fix round', () => {
+  const section = prModeSection('## 7. Review')
+  assert.ok(section.includes('never a Minor'), 'pr-mode §7 no longer keeps Minors out of a fix round')
+  assert.ok(!section.includes('Fix exactly what the findings name'), 'pr-mode §7 fixes every finding again, Minors included')
+})
+
+// The Minors a fix round skips still reach the person: §8 copies them into the PR body by shell, only when `merge` counted any.
+test('pr-mode §8 forwards open Minors to the PR body', () => {
+  const section = prModeSection('## 8. Push, open the PR')
+  assert.ok(section.includes('## Minor findings (not fixed)'), 'pr-mode §8 no longer forwards the open Minors to the PR body')
+  assert.ok(section.includes('<details>'), 'pr-mode §8 no longer folds the forwarded Minors into a details block')
+  assert.ok(section.includes('`minor`'), 'pr-mode §8 no longer conditions the Minor section on merge’s minor count')
+})
+
+// A tracker session that stops for good leaves its pushed branch on the remote; the Outcome comment says where, so the next session or a person knows what
+// it inherits.
+test('pr-mode §7 stop names the pushed branch', () => {
+  const section = prModeSection('## 7. Review')
+  assert.ok(section.includes('origin/execute/<id>'), 'pr-mode §7 no longer names the pushed branch in a tracker stop')
 })
 
 test('pr mode reuses only a clean linked worktree on a named branch that is not the base', () => {

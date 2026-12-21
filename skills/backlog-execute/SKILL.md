@@ -167,8 +167,8 @@ session to.
 **`## Outcome` goes into a temp file and becomes a comment**, on both paths and in the same words either way:
 
 - **Archiving** — **no `move`, in either finish mode: this skill never closes a tracker issue.** Closing it is what tells every machine that the work is
-  on the remote, and an execute session never pushes to the default branch. In `pr` mode `references/pr-mode.md` §5 and §8 hold the claim through review and
-  push, and the PR's merge closes the issue. In `in-place` mode the work exists only in this tree, so write the Outcome to a temp file, then, in this order:
+  on the remote, and an execute session never pushes to the default branch. In `pr` mode `references/pr-mode.md` §5-§8 hold the claim through push, review and
+  PR — the branch is pushed after each commit, before the review (#834) — and the PR's merge closes the issue. In `in-place` mode the work exists only in this tree, so write the Outcome to a temp file, then, in this order:
 
   ```bash
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" review <id> on
