@@ -13,7 +13,7 @@ import { IssueTypeTile, ProjectTile } from '../ui/IssueTypeTile';
  * The project is plain text, not a link: the browser never builds a Jira URL. The parent is a button because stepping to it pushes onto the walk and there is no
  * URL to follow; `walk.busy` marks it `aria-busy` and `aria-disabled` while the parent read is out, so a second click is visibly inert. An off-board parent's
  * stub (`type: null`, `summary: ''`) draws no tile and no `title` — a guessed glyph or an empty tooltip would state a fact nobody has. `children` draw last, inside
- * the nav, for whatever a frame appends to the path (the page's sprint, say).
+ * the nav, for whatever a frame appends to the path (the modal's sprint, say).
  */
 export function JiraCrumbs({
   issue,
