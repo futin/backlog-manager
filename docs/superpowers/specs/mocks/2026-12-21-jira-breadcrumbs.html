@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jira breadcrumbs — picked option C</title>
+<style>
+body{margin:0;padding:24px;background:#f4f4f3;font-family:'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#131313}
+h1{font-size:16px;font-weight:600;margin:0 0 4px}
+p.note{font-size:12px;color:#6b6b6b;margin:0 0 20px;max-width:900px}
+.case{margin:0 0 18px}
+.lb{font-size:12px;font-weight:600;color:#6b6b6b;margin:0 0 6px}
+.sur{background:#fff;border:1px solid #eaeae8;border-radius:10px;padding:10px 12px;display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;max-width:960px}
+.cr{display:flex;align-items:center;gap:6px;font-size:12px;color:#525252;flex-wrap:wrap;min-width:0}
+.k{font-weight:600;color:#131313}
+.sl{color:#b3b3b3}
+.ln{padding:0;border:0;background:none;font:inherit;color:#306c0f;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.ln[aria-busy=true]{cursor:progress;opacity:.7}
+.ty{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:#f2f2f1;color:#525252;flex:none}
+.ty svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pj{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:#f2f2f1;color:#525252;font-size:11px;font-weight:600;flex:none}
+.ac{margin-left:auto;display:flex;gap:8px}
+.ch{font-size:12px;border:1px solid #dcdcda;border-radius:9px;height:28px;display:inline-flex;align-items:center;padding:0 10px;color:#131313;white-space:nowrap}
+.alert{flex-basis:100%;font-size:12px;color:#b03b28;margin:0}
+.st{display:flex;gap:18px;font-size:12px;color:#6b6b6b;margin-top:6px;max-width:960px}
+.st i{font-style:normal;color:#131313}
+</style>
+</head>
+<body>
+<h1>Jira breadcrumbs — option C (picked 2026-12-21)</h1>
+<p class="note">Spec: <code>docs/superpowers/specs/2026-12-21-jira-breadcrumbs-design.md</code>. Light theme (daylight). The project tile is the neutral tile here — the
+exploration mock drew it red only to look like Jira. Hovering the parent crumb shows its summary; hovering a type tile shows the type name.</p>
+
+<div class="case">
+<p class="lb">Modal head — issue with a parent</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj" title="Timify">T</span><span title="Timify">TIMIFY</span><span class="sl">/</span>
+    <span class="ty" title="Epic"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></span><button class="ln" title="Payments revamp">TIMIFY-28297</button><span class="sl">/</span>
+    <span class="ty" title="Task"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 12l2 2 4-4"/></svg></span><span class="k">TIMIFY-30292</span>
+    <span style="color:#6b6b6b">· Sprint 48</span>
+  </nav>
+  <div class="ac"><span class="ch">Open full page ↗</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+</div>
+<div class="st"><span>Status <i>In progress</i></span><span>Assignee <i>Andreja</i></span><span>Session <i>—</i></span><span style="color:#b3b3b3">(no Parent cell)</span></div>
+</div>
+
+<div class="case">
+<p class="lb">Modal head — parent read failed (the line the strip's Parent cell used to own, now under the crumbs)</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj" title="Timify">T</span><span>TIMIFY</span><span class="sl">/</span>
+    <span class="ty" title="Epic"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></span><button class="ln">TIMIFY-28297</button><span class="sl">/</span>
+    <span class="ty" title="Task"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 12l2 2 4-4"/></svg></span><span class="k">TIMIFY-30292</span>
+  </nav>
+  <div class="ac"><span class="ch">Open full page ↗</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+  <p class="alert" role="alert">could not open TIMIFY-28297 — &lt;the server's sentence&gt;</p>
+</div>
+</div>
+
+<div class="case">
+<p class="lb">Modal head — parent read in flight (busy, inert)</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj">T</span><span>TIMIFY</span><span class="sl">/</span>
+    <span class="ty"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></span><button class="ln" aria-busy="true">TIMIFY-28297</button><span class="sl">/</span>
+    <span class="ty"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 12l2 2 4-4"/></svg></span><span class="k">TIMIFY-30292</span>
+  </nav>
+  <div class="ac"><span class="ch">Open full page ↗</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+</div>
+</div>
+
+<div class="case">
+<p class="lb">Modal head — no parent; parent stub with no type (no tile drawn)</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj">T</span><span>TIMIFY</span><span class="sl">/</span>
+    <span class="ty" title="Epic"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></span><span class="k">TIMIFY-28297</span>
+  </nav>
+  <div class="ac"><span class="ch">Open full page ↗</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+</div>
+<div class="sur" style="margin-top:6px">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj">T</span><span>TIMIFY</span><span class="sl">/</span>
+    <button class="ln">TIMIFY-28297</button><span class="sl">/</span>
+    <span class="ty"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 12l2 2 4-4"/></svg></span><span class="k">TIMIFY-30292</span>
+  </nav>
+  <div class="ac"><span class="ch">Open full page ↗</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+</div>
+</div>
+
+<div class="case">
+<p class="lb">Ticket page top bar — issue landed (no sprint, no board name)</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path">
+    <span class="pj">T</span><span>TIMIFY</span><span class="sl">/</span>
+    <span class="ty"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></span><button class="ln" title="Payments revamp">TIMIFY-28297</button><span class="sl">/</span>
+    <span class="ty"><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 12l2 2 4-4"/></svg></span><span class="k">TIMIFY-30292</span>
+  </nav>
+  <div class="ac"><span class="ch">← Board</span><span class="ch">Open in Jira ↗</span><span class="ch">Run ▾</span></div>
+  <p class="alert" role="alert" style="color:#6b6b6b">(the parent failure line draws here, under the bar, when there is one)</p>
+</div>
+</div>
+
+<div class="case">
+<p class="lb">Ticket page top bar — pre-issue frame (unchanged: no issue yet, so no project, type or parent)</p>
+<div class="sur">
+  <nav class="cr" aria-label="Ticket path" style="color:#6b6b6b"><span>Jira</span><span class="sl">/</span><span class="k">TIMIFY-30292</span></nav>
+  <div class="ac"><span class="ch">← Board</span></div>
+</div>
+</div>
+</body>
+</html>
