@@ -1,13 +1,11 @@
 import { useState } from 'react';
 
-import { useJiraContext } from '../../hooks/JiraContext';
 import { setJiraTicketKey, useJiraTicketKey } from '../../hooks/useJiraTicketKey';
-import { usePersistedState } from '../../hooks/usePersistedState';
 import { useParentWalk } from '../../hooks/useParentWalk';
 import { useTicketDetail } from '../../hooks/useTicketDetail';
-import { JIRA_BOARD_KEY, pickBoard } from '../../lib/jira-boards';
 import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
+import { JiraCrumbs } from './JiraCrumbs';
 import { JiraRunMenu } from './JiraRunMenu';
 import { JiraTicketBody } from './JiraTicketBody';
 import type { TicketOrigin } from '../../lib/jira-page';
@@ -22,18 +20,19 @@ import type { TicketOrigin } from '../../lib/jira-page';
  * frame is what the shared ticket-body case table mounts on the page side (`test/helpers/ticket-body-cases.ts`), with the page's own walk around it.
  *
  * **No board poll.** The page reads `fetchJiraDetail` and nothing else: it mounts no `useJiraBoard`, so a ticket off every board, or a board that is not
- * picked, reads the same. The board's name for the crumb comes from the status and the stored pick (`pickBoard`, the pages' own resolution), never from a
- * list read; it draws only when the detail's `boards` holds the picked board's id. With no board's lane index, the Children tab shows the detail's direct
- * children only (`childrenOf` `null`).
+ * picked, reads the same, and the top bar names no board. With no board's lane index, the Children tab shows the detail's direct children only
+ * (`childrenOf` `null`).
  *
  * **The issue the page draws** is the detail's own (`JiraIssueDetail extends JiraIssue`): the landed read, or the held copy across a re-read and across a
  * failed one (`kept`) — so a write's re-read never blinks the page back to its pre-issue frame, and a later failure draws its line under the strip over the
  * ticket already shown (§2.1), as the modal does. With no copy at all (first open, a reload, every walk step) the PRE-ISSUE frame draws: crumbs
  * `Jira / <KEY>` and `← <origin>`, no `Open in Jira ↗` or `Run ▾` (both need the issue), the walk's Back chip and `<KEY>` in mono, then `loading…` — or the
  * failure line with `Retry` (reads again) and `Forget <KEY>` (empties the key store and goes back to the origin, so a ticket that no longer reads does not
- * stay in the address, where a reload would open the error again, §2.2).
+ * stay in the address, where a reload would open the error again, §2.2). The LANDED frame's top bar is `JiraCrumbs` (`P PAY / PAY-3 / PAY-12`: no `Jira /`, no
+ * board crumb), the modal's own crumbs under the page's `Ticket path` name.
  *
- * **The walk is the page's own** (§2.3): a Children row or the parent link pushes the ticket on screen and writes the child's key; Back pops and writes the
+ * **The walk is the page's own** (§2.3): a Children row or the parent crumb pushes the ticket on screen and writes the key (the crumb's read, busy marks
+ * and failure line are `useParentWalk`'s; the line draws under the top bar); Back pops and writes the
  * popped key. Every step goes through the key store, so a reload lands on the ticket on screen — and the walk itself is component state, gone when the page
  * unmounts (the reader left it) or the section remounts, which is why a reload opens on the last child with no Back chip (Review Focus 3).
  *
@@ -121,13 +120,10 @@ export function JiraTicketFrame({
   onReview?: (issue: JiraIssue, half: ReviewHalf, mr: GitlabMr, repos: string[]) => void;
   onReviewSkill?: (issue: JiraIssue, skillId: string, mr: GitlabMr, repos: string[]) => void;
 }) {
-  const { data } = useJiraContext();
   const { detail, kept, failure, reread } = useTicketDetail(ticketKey);
-  const [storedBoard] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
-  const picked = data === null || data.configUnreadable !== null ? null : pickBoard(storedBoard, data.boards);
   const issue: JiraIssue | null = kept;
-  // The parent crumb's walk, called ABOVE the pre-issue early return (rules of hooks): a null issue holds no key and reads nothing. Its failure sentence is not
-  // drawn here yet — the top bar's crumbs take the walk over with the page's own `JiraCrumbs`.
+  // The parent crumb's walk, called ABOVE the pre-issue early return (rules of hooks): a null issue holds no key and reads nothing. The crumbs draw its busy
+  // marks and the line under the top bar its failure sentence, so the page shows a parent that will not read instead of swallowing the click.
   const walk = useParentWalk(issue, (p) => issue !== null && onOpenIssue(issue, p));
 
   const leave = (
@@ -174,28 +170,10 @@ export function JiraTicketFrame({
     );
   }
 
-  const parent = issue.parent;
-  const onPicked = picked !== null && kept !== null && kept.boards.includes(picked.id) ? picked : null;
   return (
     <div className="jira-page">
       <div className="jira-page-top">
-        <nav className="jira-page-crumbs" aria-label="Ticket path">
-          <span>Jira</span>
-          {onPicked !== null && (
-            <>
-              <span aria-hidden="true">/</span>
-              <span>{onPicked.name}</span>
-            </>
-          )}
-          {parent !== null && (
-            <>
-              <span aria-hidden="true">/</span>
-              <span className="jira-page-crumb-parent">{[parent.key, parent.summary].filter((p) => p !== '').join(' ')}</span>
-            </>
-          )}
-          <span aria-hidden="true">/</span>
-          <b>{issue.key}</b>
-        </nav>
+        <JiraCrumbs issue={issue} label="Ticket path" className="jira-page-crumbs" walk={walk} />
         {/* `Run ▾` is its own popover's positioning parent, so the row carries it as the modal's head does. */}
         <div className="jira-page-acts">
           {leave}
@@ -205,6 +183,11 @@ export function JiraTicketFrame({
           <JiraRunMenu issue={issue} home="modal" onPick={onRun} />
         </div>
       </div>
+      {walk.error !== null && (
+        <p className="jira-modal-error" role="alert">
+          {walk.error}
+        </p>
+      )}
       <div className="jira-page-body">
         <JiraTicketBody
           issue={issue}

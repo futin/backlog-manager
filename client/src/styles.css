@@ -1716,7 +1716,6 @@ button.rail-count { cursor: pointer }
 .jira-page-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-width: 0 }
 .jira-page-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink3) }
 .jira-page-crumbs b { color: var(--ink); font-weight: 600 }
-.jira-page-crumb-parent { overflow-wrap: anywhere }
 .jira-page-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0 }
 .jira-page-body .jira-tabpanel { max-width: 900px }
 .jira-page-pre { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
