@@ -4,6 +4,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useParentRead } from '../../client/src/hooks/useParentRead';
+import { useParentWalk } from '../../client/src/hooks/useParentWalk';
 import { parentLineText, parentLiveLine } from '../../client/src/lib/jira-parent';
 import { daysAgoStamp } from '../helpers/dates';
 import type { JiraIssue, JiraIssueDetail, JiraLink, JiraSessionsPayload } from '../../shared/types';
@@ -215,6 +216,78 @@ describe('useParentRead — one read per parent key', () => {
     await land(0, json({ error: 'boom' }, 500));
     expect(a.result.current.read).toEqual({ state: 'failed', error: 'boom' });
     expect(b.result.current.read).toEqual({ state: 'idle' });
+  });
+});
+
+describe("useParentWalk — the frame's walk up", () => {
+  const PARENT = { key: 'P-1', summary: 'S', type: null, status: null };
+  const SUB = issue('PAY-175', { parent: PARENT });
+  const step = jest.fn();
+  beforeEach(() => step.mockClear());
+  const mount = (i: JiraIssue | null) => renderHook(({ i }: { i: JiraIssue | null }) => useParentWalk(i, step), { initialProps: { i } });
+
+  it('reads nothing for a null issue', () => {
+    const h = mount(null);
+    act(() => h.result.current.open());
+    expect(urls).toEqual([]);
+    expect(h.result.current.busy).toBe(false);
+    expect(h.result.current.error).toBeNull();
+  });
+
+  it('reads nothing for an issue with no parent', () => {
+    const h = mount(issue('PAY-9'));
+    act(() => h.result.current.open());
+    expect(urls).toEqual([]);
+    expect(h.result.current.busy).toBe(false);
+    expect(h.result.current.error).toBeNull();
+  });
+
+  it('walks to the parent once, however many times open is called while the read is out', async () => {
+    const h = mount(SUB);
+    act(() => h.result.current.open());
+    // A fresh `open` from the render that carries `busy`: the guard is that render-time flag, so the second call must see the loading render.
+    act(() => h.result.current.open());
+    expect(urls).toEqual(['/api/jira/issue/P-1']);
+    expect(h.result.current.busy).toBe(true);
+    await land(0, json(detail('P-1')));
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(step.mock.calls[0][0].key).toBe('P-1');
+    expect(h.result.current.busy).toBe(false);
+  });
+
+  it("surfaces a failure as the server's sentence and takes no step", async () => {
+    const h = mount(SUB);
+    act(() => h.result.current.open());
+    await land(0, json({ error: 'boom' }, 500));
+    expect(h.result.current.error).toBe('boom');
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it('drops an answer for a key walked away from', async () => {
+    const h = mount(SUB);
+    act(() => h.result.current.open());
+    h.rerender({ i: issue('PAY-176', { parent: PARENT }) });
+    await land(0, json(detail('P-1')));
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it('A → B → A shows no stale failure on the way back', async () => {
+    const h = mount(SUB);
+    act(() => h.result.current.open());
+    await land(0, json({ error: 'boom' }, 500));
+    expect(h.result.current.error).toBe('boom');
+    h.rerender({ i: issue('PAY-9') });
+    expect(h.result.current.error).toBeNull();
+    h.rerender({ i: SUB });
+    expect(h.result.current.error).toBeNull();
+  });
+
+  it('walks nowhere when unmounted mid-read', async () => {
+    const h = mount(SUB);
+    act(() => h.result.current.open());
+    h.unmount();
+    await land(0, json(detail('P-1')));
+    expect(step).not.toHaveBeenCalled();
   });
 });
 
