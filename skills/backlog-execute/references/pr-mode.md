@@ -179,24 +179,39 @@ and there is nothing on the remote to find.
      redo work that may be sitting there. Write the reason to `<tmp>/outcome.md`,
      `comment <id> --body <tmp>/outcome.md`, plain `stop <id>`, remove what §2 cut by
      its rule in "A refusal before any work leaves nothing behind" (the branch still has no commits beyond `<base>`), and end with a `failed:` line.
-2. Fetch it and prove it was cut from THIS `<base>` before merging anything:
+2. Fetch it with the remote's `<base>`, and prove it was cut from THIS `<base>` before merging anything:
 
    ```bash
-   git -C <tree> fetch origin refs/heads/execute/<id>
-   git -C <tree> log --format='%(trailers:key=Execute-Base,valueonly,separator=%x2C)' <base>..FETCH_HEAD | grep -vxF '<base>'
+   git -C <tree> fetch origin <base> execute/<id>
+   git -C <tree> rev-list origin/execute/<id> --not <base> origin/<base> \
+     | while read c; do git -C <tree> log -1 --format=%B "$c" | grep -qxF 'Execute-Base: <base>' || echo "$c"; done
    ```
 
-   Every commit this flow makes on `execute/<id>` carries an `Execute-Base: <base>` trailer (§6, each fix round, the takeover merge below), so the second
-   command prints nothing for a branch cut from this `<base>`. It prints a line — another base's name, or an empty line for a commit with no trailer — when
-   the dead session ran with another `--base` (a tick on `develop`, this one on `main`: every commit `develop` has beyond `main` sits in that range), or the
-   branch holds commits this flow did not make. Merging that would ride another base's work into this PR, reviewed as this item's change and perhaps
-   auto-merged. So any line printed fails closed, the way step 1's unreadable remote does: the reason and the printed lines to `<tmp>/outcome.md`, `comment`,
-   plain `stop <id>`, §2's cleanup, a `failed:` line. A branch pushed before the trailer existed is refused the same way — a person decides what it is.
-   Then merge, with §6's subject so a merge commit never becomes the PR's title (§8 takes the title from `HEAD`'s subject, and git's default
-   `Merge branch …` fails a PR-title rule such as this repo's `ci / pr-title`):
+   Every commit this flow makes on `execute/<id>` carries an `Execute-Base: <base>` line (§6, each fix round, the takeover merge below), so the second
+   command prints nothing for a branch cut from this `<base>`. It prints the sha of each commit without that exact line — which is every commit another base
+   has beyond this one when the dead session ran with another `--base` (a tick on `develop`, this one on `main`), and any commit this flow did not make.
+   Merging that would ride another base's work into this PR, reviewed as this item's change and perhaps auto-merged. So any sha printed fails closed, the way
+   step 1's unreadable remote does: the reason and the printed shas to `<tmp>/outcome.md`, `comment`, plain `stop <id>`, §2's cleanup, a `failed:` line. A
+   branch pushed before the line existed is refused the same way — a person decides what it is. The line is read from each commit's whole message, never
+   through git's trailer parsing: git reads trailers from the last paragraph only, and a `Co-Authored-By:` paragraph a session appends after it would hide it and
+   refuse every legitimate takeover. The fetch updates `origin/<base>` and `origin/execute/<id>` (a configured remote's default refspec does), and the range
+   excludes `origin/<base>` as well as `<base>` because a tick never pulls: on a machine whose `<base>` trails the remote's, `<base>..origin/execute/<id>`
+   would hold the base's own newer commits, none with the line, and refuse for the wrong reason.
+
+   Then prove this tree's `<base>` holds the point the pushed branch was cut from:
 
    ```bash
-   git -C <tree> merge -m "<subject>" -m "Execute-Base: <base>" --no-edit FETCH_HEAD
+   git -C <tree> merge-base --is-ancestor "$(git -C <tree> merge-base origin/<base> origin/execute/<id>)" <base>
+   ```
+
+   Exit `1` means this machine's `<base>` is behind the dead session's: merging would carry the base's newer commits into this branch, and §7's review —
+   which diffs from `merge-base(<base>, HEAD)` — would review them as this item's change. Fail closed the same way, with the reason
+   `<base> is behind origin/<base> — pull <base> in the main checkout`: the tick records it as the environment's fault, and a person pulls and runs
+   `tick.mjs forget`. Then merge, with §6's subject so a merge commit never becomes the PR's title (§8 takes the title from `HEAD`'s subject, and git's
+   default `Merge branch …` fails a PR-title rule such as this repo's `ci / pr-title`):
+
+   ```bash
+   git -C <tree> merge -m "<subject>" -m "Execute-Base: <base>" --no-edit origin/execute/<id>
    ```
 
    `<subject>` is the subject §6 would write for this item. A fast-forward makes no merge commit and `HEAD` is the dead session's own §6-shaped commit. The
@@ -208,7 +223,7 @@ and there is nothing on the remote to find.
    (after the abort the branch is back at `<base>`, so the cleanup's `rev-list --count` rule still holds), and end with a `failed:` line.
 4. Merged: run the item's verification exactly as SKILL.md defines it — the plan's verification commands, `## Done when`'s fenced commands, `## Verify`.
    Nothing the dead session claimed is trusted: its Outcome was a local temp file and is gone with it.
-   - Green → skip dispatch. §5 writes the Outcome as usual, its first line `Continued from origin/execute/<id> at <sha>`, the fetched sha. §6 commits only if
+   - Green → skip dispatch. §5 writes the Outcome as usual, its first line `Continued from origin/execute/<id> at <sha>`, the sha `origin/execute/<id>` held when fetched. §6 commits only if
      the tree has changes (normally none) and pushes whatever the merge added — a merge commit; a fast-forward adds nothing — and §7 runs its own full
      review (`mode: full`, the review counter from `1`, the fix rounds from `0`).
    - Red → dispatch as usual, the work starting from this branch: check each plan step against what the branch already holds and do only what is missing or
@@ -259,8 +274,9 @@ cd <tree> && git status --short
 cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: <one sentence from the Outcome>" -m "Execute-Base: <base>"
 ```
 
-The `Execute-Base: <base>` trailer goes on every commit this flow makes on the branch, fix rounds included: it is how §3's takeover proves a pushed branch
-was cut from the base it is about to merge into, and the line costs nothing on a files project.
+The `Execute-Base: <base>` line goes on every commit this flow makes on the branch, fix rounds included, exactly as written and on a line of its own: it is
+how §3's takeover proves a pushed branch was cut from the base it is about to merge into, and the line costs nothing on a files project. An attribution
+paragraph (`Co-Authored-By: …`) may follow it — §3 reads the whole message, not git's trailer block, so nothing after the line can hide it.
 
 **Tracker project: push right after the commit, before §7.** Then, still in `<tree>`:
 
@@ -321,7 +337,7 @@ measured: groups re-reviewed for wording fixes cost #828's fix round ~199k billa
 §8 forwards them to the person in the PR body. Run the two pre-review checks over what the fix changed; **re-run the
 Outcome's verification commands** and append a `### Fix loop <n>` record — what changed and their real output — under `## Outcome` (files: the item file in
 `<tree>`; tracker: `<tmp>/outcome.md`, rewriting `<tmp>/item.md` from it). Commit again in `<tree>` (`git add -A`, a conventional subject naming the
-round, the same `Execute-Base: <base>` trailer as §6). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
+round, the same `Execute-Base: <base>` line as §6). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
 upstream §6 set), a rejected or denied push handled as §6 says; a files project's fix commits stay local until §8. Then review again with the next `<k>` through the procedure's re-review branch: `scope --previous <the latest manifest>`
 (`<tmp>/review-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest reports to `merge` as `--carried`.
 
@@ -476,7 +492,7 @@ The design spec (`docs/superpowers/specs/2026-10-21-execute-pr-mode-design.md`) 
 - **Decision 7, verification fails** — nothing committed, nothing pushed, no PR; the tree is left and named (§4).
 - **Decision 8, the tracker issue closes when the PR merges** — no archive, the claim held through review and push, then comment and release, no `move` (§5,
   §8).
-- **Decision 9, the `in-review` label guards a tracker item while its PR is open** — added after a successful push, read by every gate, removed by the merge
+- **Decision 9, the `in-review` label guards a tracker item while its PR is open** — added after §8's push, read by every gate, removed by the merge
   or by the person (§3, §8, §9); since #411 also lifted, without a write, once the latest closed referencing PR merged into the default branch and none is open.
 
 And the calls the spec made itself: the mode is read once and never re-read in the new tree (§1); commands reach the tree by `cd`, never a new flag (§2); a

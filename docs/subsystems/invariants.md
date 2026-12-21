@@ -791,7 +791,8 @@ work alone, so `git add -A` there is as safe as in the orchestrator's, for the s
 since #834 the branch is pushed right after each commit, before the review, because #828's session died mid-review (a usage limit) with its work as local
 commits on one machine, and the machine that retired its stale claim found no branch on the remote and redid the item (~3.46M billable tokens). A session that
 wins a tracker item on a fresh `execute/<id>` tree now reads the remote for that branch (`ls-remote`), merges it only when every commit's
-`Execute-Base:` trailer names its own base (a branch cut from another base fails closed), re-runs the item's verification and its own
+message carries an `Execute-Base: <base>` line naming its own base (a branch cut from another base, or from a newer point than this machine's base, fails
+closed), re-runs the item's verification and its own
 full review, and opens the PR only on an `approve`; a files project, which no other machine can claim, keeps review-then-push. That is the whole of its git: never to
 `<base>`, never a force-push, never a merge (the merge is the PR's, done by a person — or by GitHub, when auto-merge was armed below), and never under an
 `[orchestrator-run` marker, where the run owns git and
@@ -4559,9 +4560,11 @@ proceeds unless the probe refuses.
 **The tenth write route is `review` (the execute pr-mode spec, decision 9), and it is `queue`'s twin.** `POST /api/items/review`, body
 `{ project, id, inReview }`, adds or removes the `in-review` label — the tenth tracker label — with everything `queue` has: the class guard, the `writerFor`
 gate, the per-URN chain, a literal boolean or a 400, and a removal's 404 answered as success. The label exists because `pr` mode leaves a tracker issue OPEN
-and UNCLAIMED once its branch is pushed: the claim is released after the push, and the issue closes only when the PR merges and `Closes #<n>` shuts it. In that
-window every gate would read the item as ready and start a second execution of work already waiting on a reviewer. Execute runs `backlog.mjs review <id> on`
-right after a successful push, PR or not; a person runs `review <id> off` when the PR closes unmerged, and a `Refs #<n>` PR merged into the default branch
+and UNCLAIMED once its PR is opened: the claim is released after §8's push, and the issue closes only when the PR merges and `Closes #<n>` shuts it. In that
+window every gate would read the item as ready and start a second execution of work already waiting on a reviewer. Since #834 the branch is also pushed at §6
+and after every fix round, but the claim is still held then, and a session that stops without a PR (`open no PR`) releases it and leaves the pushed branch
+unlabelled on purpose, so the next session that wins the claim takes it over. Execute runs `backlog.mjs review <id> on` only after §8’s push, once the
+review approved; a person runs `review <id> off` when the PR closes unmerged, and a `Refs #<n>` PR merged into the default branch
 lifts the flag by derivation without touching the label (#411, the "A PR for this item is open" rung). Every per-item gate reads the mapped `inReview` flag
 through one sentence, `a PR is open for this item` (`IN_REVIEW_REASON`, `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and execute's skill
 text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) while `inReviewNoPr` holds, a

@@ -3498,9 +3498,12 @@ test('pr-mode §3 takes over a pushed execute branch', () => {
   const section = prModeSection('## 3. Pick an item')
   const RULES = [
     ['ls-remote --exit-code --heads origin refs/heads/execute/<id>', 'the remote is read for a pushed execute branch'],
-    ['--no-edit FETCH_HEAD', 'the pushed branch is merged into the fresh tree'],
+    ['--no-edit origin/execute/<id>', 'the pushed branch is merged into the fresh tree'],
     ['merge -m "<subject>"', 'the takeover merge carries §6’s subject, so a merge commit never titles the PR (#838 review F1)'],
-    ["grep -vxF '<base>'", 'a pushed branch not cut from this base is refused before the merge (#838 review F2)'],
+    ["grep -qxF 'Execute-Base: <base>'", 'a pushed branch not cut from this base is refused before the merge (#838 review F2)'],
+    ['fetch origin <base> execute/<id>', 'the takeover fetches the remote base too, so a stale local base does not read as another base (#838 review F4)'],
+    ['--not <base> origin/<base>', 'the base check excludes the remote base as well as the local one (#838 review F4)'],
+    ['merge-base --is-ancestor', 'a local base behind the pushed branch’s fork point fails closed with a pull reason (#838 review F4)'],
     ['merge --abort', 'a takeover conflict is aborted, never resolved'],
     ['Continued from origin/execute/<id>', 'the Outcome names the branch the session continued from'],
     ['reused tree', 'a reused tree is never taken over'],
@@ -3508,6 +3511,18 @@ test('pr-mode §3 takes over a pushed execute branch', () => {
   for (const [needle, rule] of RULES) {
     assert.ok(section.includes(needle), `pr-mode §3 lost the takeover rule: ${rule} (${needle})`)
   }
+  // #838 review F3: git parses trailers from the last paragraph only, so a `Co-Authored-By:` paragraph after `-m "Execute-Base: <base>"` hides it from
+  // `%(trailers:…)` and every legitimate takeover would fail closed. The check reads the body line instead.
+  assert.ok(!section.includes('%(trailers:'), 'pr-mode §3 checks Execute-Base by trailer parsing, which an attribution paragraph after it defeats')
+})
+
+// #838 review F5: the `review` write-route paragraph said the label goes on "right after a successful push, PR or not". Since #834 a tracker branch is
+// pushed at §6 and after every fix round while the claim is still held, and the label goes on only after §8's push — a session reading the old sentence
+// would label an early push and block the takeover the push exists for.
+test('invariants.md puts the in-review label after the PR push, not any push', () => {
+  const doc = fs.readFileSync(fileURLToPath(new URL('../../../docs/subsystems/invariants.md', import.meta.url)), 'utf8')
+  assert.ok(!doc.includes('right after a successful push, PR or not'), 'invariants.md still labels every push in-review')
+  assert.ok(doc.includes('after §8’s push'), 'invariants.md no longer says the in-review label goes on after §8’s push')
 })
 
 // Pushing earlier means pushing more often, and the race with a session that lost its claim is settled by the remote rejecting a non-fast-forward — which
