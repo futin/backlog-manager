@@ -63,7 +63,7 @@ export function JiraAgentTab({
   now: number;
   /** The body's write guard is out: the cards' Unlink and Stop draw disabled. */
   busy: boolean;
-  /** The parent-live line's press: the body's parent read, then a push onto the walk. */
+  /** The parent-live line's press: the frame's parent walk (`useParentWalk`'s `open`: the read, then a push onto the walk), forwarded by the body. */
   onOpenParent: () => void;
   /** The child-live line's press: opens `underway[0]`'s issue as its Children row would. */
   onOpenChild: () => void;
