@@ -713,7 +713,8 @@ and `Run ▾`, then the shell's close. `Open full page ↗` closes the modal and
 
 **The ticket page** (`JiraTicketPage`; spec §2; the `ticket` page of §8.9's section, with no row in §8.0's tree: its address is `/?section=jira&ticket=<KEY>`,
 so it is a link that reloads and pastes, and the browser's Back leaves it). The same body at the main area's width,
-its tab panes capped at ~900 px (`.jira-page-body .jira-tabpanel`). The top bar (`.jira-page-top`) draws `JiraCrumbs` (`Ticket path`; the modal's head draws the same crumbs, as `Issue path`): `[P] PAY / [type] PAY-120 / [type] PAY-131`, the
+its tab panes capped at ~900 px (`.jira-page-body .jira-tabpanel`) except the Ticket tab, which fills the main area: its description takes the spare width
+and `Details` sits at the right edge. The top bar (`.jira-page-top`) draws `JiraCrumbs` (`Ticket path`; the modal's head draws the same crumbs, as `Issue path`): `[P] PAY / [type] PAY-120 / [type] PAY-131`, the
 parent the ONE button that walks the page up (its failure sentence, `jira-modal-error`, draws under the top bar), with no `Jira /` and no board crumb, and on
 the right (`.jira-page-acts`) `← <origin>` (a flat 28 px `Chip` naming the page that opened this one, `Board` after a pasted link or a new tab, the page it was
 opened from after a reload),
