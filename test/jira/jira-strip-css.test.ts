@@ -21,3 +21,27 @@ describe('Jira summary strip spread', () => {
     expect(hits).toEqual([]);
   });
 });
+
+/** The page caps its single-column panes at a readable measure, but the Ticket tab is two columns and takes the main area's whole width (DESIGN.md §8.9.2). */
+describe('Jira ticket page pane width', () => {
+  const at = (selector: string): number => rules.findIndex((r) => r.selector === selector);
+  const capped = '.jira-page-body .jira-tabpanel';
+  const wide = '.jira-page-body .jira-tabpanel:has(> .jira-ticket-grid)';
+
+  it('caps the panes at 900px and lifts the cap for the Ticket tab', () => {
+    expect(rules[at(capped)]?.body).toContain('max-width: 900px');
+    expect(rules[at(wide)]?.body).toContain('max-width: none');
+  });
+
+  it('gives the spare width to the description and keeps Details at 340px on the right', () => {
+    expect(rules[at('.jira-ticket-grid')]?.body).toContain('grid-template-columns: minmax(0, 1fr) 340px');
+  });
+});
+
+/** `overflow-x: auto` computes the y axis to `auto` as well, so a tab reaching one pixel past the row draws a vertical scrollbar at its right end. */
+describe('Jira tab row overflow', () => {
+  it('draws its rule without a tab overlapping the row by a negative margin', () => {
+    expect(rules.find((r) => r.selector === '.jira-tabs')?.body).toContain('box-shadow: inset 0 -1px 0 var(--hairline)');
+    expect(rules.find((r) => r.selector === '.jira-tab')?.body).not.toContain('margin-bottom');
+  });
+});
