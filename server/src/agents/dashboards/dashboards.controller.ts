@@ -1,9 +1,10 @@
 import { isAbsolute } from 'node:path';
 import { Body, Controller, Get, HttpCode, HttpException, Post, Query, UseGuards } from '@nestjs/common';
 
-import type { DashboardsView, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
+import type { DashboardsView, HomeAccounts, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
 import { SameOriginPostGuard } from '../../origin.guard';
 import { DashboardsService } from './dashboards.service';
+import { HomeAccountsService } from './home-accounts.service';
 import { MachinesService } from './machines.service';
 import { OffersService } from './offers.service';
 import { UsageHoldService } from './usage-hold.service';
@@ -25,7 +26,8 @@ export class DashboardsController {
     private readonly dashboards: DashboardsService,
     private readonly offersService: OffersService,
     private readonly machinesService: MachinesService,
-    private readonly usageHold: UsageHoldService
+    private readonly usageHold: UsageHoldService,
+    private readonly homeAccounts: HomeAccountsService
   ) {}
 
   @Get()
@@ -51,6 +53,15 @@ export class DashboardsController {
   @Get('machines')
   machines(): Promise<MachinesStatus> {
     return this.machinesService.read(Date.now());
+  }
+
+  /**
+   * The home dashboard's Claude accounts, for the Home sheet's select (`HomeAccountsService`). Read-only and unguarded like every GET, and always a 200: a
+   * dashboard that is off, down or too old for the route is `accounts: null`, which the sheet draws as its text field.
+   */
+  @Get('accounts')
+  accounts(): Promise<HomeAccounts> {
+    return this.homeAccounts.list();
   }
 
   /**

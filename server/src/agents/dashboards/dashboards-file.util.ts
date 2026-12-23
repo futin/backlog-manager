@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
 import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES, dashboardHostProblem, dashboardNameProblem } from '../../../../shared/types';
 import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
+import { isAccountId } from '../../settings/home-account.util';
 
 /**
  * dashboards-file.util — the rules of the dashboards settings: the list of OTHER machines' dashboards this board can start work on, plus the strategy, threshold
@@ -143,6 +144,7 @@ function normaliseHome(v: unknown): HomeEntry | undefined {
     const account = v.account.trim();
     if (account.length >= 1 && account.length <= DASHBOARD_ACCOUNT_MAX) home.account = account;
   }
+  if (isAccountId(v.accountId)) home.accountId = v.accountId;
   const models = subsetOf(v.models, MODELS);
   if (models) home.models = models;
   const efforts = subsetOf(v.efforts, EFFORTS);
