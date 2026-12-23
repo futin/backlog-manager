@@ -171,5 +171,5 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   home's usage under a `default` source (no document, home alone), because the page draws home's meters either way. A `MachineStatus` is built field by field: no
   URL and no token reach the body. `GET /api/dashboards/usage` is the same kind of read for `tick.mjs`'s usage cap: home's five-hour window,
   `{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, unguarded and always a 200, `null` for every reading it will not vouch for (BM_AGENTS off,
-  unreachable, stale, a `resetsAt` at or before now). `agents/dashboards/` is part of the `agents/` outbound module, not a fourth one.
+  unreachable, stale, a `resetsAt` at or before now). `agents/dashboards/` is part of the `agents/` outbound module, not a fifth one.
   Why: [invariants.md](docs/subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)

@@ -18,7 +18,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `JiraView` — both through `jira/MentionModalHost.tsx`, one dialog with two homes, never a new one) and `JiraReplyEditor`, `FormSheet`'s are `LaunchSheet`,
   `OrchestrateSheet`,
   `JiraBoardSheet`, `JiraLaunchSheet` and `DashboardSheet`,
-  so the four Jira surfaces and the Dashboards sheet joined by construction (`JiraLaunchSheet` is hosted once, in `JiraView`, and ranks above the issue modal
+  so the five Jira surfaces and the Dashboards sheet joined by construction (`JiraLaunchSheet` is hosted once, in `JiraView`, and ranks above the issue modal
   because it MOUNTS later — it always opens while the modal is up — not because of its place in the JSX). `ReleasesDrawer` is the exception: its shell is
   ui-kit's since #298, so the wrapper calls the hook itself
   and passes `closeOnEscape={false}`, and ui-kit's drawer binds no key of its own. One further entry is not a dialog: `ui/Confirm.tsx` (bug-53), the inline confirmation the run's Stop, the
