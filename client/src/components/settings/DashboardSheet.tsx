@@ -335,7 +335,7 @@ function AccountSelect({
 }) {
   const id = useId();
   return (
-    <div className="dash-field">
+    <div className="dash-field dash-pick">
       <label className="set-name" htmlFor={id}>
         Account
       </label>
