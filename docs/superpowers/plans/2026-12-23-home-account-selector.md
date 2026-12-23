@@ -33,6 +33,9 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - `skills/` tools stay dependency-free and share no import with `server/`; a rule both need is a twin, with a comment naming the other side.
 - Comments say why, at 160 columns. Docs cite `docs/subsystems/`, never `docs/superpowers/`.
 - Run only the suites a task names, plus every `test/` hit of `grep -l <symbol> test/` for a shared symbol it gains a caller of. CI runs the full suite.
+- On this machine give test runs their own `TMPDIR` (an empty scratch folder) and jest `--maxWorkers=4`: the system one holds over 65,000 entries, and the
+  launcher's sweep of it took over 15 minutes. `MongooseServerSelectionError` or `Instance failed to start` is load, not a defect: rerun that suite alone before
+  believing it. Baseline on 2026-12-23: the four skill suites 271/271, and `test/dashboards`, `test/watchdog`, the settings suite and the two guards green.
 - Commits: conventional title, 72-column body, ending `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -49,8 +52,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 ### Task 1: Store the pick and list the accounts
 
 **Files:**
-- Create: `server/src/settings/home-account.util.ts` (pure; `agents/` and `orchestrator/` both import it), `server/src/agents/dashboards/account-list.util.ts` (the
-  one fetch of the route), `server/src/agents/dashboards/home-accounts.service.ts`
+- Create: `server/src/settings/home-account.util.ts` (pure; `agents/` and `orchestrator/` both import it), `server/src/agents/dashboards/account-list.util.ts`
+  (the one fetch of the route), `server/src/agents/dashboards/home-accounts.service.ts`
 - Modify: `shared/types.ts` (`HomeEntry` :3156, `DashboardsView` :3286, two new types), `server/src/agents/dashboards/dashboards-file.util.ts` (`normaliseHome`
   :135), `dashboards.service.ts` (`Machine` :27, `machinesOf`, `view`, `setHome` :248), `dashboards.controller.ts`, `server/src/agents/agents.module.ts`
 - Docs: `docs/subsystems/api.md`, `.claude/rules/dispatch-watchdog.md` (the settings shape at :143 and the outbound-read list at :166)
@@ -195,7 +198,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   `test/orchestrator/orchestrator-runs.test.ts`
 
 **Interfaces:**
-- Consumes: Task 3's `UsageService.read`, Task 2's `readDriverAccount` and `resume`'s third parameter, Task 1's `HomeAccountsService.read` and `pickedAccountId`, Task 4's file names
+- Consumes: Task 3's `UsageService.read`, Task 2's `readDriverAccount` and `resume`'s third parameter, Task 1's `HomeAccountsService.read` and
+  `pickedAccountId`, Task 4's file names
 - Produces: `readHoldFiles(accountId: string | null, nowMs: number): UsageHold | null` — the later of the shared file and that account's; every
   `usage-hold*.json` for `null`. `UsageHoldService.current(nowMs, accountId: string | null)`. `WatchdogStateService` keeps the last sweep's meter per account,
   the default's id, and the hold it last applied to a run.
@@ -207,17 +211,18 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     reads in all (the sweep hands its answer to `resume()`) and one usage read.
   - Row unreadable: any hold holds the run, and with none the visit goes on to `resume()`. Row 404 or Unknown, each with the
     picked and the default account in opposite states: with B picked, A the default, A full → resumes; B full → held; nothing picked, A full → held.
-  - Nothing picked, one crashed run whose row names no account: the sweep reads the account list once, and the default's meter comes from today's two routes. With an account picked, the default's id is
-    not looked up.
+  - Nothing picked, one crashed run whose row names no account: the sweep reads the account list once, and the default's meter comes from today's two routes.
+    With an account picked, the default's id is not looked up.
   - Fresh runs cost no row read. Spawning disabled: no outbound call at all, as today.
   - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the default's id never
     read, or read over 10 minutes ago → any hold; read → only the default's file and the shared one; B picked, B free, a crashed run on A held by the last sweep
     → A's hold; settings unreadable → any hold, status 200.
 - [ ] **Step 2: Run** the four suites — new cases fail.
 - [ ] **Step 3: Implement.** The route reads the pick as `pickedAccountId((await settings.get('dashboards'))?.value)` through `SettingsRepository`, which
-  `OrchestratorModule` already has from `SettingsModule`. Nothing under `orchestrator/` may import from `agents/` (`test/guards/server-layering.test.ts`). The read
-  decorates a display, so it degrades and never throws.
-- [ ] **Step 4: Run** the four suites, `test/guards/claude-rules.test.ts`, `test/guards/server-layering.test.ts`, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
+  `OrchestratorModule` already has from `SettingsModule`. Nothing under `orchestrator/` may import from `agents/` (`test/guards/server-layering.test.ts`). The
+  read decorates a display, so it degrades and never throws.
+- [ ] **Step 4: Run** the four suites, `test/guards/claude-rules.test.ts`, `test/guards/server-layering.test.ts`, every hit of `grep -l usageHold test/ -r`, and
+  typecheck, in parallel — pass.
 - [ ] **Step 5: Commit** `feat(watchdog): hold a run only for its own account's limit`
 
 ### Task 6: The select on the Home sheet
