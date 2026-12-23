@@ -10,12 +10,13 @@ real account there and have this board's launches run on it, while their own das
 
 - `Account` on the Home sheet is a select of the accounts the home dashboard lists. Its first option, `Dashboard default`, is today's behaviour.
 - Every new session this board starts on Home runs on the picked account: item, orchestrate, Jira, PR resolve, stop.
-- The meters, the usage hold and the tick's usage cap read the limits of the account the work will run on.
+- The meters, the usage hold and the tick's usage cap each read the limits of the account that work runs on.
 - A resumed run stays on the account it was running on, whatever is picked by then.
 - With nothing picked, the spawn bodies are byte-identical to today's.
 
 ## Non-goals
 
+- Ticks do not move. A tick works inside its own session, which a dashboard routine starts, so it stays on the dashboard's account for routines.
 - No account choice per launch, and no switching by itself at a usage limit.
 - Remote machines keep their free-text label. The dashboard's own default is never written.
 - No change in claude-agents-dashboard. Adding or signing in an account stays in its Settings.
@@ -64,7 +65,11 @@ account that run will resume on, so it reads once per account per sweep instead 
 
 **The hold file.** `usage-hold.json` is written when a session dies on the limit, and names no account: a hold from the old account would block the new one until its reset,
 which defeats switching at a limit. `orchestrate.mjs` therefore stamps `accountUuid`, read from the login its own sessions use (`$CLAUDE_CONFIG_DIR/.claude.json`, else
-`~/.claude.json`). The tool and the server ignore a hold stamped with another account than the one in question. A hold without a stamp counts for every account, as now.
+`~/.claude.json`). `orchestrate.mjs`, `tick.mjs` and the server ignore a hold stamped with another account than the one in question; for the two tools that is the
+login they run on themselves. A hold without a stamp, or a tool that cannot tell its own account, keeps today's rule: the hold counts.
+
+**The tick.** `tick.mjs` asks for its cap with `GET /api/dashboards/usage?account=<its own account>`. Without the parameter the route answers for the dashboard's default,
+as today, so an older installed skill keeps working. An account the dashboard does not list is no reading, which leaves the cap open, as every missing reading does.
 
 ## Constraints
 
@@ -76,7 +81,8 @@ which defeats switching at a limit. `orchestrate.mjs` therefore stamps `accountU
 
 - Nothing picked: every home spawn body equals today's. Picked: each of the launch paths carries the id; a remote's never does.
 - Switch from A to B with a paused run on A: the resume carries A, the next new launch B.
-- Hold stamped A: B launches and resumes; A does not. Unstamped: both are held.
+- Hold stamped A: B's runs resume and dispatch, A's do not. Unstamped: both are held.
+- A tick on A with the board set to B is capped and held by A's numbers only.
 - A refused account gives one 409 naming it, and one spawn call, not two. Mongo down: a launch answers 503, Stop still goes out.
 - Sheet: two accounts, one account, no answer, stored account missing, account without a login.
 
