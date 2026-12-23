@@ -26,6 +26,12 @@ a one-off `pnpm exec jest --version` probe — not by any command the skill told
 the session to call `watch` again as many times as it takes; and the run looped until somebody killed it. The exit code that means "no run exists" and the exit
 code that means "call me again" are the same `3`, which is survivable everywhere except here.
 
+**Why the way back is spelled out.** On 2026-12-23 (`run-20261223-134153`) a driver ran a bare `cd` into an item's worktree to look at a lockfile diff. Claude Code
+answered the new cwd with an environment note: this is a git worktree, run everything from here, do NOT `cd` to the original repository root. The body forbade the
+`cd` but named no way back, so the driver obeyed the note, dispatched the item by hand, asked the user for permission to return and ended its turn. Nobody was
+there. It exited with the item committed but still `dispatched`, and seven more were never started, until the watchdog resumed the run in a new session. The note is
+right for a session whose work belongs in the worktree. The driver's never does.
+
 ---
 
 ## §4 — Dispatch the headless session
