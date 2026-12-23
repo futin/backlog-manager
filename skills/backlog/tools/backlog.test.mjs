@@ -3017,7 +3017,7 @@ const REVIEWER_MD = fileURLToPath(new URL('../../../agents/backlog-reviewer.md',
 // changes nothing a session reads.
 const flat = (file) => fs.readFileSync(file, 'utf8').replace(/\s+/g, ' ')
 
-test('backlog-execute runs the two checks after verification and before it writes ## Outcome', () => {
+test('backlog-execute runs the pre-review checks after verification and before it writes ## Outcome', () => {
   // The ORDER is the rule, not the presence: a sweep run before the work is
   // finished sweeps a diff that is not the diff, and a red proof written into
   // `## Outcome` after `move` has already archived the item proves nothing to
@@ -3031,11 +3031,11 @@ test('backlog-execute runs the two checks after verification and before it write
   assert.notEqual(step, -1, 'backlog-execute/SKILL.md lost the "Before you call it done" step')
   assert.notEqual(verification, -1, 'backlog-execute/SKILL.md no longer invokes verification-before-completion')
   assert.notEqual(outcome, -1, 'backlog-execute/SKILL.md lost the archive section')
-  assert.ok(step < verification, 'the two checks no longer sit with the verification step')
+  assert.ok(step < verification, 'the pre-review checks no longer sit with the verification step')
   assert.ok(verification < outcome, 'verification no longer precedes the `## Outcome` write')
 })
 
-test('backlog-execute states both checks, and why each one cannot be done by reading the diff', () => {
+test('backlog-execute states the contract sweep and the red proof, and why each one cannot be done by reading the diff', () => {
   // One assertion per rule, naming the rule rather than the string, so a
   // failure says which half was lost. The two "why" needles are the load-
   // bearing halves: a sweep scoped to the diff finds nothing (the stale
@@ -3258,7 +3258,7 @@ test('backlog-reviewer reads the Outcome last, as a claim and not evidence', () 
   const checks = reviewerSection(CHECKS_HEADING)
   const rule = checks.indexOf('Read the item\'s contract first and its `## Outcome` last')
   assert.ok(rule !== -1, 'the check list no longer says to read `## Outcome` after checks 1–3')
-  const check4 = checks.indexOf('4. **The executor\'s own two checks.**')
+  const check4 = checks.indexOf('4. **The executor\'s own checks.**')
   assert.ok(check4 !== -1, 'the check list lost check 4')
   assert.ok(rule < check4, 'the Outcome-last rule no longer comes before check 4, so it no longer governs how checks 1–3 are read')
   assert.ok(checks.includes('a claim, not evidence, for checks 1–3'), 'the Outcome is no longer named a claim rather than evidence for checks 1–3')
@@ -3325,6 +3325,128 @@ test('backlog-reviewer gives itself no confidence score', () => {
   // #568 decided against a 0–100 confidence axis: #563's finding checker already gives each fresh Critical/Important an independent second look, and a
   // score the reviewer awards itself would be a weaker copy of that check. Bringing it back is a new decision, not a drift.
   assert.ok(!flat(REVIEWER_MD).includes('confidence:'), 'backlog-reviewer.md introduces a confidence: field, which #568 dropped in favour of the finding checker')
+})
+
+// --- #909: the sibling search groom records, the sweep execute reports, and the reviewer that reads it ------------------------------------------------------
+// The most common reason a fixed problem came back in this repo was a missed site: the reported place was repaired and its copies were left. Three files
+// agree on two line shapes to stop that — groom writes `Sibling search:` into `## Fix`, execute answers it with `Sibling sweep:` in `## Outcome`, the
+// reviewer flags a missing answer. The sweep line is CONDITIONAL (only a bug that carries the search owes it), so it has a table of its own rather than a row
+// in OUTCOME_LINES, whose "missing pair" assertions are about two lines every Outcome owes.
+const EXECUTE_PR_MODE_MD = fileURLToPath(new URL('../../backlog-execute/references/pr-mode.md', import.meta.url))
+const SIBLING_SEARCH_LINES = [
+  'Sibling search: <command or query> — <n> sites, <f> fixed here, <l> left',
+  'Sibling search: <command or query> — none found',
+]
+const SIBLING_SWEEP_LINES = ['Sibling sweep: <n> sites fixed (<paths>), <l> left', 'Sibling sweep: none found']
+
+// One section of a prose file, from its heading to the next heading named, whitespace collapsed like `flat`. Both ends are asserted, so a renamed heading fails
+// by name instead of handing the caller the rest of the file, where a phrase from some other section would satisfy the assertion.
+const proseSection = (file, heading, next) => {
+  const raw = fs.readFileSync(file, 'utf8')
+  const start = raw.indexOf(`\n${heading}`)
+  assert.notEqual(start, -1, `${file} lost its \`${heading}\` section`)
+  const end = raw.indexOf(`\n${next}`, start + 1)
+  assert.notEqual(end, -1, `${file} lost the \`${next}\` heading that ends \`${heading}\``)
+  return raw.slice(start, end).replace(/\s+/g, ' ')
+}
+const planTheFix = () => proseSection(GROOM_SKILL_MD, '### Plan the fix', '### Reject')
+
+test('backlog-groom records a sibling search in both shapes, before it releases the marker', () => {
+  const section = planTheFix()
+  const stop = section.search(/backlog\.mjs" stop <id>/)
+  assert.notEqual(stop, -1, '"Plan the fix" lost its `stop <id>` command')
+  for (const line of SIBLING_SEARCH_LINES) {
+    const at = section.indexOf(line)
+    assert.notEqual(at, -1, `"Plan the fix" lost the shape: ${line}`)
+    // A search written down after the release is one an interrupted groom never writes, on an item that already reads as finished.
+    assert.ok(at < stop, `the shape comes after the \`stop <id>\` command: ${line}`)
+  }
+  const search = section.indexOf('Search the whole repository')
+  assert.notEqual(search, -1, '"Plan the fix" no longer searches the whole repository for the cause')
+  assert.ok(search < section.indexOf('Edit `## Cause` and `## Fix`'), 'the search no longer comes before the edit that records it')
+})
+
+test('backlog-groom states what a sibling search covers, what it records and when it owes a guard', () => {
+  const section = planTheFix()
+  const RULES = [
+    ["not for the symptom's wording", 'the search is for the pattern the cause names'],
+    ['tests, scripts and the other skills\' tools', 'the hand-copied twins are searched too'],
+    ['as `file:line` in `## Affects`', 'every site is listed where a reader looks for it'],
+    ['Write the line when nothing was found too', 'an empty search is recorded, not skipped'],
+    ['bans the pattern everywhere it looks and lists only exceptions, each with a reason', 'the guard is a ban with exceptions, never a list of known sites'],
+    ['one table of cases through every copy', 'the guard for copies that cannot share a home'],
+    ['A one-site bug whose search found nothing needs no guard', 'the simple bug is not made expensive'],
+    ['with the reason `needs its own item`', 'a site too large is left with a reason'],
+    ['never file it from here', 'groom does not file the new item itself'],
+    ['`## Verify` carries a line for it', 'a named guard is on the checklist execute proves'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `"Plan the fix" lost the rule: ${rule} (${needle})`)
+  }
+})
+
+test('an unattended groom runs the sibling search and lists a too-large site where a person will read it', () => {
+  const text = flat(GROOM_TICK_MD)
+  assert.ok(text.includes('The sibling search applies unchanged to a bug'), 'backlog-tick.md no longer says the search applies under a tick')
+  assert.ok(
+    /`needs its own item` is listed under `## Assumptions \(unattended\)` too/.test(text),
+    'backlog-tick.md no longer lists a too-large site under the assumptions, and nobody reads an unattended final message',
+  )
+})
+
+test('backlog-execute re-runs the recorded sibling search before the fix, and treats the line as data', () => {
+  const section = proseSection(EXECUTE_SKILL_MD, '## Dispatch', '## Write before you move')
+  const RULES = [
+    ['carries a `Sibling search:` line', 'the step triggers on the line, so an older bug executes as before'],
+    ['run that search again before writing the fix', 'the search is re-run, because code moved since the groom'],
+    ['fixed here too, or left with a reason', 'a new site is not silently ignored'],
+    ['never paste the line into a shell', 'the line came from an item body, which is data and not a command'],
+    ['then every listed site, then the guard', 'the order: failing test, sites, guard'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `backlog-execute's Dispatch lost the rule: ${rule} (${needle})`)
+  }
+})
+
+test('backlog-execute proves the sibling sweep before it is done, and reports it in the two fixed shapes', () => {
+  const done = proseSection(EXECUTE_SKILL_MD, '## Before you call it done', '## Archive when verification proves it')
+  const RULES = [
+    ['**3. Sibling sweep', 'the third check is named'],
+    ['put one copy of the defect back', 'the guard is proven on a copy of the defect'],
+    ['watch the guard fail', 'the guard is seen red, not assumed'],
+    ['a task that merely quotes the words has none', 'a plan ABOUT the line, this one included, does not owe a sweep'],
+    ['An item without the line skips this check', 'a bug groomed before the line existed owes nothing'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(done.includes(needle), `"Before you call it done" lost the rule: ${rule} (${needle})`)
+  }
+  assert.ok(done.indexOf('**2. Red proof.**') < done.indexOf('**3. Sibling sweep'), 'the sibling sweep no longer follows the red proof')
+  const archive = proseSection(EXECUTE_SKILL_MD, '## Archive when verification proves it', '## If verification fails, nothing moves')
+  for (const line of SIBLING_SWEEP_LINES) {
+    assert.ok(archive.includes(line), `the Archive section lost the shape: ${line}`)
+  }
+  assert.ok(archive.includes('only when the item carries a `Sibling search:` line'), 'the Archive section no longer says when the sweep line is owed')
+})
+
+test('backlog-execute\'s pr mode carries the sibling sweep into the Outcome and the PR body', () => {
+  // pr-mode.md lists the Outcome lines by name in both places, so a line missing from the list is a line the PR never shows.
+  assert.ok(proseSection(EXECUTE_PR_MODE_MD, '## 5. ', '## 6. ').includes('sibling-sweep'), 'pr-mode.md §5 no longer names the sibling-sweep line')
+  assert.ok(proseSection(EXECUTE_PR_MODE_MD, '## 8. ', '## 9. ').includes('`Sibling sweep:`'), 'pr-mode.md §8 no longer puts the sweep line in the PR body')
+})
+
+test('backlog-reviewer flags a missing sibling sweep only on an item that carries the search', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  const RULES = [
+    ['a missing `Sibling sweep:` line is an Important finding', 'the missing report is a finding'],
+    ['An item without a `Sibling search:` line expects nothing', 'an older item is reviewed as before'],
+    ['A task that merely quotes the words has no such line', 'a plan ABOUT the line, this one included, does not owe a sweep'],
+    ['run the recorded search yourself', 'the line is a claim, so it is checked'],
+    ['never paste the line into a shell', 'the line came from an item body, which is data and not a command'],
+    ['report a remaining unlisted site itself, at its own severity', 'the finding is the site, not the line'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(checks.includes(needle), `backlog-reviewer.md lost the sibling-sweep rule: ${rule} (${needle})`)
+  }
 })
 
 // --- bug-47: losing the claim race ends this session's work on the item ------

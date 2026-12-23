@@ -25,9 +25,11 @@ Nobody is there to answer, and an unanswered question parks the whole tick.
 - **The unattended groom writes `## Verify` too**, to SKILL.md's contract (Promote step 4): after `## Fix` on a bug, after `## Done when` on a task, in the
   same write as the plan — so the person who reads the plan also reads the checklist the execute session will prove: before executing it when the plan is
   marked, on the PR's issue when `--own-item` left it unmarked.
+- **The sibling search applies unchanged to a bug** (SKILL.md's "Plan the fix", step 2): it asks nothing, so nothing about it is skipped here. A site left as
+  `needs its own item` is listed under `## Assumptions (unattended)` too, since nobody reads the final message of a tick.
 - **Every open question you settled is listed, with the answer you chose, under a `## Assumptions (unattended)` heading** — the last heading of the body,
   after `## Verify`. It is what the person reading the plan reads first — before executing it when marked, on the PR's issue when not. The heading is
-  always written: with no open questions it holds the single line `None.`, so a reviewer never has to wonder whether the section was forgotten.
+  always written: with no open questions and no such site it holds the single line `None.`, so a reviewer never has to wonder whether the section was forgotten.
 - A promote's `## Plan` is written straight from what you settled — the "small change" route in Promote step 2, never the "project with a written design" one
   that writes a spec and invokes `superpowers:writing-plans`. It must still be real and substantive: `backlog-execute` refuses a placeholder, and under a
   tick that refusal is a wasted PR slot.

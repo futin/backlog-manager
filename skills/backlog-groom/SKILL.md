@@ -313,7 +313,7 @@ exactly one such place, step 1's headings.
    `[backlog-tick]`, `plan-review: true` — then add the five task headings — `## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify` — filled in
    for real. `## Plan` is the one heading `backlog-execute` gates on, but a task that's actually executable needs every one of them answered, not just that one.
 
-   **`## Verify` is the checklist execute proves line by line** — the contract below, shared with a bug's (Plan the fix, step 2). It is a separate heading
+   **`## Verify` is the checklist execute proves line by line** — the contract below, shared with a bug's (Plan the fix, step 3). It is a separate heading
    rather than a stricter `## Done when` because `## Done when` already has a machine reader: the orchestrator's `verify` stage runs the fenced commands in it,
    behind the tracker allowlist snapshot, and reshaping it into a checklist would tangle with both. `## Done when` keeps exactly that meaning; nothing in the
    orchestrator reads `## Verify`. `backlog-execute` records one `Verify <n>:` line per item in `## Outcome`, and the reviewer checks them off.
@@ -377,8 +377,33 @@ one.
 1. Invoke `superpowers:brainstorming` only if the fix actually needs design work — a diagnosed one-line fix doesn't. To find the cause, start from
    `codegraph explore "<symbols the symptom names>"` (Bash; or `codegraph_explore`) when a `.codegraph/` index exists at or above this tree — one call returns
    the source and its callers, so `## Cause` can cite `file:line` without a grep-and-read loop.
-2. Edit `## Cause` and `## Fix` **in the bug's own file**, replacing `unknown` with the real answer. No new file, no promotion, no id churn — a bug stays a bug
-   from capture through to done, so the whole story of one defect lives in one place.
+2. Search the whole repository for the same defect, once the cause is known: look for the call or pattern the cause names, not for the symptom's wording.
+   Include tests, scripts and the other skills' tools, because several tools keep hand-copied twins of one rule. The most common reason a fixed problem comes
+   back is that the reported place was repaired and its copies were left. What the search finds goes into the edit of step 3:
+
+   - **Every site with the same defect**, as `file:line` in `## Affects`. `## Fix` says which of them this item fixes and which are left, each left one with
+     a reason.
+   - **One `Sibling search:` line in `## Fix`**, in exactly one of these shapes, holding the search you actually ran — `backlog-execute` runs it again, and the
+     reviewer after it:
+
+     ```
+     Sibling search: <command or query> — <n> sites, <f> fixed here, <l> left
+     Sibling search: <command or query> — none found
+     ```
+
+     `<n>` counts the reported site too, so `<n>` is `<f>` plus `<l>`; `none found` means no site beyond the reported one. Write the line when nothing was found
+     too: without it, nobody can tell an empty search from a skipped one.
+   - **One shared home for the rule and one guard test, named in `## Fix`** — when there is more than one site, or when the same cause was fixed before (look at
+     the closed items, and at `git log` for the cited lines). The guard bans the pattern everywhere it looks and lists only exceptions, each with a reason: a
+     guard that lists the known sites cannot see the next one, which is how routes outside a guard's list of seven drifted while it stayed green (#889). Where
+     one shared home is impossible — a skill's `tools/` may import nothing from another skill, `server/` or `shared/` — the guard is a test that runs one table
+     of cases through every copy. When you name a guard, `## Verify` carries a line for it.
+   - **A one-site bug whose search found nothing needs no guard**, unless that cause was fixed before.
+   - **A site too large for this change** is left with the reason `needs its own item` and named in the final message, so a person can file it with
+     `backlog-capture`; never file it from here.
+
+3. Edit `## Cause` and `## Fix` **in the bug's own file**, replacing `unknown` with the real answer, and add step 2's results in the same edit. No new file, no
+   promotion, no id churn — a bug stays a bug from capture through to done, so the whole story of one defect lives in one place.
 
    When the defect is user-visible in the browser and the project's `.mcp.json` configures a browser MCP server — this repo's is Playwright — end `## Fix` with
    the browser check that proves the defect gone, beginning with the literal words `In the browser (playwright MCP tools):` followed by the page to open, the
@@ -395,7 +420,7 @@ one.
    It is a judgement, which is why it is asked here and not derived from paths: most `skills/` edits do not affect a running orchestrator, and a dispatch-route
    fix that does need not name any of those paths.
 
-3. Release the marker:
+4. Release the marker:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop <id>
@@ -404,7 +429,7 @@ one.
    Skip this only if you are working over another session's live marker at the user's explicit request — see "Already in progress" above; that marker belongs to
    another session, not this one. A stale stamp you re-took is your own, so this line runs.
 
-4. Print the **Groomed on disk only** line (below), naming the bug's own path — the one `show` printed; it hasn't moved.
+5. Print the **Groomed on disk only** line (below), naming the bug's own path — the one `show` printed; it hasn't moved.
 
 That's the entire verdict. It's the one that never calls `move`, so `stop` is simply its last command rather than something to place before a move — the bug
 stays in `bugs/open/`, now groomed, until `backlog-execute` finishes it and archives it to `bugs/done/`.
