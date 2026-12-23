@@ -40,3 +40,24 @@ export const accountsBody = (over: Record<string, unknown> = {}) => ({
   machine: 'mac',
   ...over
 });
+
+/** The `dashboards` document of a board whose Home launches run on B — the account the suites pick, so a run whose driver is on A can never match it by luck. */
+export const PICKED_B = { dashboards: [], home: { account: accountB.name, accountId: ACCOUNT_B } };
+
+/**
+ * Lays answers over whatever `global.fetch` a suite's own dashboard stub installed: a request whose path is a key gets that answer, every other request goes to
+ * the stub. Called after the stub, and undone by the suite's own restore of the real `fetch`. Returns the paths it answered, in order.
+ */
+export function overlayDashboard(routes: Record<string, { status?: number; body?: unknown }>): string[] {
+  const under = global.fetch;
+  const answered: string[] = [];
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    const route = routes[path];
+    if (route === undefined) return under(input, init);
+    answered.push(path);
+    const status = route.status ?? 200;
+    return Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(route.body ?? {}) } as Response);
+  }) as jest.Mock;
+  return answered;
+}

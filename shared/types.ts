@@ -1309,6 +1309,8 @@ export interface DashboardRow {
   model?: string;
   effort?: string;
   contextPct?: number;
+  /** The Claude account the session is on, by the dashboard's id. Absent when the dashboard cannot place it or is too old to say, and never an unsafe string. */
+  accountUuid?: string;
 }
 
 /**

@@ -2,6 +2,7 @@ import { HttpException } from '@nestjs/common';
 
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
 import { releaseBody } from '../outbound.util';
+import { isAccountId } from '../settings/home-account.util';
 import { claimHeartbeatLive } from '../../../shared/agent';
 import type { DashboardRow, SubagentDetail, SubagentJob } from '../../../shared/types';
 
@@ -68,6 +69,7 @@ function toRow(id: string, s: Record<string, unknown>): DashboardRow {
   for (const k of ['remoteQuestion', 'remotePlan', 'remoteReply', 'permissionWait'] as const) if (typeof s[k] === 'boolean') row[k] = s[k] as boolean;
   for (const k of ['projectPath', 'gitBranch', 'sessionName', 'model', 'effort'] as const) if (typeof s[k] === 'string') row[k] = s[k] as string;
   if (typeof s.contextPct === 'number') row.contextPct = s.contextPct;
+  if (isAccountId(s.accountUuid)) row.accountUuid = s.accountUuid;
   return row;
 }
 
@@ -127,6 +129,24 @@ export async function dashboardSessionRow(cfg: AgentsConfig, id: string): Promis
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (typeof body !== 'object' || body === null) throw new HttpException({ error: 'the dashboard session row carried no session' }, 502);
   return toRow(id, body);
+}
+
+/**
+ * Which Claude account a run's driver session is on. `none` is every answer that places it nowhere — no driver, no transcript for the id, a session the
+ * dashboard cannot attribute, a dashboard from before accounts — and `failed` is no answer at all. The two are kept apart because a resume may fall back to the
+ * picked account on the first and must not start on the second: a run continued on another login spends a limit nobody chose.
+ */
+export type DriverAccount = { kind: 'account'; id: string } | { kind: 'none' } | { kind: 'failed'; error: unknown };
+
+/** Never throws. Read by `AgentsService.resume`, and by the watchdog's sweep, which hands its answer to the resume so one visit asks once. */
+export async function readDriverAccount(cfg: AgentsConfig, sessionId: string | null): Promise<DriverAccount> {
+  if (sessionId === null) return { kind: 'none' };
+  try {
+    const id = (await dashboardSessionRow(cfg, sessionId))?.accountUuid;
+    return id === undefined ? { kind: 'none' } : { kind: 'account', id };
+  } catch (error) {
+    return { kind: 'failed', error };
+  }
 }
 
 /**

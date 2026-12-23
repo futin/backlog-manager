@@ -8,8 +8,9 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { ACCOUNT_B, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
-import { readyStore } from '../helpers/mongo';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { gitRepoWithBranches, item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import homeSpawnFixture from '../fixtures/dispatch-home-spawn.json';
@@ -1022,6 +1023,67 @@ describe('POST /api/agents/dispatch', () => {
         prompt: 'Use the backlog-manager:backlog-groom skill on bug-1 --review-effort max.'
       }).expect(400, REVIEW_REFUSAL);
       expect(spawned(sent)).toBeUndefined();
+    });
+  });
+
+  describe('the picked Home account', () => {
+    const launch = (over: Record<string, unknown> = {}) => post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md'), ...over });
+    const spawnBodies = (sent: Sent[]) => sent.filter((s) => s.url.endsWith('/api/spawn')).map((s) => JSON.parse(String(s.init?.body)) as Record<string, unknown>);
+
+    it('sends no account key when nothing is picked', async () => {
+      const sent = stubDashboard();
+      await launch().expect(201);
+      expect(spawnBodies(sent)).toHaveLength(1);
+      expect(spawnBodies(sent)[0]).not.toHaveProperty('account');
+    });
+
+    it('carries the picked account, by its id and never its name', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard();
+      await launch().expect(201, { sessionId: 'sess-1' });
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+      expect(JSON.stringify(spawnBodies(sent))).not.toContain('Studio Secondary');
+    });
+
+    it('carries it on a launch into the desktop app too', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ body: { surface: 'desktop' } });
+      overlayDashboard({ '/api/health': { body: { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'acceptEdits', desktopAvailable: true } } });
+      await launch({ surface: 'desktop' }).expect(201, { surface: 'desktop' });
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B, surface: 'desktop' })]);
+    });
+
+    it.each([
+      'unknown account',
+      'account is not signed in',
+      'account folder holds another account',
+      'account does not share its sessions',
+      'launches cannot be recorded'
+    ])('names the account when the dashboard refuses it with "%s", and never launches without it', async (error) => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: false, status: 409, body: { error } });
+      await launch().expect(409, { error: `Studio Secondary: ${error}` });
+      expect(spawnBodies(sent)).toHaveLength(1);
+    });
+
+    it('relays any other refusal verbatim', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: false, status: 409, body: { error: 'too many launches in flight' } });
+      await launch().expect(409, { error: 'too many launches in flight' });
+      expect(spawnBodies(sent)).toHaveLength(1);
+    });
+
+    it('relays an account sentence verbatim for a launch that named no account', async () => {
+      stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } });
+      await launch().expect(409, { error: 'account is not signed in' });
+    });
+
+    it('503s with no spawn while Mongo is down, because the pick cannot be read', async () => {
+      const sent = stubDashboard();
+      const res = await withMongoDown(app, () => launch());
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ error: 'database unavailable' });
+      expect(spawnBodies(sent)).toEqual([]);
     });
   });
 });

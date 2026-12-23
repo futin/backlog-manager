@@ -1394,6 +1394,18 @@ describe('watchdog sweeper', () => {
 
   // --- 22: what GET /api/agents/watchdog will serve -------------------------
 
+  // The first sweep of a boot resumes a run that crashed before it, and a run with no driver takes the picked account out of the `dashboards` store. Swept before
+  // that store had its import, the resume is refused and grace holds the next try back for ten minutes, on every restart.
+  it('waits for every store before the boot sweep, so a run that crashed before a restart is resumed by it and not refused', async () => {
+    const dash = stubDashboard();
+    writeRun(crashedRun(projectPath, { driver: null }));
+    await createApp();
+    await svc().tick();
+
+    expect((await svc().status()).events.filter((e) => e.kind === 'failed')).toEqual([]);
+    expect(dash.spawns()).toHaveLength(1);
+  });
+
   it('reports phase, the clamped config, newest-first events and a due nextTickAt', async () => {
     stubDashboard();
     await writeConfig({ tickMs: 30_000 });

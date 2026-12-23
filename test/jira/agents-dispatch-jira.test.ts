@@ -16,6 +16,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import type { DashboardRow, GitlabMr, GitlabReview, JiraRefBranch, JiraRepoRefs, JiraStatusPayload } from '../../shared/types';
 import { readyStore, withMongoDown } from '../helpers/mongo';
+import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
@@ -1820,5 +1821,24 @@ describe('reply', () => {
       expect((await previewOf({ mode: 'new', branch: 'pay-1-x', base: 'develop' }).expect(400)).body).toEqual({ error: R2 });
       expect((await previewOf({ openMr: 'true' }).expect(400)).body).toEqual({ error: R2 });
     });
+  });
+});
+
+describe('the picked Home account', () => {
+  it('sends no account key when nothing is picked', async () => {
+    await build();
+    await readyStore(app, 'dashboards');
+    const sent = stubDashboard();
+    await post({ ...BODY, ...NONE, action: 'context' }).expect(200);
+    expect(sent.spawns).toHaveLength(1);
+    expect(sent.spawns[0]).not.toHaveProperty('account');
+  });
+
+  it('runs on the picked account', async () => {
+    await build();
+    await readyStore(app, 'dashboards', PICKED_B);
+    const sent = stubDashboard();
+    await post({ ...BODY, ...NONE, action: 'context' }).expect(200);
+    expect(sent.spawns).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
   });
 });
