@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getConnectionToken } from '@nestjs/mongoose';
@@ -16,6 +16,8 @@ import { clearPauseRequest, readPauseRequest, writePauseRequest } from '../../se
 import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService, type WatchdogEntry } from '../../server/src/orchestrator/watchdog-state.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { HomeAccountsService } from '../../server/src/agents/dashboards/home-accounts.service';
+import { ACCOUNT_A, ACCOUNT_B, accountA, accountB, accountC, accountsBody, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { resetStore, seedStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
@@ -191,6 +193,7 @@ describe('watchdog sweeper', () => {
     await created.get<Connection>(getConnectionToken()).asPromise();
     await created.get(MigrationService).run();
     await resetStore(created, 'watchdog');
+    await resetStore(created, 'dashboards');
     if (pendingConfig !== undefined) await seedStore(created, 'watchdog', pendingConfig);
     return created;
   }
@@ -1438,6 +1441,211 @@ describe('watchdog sweeper', () => {
   // `UsageHoldService.current` is stubbed per case: what it answers is its own suite's question (test/dashboards/usage-hold.test.ts), and this one is
   // what the sweeper does with the answer. Spied AFTER createApp, whose bootstrap tick sees an empty directory and so never reads the hold.
 
+  // The hold is an ACCOUNT's, so each crashed run is judged by the limits of the account it will resume on. Through the real `UsageHoldService`, over a stub
+  // dashboard whose three accounts have figures of their own.
+  describe('the usage hold, per account', () => {
+    const RESETS = '2099-01-01T08:00:00.000Z';
+    const FULL = { fiveHour: { utilization: 100, resetsAt: RESETS }, sevenDay: { utilization: 6, resetsAt: null } };
+    const FREE = { fiveHour: { utilization: 15, resetsAt: RESETS }, sevenDay: { utilization: 6, resetsAt: null } };
+    const ROW = (id: string) => `/api/sessions/${id}/row`;
+    const driven = (project: string, sessionId: string, over: Partial<OrchestratorRun> = {}) =>
+      crashedRun(project, { driver: { sessionId, at: new Date().toISOString() }, ...over });
+    const row = (accountUuid?: string | null) => ({ body: { status: 'idle', ...(accountUuid === undefined ? {} : { accountUuid }) } });
+
+    /** The dashboard's figures: which accounts are full, which one is its default, and what each session's row says. */
+    function accounts(full: string[], rows: Record<string, { status?: number; body?: unknown }>, defaultId = ACCOUNT_A): string[] {
+      const usageOf = (id: string) => (full.includes(id) ? FULL : FREE);
+      return overlayDashboard({
+        '/api/accounts': {
+          body: accountsBody({
+            accounts: [{ ...accountA, usage: usageOf(ACCOUNT_A) }, { ...accountB, usage: usageOf(ACCOUNT_B) }, accountC],
+            defaultAccountUuid: defaultId
+          })
+        },
+        '/api/account': { body: { usageStatus: 'ok', usage: usageOf(defaultId) } },
+        '/api/usage/profile': { body: {} },
+        ...rows
+      });
+    }
+    function holdFile(accountId: string | null): void {
+      mkdirSync(orchRoot, { recursive: true });
+      writeFileSync(join(orchRoot, accountId === null ? 'usage-hold.json' : `usage-hold-${accountId}.json`), JSON.stringify({ until: RESETS, source: {} }));
+    }
+    const pickB = () => seedStore(app!, 'dashboards', PICKED_B);
+    const accountOf = (sent: Sent) => spawnBody(sent).account;
+
+    it('holds only the run whose own account is full', async () => {
+      const dash = stubDashboard();
+      accounts([ACCOUNT_A], { [ROW('drv-a')]: row(ACCOUNT_A), [ROW('drv-b')]: row(ACCOUNT_B) });
+      await createApp();
+      writeRun(driven(projectPath, 'drv-a'));
+      writeRun(driven(projectPathB, 'drv-b', { runId: BETA_RUN_ID }));
+
+      await svc().tick();
+
+      expect(kinds('held').map((e) => e.runId)).toEqual([fixture.runId]);
+      expect(dash.spawns().map(accountOf)).toEqual([ACCOUNT_B]);
+    });
+
+    it('asks once per run for its account and once per account for its limits', async () => {
+      const dash = stubDashboard();
+      const answered = accounts([], { [ROW('drv-1')]: row(ACCOUNT_B), [ROW('drv-2')]: row(ACCOUNT_B) });
+      await createApp();
+      await pickB();
+      const current = jest.spyOn(app!.get(UsageHoldService), 'current');
+      writeRun(driven(projectPath, 'drv-1'));
+      writeRun(driven(projectPathB, 'drv-2', { runId: BETA_RUN_ID }));
+
+      await svc().tick();
+
+      expect(dash.spawns().map(accountOf)).toEqual([ACCOUNT_B, ACCOUNT_B]);
+      expect(answered.filter((p) => p.startsWith('/api/sessions/')).sort()).toEqual([ROW('drv-1'), ROW('drv-2')]);
+      expect(current).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["another account's hold file", () => holdFile(ACCOUNT_B), []],
+      ["another account's full meter", () => undefined, [ACCOUNT_B]]
+    ])('a run whose account cannot be read is held by %s', async (_name, arrange, full) => {
+      const dash = stubDashboard();
+      accounts(full, { [ROW('drv-1')]: { status: 500 } });
+      await createApp();
+      arrange();
+      writeRun(driven(projectPath, 'drv-1'));
+
+      await svc().tick();
+
+      expect(kinds('held')).toHaveLength(1);
+      expect(dash.spawns()).toHaveLength(0);
+    });
+
+    it('a run whose account cannot be read, with no hold anywhere, goes on to the resume, which refuses it', async () => {
+      const dash = stubDashboard();
+      accounts([], { [ROW('drv-1')]: { status: 500 } });
+      await createApp();
+      writeRun(driven(projectPath, 'drv-1'));
+
+      await svc().tick();
+
+      expect(kinds('held')).toHaveLength(0);
+      expect(dash.spawns()).toHaveLength(0);
+      expect(state().entry(fixture.runId)?.consecutiveFailures).toBe(1);
+    });
+
+    describe.each([
+      ['the dashboard has no such session', { status: 404 }],
+      ['the row names no account', row(null)]
+    ])('%s', (_name, answer) => {
+      it('with B picked and the default full, resumes on B', async () => {
+        const dash = stubDashboard();
+        accounts([ACCOUNT_A], { [ROW('drv-1')]: answer });
+        await createApp();
+        await pickB();
+        writeRun(driven(projectPath, 'drv-1'));
+        await svc().tick();
+        expect(dash.spawns().map(accountOf)).toEqual([ACCOUNT_B]);
+      });
+
+      it('with B picked and full, is held', async () => {
+        const dash = stubDashboard();
+        accounts([ACCOUNT_B], { [ROW('drv-1')]: answer });
+        await createApp();
+        await pickB();
+        writeRun(driven(projectPath, 'drv-1'));
+        await svc().tick();
+        expect(kinds('held')).toHaveLength(1);
+        expect(dash.spawns()).toHaveLength(0);
+      });
+
+      it('with nothing picked, is held by the full default', async () => {
+        const dash = stubDashboard();
+        accounts([ACCOUNT_A], { [ROW('drv-1')]: answer });
+        await createApp();
+        writeRun(driven(projectPath, 'drv-1'));
+        await svc().tick();
+        expect(kinds('held')).toHaveLength(1);
+        expect(dash.spawns()).toHaveLength(0);
+      });
+    });
+
+    it("with nothing picked reads the account list once, the default's meter the default's way, and counts only the default's files", async () => {
+      const dash = stubDashboard();
+      const answered = accounts([], { [ROW('drv-1')]: row() });
+      await createApp();
+      const list = jest.spyOn(app!.get(HomeAccountsService), 'read');
+      holdFile(ACCOUNT_B);
+      writeRun(driven(projectPath, 'drv-1'));
+
+      await svc().tick();
+
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(answered.filter((p) => p === '/api/accounts')).toHaveLength(1);
+      expect(answered).toContain('/api/account');
+      expect(dash.spawns()).toHaveLength(1);
+      expect(state().defaultAccount(Date.now())).toBe(ACCOUNT_A);
+    });
+
+    it('with nothing picked and no default to read, any hold file holds the run', async () => {
+      stubDashboard();
+      overlayDashboard({ '/api/accounts': { status: 404 }, [ROW('drv-1')]: row() });
+      await createApp();
+      holdFile(ACCOUNT_B);
+      writeRun(driven(projectPath, 'drv-1'));
+      await svc().tick();
+      expect(kinds('held')).toHaveLength(1);
+    });
+
+    it("with an account picked does not look the dashboard's default up", async () => {
+      stubDashboard();
+      accounts([], { [ROW('drv-1')]: row() });
+      await createApp();
+      await pickB();
+      const list = jest.spyOn(app!.get(HomeAccountsService), 'read');
+      writeRun(driven(projectPath, 'drv-1'));
+      await svc().tick();
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it('a fresh run costs no row read', async () => {
+      stubDashboard();
+      const answered = accounts([], { [ROW('drv-1')]: row(ACCOUNT_A) });
+      await createApp();
+      writeRun(freshRun(projectPath, { driver: { sessionId: 'drv-1', at: new Date().toISOString() } }));
+      await svc().tick();
+      expect(answered).not.toContain(ROW('drv-1'));
+    });
+
+    it('asks no dashboard with the toggle off, and none with agents off', async () => {
+      const dash = stubDashboard();
+      await writeConfig({ enabled: false });
+      await createApp();
+      writeRun(driven(projectPath, 'drv-1'));
+      await svc().tick();
+      expect(dash.sent).toHaveLength(0);
+
+      await writeConfig({ enabled: true });
+      process.env.BM_AGENTS = 'off';
+      await svc().tick();
+      expect(dash.sent).toHaveLength(0);
+    });
+
+    it("the runs route shows a held run's hold while the picked account is free, until a sweep holds nothing", async () => {
+      stubDashboard();
+      accounts([ACCOUNT_A], { [ROW('drv-a')]: row(ACCOUNT_A) });
+      await createApp({ listen: true });
+      await pickB();
+      writeRun(driven(projectPath, 'drv-a'));
+      const pill = async () => (await request(app!.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold;
+
+      await svc().tick();
+      expect(await pill()).toMatchObject({ until: RESETS, source: 'meter' });
+
+      writeRun(crashedRun(projectPath, { status: 'done' }));
+      await svc().tick();
+      expect(await pill()).toBeNull();
+    });
+  });
+
   describe('the usage hold (#628)', () => {
     const HOLD: UsageHold = {
       until: '2099-01-01T08:00:00.000Z',
@@ -1611,7 +1819,7 @@ describe('watchdog sweeper', () => {
 
       await svc().tick();
 
-      expect(state().meterHold(now)).toEqual(meter);
+      expect(state().meterHold(null, now)).toEqual(meter);
     });
 
     it('reads no hold while the toggle is off, and logs disabled alone', async () => {

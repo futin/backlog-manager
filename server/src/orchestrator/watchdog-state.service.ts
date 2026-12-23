@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { readAgentsConfig } from '../agents/config.util';
+import { combineHolds } from './combine-holds.util';
 import { watchdogEnvOff } from './watchdog-config.util';
 import { isCrashed, USAGE_FRESH_MS, watchdogExhausted, watchdogFailing } from '../../../shared/agent';
 import { WATCHDOG_EVENT_CAP } from '../../../shared/types';
@@ -169,6 +170,18 @@ export interface WatchdogEntry {
   heldResumePending: boolean;
 }
 
+/** One account's meter half of the usage hold, with the time it was fetched (`null`: no reading). */
+export interface MeterHold {
+  hold: UsageHold | null;
+  fetchedAtMs: number | null;
+}
+
+/** A hold a sweep kept a crashed run back for, and whose it was — `null` for a run whose account could not be told. */
+export interface HeldRun {
+  accountId: string | null;
+  hold: UsageHold;
+}
+
 @Injectable()
 export class WatchdogStateService {
   /**
@@ -208,8 +221,12 @@ export class WatchdogStateService {
    *  is its own pinned test case rather than an oversight. */
   private armer: (() => void) | undefined;
 
-  /** The meter half of the usage hold as the sweep last read it (#628) — memory only, like everything here. See `setMeterHold`. */
-  private meter: { hold: UsageHold | null; fetchedAtMs: number | null } | undefined;
+  /** The meter half of the usage hold as the sweep last read it (#628), per Claude account — memory only, like everything here. See `setMeterHold`. */
+  private readonly meters = new Map<string | null, MeterHold>();
+  /** The dashboard's default account as a sweep last read it, for a board that has picked none. */
+  private defaultRead: { id: string | null; atMs: number } | undefined;
+  /** The holds the last sweep kept crashed runs back for. */
+  private heldRuns: HeldRun[] = [];
 
   setPhase(phase: WatchdogPhase, reason?: string, nextTickAt: string | null = null): void {
     this.phase = phase;
@@ -439,17 +456,49 @@ export class WatchdogStateService {
    * Stores the meter half of the usage hold the sweep just read through `UsageHoldService` (#628), so the runs route can show it without asking a dashboard:
    * that route is polled every 5 s by every open board, and `AgentsModule` imports this module, so it could not inject the service that reads the meter anyway.
    * The cost, accepted: with no run `running` the sweep does not run, nothing refreshes this, and the board shows the hold file's answer alone — which is
-   * exactly when nothing automatic is waiting on the meter.
+   * exactly when nothing automatic is waiting on the meter. Kept per account, `null` for a default whose id could not be read; an older reading of an account
+   * this sweep did not ask about stays until it is stale, because it is still true.
    */
-  setMeterHold(meter: { hold: UsageHold | null; fetchedAtMs: number | null }): void {
-    this.meter = meter;
+  setMeterHold(accountId: string | null, meter: MeterHold): void {
+    this.meters.set(accountId, meter);
   }
 
-  /** The stored meter hold while its reading is within `USAGE_FRESH_MS`, else `null` — a stale reading is no evidence of a full window. */
-  meterHold(nowMs: number): UsageHold | null {
-    if (this.meter === undefined || this.meter.fetchedAtMs === null) return null;
-    if (nowMs - this.meter.fetchedAtMs > USAGE_FRESH_MS) return null;
-    return this.meter.hold;
+  /**
+   * One account's stored meter hold while its reading is within `USAGE_FRESH_MS`, else `null` — a stale reading is no evidence of a full window. `null` asks for
+   * no account in particular and gets the latest of all of them.
+   */
+  meterHold(accountId: string | null, nowMs: number): UsageHold | null {
+    const readings = accountId === null ? [...this.meters.values()] : [this.meters.get(accountId)];
+    return readings
+      .map((m) => (m === undefined || m.fetchedAtMs === null || nowMs - m.fetchedAtMs > USAGE_FRESH_MS ? null : m.hold))
+      .reduce(combineHolds, null);
+  }
+
+  /** The default the dashboard's account list named, `null` when it named none. A list that could not be read stores nothing: the last answer keeps ageing. */
+  setDefaultAccount(id: string | null, atMs: number): void {
+    this.defaultRead = { id, atMs };
+  }
+
+  /** That default for `USAGE_FRESH_MS`, else `null`: it can be changed on the dashboard at any time, and past that the reader must count every hold. */
+  defaultAccount(nowMs: number): string | null {
+    if (this.defaultRead === undefined || nowMs - this.defaultRead.atMs > USAGE_FRESH_MS) return null;
+    return this.defaultRead.id;
+  }
+
+  setHeldRuns(runs: HeldRun[]): void {
+    this.heldRuns = [...runs];
+  }
+
+  /**
+   * The latest hold the last sweep kept a crashed run back for on an account OTHER than `accountId`. The pill's own account may be free while a run started on
+   * another one waits, and without this the board would show a crashed run nobody resumes and no reason. The same account's hold is left out: the caller reads
+   * that one live, and a person who has just deleted its file must not see it for another sweep.
+   */
+  heldElsewhere(accountId: string | null, nowMs: number): UsageHold | null {
+    return this.heldRuns
+      .filter((run) => run.accountId !== accountId && Date.parse(run.hold.until) > nowMs)
+      .map((run): UsageHold | null => run.hold)
+      .reduce(combineHolds, null);
   }
 
   /**
