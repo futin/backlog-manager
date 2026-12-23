@@ -598,6 +598,12 @@ describe('isItemId', () => {
     expect(isItemId('gh:../../etc/passwd#1')).toBe(false);
   });
 
+  it('rejects a URN whose owner or name is only dots, and keeps one that merely holds them (#887)', () => {
+    for (const repo of ['../user', '../..', 'a/..', './a', 'a/.']) expect(isItemId(`gh:${repo}#1`)).toBe(false);
+    expect(isItemId('gh:x/.github#1')).toBe(true);
+    expect(isItemId('gh:a.b/c..d#1')).toBe(true);
+  });
+
   /* Anchored, so a valid id embedded in a longer string is not "a valid id".
      A regex without ^ and $ passes every one of the cases above — including
      the two padded ones, which is exactly how a `--ids` list built by naive

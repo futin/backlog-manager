@@ -13,6 +13,7 @@ import {
   STREAM_USAGE_NO_NUMBERS,
   claimRoutes,
   closedPort,
+  gateBodyHash,
   orchFixture,
   posts,
   run,
@@ -664,7 +665,7 @@ test('verify runs a Done when command the gate saw at pre-flight even when no al
 
   const { out } = await withApi({ ...claimRoutes(project), '/api/items/body': { body } }, async (port) => {
     assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
-    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', await gateBodyHash(project, home, port, '3'))).status, 0);
     assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
     return runApi(project, home, port, 'verify', '3', '--cwd', worktree, '--json');
   });
@@ -688,7 +689,7 @@ test('verify refuses with exit 11 a Done when command added to the issue after p
 
   const { out } = await withApi({ ...claimRoutes(project), '/api/items/body': () => ({ body: current }) }, async (port) => {
     assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
-    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', await gateBodyHash(project, home, port, '3'))).status, 0);
     // The issue is edited while the run holds it; the next snapshot — a fix
     // loop's — fetches the edited body.
     current = bodyWith([seenCmd, addedCmd]);

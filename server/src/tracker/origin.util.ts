@@ -25,8 +25,9 @@ import { runGit } from '../git-run.util';
 
 /** `owner/name`, GitHub's own allowed character set on each side — the same
  *  `REPO_SHAPE` the skill validates with, and the same shape the server
- *  re-checks before interpolating a repo into an `api.github.com` path. */
-const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+ *  re-checks before interpolating a repo into an `api.github.com` path, so
+ *  neither side may be `.` or `..` (#887). */
+const REPO = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 
 /**
  * The two shapes git writes for a remote, in the SAME grammar

@@ -3840,7 +3840,7 @@ than editing the line. Pinned by `test/guards/compose-env.test.ts`, which also a
 
 **Outbound calls go to one constant host.** `API` in `server/src/tracker/github.client.ts` is the only host any request this module makes can
 reach (`jira/` keeps its own host rule, stated in its token section below), nothing in a request shape names a host, and `repo` is validated (`isRepo`,
-`owner/name` over GitHub's own character set) before it is interpolated into a path. A repo string arrives from a marker file someone
+`owner/name` over GitHub's own character set, neither half only dots) before it is interpolated into a path. A repo string arrives from a marker file someone
 committed, which is not a trusted input just because it is not a request body.
 
 **Armed, idle, off — the watchdog's shape, for the watchdog's reasons.** `TrackerPollerService` is a `setTimeout` chain, never a `setInterval`: the next tick is
@@ -5141,10 +5141,17 @@ run hands the item file, and what `verify` reads `## Done when` out of. Both dir
 **That snapshot is re-fetched from the live issue, so `verify` refuses any `## Done when` command the gate never saw (bug-253).** The gate checks a command
 against `backlog/verify.json` and the `package.json` scripts once, at gate time; whoever can edit the issue could otherwise add a fenced line after that and have
 this machine run it unattended. The gate's check is only a question, though — a human answer or `questionMode: decide` clears an unlisted command, and that item
-must still verify. So `stage <id> preflight`, on the transition that takes the issue, records the body's `## Done when` commands in `<dir>/items/<id>.gate.json`,
+must still verify. So `stage <id> preflight` records the body's `## Done when` commands in `<dir>/items/<id>.gate.json`,
 and `verify` runs a command only if the allowlist approves it (read at the project root, never in the worktree the session can write) or that record holds it.
 Anything else refuses the whole verify with exit `11` — nothing run, nothing written — and the driver stages the item `needs-answers`. A missing record fails
 closed, to the allowlist alone. A files item needs no re-check: its `## Done when` is the committed file the gate read.
+
+**The record is tied to the body the gate read, by hash (#887).** The gate and the pre-flight call are two reads of an issue its author can edit in between, and
+the second used to record whatever it found: a command added between them, then removed until execute's `unvetted` check had passed and added back before the
+snapshot, ran on the operator's machine as one "the gate saw". `plan --json` now prints `bodyHash`, the sha256 of the exact body it gated, and `stage <id>
+preflight --body-hash <sha256>` writes the record only when the body it fetches has that hash and the item is not `unvetted`. Every other case — no hash given
+included — writes nothing, removes an older record for the item and says why in one stderr line; the stage change still succeeds, because the claim is already won
+and a missing record already fails closed.
 
 ### What the rest of the run publishes (task-48)
 

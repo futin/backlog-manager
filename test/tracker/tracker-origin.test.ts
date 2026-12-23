@@ -41,6 +41,15 @@ describe('parseGithubRemote', () => {
     expect(parseGithubRemote('git@github.com:futin/backlog-manager.git\n')).toBe('futin/backlog-manager');
   });
 
+  it('refuses an owner or a name that is only dots, and keeps one that merely holds them', () => {
+    for (const path of ['../user', '../..', 'a/..', './a', 'a/.']) {
+      expect(parseGithubRemote(`git@github.com:${path}`)).toBeNull();
+      expect(parseGithubRemote(`https://github.com/${path}.git`)).toBeNull();
+    }
+    expect(parseGithubRemote('git@github.com:x/.github.git')).toBe('x/.github');
+    expect(parseGithubRemote('https://github.com/a.b/c..d')).toBe('a.b/c..d');
+  });
+
   it('answers null for anything that is not a GitHub repo', () => {
     // A suggestion this app cannot honour is worse than no suggestion: the
     // command it would print names a platform with no adapter behind it.
@@ -76,6 +85,14 @@ const SHARED_REMOTES: string[] = [
   'https://example.com/futin/x.git',
   'https://github.com/futin/x/tree/main',
   'https://github.com/futin',
+  // #887: only-dots halves, refused by both; names that merely hold dots, kept by both.
+  'https://github.com/../user.git',
+  'https://github.com/../..',
+  'git@github.com:a/...git',
+  'git@github.com:./a.git',
+  'git@github.com:a/.',
+  'git@github.com:x/.github.git',
+  'https://github.com/a.b/c..d',
   '/srv/git/local.git',
   '',
   '   '

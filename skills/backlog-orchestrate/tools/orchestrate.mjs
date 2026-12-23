@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 // Groom drift (#322): the plan's hash, its section and `planDrift`, from a BYTE-IDENTICAL copy of skills/backlog/tools/drift-lib.mjs that ships beside
 // this file. Beside, not imported from there, for the reason the header above gives — a static import of another skill's tools/ that an install pruned
@@ -223,10 +224,11 @@ export function projectSource(projectRoot) {
   if (parsed.kind === 'files') return 'files';
   if (parsed.kind === 'github') {
     // GitHub's own character set for an owner and a name, the same class the
-    // server's `isRepo` and `backlog.mjs`'s `isValidRepo` enforce. A `github`
+    // server's `isRepo` and `backlog.mjs`'s `isValidRepo` enforce, neither
+    // half `.` or `..` (#887). A `github`
     // marker with no usable repo is a refusal rather than a files fallback,
     // for the reason above.
-    if (typeof parsed.repo !== 'string' || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(parsed.repo)) {
+    if (typeof parsed.repo !== 'string' || !/^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/.test(parsed.repo)) {
       throw new OrchestrateError(`${marker}: names kind "github" with no valid "repo" (expected "owner/name")`, 1);
     }
     return 'github';
@@ -2082,12 +2084,13 @@ function orderGatedQueue(gated, maxItems) {
   // `readyCount` is read BEFORE it is possibly incremented for the item
   // currently being examined — see the long comment above `gateEntry`.
   let readyCount = 0;
-  return hoistedOrder.map(({ id, title, gate, reasons, questions, hoisted, drift }) => {
+  return hoistedOrder.map(({ id, title, gate, reasons, questions, hoisted, drift, bodyHash }) => {
     const beyondMax = maxItems !== null && readyCount >= maxItems;
     if (gate === 'ready') readyCount++;
-    // `drift` only when `plan` asked for it (#322), so `init`'s queue — and
-    // the run file it seeds — carries exactly the keys it always did.
-    return { id, title, gate, reasons, questions, beyondMax, hoisted, ...(drift === undefined ? {} : { drift }) };
+    // `drift` and a tracker item's `bodyHash` (#887) only when `plan` asked for
+    // them (#322), so `init`'s queue — and the run file it seeds — carries
+    // exactly the keys it always did.
+    return { id, title, gate, reasons, questions, beyondMax, hoisted, ...(drift === undefined ? {} : { drift }), ...(bodyHash === undefined ? {} : { bodyHash }) };
   });
 }
 
@@ -2304,7 +2307,8 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
       // The reasons therefore read in-review, unvetted, plan-review — the order `shared/agent.ts`'s ladder checks them in.
       ...inReviewGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))),
       planHash: planHash(planSection(text, item.section) ?? ''),
-      ...(drift ? { drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base }) } : {})
+      // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
+      ...(drift ? { bodyHash: bodyHash(text), drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base }) } : {})
     };
   });
 }
@@ -2846,25 +2850,54 @@ function gateRecordPath(dir, itemId) {
   return path.join(dir, 'items', `${itemId}.gate.json`);
 }
 
+// The identity of an issue body, as the gate read it: sha256 over the text exactly as `/api/items/body` answered it, nothing trimmed or normalised. Any edit at
+// all is a different body, because the record below vouches for commands and a normalisation is a place to hide one.
+function bodyHash(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+// #887: the record vouches for commands `verify` will hand to a shell, so it may only be written from the body the GATE read — `gatedHash`, which
+// `plan --json` printed as `bodyHash` and the driver passed back. This is a second read of an issue its author can edit in between, and without the comparison
+// a command added between the two calls was recorded as one the gate had seen. `unvetted` is asked again for the same reason: the gate's index read and its
+// body read are two requests, so an outsider's edit can land between THOSE and be gated under the old body's vetting.
+//
+// Every call decides the record afresh: the old one goes first, so whatever stops this call leaves none behind.
+//
 // Best-effort, like the heartbeat: the claim is already won and written, and a
 // failure here must not undo it. A missing record fails CLOSED rather than open
 // — `verify` then approves by the allowlist alone, so the worst a lost record
 // costs is an exit `11` on a command the gate flagged, never a command nobody
 // saw reaching a shell.
-function recordGateDoneWhen(dir, run, itemId) {
+function recordGateDoneWhen(dir, run, itemId, gatedHash) {
+  const notWritten = (why) => console.error(`the gate record for ${itemId} was not written: ${why}`);
   try {
-    const body = apiCall('GET', `/api/items/body?path=${encodeURIComponent(`gh:${trackerRepoOf(run)}#${itemId}`)}`);
-    if (!body.ok) {
-      console.error(`the gate record for ${itemId} was not written: ${apiErrorText(body, 'GET /api/items/body was refused')}`);
+    const target = gateRecordPath(dir, itemId);
+    fs.rmSync(target, { force: true });
+    if (gatedHash === undefined) {
+      notWritten("no --body-hash was given, so nothing says which body the gate read — pass the gate's own `bodyHash`");
       return;
     }
-    const doneWhen = extractSection(typeof body.data === 'string' ? body.data : '', 'Done when');
+    const body = apiCall('GET', `/api/items/body?path=${encodeURIComponent(`gh:${trackerRepoOf(run)}#${itemId}`)}`);
+    if (!body.ok) {
+      notWritten(apiErrorText(body, 'GET /api/items/body was refused'));
+      return;
+    }
+    const text = typeof body.data === 'string' ? body.data : '';
+    if (bodyHash(text) !== gatedHash) {
+      notWritten('the issue body has changed since the gate read it');
+      return;
+    }
+    const item = trackerById(trackerIndexItems(run.project)).get(itemId);
+    if (item === undefined || item.unvetted === true) {
+      notWritten(item === undefined ? 'the tracker cache holds no open item with that number' : UNVETTED_REASON);
+      return;
+    }
+    const doneWhen = extractSection(text, 'Done when');
     const commands = doneWhen === undefined ? [] : extractDoneWhenCommands(doneWhen);
-    const target = gateRecordPath(dir, itemId);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, `${JSON.stringify({ commands }, null, 2)}\n`);
   } catch (e) {
-    console.error(`the gate record for ${itemId} was not written: ${e.message}`);
+    notWritten(e.message);
   }
 }
 
@@ -3944,7 +3977,7 @@ function cmdPlan(argv) {
 }
 
 const STAGE_USAGE =
-  'usage: orchestrate.mjs stage <itemId> <stage> [--session S] [--pid P] [--worktree W] [--branch B] [--permission-mode M] [--note S] [--fix-loop] [--outcome <file>] [--plan-stale]';
+  'usage: orchestrate.mjs stage <itemId> <stage> [--session S] [--pid P] [--worktree W] [--branch B] [--permission-mode M] [--note S] [--fix-loop] [--outcome <file>] [--plan-stale] [--body-hash <sha256>]';
 
 // #322: the hash of the plan a stale-plan mark is filed against — read from
 // the same bytes the gate will read it from next time, so the mark matches on
@@ -3997,6 +4030,9 @@ function cmdStage(argv, out = console.log) {
   // one — a files item's Outcome is already in the item file the branch
   // carries, and there is no timeline to post it to.
   let outcomeFile;
+  // #887: the `bodyHash` the gate printed for this item. Read by `preflight` in a tracker project and by nothing else — anywhere else there is no record to
+  // tie to a body, so it is ignored there rather than refused.
+  let gatedHash;
   // The two valueless flags on this command: neither consumes an argv slot,
   // so neither does the `argv[++i]` step the others all take.
   let fixLoop = false;
@@ -4015,6 +4051,7 @@ function cmdStage(argv, out = console.log) {
     else if (argv[i] === '--permission-mode') permissionMode = argv[++i];
     else if (argv[i] === '--note') note = argv[++i];
     else if (argv[i] === '--outcome') outcomeFile = argv[++i];
+    else if (argv[i] === '--body-hash') gatedHash = argv[++i];
     else if (argv[i] === '--fix-loop') fixLoop = true;
     else if (argv[i] === '--plan-stale') planStale = true;
   }
@@ -4180,7 +4217,6 @@ function cmdStage(argv, out = console.log) {
      and same won/held/throw handling as `preflight`; a move from `parked` to
      another release stage holds nothing, so claims nothing. */
   const leavingParked = item.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
-  const enteringPreflight = tracker && stage === 'preflight' && item.stage !== stage;
   if (tracker && ((stage === 'preflight' && item.stage !== stage) || leavingParked)) {
     const claimed = trackerClaim(run, item);
     if (!claimed.won) {
@@ -4266,11 +4302,11 @@ function cmdStage(argv, out = console.log) {
   if (tracker) {
     if (CLAIM_RELEASE_STAGES.has(stage)) trackerRelease(run, item, stage, mergedCounters);
     else trackerHeartbeat(run, item);
-    // bug-253: what the gate saw, recorded on the transition that takes the
-    // issue — before any session is spent and before the item can be edited
-    // under a run that holds it. Only on the transition: a re-stamp must not
-    // overwrite the record with a body edited since.
-    if (enteringPreflight) recordGateDoneWhen(dir, run, itemId);
+    // bug-253: what the gate saw, recorded before any session is spent on the
+    // item. On a re-stamp too (#887): the hash, not the transition, is what
+    // keeps a body edited since out of the record, and a bare re-stamp takes
+    // the record away rather than leaving one nothing vouches for.
+    if (stage === 'preflight') recordGateDoneWhen(dir, run, itemId, gatedHash);
     // An item that leaves the plan WITHOUT ever being claimed — `skipped` or
     // `ungroomed` by the driver before `preflight` — takes its label off now
     // rather than carrying it until `finish`. A claimed item needs nothing:

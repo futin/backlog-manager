@@ -48,8 +48,10 @@ export const GITHUB_TIMEOUT_MS = 10_000;
 /** `owner/name`, each side GitHub's own allowed character set. Validated
  *  before interpolation, never after: a repo string reaches this process from
  *  a marker file someone committed, which is not a trusted input just because
- *  it is not a request body. */
-const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+ *  it is not a request body. Neither side may be `.` or `..` (#887): a URL
+ *  parser resolves those, so `../user` would leave `/repos/` with the token
+ *  attached. A name that merely holds dots (`.github`, `c..d`) is a real one. */
+const REPO = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 
 export function isRepo(value: unknown): value is string {
   return typeof value === 'string' && REPO.test(value);
@@ -218,6 +220,8 @@ export class GithubClient {
    * normal backlog is one request.
    */
   async issues(repo: string, opts: { token: string; since?: string | null; etag?: string | null }): Promise<GithubResponse<GithubIssue[]>> {
+    const bad = refuseRepo<GithubIssue[]>(repo, this.rate);
+    if (bad !== null) return bad;
     const query = `state=all&per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
     return this.request<GithubIssue[]>('GET', `${API}/repos/${repo}/issues?${query}`, opts);
   }
@@ -239,6 +243,8 @@ export class GithubClient {
    * session deciding who won and no cache can promise that.
    */
   async comments(repo: string, opts: { token: string; since?: string | null; etag?: string | null }): Promise<GithubResponse<GithubComment[]>> {
+    const bad = refuseRepo<GithubComment[]>(repo, this.rate);
+    if (bad !== null) return bad;
     const query = `per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
     return this.request<GithubComment[]>('GET', `${API}/repos/${repo}/issues/comments?${query}`, opts);
   }
@@ -246,6 +252,8 @@ export class GithubClient {
   /** The repo's existing labels, for the bootstrap's "create only what is
    *  missing" (spec §5.2). */
   async labels(repo: string, opts: { token: string }): Promise<GithubResponse<{ name: string }[]>> {
+    const bad = refuseRepo<{ name: string }[]>(repo, this.rate);
+    if (bad !== null) return bad;
     return this.request<{ name: string }[]>('GET', `${API}/repos/${repo}/labels?per_page=100`, opts);
   }
 
@@ -254,6 +262,8 @@ export class GithubClient {
    *  bootstrap whose whole contract is idempotence, and the poller treats it
    *  as one. */
   async createLabel(repo: string, label: { name: string; color: string; description: string }, opts: { token: string }): Promise<GithubResponse<unknown>> {
+    const bad = refuseRepo<unknown>(repo, this.rate);
+    if (bad !== null) return bad;
     return this.request<unknown>('POST', `${API}/repos/${repo}/labels`, { ...opts, body: label });
   }
 
@@ -275,10 +285,8 @@ export class GithubClient {
    * `rate-limited`) is a status this client handed back as a value.
    *
    * `repo` is checked by `isRepo` before it is interpolated, in EVERY one of
-   * them. The reads above are called only from the poller and the adapter,
-   * both of which validate first; these are called from a request handler with
-   * a `project` a caller named, so the check moves into the one place it can
-   * never be forgotten. A repo that fails it answers `status: 0` and makes no
+   * them, and since #887 in the reads above too: their callers validate first,
+   * but the check belongs in the one place it can never be forgotten. A repo that fails it answers `status: 0` and makes no
    * request at all — a value, exactly like a transport failure, rather than a
    * throw that would be the one exception to rule 3.
    * ------------------------------------------------------------------- */
@@ -677,7 +685,7 @@ export function routeOf(method: string, url: string): { route: string; repo: str
 }
 
 /**
- * The write methods' repo guard — and `pulls.query.ts`'s, which splits the repo into GraphQL variables only after it passes (exported for that one
+ * Every method's repo guard — and `pulls.query.ts`'s, which splits the repo into GraphQL variables only after it passes (exported for that one
  * caller): `null` when the repo is fine, and otherwise
  * the response a caller gets INSTEAD of a request being made.
  *

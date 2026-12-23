@@ -586,6 +586,10 @@ describe('the URN', () => {
     expect(parseUrn('gh:futin/x#0')).toBeNull();
     expect(parseUrn('gh:futin/x#abc')).toBeNull();
     expect(parseUrn('gh:../../etc/passwd#1')).toBeNull();
+    // #887: one slash and legal characters, but a half that is only dots.
+    expect(parseUrn('gh:../user#1')).toBeNull();
+    expect(parseUrn('gh:a/..#1')).toBeNull();
+    expect(parseUrn('gh:x/.github#1')).toEqual({ repo: 'x/.github', number: 1 });
   });
 });
 

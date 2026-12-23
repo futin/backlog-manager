@@ -56,7 +56,8 @@ export function parseUrn(ref: string): { repo: string; number: number } | null {
   if (hash <= 0) return null;
   const repo = rest.slice(0, hash);
   const number = Number(rest.slice(hash + 1));
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) return null;
+  // `isRepo`'s rule (`github.client.ts`), `.` and `..` halves refused with it (#887).
+  if (!/^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/.test(repo)) return null;
   if (!Number.isInteger(number) || number <= 0) return null;
   return { repo, number };
 }

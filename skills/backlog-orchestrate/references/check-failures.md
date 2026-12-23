@@ -113,8 +113,9 @@ Exit `0` (merge) and the two "has not finished" cases stay in `SKILL.md` §8; th
   issue can edit its `## Done when`. `verify` lets a command run if the gate's allowlist approves it — `backlog/verify.json`'s `commands` or a `package.json`
   script, read at the project root and never in the worktree — **or** if it is among the commands the issue carried when `stage <id> preflight` took it
   (`<dir>/items/<id>.gate.json`; a command the gate only flagged as a question and §3 then cleared is one of those). It refused before running **any**
-  command because one is neither. The stderr says which case: `added since` — the issue gained it after pre-flight — or `no pre-flight record exists` — the
-  record was never written (its write is best-effort, and a run started before bug-253 has none), so the allowlist alone decided. Nothing was run, nothing was
+  command because one is neither. The stderr says which case: `added since` — the issue gained it after pre-flight — or `no pre-flight record exists`, so the
+  allowlist alone decided. Pre-flight writes the record only for the body the gate read (#887): none exists when the issue changed between the two calls, when it
+  was `unvetted` by then, when `stage <id> preflight` was given no `--body-hash`, or when the best-effort write failed. Nothing was run, nothing was
   written. It is a question, not a red check, so it never spends a fix loop:
 
   ```bash

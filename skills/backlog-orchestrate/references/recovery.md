@@ -45,7 +45,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" un
 ```
 
 The run is `running` again from this instant, and the request that paused it is retired by that same stamp — so the first `stage <id> preflight` of the rest of
-the queue will not exit `6` all over again. No separate heartbeat is needed: `unpause` writes `updatedAt` itself, and it takes the driver lease in that same
+the queue will not exit `6` all over again (in a tracker project it takes `--body-hash` from this session's own gate call, as SKILL.md §3 says). No separate heartbeat is needed: `unpause` writes `updatedAt` itself, and it takes the driver lease in that same
 write: a paused run carries the lease of whichever session paused it and then exited, and this is a different session. Then `claim` the run exactly as the
 `running` path above does — it is a no-op re-claim by the session that already holds it, and running it keeps this branch identical to the other one — and
 continue, `reconcile` next. An `unpause` that exits `10` means a stop is on file for this paused run, and it wrote nothing: nothing resumes a stopped run,
