@@ -5,7 +5,8 @@ paths: ["scripts/**", "package.json", "pnpm-workspace.yaml", "docker-compose*.ym
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **The tailnet serve is a script, and its port is read where compose reads it.** `scripts/tailnet.mjs` (`pnpm run tailnet`, `up`/`status`/`down`) is the one
-  sanctioned way past the loopback bind below; it resolves `BM_WEB_PORT` the way compose does — exported variable over `.env` over the compose default — because
+  sanctioned way past the loopback bind (`security.md`); it resolves `BM_WEB_PORT` the way compose does — exported variable over `.env`
+  over the compose default — because
   a hand-typed `tailscale serve` stores a second copy of the port inside tailscaled, which drifts and surfaces as a bare 502 on the phone. The tailnet port and
   the loopback port are always the same number (which is why HTTPS serve is out: `--https` takes only 443/8443/10000); plain HTTP is deliberate and rides inside
   WireGuard; `funnel` and `--set-path` are never used. `5177` appears once in the script, asserted against its source text by `scripts/tailnet.test.mjs`. Why:
