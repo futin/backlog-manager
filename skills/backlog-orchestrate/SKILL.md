@@ -395,6 +395,11 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 **Exit `6`** — the board asked this run to pause. Do not pre-flight the item, do not create anything: read `references/stopping.md` (_Pausing_). Nothing was written, the
 item is still `pending`, and a resumed run picks it up from here as if this turn had never happened.
 
+Tracker: add `--body-hash <bodyHash>` to that call, the `bodyHash` value the gate's own `plan --json` just printed for this item — on a resumed run too, from the
+gate call this session made, never from an earlier one. It is what lets `verify` run a `## Done when` command you read here and no allowlist names; without it, or
+when the issue changed since the gate read it, stderr says `the gate record for <id> was not written: …` and the stage still succeeds. Carry on: §8 then allows
+allowlisted commands only (`references/check-failures.md`, exit `11`).
+
 Tracker: that call also takes the issue's claim — `"stage":"skipped"` (exit `0`) means another run holds it, so move to the next item; exit `9` parks the item
 (`references/tracker.md` §3, _the claim_).
 
@@ -1001,7 +1006,7 @@ call as the launch.
 - **exit `1` or `5`** — when `verify` exits non-zero, read `references/check-failures.md` in full. Red rows feed a fix loop that shares §7's two-loop ceiling;
   when the ceiling runs out with verification still red the item parks, with a channel or without one; exit `5` (nothing to verify with) parks at once. **Never
   merge red** — nothing green-lights a merge except the commands passing.
-- **exit `11`** — a tracker item's `## Done when` names a command no allowlist approves and `stage <id> preflight` did not record (added since, or no record):
+- **exit `11`** — a tracker item's `## Done when` names a command no allowlist approves and `stage <id> preflight` did not record (added since, or no record — `--body-hash`, §3):
   stage it `needs-answers`, never fix, retry or merge it (`references/check-failures.md`).
 
 ## 9. Merge — the only door into the base

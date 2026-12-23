@@ -85,7 +85,14 @@ removes that tree because `baseTree.created` is true.
 ## §3 Pre-flight, per item — the claim
 
 **In a tracker project the `stage <n> preflight` call is where the run takes the issue** — it posts the claim comment that stops a second machine working this
-item, before a worktree exists and before anything is spent on it. Three outcomes, and the tool prints which:
+item, before a worktree exists and before anything is spent on it. It carries the gate's hash, so the `## Done when` commands it records for `verify` are the ones
+the gate read and not ones added to the issue since (#887):
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <n> preflight --body-hash <the bodyHash plan --json printed for this item>
+```
+
+Three outcomes, and the tool prints which:
 
 - **`{"id":"<n>","stage":"preflight"}`** — the run holds it. Carry on.
 - **`{"id":"<n>","stage":"skipped","note":"claimed elsewhere …"}`**, exit `0` — another run holds it. **This is information, not a failure**: another machine is

@@ -459,8 +459,9 @@ const SOURCE_MARKER = 'source.json'
 // `owner/repo`, the same shape the spec pins (§3.1) and the server validates before interpolating it into an `api.github.com` URL path. Validated HERE as well,
 // on the way in, because a marker is committed and then read on every machine: a value that only fails at request time on someone else's laptop is a defect
 // this side had every chance to refuse. Exactly one slash, and each half limited to the characters GitHub actually allows in a login or a repository name —
-// notably no whitespace, no `..`, no `%`, nothing that could change the shape of the URL path it lands in.
-const REPO_SHAPE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
+// notably no whitespace, no `%`, and neither half `.` or `..` (#887: `../user` would climb out of `/repos/` in the URL path it lands in). A name that merely
+// holds dots (`.github`, `c..d`) is a real one and stays valid.
+const REPO_SHAPE = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
 
 export function isValidRepo(value) {
   return typeof value === 'string' && REPO_SHAPE.test(value)
@@ -506,6 +507,27 @@ function originRemoteUrl(root) {
   if (out.status !== 0) return null
   const url = (out.stdout ?? '').trim()
   return url === '' ? null : url
+}
+
+// `origin` as the two "not a github.com remote" refusals print it (#887): `origin (<address>)`, or a bare `origin` when no address is safe to print. An https
+// remote can carry a user name and a token, and these refusals go to stderr, which is the calling agent session's transcript — so an address with a scheme is
+// printed without its userinfo, query and fragment. Without `://` it is git's short form (`git@host:path`) or a local path, and is printed as it is. Anything
+// that holds `://` but does not parse as `<scheme>://…` prints no address, because what could not be parsed could not be stripped either: `ext::https://…` is
+// the case the scheme test catches, since `new URL` reads it as an opaque path and keeps the credential inside.
+function originForMessage(url) {
+  if (!url.includes('://')) return `origin (${url})`
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) return 'origin'
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    return 'origin'
+  }
+  parsed.username = ''
+  parsed.password = ''
+  parsed.search = ''
+  parsed.hash = ''
+  return `origin (${parsed.href})`
 }
 
 // Every `*.md` under the nine leaf directories, repo-relative to `backlog/` and sorted, for the refusal that keeps `connect` off a populated store.
@@ -931,7 +953,7 @@ function trackerId(id, repo) {
     throw new BacklogError(`in a tracker project an item is #<n> — ${id} is a file id`, 1)
   }
   if (id.startsWith('gh:')) {
-    const m = /^gh:([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)#(\d+)$/.exec(id)
+    const m = /^gh:((?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}#)[A-Za-z0-9._-]+)#(\d+)$/.exec(id)
     if (m === null) throw new BacklogError(`not an item id: ${JSON.stringify(id)}`, 1)
     if (m[1] !== repo) throw new BacklogError(`${id} names ${m[1]}, but this project is connected to ${repo}`, 1)
     return `#${m[2]}`
@@ -3348,7 +3370,7 @@ export async function main(argv) {
       }
       repo = parseOriginRepo(url)
       if (repo === null) {
-        console.error(`no owner/repo given and origin (${url}) is not a github.com remote to derive one from — pass it: backlog.mjs connect github <owner>/<repo>`)
+        console.error(`no owner/repo given and ${originForMessage(url)} is not a github.com remote to derive one from — pass it: backlog.mjs connect github <owner>/<repo>`)
         return 1
       }
     }
@@ -3500,7 +3522,7 @@ export async function main(argv) {
         }
         repo = parseOriginRepo(url)
         if (repo === null) {
-          console.error(`no owner/repo given and origin (${url}) is not a github.com remote to derive one from — pass it: backlog.mjs import github <owner>/<repo>`)
+          console.error(`no owner/repo given and ${originForMessage(url)} is not a github.com remote to derive one from — pass it: backlog.mjs import github <owner>/<repo>`)
           return 1
         }
       }

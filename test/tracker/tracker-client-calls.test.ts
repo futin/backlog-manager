@@ -1,4 +1,4 @@
-import { GithubClient, routeOf } from '../../server/src/tracker/github.client';
+import { GithubClient, isRepo, routeOf } from '../../server/src/tracker/github.client';
 
 /**
  * The per-caller request tally (2026-12-10): the hourly REST budget is the token owner's, shared with every `gh` on the machine, and it was spent in four
@@ -32,6 +32,32 @@ describe('routeOf', () => {
     ['POST', 'https://api.github.com/graphql', 'POST /graphql', null]
   ])('%s %s → %s on %s', (method, url, route, repo) => {
     expect(routeOf(method, url)).toEqual({ route, repo });
+  });
+});
+
+/** #887: the shared marker table (`test/guards/source-marker-twin.test.ts`) in the server's own predicate, and the request it exists to stop. */
+const REFUSED = ['../user', '../..', 'a/..', './a', 'a/.'];
+
+describe('a repo whose owner or name is only dots', () => {
+  it.each(REFUSED)('isRepo refuses %s', (repo) => {
+    expect(isRepo(repo)).toBe(false);
+  });
+
+  it.each(['x/.github', 'a.b/c..d', 'a/...'])('isRepo accepts %s, which only holds dots', (repo) => {
+    expect(isRepo(repo)).toBe(true);
+  });
+
+  it.each(REFUSED)('sends no request for %s, on any call that lists or labels', async (repo) => {
+    const impl = jest.fn(fake());
+    const client = new GithubClient(impl as unknown as typeof fetch);
+    const answers = [
+      await client.issues(repo, { token: TOKEN }),
+      await client.comments(repo, { token: TOKEN }),
+      await client.labels(repo, { token: TOKEN }),
+      await client.createLabel(repo, { name: 'n', color: 'c', description: 'd' }, { token: TOKEN })
+    ];
+    expect(impl).not.toHaveBeenCalled();
+    for (const answer of answers) expect(answer).toMatchObject({ status: 0, data: null, error: expect.stringContaining('not an owner/name repository') });
   });
 });
 

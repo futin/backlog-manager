@@ -773,7 +773,8 @@ const ITEM_ID_SHAPE = /^[a-z]+-\d+$/;
  * A tracker item's id, in the two spellings a tracker project uses (task-46):
  * the short `#31` a person types, and the `gh:<owner>/<repo>#31` URN that IS
  * `BacklogItem.path` for a GitHub row. Both are anchored, both end in digits,
- * and the repo half is GitHub's own character set — the same class
+ * and the repo half is GitHub's own character set, neither side `.` or `..`
+ * (#887: they climb out of `/repos/` in a URL path) — the same class
  * `parseUrn` (`server/src/tracker/map-issue.ts`) and `isRepo`
  * (`server/src/tracker/github.client.ts`) enforce, restated here for the same
  * reason `ITEM_ID_SHAPE` restates `backlog.mjs`'s: shared/ cannot import from
@@ -783,7 +784,7 @@ const ITEM_ID_SHAPE = /^[a-z]+-\d+$/;
  * in this build — see the predicate's own comment below.
  */
 const TRACKER_ID_SHAPE = /^#\d+$/;
-const TRACKER_URN_SHAPE = /^gh:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#\d+$/;
+const TRACKER_URN_SHAPE = /^gh:(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}#)[A-Za-z0-9._-]+#\d+$/;
 
 /**
  * Longer than any id this store can mint and short enough that nothing

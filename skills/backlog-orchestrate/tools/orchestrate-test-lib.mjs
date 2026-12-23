@@ -442,6 +442,13 @@ export function gateRoutes(items, bodies, { projectPath = items.find((i) => i &&
 
 /** A tracker run whose queue holds one bug, `3`, claimed at `preflight`.
  *  Returns the route table (so a case can rewrite one answer) alongside it. */
+/** The `bodyHash` the §3 gate prints for one tracker item — what `stage <n> preflight --body-hash` is handed (#887). */
+export async function gateBodyHash(project, home, port, id) {
+  const out = await runApi(project, home, port, 'plan', '--project', project, '--ids', id, '--json');
+  assert.equal(out.status, 0, out.stderr);
+  return JSON.parse(out.stdout)[0].bodyHash;
+}
+
 export function claimRoutes(project, over = {}) {
   let nextComment = 500;
   return {

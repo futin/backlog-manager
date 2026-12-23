@@ -10,6 +10,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   TRACKER_POLL_WINDOW_MS,
@@ -27,6 +28,7 @@ import {
   claimRoutes,
   closedPort,
   commitEverything,
+  gateBodyHash,
   gateRoutes,
   git,
   orchFixture,
@@ -1388,4 +1390,123 @@ test('plan: an execute/<n> branch does not gate a tracker issue, whose guard is 
 
   assert.equal(out.status, 0, out.stderr);
   assert.equal(JSON.parse(out.stdout).find((r) => r.id === '12').gate, 'ready');
+});
+
+// --- #887: the pre-flight record is tied to the body the gate read -----------
+//
+// `verify` runs a `## Done when` command nobody allowlisted only because `stage <n> preflight` recorded it as one the gate saw. The gate and the record are two
+// reads of an issue its author can edit in between, so the record is written only for the body whose hash the gate printed.
+
+const DONE_WHEN_BODY = (lines) => `${GROOMED_BUG_BODY}\n## Done when\n\n\`\`\`\n${lines.join('\n')}\n\`\`\`\n`;
+
+function preflightFixture(t) {
+  const { home, project } = trackerFixture(t);
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-preflight-wt-'));
+  t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+  const touches = (name) => {
+    const file = path.join(project, name);
+    return { file, cmd: `node -e "require('fs').writeFileSync('${file}','ran')"` };
+  };
+  return { home, project, worktree, touches, record: path.join(home, encodeURIComponent(project), 'items', '3.gate.json') };
+}
+
+const stageOf = (home, project) => JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0].stage;
+
+test('plan --json carries the sha256 of the body it gated on a tracker item, and nothing on a files item', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const { out } = await withApi(gateRoutes([apiItem(project, 12)], { 12: GROOMED_TASK_BODY }), (port) => gateBodyHash(project, home, port, '12'));
+  assert.equal(out, createHash('sha256').update(GROOMED_TASK_BODY, 'utf8').digest('hex'));
+
+  const files = orchFixture(t);
+  seedReadyTask(files.project, 'task-1', 'a task');
+  const listed = plan(files.project, files.home, '--json');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal('bodyHash' in JSON.parse(listed.stdout)[0], false);
+});
+
+test('a body changed between the gate and pre-flight leaves no record, and verify runs nothing', async (t) => {
+  const { home, project, worktree, touches, record } = preflightFixture(t);
+  const added = touches('added-ran.txt');
+  let current = GROOMED_BUG_BODY;
+
+  const { out } = await withApi({ ...claimRoutes(project), '/api/items/body': () => ({ body: current }) }, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    const hash = await gateBodyHash(project, home, port, '3');
+    current = DONE_WHEN_BODY([added.cmd]);
+    const staged = await runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', hash);
+    assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+    return { staged, verified: await runApi(project, home, port, 'verify', '3', '--cwd', worktree, '--json') };
+  });
+
+  assert.equal(out.staged.status, 0, out.staged.stderr);
+  assert.deepEqual(JSON.parse(out.staged.stdout), { id: '3', stage: 'preflight' });
+  assert.match(out.staged.stderr, /^the gate record for 3 was not written: .*changed since the gate read it.*\n$/);
+  assert.equal(stageOf(home, project), 'preflight');
+  assert.equal(fs.existsSync(record), false);
+  assert.equal(out.verified.status, 11, out.verified.stderr);
+  assert.equal(fs.existsSync(added.file), false);
+});
+
+test('an unchanged body keeps a command the gate raised as a question runnable', async (t) => {
+  const { home, project, worktree, touches, record } = preflightFixture(t);
+  const asked = touches('asked-ran.txt');
+
+  const { out } = await withApi({ ...claimRoutes(project), '/api/items/body': { body: DONE_WHEN_BODY([asked.cmd]) } }, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    const gated = JSON.parse((await runApi(project, home, port, 'plan', '--project', project, '--ids', '3', '--json')).stdout)[0];
+    const staged = await runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', gated.bodyHash);
+    assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+    return { gated, staged, verified: await runApi(project, home, port, 'verify', '3', '--cwd', worktree, '--json') };
+  });
+
+  assert.equal(out.gated.gate, 'needs-answers');
+  assert.equal(out.staged.stderr, '');
+  assert.deepEqual(JSON.parse(fs.readFileSync(record, 'utf8')), { commands: [asked.cmd] });
+  assert.equal(out.verified.status, 0, out.verified.stderr);
+  assert.equal(fs.readFileSync(asked.file, 'utf8'), 'ran');
+});
+
+test('pre-flight with no hash writes no record, and removes the one an earlier call left', async (t) => {
+  const { home, project, touches, record } = preflightFixture(t);
+  const body = DONE_WHEN_BODY([touches('never.txt').cmd]);
+
+  await withApi({ ...claimRoutes(project), '/api/items/body': { body } }, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    const bare = await runApi(project, home, port, 'stage', '3', 'preflight');
+    assert.equal(bare.status, 0, bare.stderr);
+    assert.match(bare.stderr, /^the gate record for 3 was not written: .*--body-hash.*\n$/);
+    assert.equal(fs.existsSync(record), false);
+
+    // The same item staged again with the gate's hash records, claiming nothing twice; a bare call after it takes the record away.
+    const hash = await gateBodyHash(project, home, port, '3');
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', hash)).status, 0);
+    assert.equal(fs.existsSync(record), true);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal(fs.existsSync(record), false);
+  });
+  assert.equal(stageOf(home, project), 'preflight');
+});
+
+test('pre-flight writes no record for an item that is unvetted, or that the index no longer holds, by then', async (t) => {
+  for (const [label, after, why] of [
+    ['unvetted', (project) => [apiItem(project, 3, { section: 'bugs', unvetted: true })], /filed from outside the repo/],
+    ['gone', () => [], /no open item/],
+  ]) {
+    const { home, project, touches, record } = preflightFixture(t);
+    const body = DONE_WHEN_BODY([touches('never.txt').cmd]);
+    let items = [apiItem(project, 3, { section: 'bugs' })];
+    const routes = { ...claimRoutes(project), '/api/items': () => ({ body: { items, errors: [] } }), '/api/items/body': { body } };
+
+    const { out } = await withApi(routes, async (port) => {
+      assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+      const hash = await gateBodyHash(project, home, port, '3');
+      items = after(project);
+      return runApi(project, home, port, 'stage', '3', 'preflight', '--body-hash', hash);
+    });
+
+    assert.equal(out.status, 0, `${label}: ${out.stderr}`);
+    assert.match(out.stderr, why, label);
+    assert.equal(fs.existsSync(record), false, label);
+    assert.equal(stageOf(home, project), 'preflight', label);
+  }
 });

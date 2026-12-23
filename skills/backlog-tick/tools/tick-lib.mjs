@@ -95,8 +95,8 @@ export const executeTreeName = (id) => path.join('.worktrees', `execute-${execut
 // --- the project's source ------------------------------------------------
 
 // Same shape the server validates before interpolating a repo into a GitHub URL path, and `backlog.mjs`'s `REPO_SHAPE` is its twin: exactly one slash, each half
-// limited to what GitHub allows in a login or a repository name.
-const REPO_SHAPE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+// limited to what GitHub allows in a login or a repository name, and neither half `.` or `..`, which would climb out of `/repos/` in that path (#887).
+const REPO_SHAPE = /^(?!\.{1,2}\/)[A-Za-z0-9._-]+\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 
 // Twin: `sourceMode()` in skills/backlog/tools/backlog.mjs, and `resolveSource` in the server, which it restates. Three answers: `files` for no marker and for an
 // explicit `{"kind":"files"}`; `github` for a github marker with a usable repo; `unsupported` for EVERYTHING else — an unreadable file, a non-object, another

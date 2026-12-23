@@ -4113,6 +4113,9 @@ test('isValidRepo takes exactly one slash and the characters GitHub allows', () 
   assert.equal(isValidRepo('futin/x/y'), false)
   assert.equal(isValidRepo('futin/ x'), false)
   assert.equal(isValidRepo('futin/../etc'), false)
+  // #887: one slash and legal characters are not enough — `..` climbs out of `/repos/` in the URL path the marker is interpolated into.
+  for (const repo of ['../user', '../..', 'a/..', './a', 'a/.']) assert.equal(isValidRepo(repo), false, repo)
+  for (const repo of ['x/.github', 'a.b/c..d']) assert.equal(isValidRepo(repo), true, repo)
   assert.equal(isValidRepo(undefined), false)
 })
 
@@ -4184,6 +4187,40 @@ test('CLI connect refuses a non-GitHub origin the same way, naming the URL it fo
   assert.match(out.stderr, /github\.com remote/)
   assert.ok(out.stderr.includes('git@gitlab.com:futin/x.git'), `the refusal must name the origin it rejected:\n${out.stderr}`)
   assert.equal(fs.existsSync(path.join(backlog, 'source.json')), false)
+})
+
+// #887: an https remote can carry a credential, and this refusal lands in the transcript of whatever session ran the command. Shared with `import`'s case.
+const CREDENTIAL_ORIGINS = [
+  'https://oauth2:not-a-real-token@gitlab.example/group/repo.git',
+  'https://not-a-real-token@gitlab.example/group/repo.git',
+  'https://gitlab.example/group/repo.git?private_token=not-a-real-token#oauth2',
+]
+
+function assertOriginRedacted(out, origin) {
+  assert.equal(out.status, 1, out.stderr)
+  for (const stream of [out.stdout, out.stderr]) {
+    assert.ok(!stream.includes('oauth2'), `${origin} leaked its user name:\n${stream}`)
+    assert.ok(!stream.includes('not-a-real-token'), `${origin} leaked its token:\n${stream}`)
+  }
+  assert.ok(out.stderr.includes('gitlab.example/group/repo.git'), `the refusal must still name the origin it rejected:\n${out.stderr}`)
+}
+
+test('CLI connect never prints a token carried in the origin address (#887)', () => {
+  for (const origin of CREDENTIAL_ORIGINS) {
+    const { dir } = connectFixture(origin)
+    assertOriginRedacted(run(dir, 'connect', 'github'), origin)
+  }
+})
+
+test('CLI connect prints no address at all for an origin it cannot parse (#887)', () => {
+  // A port that is no number, and a remote-helper prefix the URL parser would read as an opaque path, credential included.
+  for (const origin of ['https://oauth2:not-a-real-token@gitlab.example:port/group/repo.git', 'ext::https://oauth2:not-a-real-token@gitlab.example/x.git']) {
+    const { dir } = connectFixture(origin)
+    const out = run(dir, 'connect', 'github')
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /origin is not a github\.com remote/)
+    assert.doesNotMatch(out.stdout + out.stderr, /oauth2|not-a-real-token|gitlab\.example/)
+  }
 })
 
 test('CLI connect refuses a project that still has item files, naming import', () => {
@@ -4716,6 +4753,11 @@ test('API mode: show refuses another repo-s urn and a file-shaped id, each with 
   const { out: other } = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'show', 'gh:other/y#31'))
   assert.equal(other.status, 1)
   assert.match(other.stderr, /other\/y/)
+
+  // #887: refused on its shape, before it is ever compared with this project's repo.
+  const { out: dots } = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'show', 'gh:../user#1'))
+  assert.equal(dots.status, 1)
+  assert.match(dots.stderr, /not an item id/)
 
   const { out: fileId } = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'show', 'task-31'))
   assert.equal(fileId.status, 1)
@@ -6174,6 +6216,13 @@ test('import with no origin and no positional names its own call shape', () => {
   assert.equal(out.status, 1)
   // The sentence names THIS command: a caller told to run `connect github <owner>/<repo>` here would connect the populated store this command exists to move.
   assert.match(out.stderr, /import github <owner>\/<repo>/)
+})
+
+test('import never prints a token carried in the origin address (#887)', () => {
+  for (const origin of CREDENTIAL_ORIGINS) {
+    const { dir } = importFixture({ items: [TASK_ONE], originUrl: origin })
+    assertOriginRedacted(run(dir, 'import', 'github'), origin)
+  }
 })
 
 test('import refuses a dirty backlog and prints the porcelain lines it read', () => {
