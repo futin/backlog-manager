@@ -13,6 +13,7 @@ import { OffersService } from '../../server/src/agents/dashboards/offers.service
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { EFFORTS, MODELS } from '../../shared/agent';
 import type { MachineOffer, ProjectOffers } from '../../shared/types';
+import { ACCOUNT_B, accountsBody } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
@@ -244,6 +245,24 @@ describe('GET /api/dashboards/offers', () => {
     const body = await offers(tracker);
     expect(body.machines.map((m) => m.machine)).toEqual(['Pro', 'home']);
     expect(body.suggestion).toEqual({ machine: 'Pro', reason: 'Prefer order: Pro comes first under 80% on both windows', basis: 'usage' });
+  });
+
+  it("offers Home with the picked account's usage, and Pro with its own as before", async () => {
+    const home = await stub({
+      '/api/health': HEALTH,
+      '/api/configs': { projects: [{ dirName: '-local', path: tracker }] },
+      '/api/account': ACCOUNT(10, 20),
+      '/api/accounts': accountsBody(),
+      '/api/usage/profile': PROFILE()
+    });
+    const proDash = await proDashboard();
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }], { home: { account: 'Studio Secondary', accountId: ACCOUNT_B } });
+    const body = await offers(tracker);
+    expect(byId(body, 'home').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
+    expect(byId(body, 'Pro').usage).toMatchObject({ fiveHour: { pct: 5 }, week: { pct: 5 } });
+    expect(proDash.seen.map((r) => r.path)).not.toContain('/api/accounts');
   });
 
   it('sync off on Pro → not offered, and its usage is never fetched', async () => {

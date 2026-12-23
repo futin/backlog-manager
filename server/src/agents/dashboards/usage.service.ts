@@ -4,6 +4,7 @@ import { USAGE_FRESH_MS } from '../../../../shared/agent';
 import type { MachineUsage } from '../../../../shared/types';
 import { authHeaders, type AgentsConfig } from '../config.util';
 import { raceDeadline, releaseBody, startDeadline } from '../../outbound.util';
+import { fetchAccountList } from './account-list.util';
 import type { Machine } from './dashboards.service';
 
 /** Per outbound request, not per `read`: the account and profile fetches run side by side, so a hung dashboard costs one timeout, not two. */
@@ -18,6 +19,8 @@ interface Answer {
   /** `null` is an ANSWER too — signed out, `SHOW_USAGE` off, a window with no figure — and it ages and expires like a number does. */
   usage: MachineUsage | null;
   atMs: number;
+  /** The dashboard answered 404 for its account list: too old to say anything about ONE account. Cached like a figure, so it is not asked again every read. */
+  listAbsent?: true;
 }
 
 /**
@@ -25,6 +28,10 @@ interface Answer {
  * the 5 h and weekly utilization and `GET /api/usage/profile` for the weekly projection — so `claude-agents-dashboard` changes nowhere. Cached per dashboard
  * `url` for 60 s with one pair of requests in flight per key: Task 4's offers call `read` for every machine on every sheet open, and two sheets opened together
  * must not double the load on a dashboard that is already the slow one.
+ *
+ * A read is for ONE Claude account when an account id is given — by default the machine's picked one — and then its figures are that account's entry in the
+ * dashboard's `GET /api/accounts` and `GET /api/usage/profile?account=<id>`. The cache key carries the id, because two accounts of one dashboard have two
+ * limits and serving one's figure for the other is the mistake this exists to end. No id is the dashboard's own default, read by the two routes above.
  *
  * `read` NEVER throws. A new outbound read is data on failure (global constraints): a refetch that fails keeps the previous answer, which keeps ageing, so one
  * dropped request does not blank a card; and once that answer passes the freshness limit it reads as `usage: null` with its age. Only an answer that was never
@@ -40,23 +47,34 @@ export class UsageService {
   private readonly answers = new Map<string, Answer>();
   private readonly inFlight = new Map<string, Promise<void>>();
 
-  async read(m: Machine, nowMs: number): Promise<{ usage: MachineUsage | null; ageMs: number | null }> {
-    const key = m.cfg.url;
+  /**
+   * `accountId` `null` means the dashboard's default. `listAbsent` is set only for a read that named an account on a dashboard with no account list, so a caller
+   * that may use the default instead (the tick's route) can tell that from an account the list does not hold, where the default would be someone else's figure.
+   */
+  async read(
+    m: Machine,
+    nowMs: number,
+    accountId: string | null = m.accountId
+  ): Promise<{ usage: MachineUsage | null; ageMs: number | null; listAbsent?: true }> {
+    // A space is in no URL and no account id, so the two halves cannot run together into another pair's key.
+    const key = accountId === null ? m.cfg.url : `${m.cfg.url} ${accountId}`;
     const held = this.answers.get(key);
-    if (held === undefined || nowMs - held.atMs > USAGE_TTL_MS) await this.refresh(key, m.cfg, nowMs);
+    if (held === undefined || nowMs - held.atMs > USAGE_TTL_MS) await this.refresh(key, m.cfg, nowMs, accountId);
     const answer = this.answers.get(key);
     if (answer === undefined) return { usage: null, ageMs: null };
+    if (answer.listAbsent) return { usage: null, ageMs: null, listAbsent: true };
     // Clamped at 0: a read that joined an in-flight fetch can carry an earlier `nowMs` than the answer it receives.
     const ageMs = Math.max(0, nowMs - answer.atMs);
     return { usage: ageMs > USAGE_FRESH_MS ? null : answer.usage, ageMs };
   }
 
-  private refresh(key: string, cfg: AgentsConfig, nowMs: number): Promise<void> {
+  private refresh(key: string, cfg: AgentsConfig, nowMs: number, accountId: string | null): Promise<void> {
     const running = this.inFlight.get(key);
     if (running) return running;
-    const p = this.fetchPair(cfg, nowMs)
+    const p = (accountId === null ? this.fetchPair(cfg, nowMs) : this.fetchAccountPair(cfg, nowMs, accountId))
       .then((answer) => {
-        if (answer) this.answers.set(key, answer);
+        if (answer === 'unlisted') this.answers.delete(key);
+        else if (answer) this.answers.set(key, answer);
       })
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, p);
@@ -68,6 +86,22 @@ export class UsageService {
     const [account, profile] = await Promise.allSettled([getJson(cfg, '/api/account'), getJson(cfg, '/api/usage/profile')]);
     if (account.status === 'rejected') return null;
     return { usage: readUsage(account.value, profile.status === 'fulfilled' ? profile.value : null, nowMs), atMs: nowMs };
+  }
+
+  /**
+   * The same pair for one account. `null` is "no answer" here too, so an earlier figure keeps ageing through a failed list read. `unlisted` is an answer — this
+   * dashboard has no such account — and forgets the figure instead of storing one: the id can come from a query string, and a store of every id ever asked for
+   * would grow without bound.
+   */
+  private async fetchAccountPair(cfg: AgentsConfig, nowMs: number, accountId: string): Promise<Answer | 'unlisted' | null> {
+    const [list, profile] = await Promise.all([
+      fetchAccountList(cfg),
+      getJson(cfg, `/api/usage/profile?account=${encodeURIComponent(accountId)}`).catch(() => null)
+    ]);
+    if (list.kind === 'absent') return { usage: null, atMs: nowMs, listAbsent: true };
+    if (list.kind !== 'ok') return null;
+    const entry = list.entries.find((e) => e.id === accountId);
+    return entry === undefined ? 'unlisted' : { usage: readUsage(entry, profile, nowMs), atMs: nowMs };
   }
 }
 
@@ -100,6 +134,7 @@ function readWindow(v: unknown): { pct: number; resetsAt: string | null } | null
   return { pct: Math.min(100, Math.max(0, v.utilization)), resetsAt: isoOrNull(v.resetsAt) };
 }
 
+/** `account` is either answer that carries the pair `usageStatus` and `usage`: `GET /api/account`'s body, or one entry of `GET /api/accounts`. */
 function readUsage(account: unknown, profile: unknown, nowMs: number): MachineUsage | null {
   if (!isRecord(account) || account.usageStatus !== 'ok' || !isRecord(account.usage)) return null;
   const fiveHour = readWindow(account.usage.fiveHour);

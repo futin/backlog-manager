@@ -40,9 +40,13 @@ export class UsageHoldService {
    * (`UsageService.read` already nulls past `USAGE_FRESH_MS`), a thrown read, and a window whose `resetsAt` is at or before now — that window has rolled over
    * and its percent describes a window that no longer exists, so the cap must not hold the tick on it. A `resetsAt` of `null` passes through as a reading.
    * `fetchedAt` is the reading's own, never derived from `ageMs`, which only judges staleness. Never throws.
+   *
+   * `accountId` is the account the CALLER runs on (a tick stays on the dashboard's routine account), `null` for the dashboard's default. Never the pick: that
+   * is for sessions this board starts. A dashboard with no account list has one account, so its default is the answer; an account that list does not hold, or a
+   * list that could not be read, is no reading.
    */
-  async homeFiveHour(nowMs: number): Promise<HomeUsageReading | null> {
-    const read = await this.readHome(nowMs);
+  async homeFiveHour(nowMs: number, accountId: string | null = null): Promise<HomeUsageReading | null> {
+    const read = await this.readHome(nowMs, accountId, { defaultWhenListAbsent: true });
     const usage = read?.usage ?? null;
     if (usage === null) return null;
     const { pct, resetsAt } = usage.fiveHour;
@@ -51,7 +55,11 @@ export class UsageHoldService {
   }
 
   /** Home's health, then its usage — the one read `readMeter` and `homeFiveHour` share. `null` when home is off, down, or the read threw. */
-  private async readHome(nowMs: number): Promise<{ usage: MachineUsage | null; ageMs: number | null } | null> {
+  private async readHome(
+    nowMs: number,
+    accountId: string | null,
+    opts: { defaultWhenListAbsent?: boolean } = {}
+  ): Promise<{ usage: MachineUsage | null; ageMs: number | null } | null> {
     try {
       // `homeAloneWhileDown`: home's `cfg` (URL, token, enabled) comes from the environment alone, so a refused or not-yet-imported `dashboards` store must not
       // switch the usage meter off — the watchdog would then resume a crashed run into a full five-hour window. The posture Stop and release already use.
@@ -59,14 +67,15 @@ export class UsageHoldService {
       if (home === null || !home.cfg.enabled) return null;
       const health = await this.status.healthOf(home.cfg, HOME_BUDGET.healthMs);
       if (!health.enabled || !health.reachable) return null;
-      return await this.usage.read(home, nowMs);
+      const read = await this.usage.read(home, nowMs, accountId);
+      return read.listAbsent && opts.defaultWhenListAbsent ? await this.usage.read(home, nowMs, null) : read;
     } catch {
       return null;
     }
   }
 
   private async readMeter(nowMs: number): Promise<MeterReading> {
-    const read = await this.readHome(nowMs);
+    const read = await this.readHome(nowMs, null);
     if (read === null) return { hold: null, fetchedAtMs: null };
     try {
       const fetchedAtMs = read.ageMs === null ? null : nowMs - read.ageMs;

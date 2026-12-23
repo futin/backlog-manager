@@ -275,6 +275,28 @@ describe('UsageHoldService.homeFiveHour', () => {
     expect(down.read).not.toHaveBeenCalled();
   });
 
+  it("reads the account it is given, and the dashboard's default when it is given none, never the pick", async () => {
+    const { svc, read } = service({});
+    await svc.homeFiveHour(NOW);
+    await svc.homeFiveHour(NOW, 'acc-1');
+    expect(read.mock.calls.map((c) => c[2])).toEqual([null, 'acc-1']);
+  });
+
+  it('falls back to the default only when the dashboard has no account list', async () => {
+    const answers = [
+      { usage: null, ageMs: null, listAbsent: true },
+      { usage: { ...usage({ five: { pct: 50, resetsAt: null } }), fetchedAt: FETCHED }, ageMs: 0 }
+    ];
+    const old = service({ read: jest.fn().mockImplementation(() => Promise.resolve(answers.shift())) });
+    expect((await old.svc.homeFiveHour(NOW, 'acc-1'))?.fiveHour.pct).toBe(50);
+    expect(old.read.mock.calls.map((c) => c[2])).toEqual(['acc-1', null]);
+    expect(old.healthOf).toHaveBeenCalledTimes(1);
+
+    const unlisted = service({ read: jest.fn().mockResolvedValue({ usage: null, ageMs: 0 }) });
+    expect(await unlisted.svc.homeFiveHour(NOW, 'acc-1')).toBeNull();
+    expect(unlisted.read).toHaveBeenCalledTimes(1);
+  });
+
   it('a stale answer is null, and a throwing read is null', async () => {
     expect(await service({ read: jest.fn().mockResolvedValue({ usage: null, ageMs: 700_000 }) }).svc.homeFiveHour(NOW)).toBeNull();
     expect(await service({ read: jest.fn().mockRejectedValue(new Error('boom')) }).svc.homeFiveHour(NOW)).toBeNull();

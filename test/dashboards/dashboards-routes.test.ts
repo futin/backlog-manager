@@ -168,6 +168,75 @@ describe('the dashboards settings routes', () => {
     it('wraps no reading as { usage: null } rather than an empty body', async () => {
       expect((await usageWith(null)).body).toEqual({ usage: null });
     });
+
+    describe('for one account', () => {
+      const realFetch = global.fetch;
+      let list: { status?: number; body?: unknown; reject?: boolean };
+      let asked: string[];
+
+      beforeEach(async () => {
+        process.env.BM_AGENTS = 'on';
+        process.env.BM_AGENTS_URL = 'http://dash.test:4173';
+        list = { body: accountsBody() };
+        asked = [];
+        const far = new Date(Date.now() + 3_600_000).toISOString();
+        const window = (utilization: number) => ({ utilization, resetsAt: far });
+        global.fetch = jest.fn((input: RequestInfo | URL) => {
+          const path = new URL(String(input)).pathname;
+          asked.push(path);
+          const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+          if (path === '/api/accounts') return list.reject ? Promise.reject(new Error('connect ECONNREFUSED')) : answer(list.status ?? 200, list.body ?? {});
+          if (path === '/api/account') return answer(200, { usageStatus: 'ok', usage: { fiveHour: window(12), sevenDay: window(28) } });
+          if (path === '/api/health') return answer(200, { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' });
+          return answer(200, { exhaustAt: null, walkAbsent: null, resetsAt: far });
+        }) as typeof fetch;
+        // B is picked throughout: this route answers about the caller's account and must never follow the pick.
+        writeFixture({ home: { accountId: ACCOUNT_B, account: 'Studio Secondary' } });
+        await createApp();
+      });
+      afterEach(() => {
+        global.fetch = realFetch;
+      });
+      const usage = async (query = '') => (await request(app!.getHttpServer()).get(`/api/dashboards/usage${query}`).expect(200)).body as { usage: HomeUsageReading | null };
+
+      it("answers the dashboard's default without the parameter, whatever is picked", async () => {
+        expect((await usage()).usage?.fiveHour.pct).toBe(12);
+        expect(asked).not.toContain('/api/accounts');
+      });
+
+      it('answers the named account', async () => {
+        expect((await usage(`?account=${ACCOUNT_A}`)).usage?.fiveHour.pct).toBe(44);
+        expect(asked).not.toContain('/api/account');
+      });
+
+      it('answers no reading for an account the dashboard does not list', async () => {
+        expect(await usage('?account=dddddddd-0000-4000-8000-00000000000d')).toEqual({ usage: null });
+      });
+
+      it.each([
+        ['a malformed id', '?account=../x'],
+        ['an empty one', '?account='],
+        ['a repeated parameter', `?account=${ACCOUNT_A}&account=${ACCOUNT_B}`]
+      ])('answers no reading for %s, and asks the dashboard nothing', async (_name, query) => {
+        asked.length = 0;
+        expect(await usage(query)).toEqual({ usage: null });
+        expect(asked).toEqual([]);
+      });
+
+      it('answers the default on a dashboard too old to list accounts', async () => {
+        list = { status: 404 };
+        expect((await usage(`?account=${ACCOUNT_A}`)).usage?.fiveHour.pct).toBe(12);
+      });
+
+      it.each([
+        ['answers 500', { status: 500 }],
+        ['does not answer', { reject: true }]
+      ])('answers no reading when the list route %s: another account could be the full one', async (_name, broken) => {
+        list = broken;
+        expect(await usage(`?account=${ACCOUNT_A}`)).toEqual({ usage: null });
+        expect(asked).not.toContain('/api/account');
+      });
+    });
   });
 
   describe('POST /entries', () => {

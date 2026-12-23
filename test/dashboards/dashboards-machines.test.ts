@@ -11,6 +11,7 @@ import { AppModule } from '../../server/src/app.module';
 import { DashboardsService } from '../../server/src/agents/dashboards/dashboards.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { MachinesStatus, MachineStatus } from '../../shared/types';
+import { ACCOUNT_B, accountsBody } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
@@ -253,5 +254,17 @@ describe('GET /api/dashboards/machines', () => {
     expect(all.map((m) => m.machine)).toEqual(['home']);
     expect(all[0].usage?.fiveHour.pct).toBe(12);
     expect(home.seen).toContain('/api/account');
+  });
+
+  it("draws Home's meters for the picked account, and a remote's as before", async () => {
+    const home = await stub({ '/api/health': HEALTH, '/api/account': ACCOUNT(12, 30), '/api/accounts': accountsBody(), '/api/usage/profile': PROFILE() });
+    const linux = await dashboard(64, 81);
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ name: 'Linux', url: linux.url }], { home: { account: 'Studio Secondary', accountId: ACCOUNT_B } });
+    const all = await machines();
+    expect(byId(all, 'home').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
+    expect(byId(all, 'Linux').usage).toMatchObject({ fiveHour: { pct: 64 }, week: { pct: 81 } });
+    expect(home.seen).not.toContain('/api/account');
+    expect(linux.seen).not.toContain('/api/accounts');
   });
 });
