@@ -1,9 +1,10 @@
 // Cases for `tick.mjs` — `decide`, `record`, `status` and `forget`, each run as the real CLI in a child process against a throwaway git repository.
 //
-// Every case pins the five things the tool reads from outside the repo: `BM_TICK_HOME` and `BM_ORCH_HOME` (temp dirs, so nothing here touches a real
+// Every case pins the six things the tool reads from outside the repo: `BM_TICK_HOME` and `BM_ORCH_HOME` (temp dirs, so nothing here touches a real
 // `~/.backlog-manager`), `BM_TICK_FILE` (a path inside the fixture that does not exist unless a case writes it — the harness spreads `process.env`, so an
 // unpinned case would read the developer's real `tick.json` and halt or not halt by what that machine happens to hold), `BM_API_PORT` (a local fake of the
-// five routes the tool calls, or a port nothing listens on for "stack down"), and `PATH`, with a temp dir holding a fake `gh` in front of the real one — a
+// five routes the tool calls, or a port nothing listens on for "stack down"), `HOME` (an empty dir: a tick reads which Claude account it runs on from the login
+// there, and that decides which hold file stops it), and `PATH`, with a temp dir holding a fake `gh` in front of the real one — a
 // test must never ask GitHub how many PRs a scratch repo has.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,6 +51,8 @@ function project(t, { tracker = false, backlog = true } = {}) {
   fx.lockFile = path.join(fx.lockDir, 'lock');
   fx.stateFile = path.join(fx.lockDir, 'state.json');
   fx.tickFile = path.join(base, 'tick.json');
+  fx.userHome = path.join(base, 'user');
+  fs.mkdirSync(fx.userHome);
   fs.mkdirSync(fx.ghDir);
   setGh(fx, []);
   return fx;
@@ -96,6 +99,9 @@ function tick(fx, args, { port, cwd = fx.root } = {}) {
         BM_TICK_HOME: fx.tickHome,
         BM_ORCH_HOME: fx.orchHome,
         BM_TICK_FILE: fx.tickFile,
+        HOME: fx.userHome,
+        // An empty value reads as unset, and unlike `undefined` it needs no filtering out of the spread above.
+        CLAUDE_CONFIG_DIR: '',
         BM_API_PORT: String(port ?? DEAD_PORT),
         PATH: `${fx.ghDir}${path.delimiter}${process.env.PATH}`,
       },
@@ -1358,7 +1364,7 @@ test('breaker: status --json carries the five keys, and settings unreadable for 
 
 // The hold is machine-wide: one account's limit stops every project on the machine, so every case's hold names ANOTHER project as its source, and the tick
 // must hold this one all the same. The clock is relative because `decide` reads the real one.
-function writeHold(fx, until) {
+function writeHold(fx, until, name = 'usage-hold.json') {
   fs.mkdirSync(fx.orchHome, { recursive: true });
   const hold = {
     until,
@@ -1368,9 +1374,14 @@ function writeHold(fx, until) {
     message: "You've hit your session limit",
     source: { project: '/some/other/project', runId: 'run-20270115-060000', itemId: 'bug-3', transcript: '/x/bug-3.jsonl' }
   };
-  fs.writeFileSync(path.join(fx.orchHome, 'usage-hold.json'), typeof until === 'string' ? JSON.stringify(hold) : until.text);
+  fs.writeFileSync(path.join(fx.orchHome, name), typeof until === 'string' ? JSON.stringify(hold) : until.text);
 }
 const inAnHour = () => new Date(Date.now() + 60 * MIN).toISOString();
+// The tick runs on the account logged in under its own home; the orchestrator files each account's limit under that account's name.
+const LOGIN_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const LOGIN_B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const login = (fx, accountUuid) => fs.writeFileSync(path.join(fx.userHome, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid } }));
+const holdOf = (id) => `usage-hold-${id}.json`;
 
 test('usage hold: a future hold turns an execute verdict into idle, naming the reset', async (t) => {
   const fx = project(t);
@@ -1429,6 +1440,44 @@ test('usage hold: a held tick reads nothing from the API', async (t) => {
   assert.equal(calls, 0);
 });
 
+test("usage hold: a tick is held by its own account's file, and not by another account's", async (t) => {
+  const fx = readyProject(t);
+  login(fx, LOGIN_A);
+  writeHold(fx, inAnHour(), holdOf(LOGIN_B));
+  assert.equal((await decide(fx, ['--dry-run'])).verdict, 'execute');
+  const until = inAnHour();
+  writeHold(fx, until, holdOf(LOGIN_A));
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${until}`);
+});
+
+test('usage hold: usage-hold.json holds every account, and the later of it and the own file is the one named', async (t) => {
+  const fx = readyProject(t);
+  login(fx, LOGIN_A);
+  const [soon, later] = [30, 90].map((m) => new Date(Date.now() + m * MIN).toISOString());
+  writeHold(fx, soon);
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${soon}`);
+  writeHold(fx, later, holdOf(LOGIN_A));
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${later}`);
+  writeHold(fx, later);
+  writeHold(fx, soon, holdOf(LOGIN_A));
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${later}`);
+});
+
+test("usage hold: a tick that cannot tell its own account is held by any account's file", async (t) => {
+  const fx = readyProject(t);
+  const until = inAnHour();
+  writeHold(fx, until, holdOf(LOGIN_B));
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${until}`);
+  login(fx, '../x');
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${until}`);
+});
+
+test('usage hold: a temp file or a name that is no account is not a hold', async (t) => {
+  const fx = readyProject(t);
+  for (const name of ['.usage-hold.json.12.ab.tmp', 'usage-hold-.json', 'usage-hold-a.b.json', `${holdOf(LOGIN_B)}.bak`]) writeHold(fx, inAnHour(), name);
+  assert.equal((await decide(fx, ['--dry-run'])).verdict, 'execute');
+});
+
 // --- usage cap (gate 3d) -------------------------------------------------
 // `--max-usage N` / `tick.json`'s `maxUsage` hold a tick while this machine's five-hour usage, read from the board's `/api/dashboards/usage`, is at or over
 // the cap. The route is the only freshness judge, so every non-reading — null, 500, a dead socket, a stack that is down — passes, and each fail-open case below
@@ -1450,14 +1499,21 @@ async function decideUsage(fx, args, answer) {
   const routes = {
     '/api/health': { body: { status: 'ok' } },
     '/api/orchestrator/runs': { body: NO_RUNS },
-    [USAGE_ROUTE]: () => {
-      seen.push(USAGE_ROUTE);
+    [USAGE_ROUTE]: (url) => {
+      seen.push(`${url.pathname}${url.search}`);
       return answer;
     }
   };
   const v = await withApi(routes, (port) => decide(fx, args, { port }));
   return { v, seen };
 }
+
+test('usage cap: the tick asks for the account it runs on, and the bare route when it cannot tell', async (t) => {
+  const fx = readyProject(t);
+  assert.deepEqual((await decideUsage(fx, ['--max-usage', '80', '--dry-run'], reading(10))).seen, [USAGE_ROUTE]);
+  login(fx, LOGIN_A);
+  assert.deepEqual((await decideUsage(fx, ['--max-usage', '80', '--dry-run'], reading(10))).seen, [`${USAGE_ROUTE}?account=${LOGIN_A}`]);
+});
 
 test('usage cap: at 87.4% over a cap of 80 the tick is idle, with the floored percent and the reset time', async (t) => {
   const fx = readyProject(t);
