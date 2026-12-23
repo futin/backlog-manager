@@ -8,7 +8,7 @@ import '@testing-library/jest-dom';
 import { DashboardsPage } from '../../client/src/components/settings/DashboardsPage';
 import { resetClockText, usagePercent, usageTone } from '../../client/src/lib/dashboards';
 import { MODELS } from '../../shared/agent';
-import type { AgentsStatus, DashboardsView, MachinesStatus, MachineStatus, MachineUsage } from '../../shared/types';
+import type { AgentsStatus, DashboardsView, HomeAccounts, MachinesStatus, MachineStatus, MachineUsage } from '../../shared/types';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -128,7 +128,8 @@ const HEALTHY: AgentsStatus = {
 
 /**
  * `get` answers the read (`'reject'` for a failed one); `post` answers a write by route name and parsed body, defaulting to the same view; `machines`
- * answers the health/usage read (`'pending'` for one that never answers); `agents` answers Home's dispatch report.
+ * answers the health/usage read (`'pending'` for one that never answers); `agents` answers Home's dispatch report; `accounts` answers the Home sheet's
+ * account list, by default the answer of a dashboard that has none, which keeps the sheet's text field.
  */
 function stubFetch(
   opts: {
@@ -136,6 +137,7 @@ function stubFetch(
     post?: (route: string, body: Record<string, unknown>) => Answer | undefined;
     agents?: AgentsStatus;
     machines?: MachinesStatus | 'pending';
+    accounts?: HomeAccounts | 'pending' | 'reject';
   } = {}
 ): jest.Mock {
   const get = opts.get ?? viewOf();
@@ -146,6 +148,11 @@ function stubFetch(
     if (url.endsWith('/api/dashboards/machines')) {
       const machines = opts.machines ?? MACHINES;
       return machines === 'pending' ? new Promise<Response>(() => {}) : respond(200, machines);
+    }
+    if (url.endsWith('/api/dashboards/accounts')) {
+      const accounts = opts.accounts ?? { accounts: null, defaultId: null };
+      if (accounts === 'reject') return Promise.reject(new Error('accounts unreachable'));
+      return accounts === 'pending' ? new Promise<Response>(() => {}) : respond(200, accounts);
     }
     const route = url.replace(/^.*\/api\/dashboards\/?/, '');
     if (init?.method === 'POST') {
@@ -723,7 +730,7 @@ describe('DashboardsPage', () => {
       expect(label).toHaveValue('Home');
       await userEvent.clear(label);
       await userEvent.type(label, 'Studio');
-      await userEvent.type(screen.getByRole('textbox', { name: 'Account' }), 'Max 20x');
+      await userEvent.type(await screen.findByRole('textbox', { name: 'Account' }), 'Max 20x');
       for (const m of ['haiku', 'fable']) await userEvent.click(within(screen.getByRole('group', { name: 'Models' })).getByRole('checkbox', { name: m }));
       await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -745,7 +752,7 @@ describe('DashboardsPage', () => {
       render(<DashboardsPage />);
       await userEvent.click(await screen.findByRole('button', { name: 'Edit Studio' }));
       await userEvent.clear(screen.getByRole('textbox', { name: 'Label' }));
-      await userEvent.clear(screen.getByRole('textbox', { name: 'Account' }));
+      await userEvent.clear(await screen.findByRole('textbox', { name: 'Account' }));
       await userEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(posts(fn)).toHaveLength(1));
       expect(posts(fn)[0].body).toEqual({ label: null, account: null, models: null, efforts: null });
@@ -767,7 +774,7 @@ describe('DashboardsPage', () => {
       await renderPage();
       await userEvent.click(screen.getByRole('button', { name: 'Edit Home' }));
       expect(screen.getByRole('textbox', { name: 'Label' })).toHaveAttribute('maxLength', '24');
-      expect(screen.getByRole('textbox', { name: 'Account' })).toHaveAttribute('maxLength', '40');
+      expect(await screen.findByRole('textbox', { name: 'Account' })).toHaveAttribute('maxLength', '40');
       await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       await userEvent.click(screen.getByRole('button', { name: 'Add dashboard' }));
       expect(screen.getByRole('textbox', { name: 'Account' })).toHaveAttribute('maxLength', '40');
@@ -792,8 +799,8 @@ describe('DashboardsPage', () => {
       stubFetch({ get: viewOf({ home: { ...HOME, account: long }, dashboards: [{ ...PRO, account: long }, MAX] }) });
       render(<DashboardsPage />);
       await userEvent.click(await screen.findByRole('button', { name: 'Edit Home' }));
+      expect(await screen.findByText('account must be at most 40 characters')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      expect(screen.getByText('account must be at most 40 characters')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       await select('Pro');
       await userEvent.click(screen.getByRole('button', { name: 'Edit Pro' }));
@@ -808,6 +815,124 @@ describe('DashboardsPage', () => {
       expect(screen.getByRole('dialog', { name: 'Edit Home' }).textContent ?? '').not.toMatch(/narrow|limit|restrict|only offer/i);
       // Nor does the page's own Home detail.
       expect(detail().textContent ?? '').not.toMatch(/narrow|limit|restrict|only offer/i);
+    });
+
+    describe('the account select', () => {
+      const LIST: HomeAccounts = {
+        accounts: [
+          { id: 'a-1', name: 'Studio Main', plan: 'Max 20×', signedIn: true, fiveHourPct: 40, weekPct: 51 },
+          { id: 'b-2', name: 'Studio Secondary', plan: 'Max 5×', signedIn: true, fiveHourPct: 15, weekPct: 6 }
+        ],
+        defaultId: 'a-1'
+      };
+      const PICKED = viewOf({ home: { ...HOME, account: 'Studio Secondary', accountId: 'b-2' } });
+      const accountReads = (fn: jest.Mock) => fn.mock.calls.filter(([url]) => String(url).endsWith('/api/dashboards/accounts')).length;
+      const box = () => screen.getByRole('combobox', { name: 'Account' }) as HTMLSelectElement;
+      const shown = () => box().selectedOptions[0]?.textContent;
+      const loaded = () => waitFor(() => expect(box()).toBeEnabled());
+      const save = () => userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      async function open(opts: Parameters<typeof stubFetch>[0] = {}): Promise<jest.Mock> {
+        const fn = stubFetch({ accounts: LIST, ...opts });
+        await renderPage();
+        expect(accountReads(fn)).toBe(0);
+        await userEvent.click(screen.getByRole('button', { name: 'Edit Home' }));
+        return fn;
+      }
+
+      it('offers the accounts the dashboard lists, read once per open and not before it', async () => {
+        const fn = await open();
+        await loaded();
+        expect([...box().options].map((o) => o.textContent)).toEqual([
+          'Dashboard default · Studio Main',
+          'Studio Main · Max 20× · 5 h 40% · week 51%',
+          'Studio Secondary · Max 5× · 5 h 15% · week 6%'
+        ]);
+        expect(shown()).toBe('Dashboard default · Studio Main');
+        expect(box()).toHaveAccessibleDescription('New sessions this board starts on Home run on this account.');
+        expect(screen.queryByRole('textbox', { name: 'Account' })).toBeNull();
+        expect(accountReads(fn)).toBe(1);
+      });
+
+      it('posts the picked account’s id and never the text beside it', async () => {
+        const fn = await open();
+        await loaded();
+        await userEvent.selectOptions(box(), 'b-2');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0]).toEqual({ route: 'home', body: { label: 'Home', accountId: 'b-2', models: null, efforts: null } });
+      });
+
+      it('posts neither when only the label changed', async () => {
+        const fn = await open({ get: PICKED });
+        await loaded();
+        expect(shown()).toBe('Studio Secondary · Max 5× · 5 h 15% · week 6%');
+        await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), '2');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home2', models: null, efforts: null });
+      });
+
+      it('posts null for Dashboard default', async () => {
+        const fn = await open({ get: PICKED });
+        await loaded();
+        await userEvent.selectOptions(box(), '');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home', accountId: null, models: null, efforts: null });
+      });
+
+      it('shows the server’s refusal and keeps the sheet and the pick', async () => {
+        await open({ post: () => ({ status: 400, body: { error: 'Studio Secondary has no login on this machine' } }) });
+        await loaded();
+        await userEvent.selectOptions(box(), 'b-2');
+        await save();
+        expect(await screen.findByText('Studio Secondary has no login on this machine')).toBeInTheDocument();
+        expect(box()).toHaveValue('b-2');
+      });
+
+      it('reads Loading accounts… and saves the other fields while the list is on its way', async () => {
+        const fn = await open({ get: PICKED, accounts: 'pending' });
+        expect(box()).toBeDisabled();
+        expect(shown()).toBe('Loading accounts…');
+        await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), '2');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home2', models: null, efforts: null });
+      });
+
+      it('keeps a stored account whose login is gone selected, named as such, and still saves the rest', async () => {
+        const gone = { ...LIST, accounts: [LIST.accounts![0], { ...LIST.accounts![1], signedIn: false }] };
+        const fn = await open({ get: PICKED, accounts: gone });
+        await loaded();
+        expect(shown()).toBe('Studio Secondary · no login');
+        expect(box().selectedOptions[0]).toBeDisabled();
+        await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), '2');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home2', models: null, efforts: null });
+      });
+
+      it('keeps the select, by the stored name, when a stored account’s list cannot be read', async () => {
+        await open({ get: PICKED, accounts: 'reject' });
+        await loaded();
+        expect([...box().options].map((o) => o.textContent)).toEqual(['Dashboard default', 'Studio Secondary']);
+        expect(shown()).toBe('Studio Secondary');
+      });
+
+      it('goes back to the text field when the list cannot be read and nothing is stored', async () => {
+        await open({ accounts: 'reject' });
+        expect(await screen.findByRole('textbox', { name: 'Account' })).toBeEnabled();
+        expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull();
+      });
+
+      it('leaves a remote’s sheet its text field and asks for no list', async () => {
+        const fn = stubFetch({ accounts: LIST });
+        await renderPage();
+        await select('Pro');
+        await userEvent.click(screen.getByRole('button', { name: 'Edit Pro' }));
+        expect(screen.getByRole('textbox', { name: 'Account' })).toHaveValue('Pro plan');
+        expect(accountReads(fn)).toBe(0);
+      });
     });
   });
 

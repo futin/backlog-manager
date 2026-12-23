@@ -6,6 +6,7 @@ import { USAGE_FRESH_MS } from '../../../shared/agent';
 import type {
   DashboardEntryInput,
   DashboardsView,
+  HomeAccounts,
   HomeEntry,
   MachineOffer,
   MachinesStatus,
@@ -99,6 +100,35 @@ function isMachinesStatus(data: unknown): data is MachinesStatus {
 export async function fetchMachines(): Promise<MachinesStatus> {
   const data = await unwrap<MachinesStatus>(await fetch('/api/dashboards/machines'));
   if (!isMachinesStatus(data)) throw new Error('unexpected /api/dashboards/machines response');
+  return data;
+}
+
+function isHomeAccounts(data: unknown): data is HomeAccounts {
+  if (typeof data !== 'object' || data === null) return false;
+  const { accounts, defaultId } = data as HomeAccounts;
+  const pct = (v: unknown) => v === null || typeof v === 'number';
+  return (
+    (defaultId === null || typeof defaultId === 'string') &&
+    (accounts === null ||
+      (Array.isArray(accounts) &&
+        accounts.every(
+          (a) =>
+            typeof a === 'object' &&
+            a !== null &&
+            typeof a.id === 'string' &&
+            typeof a.name === 'string' &&
+            (a.plan === null || typeof a.plan === 'string') &&
+            typeof a.signedIn === 'boolean' &&
+            pct(a.fiveHourPct) &&
+            pct(a.weekPct)
+        )))
+  );
+}
+
+/** The Claude accounts Home's dashboard lists, for the Home sheet's select; `accounts: null` when there is no list to read. */
+export async function fetchHomeAccounts(): Promise<HomeAccounts> {
+  const data = await unwrap<HomeAccounts>(await fetch('/api/dashboards/accounts'));
+  if (!isHomeAccounts(data)) throw new Error('unexpected /api/dashboards/accounts response');
   return data;
 }
 

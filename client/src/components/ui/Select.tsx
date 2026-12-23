@@ -18,6 +18,9 @@
  * An option's `group` puts it under a native `<optgroup>` of that label — the Jira launch sheet's Continue select lists the ticket's own branches before
  * every other one, and the platform picker draws that split on every device for free. Consecutive options sharing a group share one `<optgroup>`; an
  * option without one sits outside any. Absent everywhere, the markup is exactly what it was.
+ *
+ * An option's `disabled` keeps it in the list and out of reach — an account without a login on the Home sheet — and it still draws as the value while it is
+ * the stored one. `id` and `describedBy` are for the composer that draws a real `<label>` and a hint beside the control instead of passing `label`.
  */
 export function Select<T extends string>({
   value,
@@ -25,29 +28,35 @@ export function Select<T extends string>({
   onChange,
   disabled,
   label,
-  title
+  title,
+  id,
+  describedBy
 }: {
   value: T;
-  options: { value: T; label: string; group?: string }[];
+  options: { value: T; label: string; group?: string; disabled?: boolean }[];
   onChange: (v: T) => void;
   disabled?: boolean;
   label?: string;
   title?: string;
+  id?: string;
+  describedBy?: string;
 }) {
-  const runs: { group: string | undefined; options: { value: T; label: string }[] }[] = [];
+  const runs: { group: string | undefined; options: { value: T; label: string; disabled?: boolean }[] }[] = [];
   for (const o of options) {
     const last = runs[runs.length - 1];
     if (last !== undefined && last.group !== undefined && last.group === o.group) last.options.push(o);
     else runs.push({ group: o.group, options: [o] });
   }
-  const draw = (o: { value: T; label: string }) => (
-    <option key={o.value} value={o.value}>
+  const draw = (o: { value: T; label: string; disabled?: boolean }) => (
+    <option key={o.value} value={o.value} disabled={o.disabled}>
       {o.label}
     </option>
   );
   return (
     <select
+      id={id}
       className="ui-select"
+      aria-describedby={describedBy}
       aria-label={label}
       title={title}
       value={value}
