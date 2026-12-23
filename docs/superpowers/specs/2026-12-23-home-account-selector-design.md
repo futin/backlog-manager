@@ -35,19 +35,20 @@ real account there and have this board's launches run on it, while their own das
 
 **Setting.** The `dashboards` document's `home` gains `accountId`, the dashboard's `accountUuid`. On save the server also writes the account's name into the
 existing `account`, so every place that shows the label keeps working while the dashboard is down. A later rename in the dashboard shows in the sheet at once
-and elsewhere after the next save. `POST /api/dashboards/home` takes `accountId`, checked against the dashboard's list:
+and elsewhere only when an account is next picked and saved. `POST /api/dashboards/home` takes `accountId`, checked against the dashboard's list:
 
 | Body | Answer |
 |---|---|
 | a listed, signed-in id | stored, with its name |
 | `null` | clears `accountId` and `account` |
-| an id not listed | 400 `unknown account` |
+| an id not listed, or a value that is no id | 400 `unknown account` |
 | an account without a login | 400 `<name> has no login on this machine` |
 | the list cannot be read | 502 `cannot check the account: the dashboard did not answer` |
 | `account` text alone | stored as today, and clears `accountId` |
 | `account` and `accountId` together | 400 `send account or accountId, not both` |
 
-The sheet sends `accountId` only when it changed, so a label or model edit still saves while the dashboard is down.
+With the select drawn, the sheet never sends `account`, and sends `accountId` only when it changed, so a label or model edit keeps the pick and still saves while
+the dashboard is down. With the text field drawn it sends `account` as today.
 
 **Listing.** `GET /api/dashboards/accounts` proxies the home dashboard's `GET /api/accounts` (new outbound read, 5 s limit) as `{ accounts, defaultId }`: per
 account the id, name, plan, signed-in and the two window percentages. `accounts` is `null` when BM_AGENTS is off, the dashboard is unreachable, or it is too old
@@ -59,8 +60,9 @@ to have the route.
 |---|---|
 | Account | `Studio Secondary · Max 5× · 5 h 15% · week 6%` |
 | Default | `Dashboard default · Studio Main`, or `Dashboard default` when the dashboard names none |
-| No login (disabled) | `Studio Secondary · no login` |
-| Stored, but no longer listed | `Studio Secondary · not found`, still selected |
+| No login (disabled) | `Studio Secondary · no login`; still selected when it is the stored one |
+| Stored, and missing from a list that was read | `Studio Secondary · not found`, still selected |
+| Stored, and the list could not be read | `Studio Secondary`, still selected |
 
 Hint: `New sessions this board starts on Home run on this account.` With fewer than two accounts, or `accounts: null`, the sheet draws today's text field and
 hint. If an account is stored, it draws the select even then, with that account and `Dashboard default`, so the pick can always be undone.
@@ -68,6 +70,8 @@ hint. If an account is stored, it draws the select even then, with that account 
 **Launching.** Home's `POST /api/spawn` bodies gain `account: <accountId>` when one is stored, and no key otherwise. A remote's body never carries it.
 
 - The dashboard's 409 (`account is not signed in`, `unknown account`, …) is relayed as `<name>: <the dashboard's sentence>`. Never retried without the account.
+  Only a body that carried `account`, refused for its account, gets the name. For an account other than the picked one (a resume) the name is read from the
+  dashboard's list then; if that read fails, the sentence goes out alone.
   On a watchdog resume it counts as any refused spawn does today.
 - Settings unreadable (Mongo down): a new launch is refused with the store's 503. **Stop is the exception:** it goes out without an account, because ending a
   run must not depend on the store.
@@ -84,7 +88,8 @@ the row names no account, it uses the picked account. In full:
 | no driver, a 404, `null` (Unknown), or no key (the dashboard knows one account) | the picked account; none when nothing is picked |
 | any other failure | no resume: the 502 every unreachable-dashboard refusal gives |
 
-Unknown cannot happen to a run this board started, because the dashboard records every launch. This holds for board and watchdog resumes.
+Unknown cannot happen to a run this board started, because the dashboard records every launch. This holds for board and watchdog resumes. The first row needs no
+settings, so Mongo being down adds no refusal there.
 
 **Usage.** With an account picked, Home's reading comes from that account's entry in `GET /api/accounts` and from `GET /api/usage/profile?account=<id>`;
 otherwise from the two routes used today. This is for the meters, the offers and the watchdog; the tick's route never follows the pick (below). The 60 s cache
@@ -94,23 +99,27 @@ one row read per stale run, then one usage read per account, per sweep. If a run
 **The hold files.** `usage-hold.json` is written when a session dies on the limit, and names no account: a hold from the old account would block the new one
 until its reset, which defeats switching at a limit. So each account gets its own file: `orchestrate.mjs` writes `usage-hold-<accountUuid>.json` beside it,
 taking the id from `oauthAccount.accountUuid` in the login its own sessions use (`$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), and
-`usage-hold.json` when it finds none. The rule that a write never shortens a later hold applies within one file, so an item's `limit.until` is always its own
+`usage-hold.json` when it finds none, or a value that is not letters, digits and dashes. The rule that a write never shortens a later hold applies within one file, so an item's `limit.until` is always its own
 account's.
 
 - A reader takes the later of `usage-hold.json`, which counts for every account, and the file of the account in question. When it does not know that account,
   every file counts.
 - `orchestrate.mjs` and `tick.mjs` ask for the login they run on themselves; the watchdog for the run's account.
-- The runs route, which draws the pill, asks for the picked account. With `Dashboard default` that is the default's id as the last sweep read it. If that
+- The runs route, which draws the pill, asks for the picked account. With `Dashboard default` that is the default's id, which the sweep reads
+  from the dashboard's account list whenever nothing is picked. With no such reading in the last 10 minutes, or with the settings unreadable, every file counts. If that
   account is free but the last sweep held a crashed run back for another one, the pill shows that hold. The route still calls no dashboard.
 
 **The tick.** `tick.mjs` asks for its cap with `GET /api/dashboards/usage?account=<its own account>`. Without the parameter the route answers for the
 dashboard's default, as today, so an older installed skill keeps working. `tick.mjs` leaves the parameter out when it cannot tell its own account. The value is
-matched against the dashboard's list, and one that is not there is no reading, which leaves the cap open as every missing reading does.
+matched against the dashboard's list, and one that is not there is no reading, which leaves the cap open as every missing reading does. So is
+a failed read of the list. A dashboard too old to have the list (404) knows one account, so there the route answers as without the parameter and the cap keeps
+working.
 
 ## Constraints
 
 - The skill change reaches runs only after merge, push and `pnpm run plugin:sync`. Until then holds go to
-  `usage-hold.json` and block every account: too careful, never too loose.
+  `usage-hold.json` and block every account: too careful, never too loose. The other way round (skill synced, server not rebuilt) the server does not
+  see the new files, and only the dashboard's percentages hold a run: rebuild the stack first.
 - The browser gets no folder, e-mail, token or dashboard URL.
 - Rules to follow and update: `.claude/rules/dispatch-watchdog.md`, `orchestrator.md`, `board.md`, `skills.md`, `tick.md`; docs `docs/subsystems/api.md`,
   `board.md` and `skills.md`; the skill's `references/usage-limit.md`.
