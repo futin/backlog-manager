@@ -417,21 +417,36 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
 `efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
-`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's account, models and efforts) and
+`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's label, account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
 (`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. The file's rules are in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
+
+`GET /api/dashboards/accounts` answers `HomeAccounts { accounts, defaultId }` — the Claude accounts the home dashboard knows, for the Home sheet's select, each
+`{ id, name, plan, signedIn, fiveHourPct, weekPct }` and nothing else the dashboard sends: no e-mail, no folder, no URL. Read-only, unguarded, held to 5 s,
+cached nowhere and always a `200`; `accounts` is `null` for BM_AGENTS off, a dashboard that does not answer and one too old to have `GET /api/accounts`, and the
+sheet draws its text field for all three.
+
+`POST /api/dashboards/home` with an `accountId` picks the account every home launch from this board runs on, and `accountId: null` goes back to the dashboard's
+default. The id is proved against that list before the write, and the account's name is stored as `account` beside it. The refusals: `400 unknown account`, `400
+<name> has no login on this machine`, `400 send account or accountId, not both`, and `502 cannot check the account: the dashboard did not answer`. A body with
+no `accountId` asks the dashboard nothing, so a label or model edit saves while it is down; one that carries `account` clears the id. A home launch then sends
+the id as `account`, and one the dashboard refuses for that account is a `409 <name>: <the dashboard's sentence>`, never retried without it. A dashboard from
+before accounts ignores the key and runs the launch on its own login.
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
 reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a machine that cannot
 be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
-`usage/profile` routes, cached 60 s per dashboard and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
+`usage/profile` routes — for a picked home account, from its entry in `GET /api/accounts` and `usage/profile?account=<id>` — cached 60 s per dashboard and
+account and read as none once older than ten minutes; the suggestion never picks on usage a machine does not have.
 
 `GET /api/dashboards/usage` answers `{ usage: HomeUsageReading | null }` — home's five-hour window (`{ fiveHour: { pct, resetsAt }, fetchedAt }`) for
 `tick.mjs`'s usage cap (gate 3d, [skills.md](skills.md)). Read-only, unguarded and always a `200`; `usage` is `null` for BM_AGENTS off, an unreachable home, a
-stale reading and a `resetsAt` at or before now, and the body is wrapped because Nest sends a bare `null` as an empty body.
+stale reading and a `resetsAt` at or before now, and the body is wrapped because Nest sends a bare `null` as an empty body. `?account=<id>` asks about one
+Claude account, the one the calling tick runs on; without it the answer is the dashboard's default, never this board's pick. An id that is malformed or not on
+the dashboard's list is `null`; a dashboard with no account list has one account, so its default is the answer.
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
@@ -458,7 +473,8 @@ is never remembered); an orchestrate, once a run on its host shows.
 stop, and a record whose machine has since left the file is a `409` (`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
 the run `stop` stay home-only: they act on a run file, and a remote run has none here — the board draws a remote run read-only.
 
-Every new outbound read — the offers' dashboard and board reads, usage, and a remote's status — is held to 5 s. Home keeps its 4 s health and 15 s management
+Every new outbound read — the offers' dashboard and board reads, usage, home's account list, and a remote's status — is held to 5 s. Home keeps its 4 s health
+and 15 s management
 reads, and every spawn and stop keeps 10 s.
 
 `BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `orchestrate` and `resume` — the five that spawn something (`jira-stop`,
@@ -479,11 +495,14 @@ A read-only view of the orchestrator's run-state directory:
   runs other machines drove on a tracker project, derived from the poller's cached claim comments by `remote-runs.service.ts` — never members of `runs`, so
   this machine's lock and watchdog never see them, and dropped whenever a local run file carries the same `runId`. A third array, `remoteStarting`, holds the
   launches this server sent to a remote dashboard that no claim shows yet (below); like `starting`, it is in memory only and is never a member of `runs`.
-  Beside the arrays, `usageHold` (#628) is the machine's Claude usage-limit hold or `null`: `usage-hold.util.ts`'s `combineHolds` over the hold file
-  `orchestrate.mjs` writes and the meter half the watchdog sweep stored, so the Runs page can say why nothing is being resumed.
+  Beside the arrays, `usageHold` (#628) is a Claude usage-limit hold or `null`, so the Runs page can say why nothing is being resumed: `combineHolds` over the
+  hold files `orchestrate.mjs` writes and the meter half the watchdog sweep stored, for the account new launches run on (the pick, else the dashboard's default
+  as the sweep last read it; every account when neither is known). When that account is free, it is the hold the last sweep kept a crashed run back for on
+  another account, if there is one.
 - `GET /api/orchestrator/archive` — every run a project has ever produced, current and archived alike, read without holding the event loop: `run.json` fresh per
   request, each archived `runs/*.json` parsed once per `(mtimeMs, size)` and `stat`ed per request (#761).
-  Project dirs under `orchHome()` are found by directory type (`projectDirNames`), so the machine-wide `usage-hold.json` and its temp file are never read as a project.
+  Project dirs under `orchHome()` are found by directory type (`projectDirNames`), so the `usage-hold*.json` files beside them and their temp files are never
+  read as a project.
 - `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
 
 `orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module

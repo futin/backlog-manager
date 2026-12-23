@@ -86,9 +86,9 @@ earlier entry for that path, so a corrupt file warns on every request as before;
 file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, verbatim,
 fresh) nor `localRunIds()` (names only) reads it.
 
-**Only directories under `orchHome()` are project dirs** (#761). Since #628 the machine-wide `usage-hold.json` (and, for a moment, its temp file) lives in
+**Only directories under `orchHome()` are project dirs** (#761). Since #628 the usage holds (`usage-hold*.json` and, for a moment, a temp file) live in
 `orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
-`withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next machine-wide file. A directory with no `run.json`
+`withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next file put beside them. A directory with no `run.json`
 still warns: that is a real oddity in a project dir.
 
 ### A run's sidecars are archived beside its run file (task-31)
@@ -176,24 +176,53 @@ staged this way keeps — `cleanup` still refuses every stage but `merged`/`bran
 result. Read as a failure it cost a retry, a park or a `fixLoops` round, and every item behind it in the queue hit the same limit within seconds and parked the
 same way — a whole run burnt in a minute and a morning of work for a person to unwind, while the board's watchdog spent its attempts resuming a driver that
 would only be cut off again. The limit is the one failure that fixes itself on a known clock, so the answer is to wait for the reset and continue the same
-session where it stopped, and to start no other agent work on this machine until then.
+session where it stopped, and to start no other agent work on that account until then.
 
-`<orchHome>/usage-hold.json` is the machine-wide record of that wait, and `orchestrate.mjs` (`writeUsageHold`) is its one writer — called by `watch` and
+`<orchHome>/usage-hold-<accountUuid>.json` is the record of that wait, one file per Claude account, and `orchestrate.mjs` (`writeUsageHold`) is the files' one
+writer — called by `watch` and
 `inspect` when a transcript ends on the limit, the same relationship the tool has with `run.json`. `until` is the reset the transcript announced, clamped to a
 plausible window and marked `resetKnown: false` when clamped or absent, because a precise-looking clock on a guess is a promise nothing can keep. A write never
 shortens a later hold still in the future: another session may have hit the weekly window while this one only knows its five-hour reset. `detectedAt` is the
 transcript's mtime, never the clock, so a driver that resumes hours later and re-reads the old transcript derives the same hold — already past — and continues
-the item instead of waiting again. Every reader is a twin (`readHoldFile` in the server, `readUsageHoldTwin` in `tick.mjs`), because a skill's tools import
+the item instead of waiting again.
+
+**One file per account, because two accounts on one machine have two limits.** With a single file the later reset of one account stopped the other's work. The
+writer files a hold under the login it runs on itself (`ownAccountUuid`: `oauthAccount.accountUuid` in `$CLAUDE_CONFIG_DIR/.claude.json`, else the home's). A
+config folder that is set but has no usable login is "cannot tell", never the home's login, which is another account. `usage-hold.json` is the file for "cannot
+tell", and the one an older installed skill writes, so every reader counts it for every account and the later `until` wins. A reader that cannot tell which
+account it asks for counts every file: starting on a spent account loses a session, waiting costs minutes. A server older than the per-account files does not
+see them, so the stack is rebuilt before `pnpm run plugin:sync`.
+
+Every reader is a twin (`readHoldFile` in the server, `readUsageHoldTwin` in `tick.mjs`), because a skill's tools import
 nothing from `server/` and the server imports nothing from a skill, and every reader treats a missing, corrupt or past file as no hold: failing open costs at
-most one cut-off session, which writes the hold again. Nothing clears the file but a person deleting it, and nothing needs to — a past `until` is no hold.
+most one cut-off session, which writes the hold again. Nothing clears a file but a person deleting it, and nothing needs to — a past `until` is no hold.
 
 A hold counts against nothing. `watch`'s exit `12` is its own, and a limited item is staged nowhere, records no attention entry and moves no retry slot or
 `fixLoops`; its continuation is `--resume`d under a `limit-<n>` transcript name so its cost is recorded under its own slot. The watchdog logs one `held` event
 per outage and spawns nothing while the hold is on, and the first resume after it is not counted against `attempts`, so a run that hits the limit twice still
 reads zero attempts spent on it — counting would exhaust the watchdog on a run that was never failing. A tick answers `idle` while the hold is on, which moves
-no breaker streak. The server's second source, the home dashboard's usage meter, is read only by the watchdog's sweep (one read per sweep, only while spawning
+no breaker streak. The server's second source, the home dashboard's usage meter, is read only by the watchdog's sweep (one read per account per sweep, only
+while spawning
 is enabled and a run is running, behind `BM_AGENTS` and the health answer) and stored for `USAGE_FRESH_MS` for the runs route, which reads no meter itself: the
 route is polled every five seconds by every open board, and a meter read per poll would be an outbound call per poll.
+
+## A resumed run keeps its account, and a refused account is never swapped for another
+
+Home's Claude account is picked in Settings › Edit Home (`home.accountId` in the `dashboards` document) and goes out as `account` with every launch from this
+board. It lives here and not on the dashboard, so picking one never changes the default that the dashboard's own sessions and the scheduled ticks run on.
+
+**A resume goes out on the account the run's driver session is on, whatever is picked now** (`resumeAccount`, `agents.service.ts`). A pick is for new sessions:
+moving a run mid-drain would spend a second account's limit on work the first one started. The account comes from the driver's row on the dashboard. Naming it
+matters even when nothing is picked, because the dashboard's default may have changed while the run was paused. Only a run whose driver can be placed nowhere
+(no driver, no transcript, a dashboard from before accounts) takes the pick. A row that cannot be READ refuses the resume instead: the driver may be on another
+account, and the next attempt can ask again.
+
+**A launch refused for its account is relayed, never retried without it.** A silent retry would run on a login nobody chose and spend its limit without a word.
+The refusal names the account, since it may have been picked weeks ago. For the same reason a launch that cannot read the pick is a 503. Stop is the one
+exception: it has to work with the database down, so its abort session then goes out with no account.
+
+**The watchdog's boot sweep waits for the whole import pass** (`MigrationService.settled()`), not only for its own store. A resume can need the `dashboards`
+store too, and a sweep between the two imports had its resume refused and then waited out the grace period.
 
 ## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
 
@@ -401,10 +430,11 @@ unanswered question parks the whole tick), and never runs anything in the backgr
 recorded by content hash and skipped until it changes, so one impossible item cannot take every night's slot; the hash covers the body and the keys a person
 edits, never `updated:`, `started:`, `phase:`, `groomed-at:` or the counters, which every attempt rewrites.
 
-**A tick holds, and does not fail, while the machine's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
+**A tick holds, and does not fail, while its account's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
 answers `idle` and leaves everything else alone for the reason the usage-limit hold (3c) does: a window that is nearly spent is the account's state, not this
 project's failure, so it takes no lock, records nothing and never moves the breaker. It sits after 3c because a real limit already hit has an exact `until` and
-the cap only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET /api/dashboards/usage`), which
+the cap only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET
+/api/dashboards/usage?account=`, the tick's own account, because the board's sessions may be on another), which
 is the sole judge of freshness — it answers `null` for a stale reading and for a window past its reset, whose percentage describes a window that no longer
 exists — and the gate FAILS OPEN on `null`, a down stack, a timeout or a malformed body, because a gate that blocked on a missing reading would stop a files
 project's ticks whenever the board is off, which is its usual state. A stale percentage held against a fresh window is the failure being avoided.

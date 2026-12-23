@@ -297,9 +297,10 @@ omitted `--max-prs` / `--max-plans` is `tick.json`'s `maxPrs` / `maxPlans` (Runs
 args and print a `lowRiskAutoMerge` field on every execute verdict: `true`, `false`, or `"off: lock TTL <n> min < 180"`.
 
 **Gate 3d, the five-hour usage cap.** `--max-usage P` (an integer 1–100, range-checked at parse time so `--peek --max-usage 0` is a usage error and never an
-`idle`), else `tick.json`'s `maxUsage`, else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]` while this machine's
-five-hour Claude window is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact `until` — and before any other read
-of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is `GET /api/dashboards/usage` (`{ usage:
+`idle`), else `tick.json`'s `maxUsage`, else off, makes `decide` answer `idle: held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]` while the five-hour
+window of the Claude account this tick runs on is at or over the cap. It sits right after 3c — so a real limit already hit says so, with its exact `until` — and
+before any other read of the world; it locks nothing and records nothing, so being over the cap never counts toward the breaker. The reading is `GET
+/api/dashboards/usage?account=<the tick's own account>` (no `account` when the tick cannot tell it; `{ usage:
 { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, a 10 s budget), asked only when a cap is in force. The gate FAILS OPEN: the route answers `null` for any
 reading it will not vouch for (BM_AGENTS off, unreachable, stale, a window already past its reset) and a down stack, a timeout, a non-200 or a malformed body
 count as no reading too, because blocking on a missing reading would stop a files project's ticks whenever the board is off. The peek gate must repeat
@@ -310,8 +311,10 @@ count as no reading too, because blocking on a missing reading would stop a file
 `GET /api/trackers` and finds the project's row by `path`: no row, or a `null` `polledAt`, is `idle: tracker not polled yet: <repo>`; an `access` other than
 `ok` is `idle: tracker <access>: <detail ?? repo>` (checked first, since a failed first sync leaves both); and a polled repo with not one row of any status for
 this project is `idle: tracker cache holds no items for <repo> (polled <polledAt>)`. All three come before the busy check, lock nothing and record nothing; the
-next tick is the retry. A future `until` in `<orchHome>/usage-hold.json` is `idle: held: Claude usage limit until <until>` (step 3c, #628), read by
-`readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this project's failure, so it records nothing either. The server's half is
+next tick is the retry. A future `until` in a usage hold that counts for this tick is `idle: held: Claude usage limit until <until>` (step 3c, #628): the later
+of `<orchHome>/usage-hold-<accountUuid>.json` for the Claude account the tick runs on and `usage-hold.json`, which names no account and counts for all; a tick
+that cannot tell its own account counts every file. It is read by `readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this
+project's failure, so it records nothing either. The server's half is
 one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first successful sync, so an
 empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock; `--peek` is the scheduler's pre-spawn gate (no
 lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, exit `10` for `idle`/`busy`) and must repeat every `decide` flag the

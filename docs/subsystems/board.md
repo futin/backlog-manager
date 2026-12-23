@@ -245,7 +245,8 @@ polls nothing of its own. The layout and look of every page are `.claude/DESIGN.
 past. Its band counts all three states at once (`3 live · 1 starting · 28 past`) and carries the project select and the four-step range control (`RUN_RANGES`,
 `lib/run-range.ts`, calendar-aligned windows on a run's `startedAt`, read in the shared time zone since #241), which scopes the figures, both lists and the wide
 cell together. While the payload carries a future `usageHold` (#628) the band's right slot leads with a warn `Pill` — `Usage limit · held until 14:55`, `~`
-before the clock when the reset was guessed, its title naming the source — and a 15 s `useNow` tick drops it once `until` passes, poll or no poll. Under the
+before the clock when the reset was guessed, its title naming the source; it is the hold of the account new launches run on, or, when that one is free, of a
+crashed run waiting on another account — and a 15 s `useNow` tick drops it once `until` passes, poll or no poll. Under the
 band, the **figure strip** reads what `aggregateRuns` (`lib/run-stats.ts`) returns and nothing else; its sixth cell is `StageBars` — machine time by stage over
 all seven `MACHINE_STAGES`, `—` for a stage never recorded, queue wait excluded — and the strip hides with the list when the range or project filter empties it.
 Once the board is 1400 px or wider the strip stands as a 320 px rail on the right. The switch is a container query on `.runs-frame`, the measuring wrapper
@@ -351,7 +352,11 @@ absent (`checking…`) until it answers, so a slow or dead remote can never hold
 ignored; a failed read keeps the previous answer. Selection is page state, never stored. **A token is never on the page in any form**: the payload carries
 `tokenSet` and the env var's name, and the fact says `✓ set` or `not set — needed only if that dashboard does not trust this machine` (a tailnet-trusting
 dashboard takes a call with no token, so unset is the common case, not a fault); there is no field to type one into, because the env var is the only place the
-server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`) rather than a form in place; Remove stays an inline `Confirm`. A same-name Add is held
+server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`) rather than a form in place; Edit Home reads `GET /api/dashboards/accounts` once as it
+opens and draws `Account` as a `Select` when the list holds two or more, or when an account is already picked: `Dashboard default · <name>` first, then each
+account with its plan and usage, one with no login disabled and marked `no login` — still drawn selected when it is the stored pick. With no such list the field
+stays the free-text label, and `Loading accounts…` stands there until the read answers. Save sends the id only when it changed, so every other field saves with
+the dashboard down, and it clears a name typed before there was a pick once the select stands there; Remove stays an inline `Confirm`. A same-name Add is held
 at the sheet (the server treats it as an update), every box ticked is sent as no list, and an unavailable database (or a `dashboards.json` the import refused)
 answers 503 on every write with nothing written — the refusal shows under the control that sent it, and a read that answers 503 draws the page's `Unavailable`
 placeholder until it answers again

@@ -109,6 +109,11 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   driver lease (`driver: { sessionId, at } | null`, identity `CLAUDE_CODE_SESSION_ID`, absent means unclaimed); refusal is exit `7`; `claim` refuses only a run
   that is `running`, fresh and led by another session; `abort` and `unpause` TAKE the lease rather than checking it — that is the rule, not an exception. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
+- **Every home launch names the picked account, and a resume names its run's own.** `launchInProject`, `orchestrate` and `stop` send `account` from
+  `Machine.accountId` (no key when nothing is picked). `resumeAccount` takes the driver session's `accountUuid`, then the pick when the driver is placed
+  nowhere, and throws when its row cannot be read. A dashboard 409 whose sentence is in `ACCOUNT_REFUSALS` is relayed as `<name>: <sentence>` and never retried
+  without the account. An unavailable store is a 503, save for `stop`, whose abort session then goes out with no `account`. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-resumed-run-keeps-its-account-and-a-refused-account-is-never-swapped-for-another)
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
   sweeper is interested"; the keep set is built in `sweep()`, not decided inside `prune()`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
@@ -132,14 +137,18 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `exhausted` (whose line would read "exhausted after 0 attempts"). `consecutiveFailures` is zeroed by anything proving the refusals are over: a spawn that
   started a session, the run heartbeating again (on the `fresh` branch itself, NOT inside the `recovered` guard, which needs `attempts > 0`), and
   `noteBoardResume`. Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. A usage-limit hold (#628) is the rung after the
-  stand-down ladder and before grace: `sweep()` reads `UsageHoldService.current()` once, only when a run is running and `spawningEnabled`, and stores its meter
-  half in `WatchdogStateService.setMeterHold` for the runs route (fresh for `USAGE_FRESH_MS`; the route reads no meter); the meter itself is home's, read only
+  stand-down ladder and before grace: `sweep()` builds one `SweepHolds`, only when a run is running and `spawningEnabled`, which reads
+  `UsageHoldService.current()` once per Claude ACCOUNT and stores each meter half in `WatchdogStateService.setMeterHold` for the runs route (fresh for
+  `USAGE_FRESH_MS`; the route reads no meter). `visit()` judges a run by the account its driver session is on (`readDriverAccount`, handed on to `resume()`); a
+  driver placed nowhere is judged by the pick, else the dashboard's default, and one that cannot be read by every account's hold; the meter itself is home's,
+  read only
   behind `BM_AGENTS` and an enabled, reachable health answer. While held, `visit()` spawns nothing, sets `heldResumePending`, and logs `held` — a tenth
   `WatchdogEventKind` — once per outage behind `heldLogged`; the first successful spawn after it moves no `attempts` and logs `resumed after the usage limit —
   not counted → session <id>`. Why:
   [invariants.md](docs/subsystems/invariants.md#grace-any-attempt-starts-the-clock-only-a-success-counts)
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** The document `dashboards`
-  of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?, dashboards: [{
+  of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?: { label?,
+  account?, accountId?, models?, efforts? }, dashboards: [{
   name, url, bmUrl, host, account?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
   is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse or is not a JSON object is REFUSED (retried at every boot, writes 503
   `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`). `DashboardsRepository.update` is the only write, behind `POST
@@ -154,7 +163,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   not change (#349) — save a delete, which removes every raw row of that name in any case, valid or not (#420), and an update or a rename, which replaces the kept
   row in place and drops every other raw row of the name it replaces — the old name on a rename — in any case, valid or not (#588). Tokens are env-only — `BM_AGENTS_TOKEN_<NAME uppercased>` for a remote, `BM_AGENTS_TOKEN` for home — and appear
   in no file, view or error: `DashboardsView` carries `tokenSet` and `tokenVar` (the variable's name), and `MachineOffer` is built field by field so a machine's
-  config is never spread into it. **A request without `machine`, or with `machine: "home"`, is today's home launch, byte for byte.** A remote launch (`dispatch`
+  config is never spread into it. `home.accountId` is the Claude account home's launches run on (`isAccountId`, `^[A-Za-z0-9-]{1,64}$`,
+  `server/src/settings/home-account.util.ts`), and `account` is then its name. `setHome` proves the id against `HomeAccountsService` (`fetchAccountList`, the
+  dashboard's `GET /api/accounts`) BEFORE the compare-and-set, whose mutate must stay pure: 400 `unknown account` or `<name> has no login on this machine`, 502
+  `cannot check the account: the dashboard did not answer`; a body with both keys is a 400, and either key alone replaces the other. A remote's
+  `Machine.accountId` is always `null`. **A request without `machine`, or with `machine: "home"`, is a home launch, and with nothing picked its spawn body is
+  byte for byte what it was before accounts.** A remote launch (`dispatch`
   and `orchestrate` alike; `DashboardsService.machines()` resolves the id, an id it does not know is a `400`) is accepted for a GitHub tracker project only,
   holds finish and merge mode to `pr` (absent is `pr`; any other value is a `400` — `finish must be pr on <label>`, `merge mode must be pr on <label>` — never
   overridden), takes `model`/`effort` only from that machine's `models`/`efforts` (outside the list is a `400`; no model sent means `DEFAULT_MODEL` if listed,
@@ -163,7 +177,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   <repo> is live on <label>`, `<id> was dispatched to <machine>, which is no longer configured`, and `<label> is not offered for <project>: <reason>`. What a
   remote launch blocks, and the memory-only map that marks it in flight, are `orchestrator.md`'s `remoteStarting` rule. Stop and release route by a ladder: a
   dispatch record names its machine; no record plus a claim `host` equal to a configured remote's `host` stops there, then releases; otherwise today's path.
-  Every NEW outbound read of a remote (offers, usage, board, status) is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`, `BOARD_TIMEOUT_MS`); home keeps
+  Every NEW outbound read of a remote (offers, usage, board, status), and of home's account list, is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`,
+  `BOARD_TIMEOUT_MS`, `ACCOUNTS_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a
   200) is the Settings › Dashboards page's read, beside the four POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the remotes in
   stored order (an unavailable database is home alone). Per machine it makes `/api/health` and nothing else (never `/api/configs`; home's 4 s budget, a remote's 5 s),
@@ -171,5 +186,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   home's usage under a `default` source (no document, home alone), because the page draws home's meters either way. A `MachineStatus` is built field by field: no
   URL and no token reach the body. `GET /api/dashboards/usage` is the same kind of read for `tick.mjs`'s usage cap: home's five-hour window,
   `{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`, unguarded and always a 200, `null` for every reading it will not vouch for (BM_AGENTS off,
-  unreachable, stale, a `resetsAt` at or before now). `agents/dashboards/` is part of the `agents/` outbound module, not a fifth one.
+  unreachable, stale, a `resetsAt` at or before now). `?account=<id>` asks about that account and its absence about the dashboard's default, never the pick; a
+  malformed or unlisted id is `null`, and a dashboard with no account list answers with its default. `UsageService` keys its cache by dashboard AND account.
+  `GET /api/dashboards/accounts` (always a 200, `accounts: null` when there is no list) feeds the Home sheet and is rebuilt field by field: no e-mail, folder or
+  URL reaches the body. `agents/dashboards/` is part of the `agents/` outbound module, not a fifth one.
   Why: [invariants.md](docs/subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)
