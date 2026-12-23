@@ -44,7 +44,7 @@ import { Select } from '../ui/Select';
  * reads like the others; home's own launch sheets behave exactly as before, so this sheet puts no hint beside them that suggests otherwise.
  *
  * **Home's Account is a pick when there is something to pick from.** With two or more Claude accounts on Home's dashboard, or one already picked, it is a
- * select of them and Save sends the id only when it changed, so a label edit saves while the dashboard is down and never moves the pick. Otherwise it is the
+ * select of them and Save sends the id only when it changed (or to retire a name typed before there was a pick), so a label edit saves while the dashboard is down and never moves the pick. Otherwise it is the
  * free text it always was, and a remote's always is: this board cannot choose the account of another machine's sessions. The list is read when the sheet
  * opens and never by the page, and a failed read is "no list", not an error: everything else in the sheet still saves.
  */
@@ -103,6 +103,9 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
     view.home.accountId === null ? null : { id: view.home.accountId, name: view.home.account }
   );
   const asText = !loading && options === null;
+  // A name typed before there was a pick, now behind a select that reads `Dashboard default`: no launch runs on it and no field is left to clear it in, so Save
+  // retires it (`accountId: null` clears both). Not while the list loads — the text field may be what comes back.
+  const staleName = !loading && !asText && view.home.accountId === null && view.home.account !== null;
   const why = lengthWhy(label, asText ? account : '') ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null);
 
   return (
@@ -126,7 +129,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
             onSave({
               label: label.trim() === '' ? null : label.trim(),
               ...(asText ? { account: account.trim() === '' ? null : account.trim() } : {}),
-              ...(accountId === storedId ? {} : { accountId: accountId === DEFAULT_ACCOUNT ? null : accountId }),
+              ...(accountId === storedId && !staleName ? {} : { accountId: accountId === DEFAULT_ACCOUNT ? null : accountId }),
               models: models.length === MODELS.length ? null : models,
               efforts: efforts.length === EFFORTS.length ? null : efforts
             })

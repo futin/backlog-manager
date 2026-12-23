@@ -881,6 +881,24 @@ describe('DashboardsPage', () => {
         expect(posts(fn)[0].body).toEqual({ label: 'Home', accountId: null, models: null, efforts: null });
       });
 
+      // An account name typed before there was a pick, beside a select that says `Dashboard default`: saving what the sheet shows has to retire it, or the card
+      // goes on naming an account no launch runs on, with no field left to clear it in.
+      it('retires a hand-typed account name on Save once the select stands in its place', async () => {
+        const fn = await open({ get: viewOf({ home: { ...HOME, account: 'Studio Secondary' } }) });
+        await loaded();
+        expect(shown()).toBe('Dashboard default · Studio Main');
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home', accountId: null, models: null, efforts: null });
+      });
+
+      it('leaves a hand-typed account name alone while the list is still loading', async () => {
+        const fn = await open({ get: viewOf({ home: { ...HOME, account: 'Studio Secondary' } }), accounts: 'pending' });
+        await save();
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ label: 'Home', models: null, efforts: null });
+      });
+
       it('shows the server’s refusal and keeps the sheet and the pick', async () => {
         await open({ post: () => ({ status: 400, body: { error: 'Studio Secondary has no login on this machine' } }) });
         await loaded();
