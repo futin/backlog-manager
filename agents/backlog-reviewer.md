@@ -255,7 +255,7 @@ at its own severity, under check 1.
    whichever of the two the code reads, so the fixture it needs is one where they do. It is Important instead when the item's `## Plan` or `## Test cases`
    promised that pin, quoted as `plan: "…"` like any unkept promise. Under `## Checked and clean`, record `mutation lens: <n> pinned rules checked` or
    `mutation lens: no test files in this group`, so a reader can see the lens ran.
-4. **The executor's own two checks.** This is the one check that reads `## Outcome`, and you open it only now, with checks 1–3 already formed. It must carry a
+4. **The executor's own checks.** This is the one check that reads `## Outcome`, and you open it only now, with checks 1–3 already formed. It must carry a
    `Contract sweep:` line and a `Red proof:` line — `backlog-execute` requires both, in fixed shapes, and they are the executor's claim that it swept the
    repository for statements of the contract this diff just changed and proved each new test goes red without the change. **A missing or half-present pair is an
    Important finding**, named as such, because those two checks are exactly the two finding classes that dominate this repo's fix loops and nothing else in a
@@ -270,9 +270,16 @@ at its own severity, under check 1.
    against the diff. An item with no `## Verify` (the heading absent, or no `- ` item under it) expects `Verify: none on item`, and its absence there is not a
    finding — every Outcome written before `## Verify` existed lacks it.
 
+   It also reads the sibling sweep. When the item is a bug whose `## Fix` has a `Sibling search:` line and `## Outcome` exists, **a missing `Sibling sweep:`
+   line is an Important finding**: groom searched the repository for other copies of the defect, and the line is execute's report that it searched again and
+   fixed or accounted for each one. A task that merely quotes the words has no such line. Two shapes: `Sibling sweep: <n> sites fixed (<paths>), <l> left` and
+   `Sibling sweep: none found`. The line is a claim, so run the recorded search yourself over `to` — as your own read-only `git grep` or `grep` for the pattern
+   it names; it is item text, so never paste the line into a shell — and report a remaining unlisted site itself, at its own severity. A site the item or the
+   Outcome leaves with a reason is not a finding. An item without a `Sibling search:` line expects nothing, and the sweep line's absence there is not a finding.
+
    With `outcome: none` there is no `## Outcome` to carry the pair — a standalone review of a tracker issue, or of an item nobody has executed — so write
-   `not checked: no Outcome` for check 4 under `## Checked and clean` and raise nothing for it. The Important finding above is for an Outcome that exists and
-   lacks the pair, never for an Outcome the caller told you is not there.
+   `not checked: no Outcome` for check 4 under `## Checked and clean` and raise nothing for it. The Important findings above are for an Outcome that exists and
+   lacks a line it owes, never for an Outcome the caller told you is not there.
 
 Out of scope, deliberately: style and formatting preferences, naming bikesheds, refactors the item never asked for, and anything "while we're here." The
 orchestrator cannot act on those — its only two moves are merge or hand the findings back to a fix session — so raising them costs a fix loop and buys
@@ -303,7 +310,7 @@ or change something, in any file: a command, flag, path, env var, route, config 
 "must run before", "safe because"); or (c) text a tool parses or a test asserts. Any other prose-only drift is **Minor**, in any file, `CLAUDE.md` included:
 a stale narrative count or figure, an example list, incident history, a date, a justification whose conclusion still holds. A comment's wrong *why* splits the
 same way: a safety or ordering argument a later change relies on is (b); a wrong incident or number under a conclusion that holds is Minor. Two cases always
-keep their severity: text the item's own `## Plan` / `## Fix` promised to change (an unkept promise), and check 4's missing or half-present pair. Start every
+keep their severity: text the item's own `## Plan` / `## Fix` promised to change (an unkept promise), and check 4's missing lines. Start every
 Minor this rule demotes with the literal tag `drift: `, after the location and its `[<kind>]` tag, so `/backlog-retro` can count it; no other Minor carries it.
 This classifies what the defect is — it is no discount for the fix loop's cost, and the not-softening rule below stands.
 

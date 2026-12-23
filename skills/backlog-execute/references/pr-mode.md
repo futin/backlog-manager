@@ -12,7 +12,7 @@ each commit, before the review, and still opens the PR only once the review appr
 that, and asking is the exact step this mode exists to remove.
 
 Numbered sections follow the flow in order. Everything SKILL.md says that this file does not replace still holds — the refusal gate, dispatch, verification,
-both pre-review checks — and is done inside the tree §2 picks. A reference file is read with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in:
+the pre-review checks — and is done inside the tree §2 picks. A reference file is read with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in:
 replace it in any command copied from here with the absolute path SKILL.md's own commands show. `<root>`, `<tree>`, `<base>` and `<id>` are defined where
 they are first used; in a tracker project `<id>` is the bare issue number (`31`, never `#31`).
 
@@ -253,8 +253,8 @@ the worktree path and the branch.
 - **Files project:** SKILL.md's archive step, unchanged — `## Outcome` appended, `stop <id> --keep-started`, `move <id> done`. Those writes land in `<tree>`
   and so in the commit; the item reaches `done/` on `<base>` only when the PR merges.
 - **Tracker project: nothing is archived here, and there is no `move` at any point.** The issue closes when the PR merges (`Closes #<n>`, §8). Write the whole
-  `## Outcome` — contract-sweep, red-proof and `Verify` lines included — to `<tmp>/outcome.md`. **The claim is held**, heartbeats continuing, through §6-§8; the
-  comment and the release come at the end of §8.
+  `## Outcome` — contract-sweep, red-proof, sibling-sweep (when owed) and `Verify` lines included — to `<tmp>/outcome.md`. **The claim is held**, heartbeats
+  continuing, through §6-§8; the comment and the release come at the end of §8.
 
 **`<tmp>` is this session's own temp directory**, made here in either mode, and every temp file below goes inside it:
 
@@ -334,7 +334,7 @@ inside the same turn, and never end a turn waiting on one: a board-dispatched se
 **`"verdict":"fix"` → a fix round, at most two.** Fix exactly the Critical/Important lines `merge`'s stdout printed — never a Minor in a fix round. A
 Minor's fix touches a file whose group may already have approved, `scope --previous` re-runs every group a fix touched, and that re-review is the cost #834
 measured: groups re-reviewed for wording fixes cost #828's fix round ~199k billable tokens. Minors never enter this session's context (procedure.md §3);
-§8 forwards them to the person in the PR body. Run the two pre-review checks over what the fix changed; **re-run the
+§8 forwards them to the person in the PR body. Run the pre-review checks over what the fix changed; **re-run the
 Outcome's verification commands** and append a `### Fix loop <n>` record — what changed and their real output — under `## Outcome` (files: the item file in
 `<tree>`; tracker: `<tmp>/outcome.md`, rewriting `<tmp>/item.md` from it). Commit again in `<tree>` (`git add -A`, a conventional subject naming the
 round, the same `Execute-Base: <base>` line as §6). On a tracker project push that commit before the re-review, for §6's reason — `heartbeat <id>`, then `cd <tree> && git push origin <branch>` (the
@@ -372,7 +372,7 @@ The PR body, written to `<tmp>/pr.md`:
   empty, which would leave an auto-merge PR waiting forever. Where the target repo's `.github/pull_request_template.md` carries its own guide in that
   section's comment, follow it. The section ends at the next `## ` heading, so everything below goes under a `## Outcome` heading;
 - the Outcome summary — what was done, the verification command and the lines of its output that show it passing, the `Contract sweep:` and `Red proof:`
-  lines, and the `Verify <n>:` lines (or `Verify: none on item`);
+  lines, the `Sibling sweep:` line when the Outcome carries one, and the `Verify <n>:` lines (or `Verify: none on item`);
 - the review verdict, the number of fix rounds, and the one-line summary of every Critical/Important finding the rounds fixed — never a local report path;
 - when the final `merge` stdout's `minor` is greater than `0`: a `## Minor findings (not fixed)` section holding the merged report's `## Minor` entries inside
   `<details><summary><n> Minor findings</summary>` … `</details>`, `<n>` that count. A fix round fixes no Minor (§7), so this is how they reach the person.

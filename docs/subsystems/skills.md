@@ -74,6 +74,13 @@ tree and branch as a groom already taken. `skills/backlog-groom/references/pr-mo
 A groom also writes a `## Verify` checklist — after `## Fix` on a bug, after `## Done when` on a task, 3–8 `- ` lines each answered by running something — and
 `backlog-capture` files a task with it as its fifth heading. Execute records one `Verify <n>:` line per item in `## Outcome`, the reviewer checks them off,
 nothing in the orchestrator reads it, and it is not part of groomed-ness, so an item without one executes as before (#631).
+A bug's groom also searches the whole repository for the defect its cause names. It lists every site in `## Affects`, records the search in `## Fix` as one
+`Sibling search:` line — an empty search too — and, when there is more than one site or the cause was fixed before, names one shared home and one guard test
+that bans the pattern and lists only exceptions. Execute runs the search again before the fix and once more after it, proves the guard fails on a copy of the
+defect, and answers with one `Sibling sweep:` line in `## Outcome`; the reviewer calls a missing answer Important and re-runs the search itself. Everything keys
+on the `Sibling search:` line, so a bug groomed without one executes and is reviewed as before. A site too large for the change is left with the reason
+`needs its own item`, never filed by the groom. Why: `/recurring` on 2026-12-23 found 18 causes still in the code after an earlier fix, most often because the
+fix repaired the reported place and left its copies (#909).
 
 #### Descriptions carry routing only
 
@@ -425,7 +432,8 @@ needed. `backlog-reviewer.md` is the read-only reviewer `backlog-orchestrate` di
 quoted `anchor:` per finding, earlier findings marked `resolved` or `open`) is the one `review.mjs merge` parses. What its prompt encodes that the file does not
 explain: prose-only drift keeps its severity only where an agent or tool acts on the stale text, and is otherwise a Minor tagged `drift: `, which
 `/backlog-retro` totals as `totals.driftMinors` (#559). It reads the item's `## Plan` / `## Fix` first and its `## Outcome` last, for the contract-sweep,
-red-proof and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one Important, a `fail` on a change offered as done Critical), so the
+red-proof, sibling-sweep (#909: owed only by an item with a `Sibling search:` line) and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one
+Important, a `fail` on a change offered as done Critical), so the
 executor's own verdict cannot anchor the review; it quotes the plan line, as `plan: "…"`, in every unkept-promise finding, and files an observable behaviour
 change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never Critical or Important on that ground. Two named lenses run inside its
 correctness check — a silent-failure lens over every hunk, and a git-history lens (`git log -L` against the merge base, at most 5 hunks per group) over the
