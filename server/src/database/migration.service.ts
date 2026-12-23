@@ -139,6 +139,15 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     return state.pending.promise;
   }
 
+  /**
+   * Resolves when the run in flight, if any, has ended: every store has then had its try, ready or not. For a caller that waited on ONE store and is about to
+   * use others too — `whenReady` resolves in the middle of the pass, with the stores after it still unread. It never waits for a store that is refused or
+   * failing, and starts no pass of its own.
+   */
+  async settled(): Promise<void> {
+    await this.running;
+  }
+
   /** Runs one pass: indexes first, then each store not yet ready. Resolves when this pass (and any pass it queued) is done; never rejects. */
   run(): Promise<void> {
     if (this.running) {

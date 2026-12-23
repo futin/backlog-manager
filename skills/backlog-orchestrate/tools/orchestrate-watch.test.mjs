@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import * as orch from './orchestrate.mjs';
 import {
   CLI_MAX_BUFFER,
+  LOGIN_A,
+  LOGIN_B,
   SCRIPT,
   STREAM_INIT,
   TEST_SESSION_ID,
@@ -23,6 +25,7 @@ import {
   commitEverything,
   effectiveStop,
   limitTranscriptAs,
+  loginAs,
   orchFixture,
   run,
   runFile,
@@ -267,6 +270,23 @@ test('watch on a dead child whose transcript hit the usage limit exits 12 with o
   assert.equal(item.limit.until, until);
   assert.equal(item.limit.transcript, file);
   assert.equal(JSON.parse(fs.readFileSync(holdFile(home), 'utf8')).source.itemId, 'task-9');
+});
+
+test("watch files the limit under the driver's own account, and stamps that account's reset although another account is held longer", async (t) => {
+  const { home, project } = watchFixture(t);
+  const { file, until } = limitTranscriptAs(t, 'limit-five-hour.jsonl', 'task-9.jsonl');
+  const longer = JSON.stringify({ until: new Date(Date.now() + 5 * 3600_000).toISOString(), source: {} });
+  fs.writeFileSync(path.join(home, `usage-hold-${LOGIN_A}.json`), longer);
+
+  const args = ['watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', file, '--interval-ms', '30', '--budget-ms', '5000'];
+  const out = await runAsyncEnv(project, home, loginAs(t, LOGIN_B), ...args);
+
+  assert.equal(out.status, 12, out.stderr);
+  assert.equal(out.stdout, `${JSON.stringify({ limit: { until, resetKnown: true } })}\n`);
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-9').limit.until, until);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, `usage-hold-${LOGIN_B}.json`), 'utf8')).until, until);
+  assert.equal(fs.readFileSync(path.join(home, `usage-hold-${LOGIN_A}.json`), 'utf8'), longer);
+  assert.equal(fs.existsSync(holdFile(home)), false);
 });
 
 test('watch on a dead child with a healthy transcript is today\'s exit 0, with no stamp and no hold file', async (t) => {

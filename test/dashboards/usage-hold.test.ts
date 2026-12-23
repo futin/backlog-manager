@@ -6,8 +6,10 @@ import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.
 import type { DashboardStatusService } from '../../server/src/agents/dashboard-status.service';
 import type { DashboardsService, Machine } from '../../server/src/agents/dashboards/dashboards.service';
 import type { UsageService } from '../../server/src/agents/dashboards/usage.service';
-import { combineHolds, meterHold, readHoldFile, usageHoldFile } from '../../server/src/orchestrator/usage-hold.util';
+import type { HomeAccountsService } from '../../server/src/agents/dashboards/home-accounts.service';
+import { combineHolds, meterHold, readHoldFile, readHoldFiles, usageHoldFile } from '../../server/src/orchestrator/usage-hold.util';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
+import { ACCOUNT_A, ACCOUNT_B } from '../helpers/accounts';
 import type { MachineHealth, MachineUsage, UsageHold } from '../../shared/types';
 
 /**
@@ -48,9 +50,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function writeHold(body: unknown): void {
+function writeHold(body: unknown, accountId: string | null = null): void {
   mkdirSync(process.env.BM_ORCH_HOME as string, { recursive: true });
-  writeFileSync(usageHoldFile(), typeof body === 'string' ? body : JSON.stringify(body));
+  writeFileSync(usageHoldFile(accountId), typeof body === 'string' ? body : JSON.stringify(body));
 }
 
 describe('meterHold', () => {
@@ -120,6 +122,42 @@ describe('readHoldFile', () => {
   });
 });
 
+describe('readHoldFiles', () => {
+  const until = (hour: string) => ({ ...FILE_HOLD, until: `2027-01-15T${hour}:00:00.000Z` });
+  const read = (accountId: string | null) => readHoldFiles(accountId, NOW)?.until ?? null;
+
+  it("an account's own file holds that account and no other", () => {
+    writeHold(until('09'), ACCOUNT_A);
+    expect(read(ACCOUNT_A)).toBe('2027-01-15T09:00:00.000Z');
+    expect(read(ACCOUNT_B)).toBeNull();
+  });
+
+  it('the shared file holds every account, and the later of the two wins either way round', () => {
+    writeHold(until('09'));
+    expect([read(ACCOUNT_A), read(ACCOUNT_B)]).toEqual(['2027-01-15T09:00:00.000Z', '2027-01-15T09:00:00.000Z']);
+    writeHold(until('10'), ACCOUNT_A);
+    expect(read(ACCOUNT_A)).toBe('2027-01-15T10:00:00.000Z');
+    writeHold(until('11'));
+    expect(read(ACCOUNT_A)).toBe('2027-01-15T11:00:00.000Z');
+  });
+
+  it('with no account to ask for, every file counts', () => {
+    writeHold(until('09'), ACCOUNT_A);
+    writeHold(until('10'), ACCOUNT_B);
+    expect(read(null)).toBe('2027-01-15T10:00:00.000Z');
+  });
+
+  it('a temp file, a name that is no account and a missing directory are no hold', () => {
+    expect(read(null)).toBeNull();
+    writeHold(until('07'));
+    const orch = process.env.BM_ORCH_HOME as string;
+    for (const name of ['.usage-hold.json.12.ab.tmp', 'usage-hold-.json', 'usage-hold-..x.json', 'usage-hold-a b.json', `usage-hold-${ACCOUNT_A}.json.bak`]) {
+      writeFileSync(join(orch, name), JSON.stringify(until('09')));
+    }
+    expect(read(null)).toBeNull();
+  });
+});
+
 describe('combineHolds', () => {
   const hold = (until: string, source: UsageHold['source']): UsageHold => ({
     until,
@@ -154,6 +192,7 @@ describe('UsageHoldService.current', () => {
     home: true,
     host: null,
     account: null,
+    accountId: null,
     models: [],
     efforts: [],
     cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
@@ -167,23 +206,47 @@ describe('UsageHoldService.current', () => {
     const dashboards = { machine: () => HOME(opts.enabled ?? true) } as unknown as DashboardsService;
     const status = { healthOf } as unknown as DashboardStatusService;
     const usageService = { read } as unknown as UsageService;
-    return { svc: new UsageHoldService(dashboards, status, usageService), read, healthOf };
+    return { svc: new UsageHoldService(dashboards, status, usageService, {} as HomeAccountsService), read, healthOf };
   }
 
   it('combines the file and a full meter, and returns the meter half with its fetch time', async () => {
     writeHold(FILE_HOLD);
     const { svc } = service({});
-    const got = await svc.current(NOW);
+    const got = await svc.current(NOW, null);
     expect(got.meter.fetchedAtMs).toBe(NOW - 30_000);
     expect(got.meter.hold?.source).toBe('meter');
     // Both say 08:00; a tie keeps the file's, which carries the run and item.
     expect(got.hold?.source).toBe('transcript');
   });
 
+  it("reads one account's file and meter, never another's", async () => {
+    writeHold({ ...FILE_HOLD, until: '2027-01-15T10:00:00.000Z' }, ACCOUNT_A);
+    const { svc, read } = service({ read: jest.fn().mockResolvedValue({ usage: usage(), ageMs: 0 }) });
+    expect((await svc.current(NOW, ACCOUNT_A)).hold?.until).toBe('2027-01-15T10:00:00.000Z');
+    expect((await svc.current(NOW, ACCOUNT_B)).hold).toBeNull();
+    expect(read.mock.calls.map((c) => c[2])).toEqual([ACCOUNT_A, ACCOUNT_B]);
+  });
+
+  it("can read the default's meter the default's way while counting only the default's files", async () => {
+    writeHold(FILE_HOLD, ACCOUNT_B);
+    const { svc, read } = service({ read: jest.fn().mockResolvedValue({ usage: usage(), ageMs: 0 }) });
+    expect((await svc.current(NOW, ACCOUNT_A, null)).hold).toBeNull();
+    expect(read.mock.calls.map((c) => c[2])).toEqual([null]);
+  });
+
+  it("on a dashboard with no account list the default's meter answers for a picked account", async () => {
+    const answers = [
+      { usage: null, ageMs: null, listAbsent: true },
+      { usage: usage({ five: { pct: 100 } }), ageMs: 0 }
+    ];
+    const { svc } = service({ read: jest.fn().mockImplementation(() => Promise.resolve(answers.shift())) });
+    expect((await svc.current(NOW, ACCOUNT_A)).hold?.source).toBe('meter');
+  });
+
   it('with BM_AGENTS off reads no meter and asks no dashboard', async () => {
     writeHold(FILE_HOLD);
     const { svc, read, healthOf } = service({ enabled: false });
-    const got = await svc.current(NOW);
+    const got = await svc.current(NOW, null);
     expect(read).not.toHaveBeenCalled();
     expect(healthOf).not.toHaveBeenCalled();
     expect(got.meter).toEqual({ hold: null, fetchedAtMs: null });
@@ -192,7 +255,7 @@ describe('UsageHoldService.current', () => {
 
   it('with home unreachable reads no usage', async () => {
     const { svc, read } = service({ health: { ...HEALTHY, reachable: false } });
-    expect((await svc.current(NOW)).hold).toBeNull();
+    expect((await svc.current(NOW, null)).hold).toBeNull();
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -204,8 +267,8 @@ describe('UsageHoldService.current', () => {
       if (!opts?.homeAloneWhileDown) return Promise.reject(new Error('database unavailable'));
       return Promise.resolve(HOME(true));
     });
-    const svc = new UsageHoldService({ machine } as unknown as DashboardsService, { healthOf } as unknown as DashboardStatusService, { read } as unknown as UsageService);
-    const got = await svc.current(NOW);
+    const svc = new UsageHoldService({ machine } as unknown as DashboardsService, { healthOf } as unknown as DashboardStatusService, { read } as unknown as UsageService, {} as HomeAccountsService);
+    const got = await svc.current(NOW, null);
     expect(read).toHaveBeenCalledTimes(1);
     expect(got.meter.hold?.source).toBe('meter');
     expect(got.hold?.source).toBe('meter');
@@ -215,7 +278,7 @@ describe('UsageHoldService.current', () => {
   it('a rejecting or empty usage read leaves the file hold alone, and never throws', async () => {
     writeHold(FILE_HOLD);
     for (const read of [jest.fn().mockRejectedValue(new Error('boom')), jest.fn().mockResolvedValue({ usage: null, ageMs: null })]) {
-      const got = await service({ read }).svc.current(NOW);
+      const got = await service({ read }).svc.current(NOW, null);
       expect(got.hold?.source).toBe('transcript');
       expect(got.meter.hold).toBeNull();
     }
@@ -229,6 +292,7 @@ describe('UsageHoldService.homeFiveHour', () => {
     home: true,
     host: null,
     account: null,
+    accountId: null,
     models: [],
     efforts: [],
     cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
@@ -246,7 +310,7 @@ describe('UsageHoldService.homeFiveHour', () => {
     const dashboards = { machine: () => HOME(opts.enabled ?? true) } as unknown as DashboardsService;
     const status = { healthOf } as unknown as DashboardStatusService;
     const usageService = { read } as unknown as UsageService;
-    return { svc: new UsageHoldService(dashboards, status, usageService), read, healthOf };
+    return { svc: new UsageHoldService(dashboards, status, usageService, {} as HomeAccountsService), read, healthOf };
   }
   const readOf = (resetsAt: string | null) =>
     jest.fn().mockResolvedValue({ usage: { ...usage({ five: { pct: 50, resetsAt } }), fetchedAt: FETCHED }, ageMs: 1_000 });
@@ -273,29 +337,30 @@ describe('UsageHoldService.homeFiveHour', () => {
     expect(down.read).not.toHaveBeenCalled();
   });
 
+  it("reads the account it is given, and the dashboard's default when it is given none, never the pick", async () => {
+    const { svc, read } = service({});
+    await svc.homeFiveHour(NOW);
+    await svc.homeFiveHour(NOW, 'acc-1');
+    expect(read.mock.calls.map((c) => c[2])).toEqual([null, 'acc-1']);
+  });
+
+  it('falls back to the default only when the dashboard has no account list', async () => {
+    const answers = [
+      { usage: null, ageMs: null, listAbsent: true },
+      { usage: { ...usage({ five: { pct: 50, resetsAt: null } }), fetchedAt: FETCHED }, ageMs: 0 }
+    ];
+    const old = service({ read: jest.fn().mockImplementation(() => Promise.resolve(answers.shift())) });
+    expect((await old.svc.homeFiveHour(NOW, 'acc-1'))?.fiveHour.pct).toBe(50);
+    expect(old.read.mock.calls.map((c) => c[2])).toEqual(['acc-1', null]);
+    expect(old.healthOf).toHaveBeenCalledTimes(1);
+
+    const unlisted = service({ read: jest.fn().mockResolvedValue({ usage: null, ageMs: 0 }) });
+    expect(await unlisted.svc.homeFiveHour(NOW, 'acc-1')).toBeNull();
+    expect(unlisted.read).toHaveBeenCalledTimes(1);
+  });
+
   it('a stale answer is null, and a throwing read is null', async () => {
     expect(await service({ read: jest.fn().mockResolvedValue({ usage: null, ageMs: 700_000 }) }).svc.homeFiveHour(NOW)).toBeNull();
     expect(await service({ read: jest.fn().mockRejectedValue(new Error('boom')) }).svc.homeFiveHour(NOW)).toBeNull();
-  });
-});
-
-describe('WatchdogStateService meter hold', () => {
-  const H: UsageHold = {
-    until: '2027-01-15T08:00:00.000Z',
-    resetKnown: true,
-    source: 'meter',
-    window: 'five_hour',
-    message: null,
-    project: null,
-    runId: null,
-    itemId: null
-  };
-
-  it('serves a stored reading up to USAGE_FRESH_MS old, then nothing', () => {
-    const state = new WatchdogStateService();
-    expect(state.meterHold(1000)).toBeNull();
-    state.setMeterHold({ hold: H, fetchedAtMs: 1000 });
-    expect(state.meterHold(1000 + 600_000)).toBe(H);
-    expect(state.meterHold(1000 + 600_001)).toBeNull();
   });
 });

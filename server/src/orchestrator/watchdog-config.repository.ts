@@ -29,9 +29,14 @@ export class WatchdogConfigRepository implements OnModuleInit {
     );
   }
 
-  /** Resolves once the `watchdog` store can answer (never rejects for a registered store) — the sweeper's boot waits on it rather than failing its first read. */
-  whenReady(): Promise<void> {
-    return this.migration.whenReady('watchdog');
+  /**
+   * Resolves once the `watchdog` store can answer and the import run that made it ready has ended (never rejects for a registered store) — the sweeper's boot waits
+   * on it rather than failing its first read. The end of the run matters because a resume reads the `dashboards` store too, for the picked account: swept between
+   * the two imports, a run that crashed before a restart had its resume refused and then waited out the grace. A refused `dashboards` file holds nothing up.
+   */
+  async whenReady(): Promise<void> {
+    await this.migration.whenReady('watchdog');
+    await this.migration.settled();
   }
 
   /** The stored config, clamped; `DEFAULT_WATCHDOG_CONFIG` when no document exists (a fresh install needs nothing stored). */

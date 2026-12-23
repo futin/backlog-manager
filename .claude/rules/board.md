@@ -201,7 +201,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   the board back to offering Resume while the sweeper still spawns. Pinned by
   `test/watchdog/watchdog-coupling.test.tsx` and `test/watchdog/watchdog-sweep.test.ts` driving both sides from one table of hand-checked verdicts. A usage-limit
   hold is deliberately NOT an input: the sweeper defers its spawn rather than standing down, so the board offers no Resume under a hold; the Runs band's `warn`
-  pill (`usageHoldChipText`/`usageHoldChipTitle`, `lib/usage-hold.ts`, off `useOrchestratorRuns`' `usageHold`, dropped by the render's own clock) says why. Why:
+  pill (`usageHoldChipText`/`usageHoldChipTitle`, `lib/usage-hold.ts`, off `useOrchestratorRuns`' `usageHold`, dropped by the render's own clock) says why — the
+  hold of the account new launches run on, else of a crashed run the last sweep kept back on another (`heldElsewhere`). Why:
   [invariants.md](docs/subsystems/invariants.md#the-resume-coupling-the-board-offers-a-hand-resume-exactly-when-the-sweeper-will-not)
 - **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`dispatchDefaultModel` / `dispatchDefaultEffort` in
   `client/src/lib/settings.ts`, clamped against `MODELS`/`EFFORTS`). Permission mode has no stored default — it comes from `plan.defaultMode`, clamped to the

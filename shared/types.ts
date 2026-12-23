@@ -1309,6 +1309,8 @@ export interface DashboardRow {
   model?: string;
   effort?: string;
   contextPct?: number;
+  /** The Claude account the session is on, by the dashboard's id. Absent when the dashboard cannot place it or is too old to say, and never an unsafe string. */
+  accountUuid?: string;
 }
 
 /**
@@ -3156,6 +3158,8 @@ export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host'> & { bmU
 export interface HomeEntry {
   label?: string;
   account?: string;
+  /** The Claude account this board's launches on home run on: the dashboard's `accountUuid`. `account` holds its name then. Absent is the dashboard's default. */
+  accountId?: string;
   models?: string[];
   efforts?: string[];
 }
@@ -3167,6 +3171,22 @@ export interface DashboardsFile {
   order?: string[];
   strategy?: SuggestStrategy;
   threshold?: number;
+}
+
+/** One Claude account of the home dashboard, as the Home sheet's select draws it. No folder and no e-mail address ever rides here. */
+export interface HomeAccount {
+  id: string;
+  name: string;
+  plan: string | null;
+  signedIn: boolean;
+  fiveHourPct: number | null;
+  weekPct: number | null;
+}
+
+/** Answer to `GET /api/dashboards/accounts`. `accounts` is `null` when there is no list to read: agents off, the dashboard down, or one too old for the route. */
+export interface HomeAccounts {
+  accounts: HomeAccount[] | null;
+  defaultId: string | null;
 }
 
 /** One machine's usage as the dashboard reports it: percent used (0–100) per window, the weekly projection and when it was fetched. */
@@ -3286,7 +3306,7 @@ export function dashboardHostProblem(host: string): string | null {
 export interface DashboardsView {
   source: 'file' | 'default';
   file: string;
-  home: { label: string; machine: string | null; url: string; account: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
+  home: { label: string; machine: string | null; url: string; account: string | null; accountId: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
   dashboards: Array<DashboardEntry & { tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
   order: string[];
   strategy: SuggestStrategy;

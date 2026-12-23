@@ -5948,7 +5948,7 @@ export function readSessionUsage(file) {
   };
 }
 
-// --- #628: the Claude usage limit, and the one machine-wide hold it records ---
+// --- #628: the Claude usage limit, and the hold it records, one per account ---
 //
 // A child session that hits the usage limit ends looking like a crash: the process is gone, the item file is untouched, and every reader before this
 // one spent a retry, a fix loop or a watchdog attempt on it — each of which hit the same wall, because the limit is per ACCOUNT, not per session. The
@@ -6014,10 +6014,27 @@ export function detectUsageLimit(file) {
   };
 }
 
-// Beside the project directories, not inside one: the limit is the ACCOUNT's, so a hold one project's run detected holds every project's work on this
-// machine. orchestrate.mjs is the file's one writer (writeUsageHold); the server and tick.mjs read it through twins of readUsageHold.
-export function usageHoldPath() {
-  return path.join(orchHome(), 'usage-hold.json');
+// The Claude account this process runs on, or `null` when it cannot tell: `oauthAccount.accountUuid` in Claude Code's own `.claude.json` — inside
+// `$CLAUDE_CONFIG_DIR` when that is set, else in the home. A folder that is set and holds no usable file is `null` and never the home's login: that login is
+// another account, and a hold filed under it would stop the wrong work and leave the right work running. The id becomes part of a file name, so it is
+// proved here; the rule is the server's `isAccountId` (server/src/settings/home-account.util.ts), kept by hand because `skills/` imports nothing from it.
+const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
+export function ownAccountUuid(env = process.env) {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || env.HOME || os.homedir(), '.claude.json'), 'utf8'));
+    const id = config?.oauthAccount?.accountUuid;
+    return typeof id === 'string' && ACCOUNT_ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Beside the project directories, not inside one: the limit is the ACCOUNT's, so a hold one project's run detected holds every project's work on that
+// account. One file per account, because two accounts on one machine have two limits: with one file, the later reset of one stopped the work of the other.
+// `null` is `usage-hold.json`, for a login this process cannot name; readers count it for every account. orchestrate.mjs is the files' one writer
+// (writeUsageHold); the server and tick.mjs read them through twins of readUsageHold.
+export function usageHoldPath(accountUuid = null) {
+  return path.join(orchHome(), accountUuid === null ? 'usage-hold.json' : `usage-hold-${accountUuid}.json`);
 }
 
 // The hold when no reset time was published: 30 minutes, the back-off the design borrowed from a tool that has lived with the same limit. Short on
@@ -6040,11 +6057,11 @@ function stringOrNull(value) {
 // reader treats a broken file as NO hold, never as a hold of unknown length: a corrupt file that held the machine would stall every run with nothing on
 // the board saying why. A past hold is returned as it is — `nowMs` is in the signature for the twins' sake, and the callers decide what a past `until`
 // means (the driver resumes; the writer replaces it).
-export function readUsageHold(nowMs) {
+export function readUsageHold(nowMs, accountUuid = null) {
   void nowMs;
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(usageHoldPath(), 'utf8'));
+    parsed = JSON.parse(fs.readFileSync(usageHoldPath(accountUuid), 'utf8'));
   } catch {
     return null;
   }
@@ -6067,9 +6084,10 @@ export function readUsageHold(nowMs) {
 
 // The one writer. `detectedAt` is the transcript's mtime, never `nowMs`: a driver that resumes hours later and re-reads the old limit transcript must
 // derive the SAME hold — already past — not a fresh 30 minutes from now. A write never shortens a hold that is later and still in the future (another
-// session hit a longer window, say the weekly one, and this one only knows its five-hour reset): that file is left byte for byte and returned. Temp file
-// + rename in the same directory, writeRunAtomic's shape, so a reader never sees half a hold.
-export function writeUsageHold(input, nowMs) {
+// session hit a longer window, say the weekly one, and this one only knows its five-hour reset): that file is left byte for byte and returned. Only THIS
+// account's file is compared, written and returned: another account's later reset says nothing about when this one is free. Temp file + rename in the same
+// directory, writeRunAtomic's shape, so a reader never sees half a hold.
+export function writeUsageHold(input, nowMs, accountUuid = ownAccountUuid()) {
   let detectedMs;
   try {
     detectedMs = fs.statSync(input.transcript).mtimeMs;
@@ -6082,7 +6100,7 @@ export function writeUsageHold(input, nowMs) {
   const clamped = resetKnown && resetMs > detectedMs + USAGE_HOLD_MAX_MS;
   const untilMs = !resetKnown ? detectedMs + USAGE_HOLD_FALLBACK_MS : clamped ? detectedMs + USAGE_HOLD_MAX_MS : resetMs;
 
-  const existing = readUsageHold(nowMs);
+  const existing = readUsageHold(nowMs, accountUuid);
   if (existing !== null) {
     const existingMs = Date.parse(existing.until);
     if (existingMs > nowMs && existingMs > untilMs) return existing;
@@ -6098,16 +6116,17 @@ export function writeUsageHold(input, nowMs) {
   };
   const dir = orchHome();
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.usage-hold.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+  const target = usageHoldPath(accountUuid);
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(hold, null, 2) + '\n');
-  fs.renameSync(tmp, usageHoldPath());
+  fs.renameSync(tmp, target);
   return hold;
 }
 
-// What `watch` and `inspect` both do on a limited transcript: write (or keep) the machine-wide hold, then stamp the queue item with `limit`, the record
+// What `watch` and `inspect` both do on a limited transcript: write (or keep) this account's hold, then stamp the queue item with `limit`, the record
 // `reconcile` reads to suggest `resume-after-limit` after a crash or a resume. The stamp is the run file's own copy of the outage, beside the hold file
-// rather than instead of it: the hold is the machine's (another project's run may have written it, and a person may delete it), the stamp is this
-// item's. `until` is the hold now on disk, which is never earlier than this transcript's own reset. `stage --session` drops the stamp (cmdStage).
+// rather than instead of it: the hold is the account's (another project's run may have written it, and a person may delete it), the stamp is this
+// item's. `until` is the hold now on disk for this account, which is never earlier than this transcript's own reset. `stage --session` drops the stamp (cmdStage).
 function recordUsageLimit(dir, itemId, jsonlFile, detected) {
   const run = readRun(dir);
   const hold = writeUsageHold(

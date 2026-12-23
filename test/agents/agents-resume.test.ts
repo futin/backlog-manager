@@ -9,7 +9,9 @@ import { AppModule } from '../../server/src/app.module';
 import { AgentsService } from '../../server/src/agents/agents.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { DEFAULT_MODEL, projectDispatchGate } from '../../shared/agent';
+import { ACCOUNT_A, ACCOUNT_B, accountsBody, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { pauseRequestEffective, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
@@ -125,6 +127,8 @@ describe('POST /api/agents/resume', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     await listenLoopback(app);
+    // A resume whose run has no driver to place reads the picked account, and a store that has not settled yet is a 503 (the 'account' cases below).
+    await readyStore(app, 'dashboards');
   });
 
   afterEach(async () => {
@@ -623,5 +627,136 @@ describe('POST /api/agents/resume', () => {
     expect(sent.filter((s) => s.url.endsWith('/api/spawn'))).toHaveLength(1);
     expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
     expect(responses.filter((r) => r.status === 409)).toHaveLength(1);
+  });
+
+  // --- The Claude account a resumed run is on -----------------------------
+  // `--resume` continues one conversation history, so it stays on the login its driver session is on whatever is picked now; the pick is only for a run whose
+  // driver cannot be placed. Picked B and driver on A throughout, so an answer that came from the wrong one of the two is visible.
+  describe('the account', () => {
+    const ROW = '/api/sessions/sess-driver/row';
+    const onA = { [ROW]: { body: { id: 'sess-driver', status: 'done', accountUuid: ACCOUNT_A } } };
+    const stale = () => new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const crashed = (driver: OrchestratorRun['driver'] = { sessionId: 'sess-driver', at: stale() }) =>
+      writeRun({ ...fixture, project: projectPath, status: 'running', updatedAt: stale(), driver });
+    const spawnBodies = (sent: Sent[]) => sent.filter((s) => s.url.endsWith('/api/spawn')).map((s) => JSON.parse(String(s.init?.body)) as Record<string, unknown>);
+
+    it.each([
+      ['B is picked', PICKED_B],
+      ['nothing is picked', undefined]
+    ])("stays on the driver's account when %s", async (_name, seed) => {
+      await readyStore(app, 'dashboards', seed);
+      const sent = stubDashboard({ ok: true }, 'auto');
+      overlayDashboard(onA);
+      crashed();
+      await post({ project: projectPath }).expect(201);
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+    });
+
+    describe.each<[string, OrchestratorRun['driver'] | undefined, Record<string, { status?: number; body?: unknown }>]>([
+      ['the run has no driver', null, {}],
+      ['the dashboard does not know the driver session', undefined, { [ROW]: { status: 404, body: { error: 'no such session' } } }],
+      ['the row says no account', undefined, { [ROW]: { body: { id: 'sess-driver', status: 'done', accountUuid: null } } }],
+      ['the row has no account key', undefined, { [ROW]: { body: { id: 'sess-driver', status: 'done' } } }],
+      ['the row names something that is no account id', undefined, { [ROW]: { body: { id: 'sess-driver', status: 'done', accountUuid: '../x' } } }]
+    ])('when %s', (_name, driver, routes) => {
+      it('runs on the picked account', async () => {
+        await readyStore(app, 'dashboards', PICKED_B);
+        const sent = stubDashboard({ ok: true }, 'auto');
+        overlayDashboard(routes);
+        crashed(driver);
+        await post({ project: projectPath }).expect(201);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+      });
+
+      it('sends no account key when nothing is picked', async () => {
+        await readyStore(app, 'dashboards');
+        const sent = stubDashboard({ ok: true }, 'auto');
+        overlayDashboard(routes);
+        crashed(driver);
+        await post({ project: projectPath }).expect(201);
+        expect(spawnBodies(sent)).toHaveLength(1);
+        expect(spawnBodies(sent)[0]).not.toHaveProperty('account');
+      });
+    });
+
+    it('502s with no spawn when the row cannot be read, and leaves the resume lock free', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: true }, 'auto');
+      const under = global.fetch;
+      overlayDashboard({ [ROW]: { status: 500 } });
+      crashed();
+      const res = await post({ project: projectPath }).expect(502);
+      expect(res.body).toEqual({ error: 'the dashboard session list answered 500' });
+      expect(spawnBodies(sent)).toEqual([]);
+
+      global.fetch = under;
+      overlayDashboard(onA);
+      await post({ project: projectPath }).expect(201);
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+    });
+
+    it("names the driver's account in a refusal, by the dashboard's list", async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } }, 'auto');
+      overlayDashboard({ ...onA, '/api/accounts': { body: accountsBody() } });
+      crashed();
+      await post({ project: projectPath }).expect(409, { error: 'Studio Main: account is not signed in' });
+      expect(spawnBodies(sent)).toHaveLength(1);
+    });
+
+    it('relays the sentence alone when that list cannot be read', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } }, 'auto');
+      overlayDashboard({ ...onA, '/api/accounts': { status: 500 } });
+      crashed();
+      await post({ project: projectPath }).expect(409, { error: 'account is not signed in' });
+    });
+
+    it('takes an account the caller already read, without asking the dashboard again', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: true }, 'auto');
+      const asked = overlayDashboard({ [ROW]: { status: 500 } });
+      crashed();
+      await app.get(AgentsService).resume(projectPath, 'watchdog', { kind: 'account', id: ACCOUNT_A });
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+      expect(asked).toEqual([]);
+    });
+
+    it('reads the row itself when the caller could not', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      const sent = stubDashboard({ ok: true }, 'auto');
+      overlayDashboard(onA);
+      crashed();
+      await app.get(AgentsService).resume(projectPath, 'watchdog', { kind: 'failed', error: new Error('earlier') });
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+    });
+
+    describe('while Mongo is down', () => {
+      it("still goes out on the driver's account, which needs no store", async () => {
+        await readyStore(app, 'dashboards', PICKED_B);
+        const sent = stubDashboard({ ok: true }, 'auto');
+        overlayDashboard(onA);
+        crashed();
+        const res = await withMongoDown(app, () => post({ project: projectPath }));
+        expect(res.status).toBe(201);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+      });
+
+      it.each<[string, OrchestratorRun['driver'] | undefined]>([
+        ['has no driver', null],
+        ['has a driver the dashboard does not know', undefined]
+      ])('503s with no spawn and a free lock when the run %s, because it needs the pick', async (_name, driver) => {
+        await readyStore(app, 'dashboards', PICKED_B);
+        const sent = stubDashboard({ ok: true }, 'auto');
+        overlayDashboard({ [ROW]: { status: 404 } });
+        crashed(driver);
+        const res = await withMongoDown(app, () => post({ project: projectPath }));
+        expect(res.status).toBe(503);
+        expect(res.body).toEqual({ error: 'database unavailable' });
+        expect(spawnBodies(sent)).toEqual([]);
+        await post({ project: projectPath }).expect(201);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+      });
+    });
   });
 });

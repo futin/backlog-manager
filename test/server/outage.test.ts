@@ -18,6 +18,7 @@ import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
 import type { JiraSessionsPayload } from '../../shared/types';
+import { PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { FakeJira, makeRawIssue } from '../helpers/jira';
@@ -80,18 +81,23 @@ let jira: FakeJira;
 let live: JiraLiveService;
 /** Every URL the dashboards (home, Pro, Pro's board) were asked for, and the spawn bodies among them. */
 let outbound: string[];
+let spawnBodies: Record<string, unknown>[];
 const realFetch = global.fetch;
 const slow: string[] = [];
 
 /** The home dashboard, Pro's dashboard and Pro's board in one `fetch`: every call recorded, every answer a healthy one. */
 function stubFetch(): void {
   outbound = [];
-  global.fetch = jest.fn((input: RequestInfo | URL) => {
+  spawnBodies = [];
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     outbound.push(url);
     const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
     let body: unknown = { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' };
-    if (path === '/api/spawn') body = { sessionId: 'sess-spawn' };
+    if (path === '/api/spawn') {
+      spawnBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      body = { sessionId: 'sess-spawn' };
+    }
     else if (path === '/api/configs') body = { projects: [{ dirName: '-bm', name: 'bm', path: trackerPath, lastActiveMs: 1 }] };
     else if (path === '/api/projects') body = [{ name: 'bm', path: '/Users/p/bm', source: 'github', repo: FAKE_REPO, interval: '1m' }];
     else if (path.startsWith('/api/sessions/')) {
@@ -202,7 +208,7 @@ beforeAll(async () => {
   await readyStore(app, 'gitlab-sync');
   await readyStore(app, 'watchdog');
   await readyStore(app, 'timezone');
-  await readyStore(app, 'dashboards', { dashboards: [{ name: 'Pro', url: PRO, bmUrl: PRO_BOARD, host: 'pro-mac', models: ['opus'] }] });
+  await readyStore(app, 'dashboards', { home: PICKED_B.home, dashboards: [{ name: 'Pro', url: PRO, bmUrl: PRO_BOARD, host: 'pro-mac', models: ['opus'] }] });
   app.get(GithubSource).settleMs = 0;
   live = app.get(JiraLiveService);
   // The caches a real run has: the tracker sweep's issues and the Jira poller's mention, then the pollers stood down so no background tick lands in a log.
@@ -355,13 +361,14 @@ describe('with Mongo down', () => {
     expect(gh.calls).toEqual([]);
   });
 
-  it('lets Stop succeed: the run is asked to end and the abort session is spawned, nothing refused', async () => {
+  it('lets Stop succeed: the run is asked to end and the abort session is spawned without the account nobody can read, nothing refused', async () => {
     const spawnsBefore = spawns().length;
     writeRunFile(join(tmp, 'orchestrator'), trackerPath, { ...fixture, project: trackerPath, status: 'running', updatedAt: new Date().toISOString() });
     const res = await withMongoDown(app, () => post('/api/agents/stop', { project: trackerPath }));
     expect(res.status).toBe(200);
     expect(res.body.stopRequested).toBe(true);
     expect(spawns().length).toBeGreaterThan(spawnsBefore);
+    expect(spawnBodies.at(-1)).not.toHaveProperty('account');
   });
 
   it('keeps jira-link and jira-unlink on memory: 200, the link changes, saveError names the failure, and Mongo catches up after', async () => {

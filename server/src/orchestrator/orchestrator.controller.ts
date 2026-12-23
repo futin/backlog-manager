@@ -4,10 +4,12 @@ import { OrchestratorService } from './orchestrator.service';
 import { RemoteRunsService } from './remote-runs.service';
 import { RemoteStartingService } from './remote-starting.service';
 import { StartingRunsService } from './starting-runs.service';
-import { combineHolds, readHoldFile, usageHoldFile } from './usage-hold.util';
+import { combineHolds, readHoldFiles } from './usage-hold.util';
 import { WatchdogConfigRepository } from './watchdog-config.repository';
 import { WatchdogStateService } from './watchdog-state.service';
 import { DatabaseUnavailableError } from '../database/database-unavailable.error';
+import { pickedAccountId } from '../settings/home-account.util';
+import { SettingsRepository } from '../settings/settings.repository';
 import type { OrchestratorArchivePayload, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 
 /**
@@ -27,7 +29,8 @@ export class OrchestratorController {
     private readonly starting: StartingRunsService,
     private readonly remoteRuns: RemoteRunsService,
     private readonly remoteStarting: RemoteStartingService,
-    private readonly watchdogConfig: WatchdogConfigRepository
+    private readonly watchdogConfig: WatchdogConfigRepository,
+    private readonly settings: SettingsRepository
   ) {}
 
   @Get('runs')
@@ -36,6 +39,8 @@ export class OrchestratorController {
     // Mongo or the import is not ready the read is `null` and no run carries a `watchdog` strip — this route stays a 200, because it is the board's heartbeat
     // and the run files it reads are not in Mongo.
     let config: WatchdogConfig | null = null;
+    // Started beside that read, not after it: an outage costs this route one wait, not two.
+    const pillAccount = this.pillAccount();
     try {
       config = await this.watchdogConfig.read();
     } catch (e) {
@@ -102,11 +107,27 @@ export class OrchestratorController {
       claimsOn: (project, itemId) => this.remoteRuns.claimsOn(project, itemId),
       remoteRuns: payload.remote
     });
-    // #628 — the machine's usage hold, set here for the reason `remote` is: `OrchestratorService.runs()` fills `null`, so the orchestrate lock and
-    // `resume()` never read one. The file is read per request, like the run files; the meter half is the one the watchdog's sweep last stored, used only
-    // while fresh — this route never asks a dashboard anything, because every open board polls it every 5 s.
-    payload.usageHold = combineHolds(readHoldFile(usageHoldFile(), now), this.watchdogState.meterHold(now));
+    // #628 — the usage hold of the account new sessions go to, set here for the reason `remote` is: `OrchestratorService.runs()` fills `null`, so the
+    // orchestrate lock and `resume()` never read one. The files are read per request, like the run files; the meter half is the one the watchdog's sweep last
+    // stored, used only while fresh — this route never asks a dashboard anything, because every open board polls it every 5 s. When that account is free, a
+    // crashed run the last sweep kept back for ANOTHER account is still worth its hold on screen.
+    const account = await pillAccount;
+    const own = combineHolds(readHoldFiles(account, now), this.watchdogState.meterHold(account, now));
+    payload.usageHold = own ?? this.watchdogState.heldElsewhere(account, now);
     return payload;
+  }
+
+  /**
+   * The Claude account the hold above is asked for: the picked one, else the dashboard's default as the sweep last read it. `null` — no recent reading of the
+   * default, or settings that cannot be read — makes every hold count. Never throws: the hold decorates the board's heartbeat route. Read through the settings
+   * store itself, since nothing here may import the dashboards' own repository from `agents/`.
+   */
+  private async pillAccount(): Promise<string | null> {
+    try {
+      return pickedAccountId((await this.settings.get('dashboards'))?.value) ?? this.watchdogState.defaultAccount(Date.now());
+    } catch {
+      return null;
+    }
   }
 
   @Get('archive')

@@ -17,6 +17,7 @@ import { readyStore } from '../helpers/mongo';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { clampMode, DEFAULT_MODEL, projectDispatchGate } from '../../shared/agent';
 import type { PrResolveOutcome, PullRequestRow } from '../../shared/types';
+import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { makeProject, makeRegistry } from '../helpers/store';
 
@@ -572,5 +573,24 @@ describe('origin guard', () => {
 
   it('refuses a cross-origin POST', async () => {
     await request(app.getHttpServer()).post('/api/agents/dispatch-pr-resolve').set('Origin', 'http://evil.example').send({ repo: REPO, number: 7 }).expect(403);
+  });
+});
+
+describe('the picked Home account', () => {
+  beforeEach(boot as () => Promise<void>);
+
+  it('sends no account key when nothing is picked', async () => {
+    await readyStore(app, 'dashboards');
+    readOne(conflicting());
+    await post({ repo: REPO, number: 7 }).expect(201);
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]).not.toHaveProperty('account');
+  });
+
+  it('resolves on the picked account', async () => {
+    await readyStore(app, 'dashboards', PICKED_B);
+    readOne(conflicting());
+    await post({ repo: REPO, number: 7 }).expect(201);
+    expect(spawns).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
   });
 });

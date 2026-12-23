@@ -432,17 +432,30 @@ function haltedReason(streak, haltAfter) {
   return `halted: ${streak} failures in a row (halt after ${haltAfter}) — reset on the board, Runs › Ticks`;
 }
 
-// Twin: `readUsageHold` in skills/backlog-orchestrate/tools/orchestrate.mjs, narrowed to the one field a tick reads. The hold file is the orchestrator's —
-// `<orchHome>/usage-hold.json`, written by its `watch` and `inspect` when a session ends on the Claude usage limit (#628) — and read-only from here, as
-// `run.json` is. It is machine-wide on purpose: the limit belongs to the account, not to the project whose session hit it, so a tick in any project that
-// started a unit before the reset would spend its whole session on one error and record a failure against the breaker for a cause no item has. The shape
-// check is the original's — an object with a parseable `until` and an object `source` — so a file either tool would ignore, both ignore; anything that cannot
-// be read is no hold, never a throw, because a tick that refused to run over a broken file nobody is watching would stop the machine's ticks for good. Only a
-// FUTURE `until` holds: a past one is history the next limit overwrites, and nothing ever deletes it.
-function readUsageHoldTwin(nowMs) {
+// Twin: `ownAccountUuid` in skills/backlog-orchestrate/tools/orchestrate.mjs — the Claude account this process runs on, `null` when it cannot tell. A config
+// folder that is set but holds no usable login is `null`, never the home's: that one is another account.
+const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
+function ownAccountUuid(env = process.env) {
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || env.HOME || os.homedir(), '.claude.json'), 'utf8'));
+    const id = config?.oauthAccount?.accountUuid;
+    return typeof id === 'string' && ACCOUNT_ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Twin: `readUsageHold` in skills/backlog-orchestrate/tools/orchestrate.mjs, narrowed to the one field a tick reads. The hold files are the orchestrator's —
+// `<orchHome>/usage-hold-<accountUuid>.json`, one per Claude account, written by its `watch` and `inspect` when a session ends on the usage limit (#628) — and
+// read-only from here, as `run.json` is. They sit beside the projects on purpose: the limit belongs to the account, not to the project whose session hit it, so
+// a tick in any project that started a unit before the reset would spend its whole session on one error and record a failure against the breaker for a cause no
+// item has. The shape check is the original's — an object with a parseable `until` and an object `source` — so a file either tool would ignore, both ignore;
+// anything that cannot be read is no hold, never a throw, because a tick that refused to run over a broken file nobody is watching would stop the machine's
+// ticks for good. Only a FUTURE `until` holds: a past one is history the next limit overwrites, and nothing ever deletes it.
+function readHoldFileTwin(name, nowMs) {
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(path.join(orchHome(), 'usage-hold.json'), 'utf8'));
+    parsed = JSON.parse(fs.readFileSync(path.join(orchHome(), name), 'utf8'));
   } catch {
     return null;
   }
@@ -450,7 +463,25 @@ function readUsageHoldTwin(nowMs) {
   if (!isObject(parsed) || typeof parsed.until !== 'string' || !isObject(parsed.source)) return null;
   const untilMs = Date.parse(parsed.until);
   if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
-  return { until: parsed.until };
+  return { until: parsed.until, untilMs };
+}
+
+// The hold a tick on this account waits for: the later of its own account's file and `usage-hold.json`, which names no account — an older installed
+// orchestrator wrote it, or one that could not tell its login — and so counts for every one. A tick that cannot tell its OWN account counts every file: it may
+// be on the held one, and waiting costs a tick while guessing wrong costs a session.
+const SHARED_HOLD = 'usage-hold.json';
+const HOLD_NAME = /^usage-hold(-[A-Za-z0-9-]{1,64})?\.json$/;
+function readUsageHoldTwin(nowMs, accountUuid) {
+  let names = [SHARED_HOLD, `usage-hold-${accountUuid}.json`];
+  if (accountUuid === null) {
+    try {
+      names = fs.readdirSync(orchHome()).filter((name) => HOLD_NAME.test(name));
+    } catch {
+      return null;
+    }
+  }
+  const holds = names.map((name) => readHoldFileTwin(name, nowMs)).filter((hold) => hold !== null);
+  return holds.reduce((best, hold) => (best === null || hold.untilMs > best.untilMs ? hold : best), null);
 }
 
 async function cmdDecide(argv) {
@@ -511,7 +542,8 @@ async function cmdDecide(argv) {
   // 3c. The usage hold. After the breaker, so a halted project keeps saying the thing only a person can clear; before any read of the world, so a held tick
   // costs one call and no API traffic, like a halted one. `idle`, never `busy`: nothing in this project is running, and `idle` writes no lock and records
   // nothing, so the hold never counts against the breaker.
-  const hold = readUsageHoldTwin(now);
+  const account = ownAccountUuid();
+  const hold = readUsageHoldTwin(now, account);
   if (hold) return say('idle', `held: Claude usage limit until ${hold.until}`);
 
   // 3d. The usage cap. After 3c, so a real limit already hit says so (its `until` is exact, this gate's is a percentage), and after the breaker for the reason
@@ -520,10 +552,10 @@ async function cmdDecide(argv) {
   // makes no extra request. It FAILS OPEN: the route is the sole judge of freshness and answers `usage: null` for anything it will not vouch for, and a stack
   // that is down, a timeout, a non-200 or a body of the wrong shape are all "no reading" too — a gate that blocked on a missing reading would stop the
   // machine's ticks whenever the board is off, which is the usual state of a files project. Gating on a stale percentage is the failure being avoided, not
-  // caused.
+  // caused. It asks about the account this tick runs on, because the board's sessions may be on another; without one it asks for the dashboard's default.
   const usageCap = opts.maxUsage ?? settings.maxUsage;
   if (usageCap !== null) {
-    const fiveHour = (await apiJson('/api/dashboards/usage', USAGE_TIMEOUT_MS))?.usage?.fiveHour;
+    const fiveHour = (await apiJson(`/api/dashboards/usage${account === null ? '' : `?account=${account}`}`, USAGE_TIMEOUT_MS))?.usage?.fiveHour;
     if (fiveHour && typeof fiveHour.pct === 'number' && Number.isFinite(fiveHour.pct) && fiveHour.pct >= usageCap) {
       const until = typeof fiveHour.resetsAt === 'string' ? ` until ${fiveHour.resetsAt}` : '';
       return say('idle', `held: five-hour usage ${Math.floor(fiveHour.pct)}% ≥ ${usageCap}%${until}`);

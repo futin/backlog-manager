@@ -15,8 +15,11 @@ import { RemoteStartingService } from '../../server/src/orchestrator/remote-star
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import { UsageService } from '../../server/src/agents/dashboards/usage.service';
+import { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
+import { ACCOUNT_A, ACCOUNT_B, PICKED_B } from '../helpers/accounts';
+import { resetStore, seedStore } from '../helpers/mongo';
 import { makeRegistry, runStateDir, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { runClaimBlock } from '../../shared/agent';
@@ -645,10 +648,10 @@ describe('GET /api/orchestrator/runs', () => {
   describe('usageHold (#628)', () => {
     const HOUR = 3_600_000;
 
-    function writeHoldFile(untilMs: number): void {
+    function writeHoldFile(untilMs: number, name = 'usage-hold.json'): void {
       mkdirSync(orchHome, { recursive: true });
       writeFileSync(
-        join(orchHome, 'usage-hold.json'),
+        join(orchHome, name),
         JSON.stringify({
           until: new Date(untilMs).toISOString(),
           resetKnown: true,
@@ -692,7 +695,7 @@ describe('GET /api/orchestrator/runs', () => {
     it('a fresh stored meter hold that ends later wins over the file', async () => {
       writeHoldFile(Date.now() + HOUR);
       const later = Date.now() + 2 * HOUR;
-      app.get(WatchdogStateService).setMeterHold({ hold: meter(later), fetchedAtMs: Date.now() });
+      app.get(WatchdogStateService).setMeterHold(null, { hold: meter(later), fetchedAtMs: Date.now() });
       const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
       expect(res.body.usageHold).toMatchObject({ until: new Date(later).toISOString(), source: 'meter' });
     });
@@ -700,7 +703,7 @@ describe('GET /api/orchestrator/runs', () => {
     it('a meter reading stored 11 minutes ago is ignored, leaving the file', async () => {
       const until = Date.now() + HOUR;
       writeHoldFile(until);
-      app.get(WatchdogStateService).setMeterHold({ hold: meter(Date.now() + 2 * HOUR), fetchedAtMs: Date.now() - 11 * 60_000 });
+      app.get(WatchdogStateService).setMeterHold(null, { hold: meter(Date.now() + 2 * HOUR), fetchedAtMs: Date.now() - 11 * 60_000 });
       const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
       expect(res.body.usageHold).toMatchObject({ until: new Date(until).toISOString(), source: 'transcript' });
     });
@@ -709,6 +712,81 @@ describe('GET /api/orchestrator/runs', () => {
       expect((await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold).toBeNull();
       writeHoldFile(Date.now() - 60_000);
       expect((await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold).toBeNull();
+    });
+
+    // Which account the pill speaks for: the picked one, else the dashboard's default as the sweep last read it, else nobody's in particular — every hold.
+    describe('per account', () => {
+      const of = (accountId: string) => `usage-hold-${accountId}.json`;
+      const pill = async (): Promise<UsageHold | null> => (await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200)).body.usageHold;
+      const state = () => app.get(WatchdogStateService);
+      const at = (ms: number) => new Date(ms).toISOString();
+      const pick = (accountId: string) => seedStore(app, 'dashboards', { dashboards: [], home: { account: 'x', accountId } });
+      let fetchSpy: jest.SpyInstance;
+
+      beforeEach(async () => {
+        await resetStore(app, 'dashboards');
+        fetchSpy = jest.spyOn(global, 'fetch');
+      });
+      afterEach(async () => {
+        const asked = fetchSpy.mock.calls.length;
+        fetchSpy.mockRestore();
+        await resetStore(app, 'dashboards');
+        expect(asked).toBe(0);
+      });
+
+      it("shows the picked account's hold and not another account's", async () => {
+        const until = Date.now() + HOUR;
+        writeHoldFile(until, of(ACCOUNT_A));
+        state().setMeterHold(ACCOUNT_A, { hold: meter(until), fetchedAtMs: Date.now() });
+        await seedStore(app, 'dashboards', PICKED_B);
+        expect(await pill()).toBeNull();
+        await pick(ACCOUNT_A);
+        expect(await pill()).toMatchObject({ until: at(until), source: 'transcript' });
+      });
+
+      it("reads the picked account's own meter", async () => {
+        const [a, b] = [Date.now() + 2 * HOUR, Date.now() + HOUR];
+        state().setMeterHold(ACCOUNT_A, { hold: meter(a), fetchedAtMs: Date.now() });
+        state().setMeterHold(ACCOUNT_B, { hold: meter(b), fetchedAtMs: Date.now() });
+        await seedStore(app, 'dashboards', PICKED_B);
+        expect((await pill())?.until).toBe(at(b));
+      });
+
+      it("with nothing picked asks for the default the sweep read, and counts every hold when that reading is missing or over 10 minutes old", async () => {
+        const until = Date.now() + HOUR;
+        writeHoldFile(until, of(ACCOUNT_A));
+        expect((await pill())?.until).toBe(at(until));
+        state().setDefaultAccount(ACCOUNT_B, Date.now());
+        expect(await pill()).toBeNull();
+        state().setDefaultAccount(ACCOUNT_B, Date.now() - 11 * 60_000);
+        expect((await pill())?.until).toBe(at(until));
+        state().setDefaultAccount(ACCOUNT_A, Date.now());
+        expect((await pill())?.until).toBe(at(until));
+        rmSync(join(orchHome, of(ACCOUNT_A)));
+        state().setDefaultAccount(ACCOUNT_B, Date.now());
+        writeHoldFile(until);
+        expect((await pill())?.until).toBe(at(until));
+      });
+
+      it('shows the hold the last sweep kept a run of another account back for, only while the picked account is free', async () => {
+        await seedStore(app, 'dashboards', PICKED_B);
+        const [a, b] = [Date.now() + 2 * HOUR, Date.now() + HOUR];
+        state().setHeldRuns([{ accountId: ACCOUNT_A, hold: meter(a) }]);
+        expect((await pill())?.until).toBe(at(a));
+        writeHoldFile(b, of(ACCOUNT_B));
+        expect((await pill())?.until).toBe(at(b));
+      });
+
+      it('answers 200 with every hold while the settings cannot be read', async () => {
+        const until = Date.now() + HOUR;
+        writeHoldFile(until, of(ACCOUNT_A));
+        await seedStore(app, 'dashboards', PICKED_B);
+        const settings = app.get(SettingsRepository);
+        const get = settings.get.bind(settings);
+        const spy = jest.spyOn(settings, 'get').mockImplementation((id) => (id === 'dashboards' ? Promise.reject(new Error('boom')) : get(id)));
+        expect((await pill())?.until).toBe(at(until));
+        spy.mockRestore();
+      });
     });
   });
 

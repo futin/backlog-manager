@@ -7,13 +7,14 @@ import { TrackerPollerService } from '../tracker/poller.service';
 import { DispatchRecordsService } from '../items/dispatch-records.service';
 import { proveBaseBranch } from '../items/base-branch.util';
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
-import { itemClaimBlock } from './dashboard-sessions.util';
+import { itemClaimBlock, readDriverAccount, type DriverAccount } from './dashboard-sessions.util';
 import { desktopSpawnError } from './desktop.util';
 import { executeHeldBlock } from './execute-held.util';
 import { UNQUEUE_BUDGET_MS, withinBudget } from './unqueue-budget.util';
 import { machineChoiceBlock, remoteDefaultModel, remoteGateBlock } from './machine-choice.util';
 import { DashboardStatusService } from './dashboard-status.service';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
+import { HomeAccountsService } from './dashboards/home-accounts.service';
 import { filesBackedReason, OffersService, REMOTE_BUDGET } from './dashboards/offers.service';
 import { OrchestrateArgsService } from './orchestrate-args.service';
 import {
@@ -207,6 +208,19 @@ const RESUME_PROMPT = '/backlog-orchestrate --resume';
 const STOP_PROMPT = '/backlog-orchestrate --abort';
 
 /**
+ * The sentences the dashboard refuses a launch with because of the `account` it named (its `server/lib/launch-account.ts`, all 409). A closed list and not "any
+ * 409 on a body that carried an account": the dashboard's other 409s are about the host, and an account's name in front of one would blame the wrong thing. A
+ * sentence it adds later is relayed without a name, which is still true.
+ */
+const ACCOUNT_REFUSALS = new Set([
+  'unknown account',
+  'account is not signed in',
+  'account folder holds another account',
+  'account does not share its sessions',
+  'launches cannot be recorded'
+]);
+
+/**
  * Body of `POST /api/agents/orchestrate`, already reduced to exactly the fields that survive the controller's field-by-field rebuild — see
  * AgentsController.orchestrate(). The WIDENED twin of the client's `StartOrchestrateRequest` (shared/types.ts, where every field is documented): the same
  * keys, with the five a body this service cannot trust could hold anything in widened to what it actually might hold. Every other field — `project`,
@@ -374,8 +388,31 @@ export class AgentsService {
      * live on the machine a remote orchestrate is aimed at. `OrchestratorService.runs()` answers `remote: []` by design (remote runs ride beside `runs`,
      * never in it), so this reads the derivation itself. Exported by `OrchestratorModule`; it injects nothing from this module, so no cycle.
      */
-    private readonly remoteRuns: RemoteRunsService
+    private readonly remoteRuns: RemoteRunsService,
+    /** The dashboard's account list, for one thing: the name of the account a refused launch was on when it is not the picked one (`accountName`). */
+    private readonly homeAccounts: HomeAccountsService
   ) {}
+
+  /**
+   * The Claude account picked for Home's launches (Settings › Edit Home), `null` when they run on the dashboard's own default. Every home launch asks here, or
+   * reads the `Machine` it already resolved. An unavailable store is its 503: a launch that cannot learn the pick would spend whatever the default is. The one
+   * caller that passes `homeAloneWhileDown` is Stop, which has to work with the database down and then goes out without an account.
+   */
+  private async pickedAccount(opts: { homeAloneWhileDown?: boolean } = {}): Promise<{ id: string; name: string | null } | null> {
+    const home = await this.dashboards.machine(undefined, process.env, opts);
+    return home === null || home.accountId === null ? null : { id: home.accountId, name: home.account };
+  }
+
+  /**
+   * What to call an account in a refusal: the stored name when it is the picked one, else the dashboard's own list, else `null`. Read only once a launch HAS been
+   * refused, so it degrades instead of throwing — a second failure here must not hide the sentence the first one gave.
+   */
+  private async accountName(id: string): Promise<string | null> {
+    const picked = await this.pickedAccount({ homeAloneWhileDown: true });
+    if (picked?.id === id && picked.name !== null) return picked.name;
+    const list = await this.homeAccounts.read();
+    return list.kind === 'ok' ? (list.entries.find((e) => e.id === id)?.name ?? null) : null;
+  }
 
   /** Home's dashboard, as Settings and every launch gate read it. The body is `DashboardStatusService.statusOf`, which can read any machine's. */
   async status(): Promise<AgentsStatus> {
@@ -776,6 +813,8 @@ export class AgentsService {
       // dashboard's membership check, which is the one thing it asks of us.
       throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
     }
+    // Home's only: a remote runs on whatever its own dashboard defaults to, and this machine's account ids mean nothing there.
+    const account = remote !== null ? null : opts.machine !== undefined ? opts.machine.accountId : ((await this.pickedAccount())?.id ?? null);
 
     return this.launch(cfg, {
       project: dirName,
@@ -794,7 +833,8 @@ export class AgentsService {
       // field: anything else means off.
       remoteControl: opts.remoteControl === true,
       ...(opts.oneShot === true ? { oneShot: true } : {}),
-      ...(opts.surface === undefined ? {} : { surface: opts.surface })
+      ...(opts.surface === undefined ? {} : { surface: opts.surface }),
+      ...(account === null ? {} : { account })
     });
   }
 
@@ -1213,7 +1253,9 @@ export class AgentsService {
       permissionMode: clampMode(req.permissionMode === undefined || req.permissionMode === '' ? 'auto' : req.permissionMode, status.spawnMaxPermission),
       // A remote picks off its own lists, already proved by `machineChoiceBlock`, and defaults the way `spawnInProject` does for a remote dispatch.
       model: m.home ? (pickFrom(req.model, MODELS) ?? DEFAULT_MODEL) : (pickFrom(req.model, m.models) ?? remoteDefaultModel(m)),
-      effort: pickFrom(req.effort, m.home ? EFFORTS : m.efforts)
+      effort: pickFrom(req.effort, m.home ? EFFORTS : m.efforts),
+      // `null` for a remote always, so the key is home's only and absent when nothing is picked.
+      ...(m.accountId === null ? {} : { account: m.accountId })
       // No `remoteControl`. That flag is what gives a spawned session's
       // AskUserQuestion a channel to a human's phone when it hits a
       // preflight question it cannot resolve alone — see
@@ -1262,8 +1304,11 @@ export class AgentsService {
    * would be erasing the actual distinction between the two endpoints: one
    * guards against starting a run that already exists, the other exists
    * only because one has stopped heartbeating.
+   *
+   * `driver` is the account the run's driver session is on, when the caller has read it already (the sweeper has, to judge the hold); absent or `failed`, the
+   * resume reads it itself. See `resumeAccount`.
    */
-  async resume(project: string, origin: 'watchdog' | 'board'): Promise<AgentDispatchResult> {
+  async resume(project: string, origin: 'watchdog' | 'board', driver?: DriverAccount): Promise<AgentDispatchResult> {
     const status = await this.status();
     if (!status.enabled) {
       // Same 404 orchestrate() answers for the same condition, and the same
@@ -1436,7 +1481,7 @@ export class AgentsService {
     entry.resumeSpawnAt = stamp;
 
     try {
-      return await this.spawnResume(readAgentsConfig(), project, run, origin, status);
+      return await this.spawnResume(readAgentsConfig(), project, run, origin, status, driver);
     } catch (e) {
       // Cleared, not kept: a spawn that threw started no session, and holding
       // the lock through a dashboard that was briefly down would silence the
@@ -1461,9 +1506,10 @@ export class AgentsService {
   private async spawnResume(
     cfg: AgentsConfig,
     project: string,
-    run: { runId: string; status: string },
+    run: Pick<OrchestratorRun, 'runId' | 'status' | 'driver'>,
     origin: 'watchdog' | 'board',
-    status: AgentsStatus
+    status: AgentsStatus,
+    driver?: DriverAccount
   ): Promise<AgentDispatchResult> {
     const dirName = (await this.dashboardStatus.projectMap(cfg)).get(project);
     if (dirName === undefined) {
@@ -1474,6 +1520,7 @@ export class AgentsService {
       // be dispatched to" invariant this exists to uphold a second time.
       throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
     }
+    const account = await this.resumeAccount(cfg, run, driver);
 
     const result = await this.spawn(cfg, {
       project: dirName,
@@ -1500,7 +1547,8 @@ export class AgentsService {
       // DEFAULT_MODEL — what a board-started run with no pick ran on — is the
       // closest truthful value. A resume is home-only (readAgentsConfig()), so
       // the home rule is the one that applies.
-      model: DEFAULT_MODEL
+      model: DEFAULT_MODEL,
+      ...(account === null ? {} : { account })
     });
 
     // task-17. Two conditions, and the STATUS one is the load-bearing half:
@@ -1729,6 +1777,19 @@ export class AgentsService {
   }
 
   /**
+   * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
+   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick, and only that case
+   * reads the store, so a placed run resumes with the database down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another
+   * account, and the next attempt can ask again. Thrown inside `resume()`'s try, so the lock is free for that attempt.
+   */
+  private async resumeAccount(cfg: AgentsConfig, run: Pick<OrchestratorRun, 'driver'>, known?: DriverAccount): Promise<string | null> {
+    const driver = known === undefined || known.kind === 'failed' ? await readDriverAccount(cfg, run.driver?.sessionId ?? null) : known;
+    if (driver.kind === 'account') return driver.id;
+    if (driver.kind === 'failed') throw driver.error;
+    return (await this.pickedAccount())?.id ?? null;
+  }
+
+  /**
    * The spawn half of `stop()` — split out because every failure in it is a
    * VALUE this route returns rather than an exception it propagates, and a
    * method whose whole body is one `try` reads worse than one that is.
@@ -1761,6 +1822,8 @@ export class AgentsService {
         return { abortSession: null, abortRefused: 'the dashboard cannot see this project — run `/backlog-orchestrate --abort` at the project root to end the run' };
       }
 
+      // The one launch that goes out without the pick when the store is down: a run asked to end must end, and an abort is a few minutes on the default.
+      const account = await this.pickedAccount({ homeAloneWhileDown: true });
       const result = await this.spawn(cfg, {
         project: dirName,
         prompt: STOP_PROMPT,
@@ -1770,7 +1833,8 @@ export class AgentsService {
         // that cannot self-approve its own git calls would do nothing at all.
         permissionMode: clampMode('auto', status.spawnMaxPermission),
         // Never omitted (#640): no `--model` means the host CLI's default — see DEFAULT_MODEL's comment in shared/agent.ts.
-        model: DEFAULT_MODEL
+        model: DEFAULT_MODEL,
+        ...(account === null ? {} : { account: account.id })
       });
       return { abortSession: result.sessionId, abortRefused: null };
     } catch (e) {
@@ -1836,7 +1900,13 @@ export class AgentsService {
       const relayed = typeof body?.error === 'string' ? body.error : `spawn answered ${res.status}`;
       // A desktop launch's refusals are the one exception to "verbatim": the dashboard's are codes for its own form (`open failed`), and here would read
       // as the board's failure — `desktopSpawnError` says why, and relays anything it does not name unchanged.
-      const error = desktop ? desktopSpawnError(res.status, relayed) : relayed;
+      let error = desktop ? desktopSpawnError(res.status, relayed) : relayed;
+      // The second exception: a launch refused for the account it named says WHICH account, since the person may have picked it weeks ago and the sentence alone
+      // points at nothing. Never retried without the account — running on another login would spend a limit nobody chose, without a word.
+      if (typeof spawnBody.account === 'string' && res.status === 409 && ACCOUNT_REFUSALS.has(relayed)) {
+        const name = await this.accountName(spawnBody.account);
+        if (name !== null) error = `${name}: ${relayed}`;
+      }
       // The message is verbatim; the status is only within the ordinary 400-499 client-error range, which passes through unchanged. That includes a
       // dashboard 401, which means THIS server's BM_AGENTS_TOKEN is wrong, not that the browser's own request failed to authenticate — it is relayed as a
       // 401 with the dashboard's sentence all the same. Anything outside that range (a 500, a proxy's own 502/503) is an upstream fault this app cannot

@@ -2,17 +2,19 @@ import { HttpException, Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
 import { AgentsService } from './agents.service';
+import { readDriverAccount, type DriverAccount } from './dashboard-sessions.util';
 import { message, readAgentsConfig } from './config.util';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
 import { WatchdogConfigRepository } from '../orchestrator/watchdog-config.repository';
 import { watchdogEnvOff } from '../orchestrator/watchdog-config.util';
 import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
+import { SweepHolds } from './dashboards/sweep-holds';
 import { UsageHoldService } from './dashboards/usage-hold.service';
 import type { WatchdogEntry } from '../orchestrator/watchdog-state.service';
 import { watchdogExhausted, watchdogFailing, watchdogStoodDown } from '../../../shared/agent';
 import { DEFAULT_WATCHDOG_CONFIG, RESUME_LOCKED_CODE } from '../../../shared/types';
-import type { OrchestratorRunsPayload, UsageHold, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
+import type { OrchestratorRunsPayload, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
 /**
  * watchdog.service.ts — the sweeper.
@@ -341,6 +343,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // "off" means this process does nothing watchdog-shaped at all.
       this.clearTimer();
       this.state.setPhase('off', off, null);
+      this.state.setHeldRuns([]);
       return;
     }
 
@@ -409,23 +412,20 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // makes it `'idle'`.
       const wasIdle = this.state.phase === 'idle';
       this.disarm();
+      this.state.setHeldRuns([]);
       if (!wasIdle) {
         this.state.push({ project: null, runId: null, kind: 'idle', detail: 'no running run — standing down' });
       }
       return;
     }
 
-    // #628 — the machine's Claude usage hold, read ONCE per sweep rather than once per run: it is one account's limit, so every crashed run on this
-    // machine is held or none is, and a per-run read would multiply the dashboard calls by the number of runs for one answer. Read only while spawning is
-    // enabled — with the Settings toggle off this sweep spawns nothing whatever the hold says, so the read would be a dashboard call bought for no
-    // decision, and the `disabled` line is the one a person needs. The meter half is handed to the state service, which is how the runs route serves it
-    // without making a dashboard call of its own (`orchestrator/` cannot inject this `agents/` service).
-    let hold: UsageHold | null = null;
-    if (this.state.spawningEnabled(config)) {
-      const current = await this.usageHold.current(Date.now());
-      this.state.setMeterHold(current.meter);
-      hold = current.hold;
-    }
+    // #628 — the Claude usage holds, each account's read ONCE per sweep rather than once per run: a limit is one account's, so every crashed run on it is
+    // held or none is, and a per-run read would multiply the dashboard calls for one answer. Read only while spawning is enabled — with the Settings toggle
+    // off this sweep spawns nothing whatever a hold says, so the read would be a dashboard call bought for no decision, and the `disabled` line is the one a
+    // person needs. What is read is handed to the state service, which is how the runs route serves it without making a dashboard call of its own
+    // (`orchestrator/` cannot inject this `agents/` service).
+    const holds = this.state.spawningEnabled(config) ? await SweepHolds.start(this.usageHold, this.state, Date.now()) : null;
+    if (holds === null) this.state.setHeldRuns([]);
 
     for (const run of running) {
       // Sequential, not `Promise.all`: each iteration can spawn a session,
@@ -434,8 +434,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // (a machine woke from sleep), and firing both spawns at once is how
       // one of them comes back "too many launches in flight" and burns a
       // grace window for no reason.
-      await this.visit(run, config, hold);
+      await this.visit(run, config, holds);
     }
+    holds?.finish();
 
     if (this.stopped) return;
     const next = Date.now() + config.tickMs;
@@ -460,7 +461,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   private async visit(
     run: OrchestratorRunsPayload['runs'][number],
     config: WatchdogConfig,
-    hold: UsageHold | null
+    holds: SweepHolds | null
   ): Promise<void> {
     // 1. Fresh — the run is alive. The only thing worth saying is that a run
     //    this sweeper had already spawned against has come back, which is
@@ -618,13 +619,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // has to be able to say so a second time.
     entry.stalledLogged = false;
 
-    // 3b. #628 — the machine's Claude usage limit is hit. A resume now would start a session that is cut off on its first turn: it would cost an attempt
-    //     against the cap, and after `maxAttempts` of them the run would stand down as exhausted over a limit that resets on its own clock. So nothing
+    // 3b. #628 — the usage limit of the Claude account this run will resume on is hit. A resume now would start a session that is cut off on its first turn: it
+    //     would cost an attempt against the cap, and after `maxAttempts` of them the run would stand down as exhausted over a limit that resets on its own clock. So nothing
     //     spawns, nothing is counted, and one `held` line says why; the resume comes on the first sweep after `until`, and that one is not counted either.
     //
     //     Placed AFTER the stand-down branch, so a run that is off, exhausted or stalled still reports that — each of those asks a person to act, and the
     //     hold does not change the answer. Placed BEFORE grace, because while held no spawn happens, so grace has nothing to protect.
-    if (hold !== null) {
+    //
+    //     Whose limit is asked of the run's own driver session, and the answer is handed on to `resume()`, which needs the same one: one row read per
+    //     crashed run. (Agents off never gets here: it is one of `offReason()`'s switches. `holds` is null only while spawning is disabled, which 3 answered.)
+    const driver = await readDriverAccount(readAgentsConfig(), run.driver?.sessionId ?? null);
+    if (holds !== null && (await holds.holdFor(driver)) !== null) {
       entry.heldResumePending = true;
       if (!entry.heldLogged) {
         entry.heldLogged = true;
@@ -645,7 +650,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    difference a caller can make is the `origin`, which reaches the
     //    dashboard only as the session's NAME, so the session list can say
     //    who asked.
-    await this.spawn(run, entry, config.maxAttempts);
+    await this.spawn(run, entry, config.maxAttempts, driver);
   }
 
   /**
@@ -736,14 +741,14 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     this.push(run, 'spawned', `resumed by hand from the board → session ${sessionId} (not counted against the cap)`);
   }
 
-  private async spawn(run: OrchestratorRunsPayload['runs'][number], entry: WatchdogEntry, maxAttempts: number): Promise<void> {
+  private async spawn(run: OrchestratorRunsPayload['runs'][number], entry: WatchdogEntry, maxAttempts: number, driver: DriverAccount): Promise<void> {
     // Stamped before the call, not after: an attempt that never returns —
     // a hung dashboard, a process killed mid-flight — has still consumed a
     // launch slot, and the next tick must back off from it exactly as it
     // would from one that answered.
     entry.lastSpawnAt = new Date().toISOString();
     try {
-      const { sessionId } = await this.agents.resume(run.project, 'watchdog');
+      const { sessionId } = await this.agents.resume(run.project, 'watchdog', driver);
       // #628 — the resume a usage limit made necessary is not an attempt: the run did not crash for a reason the cap is there to give up on.
       const uncounted = entry.heldResumePending;
       entry.heldResumePending = false;

@@ -16,8 +16,9 @@ import { readPauseRequest, writePauseRequest } from '../../server/src/orchestrat
 import { stopSessionName } from '../../server/src/agents/prompt.util';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
-import { readyStore } from '../helpers/mongo';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { FakeGithub } from '../helpers/github';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -665,6 +666,39 @@ describe('POST /api/agents/stop', () => {
       expect(removals()).toEqual([]);
       expect(res.body).not.toHaveProperty('unqueueFailed');
       expect(res.body.stopRequested).toBe(true);
+    });
+  });
+
+  describe('the picked Home account', () => {
+    const spawnBody = () => {
+      const call = (global.fetch as jest.Mock).mock.calls.find(([url]: [string]) => String(url).endsWith('/api/spawn'));
+      return JSON.parse(String((call?.[1] as RequestInit).body)) as Record<string, unknown>;
+    };
+
+    it('sends no account key when nothing is picked', async () => {
+      await readyStore(app, 'dashboards');
+      writeRun(runningRun());
+      await post({ project: projectPath }).expect(200);
+      expect(spawnBody()).not.toHaveProperty('account');
+    });
+
+    it('spawns the abort session on the picked account', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      writeRun(runningRun());
+      await post({ project: projectPath }).expect(200);
+      expect(spawns()).toHaveLength(1);
+      expect(spawnBody()).toMatchObject({ account: ACCOUNT_B });
+    });
+
+    // A Stop must never wait for the database: ending the run on the dashboard's default account beats not ending it.
+    it('still spawns it while Mongo is down, without an account', async () => {
+      await readyStore(app, 'dashboards', PICKED_B);
+      writeRun(runningRun());
+      const res = await withMongoDown(app, () => post({ project: projectPath }));
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ stopRequested: true, abortSession: 'sess-abort', abortRefused: null });
+      expect(spawns()).toHaveLength(1);
+      expect(spawnBody()).not.toHaveProperty('account');
     });
   });
 });

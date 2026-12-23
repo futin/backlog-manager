@@ -82,6 +82,14 @@ describe('normaliseDashboards', () => {
     expect(normaliseDashboards(obj).home).toEqual({ account: 'Max x5' });
   });
 
+  it('keeps a valid home accountId', () => {
+    expect(normaliseDashboards({ dashboards: [], home: { account: 'Second', accountId: 'bbbb-1' } }).home).toEqual({ account: 'Second', accountId: 'bbbb-1' });
+  });
+
+  it.each(['', 7, '../x', null])('drops a home accountId of %p and keeps the account beside it', (accountId) => {
+    expect(normaliseDashboards({ dashboards: [], home: { account: 'Second', accountId } }).home).toEqual({ account: 'Second' });
+  });
+
   it('reads order with unknown ids dropped and missing ones appended, home first', () => {
     const obj = { dashboards: [entry('Pro'), entry('Studio')], order: ['Pro', 'ghost'] };
     const v = normaliseDashboards(obj);

@@ -64,4 +64,22 @@ describe('Select', () => {
     expect(rule).not.toBeNull();
     expect(rule![1]).toMatch(/(^|[;{\s])max-width: 100%;/);
   });
+
+  // The Home sheet's Account select: an account without a login stays in the list, out of reach, and still shows while it is the stored one.
+  it('keeps a disabled option listed and drawn as the value, and out of reach', async () => {
+    const onChange = jest.fn();
+    render(
+      <>
+        <label htmlFor="acc">Account</label>
+        <Select id="acc" describedBy="acc-hint" value="b" options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }]} onChange={onChange} />
+        <span id="acc-hint">why</span>
+      </>
+    );
+    const select = screen.getByRole('combobox', { name: 'Account' });
+    expect(select).toHaveValue('b');
+    expect(select).toHaveAccessibleDescription('why');
+    expect(screen.getByRole('option', { name: 'B' })).toBeDisabled();
+    await userEvent.selectOptions(select, 'a');
+    expect(onChange).toHaveBeenCalledWith('a');
+  });
 });

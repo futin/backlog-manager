@@ -6,6 +6,7 @@ import { DashboardStatusService } from './dashboard-status.service';
 import { DashboardsController } from './dashboards/dashboards.controller';
 import { DashboardsRepository } from './dashboards/dashboards.repository';
 import { DashboardsService } from './dashboards/dashboards.service';
+import { HomeAccountsService } from './dashboards/home-accounts.service';
 import { MachinesService } from './dashboards/machines.service';
 import { OffersService } from './dashboards/offers.service';
 import { PrResolveController } from './pr-resolve.controller';
@@ -80,7 +81,7 @@ import { SettingsModule } from '../settings/settings.module';
  *
  * `DashboardsController` / `DashboardsService` (multi-dashboard task 2) are here for the same reason `ItemsAbortController` is: the machine list they own is what
  * every launch resolves a dashboard through, and the calling-out code that will consume it lives in this module. The service reads the `dashboards` settings document
- * (`DashboardsRepository`, imported from `SettingsModule` for the shared collection) and the environment and calls nothing itself. `UsageService` (task 3) is the one place a dashboard's usage is read, cached 60 s per dashboard; it is a provider here so
+ * (`DashboardsRepository`, imported from `SettingsModule` for the shared collection) and the environment. `UsageService` (task 3) is the one place a dashboard's usage is read, cached 60 s per dashboard; it is a provider here so
  * the offers (task 4) inject it, and it is the first outbound caller in `dashboards/`.
  *
  * `DashboardStatusService` (task 4) is any dashboard's health probe and project map, moved out of `AgentsService` so that `OffersService` — which reads
@@ -89,6 +90,9 @@ import { SettingsModule } from '../settings/settings.module';
  *
  * `MachinesService` (Settings › Dashboards page, task 3) is `GET /api/dashboards/machines`: each machine's health (`DashboardStatusService.healthOf`, health only)
  * and, for a reachable one, its usage (`UsageService`). Nothing injects it back, so it adds no edge to the graph above.
+ *
+ * `HomeAccountsService` is the read of the home dashboard's Claude accounts. `DashboardsService` injects it to check a picked account, which makes it that
+ * service's one outbound call; it takes home's address from the environment and injects nothing, so the edge cannot close into a cycle.
  *
  * `UsageHoldService` (#628) is the watchdog's read of the machine's Claude usage hold: the hold file through the pure `orchestrator/usage-hold.util.ts`, and the
  * home dashboard's meter through `DashboardStatusService` and `UsageService`. Here because the meter is a dashboard call; the runs route never injects it —
@@ -113,6 +117,7 @@ import { SettingsModule } from '../settings/settings.module';
     DashboardStatusService,
     DashboardsRepository,
     DashboardsService,
+    HomeAccountsService,
     ItemsAbortService,
     JiraDispatchService,
     JiraLiveReconciler,

@@ -7,8 +7,9 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
-import { readyStore } from '../helpers/mongo';
+import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
@@ -922,5 +923,68 @@ describe('POST /api/agents/orchestrate', () => {
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
     expect(res.body.starting).toEqual([]);
+  });
+});
+
+describe('POST /api/agents/orchestrate on the picked Home account', () => {
+  let app: INestApplication;
+  let tmpRoot: string;
+  const env = { ...process.env };
+  const realFetch = global.fetch;
+
+  beforeEach(async () => {
+    projectPath = makeProject('alpha', []);
+    tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-account-'));
+    process.env.BM_ORCH_HOME = join(tmpRoot, 'orchestrator');
+    process.env.BM_AGENTS = 'on';
+    process.env.BM_AGENTS_URL = 'http://dash.test:4173';
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(REGISTRY_FILE)
+      .useValue(makeRegistry([{ name: 'alpha', path: projectPath }]))
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    await listenLoopback(app);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    process.env = { ...env };
+    global.fetch = realFetch;
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  const post = () => request(app.getHttpServer()).post('/api/agents/orchestrate').send({ project: projectPath });
+  const spawnBodies = (sent: Sent[]) => sent.filter((s) => s.url.endsWith('/api/spawn')).map((s) => JSON.parse(String(s.init?.body)) as Record<string, unknown>);
+
+  it('sends no account key when nothing is picked', async () => {
+    await readyStore(app, 'dashboards');
+    const sent = stubDashboard();
+    await post().expect(201);
+    expect(spawnBodies(sent)).toHaveLength(1);
+    expect(spawnBodies(sent)[0]).not.toHaveProperty('account');
+  });
+
+  it('starts the run on the picked account', async () => {
+    await readyStore(app, 'dashboards', PICKED_B);
+    const sent = stubDashboard();
+    await post().expect(201);
+    expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+  });
+
+  it('names the account in its refusal', async () => {
+    await readyStore(app, 'dashboards', PICKED_B);
+    const sent = stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } });
+    await post().expect(409, { error: 'Studio Secondary: account is not signed in' });
+    expect(spawnBodies(sent)).toHaveLength(1);
+  });
+
+  it('503s with no spawn while Mongo is down', async () => {
+    await readyStore(app, 'dashboards', PICKED_B);
+    const sent = stubDashboard();
+    const res = await withMongoDown(app, () => post());
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'database unavailable' });
+    expect(spawnBodies(sent)).toEqual([]);
   });
 });

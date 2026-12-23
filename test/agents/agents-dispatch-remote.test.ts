@@ -19,6 +19,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { COMMIT_RULE, DEFAULT_MODEL, DEFAULT_REVIEW_CONFIG, finishClause } from '../../shared/agent';
 import { RUN_STALE_MS, type ClaimRecord } from '../../shared/types';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
+import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
@@ -131,8 +132,9 @@ describe('POST /api/agents/dispatch with a machine', () => {
     post({ itemPath: urn(31), action: 'execute', prompt: 'Use the backlog-execute skill on #31.', permissionMode: 'acceptEdits', ...over });
 
   /** Seeds the dashboards store (Pro, plus `pro` overrides) once the app is up. `bmUrl` / `url` default to the live stubs. */
-  async function start(pro_: Record<string, unknown> = {}): Promise<void> {
+  async function start(pro_: Record<string, unknown> = {}, over: Record<string, unknown> = {}): Promise<void> {
     const seed = {
+      ...over,
       dashboards: [{ name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'], ...pro_ }]
     };
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -289,6 +291,16 @@ describe('POST /api/agents/dispatch with a machine', () => {
       });
       expect(spawnsOf(pro)).toEqual([]);
     });
+  });
+
+  // The pick is one of HOME's logins; Pro's dashboard would answer `unknown account`, or run on a namesake.
+  it("never sends home's picked account to a remote, and does send it home", async () => {
+    gitInit();
+    await start({}, { home: PICKED_B.home });
+    await execute({ base: 'main', machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
+    expect(JSON.parse(spawnsOf(pro)[0].body)).not.toHaveProperty('account');
+    await post({ itemPath: urn(32), action: 'groom', prompt: 'Use the backlog-groom skill on #32.', permissionMode: 'acceptEdits' }).expect(201, { sessionId: 'sess-home' });
+    expect(JSON.parse(spawnsOf(home)[0].body)).toMatchObject({ account: ACCOUNT_B });
   });
 
   describe('model and effort', () => {

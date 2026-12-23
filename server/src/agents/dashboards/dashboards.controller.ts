@@ -1,9 +1,11 @@
 import { isAbsolute } from 'node:path';
 import { Body, Controller, Get, HttpCode, HttpException, Post, Query, UseGuards } from '@nestjs/common';
 
-import type { DashboardsView, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
+import type { DashboardsView, HomeAccounts, HomeUsageReading, MachinesStatus, ProjectOffers } from '../../../../shared/types';
 import { SameOriginPostGuard } from '../../origin.guard';
+import { isAccountId } from '../../settings/home-account.util';
 import { DashboardsService } from './dashboards.service';
+import { HomeAccountsService } from './home-accounts.service';
 import { MachinesService } from './machines.service';
 import { OffersService } from './offers.service';
 import { UsageHoldService } from './usage-hold.service';
@@ -25,7 +27,8 @@ export class DashboardsController {
     private readonly dashboards: DashboardsService,
     private readonly offersService: OffersService,
     private readonly machinesService: MachinesService,
-    private readonly usageHold: UsageHoldService
+    private readonly usageHold: UsageHoldService,
+    private readonly homeAccounts: HomeAccountsService
   ) {}
 
   @Get()
@@ -54,13 +57,27 @@ export class DashboardsController {
   }
 
   /**
+   * The home dashboard's Claude accounts, for the Home sheet's select (`HomeAccountsService`). Read-only and unguarded like every GET, and always a 200: a
+   * dashboard that is off, down or too old for the route is `accounts: null`, which the sheet draws as its text field.
+   */
+  @Get('accounts')
+  accounts(): Promise<HomeAccounts> {
+    return this.homeAccounts.list();
+  }
+
+  /**
    * The HOME dashboard's five-hour usage reading, for `tick.mjs decide`'s usage cap (`UsageHoldService.homeFiveHour`). Read-only and unguarded like `machines`,
    * and always a 200: no trustworthy reading is `{ usage: null }`. The body is wrapped because Nest sends a bare `null` as an empty body, which a client cannot
    * tell from a failed request.
+   *
+   * `?account=<id>` asks about one Claude account, the one the calling tick runs on; without it the answer is the dashboard's default, never this board's pick.
+   * A value that is no account id — malformed, empty, or the parameter repeated — is no reading rather than the default's: a caller that named an account must
+   * not be told another one's figure.
    */
   @Get('usage')
-  async usage(): Promise<{ usage: HomeUsageReading | null }> {
-    return { usage: await this.usageHold.homeFiveHour(Date.now()) };
+  async usage(@Query('account') account?: unknown): Promise<{ usage: HomeUsageReading | null }> {
+    if (account === undefined) return { usage: await this.usageHold.homeFiveHour(Date.now()) };
+    return { usage: isAccountId(account) ? await this.usageHold.homeFiveHour(Date.now(), account) : null };
   }
 
   @UseGuards(SameOriginPostGuard)

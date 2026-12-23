@@ -20,6 +20,12 @@ export const SCRIPT = fileURLToPath(new URL('./orchestrate.mjs', import.meta.url
 // id), and one that never does — see watch's own test cases 1 and 3.
 export const STREAM_INIT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-init.jsonl');
 
+// A home with no Claude login, for every suite that uses this harness and every child it spawns (they all spread `process.env`). A usage hold is written to
+// the file of the account in `<home>/.claude.json`, so the developer's own login must not decide which file a case finds. The folder is empty and goes with the
+// run's temp root; a case that wants a login writes its own with `loginAs`.
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-nologin-'));
+delete process.env.CLAUDE_CONFIG_DIR;
+
 // Every test gets its own throwaway BM_ORCH_HOME (so nothing here ever
 // touches a developer's real ~/.backlog-manager/) and its own throwaway
 // project directory (a real, if empty, git repo — orchestrate.mjs resolves
@@ -585,6 +591,17 @@ export async function trackerInspect(t, outcomeText) {
 // rule). The checked-in fixtures carry `resetsAt: 1800000000` (and the earlier `1799990000` of two-rejected.jsonl); this rewrites the first to
 // `resetsAtMs`, in seconds, and returns the ISO the tool must derive from it.
 export const LIMIT_FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'limit');
+
+// Two Claude accounts, and the login file a session of one leaves: `oauthAccount.accountUuid` in `<config folder>/.claude.json`, or in the home's when no
+// folder is set. Returns the environment that makes a child run as that account.
+export const LOGIN_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+export const LOGIN_B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+export function loginAs(t, accountUuid) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-login-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid, emailAddress: 'someone@example.com' } }));
+  return { CLAUDE_CONFIG_DIR: dir };
+}
 
 export function limitTranscriptAs(t, fixtureName, name, { resetsAtMs = Date.now() + 60 * 60 * 1000, mtimeMs = Date.now() - 5 * 60 * 1000, dir } = {}) {
   const target = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-limit-'));

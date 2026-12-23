@@ -9,7 +9,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   under `$BM_ORCH_HOME` or `~/.backlog-manager/orchestrator/`. The server re-derives that path with its own copy of the same function and never writes it.
   `run.json` is read fresh on every request and never cached. An archived `runs/*.json` is parsed once per `(mtimeMs, size)` by `archive()`, with a `stat` per
   request (`archiveMemo`, #761), and `GET /api/orchestrator/archive/run` reads its one file fresh. Only DIRECTORIES under `orchHome()` are project dirs
-  (`projectDirNames`), since the machine-wide `usage-hold.json` lives there too. Why:
+  (`projectDirNames`), since the `usage-hold*.json` files live there too. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
@@ -47,13 +47,17 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `buildGatedQueue` turns a matching item `ungroomed` before the hoist and the cap; a different hash is ignored. `plan` reads the file and never creates the
   directory; absent or malformed is no marks. No clear verb. Why:
   [invariants.md](docs/subsystems/invariants.md#a-stale-plan-mark-is-keyed-by-the-plans-hash-so-a-re-groom-clears-it-and-nothing-else-does)
-- **The Claude usage-limit hold has one writer, `orchestrate.mjs`, and a hold counts against nothing.** `<orchHome>/usage-hold.json` —
+- **The Claude usage-limit hold has one writer, `orchestrate.mjs`, and a hold counts against nothing.** `<orchHome>/usage-hold-<accountUuid>.json`, or
+  `usage-hold.json` when the writer cannot tell its own login (`ownAccountUuid`) —
   `{ until, resetKnown, detectedAt, rateLimitType, message, source: { project, runId, itemId, transcript } }` — is written only by `writeUsageHold`, which
   `watch` (exit `12`, its alone) and `inspect` (a non-null `limit`) call when a transcript ends on the limit; temp file plus `rename`; `detectedAt` is the
-  transcript's mtime, never the clock; a write never shortens a later hold still in the future; a clamped or absent reset is `resetKnown: false`. The item
+  transcript's mtime, never the clock; a write never shortens a later hold still in the future in ITS account's file; a clamped or absent reset is `resetKnown:
+  false`. The item
   carries a `limit` stamp (`at`, `until`, `transcript`) that only `stage --session` drops, and `reconcile` suggests `resume-after-limit` (with `limitSlot` and
   `limitSessionId`) whenever the worktree exists and the item's newest transcript by mtime ended on the limit with a session id, stamp or no stamp — the
-  driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — and a missing, corrupt or
+  driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are
+  twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — each taking the later of its account's file and `usage-hold.json`, or every file when it
+  cannot tell the account, and a missing, corrupt or
   past file is no hold. A limit moves no retry slot, no `fixLoops`, no watchdog `attempts` or `consecutiveFailures`, no tick breaker, and records no attention
   entry. A wrong hold is cleared by a person deleting the file. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)

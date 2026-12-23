@@ -12,8 +12,12 @@ import {
   type DashboardEntryInput,
   type DashboardsView
 } from '../../../../shared/types';
+import { useFetched } from '../../hooks/useFetched';
+import { fetchHomeAccounts } from '../../lib/dashboards';
+import { DEFAULT_ACCOUNT, homeAccountOptions, NO_ACCOUNT_LIST } from '../../lib/home-accounts';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
+import { Select } from '../ui/Select';
 
 /**
  * DashboardSheet — the Dashboards page's add and edit forms (`.claude/DESIGN.md` §8.7 "Sheet", `FormSheet`'s fifth composer; the fields are §8.6's 36 px
@@ -38,11 +42,17 @@ import { FormSheet } from '../ui/FormSheet';
  *
  * **Home's models and efforts are editable, and narrow nothing.** They are what a remote launch would be limited to if home were one, kept so a home entry
  * reads like the others; home's own launch sheets behave exactly as before, so this sheet puts no hint beside them that suggests otherwise.
+ *
+ * **Home's Account is a pick when there is something to pick from.** With two or more Claude accounts on Home's dashboard, or one already picked, it is a
+ * select of them and Save sends the id only when it changed (or to retire a name typed before there was a pick), so a label edit saves while the dashboard is down and never moves the pick. Otherwise it is the
+ * free text it always was, and a remote's always is: this board cannot choose the account of another machine's sessions. The list is read when the sheet
+ * opens and never by the page, and a failed read is "no list", not an error: everything else in the sheet still saves.
  */
 
 type Remote = DashboardsView['dashboards'][number];
 
-export type HomePatch = { label: string | null; account: string | null; models: string[] | null; efforts: string[] | null };
+/** `account` is the text field's value, `accountId` the select's pick; at most one of them is sent, and neither while nothing about the account changed. */
+export type HomePatch = { label: string | null; account?: string | null; accountId?: string | null; models: string[] | null; efforts: string[] | null };
 
 type Common = { busy: boolean; error: ReactNode; onClose: () => void };
 
@@ -84,7 +94,19 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
   const [account, setAccount] = useState(view.home.account ?? '');
   const [models, setModels] = useState(ticked(view.home.models, MODELS));
   const [efforts, setEfforts] = useState(ticked(view.home.efforts, EFFORTS));
-  const why = lengthWhy(label, account) ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null);
+  const storedId = view.home.accountId ?? DEFAULT_ACCOUNT;
+  const [accountId, setAccountId] = useState(storedId);
+  const read = useFetched(fetchHomeAccounts, []);
+  const loading = read.status === 'pending';
+  const options = homeAccountOptions(
+    read.value ?? NO_ACCOUNT_LIST,
+    view.home.accountId === null ? null : { id: view.home.accountId, name: view.home.account }
+  );
+  const asText = !loading && options === null;
+  // A name typed before there was a pick, now behind a select that reads `Dashboard default`: no launch runs on it and no field is left to clear it in, so Save
+  // retires it (`accountId: null` clears both). Not while the list loads — the text field may be what comes back.
+  const staleName = !loading && !asText && view.home.accountId === null && view.home.account !== null;
+  const why = lengthWhy(label, asText ? account : '') ?? (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null);
 
   return (
     <FormSheet
@@ -106,7 +128,8 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
           onSave={() =>
             onSave({
               label: label.trim() === '' ? null : label.trim(),
-              account: account.trim() === '' ? null : account.trim(),
+              ...(asText ? { account: account.trim() === '' ? null : account.trim() } : {}),
+              ...(accountId === storedId && !staleName ? {} : { accountId: accountId === DEFAULT_ACCOUNT ? null : accountId }),
               models: models.length === MODELS.length ? null : models,
               efforts: efforts.length === EFFORTS.length ? null : efforts
             })
@@ -122,14 +145,18 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
         maxLength={DASHBOARD_LABEL_MAX}
         disabled={busy}
       />
-      <Field
-        label="Account"
-        hint="Optional — the plan or login this machine runs on, shown beside the label."
-        value={account}
-        onChange={setAccount}
-        maxLength={DASHBOARD_ACCOUNT_MAX}
-        disabled={busy}
-      />
+      {asText ? (
+        <Field
+          label="Account"
+          hint="Optional — the plan or login this machine runs on, shown beside the label."
+          value={account}
+          onChange={setAccount}
+          maxLength={DASHBOARD_ACCOUNT_MAX}
+          disabled={busy}
+        />
+      ) : (
+        <AccountSelect options={loading ? null : options} value={accountId} onChange={setAccountId} disabled={busy} />
+      )}
       <Checks legend="Models" all={MODELS} value={models} onChange={setModels} disabled={busy} />
       <Checks legend="Efforts" all={EFFORTS} value={efforts} onChange={setEfforts} disabled={busy} />
     </FormSheet>
@@ -293,6 +320,39 @@ function Field({
           {hint}
         </span>
       )}
+    </div>
+  );
+}
+
+/** Home's account as a pick: `Field`'s caption and hint around a `Select`. `options` is `null` while the list is on its way. */
+function AccountSelect({
+  options,
+  value,
+  onChange,
+  disabled
+}: {
+  options: { value: string; label: string; disabled?: boolean }[] | null;
+  value: string;
+  onChange: (v: string) => void;
+  disabled: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="dash-field dash-pick">
+      <label className="set-name" htmlFor={id}>
+        Account
+      </label>
+      <Select
+        id={id}
+        describedBy={`${id}-hint`}
+        value={options === null ? '' : value}
+        options={options ?? [{ value: '', label: 'Loading accounts…' }]}
+        onChange={onChange}
+        disabled={disabled || options === null}
+      />
+      <span className="set-hint" id={`${id}-hint`}>
+        New sessions this board starts on Home run on this account.
+      </span>
     </div>
   );
 }

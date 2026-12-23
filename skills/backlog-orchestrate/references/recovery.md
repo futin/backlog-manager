@@ -120,8 +120,9 @@ it does not stop a resume. A files project's rows have no `claim` key at all.
 
 - **`resume-after-limit`** — worktree present, and the item's newest transcript ended on the Claude usage limit. It outranks the marker: a session the limit
   cut off still carries its `phase:` marker, and `resume-session` would bill a retry the limit never earned. The row carries `limitTranscript`,
-  `limitSessionId` and `limitSlot`. Read `usage-limit.md` in this directory: if the hold in `usage-hold.json` is still in the future, end the turn; otherwise
-  launch its continuation with `limitSessionId` and slot `limitSlot`.
+  `limitSessionId` and `limitSlot`. Read `usage-limit.md` in this directory: if the item's own `limit.until`
+  (`status --json`) is still in the future, end the turn; otherwise — past, or no `limit` on the item because nobody was watching when the session died — launch
+  its continuation with `limitSessionId` and slot `limitSlot`. A limit still in force comes back as `watch`'s exit `12`.
 
 - **`resume-session`** — worktree present, the item file still carries an in-progress `phase:` marker, and a session id is known. Resume that session in place
   with **step 5's retry line unchanged** — every flag it carries, `--verbose` among them, since a `claude -p --output-format stream-json` without it exits in

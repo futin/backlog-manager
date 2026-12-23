@@ -14,6 +14,7 @@ import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { SettingsRepository } from '../../server/src/settings/settings.repository';
+import { ACCOUNT_A, ACCOUNT_B, ACCOUNT_C, accountB, accountsBody } from '../helpers/accounts';
 import { resetStore, seedStore, withMongoDown } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
 import type { DashboardsView, HomeUsageReading } from '../../shared/types';
@@ -166,6 +167,75 @@ describe('the dashboards settings routes', () => {
 
     it('wraps no reading as { usage: null } rather than an empty body', async () => {
       expect((await usageWith(null)).body).toEqual({ usage: null });
+    });
+
+    describe('for one account', () => {
+      const realFetch = global.fetch;
+      let list: { status?: number; body?: unknown; reject?: boolean };
+      let asked: string[];
+
+      beforeEach(async () => {
+        process.env.BM_AGENTS = 'on';
+        process.env.BM_AGENTS_URL = 'http://dash.test:4173';
+        list = { body: accountsBody() };
+        asked = [];
+        const far = new Date(Date.now() + 3_600_000).toISOString();
+        const window = (utilization: number) => ({ utilization, resetsAt: far });
+        global.fetch = jest.fn((input: RequestInfo | URL) => {
+          const path = new URL(String(input)).pathname;
+          asked.push(path);
+          const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+          if (path === '/api/accounts') return list.reject ? Promise.reject(new Error('connect ECONNREFUSED')) : answer(list.status ?? 200, list.body ?? {});
+          if (path === '/api/account') return answer(200, { usageStatus: 'ok', usage: { fiveHour: window(12), sevenDay: window(28) } });
+          if (path === '/api/health') return answer(200, { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' });
+          return answer(200, { exhaustAt: null, walkAbsent: null, resetsAt: far });
+        }) as typeof fetch;
+        // B is picked throughout: this route answers about the caller's account and must never follow the pick.
+        writeFixture({ home: { accountId: ACCOUNT_B, account: 'Studio Secondary' } });
+        await createApp();
+      });
+      afterEach(() => {
+        global.fetch = realFetch;
+      });
+      const usage = async (query = '') => (await request(app!.getHttpServer()).get(`/api/dashboards/usage${query}`).expect(200)).body as { usage: HomeUsageReading | null };
+
+      it("answers the dashboard's default without the parameter, whatever is picked", async () => {
+        expect((await usage()).usage?.fiveHour.pct).toBe(12);
+        expect(asked).not.toContain('/api/accounts');
+      });
+
+      it('answers the named account', async () => {
+        expect((await usage(`?account=${ACCOUNT_A}`)).usage?.fiveHour.pct).toBe(44);
+        expect(asked).not.toContain('/api/account');
+      });
+
+      it('answers no reading for an account the dashboard does not list', async () => {
+        expect(await usage('?account=dddddddd-0000-4000-8000-00000000000d')).toEqual({ usage: null });
+      });
+
+      it.each([
+        ['a malformed id', '?account=../x'],
+        ['an empty one', '?account='],
+        ['a repeated parameter', `?account=${ACCOUNT_A}&account=${ACCOUNT_B}`]
+      ])('answers no reading for %s, and asks the dashboard nothing', async (_name, query) => {
+        asked.length = 0;
+        expect(await usage(query)).toEqual({ usage: null });
+        expect(asked).toEqual([]);
+      });
+
+      it('answers the default on a dashboard too old to list accounts', async () => {
+        list = { status: 404 };
+        expect((await usage(`?account=${ACCOUNT_A}`)).usage?.fiveHour.pct).toBe(12);
+      });
+
+      it.each([
+        ['answers 500', { status: 500 }],
+        ['does not answer', { reject: true }]
+      ])('answers no reading when the list route %s: another account could be the full one', async (_name, broken) => {
+        list = broken;
+        expect(await usage(`?account=${ACCOUNT_A}`)).toEqual({ usage: null });
+        expect(asked).not.toContain('/api/account');
+      });
     });
   });
 
@@ -363,6 +433,131 @@ describe('the dashboards settings routes', () => {
     });
   });
 
+  // The save table of the account pick: the id is checked against the home dashboard's own list, and its name is stored beside it as the label every other
+  // surface already shows.
+  describe('POST /home with an accountId', () => {
+    let fetchMock: jest.SpyInstance;
+    const listAnswers = (answer: () => Promise<Response>): void => {
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation((() => answer()) as typeof fetch);
+    };
+    const listed = (body: unknown = accountsBody()) => async () => new Response(JSON.stringify(body), { status: 200 });
+    const home = async () => ((await onDisk()) as unknown as { home?: unknown }).home;
+
+    beforeEach(() => {
+      process.env.BM_AGENTS = 'on';
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('stores a listed, signed-in id with its name, and the view carries both', async () => {
+      await createApp();
+      listAnswers(listed());
+      const res = await post('/home', { accountId: ACCOUNT_B }).expect(200);
+      expect(await home()).toEqual({ accountId: ACCOUNT_B, account: 'Studio Secondary' });
+      expect(res.body.home).toMatchObject({ accountId: ACCOUNT_B, account: 'Studio Secondary' });
+    });
+
+    it('cuts a name over 40 characters to 40', async () => {
+      await createApp();
+      listAnswers(listed(accountsBody({ accounts: [{ ...accountB, name: 'n'.repeat(41) }] })));
+      await post('/home', { accountId: ACCOUNT_B }).expect(200);
+      expect(await home()).toEqual({ accountId: ACCOUNT_B, account: 'n'.repeat(40) });
+    });
+
+    it('null clears the id and the name, without asking the dashboard', async () => {
+      writeFixture({ home: { label: 'Max', accountId: ACCOUNT_B, account: 'Studio Secondary' } });
+      await createApp();
+      listAnswers(listed());
+      const res = await post('/home', { accountId: null }).expect(200);
+      expect(await home()).toEqual({ label: 'Max' });
+      expect(res.body.home).toMatchObject({ accountId: null, account: null });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, unknown]>([
+      ['an id the dashboard does not list', 'dddddddd-0000-4000-8000-00000000000d'],
+      ['a value that is no id', '../x'],
+      ['a number', 7]
+    ])('refuses %s as an unknown account', async (_label, accountId) => {
+      await createApp();
+      listAnswers(listed());
+      expect((await post('/home', { accountId }).expect(400)).body.error).toBe('unknown account');
+      expect(await home()).toBeUndefined();
+    });
+
+    it('refuses an account without a login by its name', async () => {
+      await createApp();
+      listAnswers(listed());
+      expect((await post('/home', { accountId: ACCOUNT_C }).expect(400)).body.error).toBe('Old Login has no login on this machine');
+      expect(await home()).toBeUndefined();
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+      ['cannot be reached', async () => Promise.reject(new TypeError('fetch failed'))],
+      ['has no such route', async () => new Response('', { status: 404 })]
+    ])('is a 502 when the dashboard %s', async (_label, answer) => {
+      await createApp();
+      listAnswers(answer);
+      expect((await post('/home', { accountId: ACCOUNT_B }).expect(502)).body.error).toBe('cannot check the account: the dashboard did not answer');
+      expect(await home()).toBeUndefined();
+    });
+
+    it('account text alone is stored as before and clears the id', async () => {
+      writeFixture({ home: { accountId: ACCOUNT_B, account: 'Studio Secondary' } });
+      await createApp();
+      await post('/home', { account: 'me@x' }).expect(200);
+      expect(await home()).toEqual({ account: 'me@x' });
+    });
+
+    it('refuses both keys together', async () => {
+      await createApp();
+      listAnswers(listed());
+      const res = await post('/home', { account: 'me', accountId: ACCOUNT_B }).expect(400);
+      expect(res.body.error).toBe('send account or accountId, not both');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    // A label edit must save while the dashboard is down, and must not re-judge a pick whose login has gone since.
+    it('a body with only a label asks nobody and keeps a stored pick whose account has no login', async () => {
+      writeFixture({ home: { accountId: ACCOUNT_C, account: 'Old Login' } });
+      await createApp();
+      listAnswers(listed());
+      await post('/home', { label: 'Max' }).expect(200);
+      expect(await home()).toEqual({ label: 'Max', accountId: ACCOUNT_C, account: 'Old Login' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('a malformed field beside the id is refused before the dashboard is asked', async () => {
+      await createApp();
+      listAnswers(listed());
+      await post('/home', { accountId: ACCOUNT_B, label: '' }).expect(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('with the store down it is a 503 before the dashboard is asked', async () => {
+      await createApp();
+      listAnswers(listed());
+      await withMongoDown(app!, async () => {
+        expect((await post('/home', { accountId: ACCOUNT_B }).expect(503)).body).toEqual({ error: 'database unavailable' });
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('GET /accounts answers the list, and no list as a 200 too', async () => {
+      await createApp();
+      listAnswers(listed());
+      const res = await request(app!.getHttpServer()).get('/api/dashboards/accounts').expect(200);
+      expect(res.body.accounts.map((a: { id: string }) => a.id)).toEqual([ACCOUNT_A, ACCOUNT_B, ACCOUNT_C]);
+      expect(res.body.defaultId).toBe(ACCOUNT_B);
+      expect(res.text).not.toContain('@');
+      expect(res.text).not.toContain(HOME_TOKEN);
+      jest.restoreAllMocks();
+      listAnswers(async () => Promise.reject(new TypeError('fetch failed')));
+      expect((await request(app!.getHttpServer()).get('/api/dashboards/accounts').expect(200)).body).toEqual({ accounts: null, defaultId: null });
+    });
+  });
+
   // #349: the reader's repair is a view, never written back. Every write edits the raw file and keeps what it did not change — a row the reader dropped as
   // invalid, a later duplicate it shadowed, a row past the cap, an unknown top-level key and an unknown home key.
   describe('a write keeps what the reader dropped', () => {
@@ -554,6 +749,17 @@ describe('the dashboards settings routes', () => {
         cfg: { enabled: true, url: 'http://pro-mac:4173', token: PRO_TOKEN }
       });
       expect(machines[2].cfg.token).toBe('tok-studio-789');
+    });
+
+    it("carries home's picked account, and never one for a remote", async () => {
+      await seedStore(app!, 'dashboards', { home: { accountId: ACCOUNT_B, account: 'Second' }, dashboards: [{ ...pro, accountId: ACCOUNT_A }, studio] });
+      expect((await svc.machines()).map((m) => m.accountId)).toEqual([ACCOUNT_B, null, null]);
+      const view = await svc.view();
+      expect(view.home.accountId).toBe(ACCOUNT_B);
+      expect(view.dashboards[0]).not.toHaveProperty('accountId');
+      await seedStore(app!, 'dashboards', { home: { account: 'Second' }, dashboards: [] });
+      expect((await svc.machines())[0].accountId).toBeNull();
+      expect((await svc.view()).home.accountId).toBeNull();
     });
 
     it('a remote with no token env var has an empty token, not an error; a remote is enabled exactly when home is', async () => {

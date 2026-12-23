@@ -1,5 +1,6 @@
 import { UsageService } from '../../server/src/agents/dashboards/usage.service';
 import type { Machine } from '../../server/src/agents/dashboards/dashboards.service';
+import { ACCOUNT_A, ACCOUNT_B, ACCOUNT_C, accountA, accountB, accountsBody } from '../helpers/accounts';
 
 /**
  * `UsageService.read` against a stubbed `fetch` (the dashboard repo is not available to a test, and a test must never reach a network). `NOW` is the clock the
@@ -16,6 +17,7 @@ const machine = (url = 'http://pro-mac:4173'): Machine => ({
   home: false,
   host: 'pro-mac',
   account: null,
+  accountId: null,
   models: [],
   efforts: [],
   cfg: { enabled: true, url, token: 'tok-pro-456' } as Machine['cfg'],
@@ -217,5 +219,100 @@ describe('UsageService.read — a dashboard that hangs (Review Focus 2)', () => 
     await jest.advanceTimersByTimeAsync(5_001);
     const r = await p;
     expect(r.usage).toMatchObject({ fiveHour: { pct: 12 }, projection: 'unknown' });
+  });
+});
+
+/** One account's figures (A 44/69, B 15/6), from the dashboard's list and the profile it answers for that account; the default account reads 12/28 by the old route. */
+describe('UsageService.read — one account', () => {
+  const home = (accountId: string | null = null): Machine => ({ ...machine('http://home:4173'), id: 'home', label: 'Home', home: true, accountId });
+  type Route = unknown | (() => Promise<Response>);
+  let asked: string[];
+  let routes: Record<string, Route>;
+
+  beforeEach(() => {
+    asked = [];
+    routes = { '/api/accounts': accountsBody(), '/api/account': account(), '/api/usage/profile': profile() };
+    jest.spyOn(globalThis, 'fetch').mockImplementation(((url: string) => {
+      const u = new URL(String(url));
+      asked.push(`${u.pathname}${u.search}`);
+      const route = routes[u.pathname];
+      if (typeof route === 'function') return (route as () => Promise<Response>)();
+      return Promise.resolve(new Response(JSON.stringify(route), { status: 200, headers: { 'content-type': 'application/json' } }));
+    }) as typeof fetch);
+  });
+  const status = (code: number) => () => Promise.resolve(new Response('{}', { status: code }));
+  const PAIR_B = ['/api/accounts', `/api/usage/profile?account=${ACCOUNT_B}`];
+
+  it("reads the picked account's entry and profile, and never the default's route", async () => {
+    const r = await new UsageService().read(home(ACCOUNT_B), NOW);
+    expect(r).toMatchObject({ ageMs: 0, usage: { fiveHour: { pct: 15 }, week: { pct: 6 }, projection: 'safe', fetchedAt: iso(0) } });
+    expect([...asked].sort()).toEqual(PAIR_B);
+  });
+
+  it('reads the default by the two routes it always used when no account is picked, or when `null` is asked for beside a pick', async () => {
+    const svc = new UsageService();
+    expect((await svc.read(home(), NOW)).usage).toMatchObject({ fiveHour: { pct: 12 }, week: { pct: 28 } });
+    expect((await svc.read(home(ACCOUNT_B), NOW, null)).usage).toMatchObject({ fiveHour: { pct: 12 }, week: { pct: 28 } });
+    expect([...asked].sort()).toEqual(['/api/account', '/api/usage/profile']);
+  });
+
+  it('keeps two accounts of one dashboard apart, and asks once per account inside the TTL', async () => {
+    const svc = new UsageService();
+    expect((await svc.read(home(ACCOUNT_B), NOW)).usage?.fiveHour.pct).toBe(15);
+    expect((await svc.read(home(), NOW + 1_000, ACCOUNT_A)).usage?.fiveHour.pct).toBe(44);
+    expect((await svc.read(home(ACCOUNT_B), NOW + 30_000)).usage?.fiveHour.pct).toBe(15);
+    expect(asked).toHaveLength(4);
+    expect(asked).toContain(`/api/usage/profile?account=${ACCOUNT_A}`);
+  });
+
+  it('shares one pair between concurrent reads of one account, and none between two', async () => {
+    const svc = new UsageService();
+    const [b1, b2, a] = await Promise.all([svc.read(home(ACCOUNT_B), NOW), svc.read(home(ACCOUNT_B), NOW), svc.read(home(ACCOUNT_A), NOW)]);
+    expect([b1.usage?.week.pct, b2.usage?.week.pct, a.usage?.week.pct]).toEqual([6, 6, 69]);
+    expect(asked).toHaveLength(4);
+  });
+
+  it('has no reading for an account the list does not hold, or whose status is not ok', async () => {
+    expect((await new UsageService().read(home(ACCOUNT_C), NOW)).usage).toBeNull();
+    routes['/api/accounts'] = accountsBody({ accounts: [accountA] });
+    const r = await new UsageService().read(home(ACCOUNT_B), NOW);
+    expect(r.usage).toBeNull();
+    expect(r).not.toHaveProperty('listAbsent');
+  });
+
+  it('drops the figure of an account that has left the list, even one read before', async () => {
+    const svc = new UsageService();
+    await svc.read(home(ACCOUNT_B), NOW);
+    routes['/api/accounts'] = accountsBody({ accounts: [accountA] });
+    expect((await svc.read(home(ACCOUNT_B), NOW + 61_000)).usage).toBeNull();
+  });
+
+  it('has no reading when the list was never read, and keeps an earlier one ageing until the freshness limit when it fails later', async () => {
+    routes['/api/accounts'] = status(500);
+    expect(await new UsageService().read(home(ACCOUNT_B), NOW)).toEqual({ usage: null, ageMs: null });
+
+    routes['/api/accounts'] = accountsBody();
+    const svc = new UsageService();
+    await svc.read(home(ACCOUNT_B), NOW);
+    routes['/api/accounts'] = status(500);
+    expect(await svc.read(home(ACCOUNT_B), NOW + 2 * MIN)).toMatchObject({ ageMs: 2 * MIN, usage: { fiveHour: { pct: 15 } } });
+    expect(await svc.read(home(ACCOUNT_B), NOW + 11 * MIN)).toEqual({ usage: null, ageMs: 11 * MIN });
+  });
+
+  it('keeps the usage and reads the projection as unknown when only the profile fails', async () => {
+    routes['/api/usage/profile'] = status(500);
+    expect((await new UsageService().read(home(ACCOUNT_B), NOW)).usage).toMatchObject({ fiveHour: { pct: 15 }, projection: 'unknown' });
+  });
+
+  it('says the dashboard has no account list at all (404), and only then', async () => {
+    routes['/api/accounts'] = status(404);
+    const svc = new UsageService();
+    expect(await svc.read(home(ACCOUNT_B), NOW)).toEqual({ usage: null, ageMs: null, listAbsent: true });
+    expect(await svc.read(home(), NOW)).not.toHaveProperty('listAbsent');
+  });
+
+  it("reads no window it cannot trust: B's own null utilization is no usage", async () => {
+    routes['/api/accounts'] = accountsBody({ accounts: [{ ...accountB, usage: { fiveHour: { utilization: null, resetsAt: null }, sevenDay: { utilization: 6, resetsAt: null } } }] });
+    expect((await new UsageService().read(home(ACCOUNT_B), NOW)).usage).toBeNull();
   });
 });

@@ -52,9 +52,9 @@ On `execute` and `groom` it has taken the lock; from here to step 3 the lock is 
 
 - **`idle` or `busy`** — nothing was taken. The final message is the `reason`. Done; do not `record`. The one thing a final `idle` leaves behind is
   `last-decide.json`, the caps `decide` saw, which the board reads to say why grooming waits — it is not a lock and needs no release. `idle` covers `halted` —
-  the breaker has stopped this project after N failures in a row — an unreadable `tick.json`, and `held: Claude usage limit until <time>`, the machine's
-  Claude usage limit not yet reset, and `held: five-hour usage <n>% ≥ <cap>%[ until <time>]`, this machine's five-hour window at or over the usage cap (no
-  fresh reading never holds); each is the `reason` as printed, with nothing to run. On a tracker project it also covers a cache the server has not filled yet
+  the breaker has stopped this project after N failures in a row — an unreadable `tick.json`, and `held: Claude usage limit until <time>`, the usage
+  limit of the Claude account this tick runs on not yet reset, and `held: five-hour usage <n>% ≥ <cap>%[ until <time>]`, that account's five-hour window at or
+  over the usage cap (no fresh reading never holds); each is the `reason` as printed, with nothing to run. On a tracker project it also covers a cache the server has not filled yet
   — `tracker not polled yet: <repo>`, `tracker <access>: <detail>`, or `tracker cache holds no items for <repo> (polled <time>)` — which is what a server
   restart looks like for a minute or so; the next scheduled tick is the retry, and nothing here waits for it.
 - **`recover`** — a killed tick's lock was cleared and its failure recorded. When `stop` is `true`, run

@@ -16,13 +16,16 @@ import {
   tokenVar,
   validateEntry
 } from './dashboards-file.util';
+import { isAccountId } from '../../settings/home-account.util';
 import { DashboardsRepository } from './dashboards.repository';
+import { HomeAccountsService } from './home-accounts.service';
 
 /**
  * One machine a launch can be sent to, as every later server task sees it: home (this machine, id `home`, the dashboard `BM_AGENTS_URL` names) or a remote (id =
  * its `name`). `cfg` is the AgentsConfig a call to that machine's dashboard is made THROUGH — the same shape every existing spawn/stop call already takes, so a
  * remote launch is the home launch with a different `cfg` and nothing else forked. `host` and `bmUrl` are a remote's only (home has neither: its claims carry
- * this machine's own identity and its board is this one). `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
+ * this machine's own identity and its board is this one). `accountId` is home's only: the Claude account picked for this board's launches, which `account` then
+ * names; `null` is the dashboard's own default, and a remote's is always `null` because its label is free text. `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
  */
 export interface Machine {
   id: string;
@@ -30,6 +33,7 @@ export interface Machine {
   home: boolean;
   host: string | null;
   account: string | null;
+  accountId: string | null;
   models: string[];
   efforts: string[];
   cfg: AgentsConfig;
@@ -62,7 +66,10 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  */
 @Injectable()
 export class DashboardsService {
-  constructor(private readonly repo: DashboardsRepository) {}
+  constructor(
+    private readonly repo: DashboardsRepository,
+    private readonly homeAccounts: HomeAccountsService
+  ) {}
 
   /** The stored view, or the 503 an unavailable store is (the refusal copy for a refused one). */
   private async stored(): Promise<{ source: 'stored' | 'default'; value: DashboardsFile }> {
@@ -86,6 +93,7 @@ export class DashboardsService {
       home: true,
       host: null,
       account: file?.home?.account ?? null,
+      accountId: file?.home?.accountId ?? null,
       models: file?.home?.models ?? [...MODELS],
       efforts: file?.home?.efforts ?? [...EFFORTS],
       cfg: homeCfg,
@@ -97,6 +105,7 @@ export class DashboardsService {
       home: false,
       host: d.host,
       account: d.account ?? null,
+      accountId: null,
       models: d.models ?? [...MODELS],
       efforts: d.efforts ?? [...EFFORTS],
       // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
@@ -151,6 +160,7 @@ export class DashboardsService {
         machine: (env.BM_MACHINE_NAME ?? '').trim() || null,
         url: home.cfg.url,
         account: home.account,
+        accountId: home.accountId,
         models: home.models,
         efforts: home.efforts,
         tokenVar: 'BM_AGENTS_TOKEN',
@@ -244,9 +254,15 @@ export class DashboardsService {
   /**
    * Home's presentation, as a patch: an omitted key keeps what is stored, `null` clears it back to its default, anything else must pass the rule the reader
    * applies to the same key in a file (`normaliseHome`). `account: ''` clears too — a form that empties the field sends the empty string.
+   *
+   * `accountId` picks one of the home dashboard's accounts and stores its name as `account`, so every surface that shows the label keeps working while the
+   * dashboard is down. The two keys describe one fact, so a body naming both is refused and either one alone replaces the other: free text clears the id, or the
+   * label would name an account the launches do not run on. The dashboard is asked only for an id to check — a label or model edit saves while it is down — and
+   * the list is read BEFORE `edit`, because the compare-and-set runs its mutate again on a lost race and must stay pure.
    */
   async setHome(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
+    if (body.account !== undefined && body.accountId !== undefined) throw bad('send account or accountId, not both');
     const patch: Partial<Record<keyof HomeEntry, HomeEntry[keyof HomeEntry] | null>> = {};
     if (body.label !== undefined) {
       const label = body.label === null ? null : typeof body.label === 'string' ? body.label.trim() : '';
@@ -258,6 +274,7 @@ export class DashboardsService {
       const account = body.account === null ? null : body.account.trim();
       if (account !== null && account.length > DASHBOARD_ACCOUNT_MAX) throw bad(`account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`);
       patch.account = account || null;
+      patch.accountId = null;
     }
     if (body.models !== undefined) {
       const models = body.models === null ? null : subsetOf(body.models, MODELS);
@@ -268,6 +285,11 @@ export class DashboardsService {
       const efforts = body.efforts === null ? null : subsetOf(body.efforts, EFFORTS);
       if (body.efforts !== null && !efforts) throw bad(`efforts must be a non-empty subset of ${EFFORTS.join(', ')}`);
       patch.efforts = efforts;
+    }
+    if (body.accountId !== undefined) {
+      const picked = body.accountId === null ? null : await this.checkedAccount(body.accountId);
+      patch.accountId = picked?.id ?? null;
+      patch.account = picked?.name ?? null;
     }
     return this.edit((_cur, raw) => {
       // From the RAW home, so a key the reader does not know (or one it dropped) survives a patch that did not name it.
@@ -281,6 +303,19 @@ export class DashboardsService {
       else delete next.home;
       return next;
     });
+  }
+
+  /** A picked id proved against the home dashboard's own list, with the name to store — or the 400/502 that says why it cannot be picked. */
+  private async checkedAccount(accountId: unknown): Promise<{ id: string; name: string }> {
+    if (!isAccountId(accountId)) throw bad('unknown account');
+    // An unavailable store is a 503 before the outbound call, as for every other POST here: the save could not land whatever the dashboard answered.
+    await this.stored();
+    const list = await this.homeAccounts.read();
+    if (list.kind !== 'ok') throw new HttpException({ error: 'cannot check the account: the dashboard did not answer' }, 502);
+    const entry = list.entries.find((e) => e.id === accountId);
+    if (!entry) throw bad('unknown account');
+    if (!entry.signedIn) throw bad(`${entry.name} has no login on this machine`);
+    return { id: entry.id, name: entry.name.slice(0, DASHBOARD_ACCOUNT_MAX).trim() };
   }
 
   /**

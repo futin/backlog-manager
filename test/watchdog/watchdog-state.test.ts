@@ -1,7 +1,8 @@
 import { clampWatchdogConfig } from '../../server/src/orchestrator/watchdog-config.util';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
-import type { OrchestratorRun, OrchestratorRunsPayload } from '../../shared/types';
+import { ACCOUNT_A, ACCOUNT_B } from '../helpers/accounts';
+import type { OrchestratorRun, OrchestratorRunsPayload, UsageHold } from '../../shared/types';
 
 /**
  * A minimal, fully-typed `OrchestratorRun` plus the two fields `runs()`
@@ -308,5 +309,63 @@ describe('WatchdogStateService', () => {
     service.observe({ runs: [fakeRun({ status: 'running', fresh: false })], starting: [], remote: [], remoteStarting: [], usageHold: null });
 
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// What the runs route's pill is drawn from: the sweep's readings, kept per Claude account because two accounts of one machine have two limits.
+describe('WatchdogStateService usage readings', () => {
+  const hold = (hour: number): UsageHold => ({
+    until: `2027-01-15T${String(hour).padStart(2, '0')}:00:00.000Z`,
+    resetKnown: true,
+    source: 'meter',
+    window: 'five_hour',
+    message: null,
+    project: null,
+    runId: null,
+    itemId: null
+  });
+  const NOW = Date.parse('2027-01-15T07:00:00Z');
+  const FRESH = 600_000;
+
+  it('serves a stored meter up to USAGE_FRESH_MS old, then nothing', () => {
+    const state = new WatchdogStateService();
+    const H = hold(8);
+    expect(state.meterHold(ACCOUNT_A, NOW)).toBeNull();
+    state.setMeterHold(ACCOUNT_A, { hold: H, fetchedAtMs: NOW });
+    expect(state.meterHold(ACCOUNT_A, NOW + FRESH)).toBe(H);
+    expect(state.meterHold(ACCOUNT_A, NOW + FRESH + 1)).toBeNull();
+  });
+
+  it("keeps each account's meter apart, and answers the latest of the fresh ones for no account in particular", () => {
+    const state = new WatchdogStateService();
+    state.setMeterHold(ACCOUNT_A, { hold: hold(9), fetchedAtMs: NOW });
+    state.setMeterHold(ACCOUNT_B, { hold: null, fetchedAtMs: NOW });
+    state.setMeterHold(null, { hold: hold(10), fetchedAtMs: NOW - FRESH - 1 });
+    expect(state.meterHold(ACCOUNT_B, NOW)).toBeNull();
+    expect(state.meterHold(null, NOW)).toEqual(hold(9));
+  });
+
+  it("knows the dashboard's default for ten minutes", () => {
+    const state = new WatchdogStateService();
+    expect(state.defaultAccount(NOW)).toBeNull();
+    state.setDefaultAccount(ACCOUNT_A, NOW);
+    expect(state.defaultAccount(NOW + FRESH)).toBe(ACCOUNT_A);
+    expect(state.defaultAccount(NOW + FRESH + 1)).toBeNull();
+    state.setDefaultAccount(null, NOW);
+    expect(state.defaultAccount(NOW)).toBeNull();
+  });
+
+  it("answers the latest hold a run of ANOTHER account was kept back for, never the asked account's own and never a past one", () => {
+    const state = new WatchdogStateService();
+    expect(state.heldElsewhere(ACCOUNT_B, NOW)).toBeNull();
+    state.setHeldRuns([
+      { accountId: ACCOUNT_A, hold: hold(8) },
+      { accountId: null, hold: hold(9) },
+      { accountId: ACCOUNT_B, hold: hold(10) }
+    ]);
+    expect(state.heldElsewhere(ACCOUNT_B, NOW)).toEqual(hold(9));
+    expect(state.heldElsewhere(ACCOUNT_B, Date.parse('2027-01-15T09:00:00Z'))).toBeNull();
+    state.setHeldRuns([]);
+    expect(state.heldElsewhere(ACCOUNT_B, NOW)).toBeNull();
   });
 });

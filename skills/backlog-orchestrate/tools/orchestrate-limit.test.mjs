@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as orch from './orchestrate.mjs';
 import { detectUsageLimit, readUsageHold, suggestReconcileAction, usageHoldPath, writeUsageHold } from './orchestrate.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'limit');
@@ -19,12 +20,20 @@ const at = (iso) => Date.parse(iso);
 // call, and the cases in one file run one after another, so setting it on `process.env` is safe here.
 function holdHome(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-limit-'));
-  const before = process.env.BM_ORCH_HOME;
+  // `HOME` and `CLAUDE_CONFIG_DIR` with it: the writer names its file after the account logged in there, and the developer's own login must not decide that.
+  const keys = ['BM_ORCH_HOME', 'HOME', 'CLAUDE_CONFIG_DIR'];
+  const before = keys.map((k) => process.env[k]);
+  const user = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-limit-user-'));
   process.env.BM_ORCH_HOME = home;
+  process.env.HOME = user;
+  delete process.env.CLAUDE_CONFIG_DIR;
   t.after(() => {
-    if (before === undefined) delete process.env.BM_ORCH_HOME;
-    else process.env.BM_ORCH_HOME = before;
+    keys.forEach((k, i) => {
+      if (before[i] === undefined) delete process.env[k];
+      else process.env[k] = before[i];
+    });
     fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(user, { recursive: true, force: true });
   });
   return home;
 }
@@ -239,4 +248,77 @@ test('suggestReconcileAction: no limit is the ladder it always was', () => {
   assert.equal(ladder({ limit: null, marker: true, sessionId: 'EXEC' }), 'resume-session');
   assert.equal(ladder({ limit: null, marker: true }), 'redispatch-after-stop');
   assert.equal(ladder({ limit: null }), 'inspect');
+});
+
+// --- one hold file per Claude account ---------------------------------------
+// `orch.` rather than a named import, so a missing export fails its own case and not the whole file.
+
+const A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const login = (dir, accountUuid) => fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid } }));
+
+test('ownAccountUuid reads the config folder when one is set, and the home otherwise', (t) => {
+  const home = holdHome(t);
+  const folder = path.join(home, 'folder');
+  fs.mkdirSync(folder);
+  login(home, A);
+  login(folder, B);
+  assert.equal(orch.ownAccountUuid({ HOME: home }), A);
+  assert.equal(orch.ownAccountUuid({ HOME: home, CLAUDE_CONFIG_DIR: '' }), A);
+  assert.equal(orch.ownAccountUuid({ HOME: home, CLAUDE_CONFIG_DIR: folder }), B);
+});
+
+test("ownAccountUuid never falls back to the home's login when a config folder is set without one", (t) => {
+  const home = holdHome(t);
+  const folder = path.join(home, 'folder');
+  fs.mkdirSync(folder);
+  login(home, A);
+  assert.equal(orch.ownAccountUuid({ HOME: home, CLAUDE_CONFIG_DIR: folder }), null);
+});
+
+test('ownAccountUuid is null for a login file it cannot use', (t) => {
+  const home = holdHome(t);
+  assert.equal(orch.ownAccountUuid({ HOME: home }), null, 'missing file');
+  const texts = ['{', '[]', 'null', '{}', '{"oauthAccount":null}', '{"oauthAccount":{}}', '{"oauthAccount":{"accountUuid":7}}'];
+  for (const id of ['../x', '', 'a b', 'a/b', 'a'.repeat(65)]) texts.push(JSON.stringify({ oauthAccount: { accountUuid: id } }));
+  for (const text of texts) {
+    fs.writeFileSync(path.join(home, '.claude.json'), text);
+    assert.equal(orch.ownAccountUuid({ HOME: home }), null, text);
+  }
+});
+
+test("usageHoldPath names the account's own file", (t) => {
+  const home = holdHome(t);
+  assert.equal(usageHoldPath(A), path.join(home, `usage-hold-${A}.json`));
+  assert.equal(usageHoldPath(null), path.join(home, 'usage-hold.json'));
+});
+
+test('writeUsageHold writes the logged-in account\'s file and leaves usage-hold.json alone', (t) => {
+  const home = holdHome(t);
+  const file = transcriptAt(t, home, '2027-01-15T06:59:00Z');
+  fs.writeFileSync(path.join(home, 'usage-hold.json'), 'as it was');
+  login(process.env.HOME, A);
+  const hold = writeUsageHold(input(file), at('2027-01-15T07:00:00Z'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, `usage-hold-${A}.json`), 'utf8')), hold);
+  assert.deepEqual(readUsageHold(at('2027-01-15T07:00:00Z'), A), hold);
+  assert.equal(fs.readFileSync(path.join(home, 'usage-hold.json'), 'utf8'), 'as it was');
+  assert.deepEqual(fs.readdirSync(home).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test('writeUsageHold with no login writes usage-hold.json', (t) => {
+  const home = holdHome(t);
+  writeUsageHold(input(transcriptAt(t, home, '2027-01-15T06:59:00Z')), at('2027-01-15T07:00:00Z'));
+  assert.deepEqual(fs.readdirSync(home).filter((n) => n.startsWith('usage-hold')), ['usage-hold.json']);
+});
+
+test("a later hold of another account never replaces this account's, and one account's own later hold still stands", (t) => {
+  const home = holdHome(t);
+  const now = at('2027-01-15T07:00:00Z');
+  const file = transcriptAt(t, home, '2027-01-15T06:59:00Z');
+  writeUsageHold(input(file, { resetsAt: '2027-01-15T12:00:00.000Z' }), now, A);
+  assert.equal(writeUsageHold(input(file, { resetsAt: '2027-01-15T09:00:00.000Z' }), now, B).until, '2027-01-15T09:00:00.000Z');
+  assert.equal(readUsageHold(now, B).until, '2027-01-15T09:00:00.000Z');
+  assert.equal(readUsageHold(now, A).until, '2027-01-15T12:00:00.000Z');
+  assert.equal(writeUsageHold(input(file, { resetsAt: '2027-01-15T09:00:00.000Z' }), now, A).until, '2027-01-15T12:00:00.000Z');
+  assert.equal(readUsageHold(now, A).until, '2027-01-15T12:00:00.000Z');
 });

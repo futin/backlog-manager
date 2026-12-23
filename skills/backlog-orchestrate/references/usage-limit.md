@@ -13,10 +13,14 @@ A session the limit cut off exits like a crash: no `## Outcome`, an empty final 
 cost a retry, a park or a `fixLoops` round, and every item after it in the queue would hit the same limit within seconds and park the same way — a whole run
 burnt in a minute, and a morning of work for a person to unwind. The limit is the one failure that fixes itself on a known clock, so the run waits it out.
 
-`watch` and `inspect` detect it from the transcript, record it on the item (`limit` on the queue item: `at`, `until`, `transcript`) and in the machine-wide hold
-file, `usage-hold.json` under the orchestrator home (`$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`), and print `{ until, resetKnown }`. `until` is
-the reset the transcript announced; `resetKnown: false` means none was announced, or it was implausibly far off, and the hold is a guess. The hold is read by the
-board's watchdog and by `backlog-tick`, so neither starts more work on this machine before `until`.
+`watch` and `inspect` detect it from the transcript, record it on the item (`limit` on the queue item: `at`, `until`, `transcript`) and in the hold file of the
+Claude account this run is on, `usage-hold-<accountUuid>.json` under the orchestrator home (`$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`), and print
+`{ until, resetKnown }`. The account is the one logged in for this session; when the tool cannot tell which, the file is `usage-hold.json`, which counts for
+every account. `until` is the reset the transcript announced; `resetKnown: false` means none was announced, or it was implausibly far off, and the hold is a
+guess. The holds are read by the board's watchdog and by `backlog-tick`, so neither starts more work on that account before `until`.
+
+Decide from the item's own `limit.until` (`status --json`), or from the `until` the command just printed — never by opening a hold file: another account's file
+says nothing about this run.
 
 ### A future `until`: stop here
 
@@ -65,6 +69,13 @@ second outage: start this file again.
 
 ### A wrong hold
 
-A hold that should not be there — a transcript misread, a reset the account no longer has — is cleared by a person deleting `usage-hold.json` under the
-orchestrator home. Nothing else writes or clears it, and a later limit simply writes a new one. The item's own `limit` stamp is cleared by the next
+A hold that should not be there — a transcript misread, a reset the account no longer has — is cleared by a person deleting that account's
+`usage-hold-<accountUuid>.json` under the orchestrator home, and `usage-hold.json` beside it if there is one. Nothing else clears them, and a later limit simply
+writes a new one. The item's own `limit` stamp is cleared by the next
 `stage --session`, as above.
+
+### After an update: the server first
+
+A backlog-manager server from before the per-account files reads only `usage-hold.json`, so its watchdog would spend its attempts on a run whose account is
+still limited. Rebuild the stack (`pnpm run docker:sync`) before installing a new version of this skill with `pnpm run plugin:sync`. The other order is the
+harmless one: a new server still reads the `usage-hold.json` an older skill writes, and counts it for every account.

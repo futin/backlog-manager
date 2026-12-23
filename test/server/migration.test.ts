@@ -374,6 +374,19 @@ describe('MigrationService import', () => {
     expect(await b.fake.countDocuments()).toBe(1);
   });
 
+  it('settled() ends with the run, not with the store: a refused store never opens, and nothing that waits for the run hangs on it', async () => {
+    const b = await build({ text: '{ not json', badRule: 'refuse' });
+    await b.connection.asPromise();
+    const run = b.mig.run();
+    let over = false;
+    void run.then(() => (over = true));
+    await b.mig.settled();
+    await Promise.resolve();
+    expect(over).toBe(true);
+    expect(b.mig.isReady('timezone')).toBe(false);
+    await b.mig.settled(); // nothing running: resolves at once
+  });
+
   it("badRule 'refuse': booted with Mongo down, then Mongo comes up — still refuses with the copy, records nothing, and imports once the file is fixed", async () => {
     const good = freshUrl();
     const b = await build({ url: UNREACHABLE, text: '{ not json', badRule: 'refuse' });
