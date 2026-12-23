@@ -148,8 +148,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   `$CLAUDE_CONFIG_DIR/.claude.json` when the variable is set, else `<home>/.claude.json`; `null` for a missing, unparseable or invalid one
 - `usageHoldPath(accountUuid: string | null = null)`: `usage-hold-<uuid>.json`, or `usage-hold.json` for `null`
 - `readUsageHold(nowMs, accountUuid = null)` reads that one file
-- `writeUsageHold(input, nowMs, accountUuid = ownAccountUuid())` writes that one file, and keeps a later future hold only within it; it returns the hold it was
-  asked to record, so the queue item's `limit.until` is this account's
+- `writeUsageHold(input, nowMs, accountUuid = ownAccountUuid())` writes that one file, and keeps a later future hold only within it; it still
+  returns the hold now on disk in that file, so the queue item's `limit.until` is this account's
 
 - [ ] **Step 1: Isolate the suites.** Give every test that writes or reads a hold its own `HOME` and no `CLAUDE_CONFIG_DIR`. Run them: still green, before any
   change.
