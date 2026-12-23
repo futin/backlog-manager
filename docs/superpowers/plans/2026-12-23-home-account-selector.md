@@ -59,7 +59,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - `HomeAccount { id: string; name: string; plan: string | null; signedIn: boolean; fiveHourPct: number | null; weekPct: number | null }`
 - `HomeAccounts { accounts: HomeAccount[] | null; defaultId: string | null }`
 - `HomeEntry.accountId?: string`, `Machine.accountId: string | null` (always `null` on a remote), `DashboardsView['home'].accountId: string | null`
-- `HomeAccountsService.list(): Promise<HomeAccounts>`; never throws. It depends on `readAgentsConfig()` only, so `DashboardsService` can inject it without a
+- `HomeAccountsService.read(): Promise<{ kind: 'ok'; accounts: HomeAccount[]; defaultId: string | null } | { kind: 'absent' } | { kind: 'off' } | { kind: 'failed' }>`, where
+  `absent` is a 404 (a dashboard too old to have the route); `list(): Promise<HomeAccounts>` is its wire form, `accounts: null` for the last three. Neither throws. It depends on `readAgentsConfig()` only, so `DashboardsService` can inject it without a
   cycle.
 - `GET /api/dashboards/accounts` → `HomeAccounts`, always 200, unguarded like the other GETs
 
@@ -103,7 +104,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     without the key → B, and no key when nothing is picked; a 500 from the row route → 502, no spawn, and the resume lock is free again (an immediate second
     resume is not `RESUME_LOCKED_CODE`).
   - A resume refused with one of the account sentences while on A names A by the dashboard's list, or says the sentence alone when the list cannot be read.
-  - Mongo down: item launch and orchestrate answer 503 with no spawn; Stop still posts its session, without `account`.
+  - Mongo down: item launch and orchestrate answer 503 with no spawn; Stop still posts its session, without `account`; a resume whose row
+    names A gets no refusal from this read.
 - [ ] **Step 2: Run** the eight suites; only new cases fail.
 - [ ] **Step 3: Implement.** Read the row inside `spawnResume`, after the lock: its `catch` already frees the lock. Where the caller resolved `Machine` already,
   use its `accountId` instead of a second store read.
@@ -128,8 +130,9 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   - B then A within 60 s are two entries: no answer of one is served for the other. The same account twice within 60 s is one pair of requests.
   - B absent from the list, `usageStatus` other than `ok`, or a failed `/api/accounts` → no reading, by the same stale rules as today.
   - Meters and offers for Home follow the pick; a remote's reads are unchanged.
-  - Tick route: with B picked and no parameter → today's default reading. `?account=A` → 44. An unlisted or malformed id, or a repeated parameter → `{ usage:
-    null }`.
+  - Tick route: with B picked and no parameter → today's default reading. `?account=A` → 44. An unlisted or malformed id, or a
+    repeated parameter → `{ usage: null }`. `?account=A` while the list route is a 404 → today's default reading; while it is a 500 or a timeout →
+    `{ usage: null }`.
 - [ ] **Step 2: Run** `pnpm exec jest test/dashboards` — new cases fail.
 - [ ] **Step 3: Implement.** Cache and in-flight key: url plus account id, or url alone for the default. `fetchedAt` stays the time of this server's fetch.
 - [ ] **Step 4: Run** `pnpm exec jest test/dashboards` and typecheck — pass.
@@ -189,9 +192,10 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   - Sweep with crashed runs on A and B, A at 100%, B at 15%: A gets one `held` line and no spawn, B resumes. Two runs on A cost two row reads and one usage
     read.
   - Row unreadable: any hold holds the run, and with none the visit goes on to `resume()`. Row 404 or Unknown: judged by the picked account, or the default's.
+  - Nothing picked: the sweep reads the account list once, and the default's meter comes from today's two routes. A picked account needs no list read for that.
   - Fresh runs cost no row read. Spawning disabled: no outbound call at all, as today.
-  - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the default's id not read
-    yet → any hold; B picked, B free, a crashed run on A held by the last sweep → A's hold; settings unreadable → any hold, status 200.
+  - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the
+    default's id never read, or read over 10 minutes ago → any hold; read → only the default's file and the shared one; B picked, B free, a crashed run on A held by the last sweep → A's hold; settings unreadable → any hold, status 200.
 - [ ] **Step 2: Run** the four suites — new cases fail.
 - [ ] **Step 3: Implement.** The route's settings read decorates a display, so it degrades and never throws.
 - [ ] **Step 4: Run** the four suites, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
@@ -214,7 +218,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - [ ] **Step 1: Write the failing tests**
   - Labels: the six copy strings above; plan missing → `Studio Secondary · 5 h 15% · week 6%`; no percentages → `Studio Secondary · Max 5×`; 87.4 prints `87%`
     as `usagePercent` does.
-  - `null` for: fewer than two accounts, `accounts: null`, each with nothing stored. With an account stored, both give the default and that account.
+  - `null` for: fewer than two accounts, `accounts: null`, each with nothing stored. With an account stored, both give the default and that account; with `accounts:
+    null` it reads by its stored name alone, never `not found`.
   - A stored account without a login is selected and disabled; a stored unlisted one is `not found`, selected, and named by the stored label, or by its id if
     there is none.
   - Sheet: picking B and Save posts `accountId: B` and no `account`; changing only the label posts neither; `Dashboard default` posts `accountId: null`; a 400
