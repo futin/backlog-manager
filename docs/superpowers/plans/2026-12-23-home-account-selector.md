@@ -49,7 +49,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 ### Task 1: Store the pick and list the accounts
 
 **Files:**
-- Create: `server/src/agents/dashboards/account-list.util.ts` (the one fetch of the route), `server/src/agents/dashboards/home-accounts.service.ts`
+- Create: `server/src/settings/home-account.util.ts` (pure; `agents/` and `orchestrator/` both import it), `server/src/agents/dashboards/account-list.util.ts` (the
+  one fetch of the route), `server/src/agents/dashboards/home-accounts.service.ts`
 - Modify: `shared/types.ts` (`HomeEntry` :3156, `DashboardsView` :3286, two new types), `server/src/agents/dashboards/dashboards-file.util.ts` (`normaliseHome`
   :135), `dashboards.service.ts` (`Machine` :27, `machinesOf`, `view`, `setHome` :248), `dashboards.controller.ts`, `server/src/agents/agents.module.ts`
 - Docs: `docs/subsystems/api.md`, `.claude/rules/dispatch-watchdog.md` (the settings shape at :143 and the outbound-read list at :166)
@@ -59,6 +60,7 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - `HomeAccount { id: string; name: string; plan: string | null; signedIn: boolean; fiveHourPct: number | null; weekPct: number | null }`
 - `HomeAccounts { accounts: HomeAccount[] | null; defaultId: string | null }`
 - `HomeEntry.accountId?: string`, `Machine.accountId: string | null` (always `null` on a remote), `DashboardsView['home'].accountId: string | null`
+- `isAccountId(v: unknown): v is string` and `pickedAccountId(rawDashboardsDocument: unknown): string | null` in `home-account.util.ts`
 - `fetchAccountList(cfg: AgentsConfig): Promise<AccountList>`, never throws, where `AccountList` is `{ kind: 'ok'; entries: AccountEntry[]; defaultId: string |
   null }`, `{ kind: 'absent' }` (a 404: a dashboard too old for the route), `{ kind: 'off' }` or `{ kind: 'failed' }`
 - `AccountEntry { id: string; name: string; plan: string | null; signedIn: boolean; usageStatus: string | null; usage: unknown }` — `usage` stays as received,
@@ -73,6 +75,8 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     are absent from the answer. `usage: null` gives both percentages `null`.
   - `list()` answers `{ accounts: null, defaultId: null }` for: BM_AGENTS off (and makes no request), a 404, a thrown fetch, a body without an `accounts` array,
     and a hang past 5 s (fake clock, as `dashboards-usage.test.ts` does it). An entry without a valid id or name is dropped, the rest stay.
+  - `read()` answers `absent` for a 404, `off` with BM_AGENTS off, and `failed` for a 500, a hang and a body without the array.
+  - `pickedAccountId`: a stored id; `null` for no document, no `home`, and an invalid id.
   - Stored document: a valid `accountId` survives normalisation; `''`, a number and `../x` are dropped, and `account` beside them stays.
   - `setHome`: one test per row of the spec's save table. The stored pair for a listed id is `{ accountId, account: <its name> }`; a name over 40 characters is
     cut to 40. A body with only `label` makes no request to the dashboard, also when an `accountId` is stored whose account has no login.
@@ -87,7 +91,7 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 
 **Files:**
 - Modify: `server/src/agents/agents.service.ts` (`launchInProject` :765, `orchestrate` spawn :1137, `spawnResume` :1478, the stop spawn :1764, `launch`),
-  `server/src/agents/dashboard-sessions.util.ts` (`DashboardRow`, `toRow` :62)
+  `server/src/agents/dashboard-sessions.util.ts` (`toRow` :62), `shared/types.ts` (`DashboardRow` :1295)
 - Docs: `docs/subsystems/api.md`, `.claude/rules/dispatch-watchdog.md`, `.claude/rules/orchestrator.md`, a new entry in `docs/subsystems/invariants.md`: a
   resumed run keeps its account
 - Test: extend `test/agents/agents-dispatch.test.ts`, `agents-dispatch-remote.test.ts`, `agents-dispatch-pr-resolve.test.ts`, `agents-resume.test.ts`,
@@ -184,14 +188,14 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 ### Task 5: Hold and pill per account, in the server
 
 **Files:**
-- Modify: `server/src/orchestrator/usage-hold.util.ts`, `watchdog-state.service.ts` (:439-453), `orchestrator.controller.ts` :108, `orchestrator.module.ts`,
-  `server/src/agents/agents.module.ts`, `server/src/agents/dashboards/usage-hold.service.ts`, `server/src/agents/watchdog.service.ts` (:417-438, `visit`)
+- Modify: `server/src/orchestrator/usage-hold.util.ts`, `watchdog-state.service.ts` (:439-453), `orchestrator.controller.ts` :108,
+  `server/src/agents/dashboards/usage-hold.service.ts`, `server/src/agents/watchdog.service.ts` (:417-438, `visit`)
 - Docs: `docs/subsystems/api.md` :482, `board.md` :247, `.claude/rules/dispatch-watchdog.md`, `board.md` :204, `orchestrator.md`
 - Test: extend `test/dashboards/usage-hold.test.ts`, `test/watchdog/watchdog-sweep.test.ts`, `watchdog-state.test.ts`,
   `test/orchestrator/orchestrator-runs.test.ts`
 
 **Interfaces:**
-- Consumes: Task 3's `UsageService.read`, Task 2's `readDriverAccount` and `resume`'s third parameter, Task 1's `HomeAccountsService.list`, Task 4's file names
+- Consumes: Task 3's `UsageService.read`, Task 2's `readDriverAccount` and `resume`'s third parameter, Task 1's `HomeAccountsService.read` and `pickedAccountId`, Task 4's file names
 - Produces: `readHoldFiles(accountId: string | null, nowMs: number): UsageHold | null` — the later of the shared file and that account's; every
   `usage-hold*.json` for `null`. `UsageHoldService.current(nowMs, accountId: string | null)`. `WatchdogStateService` keeps the last sweep's meter per account,
   the default's id, and the hold it last applied to a run.
@@ -203,17 +207,17 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     reads in all (the sweep hands its answer to `resume()`) and one usage read.
   - Row unreadable: any hold holds the run, and with none the visit goes on to `resume()`. Row 404 or Unknown, each with the
     picked and the default account in opposite states: with B picked, A the default, A full → resumes; B full → held; nothing picked, A full → held.
-  - Nothing picked: the sweep reads the account list once, and the default's meter comes from today's two routes. With an account picked, the default's id is
+  - Nothing picked, one crashed run whose row names no account: the sweep reads the account list once, and the default's meter comes from today's two routes. With an account picked, the default's id is
     not looked up.
   - Fresh runs cost no row read. Spawning disabled: no outbound call at all, as today.
   - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the default's id never
     read, or read over 10 minutes ago → any hold; read → only the default's file and the shared one; B picked, B free, a crashed run on A held by the last sweep
     → A's hold; settings unreadable → any hold, status 200.
 - [ ] **Step 2: Run** the four suites — new cases fail.
-- [ ] **Step 3: Implement.** The route reads the pick through `DashboardsRepository.read()`. `OrchestratorModule` provides and exports that repository and
-  `AgentsModule` drops its own provider, the footing `WatchdogConfigRepository` has: the edge stays one way, and one instance registers the importer. The read
+- [ ] **Step 3: Implement.** The route reads the pick as `pickedAccountId((await settings.get('dashboards'))?.value)` through `SettingsRepository`, which
+  `OrchestratorModule` already has from `SettingsModule`. Nothing under `orchestrator/` may import from `agents/` (`test/guards/server-layering.test.ts`). The read
   decorates a display, so it degrades and never throws.
-- [ ] **Step 4: Run** the four suites, `test/guards/claude-rules.test.ts`, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
+- [ ] **Step 4: Run** the four suites, `test/guards/claude-rules.test.ts`, `test/guards/server-layering.test.ts`, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
 - [ ] **Step 5: Commit** `feat(watchdog): hold a run only for its own account's limit`
 
 ### Task 6: The select on the Home sheet
