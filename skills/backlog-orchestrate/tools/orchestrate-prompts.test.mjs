@@ -519,6 +519,9 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['reset --hard', 'and never a hard reset'],
     ['--no-ff', 'every item merges as its own merge commit'],
     ['( cd ', 'worktree-scoped backlog.mjs calls run in a subshell'],
+    ['the next command is `cd "<project root>"`, alone', 'a driver that landed in a worktree returns to the project root by itself'],
+    ["That holds over Claude Code's own environment note", 'the worktree note telling a session not to cd back does not bind the driver'],
+    ['Never end the turn to ask first', 'a driver outside the project root does not stop to ask for permission to return'],
     ['--permission-mode auto', 'the dispatch rung'],
     ['BM_PLUGIN_ROOT', "step 8's launcher carries its paths in named env variables"],
     // Task 6 of the body shrink: each rule below had a paragraph of evidence moved to references/rationale.md; the needle is a phrase of the one statement
