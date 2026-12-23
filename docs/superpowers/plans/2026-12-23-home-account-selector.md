@@ -19,12 +19,12 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 
 - Work only in `.worktrees/home-account-selector`, branch `feat/home-account-selector`. `pnpm install` first: the worktree has no `node_modules`. Never commit
   `pnpm-lock.yaml`.
-- Read before editing: `.claude/rules/dispatch-watchdog.md`, `orchestrator.md`, `board.md`, `skills.md`, `tick.md`, `tests.md`, `database.md`;
-  `.claude/DESIGN.md` for Task 6.
+- Read before editing: `.claude/rules/dispatch-watchdog.md`, `orchestrator.md`, `board.md`, `skills.md`, `tick.md`, `tests.md`, `database.md`, `items.md`,
+  `jira.md`; `.claude/DESIGN.md` for Task 6.
 - Copy, exactly:
   - hint `New sessions this board starts on Home run on this account.`
   - options `Studio Secondary · Max 5× · 5 h 15% · week 6%`, `Dashboard default · Studio Main`, `Dashboard default`
-  - options `Studio Secondary · no login`, `Studio Secondary · not found`
+  - options `Studio Secondary · no login`, `Studio Secondary · not found`; while the list loads, `Loading accounts…`
 - Errors, exactly: 400 `unknown account` · 400 `<name> has no login on this machine` · 400 `send account or accountId, not both` ·
   502 `cannot check the account: the dashboard did not answer` · a launch's dashboard 409 as `<name>: <the dashboard's sentence>`.
 - An account id is valid when it matches `^[A-Za-z0-9-]{1,64}$`. Anything else is a 400 `unknown account` in a body, dropped from a stored document, and never
@@ -49,7 +49,7 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 ### Task 1: Store the pick and list the accounts
 
 **Files:**
-- Create: `server/src/agents/dashboards/home-accounts.service.ts`
+- Create: `server/src/agents/dashboards/account-list.util.ts` (the one fetch of the route), `server/src/agents/dashboards/home-accounts.service.ts`
 - Modify: `shared/types.ts` (`HomeEntry` :3156, `DashboardsView` :3286, two new types), `server/src/agents/dashboards/dashboards-file.util.ts` (`normaliseHome`
   :135), `dashboards.service.ts` (`Machine` :27, `machinesOf`, `view`, `setHome` :248), `dashboards.controller.ts`, `server/src/agents/agents.module.ts`
 - Docs: `docs/subsystems/api.md`, `.claude/rules/dispatch-watchdog.md` (the settings shape at :143 and the outbound-read list at :166)
@@ -59,14 +59,18 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - `HomeAccount { id: string; name: string; plan: string | null; signedIn: boolean; fiveHourPct: number | null; weekPct: number | null }`
 - `HomeAccounts { accounts: HomeAccount[] | null; defaultId: string | null }`
 - `HomeEntry.accountId?: string`, `Machine.accountId: string | null` (always `null` on a remote), `DashboardsView['home'].accountId: string | null`
-- `HomeAccountsService.read(): Promise<{ kind: 'ok'; accounts: HomeAccount[]; defaultId: string | null } | { kind: 'absent' } | { kind: 'off' } | { kind: 'failed' }>`, where
-  `absent` is a 404 (a dashboard too old to have the route); `list(): Promise<HomeAccounts>` is its wire form, `accounts: null` for the last three. Neither throws. It depends on `readAgentsConfig()` only, so `DashboardsService` can inject it without a
-  cycle.
+- `fetchAccountList(cfg: AgentsConfig): Promise<AccountList>`, never throws, where `AccountList` is `{ kind: 'ok'; entries: AccountEntry[]; defaultId: string |
+  null }`, `{ kind: 'absent' }` (a 404: a dashboard too old for the route), `{ kind: 'off' }` or `{ kind: 'failed' }`
+- `AccountEntry { id: string; name: string; plan: string | null; signedIn: boolean; usageStatus: string | null; usage: unknown }` — `usage` stays as received,
+  because `UsageService`'s own window reader needs its `resetsAt`
+- `HomeAccountsService.read(): Promise<AccountList>` and `list(): Promise<HomeAccounts>`, its wire form: `accounts: null` for all but `ok`. It depends on
+  `readAgentsConfig()` only, so `DashboardsService` can inject it without a cycle.
 - `GET /api/dashboards/accounts` → `HomeAccounts`, always 200, unguarded like the other GETs
 
 - [ ] **Step 1: Write the failing tests**
-  - `list()`: two accounts map to the six fields, percentages from `usage.fiveHour.utilization` / `usage.sevenDay.utilization`, clamped to 0–100; the default's
-    id is kept; the upstream body's `email`-like and unknown keys are absent from the answer. `usage: null` gives both percentages `null`.
+  - `list()`: three accounts map to the six fields — A 44/69 on `Pro`, B 15/6 on `Max 5×` and the default, C without a login, in that order — percentages from
+    `usage.fiveHour.utilization` / `usage.sevenDay.utilization`, clamped to 0–100; the default's id is kept; the upstream body's `email`-like and unknown keys
+    are absent from the answer. `usage: null` gives both percentages `null`.
   - `list()` answers `{ accounts: null, defaultId: null }` for: BM_AGENTS off (and makes no request), a 404, a thrown fetch, a body without an `accounts` array,
     and a hang past 5 s (fake clock, as `dashboards-usage.test.ts` does it). An entry without a valid id or name is dropped, the rest stay.
   - Stored document: a valid `accountId` survives normalisation; `''`, a number and `../x` are dropped, and `account` beside them stays.
@@ -90,13 +94,16 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   `agents-stop.test.ts`, `test/orchestrator/orchestrator-start.test.ts`, `test/jira/agents-dispatch-jira.test.ts`, `test/server/outage.test.ts`
 
 **Interfaces:**
-- Consumes: `Machine.accountId`, `Machine.account`
-- Produces: `DashboardRow.accountUuid?: string` (set only for a string); a private helper on `AgentsService` that answers the picked `{ id, name } | null`, used
-  by every home launch
+- Consumes: `Machine.accountId`, `Machine.account`, `HomeAccountsService.read` (the name of an account that is not the picked one)
+- Produces: `DashboardRow.accountUuid?: string` (`shared/types.ts` :1295, set only for a valid id); `readDriverAccount(cfg: AgentsConfig, sessionId: string |
+  null): Promise<DriverAccount>` in `dashboard-sessions.util.ts`, never throws, `DriverAccount` being `{ kind: 'account'; id: string } | { kind: 'none' } | {
+  kind: 'failed'; error: unknown }`; `resume(project, origin, driver?: DriverAccount)`, which reads the row itself only when `driver` is absent or `failed`; a
+  private helper on `AgentsService` that answers the picked `{ id, name } | null`, used by every home launch
 
 - [ ] **Step 1: Write the failing tests** (picked = B, run's driver on A, so the two never coincide)
   - Nothing picked: the item, orchestrate, Jira, PR-resolve and stop bodies have no `account` key. The existing byte-exact body tests stay untouched and green.
-  - B picked: each of those five carries `account: B`. A remote launch never does. `openDesktop`'s body is unchanged.
+  - B picked: each of those five carries `account: B`, and so does an item launch into the desktop app. A remote launch never does. `openDesktop`'s body is
+    unchanged.
   - The dashboard answers 409 `account is not signed in`: the client gets 409 `<B's name>: account is not signed in`, after exactly one spawn call. Any other
     refusal is verbatim, as before: the prefix applies only to the five account sentences of the dashboard's `launchAccount` (`unknown account`, `account is not
     signed in`, `account folder holds another account`, `account does not share its sessions`, `launches cannot be recorded`).
@@ -104,12 +111,12 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     without the key → B, and no key when nothing is picked; a 500 from the row route → 502, no spawn, and the resume lock is free again (an immediate second
     resume is not `RESUME_LOCKED_CODE`).
   - A resume refused with one of the account sentences while on A names A by the dashboard's list, or says the sentence alone when the list cannot be read.
-  - Mongo down: item launch and orchestrate answer 503 with no spawn; Stop still posts its session, without `account`; a resume whose row
-    names A gets no refusal from this read.
+  - Mongo down: item launch and orchestrate answer 503 with no spawn; Stop still posts its session, without `account`; a files project's resume whose
+    row names A still goes out on A; one that needs the pick (no driver, and separately a 404) answers 503 with no spawn and a free resume lock.
 - [ ] **Step 2: Run** the eight suites; only new cases fail.
 - [ ] **Step 3: Implement.** Read the row inside `spawnResume`, after the lock: its `catch` already frees the lock. Where the caller resolved `Machine` already,
   use its `accountId` instead of a second store read.
-- [ ] **Step 4: Run** the eight suites plus `test/watchdog` and `pnpm run typecheck`, in parallel — pass.
+- [ ] **Step 4: Run** the eight suites plus `test/watchdog`, `test/guards/claude-rules.test.ts` and `pnpm run typecheck`, in parallel — pass.
 - [ ] **Step 5: Commit** `feat(agents): run Home launches on the picked account`
 
 ### Task 3: Read usage per account
@@ -121,9 +128,10 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   `dashboards-offers.test.ts`
 
 **Interfaces:**
-- Consumes: `Machine.accountId`
-- Produces: `UsageService.read(m: Machine, nowMs: number, accountId: string | null = m.accountId)` — `null` means the dashboard's default, read as today;
-  `UsageHoldService.homeFiveHour(nowMs: number, accountId: string | null = null)`; `GET /api/dashboards/usage?account=<id>`
+- Consumes: `Machine.accountId`, `fetchAccountList`, `AccountList`, `AccountEntry`
+- Produces: `UsageService.read(m: Machine, nowMs: number, accountId: string | null = m.accountId): Promise<{ usage; ageMs; listAbsent?: true }>` — `null` means
+  the dashboard's default, read as today; `listAbsent` is set only when an account was asked for and the list was `absent`, and `homeFiveHour` then reads the
+  default; `UsageHoldService.homeFiveHour(nowMs: number, accountId: string | null = null)`; `GET /api/dashboards/usage?account=<id>`
 
 - [ ] **Step 1: Write the failing tests** (A at 44/69, B at 15/6)
   - `read` with B asks `/api/accounts` and `/api/usage/profile?account=B`, never `/api/account`, and gives 15/6. With `null` it asks today's two routes.
@@ -135,16 +143,18 @@ implementer writes the assertions in the suite's own style, and may disagree wit
     `{ usage: null }`.
 - [ ] **Step 2: Run** `pnpm exec jest test/dashboards` — new cases fail.
 - [ ] **Step 3: Implement.** Cache and in-flight key: url plus account id, or url alone for the default. `fetchedAt` stays the time of this server's fetch.
-- [ ] **Step 4: Run** `pnpm exec jest test/dashboards` and typecheck — pass.
+- [ ] **Step 4: Run** `pnpm exec jest test/dashboards test/guards/claude-rules.test.ts` and typecheck — pass.
 - [ ] **Step 5: Commit** `feat(dashboards): read usage for the account the work runs on`
 
 ### Task 4: One hold file per account, in the tools
 
 **Files:**
 - Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs` (:5981-6095), `skills/backlog-tick/tools/tick.mjs` (`readUsageHoldTwin` :442, gate 3d :524)
-- Docs: `skills/backlog-orchestrate/references/usage-limit.md` (the file names; `A wrong hold`), `references/recovery.md` :123, `skills/backlog-tick/SKILL.md`
-  :55, `.claude/rules/orchestrator.md` :50, `skills.md` :70, `tick.md`, `docs/subsystems/skills.md` :313, `invariants.md` :89 and :181
-- Test: extend `skills/backlog-orchestrate/tools/orchestrate-limit.test.mjs`, `orchestrate-watch.test.mjs`, `skills/backlog-tick/tools/tick.test.mjs`
+- Docs: `skills/backlog-orchestrate/references/usage-limit.md` (the file names; `A wrong hold`; rebuild the stack before `plugin:sync`),
+  `references/recovery.md` :123, `skills/backlog-tick/SKILL.md` :55, `.claude/rules/orchestrator.md` :50, `skills.md` :70, `tick.md`,
+  `docs/subsystems/skills.md` :313, `invariants.md` :89 and :181
+- Test: extend `skills/backlog-orchestrate/tools/orchestrate-limit.test.mjs`, `orchestrate-watch.test.mjs`, `orchestrate-cleanup.test.mjs` (:560 reads the hold
+  file), `skills/backlog-tick/tools/tick.test.mjs`
 
 **Interfaces — Produces:**
 - `ownAccountUuid(env = process.env): string | null` in `orchestrate.mjs`, with a twin in `tick.mjs`: `oauthAccount.accountUuid` from
@@ -165,23 +175,23 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   - `tick decide` on A: held by A's file; not by B's; held by `usage-hold.json`; with both A's and the shared file the reason names the later `until`. No own
     account: any file holds.
   - `tick decide --max-usage 80` on A asks `/api/dashboards/usage?account=A`; without an own account it asks the bare path.
-- [ ] **Step 3: Run** the three suites side by side with `node scripts/test-tmpdir.mjs` as `test:skills` does, limited to these files — new cases fail.
+- [ ] **Step 3: Run** the four suites side by side with `node scripts/test-tmpdir.mjs` as `test:skills` does, limited to these files — new cases fail.
 - [ ] **Step 4: Implement**, then fix the prose: the driver decides from the item's own `limit.until` (`status --json`), not from a hold file it would have to
   name.
-- [ ] **Step 5: Run** the three suites and `orchestrate-prompts.test.mjs` — pass.
+- [ ] **Step 5: Run** the four suites and `orchestrate-prompts.test.mjs`, and `pnpm exec jest test/guards/claude-rules.test.ts` — pass.
 - [ ] **Step 6: Commit** `feat(orchestrate): keep one usage hold per Claude account`
 
 ### Task 5: Hold and pill per account, in the server
 
 **Files:**
-- Modify: `server/src/orchestrator/usage-hold.util.ts`, `watchdog-state.service.ts` (:439-453), `orchestrator.controller.ts` :108,
-  `server/src/agents/dashboards/usage-hold.service.ts`, `server/src/agents/watchdog.service.ts` (:417-438, `visit`)
+- Modify: `server/src/orchestrator/usage-hold.util.ts`, `watchdog-state.service.ts` (:439-453), `orchestrator.controller.ts` :108, `orchestrator.module.ts`,
+  `server/src/agents/agents.module.ts`, `server/src/agents/dashboards/usage-hold.service.ts`, `server/src/agents/watchdog.service.ts` (:417-438, `visit`)
 - Docs: `docs/subsystems/api.md` :482, `board.md` :247, `.claude/rules/dispatch-watchdog.md`, `board.md` :204, `orchestrator.md`
 - Test: extend `test/dashboards/usage-hold.test.ts`, `test/watchdog/watchdog-sweep.test.ts`, `watchdog-state.test.ts`,
   `test/orchestrator/orchestrator-runs.test.ts`
 
 **Interfaces:**
-- Consumes: Task 3's `UsageService.read`, Task 2's `DashboardRow.accountUuid`, Task 1's `HomeAccountsService.list`, Task 4's file names
+- Consumes: Task 3's `UsageService.read`, Task 2's `readDriverAccount` and `resume`'s third parameter, Task 1's `HomeAccountsService.list`, Task 4's file names
 - Produces: `readHoldFiles(accountId: string | null, nowMs: number): UsageHold | null` — the later of the shared file and that account's; every
   `usage-hold*.json` for `null`. `UsageHoldService.current(nowMs, accountId: string | null)`. `WatchdogStateService` keeps the last sweep's meter per account,
   the default's id, and the hold it last applied to a run.
@@ -189,16 +199,21 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 - [ ] **Step 1: Write the failing tests**
   - `readHoldFiles`: A's file does not hold B; the shared file holds both; the later wins; `null` reads all; a temp file (leading dot) and
     `usage-hold-../x.json`-like names are ignored; a missing directory is no hold.
-  - Sweep with crashed runs on A and B, A at 100%, B at 15%: A gets one `held` line and no spawn, B resumes. Two runs on A cost two row reads and one usage
-    read.
-  - Row unreadable: any hold holds the run, and with none the visit goes on to `resume()`. Row 404 or Unknown: judged by the picked account, or the default's.
-  - Nothing picked: the sweep reads the account list once, and the default's meter comes from today's two routes. A picked account needs no list read for that.
+  - Sweep with crashed runs on A and B, A at 100%, B at 15%: A gets one `held` line and no spawn, B resumes. Two crashed runs on A, neither held, cost two row
+    reads in all (the sweep hands its answer to `resume()`) and one usage read.
+  - Row unreadable: any hold holds the run, and with none the visit goes on to `resume()`. Row 404 or Unknown, each with the
+    picked and the default account in opposite states: with B picked, A the default, A full → resumes; B full → held; nothing picked, A full → held.
+  - Nothing picked: the sweep reads the account list once, and the default's meter comes from today's two routes. With an account picked, the default's id is
+    not looked up.
   - Fresh runs cost no row read. Spawning disabled: no outbound call at all, as today.
-  - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the
-    default's id never read, or read over 10 minutes ago → any hold; read → only the default's file and the shared one; B picked, B free, a crashed run on A held by the last sweep → A's hold; settings unreadable → any hold, status 200.
+  - Runs route, still without a dashboard call: B picked and A held → `usageHold: null`; A picked → A's hold; `Dashboard default` with the default's id never
+    read, or read over 10 minutes ago → any hold; read → only the default's file and the shared one; B picked, B free, a crashed run on A held by the last sweep
+    → A's hold; settings unreadable → any hold, status 200.
 - [ ] **Step 2: Run** the four suites — new cases fail.
-- [ ] **Step 3: Implement.** The route's settings read decorates a display, so it degrades and never throws.
-- [ ] **Step 4: Run** the four suites, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
+- [ ] **Step 3: Implement.** The route reads the pick through `DashboardsRepository.read()`. `OrchestratorModule` provides and exports that repository and
+  `AgentsModule` drops its own provider, the footing `WatchdogConfigRepository` has: the edge stays one way, and one instance registers the importer. The read
+  decorates a display, so it degrades and never throws.
+- [ ] **Step 4: Run** the four suites, `test/guards/claude-rules.test.ts`, every hit of `grep -l usageHold test/ -r`, and typecheck, in parallel — pass.
 - [ ] **Step 5: Commit** `feat(watchdog): hold a run only for its own account's limit`
 
 ### Task 6: The select on the Home sheet
@@ -206,7 +221,7 @@ implementer writes the assertions in the suite's own style, and may disagree wit
 **Files:**
 - Create: `client/src/lib/home-accounts.ts`
 - Modify: `client/src/components/settings/DashboardSheet.tsx` (`HomePatch` :45, `HomeSheet` :82), `DashboardsPage.tsx`, `client/src/components/ui/Select.tsx`
-  (an option may be `disabled`), the client API module that holds the `/api/dashboards` calls, `styles.css` only if the field needs it
+  (an option may be `disabled`), `client/src/lib/dashboards.ts`, `styles.css` only if the field needs it
 - Docs: `docs/subsystems/board.md`, `.claude/rules/board.md`, `.claude/DESIGN.md` if `Select`'s entry describes its options
 - Test: create `test/settings/home-accounts.test.ts`; extend `test/settings/settings-dashboards.test.tsx`
 
@@ -216,10 +231,10 @@ implementer writes the assertions in the suite's own style, and may disagree wit
   | null` — `null` means "draw the text field". The default's value is `''`. `HomePatch` sends `account` in text mode, or `accountId` only when it changed.
 
 - [ ] **Step 1: Write the failing tests**
-  - Labels: the six copy strings above; plan missing → `Studio Secondary · 5 h 15% · week 6%`; no percentages → `Studio Secondary · Max 5×`; 87.4 prints `87%`
-    as `usagePercent` does.
-  - `null` for: fewer than two accounts, `accounts: null`, each with nothing stored. With an account stored, both give the default and that account; with `accounts:
-    null` it reads by its stored name alone, never `not found`.
+  - Labels: the five option strings above, and `Studio Secondary` alone for a stored one when the list could not be read; plan missing → `Studio Secondary · 5 h
+    15% · week 6%`; no percentages → `Studio Secondary · Max 5×`; 87.4 prints `87%` as `usagePercent` does.
+  - `null` for: fewer than two accounts, `accounts: null`, each with nothing stored. With an account stored, both give the default and that account; with
+    `accounts: null` it reads by its stored name alone, never `not found`.
   - A stored account without a login is selected and disabled; a stored unlisted one is `not found`, selected, and named by the stored label, or by its id if
     there is none.
   - Sheet: picking B and Save posts `accountId: B` and no `account`; changing only the label posts neither; `Dashboard default` posts `accountId: null`; a 400
