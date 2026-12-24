@@ -589,7 +589,11 @@ controls, the dispatch status line for Home (setup steps under it while it is un
 list. The facts list is where the account lives — the account pill is the `Account` fact, not the head's — and it is two kinds: Home draws three, `Dashboard`
 (its URL and the `BM_AGENTS_URL` pill), `Account` and `Token`; a remote draws five, adding `Board` and `Machine name` (the claim's `host`) between the URL and
 the account, and its `Token` is `BM_AGENTS_TOKEN_<NAME>`. `Token` is the variable's NAME and `✓ set`, or the not-set sentence — never a value, and never drawn
-as a fault. Add and Edit open `DashboardSheet` (§8.7); Remove stays an inline `Confirm` in place of the detail head's controls. The list and the detail draw
+as a fault. Every machine but Home has an on/off `Switch` named `Use <name>`, first among the head's controls: a raised control for a state, before the chips
+that act. Off, the list row gains an `off` pill beside the account's, its dot goes quiet and its meters go; the detail's status line reads `turned off — not
+contacted, and not offered for launches`, the usage block is not drawn at all, and the pills and facts stay, because they are still what is stored. The word is
+on the row only — in the head the switch already says it.
+Add and Edit open `DashboardSheet` (§8.7); Remove stays an inline `Confirm` in place of the detail head's controls. The list and the detail draw
 from the file's answer at once; the dots, meters and usage area wait on the separate health-and-usage read and say `checking…` until it lands, so a dead remote
 can never hold the config. The page folds to one column at 1100 px — the list above the detail, the three strategies stacked — and its CSS is own `.dash-page*`
 classes only, so no `.ui-*` primitive is restyled from here (guard 7).
