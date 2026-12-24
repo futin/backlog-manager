@@ -1215,14 +1215,13 @@ describe('GitlabPollerService — a 200 that is not JSON (#865)', () => {
     h.fake.seed(MS, 'opened', [rawMr(412, { source_branch: 'feature/TIMIFY-1-x' })]);
     const before = (await boot(h)).jiraProjects.TIMIFY[0];
     expect(before).toMatchObject({ failed: false });
-    const mrs = Object.values((await h.svc.payload()).mrs).flat();
-    expect(mrs.map((m) => m.iid)).toEqual([412]);
+    expect((await h.svc.payload()).mrs.map((m) => m.iid)).toEqual([412]);
 
     h.clock.now = T0 + POLL_MS;
     h.fake.script.set(listPath(MS), { status: 200, raw: '<html>sign in</html>' });
     await h.svc.tick();
     const after = await h.svc.payload();
     expect(after.jiraProjects.TIMIFY[0]).toMatchObject({ failed: true, polledAt: before.polledAt });
-    expect(Object.values(after.mrs).flat().map((m) => m.iid)).toEqual([412]);
+    expect(after.mrs.map((m) => m.iid)).toEqual([412]);
   });
 });

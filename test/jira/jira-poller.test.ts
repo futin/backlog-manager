@@ -2110,10 +2110,11 @@ describe('a 200 that is not JSON (#865)', () => {
     expect(before?.issues.length).toBeGreaterThan(0);
 
     now = T0 + 60_000;
+    const swept = searches().length;
     fake.failNext = ({ url }) => (isSearch(url) ? { status: 200, raw: '<html>sign in</html>' } : null);
     await poller.tick();
     const after = await poller.boardIssues(B1);
-    expect(searches().length).toBeGreaterThan(1);
+    expect(searches().length).toBeGreaterThan(swept);
     expect(after?.issues).toEqual(before?.issues);
     expect(after?.polledAt).toBe(before?.polledAt);
     expect(await poller.status()).toMatchObject({ access: 'unreachable', detail: 'Jira answered 200 with a body that could not be read' });

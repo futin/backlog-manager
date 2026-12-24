@@ -34,7 +34,8 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /**
  * One response, normalised. `status` is `0` for no HTTP answer (transport failure, deadline), for a refused 3xx — in which case `message` is
- * `redirect refused (<code>)` — and for a 2xx whose body is not JSON (#865): every call here is a read, and one that cannot be read did not succeed.
+ * `redirect refused (<code>)` — and for a 2xx whose non-empty body is not JSON (#865): every call here is a read, and one that cannot be read did not
+ * succeed. An empty 2xx body is a success with `data: null`, and the JSON's shape is not checked here.
  * `message` for a non-2xx is GitLab's `message`/`error` field when it sent one, else `null`; `retryAfter` is seconds.
  */
 export interface GitlabResponse<T> {

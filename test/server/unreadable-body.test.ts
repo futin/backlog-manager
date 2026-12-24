@@ -6,8 +6,9 @@ import { GithubClient } from '../../server/src/tracker/github.client';
  * A read whose body cannot be read did not succeed (#865). A `200` that breaks off, or that carries a proxy's HTML page, used to reach every caller as a
  * success with no data: the tracker poller stored its ETag and got `304`s over an empty cache for as long as the listing held still, and a Jira board was
  * replaced by an empty list. Each client answers the rule once, where it reads the body — `status: 0`, the transport failure every caller already handles.
+ * An EMPTY body is not unreadable: it is a success with no data, except on a GitHub list, which has to be an array.
  *
- * The table is held to the CLASSES: every own method of each client must be named below, as a read, a write or a method that answers no response, so a read
+ * The table is held to the CLASSES: every own method of each client must be named below, as a read, an exception or a method that answers no response, so a read
  * added later fails the first case until it is listed here — and, once listed, is run over an unreadable body like the rest.
  */
 
@@ -31,8 +32,10 @@ interface Row<C> {
   prototype: object;
   make: (impl: typeof fetch) => C;
   reads: Record<string, (c: C) => Promise<Answer>>;
-  /** Each with why an unreadable 2xx keeps its status. */
-  writes: Record<string, { why: string; call: (c: C) => Promise<Answer> }>;
+  /** The writes, and GitHub's GraphQL, which is a POST even for a query. Each with why an unreadable 2xx keeps its status. */
+  keeps: Record<string, { why: string; call: (c: C) => Promise<Answer> }>;
+  /** The reads whose client checks that the answer is an array, so that an empty body fails them too. */
+  lists: string[];
   /** Methods that are not a request of their own: the private request path and the bookkeeping. */
   internal: string[];
 }
@@ -57,8 +60,11 @@ const GITHUB: Row<GithubClient> = {
     collaboratorPermission: (c) => c.collaboratorPermission(REPO, 'futin', TOKEN),
     issueComments: (c) => c.issueComments(REPO, 1, TOKEN)
   },
-  writes: {
-    graphql: { why: 'a POST that may be a mutation; every caller null-checks its data', call: (c) => c.graphql('query { viewer { login } }', {}, TOKEN) },
+  keeps: {
+    graphql: {
+      why: 'a POST that may be a mutation, so a query keeps it too; its callers check error',
+      call: (c) => c.graphql('query { viewer { login } }', {}, TOKEN)
+    },
     createLabel: { why: LANDED, call: (c) => c.createLabel(REPO, { name: 'n', color: 'fff', description: 'd' }, TOKEN) },
     createIssue: { why: LANDED, call: (c) => c.createIssue(REPO, { title: 't', body: 'b', labels: [] }, TOKEN) },
     updateIssue: { why: LANDED, call: (c) => c.updateIssue(REPO, 1, { state: 'closed' }, TOKEN) },
@@ -70,6 +76,7 @@ const GITHUB: Row<GithubClient> = {
     mergePull: { why: LANDED, call: (c) => c.mergePull(REPO, 1, { merge_method: 'squash', sha: SHA }, TOKEN) },
     updatePullBranch: { why: LANDED, call: (c) => c.updatePullBranch(REPO, 1, SHA, TOKEN) }
   },
+  lists: ['issues', 'comments', 'labels', 'issueComments', 'page'],
   internal: ['rate', 'graphqlRate', 'callStats', 'list', 'request', 'exchange', 'record', 'tally']
 };
 
@@ -93,11 +100,12 @@ const JIRA: Row<JiraClient> = {
     parseJql: (c) => c.parseJql(AUTH, 'key = "PAY-1"'),
     approximateCount: (c) => c.approximateCount(AUTH, 'key = "PAY-1"')
   },
-  writes: {
+  keeps: {
     assign: { why: LANDED, call: (c) => c.assign(AUTH, 'PAY-1', 'acc-1') },
     transition: { why: LANDED, call: (c) => c.transition(AUTH, 'PAY-1', '31') },
     addComment: { why: LANDED, call: (c) => c.addComment(AUTH, 'PAY-1', { type: 'doc', version: 1, content: [] }) }
   },
+  lists: [],
   internal: ['calls', 'takeCalls', 'request']
 };
 
@@ -111,11 +119,12 @@ const GITLAB: Row<GitlabClient> = {
     mergeRequest: (c) => c.mergeRequest(SITE, 'tok', 'a/b', 1),
     mergeRequestDiscussions: (c) => c.mergeRequestDiscussions(SITE, 'tok', 'a/b', 1, 1)
   },
-  writes: {},
+  keeps: {},
+  lists: [],
   internal: ['request']
 };
 
-const html = (status: number): typeof fetch => (async () => new Response('<html>sign in</html>', { status })) as unknown as typeof fetch;
+const html = (status: number, text = '<html>sign in</html>'): typeof fetch => (async () => new Response(text, { status })) as unknown as typeof fetch;
 const brokenOff = (async () => ({
   status: 200,
   ok: true,
@@ -128,7 +137,7 @@ function suite<C>(row: Row<C>): void {
   describe(`${row.name}Client`, () => {
     it('has every one of its methods in the table', () => {
       const own = Object.getOwnPropertyNames(row.prototype).filter((n) => n !== 'constructor');
-      expect([...Object.keys(row.reads), ...Object.keys(row.writes), ...row.internal].sort()).toEqual(own.sort());
+      expect([...Object.keys(row.reads), ...Object.keys(row.keeps), ...row.internal].sort()).toEqual(own.sort());
     });
 
     it.each(Object.keys(row.reads))('%s: a 200 that is not JSON is status 0, and says so', async (name) => {
@@ -144,13 +153,17 @@ function suite<C>(row: Row<C>): void {
       expect(res.data).toBeNull();
     });
 
+    it.each(Object.keys(row.reads).filter((name) => !row.lists.includes(name)))('%s: a 200 with an empty body is a success with no data', async (name) => {
+      expect(await row.reads[name](row.make(html(200, '')))).toMatchObject({ status: 200, data: null });
+    });
+
     it.each(Object.keys(row.reads))('%s: a 502 that is not JSON keeps its status', async (name) => {
       expect((await row.reads[name](row.make(html(502)))).status).toBe(502);
     });
 
-    const writes = Object.entries(row.writes).map(([name, w]) => [name, w.why, w.call] as const);
-    if (writes.length > 0) {
-      it.each(writes)('%s keeps the 201 of a body that is not JSON: %s', async (_name, _why, call) => {
+    const keeps = Object.entries(row.keeps).map(([name, w]) => [name, w.why, w.call] as const);
+    if (keeps.length > 0) {
+      it.each(keeps)('%s keeps the 201 of a body that is not JSON: %s', async (_name, _why, call) => {
         const res = await call(row.make(html(201)));
         expect(res.status).toBe(201);
         expect(res.data).toBeNull();
@@ -174,7 +187,7 @@ describe('what an unreadable GitHub read still carries', () => {
     expect(client.rate.remaining).toBe(4999);
   });
 
-  it.each(['issues', 'comments', 'labels', 'issueComments', 'page'])('%s: a JSON body that is not a list is unreadable, an empty list is not', async (name) => {
+  it.each(GITHUB.lists)('%s: a JSON body that is not a list, or no body, is unreadable, and an empty list is not', async (name) => {
     const answer = (body: string): typeof fetch => (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
     const read = GITHUB.reads[name];
     expect(await read(new GithubClient(answer('{"message":"hello"}')))).toMatchObject({
@@ -182,6 +195,7 @@ describe('what an unreadable GitHub read still carries', () => {
       data: null,
       error: 'GitHub answered 200 with a body that could not be read'
     });
+    expect(await read(new GithubClient(answer('')))).toMatchObject({ status: 0, data: null });
     expect(await read(new GithubClient(answer('[]')))).toMatchObject({ status: 200, data: [], error: null });
   });
 });

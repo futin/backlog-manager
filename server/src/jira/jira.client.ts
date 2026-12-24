@@ -18,8 +18,8 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage } from '../
  *    what lets the server turn a hostname into the gateway path without a credential in that first request. It is not a validation of the site — the
  *    operator's own configuration names it, and `myselfAtSite` later sends credentials to it by design. It carries no `authorization` header at all.
  * 3. **The token sits in one header and nowhere else.** `authorization: Basic base64(email:token)` is built in one place (`headers`), never logged, never in
- *    a URL, never in an error message — a `message` here is Jira's own sentence or the transport error's, neither of which can contain it. The call log a test
- *    reads (`FakeJira.calls`) is how the suite proves it (§10).
+ *    a URL, never in an error message — a `message` here is Jira's own sentence, the transport error's or this file's, none of which can contain it. The
+ *    call log a test reads (`FakeJira.calls`) is how the suite proves it (§10).
  * 4. **Calls are counted here**, at the one place every request passes, so the board chip's CALLS meter (§6) cannot disagree with what was actually sent:
  *    `tenantInfo` and the boot probe count like any other, and `takeCalls()` returns and resets so the poller can report a per-tick figure.
  *
@@ -43,15 +43,16 @@ export interface JiraAuth {
 }
 
 /**
- * One response, normalised. `data` is `null` for an empty body (a 204), for any non-2xx, and for a WRITE's 2xx whose body is not JSON. A READ's 2xx whose
- * body is not JSON is `status: 0` (#865): it did not succeed, and read as a success it emptied a board and told the mention reply its comment never landed.
+ * One response, normalised. `data` is `null` for an empty body (a 204, or a 200 with none), for any non-2xx, and for a WRITE's 2xx whose body is not JSON. A
+ * READ's 2xx whose non-empty body is not JSON is `status: 0` (#865): it did not succeed, and read as a success it emptied a board and told the mention reply
+ * its comment never landed.
  */
 export interface JiraResponse<T> {
-  /** HTTP status, or `0` for a transport failure, a timeout, or a read answered 2xx with a body that is not JSON. */
+  /** HTTP status, or `0` for a transport failure, a timeout, or a read answered 2xx with a non-empty body that is not JSON. */
   status: number;
   data: T | null;
-  /** Jira's own sentence for a failure (`errorMessages`, then `errors`), `Jira answered <status>` when it sent none, the transport error's text for `0`;
-   *  `null` on a success. */
+  /** Jira's own sentence for a failure (`errorMessages`, then `errors`), `Jira answered <status>` when it sent none; for `0` the transport error's
+   *  text, or this client's own sentence for an unreadable read; `null` on a success. */
   message: string | null;
   /** `Retry-After` in seconds, when the response carried one. */
   retryAfter: number | null;
@@ -225,8 +226,9 @@ export class JiraClient {
    * The one place a request is made: counts it, builds its headers (rule 3), puts a deadline on it, and turns whatever happened into a `JiraResponse`.
    * `auth: null` is `tenantInfo`'s — no `authorization` header at all.
    *
-   * `kind` decides only what a 2xx whose body is not JSON means (#865). It is said by the caller rather than read off the method, because `search`, the count
-   * and the JQL check are reads sent as POSTs. A `write` keeps its status — it landed, whatever its body looks like, and `0` would invite a second one.
+   * `kind` decides only what a 2xx whose non-empty body is not JSON means (#865). It is said by the caller rather than read off the method, because `search`,
+   * the count and the JQL check are reads sent as POSTs. A `write` keeps its status — it landed, and `0` would invite a second one. A body that breaks off
+   * is the transport failure below for both kinds, so a write can still answer `0` after landing.
    */
   private async request<T>(method: string, url: string, auth: JiraAuth | null, body?: unknown, kind: 'read' | 'write' = 'read'): Promise<JiraResponse<T>> {
     this.callCount += 1;

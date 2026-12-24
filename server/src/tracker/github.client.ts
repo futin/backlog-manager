@@ -29,7 +29,8 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage, type Deadl
  *    exception a request handler should turn into a 500. A transport failure —
  *    DNS, a dropped socket, a deadline (rule 4) — is the one exception and it
  *    is caught here too, surfacing as `status: 0` with the message in `error`.
- *    So does a READ whose 2xx body cannot be read (`unreadable`, #865): it did not succeed, and no caller has to notice that for itself.
+ *    So does a GET whose 2xx body cannot be read (`unreadable`, #865): it did not succeed, and no caller has to notice that for itself.
+ *    A GraphQL query is a POST and keeps its status, with `data: null` and `error` set, which its callers check.
  * 4. **Every call carries a deadline** (#584) — `GITHUB_TIMEOUT_MS`, a
  *    `setTimeout` plus an `AbortController` raced against the call and its
  *    body read, the Jira and GitLab clients' shape and for their reason: not
@@ -72,7 +73,7 @@ export interface RateLimit {
  * and for any status the caller is expected to branch on rather than read.
  */
 export interface GithubResponse<T> {
-  /** HTTP status, or `0` for a transport failure — and for a read answered 2xx with a body that could not be read (`unreadable`). */
+  /** HTTP status, or `0` for a transport failure — and for a GET answered 2xx with a body that could not be read (`unreadable`). */
   status: number;
   data: T | null;
   etag: string | null;
@@ -558,7 +559,8 @@ export class GithubClient {
     }
 
     // A read answered 2xx is only as good as its body. A write is not: a POST or a PATCH that answered 2xx has landed whatever its body looks like, and
-    // `status: 0` would invite a second one — so a write keeps its status with `data: null`, and its callers check for that. GraphQL is a POST, so it too.
+    // `status: 0` would invite a second one — so a write keeps its status with `data: null`, and its callers check for that. GraphQL is a
+    // POST, so its queries keep theirs too.
     const read = res.ok && (init.method ?? 'GET') === 'GET';
 
     let data: T | null = null;
@@ -727,7 +729,7 @@ function refusal<T>(error: string, rate: RateLimit): GithubResponse<T> {
 }
 
 /**
- * A READ answered 2xx with a body that broke off or did not parse (#865): the transport failure a timeout is, because the read did not succeed. `etag: null`
+ * A GET answered 2xx with a body that broke off or did not parse (#865): the transport failure a timeout is, because the read did not succeed. `etag: null`
  * is the half that matters most — an ETag kept from an answer nobody could read earns a `304` over the cache that answer never filled.
  */
 function unreadable<T>(status: number, rate: RateLimit): GithubResponse<T> {

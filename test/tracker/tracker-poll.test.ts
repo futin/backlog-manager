@@ -689,9 +689,9 @@ describe('the label bootstrap', () => {
       ['/issues?', { status: 200, body: [] }],
       // A 200 carrying valid JSON that is not the array the endpoint
       // documents. A `TypeError` here would end the whole sweep (and, before
-      // #822's `PollChain`, the poll loop) rather than costing one read — so
-      // the read is guarded by `Array.isArray`, like every other
-      // list read in the file, and the repo stays `ok` rather than blowing up.
+      // #822's `PollChain`, the poll loop) rather than costing one read. The
+      // client answers `status: 0` for it (`GithubClient.list`, #865), so the
+      // label read is skipped and the repo stays `ok`.
       ['GET /labels', { status: 200, body: { message: 'not a list' } }]
     ]);
     await expect(p.tick()).resolves.toBeUndefined();
@@ -1003,8 +1003,8 @@ describe('a 200 whose body cannot be read', () => {
         '/issues/comments?',
         (n): Canned => (n === 1 ? { status: 200, body: [first], headers: { etag: 'W/"c1"' } } : n === 2 ? bad : { status: 200, body: [moved], headers: { etag: 'W/"c3"' } })
       ],
-      // The per-issue reconcile answers whatever the repo-wide stream last held, so only that stream decides these cases.
-      ['/issues/1/comments', (n): Canned => ({ status: 200, body: [n === 1 ? first : moved] })],
+      // The per-issue reconcile reads the claim once and answers `304` after that, so only the repo-wide stream can move it.
+      ['/issues/1/comments', (n): Canned => (n === 1 ? { status: 200, body: [first], headers: { etag: 'W/"i1"' } } : { status: 304 })],
       ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
       ['/labels', LABELS_PRESENT]
     ]);
@@ -1043,6 +1043,23 @@ describe('a 200 whose body cannot be read', () => {
     expect((await p.summary('futin/x')).access).toBe('error');
     await p.tick();
     expect(reads(calls)[2].headers['if-none-match']).toBe('W/"whole"');
+    p.disarm();
+  });
+
+  it.each([
+    ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
+    ['comments', '/issues/comments?', commentReads, []]
+  ] as const)('%s: both pages land, and the stored ETag is page 1’s, the URL the next tick asks for', async (_name, rule, reads, rows) => {
+    const page2 = 'https://api.github.com/repositories/1/rows?page=2';
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 200, body: [], headers: { etag: 'W/"page-2"' } }],
+      [rule, { status: 200, body: rows, headers: { etag: 'W/"page-1"', link: `<${page2}>; rel="next"` } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect(calls.some((c) => c.url === page2)).toBe(true);
+    expect(reads(calls)[1].headers['if-none-match']).toBe('W/"page-1"');
     p.disarm();
   });
 

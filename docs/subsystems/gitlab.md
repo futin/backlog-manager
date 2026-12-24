@@ -70,13 +70,15 @@ request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` b
 problem line); a failed detail read keeps that MR's last pipeline, and a failed review read keeps its last good review flagged `failed`. One 429 stores one
 `retryAt` (`Retry-After`, else `GITLAB_RATE_LIMIT_DEFAULT_MS`),
 expired where it is read. A refused token stops a sweep before any project is asked, so while the state is `rejected`, `payload()` marks every project never
-read as `failed` too — its tickets read "could not be read", not "not read yet" (spec §7.2).
+read as `failed` too — its tickets read "could not be read", not "not read yet" (spec §7.2). A 2xx whose non-empty body is not JSON is a failed read; an empty
+body, or JSON of another shape, is not (#865): it reads as no MRs, no pipeline or no discussions, and replaces what was kept.
 
 **Identity** (`GET /user`) is asked at bootstrap and whenever the SHA-256 fingerprint of (site, token) changes, independent of arming, so a refused token
 shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an unanswered identity is retried after `GITLAB_IDENTITY_RETRY_MS`.
 
 **State**, in precedence: `unconfigured`; `checking` (identity not answered for this pair); `rejected` (401/403 on `/user`); `unreachable` (no answer, a
-5xx, a refused redirect or a 2xx whose body is not JSON, from the identity or the last sweep); then `idle` with zero mapped projects, else `connected`.
+5xx, a refused redirect or a 2xx whose non-empty body is not JSON, from the identity or the last sweep); then `idle` with zero mapped projects, else
+`connected`.
 
 ## CodeRabbit review state
 

@@ -127,7 +127,8 @@ once, by `jiraHttpError`, to a body `{ error, access?, retryAt? }`:
 | 404                    | 404  | `issue not found`                           |
 | any other status       | 502  | `Jira answered <status>`                    |
 
-A read answered 2xx with a body that is not JSON is a `0` too (#865), so it lands in the transport row; a write keeps its status.
+A read answered 2xx with a non-empty body that is not JSON is a `0` too (#865), so it lands in the transport row; a write answered that way keeps its status. An
+empty body is a success with no data, for either.
 
 Only a 401 (which resets `me` and restarts the boot retry) and a 429 (which opens the window) met on a ROUTE move the site-level `access`; anything else
 answers its mapping and leaves `access` to the sweep. A read inside an open 429 window is refused with the same 503 and the STORED `retryAt`, and no call is
