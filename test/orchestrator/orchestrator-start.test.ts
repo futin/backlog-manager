@@ -7,7 +7,7 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
-import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
+import { ACCOUNT_A, ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
@@ -384,6 +384,15 @@ describe('POST /api/agents/orchestrate', () => {
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
   });
 
+  it('409s an orchestrate on a second entry of this machine while a run of the project is live on Home (characterisation)', async () => {
+    await readyStore(app, 'dashboards', { dashboards: [{ name: 'S', url: 'http://dash.test:4173' }] });
+    const sent = stubDashboard();
+    writeRun({ ...fixture, project: projectPath, updatedAt: new Date().toISOString() });
+    const res = await post({ project: projectPath, machine: 'S' }).expect(409);
+    expect(res.body.error).toBe(`a run is already in progress for this project (${fixture.runId})`);
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
   // --- Fix round 2: the lock 409 alone carries a machine-readable code -----
   // The case just above already proves the human-readable `error` string;
   // this is the one this whole fix round exists for — OrchestrateSheet's
@@ -494,6 +503,22 @@ describe('POST /api/agents/orchestrate', () => {
       await until(() => dash.spawns() === 2);
       dash.gates[1].resolve(spawned('sess-2'));
       expect((await retry).status).toBe(201);
+    });
+
+    // Home and a second entry of this machine are one machine, one checkout and one `orchestrate.mjs init`: the reservation is Home's for both.
+    it('refuses a concurrent orchestrate on a second entry of this machine while Home is mid-spawn, and spawns once', async () => {
+      await readyStore(app, 'dashboards', { dashboards: [{ name: 'S', url: 'http://dash.test:4173' }] });
+      const dash = holdDashboard();
+      const first = post({ project: projectPath }).then((r) => r);
+      await until(() => dash.spawns() === 1);
+      const res = await post({ project: projectPath, machine: 'S' }).expect(409);
+      expect(res.body).toEqual({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE });
+      expect(dash.spawns()).toBe(1);
+      dash.gates[0].resolve(spawned('sess-1'));
+      expect((await first).status).toBe(201);
+      // Characterisation: once the spawn answered, Home's starting mark refuses the entry too.
+      expect((await post({ project: projectPath, machine: 'S' }).expect(409)).body.code).toBe(RUN_IN_PROGRESS_CODE);
+      expect(dash.spawns()).toBe(1);
     });
 
     it('is per project: concurrent orchestrates for two different projects both reach the spawn', async () => {
@@ -977,6 +1002,18 @@ describe('POST /api/agents/orchestrate on the picked Home account', () => {
     const sent = stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } });
     await post().expect(409, { error: 'Studio Secondary: account is not signed in' });
     expect(spawnBodies(sent)).toHaveLength(1);
+  });
+
+  // Characterisation: a second entry of this machine launches as Home does — Home's merge modes included — on its own account.
+  it.each(['merge', 'branch'])("starts a %s run on a second entry of this machine with the entry's account", async (mergeMode) => {
+    await readyStore(app, 'dashboards', {
+      home: { account: 'Studio Main', accountId: ACCOUNT_A },
+      dashboards: [{ name: 'S', url: 'http://dash.test:4173', accountId: ACCOUNT_B, account: 'Studio Secondary' }]
+    });
+    const sent = stubDashboard();
+    await request(app.getHttpServer()).post('/api/agents/orchestrate').send({ project: projectPath, machine: 'S', mergeMode }).expect(201);
+    expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+    expect(sent.filter((s) => s.url.endsWith('/api/spawn')).map((s) => s.url)).toEqual(['http://dash.test:4173/api/spawn']);
   });
 
   it('503s with no spawn while Mongo is down', async () => {

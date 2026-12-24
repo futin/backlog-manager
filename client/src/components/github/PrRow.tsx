@@ -233,7 +233,8 @@ function PrOrigin({ origin, dashboards }: { origin: NonNullable<PullRequestRow['
     );
   }
   const base = target.kind === 'home' ? settings.linkBase : target.linkBase;
-  const labelled = target.kind === 'remote' || (dashboards !== null && dashboards.dashboards.length > 0);
+  // Labelled once another machine exists to tell it from; a second entry of this machine is not one (`resolveOrigin` skips it the same way).
+  const labelled = target.kind === 'remote' || (dashboards !== null && dashboards.dashboards.some((d) => !d.local));
   return (
     <span className="prs-origin">
       <a className="prs-textlink" href={sessionUrl(base, origin.session)} target="_blank" rel="noreferrer">

@@ -162,7 +162,8 @@ export function DashboardsPage() {
       id,
       label: remote === null ? view.home.label : remote.name,
       order: at + 1,
-      home: remote === null,
+      // A second entry of this machine wears Home's `this machine` pill: the list says where a machine is, and it is here.
+      home: remote === null || remote.local,
       account: remote === null ? view.home.account : (remote.account ?? null),
       tone: dispatchDotTone(health) ?? undefined,
       usage: statusFor(machines, id)?.usage ?? null
@@ -320,6 +321,7 @@ export function DashboardsPage() {
         <DashboardSheet
           kind="remote"
           initial={editing.kind === 'edit' ? (remotes.get(editing.name) as Remote) : null}
+          homeUrl={view.home.url}
           taken={view.dashboards.map((d) => d.name).filter((n) => editing.kind !== 'edit' || n !== editing.name)}
           busy={busy}
           onClose={closeForm}
