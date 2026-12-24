@@ -13,6 +13,7 @@ import { executeHeldBlock } from './execute-held.util';
 import { UNQUEUE_BUDGET_MS, withinBudget } from './unqueue-budget.util';
 import { machineChoiceBlock, remoteDefaultModel, remoteGateBlock } from './machine-choice.util';
 import { DashboardStatusService } from './dashboard-status.service';
+import { HOME_ID } from './dashboards/dashboards-file.util';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
 import { HomeAccountsService } from './dashboards/home-accounts.service';
 import { filesBackedReason, OffersService, REMOTE_BUDGET } from './dashboards/offers.service';
@@ -303,9 +304,13 @@ interface LaunchOpts {
  * A launch that has to have started a headless session. Every launch but an item dispatch or a Jira Run sends no `surface`, and the dashboard answers such a body with an
  * id, so a desktop answer here is a dashboard breaking its contract — the 502 `spawn returned no session id` a missing id has always been.
  */
-/** `orchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. */
+/**
+ * `orchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. Every machine with `home: true` — Home and
+ * each local entry — keys as Home: they are one machine, one checkout and one `orchestrate.mjs init`, so two clicks on Home and on a local entry for the same
+ * project must collide here exactly as two clicks on Home do (#719), not each pass its own reservation and boot two drivers into one run file.
+ */
 function spawningKey(project: string, m: Machine): string {
-  return `${m.id}\u0000${project}`;
+  return `${m.home ? HOME_ID : m.id}\u0000${project}`;
 }
 
 function headless(result: ItemDispatchResult): AgentDispatchResult {
@@ -323,7 +328,7 @@ export class AgentsService {
 
   /**
    * Orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key `remoteStarting.projectBlock`
-   * uses, so home's and each remote's reservations are as independent as their starting records. Memory only, like `starting`: a restart mid-spawn
+   * uses, so each remote's reservation is as independent as its starting record. Home and every local entry share Home's key: they are one machine. Memory only, like `starting`: a restart mid-spawn
    * loses nothing worth keeping, since the request that held it dies with the process. See `orchestrate()` for why the add and the check never straddle
    * an `await`.
    */
@@ -762,8 +767,9 @@ export class AgentsService {
     // #225 — remembered, because this id is the one the spawned session claims its issue under (`claude -p --session-id`), and without it nothing on
     // the board can later tell "the board started the session holding this claim" from "somebody at a terminal did". Only after a spawn that came
     // back with an id: a refused spawn started nothing to remember.
-    // `machine` is which dashboard holds the session — `home` for this machine's — so Stop & release can be sent where the session actually runs.
-    this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine: m.id, at: Date.now() });
+    // `machine` is which dashboard holds the session — `home` for this machine's, a local entry included (its session runs on Home's dashboard, and a
+    // record naming it would make Stop 409 "no longer configured" once the entry is deleted) — so Stop & release can be sent where the session actually runs.
+    this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine: m.home ? HOME_ID : m.id, at: Date.now() });
     // Marked only after the spawn came back with an id, as `StartingRunsService` is: a refused spawn started nothing to wait for. Remote only — a home
     // session is this machine's, and its claim is visible to the gates above the moment it lands. Never for a capture (final-review I2): it files a NEW
     // item and never claims this one, so nothing could retire the entry but age, and the card would read "Starting on" for the full RUN_STALE_MS. The
