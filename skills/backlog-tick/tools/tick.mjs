@@ -375,7 +375,7 @@ async function hashFor({ root, tracker, repo }, kind, id, base) {
       process.stderr.write(`tick.mjs: could not read the body of ${id}; recorded without a hash\n`);
       return undefined;
     }
-    return contentHash(body);
+    return contentHash(body, { tracker: true });
   }
   if (kind === 'execute') {
     const section = PREFIX_SECTION[id.split('-')[0]];
@@ -818,7 +818,7 @@ async function trackerExecuteCandidate({ root }, mine, state) {
     if (body === null) continue;
     // This machine's record, then the one another machine published on the issue (#835) — the same rule over both, so a failure anywhere skips the item
     // here until its body changes. The shared one is never copied into `state.json`: it is not this machine's history, and the breaker must not count it.
-    const hash = contentHash(body);
+    const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'execute') || isSkipped(it.tickOutcome, hash, 'execute')) continue;
     return it;
   }
@@ -861,7 +861,7 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
     if (groomTaken(root, it.id)) continue;
     const body = await issueBody(it.path);
     if (body === null) continue;
-    const hash = contentHash(body);
+    const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'groom') || isSkipped(it.tickOutcome, hash, 'groom')) continue; // #835, as in trackerExecuteCandidate
     return { item: it, throttled };
   }

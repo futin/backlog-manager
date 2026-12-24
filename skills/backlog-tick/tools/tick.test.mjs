@@ -8,6 +8,7 @@
 // test must never ask GitHub how many PRs a scratch repo has.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -2215,6 +2216,25 @@ function outcomeJson(text) {
   assert.ok(text.startsWith(`${TICK_OUTCOME_MARKER}\n`), `marker first: ${text}`);
   return JSON.parse(/```json\s*\n([\s\S]*?)\n```/.exec(text)[1]);
 }
+
+// #910: a failure recorded before files were normalised holds the sha256 of the body's exact bytes, and must go on matching: a body GitHub's web form saved in
+// CRLF, opening with a horizontal rule, is the one that looks like a CRLF item file.
+const RULED_BODY = '---\r\nintro\r\n---\r\n## Cause\r\n\r\nc\r\n';
+const RULED_HASH = createHash('sha256').update(RULED_BODY).digest('hex');
+
+test('tracker: a CRLF body that opens with a rule keeps its exact-bytes hash in decide and in record', async (t) => {
+  for (const [kind, groomed] of [['execute', true], ['groom', false]]) {
+    const fx = project(t, { tracker: true });
+    const row = apiItem(fx, 12, { groomed, tickOutcome: shared({ kind, hash: RULED_HASH }) });
+    const v = await withApi(trackerRoutes(fx, [row], { bodies: { 'gh:futin/x#12': RULED_BODY } }), (port) => decide(fx, ['--dry-run'], { port }));
+    assert.equal(v.verdict, 'idle', `${kind}: a recorded failure on these bytes was offered again`);
+  }
+  const fx = project(t, { tracker: true });
+  takeLock(fx, '#12');
+  const r = await recordFailed(fx, { ...publishRoutes(fx, []), '/api/items/body': { body: RULED_BODY } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(fx.stateFile).items['#12'].hash, RULED_HASH);
+});
 
 test('tracker: decide skips a tracker item whose shared tickOutcome failed on the same body hash', async (t) => {
   const fx = project(t, { tracker: true });

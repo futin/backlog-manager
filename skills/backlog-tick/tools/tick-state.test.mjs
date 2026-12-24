@@ -115,6 +115,15 @@ test('contentHash: a CRLF body with no frontmatter hashes as its exact bytes', (
   assert.equal(contentHash(body), createHash('sha256').update(body).digest('hex'));
 });
 
+// An issue may open with a horizontal rule, which looks like frontmatter and is not. Its CRLF body hashed as its exact bytes before #910, and still must.
+test('contentHash of a tracker body never normalises, even when it opens and closes like frontmatter', () => {
+  const body = '---\r\nupdated: soon\r\n---\r\n## Plan\r\nDo it.\r\n';
+  assert.equal(contentHash(body, { tracker: true }), createHash('sha256').update(body).digest('hex'));
+  // an LF body keeps the hash it always had, and a file's text is what it was without the option
+  assert.equal(contentHash(ITEM, { tracker: true }), contentHash(ITEM));
+  assert.notEqual(contentHash(body), contentHash(body, { tracker: true }));
+});
+
 test('recordOutcome keeps the last 50', (t) => {
   const dir = fixture(t);
   for (let n = 1; n <= 55; n++) {
