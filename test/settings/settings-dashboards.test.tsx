@@ -1343,6 +1343,22 @@ describe('DashboardsPage', () => {
       expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull();
     });
 
+    // A row that was a remote when the sheet opened may still store a pick from an earlier life at Home's address ("ignored, not dropped"), which the view
+    // never shows. Re-pointed at Home's URL, the sheet says `Dashboard default`, so its save must say so too, or the server would keep the hidden pick.
+    it('clears any hidden pick when a remote is re-pointed at Home’s address and saved on Dashboard default', async () => {
+      const fn = stubFetch({ get: WITH_S, accounts: LIST });
+      await renderPage();
+      await select('Pro');
+      await userEvent.click(screen.getByRole('button', { name: 'Edit Pro' }));
+      const url = screen.getByRole('textbox', { name: 'Dashboard URL' });
+      await userEvent.clear(url);
+      await userEvent.type(url, HOME.url);
+      await waitFor(() => expect(box()).toBeEnabled());
+      await save();
+      const entry = await entryPosted(fn);
+      expect(entry).toEqual({ name: 'Pro', url: HOME.url, accountId: null, models: PRO.models, efforts: PRO.efforts });
+    });
+
     it('reads a new entry typed as localhost as this machine when Home is host.docker.internal on the same port', async () => {
       stubFetch({ get: viewOf({ home: { ...HOME, url: 'http://host.docker.internal:4173' } }), accounts: LIST });
       await renderPage();

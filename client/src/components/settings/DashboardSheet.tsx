@@ -241,7 +241,11 @@ function RemoteSheet({
           onSave={() => {
             // A blank Board URL or Machine name is left out, and the server stores the default the placeholder shows.
             const entry: DashboardEntryInput = { name: trimmed, url: url.trim() };
-            if (local) {
+            if (local && initial !== null && !wasLocal) {
+              // A row that opened as a remote may still store a pick the view never shows (the reader ignores it rather than dropping it), and an absent key
+              // would keep it. Moved to Home's address, the save says what the sheet shows: the pick made here, else the dashboard's default.
+              entry.accountId = picks && !loading && accountId !== DEFAULT_ACCOUNT ? accountId : null;
+            } else if (local) {
               // Only a changed pick, and never while the list loads: an unchanged one is kept by the server without asking Home's dashboard.
               if (picks && !loading && accountId !== storedId) entry.accountId = accountId === DEFAULT_ACCOUNT ? null : accountId;
             } else {
