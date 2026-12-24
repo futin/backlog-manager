@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -10,6 +10,7 @@ import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { buildProjectHues } from '../../client/src/lib/project-hue';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { clearFilters, pickDirection, pickProject, pickSort, pickStatus } from '../helpers/filter-bar';
+import { settle } from '../helpers/settle';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
@@ -303,6 +304,32 @@ describe('BoardView', () => {
     expect(track.compareDocumentPosition(orchestrate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // After the track, not inside it: the track is filter and sort, and Orchestrate is the band's own control.
     expect(track.contains(orchestrate)).toBe(false);
+  });
+
+  /* #864: a laptop wakes and the one focus refetch of the agents status fails. That says nothing about the dashboard, so no dispatch control may leave. */
+  it('keeps the dispatch buttons and Orchestrate when a later agents-status read fails', async () => {
+    await renderBoard();
+    await pickProject('alpha');
+    await screen.findByRole('button', { name: 'Orchestrate' });
+    const dispatchButtons = (): number => document.querySelectorAll('.board-col .dispatch-chip').length;
+    const before = dispatchButtons();
+    expect(before).toBeGreaterThan(0);
+
+    const answering = (global.fetch as jest.Mock).getMockImplementation()!;
+    let failed = 0;
+    (global.fetch as jest.Mock).mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/api/agents/status')) return answering(input, init);
+      failed += 1;
+      return Promise.reject(new Error('ECONNREFUSED'));
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle();
+
+    expect(failed).toBe(1);
+    expect(screen.getByRole('button', { name: 'Orchestrate' })).toBeInTheDocument();
+    expect(dispatchButtons()).toBe(before);
   });
 
   /* The band's 13 px count line is gone: the title names the scope, and the columns count what they hold. */

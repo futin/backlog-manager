@@ -36,7 +36,7 @@ type Kind = 'live' | 'quiet';
 
 interface Subject {
   name: string;
-  /** null: no clock at all (`useAgents`, `useOrchestratorArchive`) — mount and focus only. */
+  /** null: no clock while its reads succeed — mount and focus only. `useOrchestratorArchive` never has one; `useAgents` retries after a failed read (#864). */
   periodMs: number | null;
   /** How many `fetch` calls one request makes (`useBoard` reads `items` and `projects` as a pair). */
   perRequest: number;
@@ -116,6 +116,8 @@ const SUBJECTS: Subject[] = [
     body: (_url, kind) => watchdog(kind === 'live' ? 'armed' : 'idle')
   },
   {
+    // No clock while healthy, which is the only world this row's answers describe. The 15 s retry after a failed read (#864) is pinned in
+    // `test/agents/agents-hook.test.tsx`.
     name: 'useAgents',
     periodMs: null,
     perRequest: 1,
@@ -433,6 +435,17 @@ describe('useOrchestratorRuns — a failed poll keeps the last good runs and re-
     expect(f.fn).toHaveBeenCalledTimes(2);
     await advance(1);
     expect(f.fn).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('useAgents — no clock while healthy (#864)', () => {
+  it('after its first answer settles, ten minutes of fake time ask nothing further', async () => {
+    const subject = SUBJECTS.find((s) => s.name === 'useAgents')!;
+    const f = controlledFetch(subject);
+    subject.mount();
+    await f.answer('live');
+    await advance(10 * 60_000);
+    expect(f.fn).toHaveBeenCalledTimes(1);
   });
 });
 

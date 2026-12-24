@@ -83,9 +83,10 @@ export type WatchdogSaveError = { field: keyof WatchdogConfig | null; message: s
  * that has nothing to do with whether anything on screen ticks.
  *
  * Unlike `useAgents`/`useOrchestratorRuns`, this hook surfaces `error` as
- * its own field rather than folding a failed fetch into a synthesized "off"
- * value. Those two hooks feed passive board chrome where "couldn't reach the
- * API" and "the feature is off" already render identically to a viewer; this
+ * its own field rather than keeping the last answer in silence, or a
+ * synthesized "off" when there is none (#864). Those two hooks feed passive board chrome that says nothing
+ * about a failed read: the last answer stays on screen, and before a first one
+ * "couldn't reach the API" and "the feature is off" render identically. This
  * hook feeds a Settings group whose whole job is to report on ITSELF — a
  * silent fallback to some default status would tell an operator staring at
  * "off" that the watchdog is disabled when the truth is this tab simply

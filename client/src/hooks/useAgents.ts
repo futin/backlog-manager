@@ -6,10 +6,33 @@ import { useRefreshing } from './useRefreshing';
 import type { AgentsStatus } from '../../../shared/types';
 
 /**
+ * How long after a FAILED read settles the next is asked (#864). Nothing on the page announces that the API is back — a laptop that woke before its network
+ * did gets one focus event, and that read is the one that failed — so without a timer the hook would wait for the next blur and focus. 15 s, the same number
+ * as `BOARD_TRACKER_POLL_MS` (useBoard.ts), the app's other "something may move without an event here" poll. Only a failure arms it: a healthy status has
+ * no timer.
+ */
+const AGENTS_RETRY_MS = 15_000;
+
+/** What a failed read resolves to, and what the state reads when no read has ever succeeded: an environment-level block, so nothing offers a dispatch. */
+const OFF: AgentsStatus = {
+  enabled: false,
+  reachable: false,
+  remoteAnswer: false,
+  spawnAvailable: false,
+  spawnMaxPermission: null,
+  projectPaths: []
+};
+
+/**
  * The dispatch status, on mount and on window focus (`useRefreshing`, whose
  * header carries why): what changes it — a dashboard started, a session opened
  * in another repo — happens outside this tab, and the server's project-map
  * cache means a focus refetch is nearly free.
+ *
+ * #864: a failed read never replaces a status the server did send. It says our own API did not answer, nothing about the dashboard, and overwriting the
+ * good answer with "off" made every dispatch control vanish until the next focus. So a control the held status enables stays enabled through an outage, and a
+ * click on it acts with no re-ask (the board's chips open their sheet). That is safe because nothing starts without the server, which checks again when a
+ * dispatch or a run is started, and refuses it there. While the last read failed, the hook asks again every `AGENTS_RETRY_MS`.
  *
  * #277: never two requests in flight FROM ONE HOOK INSTANCE. Focus storms and
  * explicit `reload`s each used to start their own `/api/agents/status` (the
@@ -35,6 +58,8 @@ import type { AgentsStatus } from '../../../shared/types';
  */
 export function useAgents(): { status: AgentsStatus | null; reload: () => Promise<AgentsStatus> } {
   const [status, setStatus] = useState<AgentsStatus | null>(null);
+  // The last read failed: the only thing that arms the retry timer.
+  const [failed, setFailed] = useState(false);
 
   const mounted = useMountedRef();
 
@@ -43,36 +68,35 @@ export function useAgents(): { status: AgentsStatus | null; reload: () => Promis
     (signal: AbortSignal) =>
       fetchAgentsStatus(signal)
         .then((fresh) => {
-          if (mounted.current) setStatus(fresh);
+          if (mounted.current) {
+            setStatus(fresh);
+            setFailed(false);
+          }
           return fresh;
         })
-        // A failing status endpoint is our own API being down, which the board's
-        // own error state already covers. Report it as "off" rather than leaving
-        // it null forever: null means "still asking".
+        // A failing status endpoint is our own API being down, and nothing else on the page says so once the board has loaded: `useBoard` keeps its last
+        // rows in silence. So a status already held stays (#864). With none held the state becomes "off" rather than staying null forever: null means
+        // "still asking".
         //
-        // Resolved, never rejected, and the returned promise carries the same
-        // off-status the state gets: an awaiting caller is inside a click
+        // Resolved, never rejected, and always to "off", even while the state keeps an older good answer: an awaiting caller is inside a click
         // handler, where an unhandled rejection would be an uncaught error in
         // the UI, and `enabled: false` already reads as an environment-level
-        // block — i.e. "open nothing" — to everything that consumes it.
+        // block — i.e. "open nothing" — to the caller that awaited it. Only a
+        // click on a project-visibility block awaits it (`GatedChip`); a click
+        // on a control the held status enables never asks, and still acts.
         .catch(() => {
-          const off: AgentsStatus = {
-            enabled: false,
-            reachable: false,
-            remoteAnswer: false,
-            spawnAvailable: false,
-            spawnMaxPermission: null,
-            projectPaths: []
-          };
-          if (mounted.current) setStatus(off);
-          return off;
+          if (mounted.current) {
+            setStatus((held) => held ?? OFF);
+            setFailed(true);
+          }
+          return OFF;
         }),
     [mounted]
   );
 
-  // Mount and focus discard the promise (`useRefreshing`); it is the return of an explicit re-ask (bug-13), and neither of those two triggers has anything
+  // Mount, focus and the retry discard the promise (`useRefreshing`); it is the return of an explicit re-ask (bug-13), and none of those triggers has anything
   // to do with the answer beyond the setState `load` performs itself.
-  const reload = useRefreshing(load);
+  const reload = useRefreshing(load, { armed: failed, intervalMs: AGENTS_RETRY_MS });
 
   return { status, reload };
 }

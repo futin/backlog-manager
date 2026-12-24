@@ -488,7 +488,7 @@ describe('DispatchButton', () => {
   /*
    * bug-13. The project-visibility block is the ONE of the three a click is
    * allowed to clear, because it is the only one that can be silently stale.
-   * `useAgents` refetches on mount and window focus only (deliberately — see
+   * While its reads succeed `useAgents` refetches on mount and window focus only (deliberately — see
    * its own comment), so a board in a window that never loses focus keeps
    * whatever `projectPaths` it last fetched; the launch sheet's own
    * server-side re-derivation corrects a stale ENABLE, but it sits behind the

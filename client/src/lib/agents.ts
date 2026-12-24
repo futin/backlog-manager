@@ -141,9 +141,9 @@ function isAgentsStatus(data: unknown): data is AgentsStatus {
 
 export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsStatus> {
   const data = await unwrap<AgentsStatus>(await fetch('/api/agents/status', { signal }));
-  // Thrown, not returned-anyway: `useAgents`' own `.catch` already maps a
-  // failed fetch onto the disabled/unreachable status a real dashboard-off
-  // answer would produce. Reusing that path here means a wrong-shaped 200
+  // Thrown, not returned-anyway: `useAgents`' own `.catch` already handles a
+  // failed fetch — it keeps the status it holds, or reads "off" when it has
+  // none, and retries (#864). Reusing that path here means a wrong-shaped 200
   // and an unreachable API collapse onto the same "no usable status" —
   // one fallback object, defined once, rather than a second copy of it here.
   if (!isAgentsStatus(data)) {

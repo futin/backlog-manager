@@ -124,7 +124,7 @@ export function DispatchButton({
    * Re-ask the dashboard status and resolve to the fresh answer — the board's
    * own `useAgents().reload`, threaded down.
    *
-   * bug-13. `useAgents` refetches on mount and window focus only, and that
+   * bug-13. While its reads succeed `useAgents` refetches on mount and window focus only, and that
    * cadence is deliberate (see its own comment). It is also, for one of the
    * six per-item blocks, unrecoverable: a board whose window never loses
    * focus keeps whatever `projectPaths` it last fetched, and while a stale
