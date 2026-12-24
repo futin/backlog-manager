@@ -55,7 +55,7 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
    upper-cased (`BM_AGENTS_TOKEN_PRO` for `pro`). Home's own token is `BM_AGENTS_TOKEN`. Then restart the stack — compose's container reads the bind-mounted
    `.env`, not your shell, and compose passes `BM_MACHINE_NAME` through but no token. With no token the server sends no `Authorization` header at all. The token
    is never typed into the board: Settings only reports `✓ set` or `not set`.
-5. **Add the entry:** Settings › Dashboards › Add dashboard. Name (a letter, then letters and digits, at most 24, unique ignoring case, never `home`)
+5. **Add the entry:** Settings › Dashboards › Add dashboard. Name (a letter, then letters, digits or `_`, at most 24, unique ignoring case, never `home`)
    and the dashboard `url` are required. The board `bmUrl` and the `host` from step 1 are optional: blank stores `http://<url's host>:5177` and the name. An
    account label, and a models or efforts list if the remote should run only some of them (leave every box ticked for "all"), are optional too. At most eight
    remotes. Save writes the `dashboards` settings document in MongoDB (a `dashboards.json` from before the state store is imported once, at first boot, from `~/.backlog-manager/settings/` or `$BM_DASHBOARDS_FILE`).

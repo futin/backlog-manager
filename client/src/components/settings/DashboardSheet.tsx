@@ -265,7 +265,7 @@ function RemoteSheet({
         label="Name"
         hint={
           <>
-            Letters and digits, starting with a letter.{' '}
+            Letters, digits and underscores, starting with a letter.{' '}
             {local ? (
               "This machine: uses Home's token."
             ) : (

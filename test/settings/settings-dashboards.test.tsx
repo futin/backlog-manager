@@ -1079,7 +1079,7 @@ describe('DashboardsPage', () => {
 
     // #824: the name and machine-name rules, held before the POST in the server's own words.
     describe('the name and machine-name rules', () => {
-      const NAME_RULE = 'name must match ^[A-Za-z][A-Za-z0-9]{0,23}$';
+      const NAME_RULE = 'name must match ^[A-Za-z][A-Za-z0-9_]{0,23}$';
       const HOST_RULE = 'host must be 1–64 characters with no whitespace';
       const field = (name: string) => screen.getByRole('textbox', { name });
       const save = () => screen.getByRole('button', { name: 'Save' });
@@ -1098,9 +1098,17 @@ describe('DashboardsPage', () => {
         expect(field('Machine name')).toHaveAttribute('maxLength', '64');
       });
 
+      it('takes an underscore in the name and shows its token variable', async () => {
+        await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'linux_secondary' } });
+        expect(save()).toBeEnabled();
+        expect(screen.getByText('BM_AGENTS_TOKEN_LINUX_SECONDARY')).toBeInTheDocument();
+      });
+
       it.each([
         ['pro-2', NAME_RULE],
         ['2pro', NAME_RULE],
+        ['_pro', NAME_RULE],
         ['T'.repeat(25), NAME_RULE],
         ['Home', 'name "home" is reserved']
       ])('holds Save on the name %s and posts nothing', async (name, sentence) => {
@@ -1304,7 +1312,7 @@ describe('DashboardsPage', () => {
       expect(screen.queryByRole('textbox', { name: 'Board URL' })).toBeNull();
       expect(screen.queryByRole('textbox', { name: 'Machine name' })).toBeNull();
       expect(screen.queryByRole('textbox', { name: 'Account' })).toBeNull();
-      const hint = "Letters and digits, starting with a letter. This machine: uses Home's token.";
+      const hint = "Letters, digits and underscores, starting with a letter. This machine: uses Home's token.";
       expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(hint);
     });
 

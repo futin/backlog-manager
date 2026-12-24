@@ -3296,8 +3296,11 @@ export const DASHBOARD_MAX_REMOTES = 8;
 export const DASHBOARD_NAME_MAX = 24;
 export const DASHBOARD_HOST_MAX = 64;
 
-/** A letter, then up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`), so it holds nothing else. */
-const DASHBOARD_NAME_RULE = new RegExp(`^[A-Za-z][A-Za-z0-9]{0,${DASHBOARD_NAME_MAX - 1}}$`);
+/**
+ * A letter, then letters, digits and underscores, up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`),
+ * so it holds only what an env var name can — no hyphen, dot or space.
+ */
+const DASHBOARD_NAME_RULE = new RegExp(`^[A-Za-z][A-Za-z0-9_]{0,${DASHBOARD_NAME_MAX - 1}}$`);
 
 /** Why `name` cannot name a remote dashboard, or `null`. `home` is this machine's own id in every list, so it is refused in any case. */
 export function dashboardNameProblem(name: string): string | null {
