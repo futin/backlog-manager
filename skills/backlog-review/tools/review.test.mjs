@@ -955,7 +955,7 @@ test('coverage complete gives an empty uncovered list', () => {
   const r = merge(fx, ['--reports', g1, g2]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.summary, {
-    verdict: 'approve', mode: 'full', uncovered: [], unanchored: 0, stillOpen: 0, minor: 0,
+    verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 0,
     minorByKind: { bug: 0, test: 0, docs: 0, trivial: 0 }, minorCarried: 0, minorUntouched: 0, minorResolved: 0,
     check: [], checked: 0, refuted: 0, unchecked: 0, ...NO_CLAIMS,
   });
@@ -1640,7 +1640,7 @@ test('merge counts Minors per kind on stdout and prints none of them', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(
     r.stdout,
-    `${JSON.stringify({ verdict: 'approve', mode: 'full', uncovered: [], unanchored: 0, stillOpen: 0, minor: 10, minorByKind: { bug: 3, test: 2, docs: 1, trivial: 4 }, ...ZERO_CARRY, ...NO_CHECKS })}\n`,
+    `${JSON.stringify({ verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 10, minorByKind: { bug: 3, test: 2, docs: 1, trivial: 4 }, ...ZERO_CARRY, ...NO_CHECKS })}\n`,
   );
 });
 
@@ -1875,7 +1875,7 @@ test('merge folds carried and re-checked earlier Minors in with the fresh ones',
   const r = run({});
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.summary, {
-    verdict: 'approve', mode: 'full', uncovered: [], unanchored: 0, stillOpen: 0, minor: 7,
+    verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 7,
     minorByKind: { bug: 4, test: 1, docs: 2, trivial: 0 }, minorCarried: 5, minorUntouched: 3, minorResolved: 1, ...NO_CHECKS,
   });
   assert.deepEqual(r.lines, []);
@@ -1895,6 +1895,135 @@ test('merge folds carried and re-checked earlier Minors in with the fresh ones',
   assert.deepEqual([dropped.summary.minor, dropped.summary.minorCarried, dropped.summary.minorResolved], [7, 5, 3]);
   const droppedIds = minorOf(dropped.fx).map((m) => m.id);
   assert.deepEqual([droppedIds.includes('M7'), droppedIds.includes('M8'), droppedIds.filter((id) => /^M1\d$/.test(id)).sort()], [false, false, ['M10', 'M11']]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+// The item checks (#868). Only group 1 — or the one retry, when it was dispatched with them — judges the change against the item, so a manifest with an item
+// whose item checks nobody did is an incomplete review, exactly as one with an unread file is.
+
+const ITEM = { item: 'backlog/open/bug-1.md' };
+const STATE_BEFORE = 'previous state bytes';
+function withState(fx) {
+  fs.mkdirSync(path.dirname(fx.state), { recursive: true });
+  fs.writeFileSync(fx.state, STATE_BEFORE);
+  return fx;
+}
+const coverageSection = (fx) => {
+  const text = fs.readFileSync(fx.out, 'utf8');
+  return text.slice(text.indexOf('## Coverage\n'), text.indexOf('## Claims'));
+};
+const NOBODY_CHECKED = /nobody checked this change against the item/;
+// The merge ended incomplete for the item checks alone: every file is covered, the branch's state is untouched, and the merged report says what is missing.
+function assertItemChecksMissing(fx, r, label) {
+  assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+  assert.deepEqual([r.summary.verdict, r.summary.itemChecks, r.summary.uncovered], ['incomplete', 'missing', []], label);
+  assert.equal(fs.readFileSync(fx.state, 'utf8'), STATE_BEFORE, `${label}: wrote the state`);
+  assert.match(coverageSection(fx), NOBODY_CHECKED, label);
+}
+function assertItemChecksDone(fx, r, label) {
+  assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+  assert.deepEqual([r.summary.verdict, r.summary.itemChecks, r.summary.uncovered], ['approve', 'done', []], label);
+  assert.equal(JSON.parse(fs.readFileSync(fx.state, 'utf8')).verdict, 'approve', label);
+  assert.doesNotMatch(coverageSection(fx), NOBODY_CHECKED, label);
+}
+const twoGroups = () => withState(mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'] }], extra: ITEM }));
+
+test('the only reviewer of an item-only group 1 wrote no report: incomplete, no state', () => {
+  const fx = withState(mergeFixture({ groups: [{ files: [] }], skipped: [['gone.mjs', 'deleted']], extra: ITEM }));
+  assertItemChecksMissing(fx, merge(fx, ['--reports', path.join(fx.dir, 'task-1-1.g1.md')]), 'no report');
+});
+
+test('an item-only group 1 whose report exists did the item checks', () => {
+  const fx = withState(mergeFixture({ groups: [{ files: [] }], skipped: [['gone.mjs', 'deleted']], extra: ITEM }));
+  assertItemChecksDone(fx, merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md')]), 'report');
+});
+
+test('group 1 died and the retry covered its files without the item checks: incomplete', () => {
+  const fx = twoGroups();
+  const g2 = reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs') });
+  assertItemChecksMissing(fx, merge(fx, ['--reports', path.join(fx.dir, 'task-1-1.g1.md'), g2, '--retry', retry]), 'no flag');
+});
+
+test('group 1 died and the retry did the item checks: approve, and the state is written', () => {
+  const fx = twoGroups();
+  const g2 = reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs') });
+  assertItemChecksDone(fx, merge(fx, ['--reports', path.join(fx.dir, 'task-1-1.g1.md'), g2, '--retry', retry, '--retry-item-checks']), 'flag');
+});
+
+test('--retry-item-checks counts only with a retry report that exists and has a readable verdict', () => {
+  const g1Gone = (fx) => path.join(fx.dir, 'task-1-1.g1.md');
+  const missing = withState(mergeFixture({ groups: [{ files: [] }], extra: ITEM }));
+  assertItemChecksMissing(missing, merge(missing, ['--reports', g1Gone(missing), '--retry', path.join(missing.dir, 'task-1-1.retry.md'), '--retry-item-checks']), 'no retry report');
+  const cut = withState(mergeFixture({ groups: [{ files: ['a.mjs'] }], extra: ITEM }));
+  const retry = path.join(cut.dir, 'task-1-1.retry.md');
+  fs.writeFileSync(retry, '## Coverage\n- a.mjs — clean\n');
+  assertItemChecksMissing(cut, merge(cut, ['--reports', g1Gone(cut), '--retry', retry, '--retry-item-checks']), 'retry without a verdict');
+});
+
+test("group 1's report with its coverage but no readable verdict did not do the item checks", () => {
+  for (const [label, verdictLine] of [['no verdict line', ''], ['the template, unfilled', 'verdict: approve|fix\n']]) {
+    const fx = withState(mergeFixture({ groups: [{ files: ['a.mjs'] }], extra: ITEM }));
+    const g1 = path.join(fx.dir, 'task-1-1.g1.md');
+    fs.writeFileSync(g1, `${verdictLine}## Coverage\n- a.mjs — clean\n`);
+    assertItemChecksMissing(fx, merge(fx, ['--reports', g1]), label);
+  }
+});
+
+test("another group's report never stands in for the item checks", () => {
+  const fx = withState(mergeFixture({ groups: [{ files: [] }, { files: ['b.mjs'] }], extra: ITEM }));
+  assertItemChecksMissing(fx, merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs') })]), 'group 2 only');
+});
+
+test('a --previous round with group 1 only as --carried has no item checks: the item is judged against the whole change', () => {
+  const fx = twoGroups();
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  const g2 = reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs') });
+  assertItemChecksMissing(fx, merge(fx, ['--reports', g2, '--carried', g1]), 'carried');
+});
+
+test('missing item checks make a fix incomplete too, its findings still printed', () => {
+  const fx = twoGroups();
+  const g2 = reportFile(fx.dir, 'task-1-1.g2.md', { verdict: 'fix', coverage: clean('b.mjs'), important: importantEntry('b.mjs', 9, 'bad thing') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs') });
+  const r = merge(fx, ['--reports', g2, '--retry', retry]);
+  assertItemChecksMissing(fx, r, 'fix');
+  assert.deepEqual(r.lines, ['b.mjs:9 — Important: bad thing']);
+});
+
+test('uncovered files and missing item checks are both named in the merged report', () => {
+  const fx = twoGroups();
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g2.md', { coverage: clean('b.mjs') })]);
+  assert.deepEqual([r.summary.verdict, r.summary.itemChecks, r.summary.uncovered], ['incomplete', 'missing', ['a.mjs']]);
+  assert.match(coverageSection(fx), /1 of 2 files not covered:\n- a\.mjs/);
+  assert.match(coverageSection(fx), NOBODY_CHECKED);
+});
+
+test('no item: a dead group 1 whose files the retry covered still approves', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs') });
+  const r = merge(fx, ['--reports', path.join(fx.dir, 'task-1-1.g1.md'), '--retry', retry]);
+  assert.deepEqual([r.summary.verdict, r.summary.itemChecks], ['approve', 'none']);
+  assert.doesNotMatch(coverageSection(fx), NOBODY_CHECKED);
+});
+
+test('--retry-item-checks without --retry, or with a value, exits 1 and writes nothing', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }], extra: ITEM });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs') });
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, '--retry-item-checks']), '--retry-item-checks needs --retry', 'no --retry');
+  assertMergeRefused(fx, merge(fx, ['--reports', g1, '--retry', retry, '--retry-item-checks=yes']), '--retry-item-checks takes no value', 'a value');
+});
+
+// The tool cannot tell a retry that was sent the item checks from one that was not; the procedure's caller says so with the flag. A §4 that stopped naming
+// any of the three would make every such review end incomplete with nobody told why.
+test('procedure.md retries the item checks by the key and the flag merge knows', () => {
+  const text = fs.readFileSync(fileURLToPath(new URL('../references/procedure.md', import.meta.url)), 'utf8');
+  const section = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+  assert.ok(section('## 3. Merge', '## 4. ').includes('"itemChecks"'), '§3 no longer lists the itemChecks key');
+  const retry = section('## 4. ', '## 4b');
+  for (const needle of ['`itemChecks` is `missing`', 'item checks: yes', '--retry-item-checks']) assert.ok(retry.includes(needle), `§4 lost: ${needle}`);
 });
 
 // Twin parity: the closed lists, the range and the defaults here must equal `shared/agent.ts`, which the board validates against. Read as TEXT — a skill's

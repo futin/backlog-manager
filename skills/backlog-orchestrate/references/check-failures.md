@@ -15,12 +15,12 @@ Three results of `skills/backlog-review/references/procedure.md` end an item's r
 none spends a fix loop: a fix loop answers findings, and these three carry none. All park, with a channel or without one — there is no judgement here for a
 person to make on the spot, only a gap they have to look at.
 
-- **`merge` prints `"verdict":"incomplete"` after the procedure's one coverage retry** — some changed files are still in no group report's coverage, so no
-  reviewer has read them and an `approve` could not mean what it says. `merge` has already written the merged report, and it lists those files under
-  its coverage line. **Park it**:
+- **`merge` prints `"verdict":"incomplete"` after the procedure's one coverage retry** — some changed files are still in no group report's coverage, or
+  `itemChecks` is `missing` and no reviewer has checked the change against the item, so an `approve` could not mean what it says. `merge` has already written
+  the merged report, and its `## Coverage` section says which of the two it is and lists those files. **Park it**:
 
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind parked --detail "review incomplete — uncovered files are listed in the merged review report"
+  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind parked --detail "review incomplete — see the coverage section of the merged review report"
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> parked
   ```
 

@@ -122,7 +122,8 @@ report path. That stdout is the review's whole result: never read a report into 
 **Stop — no transition, no push, no MR** — on any of:
 
 - the review after the second fix round still says `"verdict":"fix"`;
-- `"verdict":"incomplete"` after the procedure's one coverage retry — an incomplete review proved nothing about the files it names;
+- `"verdict":"incomplete"` after the procedure's one coverage retry — an incomplete review proved nothing about the files in
+  `uncovered`, nor, when `itemChecks` is `missing`, about the ticket's own asks;
 - `scope` printing `"files":0` — the Run committed before it reviewed, so an empty diff means there is no change to publish;
 - the verification red after a fix;
 - `scope` or `merge` exiting `1`, so the procedure hands back its stderr line instead of a verdict — no verdict is not an `approve`;

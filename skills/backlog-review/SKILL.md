@@ -106,8 +106,8 @@ From `merge`'s stdout and nothing else — never the report body:
   nowhere else, so an earlier Minor left open is never counted as resolved;
 - the merged report's path.
 
-**`incomplete`** is a coverage failure, said plainly: these files were never reviewed (the `uncovered` list), here are the report paths, and there is no
-verdict — nothing is approved and no fix is offered.
+**`incomplete`** is a coverage failure, said plainly: these files were never reviewed (the `uncovered` list), or nobody checked the change against the item
+(`itemChecks` is `missing`), or both; here are the report paths, and there is no verdict — nothing is approved and no fix is offered.
 
 ## 5. Offer to fix
 

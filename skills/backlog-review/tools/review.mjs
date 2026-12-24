@@ -16,8 +16,9 @@ const USAGE = [
   'usage: review.mjs config [--review-mode same|split] [--review-config <json>] [--review-model|--review-effort ...] | config --defaults',
   '       review.mjs scope --tree <dir> --base <ref> --out <manifest.json> [--item <path>] [--mode full|incremental] [--state <file>]',
   '                        [--previous <manifest.json>] [--review-config <json> | review flags]',
-  '       review.mjs merge --manifest <manifest.json> --out <report.md> [--reports <g.md>…] [--carried <g.md>…] [--retry <r.md>]',
-  '                        [--fallback <n>:<model|effort>]… [--checks <c.md>…] [--state <file>]',
+  '       review.mjs merge --manifest <manifest.json> --out <report.md> [--reports <g.md>…] [--carried <g.md>…]',
+  '                        [--retry <r.md> [--retry-item-checks]] [--fallback <n>:<model|effort>]… [--checks <c.md>…]',
+  '                        [--state <file>]',
 ].join('\n');
 
 // Closed lists. `null` (unset) means "the agent's own default" and is accepted everywhere a pair member is.
@@ -763,6 +764,8 @@ function scopeCommand(args) {
 
 const MERGE_OPTIONS = ['--manifest', '--out', '--state', '--retry'];
 const MERGE_LISTS = ['--reports', '--carried', '--fallback', '--checks'];
+// Says the one retry was dispatched with `item checks: yes`, which its report does not show. A caller that forgets it gets `incomplete`, never an approve.
+const RETRY_ITEM_CHECKS = '--retry-item-checks';
 
 // `--reports a b c` takes every value up to the next `--flag` (a caller expands a glob there); `--fallback` repeats. Everything else is one value.
 function parseMergeArgs(args) {
@@ -781,6 +784,9 @@ function parseMergeArgs(args) {
       while (inline === undefined && i < args.length && !args[i].startsWith('--')) values.push(args[i++]);
       if (values.length === 0) throw new Error(`${name} needs a value`);
       lists.get(name).push(...values);
+    } else if (name === RETRY_ITEM_CHECKS) {
+      if (inline !== undefined) throw new Error(`${name} takes no value`);
+      options.set(name, true);
     } else if (MERGE_OPTIONS.includes(name)) {
       const value = inline ?? args[i++];
       if (value === undefined) throw new Error(`${name} needs a value`);
@@ -790,6 +796,7 @@ function parseMergeArgs(args) {
     }
   }
   for (const name of ['--manifest', '--out']) if (!options.has(name)) throw new Error(`merge needs ${name}`);
+  if (options.has(RETRY_ITEM_CHECKS) && !options.has('--retry')) throw new Error(`${RETRY_ITEM_CHECKS} needs --retry`);
   return { options, lists };
 }
 
@@ -1074,6 +1081,20 @@ function mergeCommand(args) {
   }
   uncovered.sort(byPath);
 
+  // The item checks are a part of the review like a file is, and only one reviewer does them: group 1, or the retry when it was sent them (#868). Judged per
+  // file alone, a dead group 1 with no files — or whose files the retry covered — approved a change nobody had checked against its item. A `--carried`
+  // report never counts: the item is judged against the whole change, and that report judged an earlier one.
+  const hasVerdict = (r) => r?.verdict === 'approve' || r?.verdict === 'fix';
+  const itemChecked = hasVerdict(reports.get(1)) || (options.has(RETRY_ITEM_CHECKS) && hasVerdict(retry));
+  const itemChecks = (manifest.item ?? null) === null ? 'none' : itemChecked ? 'done' : 'missing';
+
+  // What the review did not do, as the merged report's `## Coverage` says it. The verdict, the state and the report all read `complete`, so a later
+  // requirement is one more entry here and never a condition one of the three forgets.
+  const gaps = [];
+  if (uncovered.length) gaps.push(`${uncovered.length} of ${reviewFiles.length} files not covered:`, ...uncovered.map((p) => `- ${p}`));
+  if (itemChecks === 'missing') gaps.push(...(gaps.length ? [''] : []), 'item checks missing: nobody checked this change against the item');
+  const complete = gaps.length === 0;
+
   // New findings: only from reports of groups that RE-RAN (a `--carried` report's findings reach this round as earlier findings, never twice), plus the retry.
   const rerunGroups = new Set(manifest.groups.filter((grp) => grp.rerun !== false).map((grp) => grp.n));
   const liveNamed = [...reports].filter(([n]) => rerunGroups.has(n)).map(([n, r]) => [`group ${n}`, r]).concat(retry ? [['the retry', retry]] : []).filter(([, r]) => r);
@@ -1172,7 +1193,7 @@ function mergeCommand(args) {
   const rerunSaysFix = live.some((r) => r.verdict === 'fix');
   const allRefuted = refutedIds.size > 0 && survivors.length === 0;
   const saysFix = survivors.length || stillOpen.length || emptyFix.length || (rerunSaysFix && !allRefuted);
-  const verdict = uncovered.length ? 'incomplete' : saysFix ? 'fix' : 'approve';
+  const verdict = !complete ? 'incomplete' : saysFix ? 'fix' : 'approve';
 
   const hasChecks = lists.get('--checks').length > 0;
   const claimsChecked = [...claimChecks.values()].filter(Boolean).length;
@@ -1188,15 +1209,16 @@ function mergeCommand(args) {
       }
     : null;
   const open = [...stillOpen, ...survivors];
-  const report = renderReport({ manifest, verdict, uncovered, reviewFiles, fresh: survivors, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims });
+  const report = renderReport({ manifest, verdict, complete, gaps, reviewFiles, fresh: survivors, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims });
   const out = path.resolve(options.get('--out'));
   writeAtomic(out, report);
   writeAtomic(findingsPath(manifestFile), `${JSON.stringify(open, null, 2)}\n`);
   writeAtomic(claimsPath(manifestFile), `${JSON.stringify(claims.map(({ unanchored: _, ...c }) => c), null, 2)}\n`);
 
-  // The state only ever records a COMPLETE review: after an incomplete one the files nobody read must still be in the next increment.
+  // The state only ever records a COMPLETE review: after an incomplete one the files nobody read must still be in the next increment,
+  // and a change nobody checked against its item must not read as a branch already reviewed.
   const stateFile = options.has('--state') ? path.resolve(options.get('--state')) : manifest.statePath ?? null;
-  if (uncovered.length === 0 && stateFile !== null) {
+  if (complete && stateFile !== null) {
     const minor = minorOpen.map(({ earlier: _, ...f }) => f);
     const state = { base: manifest.base, head: manifest.head, mergeBase: manifest.mergeBase, to: manifest.to, report: out, at: new Date().toISOString(), verdict, open, minor };
     writeAtomic(stateFile, `${JSON.stringify(state, null, 2)}\n`);
@@ -1213,7 +1235,7 @@ function mergeCommand(args) {
   };
   const counts = { checked, refuted: refutedIds.size, unchecked: checkSummary?.unchecked ?? 0 };
   const claimKeys = { claims: claimIds, ...claimCounts, claimsOverCap: claims.filter((c) => c.status === 'over cap').length };
-  const summary = { verdict, mode: manifest.mode, uncovered, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts, ...claimKeys };
+  const summary = { verdict, mode: manifest.mode, uncovered, itemChecks, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts, ...claimKeys };
   process.stdout.write(`${JSON.stringify(summary)}\n`);
   for (const f of survivors) process.stdout.write(`${oneLine(f)}\n`);
   for (const f of stillOpen) process.stdout.write(`${oneLine(f)} (earlier)\n`);
@@ -1222,7 +1244,7 @@ function mergeCommand(args) {
 
 // The merged report, in the shape retro and the agent file already agree on: a `verdict:` line, then `## Critical` / `## Important`. The `## Coverage`
 // section of this report is for the person reading it; it is never parsed back.
-function renderReport({ manifest, verdict, uncovered, reviewFiles, fresh, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims }) {
+function renderReport({ manifest, verdict, complete, gaps, reviewFiles, fresh, marked, minorOpen, fallbacks, emptyFix, checkSummary, claims }) {
   const out = [`verdict: ${verdict}`, ''];
   out.push(`mode: ${manifest.mode} (from ${manifest.from ?? 'n/a'} to ${manifest.to})`);
   if (manifest.modeReason) out.push(`modeReason: ${manifest.modeReason}`);
@@ -1237,8 +1259,7 @@ function renderReport({ manifest, verdict, uncovered, reviewFiles, fresh, marked
   for (const fb of fallbacks) out.push('', `group ${fb.n} ran without its ${fb.field}`);
   for (const name of emptyFix) out.push('', `${name} said verdict: fix but its report has no Critical or Important finding — read that report`);
   out.push('', '## Coverage', '');
-  if (uncovered.length === 0) out.push(`all ${reviewFiles.length} files covered`);
-  else out.push(`${uncovered.length} of ${reviewFiles.length} files not covered:`, ...uncovered.map((p) => `- ${p}`));
+  out.push(...(complete ? [`all ${reviewFiles.length} files covered`] : gaps));
   const skipped = manifest.files.filter((f) => f.decision === 'skip');
   if (skipped.length) out.push('', 'skipped:', ...skipped.map((f) => `- ${f.path} — ${f.reason}`));
   if (checkSummary) {

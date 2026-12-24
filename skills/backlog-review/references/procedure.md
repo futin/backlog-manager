@@ -86,10 +86,13 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" merge --mani
 ```
 
 Its stdout is the only part of the review that enters this session's context: one JSON line,
-`{"verdict":…,"mode":…,"uncovered":[…],"unanchored":n,"stillOpen":n,"minor":n,"minorByKind":{"bug":n,"test":n,"docs":n,"trivial":n},`
-`"minorCarried":n,"minorUntouched":n,"minorResolved":n,"check":[…],"checked":n,"refuted":n,"unchecked":n,`
+`{"verdict":…,"mode":…,"uncovered":[…],"itemChecks":…,"unanchored":n,"stillOpen":n,"minor":n,`
+`"minorByKind":{"bug":n,"test":n,"docs":n,"trivial":n},"minorCarried":n,"minorUntouched":n,"minorResolved":n,`
+`"check":[…],"checked":n,"refuted":n,"unchecked":n,`
 `"claims":[…],"claimsChecked":n,"claimsRefuted":n,"claimsUnchecked":n,"claimsOverCap":n}`, then one line per Critical/Important finding as
-`<path>:<line> — <Severity>: <text>` (earlier findings still open end `(earlier)`). `stillOpen` counts earlier Critical/Important findings only. `minor` is
+`<path>:<line> — <Severity>: <text>` (earlier findings still open end `(earlier)`). `itemChecks` says whether the change was checked
+against the item: `done`, `none` when there is no item, or `missing` when group 1's reviewer left no report with a verdict — which makes the verdict
+`incomplete` exactly as an uncovered file does, whatever `uncovered` says. `stillOpen` counts earlier Critical/Important findings only. `minor` is
 every open Minor in the merged report, fresh and carried, a finding the check refuted included (as a `bug`); `minorByKind` splits it by kind;
 `minorCarried` is how many of those came from earlier rounds, `minorUntouched` the part of that carried without a reviewer (their file was not re-reviewed
 this round), and `minorResolved` how many earlier Minors a reviewer marked resolved or whose file this increment deleted. Minors never print a line of
@@ -104,12 +107,14 @@ entries of the kinds a person chose to fix (each entry carries its `[<kind>]` ta
 
 ## 4. One coverage retry
 
-When `uncovered` is non-empty, dispatch ONE `backlog-manager:backlog-reviewer` for all the uncovered files together: the same five fields with
-`report path` set to `<report>` with `.md` replaced by `.retry.md`, `group` — `retry`, then those files, `manifest path`, and the big pair's model and effort
-(the manifest's `config.big`, or `config.same` when its `mode` is `same`) as the Agent tool's parameters. No item checks and no earlier findings: those
-stayed with their groups.
-Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`. Its stdout replaces the first one. Still `incomplete`
-after that is the result — there is no second retry; the caller says so with the uncovered files.
+When `uncovered` is non-empty **or** `itemChecks` is `missing`, dispatch ONE `backlog-manager:backlog-reviewer` for all of it together: the same five fields
+with `report path` set to `<report>` with `.md` replaced by `.retry.md`, `group` — `retry`, then the uncovered files (none, when only the item checks are
+missing), `manifest path`, and the big pair's model and effort (the manifest's `config.big`, or `config.same` when its `mode` is `same`) as the Agent tool's
+parameters. No earlier findings: those stayed with their groups. When `itemChecks` is `missing`, and only then, the dispatch also carries what group 1's did:
+`item file path` — `<item>`, `item checks: yes`, and `outcome: none` when `outcome` is `none`.
+Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`, and `--retry-item-checks` when the retry carried
+`item checks: yes` — the report does not show that it did, so a forgotten flag leaves the review `incomplete`. Its stdout replaces the first one. Still
+`incomplete` after that is the result — there is no second retry; the caller says so with the uncovered files, and with the missing item checks.
 
 ## 4b. Check each new finding and each clean claim
 
@@ -158,7 +163,7 @@ none), the earlier Minors the round's manifest recorded (one in a file the fix t
 deleted is dropped, every other one is carried as it was), and marks each group `rerun: true` (group 1, and every group a fix touched) or `false`.
 Then §2 for the `rerun` groups only, and §3 with the other groups'
 latest reports passed as `--carried <report>` — they count for coverage, while their findings come back through the re-run groups as earlier findings —
-and §4 if anything is uncovered, and §4b.
+and §4 if anything is uncovered or `itemChecks` is `missing`, and §4b.
 
 ## Result
 
