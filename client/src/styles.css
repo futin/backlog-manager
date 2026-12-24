@@ -3281,10 +3281,19 @@ button.rail-count { cursor: pointer }
    instead — flex shrinks in proportion to basis, so a short Live list beside a long History would be squeezed to a few px. The `100%` is `.runs-list`'s
    height, definite for the same reason the History sheet's own `max-height: 100%` relies on. The 1100 px block takes the cap off with the rest of the
    bound. */
+/* The cap has a floor too, 220 px — the sheet's head plus one whole 97 px row and the top of the next, so a reader sees at least one live run and that the
+   list scrolls. Without it the cap was the only thing sizing this box on a short board: at 1440×780 the figure strip kept its full 274 px (it yields only
+   once the split reaches ITS floor), the split stood at 317 px, and `100% - 240px - gap` left the Live sheet 63 px — its head clipped and no row visible.
+   `max()` rather than `min-height`, because a `min-height` would pad a one-row Live list out to 220 px; under `max()` a short list keeps its own height. */
 .runs-live-sheet {
   flex: none;
-  max-height: calc(100% - 240px - var(--group-gap)); overflow-y: auto; overscroll-behavior: contain;
+  max-height: max(220px, calc(100% - 240px - var(--group-gap))); overflow-y: auto; overscroll-behavior: contain;
 }
+/* …and the split makes room for that floor. With a Live sheet drawn, its own floor is both sheets' floors and the gap between them, so on a short board
+   the column's negative free space lands on the figure strip — which scrolls itself (#232) — rather than on the Live sheet. Asked with `:has()` because
+   the Live sheet is drawn only when it has rows; with none the split keeps the 240 px above. `:has()` counts its argument's classes, so this outweighs a
+   bare `.runs-split` — which is why the 1100 px block names this same selector to take the floor off, rather than relying on its own `.runs-split`. */
+.runs-split:has(> .runs-list > .runs-live-sheet) { min-height: calc(240px + 220px + var(--group-gap)) }
 /* The one scroll box in the column. `overscroll-behavior: contain` because a
    nested scroll box that chains its scroll to the document at either end is
    worse than an unbounded page: the page would lurch the moment the list
@@ -3467,6 +3476,7 @@ button.rail-count { cursor: pointer }
 @media (max-width: 1100px) {
   .runs-board { height: auto }
   .runs-split { grid-template-columns: minmax(0, 1fr); min-height: auto }
+  .runs-split:has(> .runs-list > .runs-live-sheet) { min-height: auto }
   .runs-col, .runs-list, .runs-history-sheet, .runs-detail { max-height: none; overflow: visible; min-height: auto }
   .runs-live-sheet { max-height: none; overflow: visible }
 }
