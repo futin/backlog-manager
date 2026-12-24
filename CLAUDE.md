@@ -49,7 +49,7 @@ there, and the reasoning behind the rules below in [docs/subsystems/invariants.m
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
 - `.claude/rules/` — the path-scoped mechanism files, listed in the next section.
 - `backlog/` — this repo's own backlog, self-registered and tracker-backed: its items are GitHub issues.
-- `scripts/` — `sync-plugin.mjs`, `test-all.mjs`, `test-tmpdir.mjs`, `tailnet.mjs`, `ci-scope.mjs`. → [docs/workflows/](docs/workflows/development.md)
+- `scripts/` — `sync-plugin.mjs`, `test-all.mjs`, `jest-rerun.mjs`, `test-tmpdir.mjs`, `tailnet.mjs`, `ci-scope.mjs`. → [docs/workflows/](docs/workflows/development.md)
 - `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a merged plan leaves at the next prune
   pass (`superpowers-prune`), and a review report is gitignored ([README](docs/superpowers/README.md)).
 

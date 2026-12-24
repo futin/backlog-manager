@@ -13,7 +13,10 @@ paths: ["scripts/**", "package.json", "pnpm-workspace.yaml", "docker-compose*.ym
   [invariants.md](docs/subsystems/invariants.md#the-tailnet-serve-is-a-script-and-its-port-is-read-where-compose-reads-it)
 - **`pnpm test` is the union of BOTH runners** — `scripts/test-all.mjs` runs `test:jest` and then `test:skills`, always both, and exits `1` if either failed. Do
   not "simplify" `test` back to bare jest: jest's `testMatch` can never reach `skills/*/tools/*.test.mjs`, the whole of this repo's single-writer tooling. The
-  two named scripts stay the single copy of what each runner runs; neither runner short-circuits the other; the script has no test of its own on purpose. Why:
+  two named scripts stay the single copy of what each runner runs; neither runner short-circuits the other; the script has no test of its own on purpose. A
+  red jest run reruns only the suites its `--json` report names as failed, once, through `scripts/jest-rerun.mjs` (tested by `scripts/jest-rerun.test.mjs`
+  with a fake spawn); a green rerun passes the jest half and prints a `flaky:` line (a `::warning::` in CI), and no report, no failed suite or an
+  interrupted run means no rerun. Why:
   [invariants.md](docs/subsystems/invariants.md#pnpm-test-is-the-union-of-both-runners)
 - **The compose `mongo` service is a one-member replica set, published on loopback only, and `server` never waits for it** (`depends_on` is `service_started`).
   Why: [invariants.md](docs/subsystems/invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it)

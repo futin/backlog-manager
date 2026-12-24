@@ -110,6 +110,11 @@ summary to **stderr** and exiting `1` if either failed. Both halves are load-bea
 - Stderr, and last, because an orchestrated item's verification step records only a short tail of stdout-then-stderr, and jest writes its whole report to
   stderr. A summary on stdout would sort _above_ jest's output and never survive the tail.
 
+A red jest run is not the last word: [`scripts/jest-rerun.mjs`](../../scripts/jest-rerun.mjs) reads jest's own `--json` report and reruns only the suites it
+names as failed, once. If they pass, the jest half is green and the summary adds a `flaky: N suites failed, then passed on rerun — …` line (in CI also a
+`::warning::` annotation); if any fails again, it stays red. A suite that keeps showing up on that line is a test to fix, not noise to accept. No report, no
+failed suite (an open handle, a threshold) or an interrupted run means no rerun.
+
 An orchestrator run verifies an item with `test`, `typecheck` and `build` resolved off [`package.json`](../../package.json), so those three are the real gate —
 the same three a human types.
 
@@ -207,6 +212,7 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - Dockerfile
     - .env.example
     - scripts/test-all.mjs
+    - scripts/jest-rerun.mjs
     - server/src/main.ts
   kind: workflow
   verified: 57a9a8573929d2f6ef2887456e4f18bf947284c7

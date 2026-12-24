@@ -210,7 +210,8 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   copies.
 - `backlog/` — this repo's own backlog, self-registered like any project. Tracker-backed: it holds the `source.json` marker, and its items are GitHub issues.
 - `scripts/` — `sync-plugin.mjs` (reinstall the plugin from the pushed HEAD, → [docs/workflows/publishing.md](workflows/publishing.md)), `test-all.mjs`
-  (`pnpm test`, → [docs/workflows/development.md](workflows/development.md)), `test-tmpdir.mjs` (the per-run temp root `test:skills` runs `node --test`
+  (`pnpm test`, → [docs/workflows/development.md](workflows/development.md)), `jest-rerun.mjs` (its jest half: a red run reruns only the failed suites, same
+  doc), `test-tmpdir.mjs` (the per-run temp root `test:skills` runs `node --test`
   inside, same doc), `tailnet.mjs` (`pnpm run tailnet` — the `tailscale serve` wrapper) and `ci-scope.mjs` (CI's one check command — what a PR's diff can
   break, → [docs/workflows/ci.md](workflows/ci.md#scoped-checks)).
 - `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a plan is kept only while it
