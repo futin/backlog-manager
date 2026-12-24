@@ -1508,7 +1508,16 @@ today's figure.
 The two named scripts stay the single copy of what each runner runs — `test-all.mjs` delegates to them and never re-spells `test:skills`'s glob pair, whose
 `scripts/*.test.mjs` half is the one most easily lost. Neither runner short-circuits the other, because a run with both broken has to report both.
 
+A red jest run reruns only the suites its own `--json` report names as failed, once (`scripts/jest-rerun.mjs`); a green rerun turns the jest half green and
+is printed as a `flaky:` line under the PASS/FAIL summary (a `::warning::` annotation in CI), a red one keeps it red. A run that wrote no report, names no
+failed suite, or was interrupted is not rerun. The cost it removes was measured in run-20261224-113429: item 848's verify went red on 5 load-induced
+timeout suites under a load average of 30–70, the same suites passed alone in 67 s, and because verify only reads a whole command's exit code the driver
+reran the entire suite — 40 min of `verifying` for a 6-line change. Once and never in a loop, because "eventually passed" is not evidence; named every
+time, so a suite that keeps needing the rerun is visible rather than silently forgiven.
+
 The script has no test of its own on purpose: `scripts/test-all.test.mjs` would match `test:skills`'s own glob and spawn the whole suite from inside the suite.
+The rerun logic is the exception that proves it: it lives in `scripts/jest-rerun.mjs`, whose `scripts/jest-rerun.test.mjs` drives it with a fake spawn and
+never starts jest.
 
 ### Where a test file sits decides which runner executes it
 
