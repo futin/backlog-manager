@@ -170,3 +170,19 @@ describe('a malformed repo', () => {
     expect(calls).toEqual([]);
   });
 });
+
+/** A write that answered 2xx has landed, whatever its body looks like (#865): read as a transport failure it would invite a second write. */
+describe('a write whose 2xx body cannot be read', () => {
+  const bodies: [string, () => Promise<string>][] = [
+    ['is not JSON', async () => '<html>proxy</html>'],
+    ['breaks off', () => Promise.reject(new TypeError('terminated'))]
+  ];
+
+  it.each(bodies)('a POST answered 201 whose body %s keeps the 201, with no data', async (_name, text) => {
+    const impl = async (): Promise<Response> => ({ status: 201, ok: true, headers: new Headers(), text }) as unknown as Response;
+    const res = await new GithubClient(impl as unknown as typeof fetch).createIssue('futin/x', { title: 't', body: 'b', labels: [] }, { token: TOKEN });
+    expect(res.status).toBe(201);
+    expect(res.data).toBeNull();
+    expect(res.error).not.toBeNull();
+  });
+});

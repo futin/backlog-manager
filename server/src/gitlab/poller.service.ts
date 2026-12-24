@@ -103,7 +103,7 @@ interface ProjectCache {
   reviewSeen: Map<number, string>;
 }
 
-/** A call that got no HTTP answer, a 5xx or a refused 3xx — what turns the state `unreachable`. */
+/** A call that got no HTTP answer, a 5xx, a refused 3xx or a 2xx whose body could not be read — what turns the state `unreachable`. */
 type Unanswered = { httpStatus: number | null; reason: string };
 
 /** What one sweep has learned so far, shared by the project loop: the first unanswered call, and whether the sweep has to stop (a 429, a refused token). */
@@ -430,8 +430,8 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   /**
    * State precedence, the one place it is decided (configured is already established): the identity verdict while it is not a working token; then
-   * `unreachable` while the last finished sweep had a call with no HTTP answer, a 5xx or a refused 3xx; then `idle` with nothing on the site, else
-   * `connected`. A 403/404 on one project is that project's line, not the state — one unreadable project does not make the source down.
+   * `unreachable` while the last finished sweep had a call with no HTTP answer, a 5xx, a refused 3xx or an unreadable 2xx; then `idle` with nothing on the
+   * site, else `connected`. A 403/404 on one project is that project's line, not the state — one unreadable project does not make the source down.
    */
   private stateOf(verdict: IdentityVerdict, projects: number): { state: GitlabState; httpStatus: number | null; reason: string | null } {
     if (verdict.kind === 'checking') return { state: 'checking', httpStatus: null, reason: null };

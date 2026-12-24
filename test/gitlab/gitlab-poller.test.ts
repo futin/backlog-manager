@@ -1208,3 +1208,21 @@ describe('GitlabPollerService — the repos store is down or broken', () => {
     expect(sweepsOf(h)).toBe(1);
   });
 });
+
+describe('GitlabPollerService — a 200 that is not JSON (#865)', () => {
+  it('a merge-request list that cannot be read keeps the project’s MRs and polledAt, and records failed', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [rawMr(412, { source_branch: 'feature/TIMIFY-1-x' })]);
+    const before = (await boot(h)).jiraProjects.TIMIFY[0];
+    expect(before).toMatchObject({ failed: false });
+    const mrs = Object.values((await h.svc.payload()).mrs).flat();
+    expect(mrs.map((m) => m.iid)).toEqual([412]);
+
+    h.clock.now = T0 + POLL_MS;
+    h.fake.script.set(listPath(MS), { status: 200, raw: '<html>sign in</html>' });
+    await h.svc.tick();
+    const after = await h.svc.payload();
+    expect(after.jiraProjects.TIMIFY[0]).toMatchObject({ failed: true, polledAt: before.polledAt });
+    expect(Object.values(after.mrs).flat().map((m) => m.iid)).toEqual([412]);
+  });
+});

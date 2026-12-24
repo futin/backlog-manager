@@ -11,6 +11,8 @@ export interface GitlabCall {
 export interface Scripted {
   status?: number;
   body?: unknown;
+  /** The body's text, sent as it is — for one that is not JSON. Wins over `body`. */
+  raw?: string;
   headers?: Record<string, string>;
   /** Answer as undici's `manual` mode may: status 0, type `opaqueredirect`. */
   opaqueRedirect?: boolean;
@@ -96,6 +98,7 @@ export class FakeGitlab {
       // A 3xx may not carry a body in a `Response` constructor for some statuses; null is what a redirect has anyway.
       const noBody = scripted.status >= 300 && scripted.status < 400;
       if (noBody) return new Response(null, { status: scripted.status, headers: scripted.headers });
+      if (scripted.raw !== undefined) return new Response(scripted.raw, { status: scripted.status, headers: scripted.headers });
       return this.json(scripted.status, scripted.body ?? {}, scripted.headers);
     }
 

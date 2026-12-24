@@ -33,8 +33,9 @@ export const GITLAB_PER_PAGE = 100;
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * One response, normalised. `status` is `0` for no HTTP answer (transport failure, deadline) AND for a refused 3xx — in which case `message` is
- * `redirect refused (<code>)`. `message` for a non-2xx is GitLab's `message`/`error` field when it sent one, else `null`; `retryAfter` is seconds.
+ * One response, normalised. `status` is `0` for no HTTP answer (transport failure, deadline), for a refused 3xx — in which case `message` is
+ * `redirect refused (<code>)` — and for a 2xx whose body is not JSON (#865): every call here is a read, and one that cannot be read did not succeed.
+ * `message` for a non-2xx is GitLab's `message`/`error` field when it sent one, else `null`; `retryAfter` is seconds.
  */
 export interface GitlabResponse<T> {
   status: number;
@@ -137,12 +138,16 @@ export class GitlabClient {
     }
 
     let parsed: unknown = null;
+    let parseable = true;
     if (got.text !== '') {
       try {
         parsed = JSON.parse(got.text);
       } catch {
-        parsed = null;
+        parseable = false;
       }
+    }
+    if (got.status >= 200 && got.status < 300 && !parseable) {
+      return { status: 0, data: null, message: `GitLab answered ${got.status} with a body that could not be read`, retryAfter: null };
     }
     if (got.status >= 200 && got.status < 300) return { status: got.status, data: parsed as T | null, message: null, retryAfter: got.retryAfter };
     return { status: got.status, data: null, message: errorMessage(parsed), retryAfter: got.retryAfter };

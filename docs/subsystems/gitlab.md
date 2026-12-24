@@ -76,7 +76,7 @@ read as `failed` too — its tickets read "could not be read", not "not read yet
 shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an unanswered identity is retried after `GITLAB_IDENTITY_RETRY_MS`.
 
 **State**, in precedence: `unconfigured`; `checking` (identity not answered for this pair); `rejected` (401/403 on `/user`); `unreachable` (no answer, a
-5xx or a refused redirect, from the identity or the last sweep); then `idle` with zero mapped projects, else `connected`.
+5xx, a refused redirect or a 2xx whose body is not JSON, from the identity or the last sweep); then `idle` with zero mapped projects, else `connected`.
 
 ## CodeRabbit review state
 

@@ -59,6 +59,10 @@ interface Call {
 interface Canned {
   status: number;
   body?: unknown;
+  /** The body's text, sent as it is — for one that is not JSON. */
+  raw?: string;
+  /** The headers land and the body breaks off: `text()` rejects, as undici's does on a socket that closes mid-body. */
+  breaksOff?: boolean;
   headers?: Record<string, string>;
 }
 
@@ -92,7 +96,8 @@ function fakeFetch(rules: [string, Canned | ((call: number) => Canned)][]): { fe
       const canned = typeof answer === 'function' ? answer(n) : answer;
       const headers = new Headers(canned.headers ?? {});
       if (canned.status === 304) return new Response(null, { status: 304, headers });
-      return new Response(JSON.stringify(canned.body ?? {}), { status: canned.status, headers });
+      if (canned.breaksOff) return { status: canned.status, ok: true, headers, text: () => Promise.reject(new TypeError('terminated')) } as unknown as Response;
+      return new Response(canned.raw ?? JSON.stringify(canned.body ?? {}), { status: canned.status, headers });
     }
     // The default answer is an EMPTY LIST, not `{}`: every endpoint this
     // client calls returns an array, and a case that does not mention one
@@ -939,6 +944,119 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
     await timer;
     await p.tick();
     expect(issuesOf(B)).toBe(1);
+    p.disarm();
+  });
+});
+
+/**
+ * A `200` whose body cannot be read (#865). Its ETag used to be stored as a good answer's, so the next tick sent it, got a `304`, and the cache stayed empty
+ * or stale while the board read as healthy.
+ */
+describe('a 200 whose body cannot be read', () => {
+  const ETAG = { etag: 'W/"bad"' };
+  const UNREADABLE: [string, Canned][] = [
+    ['breaks off mid-body', { status: 200, breaksOff: true, headers: ETAG }],
+    ['is not JSON', { status: 200, raw: '<html>proxy</html>', headers: ETAG }],
+    ['is a JSON object in place of the list', { status: 200, body: { message: 'hello' }, headers: ETAG }]
+  ];
+  const DETAIL = 'GitHub answered 200 with a body that could not be read';
+  const issueReads = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/issues?state=all'));
+  const commentReads = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/issues/comments?'));
+  const claimComment = (updated: string): Record<string, unknown> => ({
+    id: 900,
+    issue_url: 'https://api.github.com/repos/futin/x/issues/1',
+    html_url: 'https://github.com/futin/x/issues/1#issuecomment-900',
+    created_at: updated,
+    updated_at: updated,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    body: renderClaim({
+      v: 1,
+      session: 's-1',
+      phase: 'execute',
+      at: updated,
+      heartbeat: updated,
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 }
+    })
+  });
+
+  it.each(UNREADABLE)('issues: a cold sync whose 200 %s stores no ETag, reads as an error, and the next sync fills the board', async (_name, bad) => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['/issues?', (n): Canned => (n === 1 ? bad : { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')], headers: { etag: 'W/"good"' } })],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    expect(await p.summary('futin/x')).toMatchObject({ access: 'error', detail: DETAIL, polledAt: null });
+
+    await p.tick();
+    expect(issueReads(calls)[1].headers['if-none-match']).toBeUndefined();
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1]);
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    p.disarm();
+  });
+
+  it.each(UNREADABLE)('comments: a read whose 200 %s keeps the cached claims and is asked again with the ETag of the last good read', async (_name, bad) => {
+    const first = claimComment('2026-09-01T00:00:00Z');
+    const moved = claimComment('2026-09-01T00:10:00Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      [
+        '/issues/comments?',
+        (n): Canned => (n === 1 ? { status: 200, body: [first], headers: { etag: 'W/"c1"' } } : n === 2 ? bad : { status: 200, body: [moved], headers: { etag: 'W/"c3"' } })
+      ],
+      // The per-issue reconcile answers whatever the repo-wide stream last held, so only that stream decides these cases.
+      ['/issues/1/comments', (n): Canned => ({ status: 200, body: [n === 1 ? first : moved] })],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect([...p.comments('futin/x')].map((c) => [c.id, c.updated_at])).toEqual([[900, '2026-09-01T00:00:00Z']]);
+    expect(await p.summary('futin/x')).toMatchObject({ access: 'error', detail: DETAIL });
+
+    await p.tick();
+    expect(commentReads(calls)).toHaveLength(3);
+    expect(commentReads(calls)[2].headers['if-none-match']).toBe('W/"c1"');
+    expect([...p.comments('futin/x')].map((c) => c.updated_at)).toEqual(['2026-09-01T00:10:00Z']);
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    p.disarm();
+  });
+
+  /** One rule for both streams: the ETag is stored once the last page is in, so a sync that ends part-way leaves the one from before it. */
+  it.each([
+    ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
+    ['comments', '/issues/comments?', commentReads, []]
+  ] as const)('%s: page 1 lands and page 2 fails, and the stored ETag is the one from before that sync', async (_name, rule, reads, rows) => {
+    const page2 = 'https://api.github.com/repositories/1/rows?page=2';
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 200, raw: 'not json' }],
+      [
+        rule,
+        (n): Canned =>
+          n === 2
+            ? { status: 200, body: rows, headers: { etag: 'W/"partial"', link: `<${page2}>; rel="next"` } }
+            : { status: 200, body: rows, headers: { etag: 'W/"whole"' } }
+      ],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect((await p.summary('futin/x')).access).toBe('error');
+    await p.tick();
+    expect(reads(calls)[2].headers['if-none-match']).toBe('W/"whole"');
+    p.disarm();
+  });
+
+  it('an empty list is a success: it stamps polledAt and keeps its ETag', async () => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['/issues?', { status: 200, body: [], headers: { etag: 'W/"empty"' } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    const summary = await p.summary('futin/x');
+    expect(summary.access).toBe('ok');
+    expect(summary.polledAt).not.toBeNull();
+    await p.tick();
+    expect(issueReads(calls)[1].headers['if-none-match']).toBe('W/"empty"');
     p.disarm();
   });
 });
