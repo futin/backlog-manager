@@ -30,7 +30,9 @@ export const WATCHDOG_POLL_MS = 5_000;
  * the sweeper arms off a run.json the server reads and nothing on this page fires the focus event that was the only other way back in. A slow cadence rather
  * than the armed one because nothing on screen ticks while idle — the reading only has to notice the phase CHANGE, and the fast poll takes over on the render
  * that lands `armed`. 15 s, the same number `BOARD_TRACKER_POLL_MS` (useBoard.ts) uses for the app's other "something may move without an event here" poll — a
- * few GETs a minute for a tab left open all afternoon, and a run that starts is on screen within one cycle of its run file.
+ * few GETs a minute for a tab left open all afternoon. This read alone does not put a new run on screen, nor arm the sweeper for one started from a terminal:
+ * the route only reports. `WatchdogMonitor` asks for the runs payload on every reading that is not `armed` (#851), and THAT read does both, so a run that
+ * starts is on screen within one cycle of its run file.
  */
 export const WATCHDOG_IDLE_POLL_MS = 15_000;
 

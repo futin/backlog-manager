@@ -240,7 +240,8 @@ spawned session does.
 ### Runs
 
 Four pages under one rail entry (History, Watchdog, Ticks, Settings). History and Watchdog read the one `useOrchestratorRuns` payload, so moving between them
-adds no request and neither owns a second copy of the run list; Ticks reads its own `/api/ticks` through `useTicks` and joins nothing; Settings (`RunsSettings`)
+adds no poller and neither owns a second copy of the run list (Watchdog does ask for that payload again, below); Ticks reads its own `/api/ticks` through
+`useTicks` and joins nothing; Settings (`RunsSettings`)
 polls nothing of its own. The layout and look of every page are `.claude/DESIGN.md` §8.
 
 **History** — the section's default, and named for what a reader arrives looking for rather than for its contents, which are three parts present and one part
@@ -294,7 +295,12 @@ countdown is drawn in one place only (`stateLine`, `watchdog-state-line`), and i
 is, through `onOpenWatchdogSettings` (built in `App`, threaded through `RunsView`), because the policy is read here and edited there; it is not drawn without
 the callback (#588: it was an inert button). The Watching sheet annotates each `running` run from the sweeper's own set with the skew rendered rather than
 hidden, a heartbeat meter against `RUN_STALE_MS`, and on a crashed row the Resume control (`RunControls`) drawn only when `watchdogStoodDown` allows; a row
-jumps to History with that run selected. The activity ledger is the last `WATCHDOG_EVENT_CAP` events, held in the API process's memory and emptied by a restart,
+jumps to History with that run selected. The page also keeps the runs payload it annotates current (#851): `useOrchestratorRuns` has no timer while nothing is
+live, so each landed watchdog status that is not `armed`, or that watches an id no `running` run accounts for, asks for the runs once (`onRunsStale`, the shared
+hook's `refresh`). That is one extra read per 15 s while idle, and per 5 s only while an unknown id is watched. A run started from a terminal is therefore on
+the page within one idle poll with no focus event, and the same `GET /api/orchestrator/runs` arms the sweeper for it, which `GET /api/agents/watchdog` never
+does. The other readers of the payload — Board, Archive, GitHub › PRs, History — still learn of such a run on focus.
+The activity ledger is the last `WATCHDOG_EVENT_CAP` events, held in the API process's memory and emptied by a restart,
 which its subtitle says rather than buries.
 
 **Ticks** — the tick breaker's page (`TickMonitor`, `RunsMode` `'ticks'`), reached only through the rail's tree. It mounts `useTicks({ live: true })` — the one
@@ -643,7 +649,7 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   the GitLab sync interval, the Dashboards page and the mention modal's writes — keep only their own success and refusal branches. No component under
   `client/src/components` writes a `busyRef` of its own (`test/guards/one-home.test.ts`).
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
-  `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click.
+  `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click. An open Watchdog page calls its `refresh` on its own poll (#851).
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or
   `refresh()` mid-flight folds into one follow-up.
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll

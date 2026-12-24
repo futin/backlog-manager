@@ -191,7 +191,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   **not** a sixth `RunStatus`. Why: [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
 - **`useOrchestratorRuns` polls while any run is `running`, fresh or not** — and, since task-48, while any REMOTE run is `running`, which is the only way this
   machine sees another's progress, and, since multi-dashboard, while `remoteStarting` is non-empty, so a `Starting on <machine>` row disappears when its entry
-  clears and not when something else wakes the poll — through the same single coalesced request, never a second one in flight. Why:
+  clears and not when something else wakes the poll — through the same single coalesced request, never a second one in flight. With nothing live it reads on
+  mount and focus only, except under an open Runs › Watchdog (#851): `WatchdogMonitor` calls `onRunsStale` (`refresh`) once per landed watchdog status that is
+  not `armed` or watches an id no `running` run accounts for — keyed on the status alone, never on `runs`, or an unlisted id loops. The runs route is what arms
+  the sweeper for a terminal-started run; `GET /api/agents/watchdog` must not. Why:
   [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
 - **The board offers a hand resume exactly when the watchdog will not spawn one — absent a stop request, which suppresses both sides — and that is one
   function, not two agreeing expressions.** `watchdogStoodDown`
