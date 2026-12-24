@@ -114,6 +114,13 @@ describe('normaliseOrder', () => {
 });
 
 describe('validateEntry', () => {
+  it('keeps a well-formed accountId, drops a malformed one as a key and keeps the row, and reads null as absent', () => {
+    expect(validateEntry({ name: 'S', url: 'http://x:1', accountId: 'd2786c5b-92eb' })).toMatchObject({ name: 'S', accountId: 'd2786c5b-92eb' });
+    const bad = validateEntry({ name: 'S', url: 'http://x:1', accountId: 'bad id!' });
+    expect(typeof bad).toBe('object');
+    expect(bad).not.toHaveProperty('accountId');
+    expect(validateEntry({ name: 'S', url: 'http://x:1', accountId: null })).not.toHaveProperty('accountId');
+  });
   it('accepts a full entry and stores origins', () => {
     expect(
       validateEntry({

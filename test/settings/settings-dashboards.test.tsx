@@ -48,7 +48,9 @@ const PRO: DashboardsView['dashboards'][number] = {
   models: ['sonnet', 'haiku'],
   efforts: ['low', 'medium'],
   tokenVar: 'BM_AGENTS_TOKEN_PRO',
-  tokenSet: false
+  tokenSet: false,
+  local: false,
+  accountId: null
 };
 
 const MAX: DashboardsView['dashboards'][number] = {
@@ -59,7 +61,9 @@ const MAX: DashboardsView['dashboards'][number] = {
   models: ['opus', 'sonnet', 'haiku', 'fable'],
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   tokenVar: 'BM_AGENTS_TOKEN_MAX',
-  tokenSet: true
+  tokenSet: true,
+  local: false,
+  accountId: null
 };
 
 function viewOf(over: Partial<DashboardsView> = {}): DashboardsView {

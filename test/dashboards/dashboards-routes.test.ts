@@ -756,7 +756,7 @@ describe('the dashboards settings routes', () => {
       expect((await svc.machines()).map((m) => m.accountId)).toEqual([ACCOUNT_B, null, null]);
       const view = await svc.view();
       expect(view.home.accountId).toBe(ACCOUNT_B);
-      expect(view.dashboards[0]).not.toHaveProperty('accountId');
+      expect(view.dashboards[0].accountId).toBeNull();
       await seedStore(app!, 'dashboards', { home: { account: 'Second' }, dashboards: [] });
       expect((await svc.machines())[0].accountId).toBeNull();
       expect((await svc.view()).home.accountId).toBeNull();
