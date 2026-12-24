@@ -4610,7 +4610,10 @@ it gates and maps through the same exported
 guard, and its release goes through `ItemWriter.release` on the same per-URN chain. Two proofs, one per case: a session THIS server dispatched (an in-memory
 `DispatchRecordsService` entry — lost on restart on purpose, like a starting run) is stopped through the dashboard first, and only a 200 or the `no live
 session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's session list to
-report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A run-held claim, live or
+report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A claim with no record on a
+configured remote's `host` takes both in turn (#862): that machine's dashboard is asked to stop the session, and a 200 releases, but its `no live session` is
+also what it says of a session typed at its own terminal and still working, so the 404 releases only once that dashboard's own list passes the second proof.
+Before #862 the 404 alone released, and the item could be dispatched a second time under a running session. A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
 
