@@ -270,8 +270,11 @@ describe('syncing', () => {
     p.disarm();
   });
 
-  /** `absorbIssue` moves the same mark, so a write absorbed before the poll has seen an older issue must not push the next `since` past that issue. */
-  it('asks from behind an absorbed write, not from the write itself', async () => {
+  /**
+   * #852: the mark says "everything up to here has been read from the list", and one written issue proves nothing about the others. So a write moves no mark:
+   * the next read asks from behind the last issue the LIST returned, and gets the written one back with whatever else changed.
+   */
+  it('asks from behind the last listed issue after an absorbed write, because a write moves no mark', async () => {
     const { poller: p, calls } = poller(registryOf(githubProject()), [
       ['/issues?', { status: 200, body: [issue(1, '2026-09-29T14:00:00Z')] }],
       ['/labels', LABELS_PRESENT]
@@ -281,7 +284,79 @@ describe('syncing', () => {
     await p.tick();
 
     const second = calls.filter((c) => c.url.includes('/issues?state=all'))[1];
-    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-29T14:45:48.000Z')}`);
+    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-29T13:55:00.000Z')}`);
+    p.disarm();
+  });
+
+  it('shows an absorbed write at once, before any tick', () => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), []);
+    p.absorbIssue('futin/x', issue(3, '2026-09-29T14:50:48Z') as never);
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([3]);
+    expect(calls).toHaveLength(0);
+  });
+
+  /** #852, the reported case: a session's `start` or `new` on a repo the cold sweep had not reached yet cut that repo's first read to the last few minutes.
+   *  The fake answers a `since` read with the written issue alone, as GitHub would, so the missing backlog shows in the cache and not only in the URL. */
+  it('sends no since on the first sync after a write, so the whole backlog still loads', async () => {
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['since=', { status: 200, body: [written] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), issue(2, '2026-09-02T00:00:00Z'), written] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    p.absorbIssue('futin/x', written as never);
+    await p.tick();
+
+    const first = calls.find((c) => c.url.includes('/issues?state=all'));
+    expect(first?.url).not.toContain('since=');
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1, 2, 3]);
+    p.disarm();
+  });
+
+  /** The same hole with a mark already set: the list is read oldest first, so a cold read that failed part-way leaves a mark that is right for the retry, and
+   *  a write in between must not push it past the pages nobody has read. This is why the rule is "a write never moves it" and not "not while cold". */
+  it('retries a cold read that failed part-way from where it stopped, whatever was written in between', async () => {
+    const page2 = 'https://api.github.com/repositories/1/issues?page=2';
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 500, body: {} }],
+      // The retry's correct `since`: five minutes behind issue 1, the last row of the page that did arrive.
+      [`since=${encodeURIComponent('2026-08-31T23:55:00.000Z')}`, { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), issue(2, '2026-09-02T00:00:00Z'), written] }],
+      ['since=', { status: 200, body: [written] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')], headers: { link: `<${page2}>; rel="next"` } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    expect((await p.summary('futin/x')).polledAt).toBeNull();
+    p.absorbIssue('futin/x', written as never);
+    await p.tick();
+
+    const reads = calls.filter((c) => c.url.includes('/issues?state=all'));
+    expect(reads).toHaveLength(2);
+    expect(reads[1].url).toContain(`since=${encodeURIComponent('2026-08-31T23:55:00.000Z')}`);
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1, 2, 3]);
+    p.disarm();
+  });
+
+  /** The pull-request index is filled by the same read, so the same write cut it short too. An open PR absorbed beside the issue write moves no mark either;
+   *  PR 2, older than both, is known only if the first tick read the whole list. */
+  it('still learns the older pull requests on the first tick after a write and an open pull request were absorbed', async () => {
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const openPull = issue(4, '2026-09-29T14:51:00Z', { body: 'Closes #3', pull_request: { url: 'u', merged_at: null } });
+    const olderPull = issue(2, '2026-09-02T00:00:00Z', { body: 'Closes #1', pull_request: { url: 'u', merged_at: null } });
+    const { poller: p } = poller(registryOf(githubProject()), [
+      ['since=', { status: 200, body: [written, openPull] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), olderPull, written, openPull] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    p.absorbIssue('futin/x', written as never);
+    p.absorbIssue('futin/x', openPull as never);
+    await p.tick();
+
+    // `reviewPullOpen` answers `true` for an unsynced repo, so the sync has to have finished for the two answers below to come from the index.
+    expect((await p.summary('futin/x')).polledAt).not.toBeNull();
+    expect(p.reviewPullOpen('futin/x', 1)).toBe(true);
+    expect(p.reviewPullOpen('futin/x', 3)).toBe(true);
     p.disarm();
   });
 
