@@ -694,8 +694,9 @@ that clears an execute session's workload; do **not** "tighten" it to `dontAsk` 
 
 **A denial is silent in every signal but one.** A refused call comes back as an ordinary `tool_result` the session improvises around; the run still reports
 `subtype: "success"`, `is_error: false`, and exit `0` **even when every call was refused**. The one machine-readable trace is `permission_denials` on the result
-event — which is why step 5 checks it before judging anything else, and why that check is not optional in the fix loop either. Never read what `auto` permitted
-on one day as a contract: it is a classifier's judgment, not a list.
+event — which is why step 5 checks it before judging anything else, and why that check is not optional in the fix loop either. Not every refusal stops an
+item: `inspect` and `denials` sort each one by who made it, and only the `blocking` ones do. Never read what `auto` permitted on one day as a contract: it is
+a classifier's judgment, not a list.
 
 ### Watch until it exits
 
@@ -740,10 +741,16 @@ It prints one JSON line:
   answer.
 - **`usage: "no-transcript"`, `denials: null`** — this run has no transcript for the item (a reattached one): `null` means unknown, never clean. Go on to review
   as usual and say "denials unknown" wherever the run would report a denial count for this item.
-- **`denials`**, the refused calls in `refused` — **non-zero means the item is not clean even if it looks done**: the session ran `auto` into a call the
-  classifier refused (step 4's rationale), and a denied run reports `success` and exits `0` like any other, so this is the only place it shows. Whatever it
-  built, it built around a command that never ran. Treat it exactly like the two failure shapes below — ask the user, and do not merge the diff. On the retry
-  path it is the _retry's_ transcript that is read.
+- **`denials`**, **`blocking`** — how many calls the session was refused, and how many of those stop the item; `refused` lists them, each with its `kind`. A
+  refused run reports `success` and exits `0` like any other, so this is the only place it shows. On the retry path it is the _retry's_ transcript that is read.
+  - **`blocking` above zero means the item is not clean even if it looks done**: the auto-mode classifier judged a call dangerous, or the tool cannot say who
+    refused it, and whatever the session built, it built around a command that never ran. Treat it exactly like the two failure shapes below — ask the user,
+    and do not merge the diff.
+  - **`blocking` at `0` with `denials` above it does not stop the item.** The permission check or a hook refused the call and said why, and the session went on
+    another way. Judge the item by `item` and its Outcome as below, and when that is a success with real check output, carry on to review and hand it
+    `refusedFile` (§7), so the reviewer looks for a claim that rests on the call that never ran (`references/rationale.md`, §4).
+- **`refusedFile`** — where the refused calls were saved with the refusals' own texts, or `null` when there were none. It is for the reviewer: never read it
+  into this session.
 - **`item`**, **`itemPath`** — `"done"` (moved to `backlog/<section>/done/`, with an `## Outcome`), `"open-with-outcome"` (still open, with one: execute's own
   failure path — it tried, verification failed, and it left the item where it was, the most useful record you have) or `"no-outcome"` (neither: the session died
   — a crash, a usage cap, a dropped connection). **Whether an Outcome carries real verification output is still yours to judge**; `done` with one that does not
@@ -832,6 +839,8 @@ first review (a reference file, so replace `${CLAUDE_PLUGIN_ROOT}` in its comman
   `manifest path` — `<dir>/reviews/<id>-<k>.manifest.json`.
 - `config` — `--review-config '<reviewConfig>'`, the run file's value as `status --json` prints it, on every `scope` this run makes.
 - `outcome` — `present`: §5 sends an item with no `## Outcome` to its failure shapes, never here.
+- `refused calls file` — for the first review, the `refusedFile` this item's latest `inspect` printed; for a re-review, the one that fix loop's
+  `denials --save` line printed. Leave the parameter out when that is `null`.
 
 **When `status --json` shows no `reviewConfig` (a run file written before the reviewer config was recorded), run `review.mjs config --defaults` and pass its
 line as `--review-config` instead** — the default config, never the current `review.json`, which may have changed since the run began.
@@ -904,7 +913,7 @@ report path. That stdout is the review's whole result in this session: never rea
   the backticks, `$(…)` and apostrophes §4's rule is about.
 
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" denials --jsonl "<dir>/logs/<id>-fix-<n>.jsonl"
+  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" denials --jsonl "<dir>/logs/<id>-fix-<n>.jsonl" --save
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" usage <id> --jsonl "<dir>/logs/<id>-fix-<n>.jsonl"
   ```
 
@@ -915,9 +924,10 @@ report path. That stdout is the review's whole result in this session: never rea
   **This is the same gate step 5 runs, and it is not optional here.** A fix loop is a headless session under `--permission-mode auto` exactly like the first
   one, so it can be refused a call exactly like the first one — and this path reaches Commit without passing through step 5, so nothing else on it would ever
   look. A refused fix session is the worst-placed denial in the whole loop: it has already been told what is wrong, so whatever it produced instead of the
-  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. A non-zero `count` means
+  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. `blocking` above zero means
   **do not commit this loop's work** — treat it as the fix loop failing, and take it to the exhausted-loop path in `references/check-failures.md` rather than spending the second loop on a
-  session that was not actually able to work.
+  session that was not actually able to work. `blocking` at `0`, whatever `count` says, commits and re-reviews as usual, with `refusedFile` as the re-review's
+  `refused calls file` when it is not `null`.
 
 **At most two fix loops per item, counted in the run file — not in your own head.** `fixLoops` is what `--fix-loop` maintains, and reading the ceiling off it
 (from the echoed value, or from `status --json`) is what makes it survive the thing most likely to break it: a crash and a `--resume`, after which the session

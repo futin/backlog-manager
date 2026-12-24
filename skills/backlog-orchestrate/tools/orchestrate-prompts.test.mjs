@@ -484,6 +484,51 @@ test('every step that runs a headless session checks its transcript for denials 
   }
 });
 
+// The other half of the sort: `sortDenials` says which refusals block, and these texts are what act on it. A session refused only by the permission check or
+// a hook goes on to review, so the reviewer has to be handed what was refused — a rule changed in one of the four files and not the others would wave an
+// item through with nobody told.
+
+function skillSection(title) {
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  const start = text.indexOf(`\n## ${title}`);
+  assert.notEqual(start, -1, `section not found (renamed?): ${title}`);
+  const end = text.indexOf('\n## ', start + 1);
+  return text.slice(start, end === -1 ? undefined : end);
+}
+
+test("the fix loop's denials line saves the refused calls for the re-review", () => {
+  const lines = skillSection('7. Review')
+    .split('\n')
+    .filter((line) => line.includes('orchestrate.mjs" denials --jsonl'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], / --save$/);
+});
+
+test('an item stops on blocking refusals, not on any refusal, in step 5 and in the fix loop alike', () => {
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  assert.doesNotMatch(text, /non-zero\s+`(count|denials)`/i);
+  assert.doesNotMatch(text, /`denials`[^.]*\*\*non-zero means/i);
+  for (const title of ['5. Inspect what the session left behind', '7. Review']) {
+    assert.match(skillSection(title), /`blocking` above\s+zero/, `section "${title}" no longer says what a blocking refusal does`);
+  }
+});
+
+test('the refused calls reach the reviewer: the run passes them, the procedure hands them on, the agent knows the field', () => {
+  const root = path.join(path.dirname(SKILL_MD), '..', '..');
+  assert.match(skillSection('7. Review'), /`refused calls file`/);
+  for (const file of ['skills/backlog-review/references/procedure.md', 'agents/backlog-reviewer.md']) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /`refused calls file`/, `${file} no longer names the field`);
+  }
+});
+
+test('the rationale names every kind of refusal the sort can return', () => {
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  const kinds = [...source.matchAll(/kind: '([a-z-]+)', blocking: /g)].map((m) => m[1]);
+  assert.deepEqual([...kinds].sort(), ['classifier', 'hook', 'permission-check', 'unrecognised']);
+  const rationale = fs.readFileSync(path.join(REFERENCES, 'rationale.md'), 'utf8');
+  for (const kind of kinds) assert.ok(rationale.includes(`\`${kind}\``), `rationale.md does not name \`${kind}\``);
+});
+
 // --- bug-2: a cwd inside a linked worktree must refuse loudly, never resolve --
 // The whole point of these cases is the DIFFERENCE between the two ways a
 // `.git` entry can be a file. A linked worktree's gitdir carries a
