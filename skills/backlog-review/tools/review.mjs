@@ -546,7 +546,8 @@ const FALLBACK = {
   base: 'base changed',
   mergeBase: 'base moved — merged or rebased onto a newer base',
   head: 'history rewritten',
-  snapshot: 'earlier snapshot gone'
+  snapshot: 'earlier snapshot gone',
+  item: 'the last review did not check this item'
 };
 
 // `--state` when given; else `<BM_REVIEW_HOME or ~/.backlog-manager/reviews>/<repo key>/<branch>.json`, or null on a detached HEAD, which has no branch to
@@ -657,6 +658,17 @@ function previousGroups(top, previous, to, files, hasItem, config) {
   return groups;
 }
 
+// Which item text this review judges, so a later `scope` can tell whether a recorded verdict was given on it (#868). The content, never the path: a tracker
+// item is a fresh temp snapshot each time, and an item whose text changed is a different contract. Null for no item, and for one that cannot be read.
+function itemDigest(top, item) {
+  if (item === null) return null;
+  try {
+    return createHash('sha1').update(fs.readFileSync(path.resolve(top, item))).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
 // Temp file + rename in the same directory, so a reader never sees half a manifest.
 function writeManifest(out, manifest) {
   const target = path.resolve(out);
@@ -697,8 +709,12 @@ function scopeCommand(args) {
     state = readState(stateFile);
     modeReason = selectMode(top, state, base, head, mergeBase);
   }
-  const mode = state !== null && modeReason === null ? 'incremental' : 'full';
   const to = snapshot(top);
+  const itemHash = itemDigest(top, item);
+  // An unmoved branch would end in "its verdict stands", and a verdict stands only for the item it was given on. A branch that moved needs no such check:
+  // its increment has files, so group 1 is dispatched and judges the item against the whole change.
+  if (state !== null && modeReason === null && state.to === to && item !== null && (itemHash === null || state.itemHash !== itemHash)) modeReason = FALLBACK.item;
+  const mode = state !== null && modeReason === null ? 'incremental' : 'full';
   const from = mode === 'incremental' ? state.to : mergeBase;
   const out = options.get('--out');
   const summary = (files, groups) => {
@@ -709,7 +725,7 @@ function scopeCommand(args) {
   if (mode === 'incremental' && from === to) {
     // Printed here, not by the three callers, so the sentence cannot be worded three ways.
     writeManifest(out, {
-      tree: top, base, mode, modeReason, from, to, mergeBase, head, item, config, statePath: stateFile, files: [], groups: [], carriedMinor: [], droppedMinor: [],
+      tree: top, base, mode, modeReason, from, to, mergeBase, head, item, itemHash, config, statePath: stateFile, files: [], groups: [], carriedMinor: [], droppedMinor: [],
     });
     process.stderr.write(`no changes since the last review (${state.report}) — its verdict stands: ${state.verdict}\n`);
     process.stdout.write(`${JSON.stringify({ ...summary([], []), noChange: true })}\n`);
@@ -742,7 +758,7 @@ function scopeCommand(args) {
       carry = splitCarriedMinor(groups, files, state.minor);
     }
   }
-  writeManifest(out, { tree: top, base, mode, modeReason, from, to, mergeBase, head, item, config, statePath: stateFile, files, groups, ...carry });
+  writeManifest(out, { tree: top, base, mode, modeReason, from, to, mergeBase, head, item, itemHash, config, statePath: stateFile, files, groups, ...carry });
   process.stdout.write(`${JSON.stringify(summary(files, groups))}\n`);
   return 0;
 }
@@ -1220,7 +1236,9 @@ function mergeCommand(args) {
   const stateFile = options.has('--state') ? path.resolve(options.get('--state')) : manifest.statePath ?? null;
   if (complete && stateFile !== null) {
     const minor = minorOpen.map(({ earlier: _, ...f }) => f);
-    const state = { base: manifest.base, head: manifest.head, mergeBase: manifest.mergeBase, to: manifest.to, report: out, at: new Date().toISOString(), verdict, open, minor };
+    const { base, head, mergeBase, to } = manifest;
+    // `itemHash` names the item this complete review checked; null when it had none.
+    const state = { base, head, mergeBase, to, itemHash: manifest.itemHash ?? null, report: out, at: new Date().toISOString(), verdict, open, minor };
     writeAtomic(stateFile, `${JSON.stringify(state, null, 2)}\n`);
   }
 

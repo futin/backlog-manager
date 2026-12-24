@@ -144,7 +144,8 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   reviewed file appears under some report's `## Coverage`, resolves each finding's `anchor:` quote against `to`, computes the verdict (`approve`, `fix`, or
   `incomplete` when a file went unreviewed or nobody did the item checks of a change that has an item (#868); Minors, counted per kind `bug`, `test`, `docs`,
   `trivial`, never change it) and records the branch's review state, open Minors included, under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one
-  directory it owns, so the next incremental review — or a fix loop's `--previous` round — carries them forward instead of dropping them. When the branch's state is not the previous round's own — its `merge` was incomplete and
+  directory it owns, so the next incremental review — or a fix loop's `--previous` round — carries them forward instead of dropping them. The state also holds
+  a hash of the item that review checked, so `scope` answers "its verdict stands" on an unmoved branch only for that item's text. When the branch's state is not the previous round's own — its `merge` was incomplete and
   wrote none — `scope --previous` carries the earlier Minors that round's manifest recorded instead (#720). `config` prints the resolved reviewer config. It
   writes no git and no repo file.
 

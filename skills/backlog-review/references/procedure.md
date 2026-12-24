@@ -37,7 +37,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" scope --tree
 It prints one JSON line, `{"mode":…,"files":n,"review":r,"skip":s,"groups":g}`, and on stderr the reason a review fell back to full
 (`full review: <reason>`). Exit `1` is a bad flag or a git failure, named on stderr: stop and hand that line to the caller — nothing was dispatched.
 
-- **`"noChange":true`** (an incremental scope whose branch has not moved since its last review): stderr carries
+- **`"noChange":true`** (an incremental scope whose branch has not moved since its last review, and whose item, when there is one, is the one that review
+  checked — another item, or an edited one, is a full review instead): stderr carries
   `no changes since the last review (<report path>) — its verdict stands: <verdict>`. Return that sentence to the caller and stop. Nothing is dispatched
   and nothing is merged.
 - **`"files":0`** otherwise: the diff is empty. Return that to the caller and stop — what an empty diff means is the caller's call (standalone: nothing to

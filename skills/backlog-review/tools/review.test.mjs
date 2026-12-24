@@ -720,6 +720,50 @@ test('incremental with no change prints the no-change line', () => {
   assert.deepEqual([r.manifest.mode, r.manifest.files, r.manifest.groups], ['incremental', [], []]);
 });
 
+// #868: "its verdict stands" is only true for the item that verdict was given on. Each step is the real scope and merge, so the state is the one merge writes.
+test('no change since the last review, but this item was never checked: a full review, not the old verdict', () => {
+  const NOT_CHECKED = 'the last review did not check this item';
+  const repo = repoWith({}, { 'x.mjs': 'x\n' });
+  const state = stateFile();
+  const items = fs.mkdtempSync(path.join(root, `items${counter++}-`));
+  const itemFile = (name, text) => {
+    fs.writeFileSync(path.join(items, name), text);
+    return ['--item', path.join(items, name)];
+  };
+  const review = (args) => {
+    const s = scope(repo, ['--state', state, ...args]);
+    assert.equal(s.status, 0, s.stderr);
+    if (JSON.parse(s.stdout).noChange) return s;
+    const dir = path.dirname(s.out);
+    const g1 = reportFile(dir, 'r.g1.md', { coverage: clean('x.mjs') });
+    const m = spawnSync(process.execPath, [SCRIPT, 'merge', '--manifest', s.out, '--out', path.join(dir, 'r.md'), '--reports', g1], { encoding: 'utf8' });
+    assert.equal(JSON.parse(m.stdout.split('\n')[0]).verdict, 'approve', m.stderr);
+    return s;
+  };
+  const noChange = (s) => JSON.parse(s.stdout).noChange === true;
+
+  review([]);
+  const first = review(itemFile('a.md', 'plan A\n'));
+  assert.deepEqual([noChange(first), first.manifest.mode, first.stderr], [false, 'full', FULL_REASON(NOT_CHECKED)]);
+  assert.equal(groupOf(first.manifest, 'x.mjs').n, 1);
+  // The same item text again stands, under another path too: a tracker item is a fresh temp snapshot each time. So does a review that names no item.
+  assert.equal(noChange(review(itemFile('a-again.md', 'plan A\n'))), true);
+  assert.equal(noChange(review([])), true);
+  // Another item, or this one with its text edited, was not what that verdict was given on; nor was one that cannot be read.
+  assert.equal(review(itemFile('b.md', 'plan B\n')).stderr, FULL_REASON(NOT_CHECKED));
+  assert.equal(review(['--item', path.join(items, 'gone.md')]).stderr, FULL_REASON(NOT_CHECKED));
+  assert.equal(review(['--item', path.join(items, 'gone.md')]).stderr, FULL_REASON(NOT_CHECKED));
+});
+
+test('a state written before items were recorded does not vouch for one', () => {
+  const { repo, state } = reviewed({ 'x.mjs': 'x\n' }, { verdict: 'approve' });
+  const item = path.join(path.dirname(state), 'item.md');
+  fs.writeFileSync(item, 'plan\n');
+  const r = scope(repo, ['--state', state, '--item', item]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.manifest.mode, r.manifest.groups.length], ['full', 1]);
+});
+
 test('detached HEAD is always full', () => {
   // The default state path: BM_REVIEW_HOME/<basename of the common dir's parent>-<sha1 of the common dir itself, 8 hex>/<branch, / as __>.json.
   const repo = repoWith({}, { 'x.mjs': 'x\n' });
