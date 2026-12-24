@@ -1331,6 +1331,12 @@ describe('DashboardsPage', () => {
       expectProOff();
     });
 
+    // jsdom lays nothing out, so the space between the row's two pills is held in the stylesheet: without it they touch and read as one word.
+    it('keeps the account’s pill and the off pill apart', () => {
+      const css = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/styles.css'), 'utf8') as string;
+      expect(css.match(/^\.dash-page-account \{([^}]*)\}/m)?.[1]).toMatch(/gap: 6px 8px/);
+    });
+
     it('says checking… from switching on until the next machines read lands', async () => {
       let reads = 0;
       const fn = stubFetch({
