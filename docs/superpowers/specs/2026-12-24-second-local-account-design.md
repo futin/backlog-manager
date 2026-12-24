@@ -2,9 +2,9 @@
 
 ## Intent
 
-One Mac holds two Claude accounts. Since #919 Home can run on either, but only one at a time, so using the other means editing Settings first. The user wants both
-in the list and to choose per launch. An entry added for this today (`TimifySecondary`, Home's own address) is treated as another machine: its account is a text
-label, and no launch gets through, because the board asks "that machine's" board for its projects and gets a 403.
+One Mac holds two Claude accounts. Since #919 Home can run on either, but only one at a time, so using the other means editing Settings first. The user wants
+both in the list and to choose per launch. An entry added for this today (`TimifySecondary`, Home's own address) is treated as another machine: its account is a
+text label, and no launch gets through, because the board asks "that machine's" board for its projects and gets a 403.
 
 ## Goals
 
@@ -45,7 +45,7 @@ request without `machine` is still Home's, byte for byte.
 | Place | Change |
 |---|---|
 | Launch (item, orchestrate) | Home's path as it is; the body carries the entry's `accountId`, or no `account` key when none is picked |
-| Locks and starting marks | none: they are keyed by project and already belong to this machine |
+| Locks and starting marks | the run file and the starting mark are per project already; the reservation between two clicks (`spawningKey`, #719) is per machine id, so every entry of this machine must share Home's key |
 | Dispatch record | stores `home`, so Stop works with the database down and after the entry is deleted |
 | Offers | a local entry is judged like Home. A files project now gets Home and every local entry; usage is read once there are two |
 | Health, usage | Home's time limits, one usage reading per account |
@@ -60,8 +60,8 @@ key keeps the stored pick, so a rename saves while the dashboard is down. An edi
 them, and the token hint gives way to `This machine: uses Home's token.` The select's hint is `New sessions started on this entry run on this account.` Changing
 the URL to another machine brings the usual fields back.
 
-**The list.** A local entry shows the `this machine` pill Home has, and its detail shows Home's token line. In `Run on` both cards show the `home` pill; the label
-and the account tell them apart. Picking a local entry locks nothing.
+**The list.** A local entry shows the `this machine` pill Home has, and its detail shows Home's token line. In `Run on` both cards show the `home` pill; the
+label and the account tell them apart. Picking a local entry locks nothing.
 
 ## Constraints
 
