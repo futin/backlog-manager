@@ -52,14 +52,14 @@ export interface RawIssue {
 }
 
 /**
- * What `failNext` may answer: a status (with an optional JSON body and headers — a `retry-after` on one 429 and not the next), a transport failure, or
- * `null` to let the request through.
+ * What `failNext` may answer: a status (with an optional JSON body and headers — a `retry-after` on one 429 and not the next — or a `raw` text sent as it
+ * is, for a body that is not JSON), a transport failure, or `null` to let the request through.
  */
 export type FailNext = (call: {
   method: string;
   url: string;
   body: unknown;
-}) => { status: number; body?: unknown; headers?: Record<string, string> } | 'transport' | null;
+}) => { status: number; body?: unknown; raw?: string; headers?: Record<string, string> } | 'transport' | null;
 
 const GATEWAY = /^https:\/\/api\.atlassian\.com\/ex\/jira\/([^/]+)\/rest\/api\/3(\/[^?]*)?(?:\?(.*))?$/;
 const SITE = /^https:\/\/([^/]+)\/(.*?)(?:\?(.*))?$/;
@@ -226,6 +226,7 @@ export class FakeJira {
 
     const hook = this.failNext?.({ method, url, body });
     if (hook === 'transport') throw new TypeError('fetch failed');
+    if (hook && hook.raw !== undefined) return new Response(hook.raw, { status: hook.status, headers: hook.headers });
     if (hook) return this.json(hook.status, hook.body, hook.headers);
     if (this.failWith === 'transport') throw new TypeError('fetch failed');
     if (this.failWith !== null) return this.json(this.failWith, undefined);

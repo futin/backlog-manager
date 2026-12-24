@@ -18,8 +18,8 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage } from '../
  *    what lets the server turn a hostname into the gateway path without a credential in that first request. It is not a validation of the site — the
  *    operator's own configuration names it, and `myselfAtSite` later sends credentials to it by design. It carries no `authorization` header at all.
  * 3. **The token sits in one header and nowhere else.** `authorization: Basic base64(email:token)` is built in one place (`headers`), never logged, never in
- *    a URL, never in an error message — a `message` here is Jira's own sentence or the transport error's, neither of which can contain it. The call log a test
- *    reads (`FakeJira.calls`) is how the suite proves it (§10).
+ *    a URL, never in an error message — a `message` here is Jira's own sentence, the transport error's or this file's, none of which can contain it. The
+ *    call log a test reads (`FakeJira.calls`) is how the suite proves it (§10).
  * 4. **Calls are counted here**, at the one place every request passes, so the board chip's CALLS meter (§6) cannot disagree with what was actually sent:
  *    `tenantInfo` and the boot probe count like any other, and `takeCalls()` returns and resets so the poller can report a per-tick figure.
  *
@@ -43,14 +43,16 @@ export interface JiraAuth {
 }
 
 /**
- * One response, normalised. `data` is `null` for a 204, for any non-2xx, and for a body that is not JSON.
+ * One response, normalised. `data` is `null` for an empty body (a 204, or a 200 with none), for any non-2xx, and for a WRITE's 2xx whose body is not JSON. A
+ * READ's 2xx whose non-empty body is not JSON is `status: 0` (#865): it did not succeed, and read as a success it emptied a board and told the mention reply
+ * its comment never landed.
  */
 export interface JiraResponse<T> {
-  /** HTTP status, or `0` for a transport failure or a timeout. */
+  /** HTTP status, or `0` for a transport failure, a timeout, or a read answered 2xx with a non-empty body that is not JSON. */
   status: number;
   data: T | null;
-  /** Jira's own sentence for a failure (`errorMessages`, then `errors`), `Jira answered <status>` when it sent none, the transport error's text for `0`;
-   *  `null` on a success. */
+  /** Jira's own sentence for a failure (`errorMessages`, then `errors`), `Jira answered <status>` when it sent none; for `0` the transport error's
+   *  text, or this client's own sentence for an unreadable read; `null` on a success. */
   message: string | null;
   /** `Retry-After` in seconds, when the response carried one. */
   retryAfter: number | null;
@@ -168,7 +170,7 @@ export class JiraClient {
    * Jira reads `{ accountId: null }` as UNASSIGN, so a caller that handed this a missing identity would silently clear the assignee instead of setting it.
    */
   async assign(auth: JiraAuth, key: string, accountId: string): Promise<JiraResponse<null>> {
-    return this.request('PUT', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/assignee`, auth, { accountId });
+    return this.request('PUT', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/assignee`, auth, { accountId }, 'write');
   }
 
   /**
@@ -177,7 +179,8 @@ export class JiraClient {
    * stale id with a 400 anyway, but the caller says so in its own words and without spending the write.
    */
   async transition(auth: JiraAuth, key: string, transitionId: string): Promise<JiraResponse<null>> {
-    return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/transitions`, auth, { transition: { id: transitionId } });
+    const url = `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/transitions`;
+    return this.request('POST', url, auth, { transition: { id: transitionId } }, 'write');
   }
 
   /**
@@ -193,7 +196,7 @@ export class JiraClient {
   async addComment(auth: JiraAuth, key: string, body: AdfDoc, parentId?: string): Promise<JiraResponse<{ id: string; created: string }>> {
     const parent = parentId !== undefined && /^[1-9]\d*$/.test(parentId) ? Number(parentId) : undefined;
     const payload = parent !== undefined && Number.isSafeInteger(parent) ? { body, parentId: parent } : { body };
-    return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/comment`, auth, payload);
+    return this.request('POST', `${gatewayBase(auth.cloudId)}/issue/${encodeURIComponent(key)}/comment`, auth, payload, 'write');
   }
 
   /**
@@ -222,8 +225,12 @@ export class JiraClient {
   /**
    * The one place a request is made: counts it, builds its headers (rule 3), puts a deadline on it, and turns whatever happened into a `JiraResponse`.
    * `auth: null` is `tenantInfo`'s — no `authorization` header at all.
+   *
+   * `kind` decides only what a 2xx whose non-empty body is not JSON means (#865). It is said by the caller rather than read off the method, because `search`,
+   * the count and the JQL check are reads sent as POSTs. A `write` keeps its status — it landed, and `0` would invite a second one. A body that breaks off
+   * is the transport failure below for both kinds, so a write can still answer `0` after landing.
    */
-  private async request<T>(method: string, url: string, auth: JiraAuth | null, body?: unknown): Promise<JiraResponse<T>> {
+  private async request<T>(method: string, url: string, auth: JiraAuth | null, body?: unknown, kind: 'read' | 'write' = 'read'): Promise<JiraResponse<T>> {
     this.callCount += 1;
     const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'backlog-manager' };
     if (auth !== null) headers.authorization = `Basic ${Buffer.from(`${auth.email}:${auth.token}`).toString('base64')}`;
@@ -256,6 +263,9 @@ export class JiraClient {
       }
     }
     if (got.status >= 200 && got.status < 300) {
+      if (!parseable && kind === 'read') {
+        return { status: 0, data: null, message: `Jira answered ${got.status} with a body that could not be read`, retryAfter: null };
+      }
       return { status: got.status, data: parseable ? (parsed as T | null) : null, message: null, retryAfter: got.retryAfter };
     }
     return { status: got.status, data: null, message: errorMessage(got.status, parseable ? parsed : null), retryAfter: got.retryAfter };

@@ -4102,6 +4102,24 @@ re-reads a few minutes per tick at no cost the cache notices (it upserts by numb
 alone, never of the clock, a quiet repo re-sends the same URL and its ETag still earns a `304`. The mark itself stays the newest stamp the list returned; only
 the request moves back.
 
+**A `200` whose body cannot be read is a failed read, and its ETag is never kept (#865).** Both streams used to store the ETag before a row was read and to take
+an unreadable page as an empty one. The mark had not moved, so the next tick sent the same URL with that ETag, got a `304`, and a cold board stayed empty with
+access `ok` and a fresh age until the listing next changed. The rule sits in the clients, once each, because every caller would otherwise have to notice it
+alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke off or did not parse — or, for a GitHub list, is not an array — comes back as
+`status: 0`, the transport failure a timeout already was, so every cache keeps its last good answer. Three answers fall outside it:
+
+- **GitHub's GraphQL, queries included.** It is a POST, so an unreadable 200 keeps its status with `data: null` and `error` set. `readPullList` and `readPull`
+  check `error`, and a GraphQL read added later must too: its `status` alone reads as a success.
+- **A write.** Its 2xx means it landed, and `0` would invite a second one, so it keeps its status. Two cases still answer `0` after landing: a deadline that
+  runs out mid-body, in any client, and a Jira write whose body breaks off. The mention reply treats a `0` as unconfirmed and checks before it posts again.
+- **An empty body.** It is a success with `data: null` (a `204` is one), except on a GitHub list, where it is not an array. The GitLab
+  poller, which knows what each read must carry, then fails two of them itself (`requireData`): an MR's detail with no object and a discussions page that is not
+  an array, because "nothing" there would replace a red pipeline or a review's open findings. A Jira search or a GitLab MR list answered 200 with no body at
+  all still reads as an answer with nothing in it, as does JSON of another shape. No such answer from either has been seen.
+
+`test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
+is absorbed.
+
 **A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
 cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was
 missing until the next restart, with access `ok` and a fresh age. A mark says "the list has been read up to here", and only the list read can prove that. The

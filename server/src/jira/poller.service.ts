@@ -300,8 +300,8 @@ function statusesByType(data: unknown[] | null): Map<string, JiraIssueStatus[]> 
 const wholeBoard = (res: JiraResponse<unknown>): boolean => res.status === 0 || res.status === 401 || res.status === 429 || res.status >= 500;
 
 /**
- * The `detail` a failure records: the transport error's own text for `0`; `Jira answered <status>` for a 5xx or a status `accessOf` has no opinion on (a
- * 5xx body is a gateway page, not a sentence); Jira's own sentence otherwise.
+ * The `detail` a failure records: the client's text for `0` (the transport error's, or its own for an unreadable read); `Jira answered <status>` for a 5xx
+ * or a status `accessOf` has no opinion on (a 5xx body is a gateway page, not a sentence); Jira's own sentence otherwise.
  */
 function detailOf(res: JiraResponse<unknown>): string {
   if (res.status === 0) return res.message ?? 'Jira unreachable';
@@ -1451,7 +1451,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       if (windowOpen()) return false;
       const res = await this.client.serverInfo(auth);
       // A 404 is what the gateway answers for a site that is not Cloud; a `deploymentType` other than `Cloud` is Server/DC saying so itself. Both are
-      // FINAL, so only an explicit answer counts: a 2xx with no `deploymentType` (a proxy's page, a body that did not parse) is a retryable failure.
+      // FINAL, so only an explicit answer counts: a 2xx with no `deploymentType` is a retryable failure, as is one that did not parse (status 0).
       const deployment = res.data?.deploymentType;
       if (res.status === 404 || (ok(res) && typeof deployment === 'string' && deployment !== 'Cloud')) {
         this.boot.access = 'unsupported';

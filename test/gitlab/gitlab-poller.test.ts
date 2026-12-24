@@ -1208,3 +1208,151 @@ describe('GitlabPollerService — the repos store is down or broken', () => {
     expect(sweepsOf(h)).toBe(1);
   });
 });
+
+describe('GitlabPollerService — a 200 that is not JSON (#865)', () => {
+  it('a merge-request list that cannot be read keeps the project’s MRs and polledAt, and records failed', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [rawMr(412, { source_branch: 'feature/TIMIFY-1-x' })]);
+    const before = (await boot(h)).jiraProjects.TIMIFY[0];
+    expect(before).toMatchObject({ failed: false });
+    expect((await h.svc.payload()).mrs.map((m) => m.iid)).toEqual([412]);
+
+    h.clock.now = T0 + POLL_MS;
+    h.fake.script.set(listPath(MS), { status: 200, raw: '<html>sign in</html>' });
+    await h.svc.tick();
+    const after = await h.svc.payload();
+    expect(after.jiraProjects.TIMIFY[0]).toMatchObject({ failed: true, polledAt: before.polledAt });
+    expect(after.mrs.map((m) => m.iid)).toEqual([412]);
+  });
+});
+
+/** The client lets an empty body and any JSON through as a success; the poller knows an MR's detail is an object and a discussions page an array (#865). */
+describe('GitlabPollerService — a 200 that does not carry what the read must (#865)', () => {
+  const REASON = 'GitLab answered 200 with a body that could not be read';
+  const discPath = (iid: number): string => `${detailPath(MS, iid)}/discussions`;
+  const pagesAsked = (h: Harness): (string | null)[] =>
+    h.fake.calls.map((c) => new URL(c.url)).filter((u) => u.pathname === discPath(412)).map((u) => u.searchParams.get('page'));
+  const mr = (partial: Partial<RawMr> = {}): RawMr =>
+    rawMr(412, { source_branch: 'timify-412-x', head_pipeline: { status: 'failed' }, changes_count: '23', ...partial });
+  const finding = (id: number) => rawDiscussion(`d${id}`, [rawNote(id, 'coderabbitai', '**🟠 Major**\nfix it', { resolvable: true, resolved: false })]);
+  const fullPage = () => Array.from({ length: 100 }, (_, i) => finding(i + 1));
+
+  describe.each([
+    ['an empty body', ''],
+    ['a JSON null', 'null'],
+    ['a JSON array', '[]']
+  ])('a detail read answering %s', (_name, raw) => {
+    it('keeps the last good pipeline and count, and the sweep reads unanswered until one succeeds', async () => {
+      const h = setup();
+      h.fake.seed(MS, 'opened', [mr()]);
+      await boot(h);
+      expect(h.svc.findMr(MS, 412)).toMatchObject({ pipeline: 'failed', changes: { files: 23, capped: false } });
+
+      h.fake.script.set(detailPath(MS, 412), { status: 200, raw });
+      h.clock.now = T0 + POLL_MS;
+      await h.svc.tick();
+      expect(h.svc.findMr(MS, 412)).toMatchObject({ pipeline: 'failed', changes: { files: 23, capped: false } });
+      const p = await h.svc.payload();
+      expect(p.status).toMatchObject({ state: 'unreachable', httpStatus: null, reason: REASON });
+      // The lists were read: the project itself did not fail.
+      expect(p.jiraProjects.TIMIFY[0]).toMatchObject({ failed: false, polledAt: new Date(T0 + POLL_MS).toISOString() });
+
+      h.fake.script.delete(detailPath(MS, 412));
+      h.clock.now = T0 + 2 * POLL_MS;
+      await h.svc.tick();
+      expect((await h.svc.payload()).status.state).toBe('connected');
+    });
+
+    it('with nothing read before leaves pipeline none and changes null, and the sweep reads unanswered', async () => {
+      const h = setup();
+      h.fake.seed(MS, 'opened', [mr()]);
+      h.fake.script.set(detailPath(MS, 412), { status: 200, raw });
+      const p = await boot(h);
+      expect(p.mrs[0]).toMatchObject({ pipeline: 'none', changes: null });
+      expect(p.status).toMatchObject({ state: 'unreachable', httpStatus: null, reason: REASON });
+    });
+  });
+
+  it('a detail read that does carry an MR is the answer: no pipeline is none and an unusable count is null, over the previous ones', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [mr()]);
+    await boot(h);
+    h.fake.seed(MS, 'opened', [mr({ head_pipeline: null, changes_count: null })]);
+    h.clock.now = T0 + POLL_MS;
+    await h.svc.tick();
+    expect(h.svc.findMr(MS, 412)).toMatchObject({ pipeline: 'none', changes: null });
+    expect((await h.svc.payload()).status.state).toBe('connected');
+  });
+
+  describe.each([
+    ['an empty body', ''],
+    ['a JSON object', '{"message":"hello"}']
+  ])('a discussions page answering %s', (_name, raw) => {
+    it('keeps the previous facts, flagged failed, and is asked again next sweep though updated_at never moved', async () => {
+      const h = setup();
+      h.fake.seed(MS, 'opened', [mr()]);
+      h.fake.discussions.set(`${MS}!412`, [finding(1)]);
+      await boot(h);
+      const good = h.svc.findMr(MS, 412)?.review;
+      expect(good).toMatchObject({ open: 1, failed: false });
+
+      h.fake.script.set(discPath(412), { status: 200, raw });
+      h.clock.now = T0 + 11 * 60_000;
+      await h.svc.tick();
+      expect(h.svc.findMr(MS, 412)?.review).toEqual({ ...good, failed: true });
+      expect((await h.svc.payload()).status).toMatchObject({ state: 'unreachable', httpStatus: null, reason: REASON });
+
+      h.fake.script.delete(discPath(412));
+      h.clock.now += POLL_MS;
+      await h.svc.tick();
+      expect(pagesAsked(h)).toHaveLength(3);
+      expect(h.svc.findMr(MS, 412)?.review).toMatchObject({ open: 1, failed: false, readAt: new Date(h.clock.now).toISOString() });
+    });
+
+    it('with nothing read before leaves review null, and is asked again next sweep', async () => {
+      const h = setup();
+      h.fake.seed(MS, 'opened', [mr()]);
+      h.fake.discussions.set(`${MS}!412`, [finding(1)]);
+      h.fake.script.set(discPath(412), { status: 200, raw });
+      const p = await boot(h);
+      expect(p.mrs[0].review).toBeNull();
+      expect(p.status).toMatchObject({ state: 'unreachable', reason: REASON });
+
+      h.fake.script.delete(discPath(412));
+      h.clock.now = T0 + POLL_MS;
+      await h.svc.tick();
+      expect(h.svc.findMr(MS, 412)?.review).toMatchObject({ open: 1, failed: false });
+    });
+
+    it('as page 2 after a full page 1 fails the whole read: the previous facts, or null with none, never a fold of page 1', async () => {
+      const h = setup();
+      h.fake.seed(MS, 'opened', [mr()]);
+      h.fake.discussions.set(`${MS}!412`, fullPage());
+      h.fake.script.set(`${discPath(412)}?page=2`, { status: 200, raw });
+      await boot(h);
+      expect(pagesAsked(h)).toEqual(['1', '2']);
+      expect(h.svc.findMr(MS, 412)?.review).toBeNull();
+
+      h.fake.discussions.set(`${MS}!412`, [finding(1)]);
+      h.clock.now = T0 + POLL_MS;
+      await h.svc.tick();
+      const good = h.svc.findMr(MS, 412)?.review;
+      expect(good).toMatchObject({ open: 1, failed: false });
+
+      h.fake.discussions.set(`${MS}!412`, fullPage());
+      h.clock.now += 11 * 60_000;
+      await h.svc.tick();
+      expect(pagesAsked(h)).toEqual(['1', '2', '1', '1', '2']);
+      expect(h.svc.findMr(MS, 412)?.review).toEqual({ ...good, failed: true });
+    });
+  });
+
+  it('an empty array is an answer: no discussions, not failed', async () => {
+    const h = setup();
+    h.fake.seed(MS, 'opened', [mr()]);
+    h.fake.script.set(discPath(412), { status: 200, raw: '[]' });
+    const p = await boot(h);
+    expect(p.mrs[0].review).toMatchObject({ open: 0, failed: false });
+    expect(p.status.state).toBe('connected');
+  });
+});

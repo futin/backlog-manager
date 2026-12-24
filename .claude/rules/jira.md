@@ -40,7 +40,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   hostname shape. Every call is `JiraClient.request`'s: the gateway `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3` (`GATEWAY_HOST`, not configurable),
   except the unauthenticated `tenant_info` (no `authorization` header at all) and the one `myselfAtSite` probe, sent once and only after the gateway `myself`
   answered 200 (spec §3).
-  `authorization: Basic …` is built there and nowhere else, and every `message` is Jira's sentence or the transport error's, never the request.
+  A read's 2xx whose non-empty body is not JSON is `status: 0` there (#865); the three writes pass `kind: 'write'` and keep their status. An empty body is a
+  success with `data: null`, and a body that breaks off is `0` for a write too.
+  `authorization: Basic …` is built there and nowhere else, and every `message` is Jira's sentence, the transport error's or the client's own,
+  never the request.
   `JiraStatusPayload` carries `site`, `me.name`, `me.accountId` and `tokenKind` — never the email or the token. Compose passes all three as
   `'${BM_JIRA_<NAME>:-}'`, pinned through `JIRA_ENV` by `test/guards/compose-env.test.ts`. `JiraPollerService` is a `setTimeout` chain on `JIRA_POLL_MS`, `unref`'d,
   armed at bootstrap while all three keys are set and the site is not `unsupported` — whatever the boards say, because the mentions check is owed every

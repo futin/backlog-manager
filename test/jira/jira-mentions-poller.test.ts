@@ -610,6 +610,30 @@ describe('a threaded reply', () => {
   });
 });
 
+/** The thread read that looks for an unconfirmed reply: an unreadable `200` used to read as "no such comment", and the reply was posted a second time (#865). */
+describe('an unconfirmed reply whose check cannot be read', () => {
+  const posts = () => fake.calls.filter((c) => c.method === 'POST' && /\/issue\/[^/]+\/comment$/.test(c.url));
+
+  it('refuses and does not post again, and the next readable check adopts the reply that landed', async () => {
+    mentionIssue('SUP-208', [comment(MARA, 30, ME)]);
+    await poller.tick();
+    fake.failNext = (call) => (call.method === 'POST' && /\/comment$/.test(call.url) ? { status: 503 } : null);
+    expect(await poller.postReply('SUP-208', 'done')).toEqual({ ok: false, refusal: 'unconfirmed' });
+    expect(posts()).toHaveLength(1);
+
+    // It did land; the check that would say so is answered by a proxy's page.
+    const landed: SeededComment = { id: '9001', author: { accountId: ME, displayName: 'Ada Lovelace' }, created: iso(now), body: body(null, 'done') };
+    fake.addComments('SUP-208', [landed]);
+    fake.failNext = (call) => (/\/comment\?/.test(call.url) ? { status: 200, raw: '<html>sign in</html>' } : null);
+    expect(await poller.postReply('SUP-208', 'done')).toMatchObject({ ok: false });
+    expect(posts()).toHaveLength(1);
+
+    fake.failNext = null;
+    expect(await poller.postReply('SUP-208', 'done')).toMatchObject({ ok: true, value: { id: '9001' } });
+    expect(posts()).toHaveLength(1);
+  });
+});
+
 describe('the site-wide sweeps are bounded (#586)', () => {
   beforeEach(() => jest.useFakeTimers({ doNotFake: ['Date'] }));
   afterEach(() => jest.useRealTimers());

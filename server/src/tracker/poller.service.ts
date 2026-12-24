@@ -1192,8 +1192,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       let page = first;
       // The first page's ETag is the one worth keeping: it belongs to the URL
       // this poller will re-request next tick. A later page's ETag names a URL
-      // nobody asks for twice.
-      state.issuesEtag = first.etag;
+      // nobody asks for twice. Stored after the LAST page is absorbed (#865):
+      // a sync that fails part-way returns above it, so the ETag stays the one
+      // from the last sync whose every row this cache holds.
       for (;;) {
         this.absorbIssues(state, page.data ?? []);
         pages++;
@@ -1203,6 +1204,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
+      state.issuesEtag = first.etag;
       state.polledAt = new Date().toISOString();
       state.access = 'ok';
       state.detail = null;
@@ -1231,7 +1233,6 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm), etag: state.commentsEtag });
     if (this.handleFailure(state, comments)) return;
     if (comments.status === 200) {
-      state.commentsEtag = comments.etag;
       let page = comments;
       for (;;) {
         this.absorbComments(state, page.data ?? []);
@@ -1241,6 +1242,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
+      // After the last page, as the issues ETag is.
+      state.commentsEtag = comments.etag;
     }
 
     // The permission verdicts the trust rule needs (#595), before the reconcile, which picks the issues to re-read from the claims that parse — and a
@@ -1448,9 +1451,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Upsert by comment id and move the COMMENTS high-water mark — `absorbIssues`
    * one stream over, and separate for the reason `commentsHwm` gives.
    *
-   * `Array.isArray` rather than a bare `?? []`, here as there: a 200 whose body
-   * is not the array this endpoint documents (a proxy's error page, an API
-   * change) would otherwise throw inside a `for…of`, and a throw here ends the
+   * `Array.isArray` rather than a bare `?? []`, here as there: the client
+   * answers `status: 0` for a 200 that is not a list (#865), so none should
+   * arrive — but one that did would otherwise throw inside a `for…of`, and a throw here ends the
    * whole sweep — every repo after this one unsynced, the board told nothing
    * but a log line (`PollChain` keeps the loop alive since #822; before it a
    * throw killed the loop outright). Every other failure in this file is a value
@@ -1540,10 +1543,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // `Array.isArray`, not `!== null`, for the reason the issues and comments
     // reads above give: a throw here ends the whole sweep rather than costing
     // one read (and, before `PollChain`'s catch in #822, ended the loop).
-    // A 200 whose body is valid JSON but not an array is the only way to get
-    // here with something unmappable (a non-JSON body already leaves `data`
-    // null, since the client's own `JSON.parse` catch handles it) — unlikely,
-    // and cheaper to rule out than to reason about.
+    // The client already answers `status: 0` for a 200 whose body is not JSON,
+    // or is JSON but not an array (`GithubClient.list`, #865), so this is a
+    // second guard — cheaper to keep than to reason about.
     if (listed.status !== 200 || !Array.isArray(listed.data)) return;
 
     // Case-insensitively: GitHub label names preserve case but collide without

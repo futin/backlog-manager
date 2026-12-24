@@ -29,6 +29,8 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage, type Deadl
  *    exception a request handler should turn into a 500. A transport failure —
  *    DNS, a dropped socket, a deadline (rule 4) — is the one exception and it
  *    is caught here too, surfacing as `status: 0` with the message in `error`.
+ *    So does a GET whose 2xx body cannot be read (`unreadable`, #865): it did not succeed, and no caller has to notice that for itself.
+ *    A GraphQL query is a POST and keeps its status, with `data: null` and `error` set, which its callers check.
  * 4. **Every call carries a deadline** (#584) — `GITHUB_TIMEOUT_MS`, a
  *    `setTimeout` plus an `AbortController` raced against the call and its
  *    body read, the Jira and GitLab clients' shape and for their reason: not
@@ -71,7 +73,7 @@ export interface RateLimit {
  * and for any status the caller is expected to branch on rather than read.
  */
 export interface GithubResponse<T> {
-  /** HTTP status, or `0` for a transport failure. */
+  /** HTTP status, or `0` for a transport failure — and for a GET answered 2xx with a body that could not be read (`unreadable`). */
   status: number;
   data: T | null;
   etag: string | null;
@@ -82,7 +84,8 @@ export interface GithubResponse<T> {
   /** A secondary (abuse) rate limit rather than the hourly one; spec §5.1
    *  gives it its own 60-second backoff, so it needs its own bit. */
   secondary: boolean;
-  /** The transport error's message, for `status: 0`. */
+  /** Why the call failed: for `status: 0` the transport error's message, or this client's own sentence for a refused call or an unreadable GET; for a non-2xx
+   *  GitHub's own, else `HTTP <status>`. Also set beside a 2xx a write or a GraphQL query kept over an unreadable body, and to GraphQL's joined `errors`. */
   error: string | null;
   rate: RateLimit;
   /** A typed GraphQL `RATE_LIMITED` (`graphql()` only; absent everywhere else). GitHub sends it when a query would cost MORE points than are left, so
@@ -223,7 +226,7 @@ export class GithubClient {
     const bad = refuseRepo<GithubIssue[]>(repo, this.rate);
     if (bad !== null) return bad;
     const query = `state=all&per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
-    return this.request<GithubIssue[]>('GET', `${API}/repos/${repo}/issues?${query}`, opts);
+    return this.list<GithubIssue[]>(`${API}/repos/${repo}/issues?${query}`, opts);
   }
 
   /**
@@ -246,7 +249,7 @@ export class GithubClient {
     const bad = refuseRepo<GithubComment[]>(repo, this.rate);
     if (bad !== null) return bad;
     const query = `per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
-    return this.request<GithubComment[]>('GET', `${API}/repos/${repo}/issues/comments?${query}`, opts);
+    return this.list<GithubComment[]>(`${API}/repos/${repo}/issues/comments?${query}`, opts);
   }
 
   /** The repo's existing labels, for the bootstrap's "create only what is
@@ -254,7 +257,7 @@ export class GithubClient {
   async labels(repo: string, opts: { token: string }): Promise<GithubResponse<{ name: string }[]>> {
     const bad = refuseRepo<{ name: string }[]>(repo, this.rate);
     if (bad !== null) return bad;
-    return this.request<{ name: string }[]>('GET', `${API}/repos/${repo}/labels?per_page=100`, opts);
+    return this.list<{ name: string }[]>(`${API}/repos/${repo}/labels?per_page=100`, opts);
   }
 
   /** Phase 2's ONE write to GitHub. A 422 means the label already exists —
@@ -271,8 +274,8 @@ export class GithubClient {
    *  gave — never a page number this client computed. Following the server's
    *  cursor is what keeps pagination correct while rows are being updated
    *  underneath it. */
-  async page<T>(url: string, opts: { token: string }): Promise<GithubResponse<T>> {
-    return this.request<T>('GET', url, opts);
+  async page<T extends unknown[]>(url: string, opts: { token: string }): Promise<GithubResponse<T>> {
+    return this.list<T>(url, opts);
   }
 
   /* ---------------------------------------------------------------------
@@ -389,7 +392,7 @@ export class GithubClient {
   async issueComments(repo: string, number: number, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubComment[]>> {
     const bad = refuseRepo<GithubComment[]>(repo, this.rate);
     if (bad !== null) return bad;
-    return this.request<GithubComment[]>('GET', `${API}/repos/${repo}/issues/${number}/comments?per_page=100`, opts);
+    return this.list<GithubComment[]>(`${API}/repos/${repo}/issues/${number}/comments?per_page=100`, opts);
   }
 
   /** A new comment on an issue. 201 with the created comment — whose `id` is
@@ -477,6 +480,15 @@ export class GithubClient {
     return this.request('PUT', `${API}/repos/${repo}/pulls/${number}/update-branch`, { ...opts, body: { expected_head_sha: expectedHeadSha } });
   }
 
+  /**
+   * A read whose answer is a list: `request`, plus the one thing only a list read can check — a 2xx whose JSON is not an array is as unreadable as one that
+   * does not parse (#865). An empty array is a success: "no rows" is an answer, and the only one that may empty a cache.
+   */
+  private async list<T extends unknown[]>(url: string, opts: { token: string; etag?: string | null }): Promise<GithubResponse<T>> {
+    const res = await this.request<T>('GET', url, opts);
+    return res.status >= 200 && res.status < 300 && !Array.isArray(res.data) ? unreadable<T>(res.status, res.rate) : res;
+  }
+
   private async request<T>(
     method: string,
     url: string,
@@ -547,6 +559,11 @@ export class GithubClient {
       return { status: 304, data: null, etag, next, retryAfter, secondary: false, error: null, rate: rate() };
     }
 
+    // A read answered 2xx is only as good as its body. A write is not: a POST or a PATCH that answered 2xx has landed whatever its body looks like, and
+    // `status: 0` would invite a second one — so a write keeps its status with `data: null`, and its callers check for that. GraphQL is a
+    // POST, so its queries keep theirs too.
+    const read = res.ok && (init.method ?? 'GET') === 'GET';
+
     let data: T | null = null;
     let secondary = false;
     let error: string | null = null;
@@ -558,10 +575,11 @@ export class GithubClient {
       text = await raceDeadline(res.text(), deadline);
     } catch (e) {
       // Out of time mid-body is the request not completing, so it reads as
-      // the transport failure a stalled `fetch` is — never as a `200` with no
-      // data, which a caller would have to tell apart from a garbled body.
-      // Any other body-read failure keeps the status, as it always has.
+      // the transport failure a stalled `fetch` is, whatever the method. A
+      // body that breaks off for any other reason fails a 2xx READ the same
+      // way (`unreadable`); a write, and any non-2xx, keeps its status.
       if (init.signal.aborted) return transport(e);
+      if (read) return unreadable<T>(res.status, rate());
       return { status: res.status, data: null, etag, next, retryAfter, secondary: false, error: e instanceof Error ? e.message : String(e), rate: rate() };
     }
     try {
@@ -574,6 +592,7 @@ export class GithubClient {
         secondary = /secondary rate limit/i.test(message);
       }
     } catch (e) {
+      if (read) return unreadable<T>(res.status, rate());
       error = e instanceof Error ? e.message : String(e);
     }
 
@@ -705,9 +724,17 @@ function refuseSha<T>(sha: string, rate: RateLimit): GithubResponse<T> | null {
   return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? null : refusal<T>(`not a commit sha: ${JSON.stringify(sha)}`, rate);
 }
 
-/** A call refused before any request: `status: 0`, the transport failure's shape, with the reason as `error`. */
+/** A call refused before any request, and an answer that was no answer (`unreadable`): `status: 0`, the transport failure's shape, the reason as `error`. */
 function refusal<T>(error: string, rate: RateLimit): GithubResponse<T> {
   return { status: 0, data: null, etag: null, next: null, retryAfter: null, secondary: false, error, rate };
+}
+
+/**
+ * A GET answered 2xx with a body that broke off or did not parse (#865): the transport failure a timeout is, because the read did not succeed. `etag: null`
+ * is the half that matters most — an ETag kept from an answer nobody could read earns a `304` over the cache that answer never filled.
+ */
+function unreadable<T>(status: number, rate: RateLimit): GithubResponse<T> {
+  return refusal<T>(`GitHub answered ${status} with a body that could not be read`, rate);
 }
 
 /** `<https://api.github.com/...>; rel="next", <...>; rel="last"` → the next

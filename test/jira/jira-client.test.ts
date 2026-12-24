@@ -221,6 +221,11 @@ describe('response normalisation', () => {
     expect(await new JiraClient(fetchImpl).myself(auth)).toEqual({ status: 204, data: null, message: null, retryAfter: null });
   });
 
+  it('a 200 with an empty body is still a success with data null', async () => {
+    const fetchImpl = (async () => new Response('', { status: 200 })) as unknown as typeof fetch;
+    expect(await new JiraClient(fetchImpl).myself(auth)).toEqual({ status: 200, data: null, message: null, retryAfter: null });
+  });
+
   it('a 400 puts the first errorMessages sentence in message', async () => {
     const { client } = build();
     const out = await client.search(auth, { jql: '', fields: [], maxResults: 100 });

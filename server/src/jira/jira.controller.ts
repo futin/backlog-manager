@@ -46,7 +46,7 @@ import { unwrapJira } from './unwrap.util';
  *
  * Failures are `jiraHttpError` (`errors.util.ts`), the one mapping of a Jira response to a status and a body, so a 401 means the same thing here as on the
  * next route. No credential reaches a body: the status payload carries `site` and `me` only (§10), and `jiraHttpError` builds its messages from Jira's own
- * sentence or the transport error's, neither of which can hold the token (jira.client.ts's header).
+ * sentence, the transport error's or the client's, none of which can hold the token (jira.client.ts's header).
  */
 @Controller('api/jira')
 export class JiraController {
