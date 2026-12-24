@@ -18,6 +18,9 @@ export interface RunOnState {
   remote: boolean;
   /** The picked machine's label, or `null` on home — the word the hints and the button use. */
   label: string | null;
+  /** The picked remote's own dashboard address, for the link to a session launched there; `null` on home, whose link is the per-device Settings `linkBase`,
+   *  and for a remote that gave none — read `remote` to tell the two apart, and never fall back to `linkBase` for a remote (#849). */
+  linkBase: string | null;
   lock: { prOnly: boolean; models: string[]; efforts: string[] };
   /** The values the selects show and a request sends — narrowed when a remote is picked, the person's own on home. */
   model: string;
@@ -100,6 +103,7 @@ export function useRunOn(project: string): RunOnState {
     pick: setPicked,
     remote,
     label: remote ? offer.label : null,
+    linkBase: remote ? offer.url : null,
     lock,
     model: shownModel,
     setModel,

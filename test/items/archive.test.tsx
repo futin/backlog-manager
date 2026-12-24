@@ -1,8 +1,10 @@
 /**
  * @jest-environment jsdom
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import ts from 'typescript';
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -726,5 +728,161 @@ describe('ArchiveView source filter', () => {
     await waitFor(() => expect(screen.getByText('github stale')).toBeInTheDocument());
     expect(screen.getByText('1 archived across 1 project')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Filters' }).querySelector('.filter-bar-badge')).toBeNull();
+  });
+});
+
+/*
+ * #848 — Archive's `ItemModal` offers the writes the Board's does. An aged plan-review bug leaves the Board (`leavesBoard` exempts only tasks and live or
+ * run-held items), so its card here offered `Review plan` and opened a modal with no way to approve: `onApproved` and `onLifted` are optional, their absence
+ * means "draw no control", and each had been handed to BoardView's mount alone.
+ */
+describe('ArchiveView item modal writes', () => {
+  const GH_PROJECT: ProjectSummary = { ...PROJECTS[0], name: 'ghproj', path: '/abs/ghproj', source: 'github', repo: 'futin/x' };
+  const trackerBug = (over: Partial<BacklogItem> = {}): BacklogItem =>
+    fakeItem({
+      id: '#41',
+      title: 'aged bug',
+      project: 'ghproj',
+      projectPath: '/abs/ghproj',
+      groomed: true,
+      path: 'gh:futin/x#41',
+      source: 'github',
+      url: 'https://github.com/futin/x/issues/41',
+      ...over
+    });
+
+  let posts: { url: string; body: unknown }[];
+  let itemReads: number;
+
+  /** Mounts Archive on `before`; the first POST switches the index to `after`, so a modal or column drawing `after` proves the re-read happened. */
+  async function renderWith(before: BacklogItem, after: BacklogItem = before): Promise<void> {
+    posts = [];
+    itemReads = 0;
+    let current = before;
+    const answer = (payload: unknown): Promise<Response> =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload), text: () => Promise.resolve('the plan body') } as Response);
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        current = after;
+        return answer({ id: before.id });
+      }
+      if (url === '/api/items') {
+        itemReads += 1;
+        return answer({ items: [current], errors: [] } satisfies ItemsIndex);
+      }
+      if (url.startsWith('/api/items/held')) return answer({ branch: false, tree: false });
+      if (url.includes('/api/agents/status')) return answer({ ...AGENTS_STATUS, projectPaths: ['/abs/alpha', '/abs/ghproj'] } satisfies AgentsStatus);
+      if (url.includes('/api/orchestrator/runs')) {
+        return answer({ runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+      }
+      if (url.includes('/api/projects')) return answer([...PROJECTS, GH_PROJECT]);
+      return answer({});
+    }) as jest.Mock;
+    render(<OrchestratorRunsProvider><ArchiveView source={before.source === 'github' ? 'github' : 'files'} /></OrchestratorRunsProvider>);
+    await screen.findByText(before.title);
+  }
+
+  async function openModal(title: string): Promise<HTMLElement> {
+    await userEvent.click(screen.getByText(title));
+    await screen.findByText('the plan body');
+    return screen.getByRole('dialog');
+  }
+
+  it('approves a stale plan-review bug from the modal its Review plan opens, once, and reads the board again', async () => {
+    // The approval touches the issue, so the fresh copy is unmarked AND recent: it leaves Archive while its modal stays open on the note.
+    await renderWith(trackerBug({ planReview: true }), trackerBug({ updated: FRESH }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review plan' }));
+    await screen.findByText('the plan body');
+    const modal = screen.getByRole('dialog');
+    const readsBefore = itemReads;
+
+    await userEvent.click(within(modal).getByTestId('plan-approve'));
+    await userEvent.click(within(modal).getByTestId('plan-approve-confirm-accept'));
+
+    await waitFor(() => expect(document.querySelector('.board-card')).toBeNull());
+    expect(within(modal).getByTestId('plan-approved')).toHaveTextContent('plan approved');
+    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/ghproj', id: '#41', planReview: false } }]);
+    expect(itemReads).toBe(readsBefore + 1);
+  });
+
+  it('offers Copy prompt, not a write, on a stale plan-review bug of a files project', async () => {
+    await renderWith(fakeItem({ title: 'aged files bug', groomed: true, planReview: true }));
+    const modal = await openModal('aged files bug');
+    expect(within(modal).getByTestId('plan-approve-copy')).toHaveTextContent('Copy prompt');
+    expect(within(modal).queryByTestId('plan-approve')).toBeNull();
+  });
+
+  it('lifts a stale in-review label no open PR answers for, and reads the board again', async () => {
+    await renderWith(trackerBug({ inReview: true, inReviewNoPr: true }), trackerBug({ updated: FRESH }));
+    const modal = await openModal('aged bug');
+    const readsBefore = itemReads;
+
+    await userEvent.click(within(modal).getByTestId('review-lift'));
+    await userEvent.click(within(modal).getByTestId('review-lift-confirm-accept'));
+
+    await waitFor(() => expect(document.querySelector('.board-card')).toBeNull());
+    expect(within(modal).getByTestId('review-lifted')).toHaveTextContent('review lifted');
+    expect(posts).toEqual([{ url: '/api/items/review', body: { project: '/abs/ghproj', id: '#41', inReview: false } }]);
+    expect(itemReads).toBe(readsBefore + 1);
+  });
+
+  it('draws neither control on a stale bug that carries neither mark', async () => {
+    await renderWith(trackerBug());
+    const modal = await openModal('aged bug');
+    expect(within(modal).queryByTestId('plan-approve')).toBeNull();
+    expect(within(modal).queryByTestId('review-lift')).toBeNull();
+  });
+
+  // A held OPEN item never reaches Archive, so the fixture is the one that can: a rejection arrives by section, whatever claim it still carries.
+  it('never draws the claim-release control', async () => {
+    const holder = { session: 'b1c2d3e4-5555-6666-7777-888899990000', host: 'laptop', heartbeat: new Date().toISOString() };
+    await renderWith(trackerBug({ section: 'out-of-scope', status: 'terminal', groomed: null, holder }));
+    const modal = await openModal('aged bug');
+    expect(within(modal).queryByTestId('claim-release')).toBeNull();
+  });
+});
+
+/**
+ * #848 — every `<ItemModal` mount passes what the others pass. `ItemModal`'s callbacks are optional and an absent one silently draws no control, so a prop
+ * added to one mount alone compiles, renders and says nothing (#368 and #610 both did exactly that). Read from the parsed source rather than by regex: the
+ * props carry arrow functions and comments, either of which holds a `>`.
+ */
+describe('every ItemModal mount passes the same props', () => {
+  /** What a mount leaves out on purpose, by file. A stale entry — the mount passes it after all, or no other mount does — fails too. */
+  const EXCEPTIONS: Record<string, Record<string, string>> = {
+    'components/archive/ArchiveView.tsx': {
+      onReleased: 'an item with an abandoned claim never leaves the Board, so Archive has no claim-release control',
+      remoteHosts: 'read by the claim-release control alone',
+      trackerLine: 'the poll-age line is the Board’s reading; Archive prints none'
+    }
+  };
+  const ROOT = join(__dirname, '..', '..', 'client', 'src');
+
+  function mounts(): { file: string; props: string[] }[] {
+    const found: { file: string; props: string[] }[] = [];
+    for (const name of readdirSync(ROOT, { recursive: true, encoding: 'utf8' })) {
+      if (!name.endsWith('.tsx')) continue;
+      const file = name.replace(/\\/g, '/');
+      const source = ts.createSourceFile(file, readFileSync(join(ROOT, name), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const visit = (node: ts.Node): void => {
+        if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && node.tagName.getText() === 'ItemModal') {
+          // A spread's text (`{...rest}`) stands in as a prop no other mount has, so it fails here instead of hiding what it carries.
+          found.push({ file, props: node.attributes.properties.map((p) => (ts.isJsxAttribute(p) ? p.name.getText() : p.getText())) });
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    return found;
+  }
+
+  it('except the listed ones, each with its reason', () => {
+    const all = mounts();
+    expect(all.map((m) => m.file).sort()).toEqual(expect.arrayContaining(['components/archive/ArchiveView.tsx', 'components/board/BoardView.tsx']));
+    const union = [...new Set(all.flatMap((m) => m.props))];
+    const missing = all.map((m) => ({ file: m.file, missing: union.filter((p) => !m.props.includes(p)).sort() }));
+    expect(missing).toEqual(all.map((m) => ({ file: m.file, missing: Object.keys(EXCEPTIONS[m.file] ?? {}).sort() })));
   });
 });

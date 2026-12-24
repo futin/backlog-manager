@@ -123,12 +123,12 @@ export const RECONCILE_GRACE_MS = 10_000;
  * GitHub's issue and comment listings are eventually consistent (the same fact `RECONCILE_GRACE_MS` rests on), so one response can carry an issue edited
  * at 10:00:48 while still missing one created at 10:00:30. The mark then moves to 10:00:48, every later `since` excludes the missing issue, and — because
  * no later response mentions an untouched issue again — it stays missing until the process restarts. That happened on 2026-09-29: brickwright#28, created
- * on another machine seconds before a close on #22, never reached this cache while #27 and #29 around it did. `absorbIssue` moves the mark the same way,
- * past anything the poll has not seen yet.
+ * on another machine seconds before a close on #22, never reached this cache while #27 and #29 around it did. A write's own response cannot
+ * do the same: `absorbIssue` moves no mark (#852).
  *
  * Asking from `mark - overlap` re-reads the last few minutes on every tick, which costs nothing the cache notices: it upserts by number (and comments by
  * id), and the URL stays the same while the mark does, so a quiet repo still answers `304` to the ETag. Five minutes is far past any replication lag seen,
- * and the mark itself is still the newest stamp seen — only the REQUEST moves back.
+ * and the mark itself is still the newest stamp the list returned — only the REQUEST moves back.
  */
 export const SINCE_OVERLAP_MS = 5 * 60_000;
 
@@ -362,9 +362,10 @@ interface RepoState {
    *  loser THIS process deleted, and the per-issue reconcile in `syncRepo`,
    *  for every other machine's (bug-55). */
   comments: Map<number, GithubComment>;
-  /** The newest issue `updated_at` seen, sent as the next ISSUES poll's
-   *  `since`. `null` before the first sync, which is what makes that sync a
-   *  full one. */
+  /** The newest issue `updated_at` the repo-wide LIST read has returned, sent (less the overlap) as the next ISSUES poll's `since`. `null` before the first
+   *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
+   *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
+   *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
   hwm: string | null;
   /**
    * The same thing for COMMENTS, and a separate field rather than a reuse of
@@ -878,12 +879,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * up to fifteen seconds of a person watching an issue they just filed not
    * exist. With it, the very next `GET /api/items` lists it.
    *
-   * Shares `absorbIssues`' rules rather than restating them: pull requests are
-   * dropped (the one write that could ever hand one back is none of them, and
-   * the rule costs a line) and the high-water mark moves, which matters because
-   * the next poll sends it as `since` — an absorbed issue whose `updated_at` is
-   * newer than the mark would otherwise pull the whole window back on the next
-   * request.
+   * Shares `storeIssues` with the list read rather than restating it: pull
+   * requests are dropped (the one write that could ever hand one back is none
+   * of them, and the rule costs a line).
+   *
+   * The high-water mark is deliberately NOT moved, on a cold repo or a warm one (#852). The mark says the LIST has been read up to there, and one written
+   * issue proves nothing about the others. The next read asks from the old mark, returns this issue with whatever else changed, and the upsert absorbs it.
    *
    * `polledAt` is deliberately NOT moved: nothing was polled. The board's age
    * line answers "when did we last read this repo", and a write is not a read —
@@ -891,7 +892,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * have.
    */
   absorbIssue(repo: string, issue: GithubIssue): void {
-    this.absorbIssues(this.stateOf(repo), [issue]);
+    this.storeIssues(this.stateOf(repo), [issue]);
   }
 
   /**
@@ -1191,8 +1192,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       let page = first;
       // The first page's ETag is the one worth keeping: it belongs to the URL
       // this poller will re-request next tick. A later page's ETag names a URL
-      // nobody asks for twice.
-      state.issuesEtag = first.etag;
+      // nobody asks for twice. Stored after the LAST page is absorbed (#865):
+      // a sync that fails part-way returns above it, so the ETag stays the one
+      // from the last sync whose every row this cache holds.
       for (;;) {
         this.absorbIssues(state, page.data ?? []);
         pages++;
@@ -1202,6 +1204,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
+      state.issuesEtag = first.etag;
       state.polledAt = new Date().toISOString();
       state.access = 'ok';
       state.detail = null;
@@ -1230,7 +1233,6 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm), etag: state.commentsEtag });
     if (this.handleFailure(state, comments)) return;
     if (comments.status === 200) {
-      state.commentsEtag = comments.etag;
       let page = comments;
       for (;;) {
         this.absorbComments(state, page.data ?? []);
@@ -1240,6 +1242,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
+      // After the last page, as the issues ETag is.
+      state.commentsEtag = comments.etag;
     }
 
     // The permission verdicts the trust rule needs (#595), before the reconcile, which picks the issues to re-read from the claims that parse — and a
@@ -1405,11 +1409,23 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     return true;
   }
 
-  /** Upsert by issue number, dropping pull requests, and move the high-water
-   *  mark. `since` is INCLUSIVE, so the newest issue comes back on the next
-   *  poll too — which is exactly why this is an upsert into a Map keyed by
-   *  number and never an append. */
+  /** Store one page of the repo-wide list read and move the high-water mark to its newest issue. `syncRepo`'s alone: the mark is a claim about the list, so
+   *  a write's response goes through `storeIssues` instead (#852). A pull request moves no mark. */
   private absorbIssues(state: RepoState, issues: GithubIssue[]): void {
+    this.storeIssues(state, issues);
+    // See the comments read for why this is a guard and not a `?? []`.
+    if (!Array.isArray(issues)) return;
+    for (const issue of issues) {
+      if (issue.pull_request !== undefined && issue.pull_request !== null) continue;
+      if (typeof issue.updated_at === 'string' && (state.hwm === null || issue.updated_at > state.hwm)) {
+        state.hwm = issue.updated_at;
+      }
+    }
+  }
+
+  /** Upsert by issue number, dropping pull requests into the index, and move no mark. `since` is INCLUSIVE, so the newest issue comes back on the next
+   *  poll too — which is exactly why this is an upsert into a Map keyed by number and never an append. */
+  private storeIssues(state: RepoState, issues: GithubIssue[]): void {
     // See the comments read for why this is a guard and not a `?? []`.
     if (!Array.isArray(issues)) return;
     for (const issue of issues) {
@@ -1428,9 +1444,6 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       }
       state.issues.set(issue.number, issue);
       recordBodyStamp(state, issue);
-      if (typeof issue.updated_at === 'string' && (state.hwm === null || issue.updated_at > state.hwm)) {
-        state.hwm = issue.updated_at;
-      }
     }
   }
 
@@ -1438,9 +1451,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Upsert by comment id and move the COMMENTS high-water mark — `absorbIssues`
    * one stream over, and separate for the reason `commentsHwm` gives.
    *
-   * `Array.isArray` rather than a bare `?? []`, here as there: a 200 whose body
-   * is not the array this endpoint documents (a proxy's error page, an API
-   * change) would otherwise throw inside a `for…of`, and a throw here ends the
+   * `Array.isArray` rather than a bare `?? []`, here as there: the client
+   * answers `status: 0` for a 200 that is not a list (#865), so none should
+   * arrive — but one that did would otherwise throw inside a `for…of`, and a throw here ends the
    * whole sweep — every repo after this one unsynced, the board told nothing
    * but a log line (`PollChain` keeps the loop alive since #822; before it a
    * throw killed the loop outright). Every other failure in this file is a value
@@ -1530,10 +1543,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // `Array.isArray`, not `!== null`, for the reason the issues and comments
     // reads above give: a throw here ends the whole sweep rather than costing
     // one read (and, before `PollChain`'s catch in #822, ended the loop).
-    // A 200 whose body is valid JSON but not an array is the only way to get
-    // here with something unmappable (a non-JSON body already leaves `data`
-    // null, since the client's own `JSON.parse` catch handles it) — unlikely,
-    // and cheaper to rule out than to reason about.
+    // The client already answers `status: 0` for a 200 whose body is not JSON,
+    // or is JSON but not an array (`GithubClient.list`, #865), so this is a
+    // second guard — cheaper to keep than to reason about.
     if (listed.status !== 200 || !Array.isArray(listed.data)) return;
 
     // Case-insensitively: GitHub label names preserve case but collide without

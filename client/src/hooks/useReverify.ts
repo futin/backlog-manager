@@ -6,7 +6,7 @@ import type { AgentsStatus } from '../../../shared/types';
  * The one-question click: ask the dashboard status once, then act on the
  * answer that came back rather than on the render that provoked the click.
  *
- * `useAgents` refetches on mount and window focus alone, and that cadence is
+ * While its reads succeed `useAgents` refetches on mount and window focus alone, and that cadence is
  * deliberate (see its own comment — what changes the answer happens outside
  * this tab). It is also, for one particular kind of block, unrecoverable: a
  * board whose window never loses focus keeps whatever `projectPaths` it last

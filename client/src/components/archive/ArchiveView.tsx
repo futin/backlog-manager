@@ -95,7 +95,7 @@ const COLUMNS: { section: Section; label: string; slug: BoardColumnSlug }[] = [
  */
 export default function ArchiveView({ source }: { source: SourceSection }) {
   const { zone } = useTimeZone();
-  const { items: fullIndex, projects: fullProjects, loading, error } = useBoard();
+  const { items: fullIndex, projects: fullProjects, loading, error, refetch } = useBoard();
   /* BoardView's split: `projects` stays `null` until the first answer, and `index` is `narrowToSource`'s cut (each index error routed to the source it
      names, once, in `lib/sources.ts`). */
   const projects = useMemo(() => (fullProjects === null ? null : projectsIn(fullProjects, source)), [fullProjects, source]);
@@ -359,6 +359,10 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
           onDispatch={() => setDispatching(openItem)}
           runBlock={runBlockFor(openItem)}
           reverify={reverifyAgents}
+          // #848 — the Board's own two: an aged plan-review or in-review bug is only reachable here, and an absent callback draws no control at all.
+          // `onReleased` is left out on purpose: an open item with an abandoned claim never leaves the Board (`leavesBoard`) and is released there.
+          onApproved={refetch}
+          onLifted={refetch}
         />
       )}
       {dispatching !== null && (

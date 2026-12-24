@@ -105,7 +105,12 @@ paths: ["server/src/tracker/**"]
   is cached with `body: ''` and every other field kept (`keepsBody`, #712). **Issues and comments have SEPARATE high-water marks and each paginates to the end** — sharing one mark asked for comments `since` the newest
   ISSUE's stamp, which hid every claim older than that from a fresh process, and `readClaim` therefore falls back to one fresh read on a cache miss
   rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself: GitHub's listing is
-  eventually consistent, and a mark moved past a row a lagging response missed excludes that row until restart (brickwright#28, 2026-09-29). **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
+  eventually consistent, and a mark moved past a row a lagging response missed excludes that row until restart (brickwright#28, 2026-09-29).
+  A GET answered 2xx whose body breaks off, does not parse or (a list read, `GithubClient.list`) is not an array is `status: 0` with no ETag, while a write keeps
+  its status (a deadline that runs out mid-body is still `0`), and so does GraphQL (a POST, queries included), whose callers must check
+  `error`; `syncRepo` stores each stream's ETag only after its last page is absorbed (#865).
+  Only the repo-wide list read moves a mark; a write's own response never moves either one, cold or warm (#852).
+  **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
   absent, `commentsHwm` never moved by it, a `404` read as an empty list — because the repo-wide `since` read can never see a deletion, and `forgetComment`
   only ever hears of the loser THIS process deleted. **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps

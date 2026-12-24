@@ -18,8 +18,8 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
   `JiraLiveService.onReposChanged` (never awaited by the save), and keys its cache by the ticket keys its MRs carry, not by a board's keys — so a board edit
   never re-aims it and Detail can show an MR for a ticket no board holds. `GitlabModule` imports `JiraModule` for `onReposChanged` and `JiraConfigRepository` only.
 - **A failed read keeps the last good answer.** A project whose MR list read fails keeps its MRs and `polledAt` and records `failed` (or `cannotRead` on a
-  403/404) beside them; a failed detail read keeps that MR's last pipeline. The cache is in memory, per GitLab project, lost on restart and rebuilt by the
-  first sweep, and `polledAt` is what the board renders as its age.
+  403/404) beside them; a failed detail read keeps that MR's last pipeline. The cache is in memory; the board renders `polledAt` as its age.
+  A non-JSON 2xx is a failed read, as is a 200 detail without an object or discussions page without an array (`requireData`, #865), but not a misshapen MR list.
 - **The detail read also yields `GitlabMr.changes`, `{ files, capped } | null`.** `parseMrChanges` (`review.util.ts`) reads `changes_count` (a string; `"1000+"`
   is capped) and treats equal `diff_refs` shas as 0 files; anything else is `null`, NOT READ, never zero. A failed detail read or a stop keeps the last good
   value, and a merged or closed MR carries `null`. Dispatch's `!<iid> has no changes yet` 409 gates on it.
@@ -31,9 +31,9 @@ paths: ["server/src/gitlab/**", "docker-compose.yml"]
   `redirect: 'manual'` and `PRIVATE-TOKEN` header as every other call. It runs after an open MR's detail read, under the same `run.stop` guard, and has three
   triggers (`reviewDue`, `poller.service.ts`): the MR's `updated_at` is not the one stored at the last SUCCESSFUL read (`ProjectCache.reviewSeen`, server-only,
   advanced only by a read that succeeded), its facts have never been read, or its state is `reviewing`/`open` and the facts are over `REVIEW_REREAD_MS` (10 min)
-  old — GitLab need not bump `updated_at` when a thread is resolved. Every page must answer 200 or the whole read fails: a fold is never built from a partial
-  set, and a third page that is still full sets `capped`. A merged or closed MR is never read and carries `review: null`, which means NOT READ, never "no
-  review". Why: [invariants.md](docs/subsystems/invariants.md#a-review-is-read-as-facts-and-its-state-is-derived-where-it-is-drawn)
+  old — GitLab need not bump `updated_at` when a thread is resolved. Every page must answer 200 with an array or the whole read fails: a fold is never
+  built from a partial set, and a third page that is still full sets `capped`. A merged or closed MR is never read and carries `review: null`, which means
+  NOT READ, never "no review". Why: [invariants.md](docs/subsystems/invariants.md#a-review-is-read-as-facts-and-its-state-is-derived-where-it-is-drawn)
 - **The fold is facts, never a state.** `foldReview` (`review.util.ts`, pure, no clock) turns discussions into `GitlabReview` (`open`, `resolved`, `worst`,
   `bySeverity`, `triggeredAt`, `landedAt`, `commitsSince`, `capped`, `readAt`, `failed`) for the bot named by `gitlabReviewBot()` (`env.util.ts`:
   `BM_GITLAB_REVIEW_BOT` trimmed, blank or unset is `coderabbitai`, read per call, passed by compose as `'${BM_GITLAB_REVIEW_BOT:-}'`). The state is

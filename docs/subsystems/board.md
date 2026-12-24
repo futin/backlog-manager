@@ -200,7 +200,9 @@ Settings default — not the person's pre-lock pick — while Finish and Merge a
 out as no key on every machine, and the server fills a remote's model from that machine's list and sends no effort at all (final-review I4). The button reads
 `Start on <label>`, and the request carries `machine` only for a remote pick — a home pick sends today's body, byte for byte. A failed offers read with nothing
 to show is home, with a warning note (`OFFERS_FAILED_TEXT`), because blocking a local launch on a fan-out to other machines would make the board's only launch
-path depend on them. Jira's launch sheet has no picker: its Start stays home-only ([jira.md](jira.md)).
+path depend on them. The launched panel's link goes to the machine the launch was sent to, recorded at the send: home (a second entry of this machine included)
+through Settings' `linkBase` as `open in dashboard ↗`, a remote through its offer's `url` as `open in <label>'s dashboard ↗`, and a remote with no `url` shows
+the session id and no link (#849). Jira's launch sheet has no picker: its Start stays home-only ([jira.md](jira.md)).
 
 Both sheets, the item modal and the other overlays are on the Escape stack (`useDialogEscape`, called by `Modal` and `FormSheet`, and by `ReleasesDrawer` itself
 since its shell is ui-kit's, #298); `ui/Confirm` (bug-53), `ui/Popover` and the Jira Skills card's inline editor join it while drawn without being dialogs. The
@@ -238,7 +240,8 @@ spawned session does.
 ### Runs
 
 Four pages under one rail entry (History, Watchdog, Ticks, Settings). History and Watchdog read the one `useOrchestratorRuns` payload, so moving between them
-adds no request and neither owns a second copy of the run list; Ticks reads its own `/api/ticks` through `useTicks` and joins nothing; Settings (`RunsSettings`)
+adds no poller and neither owns a second copy of the run list (Watchdog does ask for that payload again, below); Ticks reads its own `/api/ticks` through
+`useTicks` and joins nothing; Settings (`RunsSettings`)
 polls nothing of its own. The layout and look of every page are `.claude/DESIGN.md` §8.
 
 **History** — the section's default, and named for what a reader arrives looking for rather than for its contents, which are three parts present and one part
@@ -292,7 +295,12 @@ countdown is drawn in one place only (`stateLine`, `watchdog-state-line`), and i
 is, through `onOpenWatchdogSettings` (built in `App`, threaded through `RunsView`), because the policy is read here and edited there; it is not drawn without
 the callback (#588: it was an inert button). The Watching sheet annotates each `running` run from the sweeper's own set with the skew rendered rather than
 hidden, a heartbeat meter against `RUN_STALE_MS`, and on a crashed row the Resume control (`RunControls`) drawn only when `watchdogStoodDown` allows; a row
-jumps to History with that run selected. The activity ledger is the last `WATCHDOG_EVENT_CAP` events, held in the API process's memory and emptied by a restart,
+jumps to History with that run selected. The page also keeps the runs payload it annotates current (#851): `useOrchestratorRuns` has no timer while nothing is
+live, so each landed watchdog status that is not `armed`, or that watches an id no `running` run accounts for, asks for the runs once (`onRunsStale`, the shared
+hook's `refresh`). That is one extra read per 15 s while idle, and per 5 s only while an unknown id is watched. A run started from a terminal is therefore on
+the page within one idle poll with no focus event, and the same `GET /api/orchestrator/runs` arms the sweeper for it, which `GET /api/agents/watchdog` never
+does. The other readers of the payload — Board, Archive, GitHub › PRs, History — still learn of such a run on focus.
+The activity ledger is the last `WATCHDOG_EVENT_CAP` events, held in the API process's memory and emptied by a restart,
 which its subtitle says rather than buries.
 
 **Ticks** — the tick breaker's page (`TickMonitor`, `RunsMode` `'ticks'`), reached only through the rail's tree. It mounts `useTicks({ live: true })` — the one
@@ -575,8 +583,10 @@ both through `freshOpenItem` (`client/src/lib/item-surface.ts`, #739). The band 
 cap and ` · tick blocked` once a tick has recorded its caps (`TickProject.lastDecide`); `awaitsPlanReview` is the one rule the chip, `PlanApprove` and the
 Board's filter all call. Since #387 a click flips the Board's `Awaiting review` filter (`Plan review`, one pick chip in the Filters panel, not a fifth Status
 pill), which composes with project, status and search and counts in the Filters badge. It is deliberately NOT persisted: the pile is transient, and a remembered
-toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive stays
-there and the chip can read one more than the filtered board shows. Runs › Ticks prints the same caps per project row.
+toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive is
+missing from the filtered board and the chip can read one more than it shows. It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
+`onApproved` and `onLifted` as `BoardView` does, so `PlanApprove` and `ReviewLift` draw there too, and only the claim control stays the Board's alone. Runs ›
+Ticks prints the same caps per project row.
 
 **The toolbar's Orchestrate control is drawn for a tracker project too, since task-47 (phase 4a).** Task-46 kept it off with a fifth condition,
 `projectIsFiles`, because a tracker project could not then be orchestrated at all; phase 4a made it orchestratable, so that predicate is DELETED and
@@ -631,7 +641,10 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   `JiraLaunchSheet`'s prompt preview and detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree
   lists, Jira › Setup's projects (#607), `JiraMentionModal`'s thread and detail, and `useReviewSetting`'s and `useHeadlessSetting`'s one GET each all read
   through it.
-- `hooks/useAgents.ts` — status poll on mount and window focus, plus the one re-ask a click against a project-visibility block provokes.
+- `hooks/useAgents.ts` — status read on mount and window focus, plus the one re-ask a click against a project-visibility block provokes. No timer while the
+  last read succeeded; while it failed, a retry every 15 s (`AGENTS_RETRY_MS`, #864). A failed read keeps the status already held — the state reads "off" only
+  when no read has ever succeeded — and `reload` resolves to "off" either way, so the click that asked opens nothing. A click on a control the held status
+  enables asks nothing and acts, outage or not (a board chip opens its sheet); the server's own check at the start is what refuses.
 - `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
   `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
   `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards),
@@ -639,7 +652,7 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   the GitLab sync interval, the Dashboards page and the mention modal's writes — keep only their own success and refusal branches. No component under
   `client/src/components` writes a `busyRef` of its own (`test/guards/one-home.test.ts`).
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
-  `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click.
+  `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click. An open Watchdog page calls its `refresh` on its own poll (#851).
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or
   `refresh()` mid-flight folds into one follow-up.
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll

@@ -59,6 +59,7 @@ const homeRunOn: RunOnState = {
   pick: () => {},
   remote: false,
   label: null,
+  linkBase: null,
   lock: { prOnly: false, models: [], efforts: [] },
   model: '',
   setModel: () => {},

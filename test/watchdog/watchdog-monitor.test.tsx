@@ -155,6 +155,7 @@ async function renderMonitor(
   render(
     <WatchdogMonitor
       runs={runs}
+      onRunsStale={jest.fn()}
       onSelectRun={onSelectRun}
       gateFor={over.gateFor ?? (() => OPEN_GATE)}
       resuming={over.resuming ?? new Set<string>()}
@@ -766,7 +767,7 @@ describe('WatchdogMonitor resizable columns', () => {
     });
     render(
       <TableColumnsProvider>
-        <WatchdogMonitor runs={[]} onSelectRun={jest.fn()} gateFor={() => OPEN_GATE} resuming={new Set<string>()} onChanged={jest.fn()} />
+        <WatchdogMonitor runs={[]} onRunsStale={jest.fn()} onSelectRun={jest.fn()} gateFor={() => OPEN_GATE} resuming={new Set<string>()} onChanged={jest.fn()} />
       </TableColumnsProvider>
     );
     await flush();

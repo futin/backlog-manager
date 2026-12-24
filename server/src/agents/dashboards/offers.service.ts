@@ -163,6 +163,8 @@ function toOffer(m: Machine, reason: string | null, usage: MachineUsage | null, 
     machine: m.id,
     label: m.label,
     home: m.home,
+    // Home's own agents URL is Docker-internal, so it is not an address to hand a browser; a remote's is, and `GET /api/dashboards` already sends it.
+    url: m.home ? null : m.cfg.url,
     account: m.account,
     offered: reason === null,
     reason,

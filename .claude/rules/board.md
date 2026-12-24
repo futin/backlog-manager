@@ -139,7 +139,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   (`client/src/hooks/useReverify.ts`), whose one caller is `GatedChip` (`components/ui/GatedChip.tsx`, rule in `lib/gate-view.ts`), which `DispatchButton` and
   the toolbar Orchestrate control both compose (bug-13, bug-16, #272); the other blocks keep swallowing it. The plan-review rung (`planReviewBlock`, after
   in-review) is the one that changes the button rather than disabling it, and only on the card: given `onReview`, it draws `Review plan`, which opens the item
-  (#367) — never while the unvetted rung speaks, since approving a plan does not vet it. Why:
+  (#367) — never while the unvetted rung speaks, since approving a plan does not vet it. That modal has two mounts, `BoardView`'s and `ArchiveView`'s, and an
+  absent callback draws no control, so both pass `onApproved` and `onLifted` — a plan-review bug aged into Archive is approved there (#848) — and only the
+  Board passes `onReleased`; `test/items/archive.test.tsx` fails a mount missing a prop the other passes, save its listed exceptions. Why:
   [invariants.md](docs/subsystems/invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it)
 - **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** `JiraRunMenu`
   (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail frame's head (and, for a failed pipeline, the Delivery tab's next row), and it reads `runChipState` (`lib/jira-actions.ts`)
@@ -189,7 +191,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   **not** a sixth `RunStatus`. Why: [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
 - **`useOrchestratorRuns` polls while any run is `running`, fresh or not** — and, since task-48, while any REMOTE run is `running`, which is the only way this
   machine sees another's progress, and, since multi-dashboard, while `remoteStarting` is non-empty, so a `Starting on <machine>` row disappears when its entry
-  clears and not when something else wakes the poll — through the same single coalesced request, never a second one in flight. Why:
+  clears and not when something else wakes the poll — through the same single coalesced request, never a second one in flight. With nothing live it reads on
+  mount and focus only, except under an open Runs › Watchdog (#851): `WatchdogMonitor` calls `onRunsStale` (`refresh`) once per landed watchdog status that is
+  not `armed` or watches an id no `running` run accounts for — keyed on the status alone, never on `runs`, or an unlisted id loops. The runs route is what arms
+  the sweeper for a terminal-started run; `GET /api/agents/watchdog` must not. Why:
   [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
 - **The board offers a hand resume exactly when the watchdog will not spawn one — absent a stop request, which suppresses both sides — and that is one
   function, not two agreeing expressions.** `watchdogStoodDown`
@@ -234,9 +239,11 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
   the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. `armed`
-  stays each hook's OWN condition for "something is moving" — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
-  watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents` passes none (mount, focus and the
-  explicit `reload`, coalesced). A hook still guards the state its settled request
+  stays each hook's OWN condition for asking again — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
+  watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents`'s "the last
+  read failed" (#864: a retry every 15 s, `AGENTS_RETRY_MS`; none while the last read succeeded — mount, focus and the explicit `reload`, coalesced). A failed
+  read keeps the status already held and is "off" only when there is none; `reload` still resolves to "off", so a click that
+  re-asks opens nothing, while a click on a control the held status enables asks nothing and still acts. A hook still guards the state its settled request
   sets with `useMountedRef`. `useTrackers` is the deliberate exception, and the rule is scoped to the hooks built on this for it: its timer chases the server's
   own poll clock, and a focus refetch, the timer's read and `saveInterval`'s refetch CAN overlap — it guards writes by sequence number (only the newest read may
   write) instead of preventing the overlap (#231). `useJira` (`hooks/useJira.ts`) is the second exception, the same shape on the same counter: its timer is

@@ -3255,6 +3255,9 @@ export interface MachineOffer {
   machine: string;
   label: string;
   home: boolean;
+  /** The dashboard address a browser can open a session of this machine at. `null` on home (a second entry of this machine included): its own agents URL is
+   *  Docker-internal, and the per-device Settings `linkBase` is the answer there (#849). */
+  url: string | null;
   account: string | null;
   offered: boolean;
   reason: string | null;
@@ -4208,7 +4211,7 @@ export interface ItemReleaseRequest extends ItemWriteRequest {
    *
    * `POST /api/items/release` rebuilds its request field by field and never copies this one, so a caller that sends `authority: 'board'` is still a
    * stranger to somebody else's live claim (pinned in `test/tracker/tracker-abort.test.ts`). The abort route is the one writer: it sets it only after it has either
-   * stopped the holding session through the dashboard (case A) or shown that the holder is on this machine and not running (case B) — the two proofs a
+   * stopped the holding session through its dashboard (case A) or shown by a session list that the holder is not running (case B) — the two proofs a
    * caller of `release` cannot offer, because it has no dispatch record and no dashboard to ask.
    */
   authority?: 'board';
@@ -4220,8 +4223,8 @@ export interface ItemAbortRequest extends ItemWriteRequest {
   id: string;
 }
 
-/** The abort's answer. `stopped` is `true` only when the dashboard answered the stop with a 200 — a `no live session` 404 still releases, but nothing
- *  was stopped by THIS request, and case B never stops anything. */
+/** The abort's answer. `stopped` is `true` only when the dashboard answered the stop with a 200 — a `no live session` 404 can still release (with a
+ *  dispatch record, or once the remote's session list shows the holder is not running), but nothing was stopped by THIS request, and case B never stops anything. */
 export interface ItemAbortResult {
   id: string;
   released: true;

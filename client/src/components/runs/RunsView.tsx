@@ -128,7 +128,8 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * the runs it is watching, and its activity feed, all of which used to sit on
  * the Settings page nobody has open while a run is going. Both read this
  * component's OWN payload (the monitor takes `liveRuns` as a prop rather than
- * fetching runs itself), so moving between them adds no request.
+ * fetching runs itself), so moving between them adds no poller; an open
+ * Watchdog only asks for that same payload to be read again (#851).
  *
  * task-38 (DESIGN.md §8.4, shape D of `03-runs-shape.html`) redraws that into
  * what this file is now, and four of its decisions are worth stating here
@@ -738,11 +739,13 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   if (mode === 'watchdog') {
     // Its own PAGE, with its own band — not a body swapped in under a shared
     // header (§8.4.2). `liveRuns` is this component's own array, handed down
-    // rather than re-fetched, so switching pages adds no request.
+    // with this view's own `refresh`, so the page adds no second poller: what
+    // it asks for is this same array, read again (#851).
     return (
       <div className="board runs-board">
         <WatchdogMonitor
           runs={liveRuns}
+          onRunsStale={refreshRuns}
           /* The same three props the detail sheet hands `RunControls`, from
              the same `resumeGate` call and the same `resuming` mark — so the
              Resume the Watching sheet draws and the one the detail head draws

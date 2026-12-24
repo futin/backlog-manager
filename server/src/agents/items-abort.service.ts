@@ -6,7 +6,7 @@ import { answer } from '../items/write-answer.util';
 import { writable } from '../items/write-gate.util';
 import { isLive } from '../tracker/claim';
 import { TrackerPollerService } from '../tracker/poller.service';
-import { readAgentsConfig } from './config.util';
+import { readAgentsConfig, type AgentsConfig } from './config.util';
 import { dashboardSessionStatus, staleClaimProbe } from './dashboard-sessions.util';
 import { stopDashboardSession } from './session-stop.util';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
@@ -47,13 +47,16 @@ import type { ItemAbortResult } from '../../../shared/types';
  * 1. **A dispatch record** names its machine (`DispatchRecord.machine`): stop on it. A name the machine file no longer holds is a 409 and the claim stays —
  *    the session may still be running on a machine this server can no longer reach, and guessing "home" would answer "no live session" for a process that is
  *    alive. A record stays this case A on any machine: the board started the session, so the board may stop it, wherever it runs.
- * 2. **No record** (this server restarted) and the claim's `host` is a configured remote's `host` (exact match): that remote's dashboard is where the session
- *    is, so stop there and release. Only the stop's own answer is the proof here — a remote's session list is NOT consulted — so this is case A's rule applied
- *    to a session whose record was lost, and a failed stop is a 502 with the claim untouched. Review Focus 4.
+ * 2. **No record** and the claim's `host` is a configured remote's `host` (exact match): that remote's dashboard is where the session is, so the stop goes
+ *    there, and a 200 releases. A `no live session` does not (#862): this server may have restarted and lost the record, but the session may as well have been
+ *    started at that machine's terminal, which its dashboard cannot signal and answers the same 404 for while it works. So the remote's session list is asked
+ *    case B's question, and a session it reports `working` or `question`, or does not carry, is a 409. A failed stop or an unreadable list is a 502; the claim
+ *    is untouched either way, and once its heartbeat goes stale the branch below lets it go. Review Focus 4.
  * 3. **Otherwise** case B exactly as before: the `BM_MACHINE_NAME` and host-equality refusals, then the home session list. A host that matches no machine at
  *    all keeps today's `held on <host>, not this one` refusal.
  *
- * The remote's `cfg` carries its own URL and token, and its stop keeps `STOP_TIMEOUT_MS` and its 502s — one stop function, one `cfg` argument.
+ * The remote's `cfg` carries its own URL and token, and its stop keeps `STOP_TIMEOUT_MS` and its 502s — one stop function and one session-list check, each
+ * taking the `cfg` to ask.
  *
  * The release is `reason: 'aborted'`, `by: 'board'`, and carries `authority: 'board'` — the release rule's fifth clause, which no HTTP body can set.
  *
@@ -122,6 +125,8 @@ export class ItemsAbortService {
     }
     if (target !== null) {
       stopped = await stopDashboardSession(target.cfg, holder.session, 'the claim is untouched');
+      // `no live session` is about a process of ours only when a record says we started it; without one it can mean "never one of mine" (#862).
+      if (!stopped && record === null) await this.refuseUnlessNotRunning(target.cfg, holder.session, target.label);
     } else {
       const machine = (process.env.BM_MACHINE_NAME ?? '').trim();
       if (machine === '') {
@@ -130,18 +135,28 @@ export class ItemsAbortService {
       if (typeof holder.host !== 'string' || holder.host.length === 0 || holder.host !== machine) {
         throw new HttpException({ error: `${id} is held on ${holder.host ?? 'a machine the claim did not record'}, not this one (${machine})` }, 409);
       }
-      const status = await dashboardSessionStatus(cfg, holder.session);
-      if (status === null) {
-        throw new HttpException({ error: `the dashboard does not know session ${holder.session}, so nothing shows it is not running` }, 409);
-      }
-      if (status === 'working' || status === 'question') {
-        throw new HttpException({ error: `session ${holder.session} is ${status} — stop it before releasing its claim` }, 409);
-      }
+      await this.refuseUnlessNotRunning(cfg, holder.session, null);
     }
 
     answer(await w.writer.release(w.project, w.marker, { project, id, commentId: claim.commentId, session: 'board', reason: 'aborted', authority: 'board' }));
     // Forgotten only now: a release GitHub refused leaves the claim live, and the retry must still find the session was ours.
     this.dispatches.forget(holder.session);
     return { id, released: true, stopped };
+  }
+
+  /**
+   * The proof for a session no dispatch record names: `cfg`'s session list must carry it, as neither `working` nor `question`. A 409 otherwise, and a 502 when
+   * the list cannot be read. `remote` is the remote machine's label for the sentences, `null` for home.
+   */
+  private async refuseUnlessNotRunning(cfg: AgentsConfig, session: string, remote: string | null): Promise<void> {
+    const status = await dashboardSessionStatus(cfg, session);
+    if (status === null) {
+      const dashboard = remote === null ? 'the dashboard' : `the dashboard on ${remote}`;
+      throw new HttpException({ error: `${dashboard} does not know session ${session}, so nothing shows it is not running` }, 409);
+    }
+    if (status === 'working' || status === 'question') {
+      const what = remote === null ? `${status} — stop it` : `${status} on ${remote} — stop it there`;
+      throw new HttpException({ error: `session ${session} is ${what} before releasing its claim` }, 409);
+    }
   }
 }

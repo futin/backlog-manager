@@ -2086,13 +2086,13 @@ The in-progress block was bug-12, the same shape one rung down and with the data
 enabled dispatch button side by side, one telling the reader a session held this item and the other offering to start a second one against it.
 
 **One of the four lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
-`useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back to the tab afterwards —
-and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use). The staleness that
-follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which the sheet's own
-re-check then corrects". True in exactly one direction, and — as bug-16 later found — only of this control. A stale _enable_ is corrected by `LaunchSheet`,
-because clicking opens it and `plan()` re-derives the block server-side; a stale _disable_ is not, because the sheet that would correct it is behind the control
-the stale answer just made inert. The self-correcting path was unreachable from the state that needed it, so the board sat on a confidently actionable message
-that was no longer true with nothing in the UI able to clear it.
+While its reads succeed, `useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back
+to the tab afterwards — and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use).
+The staleness that follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which
+the sheet's own re-check then corrects". True in exactly one direction, and — as bug-16 later found — only of this control. A stale _enable_ is corrected by
+`LaunchSheet`, because clicking opens it and `plan()` re-derives the block server-side; a stale _disable_ is not, because the sheet that would correct it is
+behind the control the stale answer just made inert. The self-correcting path was unreachable from the state that needed it, so the board sat on a confidently
+actionable message that was no longer true with nothing in the UI able to clear it.
 
 So the click asks. `DispatchButton` takes `reverify` — the board's own `useAgents().reload`, which now RESOLVES to the status it fetched rather than only
 setting state (the setState lands a render too late for the handler that provoked it) — calls it once, marks itself `aria-busy` while it waits, and opens the
@@ -2108,6 +2108,16 @@ block's case — clearing the visibility half would leave the click refused anyw
 polling interval on `useAgents` asks the same question on a timer for every reader whether or not anyone is looking at a blocked button, which is what the
 mount+focus cadence was chosen over; and a `visibilitychange` listener narrows the window without closing it, since the failing case has the tab visible and the
 window focused the whole time.
+
+**A failed read is the one thing that arms a timer on `useAgents`** (#864), and it is not the interval rejected above: that one asked a healthy server forever,
+this one asks only while the last read failed — every 15 seconds (`AGENTS_RETRY_MS`) — and stops at the first answer. It exists because the failure used to
+be written into the state as a flat "off". A laptop that woke before its network did spent its one focus refetch on a failure, the "off" hid every dispatch
+control on the page (an environment block renders none, so there was not even a button to click for a re-ask), and nothing asked again until the window was
+blurred and focused. Now a failed read keeps the status the server last sent, and the state reads "off" only when there has never been one. Keeping an old
+answer is safe for the reason a stale _enable_ is: the server checks again when a dispatch or a run is started. `reload` still resolves to "off" after a
+failure, whatever is on screen, so the click that asked — one on a project-visibility block — opens nothing while the server cannot be reached. A click on a
+control the held status enables never asks: a board chip opens its sheet during an outage too, and that is the kept answer working as meant, since nothing
+starts without the server.
 
 ### The toolbar's Orchestrate control asks the same question, from one hook
 
@@ -3012,6 +3022,13 @@ moment it goes fresh again would otherwise wait for a window focus, and the cras
 It also polls while the payload's `remoteStarting` is non-empty (multi-dashboard): a `Starting on <machine>` row is cleared by the SERVER's rules, with no run
 file of this machine's to tell the client, so without the poll the row would sit until something else woke it. It arms the same single coalesced request, never
 a second one in flight.
+
+With nothing live it has no timer, so a run started from a terminal reaches the client on the next mount or focus. That is accepted everywhere but Runs ›
+Watchdog, the one page that claims to be watching (#851): it stayed on `no running run` through a whole run, and since `GET /api/orchestrator/runs` is also what
+arms the sweeper for such a run, a crash in that window was not swept either. The page therefore asks for the runs on each watchdog status that is not `armed`
+or names an id the payload does not show running. It is keyed on the status and not on the payload, because an id the server watches and never lists would
+otherwise have every answer start the next read. Arming from `GET /api/agents/watchdog` instead was rejected: the list would still be empty, and a second route
+would have a side effect.
 
 #### Which object describes a run right now — the three tiers behind `pickAuthority`
 
@@ -4089,10 +4106,33 @@ followed `Link` and the comments read did not, so a claim past the first page wa
 **Neither read asks from its mark itself — both ask from five minutes behind it (`SINCE_OVERLAP_MS`, `sinceFor`).** A separate mark per stream fixed the
 clocks, but not the fact that each stream's listing is eventually consistent. On 2026-09-29 another machine's groom promoted brickwright#22 into #28 and
 closed #22 eighteen seconds later; one poll here got #22's close and #27 but not #28 yet, the mark moved to #22's stamp, and every later `since` excluded #28 —
-the board lacked it for hours while #27 and #29 on either side of it showed, and only a restart's full read would have brought it back. `absorbIssue` moves
-the mark the same way, past anything the poll has not caught up with. The overlap re-reads a few minutes per tick at no cost the cache notices (it upserts by
-number and by id), and because the request is a function of the mark alone, never of the clock, a quiet repo re-sends the same URL and its ETag still earns a
-`304`. The mark itself stays the newest stamp seen; only the request moves back.
+the board lacked it for hours while #27 and #29 on either side of it showed, and only a restart's full read would have brought it back. The overlap
+re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request is a function of the mark
+alone, never of the clock, a quiet repo re-sends the same URL and its ETag still earns a `304`. The mark itself stays the newest stamp the list returned; only
+the request moves back.
+
+**A `200` whose body cannot be read is a failed read, and its ETag is never kept (#865).** Both streams used to store the ETag before a row was read and to take
+an unreadable page as an empty one. The mark had not moved, so the next tick sent the same URL with that ETag, got a `304`, and a cold board stayed empty with
+access `ok` and a fresh age until the listing next changed. The rule sits in the clients, once each, because every caller would otherwise have to notice it
+alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke off or did not parse — or, for a GitHub list, is not an array — comes back as
+`status: 0`, the transport failure a timeout already was, so every cache keeps its last good answer. Three answers fall outside it:
+
+- **GitHub's GraphQL, queries included.** It is a POST, so an unreadable 200 keeps its status with `data: null` and `error` set. `readPullList` and `readPull`
+  check `error`, and a GraphQL read added later must too: its `status` alone reads as a success.
+- **A write.** Its 2xx means it landed, and `0` would invite a second one, so it keeps its status. Two cases still answer `0` after landing: a deadline that
+  runs out mid-body, in any client, and a Jira write whose body breaks off. The mention reply treats a `0` as unconfirmed and checks before it posts again.
+- **An empty body.** It is a success with `data: null` (a `204` is one), except on a GitHub list, where it is not an array. The GitLab
+  poller, which knows what each read must carry, then fails two of them itself (`requireData`): an MR's detail with no object and a discussions page that is not
+  an array, because "nothing" there would replace a red pipeline or a review's open findings. A Jira search or a GitLab MR list answered 200 with no body at
+  all still reads as an answer with nothing in it, as does JSON of another shape. No such answer from either has been seen.
+
+`test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
+is absorbed.
+
+**A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
+cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was
+missing until the next restart, with access `ok` and a fresh age. A mark says "the list has been read up to here", and only the list read can prove that. The
+rule is not "unless cold": a cold read that failed part-way has already set a mark, and a write before the retry must not push it past the unread pages.
 
 **A deletion is invisible to that stream, so every claimed issue is reconciled on its own (bug-55).** `since` returns what was created or edited, and a
 deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covered the one deletion the protocol makes — a loser removing
@@ -4607,7 +4647,10 @@ it gates and maps through the same exported
 guard, and its release goes through `ItemWriter.release` on the same per-URN chain. Two proofs, one per case: a session THIS server dispatched (an in-memory
 `DispatchRecordsService` entry — lost on restart on purpose, like a starting run) is stopped through the dashboard first, and only a 200 or the `no live
 session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's session list to
-report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A run-held claim, live or
+report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A claim with no record on a
+configured remote's `host` takes both in turn (#862): that machine's dashboard is asked to stop the session, and a 200 releases, but its `no live session` is
+also what it says of a session typed at its own terminal and still working, so the 404 releases only once that dashboard's own list passes the second proof.
+Before #862 the 404 alone released, and the item could be dispatched a second time under a running session. A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
 
@@ -5523,9 +5566,10 @@ like `useOrchestratorArchive`: it reads the shared zone on mount and focus and n
 (the source sections' one `GET /api/projects` read) enters the same way, for the same reason: the registry moves on a `register`, not on a clock.
 
 **The timer is armed by an answer.** The next tick is a `setTimeout` set when the current request settles, `intervalMs` later, so a slow answer slows the poll
-instead of piling onto it and at most one timer is ever pending. Each hook keeps its own `armed` condition for "something is moving worth polling" exactly as
-its interval effect used to guard on it; flipping it false clears the pending timer on that render, and an in-flight request finishes without re-arming
-anything. The watchdog's is the one condition that is not "something is moving": since #270 a live monitor never goes quiet, so its `armed` is `live`
+instead of piling onto it and at most one timer is ever pending. Each hook keeps its own `armed` condition, for most of them "something is moving worth
+polling"; flipping it false clears the pending timer on that render, and an in-flight request finishes without re-arming
+anything. Two conditions are not "something is moving". `useAgents`'s is "the last read failed" (#864), because nothing on the page announces that the API is
+back. The watchdog's is the other: since #270 a live monitor never goes quiet, so its `armed` is `live`
 alone and the sweeper's phase picks only the period — `WATCHDOG_POLL_MS` while armed, `WATCHDOG_IDLE_POLL_MS` otherwise — because the phase change it
 waits for has no event on the page.
 

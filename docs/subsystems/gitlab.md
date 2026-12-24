@@ -70,13 +70,18 @@ request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` b
 problem line); a failed detail read keeps that MR's last pipeline, and a failed review read keeps its last good review flagged `failed`. One 429 stores one
 `retryAt` (`Retry-After`, else `GITLAB_RATE_LIMIT_DEFAULT_MS`),
 expired where it is read. A refused token stops a sweep before any project is asked, so while the state is `rejected`, `payload()` marks every project never
-read as `failed` too — its tickets read "could not be read", not "not read yet" (spec §7.2).
+read as `failed` too — its tickets read "could not be read", not "not read yet" (spec §7.2). A 2xx whose non-empty body is not JSON is a failed read
+(#865). So, in the poller (`requireData`), is a 200 detail read that carries no object, and a 200 discussions page that is not an array: each is an unanswered
+call like a 5xx, so the last good facts stay and the state reads `unreachable` until a sweep has none. With no earlier read to keep, a
+failed detail read leaves pipeline `none` and `changes: null`, a failed discussions read `review: null`. The MR list is not checked
+that way: an empty body, or JSON of another shape, reads as no MRs and replaces what was kept.
 
 **Identity** (`GET /user`) is asked at bootstrap and whenever the SHA-256 fingerprint of (site, token) changes, independent of arming, so a refused token
 shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an unanswered identity is retried after `GITLAB_IDENTITY_RETRY_MS`.
 
 **State**, in precedence: `unconfigured`; `checking` (identity not answered for this pair); `rejected` (401/403 on `/user`); `unreachable` (no answer, a
-5xx or a refused redirect, from the identity or the last sweep); then `idle` with zero mapped projects, else `connected`.
+5xx, a refused redirect or a 2xx that could not be read, from the identity or the last sweep — for `/user` that is any 200 with no `username`); then `idle`
+with zero mapped projects, else `connected`.
 
 ## CodeRabbit review state
 
@@ -88,8 +93,8 @@ read-only toward GitLab: the trigger comment and the fixes are the session's, th
 **What is read.** After an open MR's detail read, `GET …/merge_requests/:iid/discussions?per_page=100&page=N`, at most `GITLAB_REVIEW_PAGES` (3) pages. It is
 read when it never was, when the MR's `updated_at` differs from the one stored at the last successful read (`ProjectCache.reviewSeen`, server-only), or — GitLab
 need not bump `updated_at` when a thread is resolved — when the state is `reviewing` or `open` and the facts are over `REVIEW_REREAD_MS` (10 min) old. A page
-that does not answer 200 fails the whole read, so a fold is never built from a partial set; a full third page sets `capped`. A 429, a 401 and an unanswered
-call behave exactly as in the detail read. Merged and closed MRs are not read and carry `null`, meaning not read — never "no review".
+that does not answer 200 with an array fails the whole read, so a fold is never built from a partial set; a full third page sets `capped`. A 429, a 401 and an
+unanswered call behave exactly as in the detail read. Merged and closed MRs are not read and carry `null`, meaning not read — never "no review".
 
 **Facts, not a state.** `foldReview` reads the bot's username from `BM_GITLAB_REVIEW_BOT` (default `coderabbitai`). A trigger is a person's note with a line
 beginning `@<bot> review` or `@<bot> full review`; a finding is a discussion opened by the bot with a resolvable note, open until every resolvable note in it is

@@ -59,6 +59,10 @@ interface Call {
 interface Canned {
   status: number;
   body?: unknown;
+  /** The body's text, sent as it is — for one that is not JSON. */
+  raw?: string;
+  /** The headers land and the body breaks off: `text()` rejects, as undici's does on a socket that closes mid-body. */
+  breaksOff?: boolean;
   headers?: Record<string, string>;
 }
 
@@ -92,7 +96,8 @@ function fakeFetch(rules: [string, Canned | ((call: number) => Canned)][]): { fe
       const canned = typeof answer === 'function' ? answer(n) : answer;
       const headers = new Headers(canned.headers ?? {});
       if (canned.status === 304) return new Response(null, { status: 304, headers });
-      return new Response(JSON.stringify(canned.body ?? {}), { status: canned.status, headers });
+      if (canned.breaksOff) return { status: canned.status, ok: true, headers, text: () => Promise.reject(new TypeError('terminated')) } as unknown as Response;
+      return new Response(canned.raw ?? JSON.stringify(canned.body ?? {}), { status: canned.status, headers });
     }
     // The default answer is an EMPTY LIST, not `{}`: every endpoint this
     // client calls returns an array, and a case that does not mention one
@@ -270,8 +275,11 @@ describe('syncing', () => {
     p.disarm();
   });
 
-  /** `absorbIssue` moves the same mark, so a write absorbed before the poll has seen an older issue must not push the next `since` past that issue. */
-  it('asks from behind an absorbed write, not from the write itself', async () => {
+  /**
+   * #852: the mark says "everything up to here has been read from the list", and one written issue proves nothing about the others. So a write moves no mark:
+   * the next read asks from behind the last issue the LIST returned, and gets the written one back with whatever else changed.
+   */
+  it('asks from behind the last listed issue after an absorbed write, because a write moves no mark', async () => {
     const { poller: p, calls } = poller(registryOf(githubProject()), [
       ['/issues?', { status: 200, body: [issue(1, '2026-09-29T14:00:00Z')] }],
       ['/labels', LABELS_PRESENT]
@@ -281,7 +289,79 @@ describe('syncing', () => {
     await p.tick();
 
     const second = calls.filter((c) => c.url.includes('/issues?state=all'))[1];
-    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-29T14:45:48.000Z')}`);
+    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-29T13:55:00.000Z')}`);
+    p.disarm();
+  });
+
+  it('shows an absorbed write at once, before any tick', () => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), []);
+    p.absorbIssue('futin/x', issue(3, '2026-09-29T14:50:48Z') as never);
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([3]);
+    expect(calls).toHaveLength(0);
+  });
+
+  /** #852, the reported case: a session's `start` or `new` on a repo the cold sweep had not reached yet cut that repo's first read to the last few minutes.
+   *  The fake answers a `since` read with the written issue alone, as GitHub would, so the missing backlog shows in the cache and not only in the URL. */
+  it('sends no since on the first sync after a write, so the whole backlog still loads', async () => {
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['since=', { status: 200, body: [written] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), issue(2, '2026-09-02T00:00:00Z'), written] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    p.absorbIssue('futin/x', written as never);
+    await p.tick();
+
+    const first = calls.find((c) => c.url.includes('/issues?state=all'));
+    expect(first?.url).not.toContain('since=');
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1, 2, 3]);
+    p.disarm();
+  });
+
+  /** The same hole with a mark already set: the list is read oldest first, so a cold read that failed part-way leaves a mark that is right for the retry, and
+   *  a write in between must not push it past the pages nobody has read. This is why the rule is "a write never moves it" and not "not while cold". */
+  it('retries a cold read that failed part-way from where it stopped, whatever was written in between', async () => {
+    const page2 = 'https://api.github.com/repositories/1/issues?page=2';
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 500, body: {} }],
+      // The retry's correct `since`: five minutes behind issue 1, the last row of the page that did arrive.
+      [`since=${encodeURIComponent('2026-08-31T23:55:00.000Z')}`, { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), issue(2, '2026-09-02T00:00:00Z'), written] }],
+      ['since=', { status: 200, body: [written] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')], headers: { link: `<${page2}>; rel="next"` } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    expect((await p.summary('futin/x')).polledAt).toBeNull();
+    p.absorbIssue('futin/x', written as never);
+    await p.tick();
+
+    const reads = calls.filter((c) => c.url.includes('/issues?state=all'));
+    expect(reads).toHaveLength(2);
+    expect(reads[1].url).toContain(`since=${encodeURIComponent('2026-08-31T23:55:00.000Z')}`);
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1, 2, 3]);
+    p.disarm();
+  });
+
+  /** The pull-request index is filled by the same read, so the same write cut it short too. An open PR absorbed beside the issue write moves no mark either;
+   *  PR 2, older than both, is known only if the first tick read the whole list. */
+  it('still learns the older pull requests on the first tick after a write and an open pull request were absorbed', async () => {
+    const written = issue(3, '2026-09-29T14:50:48Z');
+    const openPull = issue(4, '2026-09-29T14:51:00Z', { body: 'Closes #3', pull_request: { url: 'u', merged_at: null } });
+    const olderPull = issue(2, '2026-09-02T00:00:00Z', { body: 'Closes #1', pull_request: { url: 'u', merged_at: null } });
+    const { poller: p } = poller(registryOf(githubProject()), [
+      ['since=', { status: 200, body: [written, openPull] }],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z'), olderPull, written, openPull] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    p.absorbIssue('futin/x', written as never);
+    p.absorbIssue('futin/x', openPull as never);
+    await p.tick();
+
+    // `reviewPullOpen` answers `true` for an unsynced repo, so the sync has to have finished for the two answers below to come from the index.
+    expect((await p.summary('futin/x')).polledAt).not.toBeNull();
+    expect(p.reviewPullOpen('futin/x', 1)).toBe(true);
+    expect(p.reviewPullOpen('futin/x', 3)).toBe(true);
     p.disarm();
   });
 
@@ -609,9 +689,9 @@ describe('the label bootstrap', () => {
       ['/issues?', { status: 200, body: [] }],
       // A 200 carrying valid JSON that is not the array the endpoint
       // documents. A `TypeError` here would end the whole sweep (and, before
-      // #822's `PollChain`, the poll loop) rather than costing one read — so
-      // the read is guarded by `Array.isArray`, like every other
-      // list read in the file, and the repo stays `ok` rather than blowing up.
+      // #822's `PollChain`, the poll loop) rather than costing one read. The
+      // client answers `status: 0` for it (`GithubClient.list`, #865), so the
+      // label read is skipped and the repo stays `ok`.
       ['GET /labels', { status: 200, body: { message: 'not a list' } }]
     ]);
     await expect(p.tick()).resolves.toBeUndefined();
@@ -864,6 +944,136 @@ describe('a press naming a repo the sweep skipped (#712)', () => {
     await timer;
     await p.tick();
     expect(issuesOf(B)).toBe(1);
+    p.disarm();
+  });
+});
+
+/**
+ * A `200` whose body cannot be read (#865). Its ETag used to be stored as a good answer's, so the next tick sent it, got a `304`, and the cache stayed empty
+ * or stale while the board read as healthy.
+ */
+describe('a 200 whose body cannot be read', () => {
+  const ETAG = { etag: 'W/"bad"' };
+  const UNREADABLE: [string, Canned][] = [
+    ['breaks off mid-body', { status: 200, breaksOff: true, headers: ETAG }],
+    ['is not JSON', { status: 200, raw: '<html>proxy</html>', headers: ETAG }],
+    ['is a JSON object in place of the list', { status: 200, body: { message: 'hello' }, headers: ETAG }]
+  ];
+  const DETAIL = 'GitHub answered 200 with a body that could not be read';
+  const issueReads = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/issues?state=all'));
+  const commentReads = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/issues/comments?'));
+  const claimComment = (updated: string): Record<string, unknown> => ({
+    id: 900,
+    issue_url: 'https://api.github.com/repos/futin/x/issues/1',
+    html_url: 'https://github.com/futin/x/issues/1#issuecomment-900',
+    created_at: updated,
+    updated_at: updated,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    body: renderClaim({
+      v: 1,
+      session: 's-1',
+      phase: 'execute',
+      at: updated,
+      heartbeat: updated,
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 }
+    })
+  });
+
+  it.each(UNREADABLE)('issues: a cold sync whose 200 %s stores no ETag, reads as an error, and the next sync fills the board', async (_name, bad) => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['/issues?', (n): Canned => (n === 1 ? bad : { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')], headers: { etag: 'W/"good"' } })],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    expect(await p.summary('futin/x')).toMatchObject({ access: 'error', detail: DETAIL, polledAt: null });
+
+    await p.tick();
+    expect(issueReads(calls)[1].headers['if-none-match']).toBeUndefined();
+    expect(p.issues('futin/x').map((i) => i.number)).toEqual([1]);
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    p.disarm();
+  });
+
+  it.each(UNREADABLE)('comments: a read whose 200 %s keeps the cached claims and is asked again with the ETag of the last good read', async (_name, bad) => {
+    const first = claimComment('2026-09-01T00:00:00Z');
+    const moved = claimComment('2026-09-01T00:10:00Z');
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      [
+        '/issues/comments?',
+        (n): Canned => (n === 1 ? { status: 200, body: [first], headers: { etag: 'W/"c1"' } } : n === 2 ? bad : { status: 200, body: [moved], headers: { etag: 'W/"c3"' } })
+      ],
+      // The per-issue reconcile reads the claim once and answers `304` after that, so only the repo-wide stream can move it.
+      ['/issues/1/comments', (n): Canned => (n === 1 ? { status: 200, body: [first], headers: { etag: 'W/"i1"' } } : { status: 304 })],
+      ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect([...p.comments('futin/x')].map((c) => [c.id, c.updated_at])).toEqual([[900, '2026-09-01T00:00:00Z']]);
+    expect(await p.summary('futin/x')).toMatchObject({ access: 'error', detail: DETAIL });
+
+    await p.tick();
+    expect(commentReads(calls)).toHaveLength(3);
+    expect(commentReads(calls)[2].headers['if-none-match']).toBe('W/"c1"');
+    expect([...p.comments('futin/x')].map((c) => c.updated_at)).toEqual(['2026-09-01T00:10:00Z']);
+    expect((await p.summary('futin/x')).access).toBe('ok');
+    p.disarm();
+  });
+
+  /** One rule for both streams: the ETag is stored once the last page is in, so a sync that ends part-way leaves the one from before it. */
+  it.each([
+    ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
+    ['comments', '/issues/comments?', commentReads, []]
+  ] as const)('%s: page 1 lands and page 2 fails, and the stored ETag is the one from before that sync', async (_name, rule, reads, rows) => {
+    const page2 = 'https://api.github.com/repositories/1/rows?page=2';
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 200, raw: 'not json' }],
+      [
+        rule,
+        (n): Canned =>
+          n === 2
+            ? { status: 200, body: rows, headers: { etag: 'W/"partial"', link: `<${page2}>; rel="next"` } }
+            : { status: 200, body: rows, headers: { etag: 'W/"whole"' } }
+      ],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect((await p.summary('futin/x')).access).toBe('error');
+    await p.tick();
+    expect(reads(calls)[2].headers['if-none-match']).toBe('W/"whole"');
+    p.disarm();
+  });
+
+  it.each([
+    ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
+    ['comments', '/issues/comments?', commentReads, []]
+  ] as const)('%s: both pages land, and the stored ETag is page 1’s, the URL the next tick asks for', async (_name, rule, reads, rows) => {
+    const page2 = 'https://api.github.com/repositories/1/rows?page=2';
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['page=2', { status: 200, body: [], headers: { etag: 'W/"page-2"' } }],
+      [rule, { status: 200, body: rows, headers: { etag: 'W/"page-1"', link: `<${page2}>; rel="next"` } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    await p.tick();
+    expect(calls.some((c) => c.url === page2)).toBe(true);
+    expect(reads(calls)[1].headers['if-none-match']).toBe('W/"page-1"');
+    p.disarm();
+  });
+
+  it('an empty list is a success: it stamps polledAt and keeps its ETag', async () => {
+    const { poller: p, calls } = poller(registryOf(githubProject()), [
+      ['/issues?', { status: 200, body: [], headers: { etag: 'W/"empty"' } }],
+      ['/labels', LABELS_PRESENT]
+    ]);
+    await p.tick();
+    const summary = await p.summary('futin/x');
+    expect(summary.access).toBe('ok');
+    expect(summary.polledAt).not.toBeNull();
+    await p.tick();
+    expect(issueReads(calls)[1].headers['if-none-match']).toBe('W/"empty"');
     p.disarm();
   });
 });
