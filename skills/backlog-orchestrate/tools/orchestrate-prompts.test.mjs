@@ -11,17 +11,24 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  readPermissionDenials
+  readPermissionDenials,
+  sortDenials
 } from './orchestrate.mjs';
 import {
+  CLASSIFIER_REFUSAL,
+  HOOK_REFUSAL,
   SCRIPT,
   STREAM_DENIAL,
   STREAM_NO_RESULT,
+  STREAM_REFUSED_CLASSIFIER,
+  STREAM_REFUSED_HOOK,
+  STREAM_REFUSED_PERMISSION_CHECK,
   addWorktree,
   orchFixture,
   run,
   runFile,
-  seedReadyTask
+  seedReadyTask,
+  writeRefusals
 } from './orchestrate-test-lib.mjs';
 
 // --- bug-3: the dispatch flag, and the denial check that makes it safe ----
@@ -290,6 +297,156 @@ test('denials on a missing --jsonl exits 1 rather than reporting a clean run', (
   assert.equal(out.status, 1);
 });
 
+/* --- sortDenials: who refused a call decides whether it parks the item -------------------------------------------------
+   Known by the START of the refusal's text only: hook and classifier messages quote commands, so a phrase further in proves nothing. Anything the
+   sort does not know blocks, so a reworded refusal parks an item instead of waving it through. */
+
+function refusalDir(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-refused-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// The one refusal of a session refused once, with that text.
+function sortedRefusal(t, content) {
+  const sorted = sortDenials(writeRefusals(path.join(refusalDir(t), 's.jsonl'), [content]));
+  assert.equal(sorted.length, 1);
+  return sorted[0];
+}
+
+for (const [who, file, kind, blocking, opening] of [
+  ['the permission check', STREAM_REFUSED_PERMISSION_CHECK, 'permission-check', false, /^This Bash command contains multiple operations\./],
+  ['a hook', STREAM_REFUSED_HOOK, 'hook', false, /^PreToolUse:Bash hook error: worktree-guard/],
+  ['the classifier', STREAM_REFUSED_CLASSIFIER, 'classifier', true, /^Permission for this action was denied/],
+  ['a deny rule', STREAM_DENIAL, 'unrecognised', true, /^Permission to use Bash has been denied\.$/]
+]) {
+  test(`sortDenials: a call refused by ${who} is ${kind}, ${blocking ? 'blocking' : 'not blocking'}`, () => {
+    const sorted = sortDenials(file);
+    assert.equal(sorted.length, 1);
+    assert.equal(sorted[0].kind, kind);
+    assert.equal(sorted[0].blocking, blocking);
+    assert.match(sorted[0].message, opening);
+    // The recorded denial itself is kept, not replaced by the sort.
+    assert.equal(sorted[0].tool_name, 'Bash');
+    assert.equal(typeof sorted[0].tool_input.command, 'string');
+  });
+}
+
+for (const [what, content, kind] of [
+  ['a hook on another tool', 'PreToolUse:Edit hook error: guard: refusing.', 'hook'],
+  ['a tool name with a space in it', 'PreToolUse:Two words hook error: guard: refusing.', 'unrecognised'],
+  [
+    'a classifier that gave no verdict',
+    'The server-side auto mode classifier gave no verdict (it skipped this action), so auto mode cannot determine the safety of Edit.',
+    'unrecognised'
+  ],
+  ['a hook text that quotes the classifier later', `${HOOK_REFUSAL} ${CLASSIFIER_REFUSAL}`, 'hook'],
+  ['a classifier text that quotes a hook error later', `${CLASSIFIER_REFUSAL} ${HOOK_REFUSAL}`, 'classifier'],
+  ['words before the hook opening', `Note that ${HOOK_REFUSAL}`, 'unrecognised'],
+  ['a line before the hook opening', `Note\n${HOOK_REFUSAL}`, 'unrecognised'],
+  ['a hook text sent as text blocks', [{ type: 'text', text: HOOK_REFUSAL }], 'hook']
+]) {
+  test(`sortDenials: ${what} is ${kind}`, (t) => {
+    const sorted = sortedRefusal(t, content);
+    assert.equal(sorted.kind, kind);
+    assert.equal(sorted.blocking, kind === 'classifier' || kind === 'unrecognised');
+  });
+}
+
+test('sortDenials: a refused call with no matching tool_result is unrecognised, blocking, with a null message', (t) => {
+  const sorted = sortedRefusal(t, undefined);
+  assert.equal(sorted.kind, 'unrecognised');
+  assert.equal(sorted.blocking, true);
+  assert.equal(sorted.message, null);
+});
+
+test('sortDenials: only the last result event counts, so a refusal an earlier segment had is not listed', (t) => {
+  const sorted = sortDenials(writeRefusals(path.join(refusalDir(t), 's.jsonl'), [CLASSIFIER_REFUSAL], [HOOK_REFUSAL]));
+  assert.deepEqual(sorted.map((d) => [d.tool_use_id, d.kind]), [['toolu_1_0', 'hook']]);
+});
+
+test('sortDenials: message is the first 500 characters of a longer text', (t) => {
+  const text = `${HOOK_REFUSAL} ${'0123456789'.repeat(60)}`;
+  assert.equal(sortedRefusal(t, text).message, text.slice(0, 500));
+});
+
+test('denials counts the blocking ones, and writes the refused calls down only with --save', (t) => {
+  const { home, project } = orchFixture(t);
+  const dir = refusalDir(t);
+  const transcript = path.join(dir, 'task-5-fix-1.jsonl');
+  fs.copyFileSync(STREAM_REFUSED_HOOK, transcript);
+  const saved = path.join(dir, 'task-5-fix-1.refused.json');
+
+  const plain = run(project, home, 'denials', '--jsonl', transcript);
+  assert.equal(plain.status, 0, plain.stderr);
+  const printed = JSON.parse(plain.stdout);
+  assert.equal(printed.count, 1);
+  assert.equal(printed.blocking, 0);
+  assert.equal(printed.refusedFile, null);
+  assert.equal(printed.denials[0].kind, 'hook');
+  assert.equal(printed.denials[0].blocking, false);
+  assert.equal('message' in printed.denials[0], false, 'the refusal text belongs in the saved file, not in the driver context');
+  assert.equal(fs.existsSync(saved), false);
+
+  const save = run(project, home, 'denials', '--jsonl', transcript, '--save');
+  assert.equal(save.status, 0, save.stderr);
+  assert.equal(JSON.parse(save.stdout).refusedFile, saved);
+  assert.deepEqual(JSON.parse(fs.readFileSync(saved, 'utf8')), sortDenials(transcript));
+});
+
+test('denials over a session the usage limit cut in two reads both halves, and saves one list beside the last', (t) => {
+  // The continuation's own transcript is clean. Read alone, it hides a classifier refusal from the first half.
+  const { home, project } = orchFixture(t);
+  const dir = refusalDir(t);
+  const cut = writeRefusals(path.join(dir, 'task-5.jsonl'), [HOOK_REFUSAL, CLASSIFIER_REFUSAL]);
+  const rest = path.join(dir, 'task-5-limit-1.jsonl');
+  fs.copyFileSync(STREAM_NO_DENIALS, rest);
+
+  const out = run(project, home, 'denials', '--jsonl', cut, '--jsonl', rest, '--save');
+
+  assert.equal(out.status, 0, out.stderr);
+  const printed = JSON.parse(out.stdout);
+  assert.equal(printed.count, 2);
+  assert.equal(printed.blocking, 1);
+  assert.equal(printed.refusedFile, path.join(dir, 'task-5-limit-1.refused.json'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(printed.refusedFile, 'utf8')).map((d) => d.kind), ['hook', 'classifier']);
+
+  const missing = run(project, home, 'denials', '--jsonl', path.join(dir, 'gone.jsonl'), '--jsonl', rest, '--save');
+  assert.equal(missing.status, 1, 'an unreadable half read as a clean one');
+  assert.equal(run(project, home, 'denials', '--jsonl', cut, '--jsonl').status, 1);
+});
+
+test('denials --save refuses a transcript whose name does not end in .jsonl, and writes nothing', (t) => {
+  const { home, project } = orchFixture(t);
+  const dir = refusalDir(t);
+  const transcript = path.join(dir, 'task-5.log');
+  fs.copyFileSync(STREAM_REFUSED_HOOK, transcript);
+  const before = fs.readFileSync(transcript);
+
+  const out = run(project, home, 'denials', '--jsonl', transcript, '--save');
+
+  assert.equal(out.status, 1, `${out.stdout}${out.stderr}`);
+  assert.match(out.stderr, /\.jsonl/);
+  assert.ok(before.equals(fs.readFileSync(transcript)), 'the transcript was overwritten');
+  assert.deepEqual(fs.readdirSync(dir), ['task-5.log']);
+});
+
+test('denials --save on a clean transcript removes the file an earlier session left', (t) => {
+  const { home, project } = orchFixture(t);
+  const dir = refusalDir(t);
+  const transcript = path.join(dir, 'task-5.jsonl');
+  fs.copyFileSync(STREAM_NO_DENIALS, transcript);
+  fs.writeFileSync(path.join(dir, 'task-5.refused.json'), '[]\n');
+
+  const out = run(project, home, 'denials', '--jsonl', transcript, '--save');
+
+  assert.equal(out.status, 0, out.stderr);
+  const printed = JSON.parse(out.stdout);
+  assert.equal(printed.blocking, 0);
+  assert.equal(printed.refusedFile, null);
+  assert.deepEqual(fs.readdirSync(dir), ['task-5.jsonl']);
+});
+
 test('stage <id> dispatched --permission-mode records the mode on the queue item', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-7', 'Some task');
@@ -347,6 +504,77 @@ test('every step that runs a headless session checks its transcript for denials 
       `section "${title}" runs a session and then commits, but never checks its transcript for denials`
     );
   }
+});
+
+// The other half of the sort: `sortDenials` says which refusals block, and these texts are what act on it. A session refused only by the permission check or
+// a hook goes on to review, so the reviewer has to be handed what was refused — a rule changed in one of the four files and not the others would wave an
+// item through with nobody told.
+
+function skillSection(title) {
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  const start = text.indexOf(`\n## ${title}`);
+  assert.notEqual(start, -1, `section not found (renamed?): ${title}`);
+  const end = text.indexOf('\n## ', start + 1);
+  return text.slice(start, end === -1 ? undefined : end);
+}
+
+test("the fix loop's denials line saves the refused calls for the re-review", () => {
+  const lines = skillSection('7. Review')
+    .split('\n')
+    .filter((line) => line.includes('orchestrate.mjs" denials --jsonl'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], / --save$/);
+});
+
+test('an item stops on blocking refusals, not on any refusal, in step 5 and in the fix loop alike', () => {
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  assert.doesNotMatch(text, /non-zero\s+`(count|denials)`/i);
+  assert.doesNotMatch(text, /`denials`[^.]*\*\*non-zero means/i);
+  for (const title of ['5. Inspect what the session left behind', '7. Review']) {
+    assert.match(skillSection(title), /`blocking` above\s+zero/, `section "${title}" no longer says what a blocking refusal does`);
+  }
+});
+
+test('the refused calls reach the reviewer: the run passes them, the procedure hands them on, the agent knows the field', () => {
+  const root = path.join(path.dirname(SKILL_MD), '..', '..');
+  assert.match(skillSection('7. Review'), /`refused calls file`/);
+  for (const file of ['skills/backlog-review/references/procedure.md', 'agents/backlog-reviewer.md']) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /`refused calls file`/, `${file} no longer names the field`);
+  }
+});
+
+test('the retry that takes over a dead group 1 is handed the refused calls too', () => {
+  const procedure = fs.readFileSync(path.join(path.dirname(SKILL_MD), '..', 'backlog-review', 'references', 'procedure.md'), 'utf8');
+  const start = procedure.indexOf('\n## 4. One coverage retry');
+  assert.notEqual(start, -1, 'the coverage retry section is gone (renamed?)');
+  assert.match(procedure.slice(start, procedure.indexOf('\n## ', start + 1)), /`itemChecks` is `missing`[^]*`refused calls file`/);
+});
+
+test('a session cut off by the usage limit is judged on both halves', () => {
+  const text = fs.readFileSync(path.join(REFERENCES, 'usage-limit.md'), 'utf8');
+  const lines = text.split('\n').filter((line) => line.includes('orchestrate.mjs" denials --jsonl'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /--jsonl "[^"]+" --jsonl "<dir>\/logs\/<id>-limit-<n>\.jsonl" --save$/);
+  assert.match(text, /`blocking`/);
+});
+
+test('a driver that did not see the refused calls counted is told to count them again, never to leave them out', () => {
+  assert.match(skillSection('7. Review'), /`refused calls file`[^]*did not see[^]*`references\/recovery\.md`/);
+  const recovery = fs.readFileSync(path.join(REFERENCES, 'recovery.md'), 'utf8');
+  assert.match(recovery, /orchestrate\.mjs" denials --jsonl "[^"]+" --save/);
+  assert.match(recovery, /`blocking` above\s+zero/);
+});
+
+test('step 5 says every reason inspect exits 1 with nothing staged', () => {
+  assert.match(skillSection('5. Inspect what the session left behind'), /Exit `1` is an unreadable transcript or a refused-calls file that could not be saved/);
+});
+
+test('the rationale names every kind of refusal the sort can return', () => {
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  const kinds = [...source.matchAll(/kind: '([a-z-]+)', blocking: /g)].map((m) => m[1]);
+  assert.deepEqual([...kinds].sort(), ['classifier', 'hook', 'permission-check', 'unrecognised']);
+  const rationale = fs.readFileSync(path.join(REFERENCES, 'rationale.md'), 'utf8');
+  for (const kind of kinds) assert.ok(rationale.includes(`\`${kind}\``), `rationale.md does not name \`${kind}\``);
 });
 
 // --- bug-2: a cwd inside a linked worktree must refuse loudly, never resolve --

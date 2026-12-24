@@ -79,6 +79,29 @@ is the actual hazard, and it is quieter than a hang: the run's final result even
 still exits `0` — **even when every tool call in the session was refused**. The one machine-readable trace is `permission_denials` on that same result event,
 which is why step 5 reads it before it judges anything else.
 
+### Why who refused a call decides whether the item stops
+
+Every refusal used to stop its item, and on 2026-12-24 that was what most parked items had in common: finished work, sitting uncommitted in a kept worktree,
+because the session had once written a multi-part shell command the permission check wants a person to approve, or had met one of the user's own hooks. So
+`orchestrate.mjs` sorts each refused call by how the refusal's text starts:
+
+| kind | who refused | stops the item |
+| --- | --- | --- |
+| `permission-check` | the permission check, on a multi-part Bash command it cannot match to a rule | no |
+| `hook` | a `PreToolUse` hook | no |
+| `classifier` | the auto-mode classifier | yes |
+| `unrecognised` | anything else, and a refused call with no result to read | yes |
+
+The first two are about a command's form, or enforce a rule the user wrote, and they tell the session what is wrong. A session that then finished did so
+another way, and the review and the verify judge what it finished — with the refused calls in the reviewer's hands, because a claim that rests on a command
+that never ran is the one thing a green verify does not show. The classifier's refusal is a verdict that the call itself was dangerous, so a person looks at
+what the session was trying to do.
+
+**`unrecognised` stops the item on purpose.** It holds a deny rule (the user naming a call that must never run), the built-in removal check, and a classifier
+that was down or gave no verdict; and it is where any wording Claude Code changes later ends up. A reworded refusal therefore parks an item that could have gone
+on, which costs a look, and never waves through one that should have stopped. The match is on the START of the text for the same reason: hook and classifier
+messages quote commands, so a known phrase further in proves nothing.
+
 ### Why "tighten it to `dontAsk` plus an allowlist" is dead on arrival
 
 It was probed. Under `--permission-mode dontAsk` with no allowlist, `pnpm test` was refused outright — _"Permission to use Bash has been denied because Claude

@@ -157,7 +157,7 @@ it does not stop a resume. A files project's rows have no `claim` key at all.
 
 - **`inspect`** — either the worktree is gone but the branch survives, or the worktree is there with no marker at all (it may have finished cleanly just before
   the crash, or never started). Reconcile cannot tell those apart from outside; look, then re-enter the loop at the right step — often Commit or Review, because
-  the work is already done and only the plumbing died.
+  the work is already done and only the plumbing died. Either way judge its refused calls first ("The refused calls of an item you did not inspect", below).
 
   An `inspect` on an item whose **stage is `preflight`**, worktree present, no marker, is a paused run's dispatch-gate leftover: SKILL.md §4's exit `6` lands
   exactly there, with the worktree built and the pre-flight answer possibly written into it, and nothing dispatched. Re-enter §4 at "record the worktree on the
@@ -186,6 +186,19 @@ One entry per transcript — `<id>.jsonl`, each `<id>-retry-<n>.jsonl`, each `<i
 entry's identity is the transcript slot, so a second call replaces that slot rather than doubling it. Being unsure whether the crashed driver got to it is
 therefore not a reason to skip it. A transcript whose session was killed mid-flight has no result event, and that call writes nothing and exits `0` saying so;
 that is the honest record, not a failure to chase.
+
+**The refused calls of an item you did not inspect.** What `inspect` and the fix loop's `denials` line print about refused calls lives only in the session that
+ran them, so a driver that enters the loop at Commit or Review, or lost that output to a compaction, has not judged them. Count them again before going on —
+the command needs no lease and repeats safely:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" denials --jsonl "<transcript>" --save
+```
+
+`<transcript>` is the one of the last session that worked the item: its newest `<id>-fix-<n>.jsonl`, else its newest `<id>-retry-<n>.jsonl`, else `<id>.jsonl`.
+When `<id>-limit-<n>.jsonl` files continued that session, name them too, each with its own `--jsonl`, oldest first (`references/usage-limit.md`). `blocking` above
+zero stops the item exactly as SKILL.md §5 says, or §7 for a fix session; otherwise `refusedFile` is the review's `refused calls file`. With no transcript of
+the item in `<dir>/logs/` the answer is §5's "denials unknown", and the review goes ahead without the parameter.
 
 **A base worktree the crashed driver created is still on disk, and the run file still names it.** `merge-check` records `baseTree: { path, created }` on the run
 the moment it resolves the tree, so `status --json` is where a resumed session learns that `.worktrees/_base-<sanitised base>` belongs to this run — it needs no

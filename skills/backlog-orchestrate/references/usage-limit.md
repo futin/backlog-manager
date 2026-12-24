@@ -60,6 +60,17 @@ When `watch` exits `0`, re-enter the loop at the step that launched the session 
 for an execute or retry session; for a fix session, step 7's own `denials` and `usage` lines on that transcript, then the re-review. A second exit `12` is a
 second outage: start this file again.
 
+**Then judge the refused calls of the whole session, not of its last part.** The continuation's transcript names only the calls refused since the reset, so what
+`inspect` or step 7's `denials` line just printed for it leaves out everything from before the limit. Name every transcript the session was written to, oldest
+first — the one that was cut off (`<id>.jsonl`, `<id>-retry-<n>.jsonl` or `<id>-fix-<n>.jsonl`), any earlier `-limit-` file of the same session, then this one:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" denials --jsonl "<the cut-off transcript>" --jsonl "<dir>/logs/<id>-limit-<n>.jsonl" --save
+```
+
+This line's `blocking` and `refusedFile` replace the ones printed before it: act on `blocking` as step 5 says for an execute or retry session, or as step 7
+says for a fix session, and hand `refusedFile` to the review that follows.
+
 ### What a limit never touches
 
 - **No counter moves.** A continuation is never `--fix-loop` and never a retry slot: a later real failure still gets `<id>-retry-1`, and a fix loop still

@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"2c7d9b15-6e48-4f03-a1b6-0d3c8e5f7a92","tools":["Bash","Read","Edit"],"permissionMode":"auto"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_01RefusedHook","name":"Bash","input":{"command":"git worktree add -q --detach .worktrees/v5 HEAD && node --test"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_01RefusedHook","is_error":true,"content":"PreToolUse:Bash hook error: worktree-guard: refusing `git worktree add` at /tmp/project/.worktrees/5/.worktrees/v5 — outside /tmp/project. Worktrees live inside their own repo so cleanup finds them."}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"2c7d9b15-6e48-4f03-a1b6-0d3c8e5f7a92","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_01RefusedHook","tool_input":{"command":"git worktree add -q --detach .worktrees/v5 HEAD && node --test"}}]}

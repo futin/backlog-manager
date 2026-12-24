@@ -2464,7 +2464,10 @@ it on only while Auto-merge is off.
 `backlog-orchestrate` reaches the same conclusion from the other side. It used to hard-code `--dangerously-skip-permissions` on its headless dispatch, justified
 by a premise the paragraph above disproves — that a prompt inside a headless session is a hang. It now dispatches under `--permission-mode auto` like everything
 else here, and because `auto` can genuinely refuse a call, it reads `permission_denials` off the transcript's last `result` event before it judges an item clean
-(`orchestrate.mjs`'s `readPermissionDenials`, surfaced as `orchestrate.mjs denials`). The mode each session ran under is recorded on its queue item
+(`orchestrate.mjs`'s `readPermissionDenials`, surfaced as `orchestrate.mjs denials`). `sortDenials` then tells by how each refusal's text starts who made it: a
+`permission-check` or `hook` refusal does not stop the item, and the refused calls go to its reviewer; a `classifier` one does, and so does anything
+`unrecognised`, so a refusal Claude Code rewords parks an item rather than passing one. Never move a wording to the harmless side because it is common — only
+because it says nothing about the call being dangerous. The mode each session ran under is recorded on its queue item
 (`RunQueueItem.permissionMode`), so a denial found in a log has the mode that produced it sitting next to it.
 
 ## `linkBase` is per-device and becomes an href

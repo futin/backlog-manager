@@ -26,6 +26,7 @@ The caller fills these in; every `<name>` below is one of them.
 | `manifest path` | where `scope` writes the manifest, beside `report` |
 | `config` | the reviewer config: the review flags as given (`--review-mode …`), or `--review-config <json>`, or nothing (then `scope` reads `review.json`) |
 | `outcome` | `present` when the item has a `## Outcome` section to read, `none` when it has none (or there is no item) |
+| `refused calls file` | absolute path of the list of calls the change's session was refused; only `backlog-orchestrate` sets it, and only when there were some |
 
 ## 1. Scope — `review.mjs scope`
 
@@ -70,7 +71,8 @@ for every one inside this turn. Each dispatch carries:
 - `earlier findings` — this group's `earlier` entries, each as `<id> — <path>:<line> — <severity>: <text>` (no location for an item-level
   one) with its `anchor:` line, or `none`. An earlier Minor (an incremental review and a §5 `--previous` round carry open Minors forward) is
   `<id> — <path>:<line> — Minor [<kind>]: <text>` with no `anchor:` line;
-- `outcome: none` — when `outcome` is `none` and there is an item.
+- `outcome: none` — when `outcome` is `none` and there is an item;
+- `refused calls file` — `<refused calls file>`, group 1 only, and only when the caller set it. Never read that file here.
 
 Pass the group's `model` and `effort` as the Agent tool's own `model` and `effort` parameters — never as prompt text, where nothing would act on them. A
 `null` value is the agent's own default: omit that parameter. A dispatch refused for its `model` or its `effort` (the tool rejects the value) is re-sent
@@ -112,7 +114,7 @@ When `uncovered` is non-empty **or** `itemChecks` is `missing`, dispatch ONE `ba
 with `report path` set to `<report>` with `.md` replaced by `.retry.md`, `group` — `retry`, then the uncovered files (none, when only the item checks are
 missing), `manifest path`, and the big pair's model and effort (the manifest's `config.big`, or `config.same` when its `mode` is `same`) as the Agent tool's
 parameters. No earlier findings: those stayed with their groups. When `itemChecks` is `missing`, and only then, the dispatch also carries what group 1's did:
-`item file path` — `<item>`, `item checks: yes`, and `outcome: none` when `outcome` is `none`.
+`item file path` — `<item>`, `item checks: yes`, `outcome: none` when `outcome` is `none`, and `refused calls file` when the caller set it.
 Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`, and `--retry-item-checks` when the retry carried
 `item checks: yes` — the report does not show that it did, so a forgotten flag leaves the review `incomplete`. Its stdout replaces the first one. Still
 `incomplete` after that is the result — there is no second retry; the caller says so with the uncovered files, and with the missing item checks.
@@ -162,8 +164,8 @@ round's groups and each group's model and effort, puts any newly changed file in
 carries the round's open Minors forward from the branch's state — or, when that state is not the round's own (its `merge` was incomplete and wrote
 none), the earlier Minors the round's manifest recorded (one in a file the fix touched goes to its group when that group re-runs, one the fix
 deleted is dropped, every other one is carried as it was), and marks each group `rerun: true` (group 1, and every group a fix touched) or `false`.
-Then §2 for the `rerun` groups only, and §3 with the other groups'
-latest reports passed as `--carried <report>` — they count for coverage, while their findings come back through the re-run groups as earlier findings —
+Then §2 for the `rerun` groups only (group 1 is always one, so a `refused calls file` the caller set for this round has a reader), and §3 with the other
+groups' latest reports passed as `--carried <report>` — they count for coverage, while their findings come back through the re-run groups as earlier findings —
 and §4 if anything is uncovered or `itemChecks` is `missing`, and §4b.
 
 ## Result
