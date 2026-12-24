@@ -5912,7 +5912,7 @@ function saveRefusals(jsonlFile, sorted) {
   }
 }
 
-const DENIALS_USAGE = 'usage: orchestrate.mjs denials --jsonl <file> [--save]';
+const DENIALS_USAGE = 'usage: orchestrate.mjs denials --jsonl <file> [--jsonl <file> ...] [--save]';
 
 // Deliberately run-independent: it takes no item id, reads no run.json, and
 // needs no lock. A crashed run whose run file is in whatever state a crash
@@ -5921,26 +5921,30 @@ const DENIALS_USAGE = 'usage: orchestrate.mjs denials --jsonl <file> [--save]';
 //
 // Prints `count`, `blocking` (how many of them park the item) and the sorted refusals. `--save` also writes them down for the reviewer, as `inspect`
 // does, and prints where; without it nothing is written.
+//
+// `--jsonl` repeats, oldest first, for one session written to several transcripts: a usage-limit continuation resumes the session in a new file, whose
+// result event names only the calls refused since. The refusals are printed and counted as one list, saved beside the last file named.
 function cmdDenials(argv) {
-  let jsonlFile;
+  const files = [];
   let save = false;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--jsonl') jsonlFile = argv[++i];
+    if (argv[i] === '--jsonl') files.push(argv[++i]);
     else if (argv[i] === '--save') save = true;
   }
-  if (jsonlFile === undefined) {
+  if (files.length === 0 || files.includes(undefined)) {
     throw new OrchestrateError(DENIALS_USAGE, 1);
   }
-  let sorted;
-  try {
-    sorted = sortDenials(jsonlFile);
-  } catch (e) {
-    // An unreadable transcript answering "no denials" would be
-    // indistinguishable from a clean run, and step 5 merges on clean. Exit
-    // 1 instead, so the caller has to look.
-    throw new OrchestrateError(`--jsonl ${jsonlFile}: could not be read (${e.message})`, 1);
-  }
-  const refusedFile = save ? saveRefusals(jsonlFile, sorted) : null;
+  const sorted = files.flatMap((file) => {
+    try {
+      return sortDenials(file);
+    } catch (e) {
+      // An unreadable transcript answering "no denials" would be
+      // indistinguishable from a clean run, and step 5 merges on clean. Exit
+      // 1 instead, so the caller has to look.
+      throw new OrchestrateError(`--jsonl ${file}: could not be read (${e.message})`, 1);
+    }
+  });
+  const refusedFile = save ? saveRefusals(files.at(-1), sorted) : null;
   console.log(JSON.stringify({ count: sorted.length, blocking: blockingCount(sorted), refusedFile, denials: printedRefusals(sorted) }));
   return 0;
 }

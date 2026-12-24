@@ -762,7 +762,8 @@ It prints one JSON line:
 - **`limit`** — `null`, or `{ until, resetKnown }` when the transcript ended on the Claude usage limit, in which case `inspect` staged nothing. **React to a
   non-null `limit` exactly as to `watch`'s exit `12`, never as one of the failure shapes below.**
 
-Exit `1` is an unreadable transcript, not a clean run — look at it before deciding anything. Exit `10` is a stop request, nothing written after it.
+Exit `1` is an unreadable transcript or a refused-calls file that could not be saved, never a clean run: nothing was staged, so look at what stderr names
+before deciding anything. Exit `10` is a stop request, nothing written after it.
 
 Tracker: `item` is `"outcome"` for a non-empty `<dir>/outcomes/<n>.md` (success or failure — you read which) and `"no-outcome"` for an empty or absent one
 (died). `inspect` has also written `<dir>/items/<n>.md` (`snapshot` in the output) for the reviewer and `verify` — run `snapshot <n>` **again after every fix
@@ -840,7 +841,9 @@ first review (a reference file, so replace `${CLAUDE_PLUGIN_ROOT}` in its comman
 - `config` — `--review-config '<reviewConfig>'`, the run file's value as `status --json` prints it, on every `scope` this run makes.
 - `outcome` — `present`: §5 sends an item with no `## Outcome` to its failure shapes, never here.
 - `refused calls file` — for the first review, the `refusedFile` this item's latest `inspect` printed; for a re-review, the one that fix loop's
-  `denials --save` line printed. Leave the parameter out when that is `null`.
+  `denials --save` line printed. Leave the parameter out when that is `null`. **A session that did not see that output — a resumed driver, or one whose context
+  was compacted — neither guesses it nor leaves it out**: it counts the refusals again first (`references/recovery.md`, "The refused calls of an item you did
+  not inspect").
 
 **When `status --json` shows no `reviewConfig` (a run file written before the reviewer config was recorded), run `review.mjs config --defaults` and pass its
 line as `--review-config` instead** — the default config, never the current `review.json`, which may have changed since the run began.

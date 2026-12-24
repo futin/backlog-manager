@@ -394,6 +394,28 @@ test('denials counts the blocking ones, and writes the refused calls down only w
   assert.deepEqual(JSON.parse(fs.readFileSync(saved, 'utf8')), sortDenials(transcript));
 });
 
+test('denials over a session the usage limit cut in two reads both halves, and saves one list beside the last', (t) => {
+  // The continuation's own transcript is clean. Read alone, it hides a classifier refusal from the first half.
+  const { home, project } = orchFixture(t);
+  const dir = refusalDir(t);
+  const cut = writeRefusals(path.join(dir, 'task-5.jsonl'), [HOOK_REFUSAL, CLASSIFIER_REFUSAL]);
+  const rest = path.join(dir, 'task-5-limit-1.jsonl');
+  fs.copyFileSync(STREAM_NO_DENIALS, rest);
+
+  const out = run(project, home, 'denials', '--jsonl', cut, '--jsonl', rest, '--save');
+
+  assert.equal(out.status, 0, out.stderr);
+  const printed = JSON.parse(out.stdout);
+  assert.equal(printed.count, 2);
+  assert.equal(printed.blocking, 1);
+  assert.equal(printed.refusedFile, path.join(dir, 'task-5-limit-1.refused.json'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(printed.refusedFile, 'utf8')).map((d) => d.kind), ['hook', 'classifier']);
+
+  const missing = run(project, home, 'denials', '--jsonl', path.join(dir, 'gone.jsonl'), '--jsonl', rest, '--save');
+  assert.equal(missing.status, 1, 'an unreadable half read as a clean one');
+  assert.equal(run(project, home, 'denials', '--jsonl', cut, '--jsonl').status, 1);
+});
+
 test('denials --save refuses a transcript whose name does not end in .jsonl, and writes nothing', (t) => {
   const { home, project } = orchFixture(t);
   const dir = refusalDir(t);
@@ -519,6 +541,25 @@ test('the refused calls reach the reviewer: the run passes them, the procedure h
   for (const file of ['skills/backlog-review/references/procedure.md', 'agents/backlog-reviewer.md']) {
     assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /`refused calls file`/, `${file} no longer names the field`);
   }
+});
+
+test('a session cut off by the usage limit is judged on both halves', () => {
+  const text = fs.readFileSync(path.join(REFERENCES, 'usage-limit.md'), 'utf8');
+  const lines = text.split('\n').filter((line) => line.includes('orchestrate.mjs" denials --jsonl'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /--jsonl "[^"]+" --jsonl "<dir>\/logs\/<id>-limit-<n>\.jsonl" --save$/);
+  assert.match(text, /`blocking`/);
+});
+
+test('a driver that did not see the refused calls counted is told to count them again, never to leave them out', () => {
+  assert.match(skillSection('7. Review'), /`refused calls file`[^]*did not see[^]*`references\/recovery\.md`/);
+  const recovery = fs.readFileSync(path.join(REFERENCES, 'recovery.md'), 'utf8');
+  assert.match(recovery, /orchestrate\.mjs" denials --jsonl "[^"]+" --save/);
+  assert.match(recovery, /`blocking` above\s+zero/);
+});
+
+test('step 5 says every reason inspect exits 1 with nothing staged', () => {
+  assert.match(skillSection('5. Inspect what the session left behind'), /Exit `1` is an unreadable transcript or a refused-calls file that could not be saved/);
 });
 
 test('the rationale names every kind of refusal the sort can return', () => {
