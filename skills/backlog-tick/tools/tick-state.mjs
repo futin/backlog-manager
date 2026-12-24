@@ -244,9 +244,16 @@ function isBookkeeping(line) {
 // sha256 hex over the body plus every frontmatter line whose key is not bookkeeping. Whole LINES are hashed as written, so a change to `title:` or `created:` moves
 // the hash; a line the splitter would skip (no colon) is kept. Text with no frontmatter — a tracker item's body — hashes as the body alone, and so does a
 // frontmatter with no closing `---` (the whole text), the direction that moves the hash on any edit.
-export function contentHash(text) {
+//
+// A FILE that opens with frontmatter is hashed with `\r\n` as `\n` (#910): otherwise a CRLF file has no bookkeeping lines to leave out, and a failed item un-skips
+// itself. A file that does not is hashed as its exact bytes. It is one of the readers `test/guards/item-reader-twin.test.ts` lists.
+//
+// `tracker: true` says the text is an issue body, and nothing in it is normalised: an issue edited in GitHub's web form has a CRLF body, and moving its hash
+// would retry every failure already recorded, here and on every other machine. The caller has to say so, because the text cannot: a body that opens with a
+// horizontal rule and has another further down looks exactly like a file with frontmatter.
+export function contentHash(text, { tracker = false } = {}) {
   const hash = crypto.createHash('sha256');
-  const lines = text.split('\n');
+  const lines = (tracker ? text : text.replace(/\r\n/g, '\n')).split('\n');
   const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
   if (close === -1) return hash.update(text).digest('hex');
   const kept = lines.slice(1, close).filter((l) => !isBookkeeping(l));

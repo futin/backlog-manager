@@ -1611,8 +1611,13 @@ function readItemForGate(absPath) {
 // it and a line sitting only in the working copy gates nothing, and with only
 // `false` opting out, because a `plan-review: yes` that silently did not gate
 // would let an unreviewed plan run, the failure the marker exists to prevent.
-function parseItemForGate(text) {
-  const lines = text.split('\n');
+//
+// `\r\n` is `\n` before anything is split (#910): a file saved with Windows line endings is a valid item, and its first line read as `---\r` used to answer an
+// empty body, so the gate refused a groomed plan. Twins: `readFrontmatter` in skills/backlog-tick/tools/tick-lib.mjs, and `parseFrontmatter` in both
+// skills/backlog/tools/backlog.mjs and server/src/items/parse.util.ts. `test/guards/item-reader-twin.test.ts` runs them, and `itemFrontmatterHasKey` below,
+// over one table — which is what the export is for — so a change to one is a change to all five.
+export function parseItemForGate(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[0] !== '---') return { title: '', body: '', runnerFix: false, planReview: false, frontmatter: {} };
   let i = 1;
   let title = '';
@@ -3106,8 +3111,12 @@ function findItemFilePath(dir, itemId) {
 // as information) and `phase` (reconcile/abort's actual decision signal —
 // see itemHasPhaseMarker's own comment for why the two are not
 // interchangeable).
-function itemFrontmatterHasKey(absPath, key) {
-  const lines = fs.readFileSync(absPath, 'utf8').split('\n');
+//
+// `\r\n` is `\n` first, as in `parseItemForGate` and its twins (#910): a CRLF item used to answer `false` for every key, so a crashed one was not recognised.
+// One deliberate difference from them: a block that never closes still reports a key it saw. `abort` force-removes a worktree whose item has no `phase:`, so
+// "no" for a file this could not finish reading would destroy uncommitted work, and "yes" leaves the tree for a person.
+export function itemFrontmatterHasKey(absPath, key) {
+  const lines = fs.readFileSync(absPath, 'utf8').replace(/\r\n/g, '\n').split('\n');
   if (lines[0] !== '---') return false;
   for (let i = 1; i < lines.length; i++) {
     if (lines[i] === '---') break;

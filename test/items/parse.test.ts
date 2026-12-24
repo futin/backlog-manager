@@ -55,6 +55,14 @@ describe('parseFrontmatter', () => {
     expect(() => parseFrontmatter('id: x-1\n---\n')).toThrow(ItemParseError);
     expect(() => parseFrontmatter('---\nid: x-1\n')).toThrow(ItemParseError);
   });
+
+  // #910: a file saved with Windows line endings is a valid item, not a malformed one, and its body comes back LF.
+  it('reads a CRLF file as its LF version: same fields, tags and body', () => {
+    const lf = `---\nid: bug-1\ntitle: it breaks\ntags: ui, board\n---\n\n${BUG_GROOMED}`;
+    const got = parseFrontmatter(lf.replace(/\n/g, '\r\n'));
+    expect(got).toEqual(parseFrontmatter(lf));
+    expect(got).toEqual({ fm: { fields: { id: 'bug-1', title: 'it breaks' }, tags: ['ui', 'board'] }, body: `\n${BUG_GROOMED}` });
+  });
 });
 
 describe('sectionText', () => {

@@ -127,11 +127,16 @@ export function projectSource(root) {
 // colon, the key and the value are each trimmed, and a line with no colon is skipped. `fields` keeps the value as written, so a bare `runner-fix:` is `''` and
 // `isMarked` can still tell it from an absent key.
 //
-// Text that does not open with a `---` line has no frontmatter: it is all body, which is what a tracker item's body is. A frontmatter with no closing `---`
-// yields the fields read so far and an empty body, exactly as `parseItemForGate` does.
+// `\r\n` is `\n` before anything is split (#910): a file saved with Windows line endings is a valid item, and reading its first line as `---\r` made the whole
+// file a body with no marks on it — so a plan still marked `plan-review` was executed. `test/guards/item-reader-twin.test.ts` runs this beside the other four
+// readers of an item file over one table, so a change to one is a change to all five.
+//
+// Text that does not open with a `---` line has no frontmatter: it is all body, handed back exactly as it came, which is what a tracker item's body is. A
+// frontmatter with no closing `---` yields the fields read so far and an empty body, exactly as `parseItemForGate` does. `complete` is `true` only when both
+// `---` lines were there; a caller holding an item FILE must not read a missing mark as "not marked" without it.
 export function readFrontmatter(text) {
-  const lines = text.split('\n');
-  if (lines[0] !== '---') return { fields: {}, body: text };
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  if (lines[0] !== '---') return { fields: {}, body: text, complete: false };
   const fields = {};
   let i = 1;
   for (; i < lines.length; i++) {
@@ -140,8 +145,8 @@ export function readFrontmatter(text) {
     if (sep === -1) continue;
     fields[lines[i].slice(0, sep).trim()] = lines[i].slice(sep + 1).trim();
   }
-  if (i === lines.length) return { fields, body: '' };
-  return { fields, body: lines.slice(i + 1).join('\n') };
+  if (i === lines.length) return { fields, body: '', complete: false };
+  return { fields, body: lines.slice(i + 1).join('\n'), complete: true };
 }
 
 // The presence rule `runner-fix:` and `plan-review:` are both read by (`parseItemForGate` in orchestrate.mjs, `parseItemForGate` in backlog.mjs): a key with any value

@@ -1040,8 +1040,14 @@ function roughAge(ms) {
 // `status:` key in the frontmatter itself would be a second, competing
 // source of truth. Reject it outright rather than silently ignoring or
 // preserving it.
+//
+// `\r\n` is `\n` before anything is split (#910): a file saved with Windows line endings is a valid item, not a malformed one. The body comes back LF too, so
+// the next `start` or `stop` writes one LF file rather than LF frontmatter over a CRLF body. Twins: `parseFrontmatter` in server/src/items/parse.util.ts,
+// `parseItemForGate` and `itemFrontmatterHasKey` in skills/backlog-orchestrate/tools/orchestrate.mjs, `readFrontmatter` in
+// skills/backlog-tick/tools/tick-lib.mjs — `test/guards/item-reader-twin.test.ts` runs all five over one table, so a change to one is a change to all.
+// `frontmatterBlock` below slices the same text and normalises it the same way.
 export function parseFrontmatter(text) {
-  const lines = text.split('\n')
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
   if (lines[0] !== '---') {
     throw new BacklogError('frontmatter must start with a --- line', 1)
   }
@@ -2245,16 +2251,17 @@ function ageDaysSince(created) {
   return Math.max(0, Math.floor((Date.now() - then) / MS_PER_DAY))
 }
 
-// The frontmatter block exactly as written on disk, for `show`'s "verbatim"
+// The frontmatter block exactly as written on disk, line endings aside, for `show`'s "verbatim"
 // promise. renderFrontmatter re-serializes from parsed data — same keys,
 // but not guaranteed byte-identical to what is actually in the file (key
 // order, spacing) — so this re-slices the raw text instead. Safe to assume
 // a closing --- exists: callers only reach this after readItem has already
-// parsed this same file successfully.
+// parsed this same file successfully. That only holds while the two split the text alike, so `\r\n` is `\n` here as it is there (#910), and the walk is bounded
+// by the number of lines all the same: a parser that one day accepts what this does not must print too much, never hang.
 function frontmatterBlock(rawText) {
-  const lines = rawText.split('\n')
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n')
   let i = 1
-  while (lines[i] !== '---') i++
+  while (i < lines.length && lines[i] !== '---') i++
   return lines.slice(0, i + 1).join('\n')
 }
 

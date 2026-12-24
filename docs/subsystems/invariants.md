@@ -409,6 +409,10 @@ an item carrying both says the PR, the stronger fact, since a PR means the plan 
 project — the board reads the working tree, so a line deleted but not yet committed still disables Run (the conservative direction), while the tick and the
 orchestrator read `<base>`, the tree an execute worktree is cut from, so approval there is delete-and-commit.
 
+A mark can only be read off frontmatter that can be read. The tick once took a file saved with Windows line endings for one with no frontmatter: the mark was
+gone, the `## Plan` under it still read as groomed, and the plan was executable unreviewed (#910). So every reader of an item file turns `\r\n` into `\n` first, and
+the tick treats a files item whose opening or closing `---` it cannot find — a byte-order mark, a stray blank line — as awaiting review and never as a candidate.
+
 **Except a plan for an issue we filed.** The user approved every plan a tick wrote for an issue they or a teammate had filed, so the mark there was a click
 and no check: they asked for the work and trust the process that planned it. Authorship is the one fact that tells a plan nobody trusted asked for apart from
 ours, so the skip keys on the AUTHOR (`filedByUs` on the API row, the same `trustedAssociation` test `unvetted` uses) and on nothing the plan or the groom

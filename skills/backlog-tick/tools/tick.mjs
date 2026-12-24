@@ -375,7 +375,7 @@ async function hashFor({ root, tracker, repo }, kind, id, base) {
       process.stderr.write(`tick.mjs: could not read the body of ${id}; recorded without a hash\n`);
       return undefined;
     }
-    return contentHash(body);
+    return contentHash(body, { tracker: true });
   }
   if (kind === 'execute') {
     const section = PREFIX_SECTION[id.split('-')[0]];
@@ -600,7 +600,7 @@ async function cmdDecide(argv) {
   // The plan-review count, always taken so `caps` reports it whichever way the tick goes.
   caps.planReview = tracker
     ? mine.filter((it) => it.status === 'open' && it.planReview === true).length
-    : itemsOnDisk(root, ALL_SECTIONS).filter((it) => isMarked(readFrontmatter(readText(it.file) ?? '').fields['plan-review'])).length;
+    : itemsOnDisk(root, ALL_SECTIONS).filter((it) => awaitsReview(readText(it.file) ?? '')).length;
 
   // 5. Execute, when the review pile has room.
   caps.openPrs = openExecutePrs(root);
@@ -769,18 +769,27 @@ const executeTaken = (root, id) => branchExists(root, executeBranchName(id)) || 
 // this the item would look ungroomed on the next tick and be groomed again while its PR is still open. Same shape and same `#`-stripping as `executeTaken`.
 const groomTaken = (root, id) => branchExists(root, `groom/${executeId(id)}`) || fs.existsSync(path.join(root, '.worktrees', `groom-${executeId(id)}`));
 
+// Whether a files item counts against the plan-review cap: its mark says so, or its frontmatter could not be read whole and so nothing proves it does not.
+function awaitsReview(text) {
+  const { fields, complete } = readFrontmatter(text);
+  return !complete || isMarked(fields['plan-review']);
+}
+
 // Files: LISTED off the working tree's `open/`, READ at `<base>` — the shape of orchestrate.mjs's `listOpenItems` plus its `<base>` read. Both halves are a
 // veto. The listing is the working tree's because a groom's rejection or archive is uncommitted by design: an item moved out of `open/` on disk is decided
 // against, and listing at `<base>` would execute it anyway. The bytes are `<base>`'s because they are what execute's worktree will hold — `groomed`,
 // `runner-fix`, `plan-review` and the hash all come off that blob, so a `plan-review:` line deleted only on disk is not an approval yet, and an item with no
-// blob at `<base>` (never committed there) is not a candidate. There is no files `in-review` marker; that guard is a tracker label.
+// blob at `<base>` (never committed there) is not a candidate. Neither is one whose frontmatter is not complete (#910): a byte-order mark or a stray blank line
+// before the opening `---` hides every mark under it, and "no `plan-review` seen" is not "not marked". There is no files `in-review` marker; that guard is a
+// tracker label.
 function filesExecuteCandidate({ root }, base, state) {
   const items = [];
   for (const it of itemsOnDisk(root, ['bugs', 'tasks'])) {
     const rel = path.relative(root, it.file).split(path.sep).join('/');
     const text = blobAt(root, base, rel);
     if (text === null) continue;
-    const { fields, body } = readFrontmatter(text);
+    const { fields, body, complete } = readFrontmatter(text);
+    if (!complete) continue;
     const groomed = deriveGroomed(it.section, body);
     items.push({ ...it, text, groomed, runnerFix: isMarked(fields['runner-fix']), planReview: isMarked(fields['plan-review']) });
   }
@@ -809,7 +818,7 @@ async function trackerExecuteCandidate({ root }, mine, state) {
     if (body === null) continue;
     // This machine's record, then the one another machine published on the issue (#835) — the same rule over both, so a failure anywhere skips the item
     // here until its body changes. The shared one is never copied into `state.json`: it is not this machine's history, and the breaker must not count it.
-    const hash = contentHash(body);
+    const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'execute') || isSkipped(it.tickOutcome, hash, 'execute')) continue;
     return it;
   }
@@ -817,14 +826,15 @@ async function trackerExecuteCandidate({ root }, mine, state) {
 }
 
 // Files: the WORKING TREE, where step 5 read `<base>` — a tick's groom is uncommitted by design, so a `<base>` read would still see last night's bug as
-// ungroomed and groom it again. An item a pr-mode groom already holds is skipped (`groomTaken`, above).
+// ungroomed and groom it again. An item a pr-mode groom already holds is skipped (`groomTaken`, above), and so is one whose frontmatter is not complete: a
+// `started:` nobody can read is not proof that nobody started it, and `backlog.mjs` refuses such a file, so the groom could not write to it anyway.
 function filesGroomCandidate({ root }, state) {
   const items = [];
   for (const it of itemsOnDisk(root, ['bugs', 'refactors'])) {
     const text = readText(it.file);
     if (text === null) continue;
-    const { fields, body } = readFrontmatter(text);
-    if (fields.started) continue;
+    const { fields, body, complete } = readFrontmatter(text);
+    if (!complete || fields.started) continue;
     if (groomTaken(root, it.id)) continue;
     if (it.section === 'bugs' && deriveGroomed('bugs', body) !== false) continue;
     items.push({ ...it, text });
@@ -851,7 +861,7 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
     if (groomTaken(root, it.id)) continue;
     const body = await issueBody(it.path);
     if (body === null) continue;
-    const hash = contentHash(body);
+    const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'groom') || isSkipped(it.tickOutcome, hash, 'groom')) continue; // #835, as in trackerExecuteCandidate
     return { item: it, throttled };
   }

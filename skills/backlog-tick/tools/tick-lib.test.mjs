@@ -99,13 +99,20 @@ test('orderGroom: bugs by number, then refactors by number', () => {
 });
 
 test('readFrontmatter splits key: value lines and returns the body', () => {
-  const { fields, body } = readFrontmatter('---\ntitle: A: B\nrunner-fix:\nplan-review: true\nno colon here\n---\n## Plan\nx\n');
+  const { fields, body, complete } = readFrontmatter('---\ntitle: A: B\nrunner-fix:\nplan-review: true\nno colon here\n---\n## Plan\nx\n');
   assert.deepEqual(fields, { title: 'A: B', 'runner-fix': '', 'plan-review': 'true' });
   assert.equal(body, '## Plan\nx\n');
+  assert.equal(complete, true);
 });
 
 test('readFrontmatter on text with no frontmatter returns it all as body', () => {
-  assert.deepEqual(readFrontmatter('## Plan\nx'), { fields: {}, body: '## Plan\nx' });
+  assert.deepEqual(readFrontmatter('## Plan\nx'), { fields: {}, body: '## Plan\nx', complete: false });
+  // a tracker body from GitHub's web form: handed back as it came, never normalised (#910)
+  assert.deepEqual(readFrontmatter('## Plan\r\nx'), { fields: {}, body: '## Plan\r\nx', complete: false });
+});
+
+test('readFrontmatter on a block that never closes keeps the fields it read and says it is not complete', () => {
+  assert.deepEqual(readFrontmatter('---\nstarted: x\n## Plan\ny\n'), { fields: { started: 'x' }, body: '', complete: false });
 });
 
 test('projectSource reads backlog/source.json, absent meaning files', (t) => {

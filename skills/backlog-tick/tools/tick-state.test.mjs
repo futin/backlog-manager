@@ -2,6 +2,7 @@
 // touches a real `~/.backlog-manager/tick`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,6 +93,35 @@ test('contentHash: a key that merely ends the same way is not bookkeeping, and n
   assert.notEqual(contentHash(ITEM.replace('title: A thing', 'title: A thing\nelapsed-by: x')), base);
   assert.equal(contentHash('## Plan\nDo it.\n'), contentHash('## Plan\nDo it.\n'));
   assert.notEqual(contentHash('## Plan\nDo it.\n'), contentHash('## Plan\nDo it!\n'));
+});
+
+// #910: an editor that saves with Windows line endings must not make bookkeeping look like a person's edit, or every failure would un-skip itself.
+test('contentHash on a CRLF file: bookkeeping leaves the hash alone, a title moves it', () => {
+  const crlf = (text) => text.replace(/\n/g, '\r\n');
+  const base = contentHash(crlf(ITEM));
+  assert.equal(contentHash(crlf(ITEM.replace('updated: 2026-10-02', 'updated: 2027-01-01'))), base);
+  assert.notEqual(contentHash(crlf(ITEM.replace('title: A thing', 'title: A thin'))), base);
+});
+
+test('contentHash: the CRLF and LF versions of one file hash the same, and an LF hash is what it always was', () => {
+  assert.equal(contentHash(ITEM.replace(/\n/g, '\r\n')), contentHash(ITEM));
+  // Spelled out by hand, because a moved LF hash would retry every recorded failure once on every machine.
+  const kept = 'title: A thing\ncreated: 2026-10-01\n---\n## Plan\nDo it.\n';
+  assert.equal(contentHash(ITEM), createHash('sha256').update(kept).digest('hex'));
+});
+
+test('contentHash: a CRLF body with no frontmatter hashes as its exact bytes', () => {
+  const body = '## Plan\r\nDo it.\r\n\r\n---\r\nafter a rule\r\n';
+  assert.equal(contentHash(body), createHash('sha256').update(body).digest('hex'));
+});
+
+// An issue may open with a horizontal rule, which looks like frontmatter and is not. Its CRLF body hashed as its exact bytes before #910, and still must.
+test('contentHash of a tracker body never normalises, even when it opens and closes like frontmatter', () => {
+  const body = '---\r\nupdated: soon\r\n---\r\n## Plan\r\nDo it.\r\n';
+  assert.equal(contentHash(body, { tracker: true }), createHash('sha256').update(body).digest('hex'));
+  // an LF body keeps the hash it always had, and a file's text is what it was without the option
+  assert.equal(contentHash(ITEM, { tracker: true }), contentHash(ITEM));
+  assert.notEqual(contentHash(body), contentHash(body, { tracker: true }));
 });
 
 test('recordOutcome keeps the last 50', (t) => {

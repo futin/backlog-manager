@@ -376,7 +376,7 @@ lock, or answered `idle`, saw, for the board's plan-review reading; written with
 tick failed on by content hash, so an item that cannot be done is skipped until it changes — by the same kind of unit, except that a failed groom holds back
 execute too, because its plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and
 `forget` follow one to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names
-another id. The tool is self-contained and writes no git; its twins, and the four guards that run them against their originals, are in
+another id. The tool is self-contained and writes no git; its twins, and the six guards that run them against their originals, are in
 [rules/skills.md](../../.claude/rules/skills.md). A killed tick's lock is recovered by the next one, which clears only the groom `started:` its own stale lock
 proves was its own ([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
 [invariants.md](invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state).

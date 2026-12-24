@@ -8,6 +8,7 @@
 // test must never ask GitHub how many PRs a scratch repo has.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -797,6 +798,40 @@ test('ideas and ungroomed tasks are never groomed, nor a started or failed item'
   assert.equal((await decide(fx, ['--dry-run'])).verdict, 'idle');
   fs.appendFileSync(file, '\nmore symptom\n');
   assert.equal((await decide(fx, ['--dry-run'])).id, 'bug-4');
+});
+
+// #910: the tick used to read a CRLF file as having no frontmatter, so the mark vanished while the plan under it still read as groomed.
+const rewrite = (file, fn) => fs.writeFileSync(file, fn(fs.readFileSync(file, 'utf8')));
+const toCrlf = (text) => text.replace(/\n/g, '\r\n');
+
+test('files: a CRLF task with plan-review is not executed, and counts as awaiting review', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY, { 'plan-review': 'true' }), toCrlf);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.notEqual(v.verdict, 'execute');
+  assert.equal(v.caps.planReview, 1);
+});
+
+test('files: a CRLF task without the mark is executed', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY), toCrlf);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, 'task-1');
+  assert.equal(v.caps.planReview, 0);
+});
+
+// An opening nobody can read hides the marks under it, so such a file is no candidate for either kind of work, and counts as a plan nobody has approved.
+test('files: a task or a bug whose frontmatter cannot be read is neither executed nor groomed', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY), (text) => `\uFEFF${text}`);
+  rewrite(item(fx, 'bug-2', BUG_RAW), (text) => `\n${text}`);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.caps.planReview, 2);
 });
 
 test('the plan-review count reads the working tree', async (t) => {
@@ -2181,6 +2216,25 @@ function outcomeJson(text) {
   assert.ok(text.startsWith(`${TICK_OUTCOME_MARKER}\n`), `marker first: ${text}`);
   return JSON.parse(/```json\s*\n([\s\S]*?)\n```/.exec(text)[1]);
 }
+
+// #910: a failure recorded before files were normalised holds the sha256 of the body's exact bytes, and must go on matching: a body GitHub's web form saved in
+// CRLF, opening with a horizontal rule, is the one that looks like a CRLF item file.
+const RULED_BODY = '---\r\nintro\r\n---\r\n## Cause\r\n\r\nc\r\n';
+const RULED_HASH = createHash('sha256').update(RULED_BODY).digest('hex');
+
+test('tracker: a CRLF body that opens with a rule keeps its exact-bytes hash in decide and in record', async (t) => {
+  for (const [kind, groomed] of [['execute', true], ['groom', false]]) {
+    const fx = project(t, { tracker: true });
+    const row = apiItem(fx, 12, { groomed, tickOutcome: shared({ kind, hash: RULED_HASH }) });
+    const v = await withApi(trackerRoutes(fx, [row], { bodies: { 'gh:futin/x#12': RULED_BODY } }), (port) => decide(fx, ['--dry-run'], { port }));
+    assert.equal(v.verdict, 'idle', `${kind}: a recorded failure on these bytes was offered again`);
+  }
+  const fx = project(t, { tracker: true });
+  takeLock(fx, '#12');
+  const r = await recordFailed(fx, { ...publishRoutes(fx, []), '/api/items/body': { body: RULED_BODY } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(fx.stateFile).items['#12'].hash, RULED_HASH);
+});
 
 test('tracker: decide skips a tracker item whose shared tickOutcome failed on the same body hash', async (t) => {
   const fx = project(t, { tracker: true });
