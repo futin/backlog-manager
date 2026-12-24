@@ -121,11 +121,12 @@ describe('the agents POST guard', () => {
         planReview: true
       };
     }
-    // The four `/api/dashboards` POSTs (multi-dashboard task 2) take bodies their controller would accept, so a 403 here is the guard's alone.
+    // The five `/api/dashboards` POSTs (multi-dashboard task 2) take bodies their controller would accept, so a 403 here is the guard's alone.
     if (route === '/api/dashboards/entries') {
       return { entry: { name: 'Pro', url: 'http://pro.test:4173', bmUrl: 'http://pro.test:4322', host: 'pro-mac' } };
     }
     if (route === '/api/dashboards/entries/delete') return { name: 'Pro' };
+    if (route === '/api/dashboards/entries/enabled') return { name: 'Pro', enabled: false };
     if (route === '/api/dashboards/home') return { label: 'Max' };
     if (route === '/api/dashboards/settings') return { threshold: 70 };
     // The three PR writes (Plan B, task 4) take bodies their controller would accept, so a 403 here is the guard's alone; `futin/x` is registered nowhere
@@ -147,7 +148,7 @@ describe('the agents POST guard', () => {
   // actually lives — the agents routes (`pause` is task-17's, `stop` is
   // bug-39's), the seven item-write routes task-46 added, `queue`, the
   // eighth (the orchestrator:queued spec, §2), `abort`, the ninth (#225) — the one item write that lives in `agents/`, because it calls the
-  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9) — and `plan-review`, the eleventh (backlog-tick) — and the four `/api/dashboards` settings POSTs
+  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9) — and `plan-review`, the eleventh (backlog-tick) — and the five `/api/dashboards` settings POSTs
   // (multi-dashboard task 2), which change which machine a launch may be sent to and so are as guarded as the launch itself.
   // `dispatch-jira` is Jira phase 5's Start, the second session-starting POST; `jira-stop` is its Stop, `jira-open-desktop` its desktop hand-over, and `jira-link` / `jira-unlink` make and drop a link by hand. The four `/api/prs` POSTs are guarded per route
   // beside their unguarded `GET /api/prs`: three (Plan B, task 4) write to GitHub — merge, auto-merge, update-branch — and `/api/prs/refresh` (the PRs track
@@ -179,6 +180,7 @@ describe('the agents POST guard', () => {
     '/api/items/plan-review',
     '/api/dashboards/entries',
     '/api/dashboards/entries/delete',
+    '/api/dashboards/entries/enabled',
     '/api/dashboards/home',
     '/api/dashboards/settings',
     '/api/prs/merge',

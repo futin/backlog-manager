@@ -39,7 +39,7 @@ import type { OrchestratorRun } from '../../shared/types';
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
  *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order, builtin-models; dashboards entries,
- *   entries/delete, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
+ *   entries/delete, entries/enabled, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
  *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.
@@ -272,6 +272,7 @@ describe('with Mongo down', () => {
     ['/api/jira/builtin-models', { builtin: 'execute', model: 'opus', effort: null }],
     ['/api/dashboards/entries', { entry: { name: 'Pro2', url: 'http://pro2.test:4173', bmUrl: 'http://pro2.test:4322', host: 'pro2' } }],
     ['/api/dashboards/entries/delete', { name: 'Pro' }],
+    ['/api/dashboards/entries/enabled', { name: 'Pro', enabled: false }],
     ['/api/dashboards/home', { label: 'Max' }],
     ['/api/dashboards/settings', { threshold: 70 }],
     ['/api/settings/timezone', { timeZone: 'Europe/Belgrade' }],

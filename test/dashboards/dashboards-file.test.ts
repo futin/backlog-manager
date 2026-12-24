@@ -122,6 +122,16 @@ describe('validateEntry', () => {
     expect(bad).not.toHaveProperty('accountId');
     expect(validateEntry({ name: 'S', url: 'http://x:1', accountId: null })).not.toHaveProperty('accountId');
   });
+  it('keeps enabled: false, the one value that switches an entry off', () => {
+    expect(validateEntry({ name: 'S', url: 'http://x:1', enabled: false })).toMatchObject({ name: 'S', enabled: false });
+  });
+
+  it.each([true, 'false', 0, null])('drops an enabled of %p as a key and keeps the row, so it reads as on', (enabled) => {
+    const row = validateEntry({ name: 'S', url: 'http://x:1', enabled });
+    expect(row).toMatchObject({ name: 'S' });
+    expect(row).not.toHaveProperty('enabled');
+  });
+
   it('accepts a full entry and stores origins', () => {
     expect(
       validateEntry({

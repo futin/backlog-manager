@@ -49,6 +49,7 @@ const PRO: DashboardsView['dashboards'][number] = {
   efforts: ['low', 'medium'],
   tokenVar: 'BM_AGENTS_TOKEN_PRO',
   tokenSet: false,
+  enabled: true,
   local: false,
   accountId: null
 };
@@ -62,6 +63,7 @@ const MAX: DashboardsView['dashboards'][number] = {
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   tokenVar: 'BM_AGENTS_TOKEN_MAX',
   tokenSet: true,
+  enabled: true,
   local: false,
   accountId: null
 };
@@ -1286,6 +1288,7 @@ describe('DashboardsPage', () => {
       efforts: [],
       tokenVar: 'BM_AGENTS_TOKEN',
       tokenSet: true,
+      enabled: true,
       local: true,
       accountId: 'b-2'
     };

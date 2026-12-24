@@ -122,6 +122,8 @@ export function validateEntry(body: unknown): DashboardEntry | string {
   // Repaired, never refused: a malformed id is dropped as a key and the row kept (normaliseHome's rule for the same fact). The route's refusals for an id —
   // on an entry that is not on this machine, or one that has no login — are the route's (`DashboardsService.upsertEntry`), which reads the raw value.
   if (isAccountId(body.accountId)) entry.accountId = body.accountId;
+  // Only the literal `false` is off: anything else a hand edit left there reads as on, the state every entry had before the switch existed.
+  if (body.enabled === false) entry.enabled = false;
   if (body.models !== undefined && body.models !== null) {
     const models = subsetOf(body.models, MODELS);
     if (!models) return `models must be a non-empty subset of ${MODELS.join(', ')}`;

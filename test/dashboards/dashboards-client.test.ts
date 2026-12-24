@@ -50,6 +50,7 @@ const VIEW: DashboardsView = {
       host: 'pro-mac',
       tokenVar: 'BM_AGENTS_TOKEN_PRO',
       tokenSet: true,
+      enabled: true,
       local: false,
       accountId: null,
       models: ['sonnet'],
