@@ -3004,6 +3004,13 @@ It also polls while the payload's `remoteStarting` is non-empty (multi-dashboard
 file of this machine's to tell the client, so without the poll the row would sit until something else woke it. It arms the same single coalesced request, never
 a second one in flight.
 
+With nothing live it has no timer, so a run started from a terminal reaches the client on the next mount or focus. That is accepted everywhere but Runs ›
+Watchdog, the one page that claims to be watching (#851): it stayed on `no running run` through a whole run, and since `GET /api/orchestrator/runs` is also what
+arms the sweeper for such a run, a crash in that window was not swept either. The page therefore asks for the runs on each watchdog status that is not `armed`
+or names an id the payload does not show running. It is keyed on the status and not on the payload, because an id the server watches and never lists would
+otherwise have every answer start the next read. Arming from `GET /api/agents/watchdog` instead was rejected: the list would still be empty, and a second route
+would have a side effect.
+
 #### Which object describes a run right now — the three tiers behind `pickAuthority`
 
 `pickAuthority` (`client/src/lib/run-authority.ts`) is the ONE rule for "which object describes this run right now", shared by `RunsView.tsx`'s Live and History

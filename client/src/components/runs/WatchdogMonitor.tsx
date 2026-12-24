@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 import { useNow } from '../../hooks/useNow';
 import { useResizableTable } from '../../hooks/useResizableTable';
 import { useWatchdog } from '../../hooks/useWatchdog';
@@ -20,6 +22,11 @@ import { RUN_STALE_MS, WATCHDOG_EVENT_CAP } from '../../../../shared/types';
 import type { OrchestratorRunsPayload, RunWatchdog } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
+/** The watched ids no `running` run in the payload accounts for — the placeholder rows, and the reason to read the runs again. */
+function unaccountedFor(watching: readonly string[], runs: OrchestratorRunsPayload['runs']): string[] {
+  return watching.filter((id) => !runs.some((r) => r.status === 'running' && r.runId === id));
+}
+
 const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) => tableColumn.key);
 
 /**
@@ -39,7 +46,10 @@ const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) =>
  * component is the reason that poll exists at all, and it mounts only in
  * watchdog mode, so the poll now runs exactly while someone is looking at
  * it) and the live runs array `RunsView` already holds, handed down as a
- * prop rather than fetched again: switching modes must add no request.
+ * prop rather than fetched again: switching modes must add no request of its
+ * own. What this page does ask for is that the holder of that array read it
+ * AGAIN (`onRunsStale`, #851), on the watchdog poll's own clock — see the
+ * effect below.
  *
  * ROWS COME FROM THE RUNS PAYLOAD; `watching` only ANNOTATES. Two reasons,
  * and the first is not hypothetical — `runs-view.test.tsx` already pins a
@@ -49,7 +59,10 @@ const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) =>
  * so a join on the id alone would either drop a row or double one. Second,
  * the sweeper is armed over precisely the set of `running` runs
  * (`watchdog.service.ts`), so the payload IS the watched set, one poll tick
- * of skew aside. That skew is rendered rather than hidden, in both
+ * of skew aside — a bound that holds because a landed status which disagrees
+ * asks for the runs again (`onRunsStale`, #851); until then an idle runs poll
+ * could leave them apart until the next window focus. That skew is rendered
+ * rather than hidden, in both
  * directions: a running run absent from `watching` says `· not yet
  * watched`, and a watched id with no run behind it gets a placeholder row.
  * A monitor that silently reconciled two disagreeing payloads would be
@@ -108,6 +121,7 @@ const WATCHDOG_COLUMN_KEYS = TABLE_COLUMNS['runs-watchdog'].map((tableColumn) =>
  */
 export function WatchdogMonitor({
   runs,
+  onRunsStale,
   onSelectRun,
   gateFor,
   resuming,
@@ -115,6 +129,9 @@ export function WatchdogMonitor({
   onOpenWatchdogSettings
 }: {
   runs: OrchestratorRunsPayload['runs'];
+  /** Asks the holder of `runs` to read them again (#851) — `refresh` from the shell's one `useOrchestratorRuns`, so it is coalesced there and this page adds
+   *  no poller of its own. Required: a caller that dropped it would put the page back to missing every run that starts while it is open. */
+  onRunsStale: () => void;
   onSelectRun: (project: string, runId: string) => void;
   /** task-38: the environment half of the resume gate, per project —
    *  `resumeGate` (shared/agent.ts) applied by the one component that holds
@@ -141,6 +158,21 @@ export function WatchdogMonitor({
   const { zone } = useTimeZone();
   const { status, error } = useWatchdog();
   const { tableProps, headerProps, handle } = useResizableTable('runs-watchdog', WATCHDOG_COLUMN_KEYS);
+
+  // #851: the runs payload has no clock of its own while nothing is live — `useOrchestratorRuns` arms its timer only on a payload that already shows
+  // something — so a run started from a terminal reached this page on a focus event alone. Worse, `GET /api/orchestrator/runs` is also the read that ARMS the
+  // sweeper for such a run (`WatchdogStateService.observe`) where `GET /api/agents/watchdog` only reports, so a page that asked for the status alone could
+  // watch an unarmed sweeper through a whole run. Each landed status that leaves the payload in doubt therefore asks for the runs once: any phase but `armed`,
+  // or an armed sweeper watching an id no `running` run here accounts for — `orphans` below, the same test the placeholder row is drawn by, so a run the
+  // payload still lists as paused after a terminal resumed it counts too.
+  //
+  // Keyed on `status` ALONE, which is a new object per landed read, so this costs at most one runs read per watchdog read. `runs` and `onRunsStale` are left
+  // out on purpose: with `runs` in the list, an id the server watches and never lists would have each answer start the next read, as fast as the API replies.
+  useEffect(() => {
+    if (status === null) return;
+    if (status.phase !== 'armed' || unaccountedFor(status.watching, runs).length > 0) onRunsStale();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a landed status is the only trigger; see above
+  }, [status]);
 
   // Every `running` run, fresh or crashed alike — a crashed run is exactly
   // the one this surface most needs to draw, and `isCrashed` below is what
@@ -200,7 +232,7 @@ export function WatchdogMonitor({
   const watching = new Set(status.watching);
   // The other half of the skew: ids the sweeper claims to be watching that
   // no `running` run in this payload accounts for.
-  const orphans = status.watching.filter((id) => !running.some((r) => r.runId === id));
+  const orphans = unaccountedFor(status.watching, runs);
 
   // The three counts the watching figure states once so nobody has to count
   // rows below it. All three are derived from the same `running` array the

@@ -275,7 +275,9 @@ export function useOrchestratorRuns(): {
    * timer is armed, and the pending one from the last time it WAS true was
    * cleared on the render where `anyLive` flipped. A quiet board therefore
    * costs exactly the two requests mount and focus already cost it, forever,
-   * and not one more. The moment a run goes live — fresh, or newly crashed —
+   * and not one more — unless Runs › Watchdog is the page on screen, which
+   * calls `refresh` on its own poll because it claims to be watching (#851).
+   * The moment a run goes live — fresh, or newly crashed —
    * the next mount, focus, or a launch elsewhere in the app that this same
    * focus handler will pick up — the landed payload arms the timer, and
    * polling resumes; the moment the last live run finishes (truly `done`,
