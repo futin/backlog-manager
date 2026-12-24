@@ -145,10 +145,12 @@ re-read (bug-55), the merged-PR base lookups behind `in-review` (#411) and the c
 cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read is unbounded, and the repos are read one after another, on purpose
 (#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and concurrent repos risk a secondary rate limit, which
 sleeps all of them. The one way out left is a cache that survives a restart. A merged PR whose base this process does not know yet costs one `GET /pulls/<n>`,
-once; a limit stops that asking for the tick, and any other failure is that one PR's alone, which leaves the repo's `access` as it read and the next sync asks
-again (#441). Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its `updated_at` (32 stamps per issue, a stamp seen
+once; a limit stops that asking for the tick, and any other failure is that one PR's alone, which leaves the repo's `access` as it read, and that PR
+is asked again five minutes later (#441, #867). Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its `updated_at`
+(32 stamps per issue, a stamp seen
 with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's
-first successful sync if any is missing — the module's one write to GitHub. `GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
+first successful sync if any is missing — the module's one write to GitHub; a refused label request is not repeated for five minutes (#867).
+`GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
 rate limit, and one row per registered project — **never the token**, which is read per call from the environment and leaves this process in no payload, log
 line or URL.
 

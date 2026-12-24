@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fakeSyncStore } from '../helpers/tracker-sync';
 import type { FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
-import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
+import { IDENTITY_RETRY_MS, LABELS_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
@@ -699,25 +699,168 @@ describe('the label bootstrap', () => {
     p.disarm();
   });
 
-  it('retries on the next tick when a create fails, and stops once it succeeds', async () => {
-    const { poller: p, calls } = poller(registryOf(githubProject()), [
-      ['/issues?', { status: 200, body: [] }],
-      // Every create fails on the first tick and succeeds on the second: eleven
-      // creates a tick, so the twelfth call onwards is the second tick's.
-      ['POST /labels', (n): Canned => (n <= TRACKER_LABELS.length ? { status: 500, body: { message: 'boom' } } : { status: 201 })],
-      ['GET /labels', { status: 200, body: [] }]
-    ]);
-    await p.tick();
-    const first = calls.filter((c) => c.method === 'POST').length;
-    expect(first).toBe(TRACKER_LABELS.length);
+  /**
+   * #867: a readable repo whose token may not write refused every create on every 15 s sync — one list and up to eleven creates each time, a large share of the
+   * hourly budget. A refusal now ends the attempt and holds the next one off for `LABELS_RETRY_MS`.
+   */
+  describe('a refusal is held off (#867)', () => {
+    const FORBIDDEN: Canned = { status: 403, body: { message: 'Resource not accessible by personal access token' }, headers: { 'x-ratelimit-remaining': '4000' } };
+    const T0 = Date.parse('2026-12-01T00:00:00Z');
+    let now: jest.SpyInstance<number, []>;
 
-    // A failed create leaves the flag down, so the next tick tries again —
-    // and once they all succeed, a third tick creates nothing.
-    await p.tick();
-    expect(calls.filter((c) => c.method === 'POST').length).toBe(first * 2);
-    await p.tick();
-    expect(calls.filter((c) => c.method === 'POST').length).toBe(first * 2);
-    p.disarm();
+    beforeEach(() => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(T0);
+    });
+
+    afterEach(() => {
+      now.mockRestore();
+    });
+
+    const lists = (calls: Call[]): number => calls.filter((c) => c.method === 'GET' && c.url.includes('/labels')).length;
+    const creates = (calls: Call[]): number => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/labels')).length;
+
+    it('stops at the first refused create, does not repeat it on the next sync, and asks once more after LABELS_RETRY_MS', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+        ['POST /labels', FORBIDDEN],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, 1]);
+      // The repo is readable, and the board shows its items rather than an error about a label.
+      const summary = await p.summary('futin/x');
+      expect([summary.access, summary.detail]).toEqual(['ok', null]);
+      expect(p.issues('futin/x').map((i) => i.number)).toEqual([1]);
+
+      for (let at = 15_000; at < LABELS_RETRY_MS; at += 15_000) {
+        now.mockReturnValue(T0 + at);
+        await p.tick();
+      }
+      expect([lists(calls), creates(calls)]).toEqual([1, 1]);
+
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([2, 2]);
+      p.disarm();
+    });
+
+    it('holds off a refused label list too, and creates nothing', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['/labels', FORBIDDEN]
+      ]);
+      await p.tick();
+      now.mockReturnValue(T0 + LABELS_RETRY_MS - 1);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, 0]);
+      expect((await p.summary('futin/x')).access).toBe('ok');
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([2, 0]);
+      p.disarm();
+    });
+
+    it.each([
+      ['a create', 'POST /labels', 1],
+      ['the list', 'GET /labels', 0]
+    ])('puts the repo to sleep when %s meets the hourly limit, and sends no further create', async (_what, rule, sent) => {
+      const reset = T0 / 1000 + 600;
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        [rule, { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(sent);
+      const summary = await p.summary('futin/x');
+      expect(summary.access).toBe('rate-limited');
+      expect(summary.detail).toContain(new Date(reset * 1000).toISOString());
+
+      const reads = (): number => calls.filter((c) => c.url.includes('/repos/')).length;
+      const before = reads();
+      now.mockReturnValue(T0 + 599_000);
+      await p.tick();
+      expect(reads()).toBe(before);
+
+      // The sleep is the only wait a limit asks for: the first sync after the reset reaches the labels again.
+      now.mockReturnValue(T0 + 600_000);
+      await p.tick();
+      expect(lists(calls)).toBe(2);
+      p.disarm();
+    });
+
+    it('goes on past a 422, which means the label is there, and does not ask again', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['POST /labels', (n): Canned => (n === 1 ? { status: 422, body: { message: 'Validation Failed' } } : { status: 201 })],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(TRACKER_LABELS.length);
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, TRACKER_LABELS.length]);
+      p.disarm();
+    });
+
+    it('stops asking for good once the creates succeed after a hold-off', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['POST /labels', (n): Canned => (n === 1 ? { status: 500, body: { message: 'boom' } } : { status: 201 })],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(1);
+      for (const at of [1, 2, 3]) {
+        now.mockReturnValue(T0 + at * LABELS_RETRY_MS);
+        await p.tick();
+      }
+      expect([lists(calls), creates(calls)]).toEqual([2, 1 + TRACKER_LABELS.length]);
+      p.disarm();
+    });
+
+    /**
+     * The guard for the next extra request, whatever its name: everything but the two list reads is refused for an hour of 15 s syncs. The fixture makes every
+     * extra request the poller has: a MEMBER to resolve, a merged PR whose base an `in-review` issue waits on, missing labels, and the viewer. The cap is
+     * 60 viewer reads (`IDENTITY_RETRY_MS`) plus 12 each (one per five minutes) of the permission read, the PR read, the label list and the label create.
+     * One request asked on every sync is 240 by itself, so it cannot fit.
+     */
+    const HOURLY_CAP = 60 + 4 * 12;
+
+    it.each<[string, [string, Canned][]]>([
+      ['the two list reads', []],
+      ['the two list reads and the label list, so the creates are reached', [['GET /labels', { status: 200, body: [] }]]]
+    ])('spends at most the capped number of extra requests in one hour on a repo that refuses everything but %s', async (_what, allowed) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const merged = '2026-10-25T09:00:00Z';
+        const rows = [
+          issue(1, '2026-09-01T00:00:00Z', { labels: [{ name: 'type:bug' }, { name: 'in-review' }], author_association: 'MEMBER', user: { login: 'alice' } }),
+          issue(2, '2026-09-01T00:00:00Z', { body: 'Refs #1', state: 'closed', closed_at: merged, pull_request: { merged_at: merged } })
+        ];
+        const { poller: p, calls } = poller(registryOf(githubProject()), [
+          ['/issues?', { status: 200, body: rows }],
+          ['/issues/comments?', { status: 200, body: [] }],
+          ...allowed,
+          ['', FORBIDDEN]
+        ]);
+        for (let at = 0; at < 60 * 60_000; at += 15_000) {
+          now.mockReturnValue(T0 + at);
+          await p.tick();
+        }
+        p.disarm();
+        const isListRead = (c: Call): boolean => c.url.includes('/issues?') || c.url.includes('/issues/comments?');
+        // Every sync ran to its extra requests, and the fixture reaches each of them; without this a quiet hour would prove nothing.
+        expect(calls.filter(isListRead)).toHaveLength(480);
+        const extra = calls.filter((c) => !isListRead(c));
+        for (const part of ['/permission', '/pulls/2', '/labels', '/user']) expect(extra.some((c) => c.url.includes(part))).toBe(true);
+        expect(creates(calls) > 0).toBe(allowed.length > 0);
+        expect(extra.length).toBeLessThanOrEqual(HOURLY_CAP);
+        expect((await p.summary('futin/x')).access).toBe('ok');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });
 

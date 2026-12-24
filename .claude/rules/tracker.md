@@ -116,10 +116,12 @@ paths: ["server/src/tracker/**"]
   only ever hears of the loser THIS process deleted. **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
-  every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
-  `reviewLifted` is what `mapIssue` drops `inReview` on.
+  every other failed read that is not a limit (#421), that PR alone then held off
+  `PULL_BASE_RETRY_MS` (#867), while a limit is recorded and stops the rest of the sync), and `reviewLifted` is what `mapIssue` drops `inReview` on.
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The eleven labels
-  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
+  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub; the first
+  refused label request (list or create) ends the attempt and holds the next off `LABELS_RETRY_MS` without touching `access`, while a limit sleeps the repo
+  (#867), and a new request beside the poll's own reads needs such a hold-off (`heldOff`) — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. **The Jira board caches are the second**
   (`JiraPollerService`, `server/src/jira/poller.service.ts`): in memory, one `JiraBoardCache` per board, lost on restart, replaced whole by a sweep or not at
   all — a whole-board failure keeps the last good list and its `polledAt` — and that `polledAt` rides on every board in `GET /api/jira` and on `GET
