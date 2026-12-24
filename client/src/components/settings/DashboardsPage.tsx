@@ -230,7 +230,14 @@ export function DashboardsPage() {
     return (
       <>
         {id !== HOME_MACHINE && (
-          <Switch label={`Use ${label}`} checked={!isOff(id)} disabled={locked} onChange={(on) => write('list', () => setEntryEnabled(id, on))} />
+          // Keyed by machine: one element reused across them would slide its thumb on a mere selection, as if it had been pressed.
+          <Switch
+            key={id}
+            label={`Use ${label}`}
+            checked={!isOff(id)}
+            disabled={locked}
+            onChange={(on) => write('list', () => setEntryEnabled(id, on))}
+          />
         )}
         <Chip size={28} variant="flat" aria-label={`Move ${label} up`} disabled={locked || at === 0} onClick={() => move(id, -1)}>
           ↑

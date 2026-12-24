@@ -1331,6 +1331,16 @@ describe('DashboardsPage', () => {
       expectProOff();
     });
 
+    // One element reused across machines would slide its thumb from one's state to the next's, as if the person had just pressed it.
+    it('draws a switch of its own for each machine, so selecting another never plays the toggle', async () => {
+      stubFetch({ get: OFF_VIEW });
+      await renderPage();
+      await select('Pro');
+      const pro = screen.getByRole('switch', { name: 'Use Pro' });
+      await select('Max');
+      expect(screen.getByRole('switch', { name: 'Use Max' })).not.toBe(pro);
+    });
+
     // jsdom lays nothing out, so the space between the row's two pills is held in the stylesheet: without it they touch and read as one word.
     it('keeps the account’s pill and the off pill apart', () => {
       const css = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/styles.css'), 'utf8') as string;
