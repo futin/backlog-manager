@@ -233,6 +233,19 @@ describe('POST /api/agents/dispatch with a machine', () => {
     expect(spawnsOf(pro)).toEqual([]);
   });
 
+  // Switched off in Settings after the sheet drew it. A 409 and not the unknown name's 400: the machine is configured, and the sentence says where to turn it on.
+  it.each<[string, () => Record<string, unknown>]>([
+    ['a remote', () => ({ enabled: false })],
+    ['a second entry of this machine', () => ({ enabled: false, url: home.url })]
+  ])('409s %s that is switched off, before any request to any dashboard or board', async (_label, over) => {
+    gitInit();
+    await start(over());
+    const asked = () => [...home.seen, ...pro.seen, ...board.seen].length;
+    const before = asked();
+    await execute({ base: 'main', machine: 'Pro' }).expect(409, { error: 'Pro is turned off in Settings › Dashboards' });
+    expect(asked()).toBe(before);
+  });
+
   // The machine list is a gate: with the store down a launch is a 503 before ANY outbound call — Pro's dashboard, Pro's board and home's alike.
   it('503s a launch to a remote while Mongo is down, and calls no dashboard and no board', async () => {
     gitInit();

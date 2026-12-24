@@ -20,6 +20,7 @@ const machine = (url = 'http://pro-mac:4173'): Machine => ({
   accountId: null,
   models: [],
   efforts: [],
+  off: false,
   cfg: { enabled: true, url, token: 'tok-pro-456' } as Machine['cfg'],
   bmUrl: 'http://pro-mac:4322'
 });

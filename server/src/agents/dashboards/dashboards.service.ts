@@ -39,6 +39,11 @@ export interface Machine {
   accountId: string | null;
   models: string[];
   efforts: string[];
+  /**
+   * Switched off in Settings › Dashboards: the offers, the machines read and a launch leave it alone. The list keeps it, because a Stop has to reach a session
+   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine. Always false for Home, which has no switch.
+   */
+  off: boolean;
   cfg: AgentsConfig;
   bmUrl: string | null;
 }
@@ -108,6 +113,7 @@ export class DashboardsService {
       accountId: file?.home?.accountId ?? null,
       models: file?.home?.models ?? [...MODELS],
       efforts: file?.home?.efforts ?? [...EFFORTS],
+      off: false,
       cfg: homeCfg,
       bmUrl: null
     };
@@ -122,6 +128,7 @@ export class DashboardsService {
           accountId: d.accountId ?? null,
           models: d.models ?? [...MODELS],
           efforts: d.efforts ?? [...EFFORTS],
+          off: d.enabled === false,
           // Home's own cfg, token included: it IS Home's dashboard, and its `BM_AGENTS_TOKEN_<NAME>` is never read — a stale one left in the env must not
           // send health and usage reads to Home with the wrong bearer.
           cfg: homeCfg,
@@ -137,6 +144,7 @@ export class DashboardsService {
         accountId: null,
         models: d.models ?? [...MODELS],
         efforts: d.efforts ?? [...EFFORTS],
+        off: d.enabled === false,
         // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
         // goes without `Authorization`, as home's does today when `BM_AGENTS_TOKEN` is unset. Trimmed like home's, so a stray newline in an export is no header.
         cfg: { enabled: homeCfg.enabled, url: d.url, token: (env[tokenVar(d.name)] ?? '').trim() },

@@ -1094,6 +1094,8 @@ export class AgentsService {
     // Gated: with the machine list unavailable (Mongo down, or its file refused) a launch is a 503 BEFORE any outbound call, home included.
     const m = raw === undefined || typeof raw === 'string' ? await this.dashboards.machine(raw) : null;
     if (m === null) throw new HttpException({ error: `unknown machine "${String(raw)}"` }, 400);
+    // Off in Settings: a sheet drawn before the switch moved can still name it. A 409, the machine being known, and before any outbound call.
+    if (m.off) throw new HttpException({ error: `${m.label} is turned off in Settings › Dashboards` }, 409);
     return m;
   }
 

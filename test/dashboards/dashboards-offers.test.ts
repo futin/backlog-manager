@@ -344,6 +344,68 @@ describe('GET /api/dashboards/offers', () => {
     });
   });
 
+  // The switch in Settings › Dashboards. Off is judged from the stored row alone, before any request: the machine it is for is the one that does not answer,
+  // and one question to it would cost every launch sheet the whole timeout.
+  describe('an entry that is switched off', () => {
+    it('is not in the offers of a tracker project, and neither its dashboard nor its board is asked', async () => {
+      const home = await homeDashboard(tracker);
+      const proDash = await proDashboard();
+      const board = await proBoard();
+      process.env.BM_AGENTS_URL = home.url;
+      await start(null);
+      await readyStore(app!, 'dashboards', {
+        dashboards: [{ name: 'Pro', url: proDash.url, bmUrl: board.url, host: 'pro-mac', enabled: false }],
+        order: ['Pro', 'home']
+      });
+      const body = await offers(tracker);
+      expect(body.machines.map((m) => [m.machine, m.offered])).toEqual([['home', true]]);
+      expect(body.suggestion).toEqual({ machine: 'home', reason: 'No usage figures — Home by default', basis: 'default' });
+      expect(proDash.seen).toEqual([]);
+      expect(board.seen).toEqual([]);
+    });
+
+    it('leaves the other machines offered with their usage, and is not suggested though it comes first in the order', async () => {
+      const home = await stub({
+        '/api/health': HEALTH,
+        '/api/configs': { projects: [{ dirName: '-local', path: tracker }] },
+        '/api/account': ACCOUNT(10, 20),
+        '/api/accounts': accountsBody(),
+        '/api/usage/profile': PROFILE()
+      });
+      const proDash = await proDashboard();
+      const board = await proBoard();
+      process.env.BM_AGENTS_URL = home.url;
+      await start(null);
+      await readyStore(app!, 'dashboards', {
+        home: { account: 'Studio Main', accountId: ACCOUNT_A },
+        dashboards: [
+          { name: 'Pro', url: proDash.url, bmUrl: board.url, host: 'pro-mac', enabled: false },
+          { name: 'S', url: home.url, accountId: ACCOUNT_B, account: 'x' }
+        ],
+        order: ['Pro', 'S', 'home']
+      });
+      const body = await offers(tracker);
+      expect(body.machines.map((m) => [m.machine, m.offered])).toEqual([
+        ['S', true],
+        ['home', true]
+      ]);
+      expect(byId(body, 'S').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
+      expect(byId(body, 'home').usage).toMatchObject({ fiveHour: { pct: 44 }, week: { pct: 69 } });
+      expect(body.suggestion).toMatchObject({ machine: 'S', basis: 'usage' });
+      expect([...proDash.seen, ...board.seen]).toEqual([]);
+    });
+
+    it('a files project whose second entry of this machine is off is Home alone, with no usage read', async () => {
+      const home = await homeDashboard(files);
+      process.env.BM_AGENTS_URL = home.url;
+      await start(null);
+      await readyStore(app!, 'dashboards', { dashboards: [{ name: 'S', url: home.url, accountId: ACCOUNT_B, account: 'x', enabled: false }] });
+      const body = await offers(files);
+      expect(body.machines.map((m) => m.machine)).toEqual(['home']);
+      expect(askedForUsage(home)).toBe(false);
+    });
+  });
+
   it('sync off on Pro → not offered, and its usage is never fetched', async () => {
     const home = await homeDashboard(tracker);
     const proDash = await proDashboard();

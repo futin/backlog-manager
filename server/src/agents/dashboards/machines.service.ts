@@ -36,7 +36,9 @@ export class MachinesService {
   ) {}
 
   async read(nowMs: number): Promise<MachinesStatus> {
-    const machines = await Promise.all((await this.dashboards.machines()).map((m) => this.one(m, nowMs)));
+    // One switched off is left out rather than answered with a made-up health: nothing was asked, and the page reads "off" from the settings view.
+    const on = (await this.dashboards.machines()).filter((m) => !m.off);
+    const machines = await Promise.all(on.map((m) => this.one(m, nowMs)));
     return { machines };
   }
 

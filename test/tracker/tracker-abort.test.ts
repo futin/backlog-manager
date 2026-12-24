@@ -443,6 +443,22 @@ describe('stop routed to the machine', () => {
     expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
   });
 
+  // Switching a machine off stops new work from going there; what already runs there must still be stoppable, or the switch would strand it.
+  it.each([
+    ['its dispatch record', true],
+    ['the claim host alone', false]
+  ])('still stops a session on Pro after Pro is switched off, found by %s', async (_label, recorded) => {
+    await writeDashboards([{ ...pro, enabled: false }]);
+    await seed({ session: 'sess-pro', host: 'pro-mac' });
+    if (recorded) recordFor('sess-pro', 'Pro');
+
+    const res = await abort().expect(201);
+
+    expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+    expect(stopCalls()).toEqual([{ method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` }]);
+    expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+  });
+
   /* #862. With no record nothing shows the board started this session, so Pro's `no live session` can mean "never one of mine" — a backlog-execute somebody
      typed at Pro's own terminal, still working. Pro's session list is the second question, and only a listed session that is not running is released. */
   describe('with no record and a stop that found no process on Pro', () => {
