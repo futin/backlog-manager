@@ -264,3 +264,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739 and
   five from #822 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
+- **A dashboard entry marked `local` is this machine, never a remote.** `useRunOn` sends `machine` for every pick but Home's (`HOME_MACHINE` sends none), and a
+  local pick locks nothing — Finish, Merge mode, model and effort stay as on Home. `machineLabelByHost`, `remoteHostsOf`, `resolveOrigin` and PrRow's
+  `labelled` skip local entries, so a claim or PR made here reads as Home's. `DashboardSheet`'s remote form switches to local mode while `isThisMachine(url,
+  home.url)`: Account is the one `AccountSelect` over `homeAccountOptions` (hint `New sessions started on this entry run on this account.`, no field where
+  Home's would be free text), Board URL and Machine name are hidden and sent blank, the Name hint reads `This machine: uses Home's token.`, and Save sends
+  `accountId` only when the pick changed and never `account`. The list gives the row Home's `this machine` pill; the detail shows Home's token line. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-dashboard-entry-at-homes-own-address-is-this-machine-with-another-account)

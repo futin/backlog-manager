@@ -421,9 +421,13 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
 `efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
-`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace a remote), `/entries/delete`, `/home` (home's label, account, models and efforts) and
+`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace an entry), `/entries/delete`, `/home` (home's label, account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
-(`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. The file's rules are in
+(`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. Each entry is marked `local`
+when its `url` is Home's own dashboard (`isThisMachine`, `shared/local-dashboard.ts`), and carries `accountId`, its pick, `null` for none and always for a
+remote. A local entry is this machine with another account: it launches by Home's path with its own `account`, its offers are judged like Home's, its health
+is Home's, and `/entries` takes `accountId` on it by `/home`'s rules below, plus `400 a dashboard on this machine picks its account; it takes no account text`;
+`accountId` on any other entry is `400 accountId is only for an entry on this machine's dashboard`. The file's rules are in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
 
 `GET /api/dashboards/accounts` answers `HomeAccounts { accounts, defaultId }` — the Claude accounts the home dashboard knows, for the Home sheet's select, each
@@ -440,7 +444,7 @@ before accounts ignores the key and runs the launch on its own login.
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
 reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a machine that cannot
-be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A files project, or a setup with no remote, gets home alone with no usage fetched. Otherwise every machine is judged at
+be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
 `usage/profile` routes — for a picked home account, from its entry in `GET /api/accounts` and `usage/profile?account=<id>` — cached 60 s per dashboard and

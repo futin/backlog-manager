@@ -6,7 +6,7 @@ import { useTicks } from '../../hooks/useTicks';
 import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useNow } from '../../hooks/useNow';
-import { machineLabelByHost } from '../../lib/dashboards';
+import { machineLabelByHost, remoteHostsOf } from '../../lib/dashboards';
 import { startingOnForItem } from '../../lib/remote-starting';
 import { hasTracker, queuedReading, remoteBadge, syncOffReason, trackerLine } from '../../lib/tracker';
 import { remoteAsLive } from '../../lib/remote-run';
@@ -515,7 +515,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   /* Multi-dashboard task 10: where a card's work is, when that is another machine. `running on Pro` for a live hand claim a remote's host owns, else
      `Starting on Pro` for a card dispatch sent there that has not claimed yet — the claim, once it lands, replaces the starting entry rather than doubling it.
      `remoteHosts` is the same set the item modal's claim control reads, so the badge and Stop & release agree about which claims are remote. */
-  const remoteHosts: ReadonlySet<string> = new Set((dashboards?.dashboards ?? []).map((d) => d.host));
+  const remoteHosts = remoteHostsOf(dashboards);
   const machineFor = (item: BacklogItem): string | null =>
     remoteBadge(item, (host) => machineLabelByHost(dashboards, host), now) ?? startingOnForItem(item, remoteStarting, dashboards);
 

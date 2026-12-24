@@ -356,7 +356,10 @@ server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`) rather 
 opens and draws `Account` as a `Select` when the list holds two or more, or when an account is already picked: `Dashboard default · <name>` first, then each
 account with its plan and usage, one with no login disabled and marked `no login` — still drawn selected when it is the stored pick. With no such list the field
 stays the free-text label, and `Loading accounts…` stands there until the read answers. Save sends the id only when it changed, so every other field saves with
-the dashboard down, and it clears a name typed before there was a pick once the select stands there; Remove stays an inline `Confirm`. A same-name Add is held
+the dashboard down, and it clears a name typed before there was a pick once the select stands there. An entry whose Dashboard URL is Home's own is this machine
+with another account: while the URL typed is Home's, its sheet draws the same select over Home's list (no Account field where Home's would be free text),
+hides Board URL and Machine name, says `This machine: uses Home's token.`, and saves `accountId` the same way; the list gives it the `this machine` pill and
+its detail shows Home's token line. In Run on it is a card of its own that locks nothing; Remove stays an inline `Confirm`. A same-name Add is held
 at the sheet (the server treats it as an update), every box ticked is sent as no list, and an unavailable database (or a `dashboards.json` the import refused)
 answers 503 on every write with nothing written — the refusal shows under the control that sent it, and a read that answers 503 draws the page's `Unavailable`
 placeholder until it answers again

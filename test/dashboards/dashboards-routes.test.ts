@@ -560,6 +560,101 @@ describe('the dashboards settings routes', () => {
 
   // #349: the reader's repair is a view, never written back. Every write edits the raw file and keeps what it did not change — a row the reader dropped as
   // invalid, a later duplicate it shadowed, a row past the cap, an unknown top-level key and an unknown home key.
+  // The saving table of an entry ON THIS MACHINE (its url is Home's own): it picks an account the way Home does, from Home's own list, and takes no text label;
+  // an entry on another machine takes no pick. Locality is judged on the request's url, so a move away drops the pick.
+  describe('POST /entries on this machine', () => {
+    const HOME_URL = 'http://home-dash.test:4173';
+    let fetchMock: jest.SpyInstance;
+    const listAnswers = (answer: () => Promise<Response>): void => {
+      fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation((() => answer()) as typeof fetch);
+    };
+    const listed = (body: unknown = accountsBody()) => async () => new Response(JSON.stringify(body), { status: 200 });
+    const rows = async () => ((await onDisk()) as unknown as { dashboards: Record<string, unknown>[] }).dashboards;
+    const local = (extra: Record<string, unknown> = {}) => ({ name: 'S', url: HOME_URL, ...extra });
+
+    beforeEach(() => {
+      process.env.BM_AGENTS = 'on';
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('stores a listed, signed-in pick with its name', async () => {
+      await createApp();
+      listAnswers(listed());
+      const res = await post('/entries', { entry: local({ accountId: ACCOUNT_A }) }).expect(200);
+      expect((await rows())[0]).toMatchObject({ name: 'S', accountId: ACCOUNT_A, account: 'Studio Main' });
+      expect(res.body.dashboards[0]).toMatchObject({ local: true, accountId: ACCOUNT_A, account: 'Studio Main' });
+    });
+
+    it('keeps the stored pick on a rename that sends no accountId, asking nobody', async () => {
+      writeFixture({ dashboards: [{ ...local(), accountId: ACCOUNT_A, account: 'Studio Main' }] });
+      await createApp();
+      listAnswers(async () => Promise.reject(new TypeError('fetch failed')));
+      await post('/entries', { entry: { name: 'T', url: HOME_URL }, replaces: 'S' }).expect(200);
+      expect((await rows())[0]).toMatchObject({ name: 'T', accountId: ACCOUNT_A, account: 'Studio Main' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('clears both keys on accountId null', async () => {
+      writeFixture({ dashboards: [{ ...local(), accountId: ACCOUNT_A, account: 'Studio Main' }] });
+      await createApp();
+      await post('/entries', { entry: local({ accountId: null }) }).expect(200);
+      const [row] = await rows();
+      expect(row).not.toHaveProperty('accountId');
+      expect(row).not.toHaveProperty('account');
+    });
+
+    it('drops a text account saved before local entries, on a save that sends neither key', async () => {
+      writeFixture({ dashboards: [{ ...local(), bmUrl: 'http://home-dash.test:5177', host: 'TimifySecondary', account: 'Timify Secondary' }] });
+      await createApp();
+      await post('/entries', { entry: local() }).expect(200);
+      expect((await rows())[0]).not.toHaveProperty('account');
+    });
+
+    it.each([['x'], ['']])('refuses account text %j on this machine, writing nothing', async (account) => {
+      await createApp();
+      const res = await post('/entries', { entry: local({ account }) }).expect(400);
+      expect(res.body.error).toBe('a dashboard on this machine picks its account; it takes no account text');
+      expect((await onDisk()).dashboards ?? []).toEqual([]);
+    });
+
+    it('refuses an accountId on another machine, writing nothing; null there stores none', async () => {
+      await createApp();
+      const res = await post('/entries', { entry: { name: 'Linux', url: 'http://linux:4173', accountId: ACCOUNT_A } }).expect(400);
+      expect(res.body.error).toBe("accountId is only for an entry on this machine's dashboard");
+      expect((await onDisk()).dashboards ?? []).toEqual([]);
+      await post('/entries', { entry: { name: 'Linux', url: 'http://linux:4173', accountId: null } }).expect(200);
+      expect((await rows())[0]).not.toHaveProperty('accountId');
+    });
+
+    it('refuses a pick with no login, an unknown id, and answers 502 when the list is unavailable', async () => {
+      await createApp();
+      listAnswers(listed());
+      expect((await post('/entries', { entry: local({ accountId: ACCOUNT_C }) }).expect(400)).body.error).toBe('Old Login has no login on this machine');
+      expect((await post('/entries', { entry: local({ accountId: 'dddddddd-0000-4000-8000-00000000000d' }) }).expect(400)).body.error).toBe('unknown account');
+      expect((await post('/entries', { entry: local({ accountId: 'bad id!' }) }).expect(400)).body.error).toBe('unknown account');
+      jest.restoreAllMocks();
+      listAnswers(async () => new Response('', { status: 404 }));
+      expect((await post('/entries', { entry: local({ accountId: ACCOUNT_A }) }).expect(502)).body.error).toBe('cannot check the account: the dashboard did not answer');
+      expect((await onDisk()).dashboards ?? []).toEqual([]);
+    });
+
+    it('drops the pick when the entry moves to another machine', async () => {
+      writeFixture({ dashboards: [{ ...local(), accountId: ACCOUNT_A, account: 'Studio Main' }] });
+      await createApp();
+      await post('/entries', { entry: { name: 'S', url: 'http://linux:4173' } }).expect(200);
+      expect((await rows())[0]).not.toHaveProperty('accountId');
+    });
+
+    it('leaves a remote text label as it was', async () => {
+      await createApp();
+      await post('/entries', { entry: { name: 'Linux', url: 'http://linux:4173', account: 'Pro' } }).expect(200);
+      expect((await rows())[0]).toMatchObject({ name: 'Linux', account: 'Pro' });
+      expect((await rows())[0]).not.toHaveProperty('accountId');
+    });
+  });
+
   describe('a write keeps what the reader dropped', () => {
     const alpha = { ...pro, name: 'alpha', host: 'alpha-host' };
     const invalid = { name: 'Bad', url: 'not a url' };
@@ -756,7 +851,7 @@ describe('the dashboards settings routes', () => {
       expect((await svc.machines()).map((m) => m.accountId)).toEqual([ACCOUNT_B, null, null]);
       const view = await svc.view();
       expect(view.home.accountId).toBe(ACCOUNT_B);
-      expect(view.dashboards[0]).not.toHaveProperty('accountId');
+      expect(view.dashboards[0].accountId).toBeNull();
       await seedStore(app!, 'dashboards', { home: { account: 'Second' }, dashboards: [] });
       expect((await svc.machines())[0].accountId).toBeNull();
       expect((await svc.view()).home.accountId).toBeNull();

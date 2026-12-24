@@ -17,6 +17,7 @@ import {
   validateEntry
 } from './dashboards-file.util';
 import { isAccountId } from '../../settings/home-account.util';
+import { isThisMachine } from '../../../../shared/local-dashboard';
 import { DashboardsRepository } from './dashboards.repository';
 import { HomeAccountsService } from './home-accounts.service';
 
@@ -25,7 +26,9 @@ import { HomeAccountsService } from './home-accounts.service';
  * its `name`). `cfg` is the AgentsConfig a call to that machine's dashboard is made THROUGH — the same shape every existing spawn/stop call already takes, so a
  * remote launch is the home launch with a different `cfg` and nothing else forked. `host` and `bmUrl` are a remote's only (home has neither: its claims carry
  * this machine's own identity and its board is this one). `accountId` is home's only: the Claude account picked for this board's launches, which `account` then
- * names; `null` is the dashboard's own default, and a remote's is always `null` because its label is free text. `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
+ * names; `null` is the dashboard's own default, and a remote's is always `null` because its label is free text. A LOCAL entry — a row whose url is Home's own
+ * (`isThisMachine`) — is this machine again: `home: true` with its own id, label and `accountId`, Home's `cfg` (url and token), and no `host` or `bmUrl`, so
+ * every `m.home` branch launches, budgets and stops it as Home; only the places that need "the one Home entry" look at `id`. `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
  */
 export interface Machine {
   id: string;
@@ -46,6 +49,15 @@ const settingsOf = (v: DashboardsFile): { order: string[]; strategy: SuggestStra
   strategy: v.strategy ?? DEFAULT_STRATEGY,
   threshold: v.threshold ?? DEFAULT_THRESHOLD
 });
+/**
+ * The account label an entry shows, by the locality rule: on a local entry `account` names its `accountId` and means nothing without one (a text label saved
+ * before local entries existed is not a pick — showing it would name an account the launch does not use); on a remote it is the free-text label, shown only
+ * when no `accountId` is stored beside it (a row that was local and is not any more: its label names the pick it no longer uses).
+ */
+function accountLabel(d: DashboardEntry, local: boolean): string | undefined {
+  if (local) return d.accountId !== undefined ? d.account : undefined;
+  return d.accountId === undefined ? d.account : undefined;
+}
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -99,33 +111,51 @@ export class DashboardsService {
       cfg: homeCfg,
       bmUrl: null
     };
-    const remotes: Machine[] = (file?.dashboards ?? []).map((d) => ({
-      id: d.name,
-      label: d.name,
-      home: false,
-      host: d.host,
-      account: d.account ?? null,
-      accountId: null,
-      models: d.models ?? [...MODELS],
-      efforts: d.efforts ?? [...EFFORTS],
-      // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
-      // goes without `Authorization`, as home's does today when `BM_AGENTS_TOKEN` is unset. Trimmed like home's, so a stray newline in an export is no header.
-      cfg: { enabled: homeCfg.enabled, url: d.url, token: (env[tokenVar(d.name)] ?? '').trim() },
-      bmUrl: d.bmUrl
-    }));
+    const remotes: Machine[] = (file?.dashboards ?? []).map((d) => {
+      if (isThisMachine(d.url, homeCfg.url)) {
+        return {
+          id: d.name,
+          label: d.name,
+          home: true,
+          host: null,
+          account: accountLabel(d, true) ?? null,
+          accountId: d.accountId ?? null,
+          models: d.models ?? [...MODELS],
+          efforts: d.efforts ?? [...EFFORTS],
+          // Home's own cfg, token included: it IS Home's dashboard, and its `BM_AGENTS_TOKEN_<NAME>` is never read — a stale one left in the env must not
+          // send health and usage reads to Home with the wrong bearer.
+          cfg: homeCfg,
+          bmUrl: null
+        };
+      }
+      return {
+        id: d.name,
+        label: d.name,
+        home: false,
+        host: d.host,
+        account: accountLabel(d, false) ?? null,
+        accountId: null,
+        models: d.models ?? [...MODELS],
+        efforts: d.efforts ?? [...EFFORTS],
+        // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
+        // goes without `Authorization`, as home's does today when `BM_AGENTS_TOKEN` is unset. Trimmed like home's, so a stray newline in an export is no header.
+        cfg: { enabled: homeCfg.enabled, url: d.url, token: (env[tokenVar(d.name)] ?? '').trim() },
+        bmUrl: d.bmUrl
+      };
+    });
     return [home, ...remotes];
   }
 
-  /** `undefined` and `home` (any case — the name is reserved in every case) are home; a remote is found by its exact id; anything else is `null`. */
+  /** `undefined` and `home` (any case — the name is reserved in every case) are home; any other entry, remote or local, is found by its exact id; anything else is `null`. */
   async machine(id: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine | null> {
     const all = await this.machines(env, opts);
     if (id === undefined || id.toLowerCase() === HOME_ID) return all[0];
-    return all.find((m) => !m.home && m.id === id) ?? null;
+    return all.slice(1).find((m) => m.id === id) ?? null;
   }
 
   /**
-   * Every remote whose claims carry `host`, exact match, in stored order — how a stop after a restart finds the dashboard a session runs on. Never home (it has
-   * no `host`). A list because two dashboards may run on one machine, a WSL and a Windows one say, and a claim names only the machine (#877): the first match
+   * Every remote whose claims carry `host`, exact match, in stored order — how a stop after a restart finds the dashboard a session runs on. Never home, and never a
+   * local entry: neither has a `host`, because their claims carry this machine's own name. A list because two dashboards may run on one machine, a WSL and a Windows one say, and a claim names only the machine (#877): the first match
    * used to be taken for the only one, so a stop could release the claim of a session the other dashboard was still running.
    */
   async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine[]> {
@@ -170,13 +200,22 @@ export class DashboardsService {
         tokenVar: 'BM_AGENTS_TOKEN',
         tokenSet: home.cfg.token !== ''
       },
-      dashboards: remotes.map((m, i) => ({
-        ...(value.dashboards[i] as DashboardEntry),
-        tokenVar: tokenVar(m.id),
-        tokenSet: m.cfg.token !== '',
-        models: m.models,
-        efforts: m.efforts
-      })),
+      dashboards: remotes.map((m, i) => {
+        // The stored row, minus the two account keys: which of them the view shows is the locality rule's (`accountLabel`), never the raw spread's — a remote's
+        // stored `accountId` (left there when Home moved away) must not reach the sheet as if it were a pick.
+        const { account: _account, accountId: _accountId, ...row } = value.dashboards[i] as DashboardEntry;
+        const account = accountLabel(value.dashboards[i], m.home);
+        return {
+          ...row,
+          ...(account !== undefined ? { account } : {}),
+          local: m.home,
+          accountId: m.home ? m.accountId : null,
+          tokenVar: m.home ? ('BM_AGENTS_TOKEN' as const) : tokenVar(m.id),
+          tokenSet: m.cfg.token !== '',
+          models: m.models,
+          efforts: m.efforts
+        };
+      }),
       order,
       strategy,
       threshold
@@ -191,14 +230,33 @@ export class DashboardsService {
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const entry = validateEntry(body.entry);
-    if (typeof entry === 'string') throw bad(entry);
+    const valid = validateEntry(body.entry);
+    if (typeof valid === 'string') throw bad(valid);
     const { replaces } = body;
     if (replaces !== undefined && replaces !== null && typeof replaces !== 'string') throw bad('replaces must be a string');
+    // The account half of the saving table, judged on the REQUEST's url (a move to another address is a save that is not local, so its pick goes). The raw
+    // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`.
+    const sent = body.entry as Record<string, unknown>;
+    const local = isThisMachine(valid.url, readAgentsConfig(process.env).url);
+    if (local && sent.account !== undefined && sent.account !== null) throw bad('a dashboard on this machine picks its account; it takes no account text');
+    if (!local && sent.accountId !== undefined && sent.accountId !== null) throw bad("accountId is only for an entry on this machine's dashboard");
+    // `null` clears a pick here, unlike the route's other optional keys where it reads as absent: it is POST /home's rule for the same fact, and the sheet's
+    // "Account default" must be able to say "no pick" while "absent" keeps the stored one. The check is an outbound call, so it runs BEFORE `edit` — the
+    // compare-and-set's mutate must stay pure (it may run twice).
+    const pick = !local || sent.accountId === undefined ? undefined : sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
+    const { account: _text, accountId: _id, ...bare } = valid;
     return this.edit((cur, raw) => {
       const list = cur.dashboards;
-      const target = typeof replaces === 'string' ? replaces : entry.name;
+      const target = typeof replaces === 'string' ? replaces : valid.name;
       const at = list.findIndex((d) => d.name === target);
+      // Absent keeps the pick of the row this save replaces — and only a real pick: a text `account` with no `accountId` beside it was never one.
+      const kept = pick === undefined && local && at >= 0 && list[at].accountId !== undefined ? { id: list[at].accountId, name: list[at].account } : null;
+      const chosen = pick ?? kept;
+      const entry: DashboardEntry = !local
+        ? { ...bare, ...(valid.account !== undefined ? { account: valid.account } : {}) }
+        : chosen !== null
+          ? { ...bare, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
+          : bare;
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
       // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);

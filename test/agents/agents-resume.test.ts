@@ -708,6 +708,16 @@ describe('POST /api/agents/resume', () => {
       expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
     });
 
+    // Characterisation (spec, "Resume"): a run whose driver cannot be placed falls back to HOME's pick even when a second entry of this machine is on
+    // another account — the run file does not say which entry started it, and Home's pick is the one fallback a person set for "this machine".
+    it("falls back to Home's pick, not a second entry's, when the driver cannot be placed", async () => {
+      await readyStore(app, 'dashboards', { ...PICKED_B, dashboards: [{ name: 'S', url: 'http://dash.test:4173', accountId: ACCOUNT_A, account: 'Studio Main' }] });
+      const sent = stubDashboard({ ok: true }, 'auto');
+      crashed(null);
+      await post({ project: projectPath }).expect(201);
+      expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+    });
+
     describe.each<[string, OrchestratorRun['driver'] | undefined, Record<string, { status?: number; body?: unknown }>]>([
       ['the run has no driver', null, {}],
       ['the dashboard does not know the driver session', undefined, { [ROW]: { status: 404, body: { error: 'no such session' } } }],

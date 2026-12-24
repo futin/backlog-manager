@@ -1739,7 +1739,7 @@ test('every park instruction gives fixed --detail words and never quotes tool te
     // The grouped review's two no-verdict exits: an `incomplete` merge parks pointing at the merged report, never listing the uncovered paths a branch named.
     [
       'references/check-failures.md',
-      '--detail "review incomplete — uncovered files are listed in the merged review report"',
+      '--detail "review incomplete — see the coverage section of the merged review report"',
       'an incomplete review parks pointing at the merged report, not listing the uncovered files'
     ],
     [

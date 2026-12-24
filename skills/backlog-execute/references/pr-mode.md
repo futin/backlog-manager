@@ -323,8 +323,9 @@ inside the same turn, and never end a turn waiting on one: a board-dispatched se
 
 - **`"verdict":"approve"`** → §8.
 - **`merge` prints `"verdict":"incomplete"` after the procedure's one coverage retry, or `scope` prints `"files":0`** → **open no PR.** An incomplete review
-  proved nothing about the files it names, and an empty diff means the commit holds no change to publish. Report it the way §4 reports a failure: what is
-  uncovered (or that the diff is empty), the report path, the tree and the branch. Tracker: comment and release as the "open no PR" paragraph below does.
+  proved nothing about the files in `uncovered`, nor — when `itemChecks` is `missing` — about whether the change does what the item asked, and an empty diff
+  means the commit holds no change to publish. Report it the way §4 reports a failure: what is uncovered, that nobody checked the change against the item (or
+  that the diff is empty), the report path, the tree and the branch. Tracker: comment and release as the "open no PR" paragraph below does.
 - **`scope` or `merge` exits `1`, so the procedure hands back its stderr line instead of a verdict** (a bad `--review-*` flag, an unreadable manifest, a git
   failure) → **open no PR.** No verdict is not an `approve`, and a review dispatched outside the procedure to stand in for it is not one either. Report it
   the way §4 reports a failure: the line the procedure handed back, the tree and the branch. Tracker: comment and release as the "open no PR" paragraph

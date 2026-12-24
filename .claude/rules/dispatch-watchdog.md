@@ -100,11 +100,11 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `--resume`/`--abort`, never overwrite). `POST /api/agents/orchestrate` re-checks before it spawns: a _fresh_ run file (`RUN_STALE_MS`) or a `starting` entry,
   both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. The starting lock
   includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a `finally`, because the controller marks
-  `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half lives in `StartingRunsService`
-  (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST /api/trackers/sync` refuses `off` on it too, and `orchestrate()` re-reads the
-  sync setting once it holds it (#877); a remote's is `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as well: `dispatch()` takes `itemSpawning`,
-  keyed (project, item), after its last awaiting check but the base proof, for every machine and both surfaces, and a second launch is a 409
-  `<id> is already starting`; a capture neither takes nor reads it. Why:
+  `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half, which every entry of this machine
+  shares, lives in `StartingRunsService` (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST /api/trackers/sync` refuses `off` on it
+  too, and `orchestrate()` re-reads the sync setting once it holds it (#877); a remote's is `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as
+  well: `dispatch()` takes `itemSpawning`, keyed (project, item), after its last awaiting check but the base proof, for every machine and both surfaces, and
+  a second launch is a 409 `<id> is already starting`; a capture neither takes nor reads it. Why:
   [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
 - **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). (1) The board's Resume control has a
   synchronous in-flight guard and its mark ends on `running` **and `fresh`**. (2) `AgentsService.resume()` takes `WatchdogEntry.resumeSpawnAt` synchronously
@@ -163,14 +163,14 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** The document `dashboards`
   of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?: { label?,
   account?, accountId?, models?, efforts? }, dashboards: [{
-  name, url, bmUrl, host, account?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
+  name, url, bmUrl, host, account?, accountId?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
   is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse or is not a JSON object is REFUSED (retried at every boot, writes 503
   `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`). `DashboardsRepository.update` is the only write, behind `POST
   /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
   it is a compare-and-set on the document's `rev`, so two families saved at once both land (a lost race re-applies once, a second loss is a 409 `settings changed
-  while saving — try again; nothing was written`). A machine id is `home` or a remote's `name` (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
+  while saving — try again; nothing was written`). A machine id is `home` or an entry's `name`, local or remote (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
   `home` — `dashboardNameProblem`, and `dashboardHostProblem` for the machine name — at most `DASHBOARD_MAX_REMOTES` = 8, all `shared/types.ts`, which the Settings sheet reads too). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
-  /api/dashboards/offers` fetches no usage) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` maps an unavailable store to `unavailable` rather than throwing, because Stop and
+  /api/dashboards/offers` fetches no usage; with a document, a files project is offered Home and every local entry, with usage read once there are two) and `unavailable` (Mongo unreachable, or the import not settled or refused): `read` maps an unavailable store to `unavailable` rather than throwing, because Stop and
   release read it as home alone and carry on — every remote is then ignored, never invented — while every dispatch and every POST turns it into 503 `database
   unavailable` BEFORE any write or outbound call. A stored document drops an invalid entry, a case-insensitive duplicate (the first wins) and anything past the
   eighth, never an error — in the VIEW only: every POST edits the raw object (`DashboardsRead.raw`, located by `keptRows`) and keeps every row and key it did
@@ -180,8 +180,17 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   config is never spread into it. `home.accountId` is the Claude account home's launches run on (`isAccountId`, `^[A-Za-z0-9-]{1,64}$`,
   `server/src/settings/home-account.util.ts`), and `account` is then its name. `setHome` proves the id against `HomeAccountsService` (`fetchAccountList`, the
   dashboard's `GET /api/accounts`) BEFORE the compare-and-set, whose mutate must stay pure: 400 `unknown account` or `<name> has no login on this machine`, 502
-  `cannot check the account: the dashboard did not answer`; a body with both keys is a 400, and either key alone replaces the other. A remote's
-  `Machine.accountId` is always `null`. **A request without `machine`, or with `machine: "home"`, is a home launch, and with nothing picked its spawn body is
+  `cannot check the account: the dashboard did not answer`; a body with both keys is a 400, and either key alone replaces the other. **An entry whose `url` is
+  Home's own is LOCAL** (`isThisMachine`, `shared/local-dashboard.ts`: origins compared, `localhost`/`127.0.0.1`/`[::1]`/`host.docker.internal` one host,
+  judged on every read against `readAgentsConfig().url`, never stored; the view marks each entry `local`). A local entry is a `Machine` with `home: true`, its
+  own id, label, `accountId`, models and efforts, and Home's url, token and cfg — no `host`, no `bmUrl`; `BM_AGENTS_TOKEN_<NAME>` is never read for it. Its
+  launches take Home's path with its own `account`, its dispatch record stores `home`, its offers are judged like Home's, and `DashboardsService.machine(id)`
+  finds it by id. `POST /entries` takes `accountId` on a local entry by `POST /home`'s rules (proved against the list, stored with its name; absent keeps the
+  stored pick and drops a stored text `account`; `null` clears), locality judged on the request's `url`; 400 `a dashboard on this machine picks its account; it
+  takes no account text` for a non-null `account` on a local entry, 400 `accountId is only for an entry on this machine's dashboard` for a non-null `accountId`
+  on any other. The reader keeps every row whatever its `accountId` (a malformed one is dropped as a key); a non-local row's stored `accountId` is ignored, not
+  dropped, and hides its text `account` while it is stored. A remote's `Machine.accountId` is always `null`.
+  **A request without `machine`, or with `machine: "home"`, is a home launch, and with nothing picked its spawn body is
   byte for byte what it was before accounts.** A remote launch (`dispatch`
   and `orchestrate` alike; `DashboardsService.machines()` resolves the id, an id it does not know is a `400`) is accepted for a GitHub tracker project only,
   holds finish and merge mode to `pr` (absent is `pr`; any other value is a `400` — `finish must be pr on <label>`, `merge mode must be pr on <label>` — never
@@ -197,7 +206,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   Every NEW outbound read of a remote (offers, usage, board, status), and of home's account list, is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`,
   `BOARD_TIMEOUT_MS`, `ACCOUNTS_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a
-  200) is the Settings › Dashboards page's read, beside the four POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the remotes in
+  200) is the Settings › Dashboards page's read, beside the four POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the other entries —
+  local ones among them, with Home's health and their own account's usage — in
   stored order (an unavailable database is home alone). Per machine it makes `/api/health` and nothing else (never `/api/configs`; home's 4 s budget, a remote's 5 s),
   then usage only when that answer says `enabled && reachable` — so `BM_AGENTS` off makes no outbound call at all, home included. Unlike the offers, it reads
   home's usage under a `default` source (no document, home alone), because the page draws home's meters either way. A `MachineStatus` is built field by field: no
