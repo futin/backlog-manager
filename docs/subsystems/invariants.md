@@ -4112,9 +4112,10 @@ alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke 
   check `error`, and a GraphQL read added later must too: its `status` alone reads as a success.
 - **A write.** Its 2xx means it landed, and `0` would invite a second one, so it keeps its status. Two cases still answer `0` after landing: a deadline that
   runs out mid-body, in any client, and a Jira write whose body breaks off. The mention reply treats a `0` as unconfirmed and checks before it posts again.
-- **An empty body.** It is a success with `data: null` (a `204` is one), except on a GitHub list, where it is not an array. So a Jira search or a GitLab list,
-  detail or discussions read answered 200 with no body at all still reads as an answer with nothing in it, as does JSON of another shape: only GitHub's lists
-  have their shape checked. No such answer from either has been seen.
+- **An empty body.** It is a success with `data: null` (a `204` is one), except on a GitHub list, where it is not an array. The GitLab
+  poller, which knows what each read must carry, then fails two of them itself (`requireData`): an MR's detail with no object and a discussions page that is not
+  an array, because "nothing" there would replace a red pipeline or a review's open findings. A Jira search or a GitLab MR list answered 200 with no body at
+  all still reads as an answer with nothing in it, as does JSON of another shape. No such answer from either has been seen.
 
 `test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
 is absorbed.

@@ -125,6 +125,18 @@ function fingerprint(site: string, token: string): string {
 
 const unansweredStatus = (status: number): boolean => status === 0 || status >= 500;
 
+/**
+ * A 200 that does not carry what its read must — an object for an MR's detail, an array for a page of discussions — turned into the failed read the client
+ * already makes of a body that is not JSON: `status: 0`, the same sentence (#865). The client lets an empty body and any JSON through, because only the caller
+ * knows the shape; taken as an answer here, "nothing" would replace a red pipeline, a file count or a review's open findings. Any other status is untouched.
+ */
+function requireData<T>(res: GitlabResponse<T>, usable: (data: unknown) => boolean): GitlabResponse<T> {
+  if (res.status !== 200 || usable(res.data)) return res;
+  return { status: 0, data: null, message: 'GitLab answered 200 with a body that could not be read', retryAfter: null };
+}
+
+const isObject = (data: unknown): boolean => typeof data === 'object' && data !== null && !Array.isArray(data);
+
 @Injectable()
 export class GitlabPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   /**
@@ -496,7 +508,8 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
       this.openWindow(res);
       return null;
     }
-    // Status 0 (no answer, a deadline, a refused 3xx), a 5xx — and any other code `/user` has no business answering, which is not a working token either.
+    // Status 0 (no answer, a deadline, a refused 3xx, a 2xx that is not JSON), a 5xx — and any other code `/user` has no business answering, which is not a
+    // working token either.
     return { kind: 'unreachable', httpStatus: res.status === 0 ? null : res.status, reason: res.message ?? `HTTP ${res.status}` };
   }
 
@@ -645,10 +658,11 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         mr.changes = lastChanges(mr.iid);
         continue;
       }
-      const res = await this.client.mergeRequest(run.site, run.token, target.path, mr.iid);
+      const res = requireData(await this.client.mergeRequest(run.site, run.token, target.path, mr.iid), isObject);
       if (res.status === 200) {
         mr.pipeline = foldPipeline(res.data?.head_pipeline?.status);
-        // A 200 whose count is unusable reads `null` (not read), not the last good: it is GitLab's answer for this read, and a stale count could gate a review.
+        // An MR whose count is unusable reads `null` (not read), not the last good: it is GitLab's answer for this read, and a stale count could gate a review.
+        // A 200 that carries no MR at all is no answer, and took the branch below (`requireData`).
         mr.changes = res.data ? parseMrChanges(res.data) : null;
       } else {
         mr.pipeline = lastGood(mr.iid);
@@ -713,15 +727,16 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
   }
 
   /**
-   * Up to `GITLAB_REVIEW_PAGES` pages of discussions, then one fold. Every page must answer 200 or the whole read fails — a fold is never built from a partial
-   * set. A page shorter than `GITLAB_PER_PAGE` ends it; a third page that is still full means there may be more unread (`capped`), and the fold is told so.
+   * Up to `GITLAB_REVIEW_PAGES` pages of discussions, then one fold. Every page must answer 200 with an array (`requireData`) or the whole read fails
+   * — a fold is never built from a partial set, and only a real `[]` says there are no discussions. A page shorter than `GITLAB_PER_PAGE` ends it; a third
+   * page that is still full means there may be more unread (`capped`), and the fold is told so.
    * Failure handling mirrors the detail read: 429 opens the window and stops the sweep, 401 re-reads the identity, an unanswered status is recorded once.
    */
   private async readReview(run: SweepRun, project: string, iid: number, bot: string): Promise<{ ok: true; review: GitlabReview } | { ok: false }> {
     const all: RawDiscussion[] = [];
     let capped = false;
     for (let page = 1; page <= GITLAB_REVIEW_PAGES; page++) {
-      const res = await this.client.mergeRequestDiscussions(run.site, run.token, project, iid, page);
+      const res = requireData(await this.client.mergeRequestDiscussions(run.site, run.token, project, iid, page), Array.isArray);
       if (res.status !== 200) {
         if (res.status === 429) {
           this.openWindow(res);
@@ -733,7 +748,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
         }
         return { ok: false };
       }
-      const list = Array.isArray(res.data) ? res.data : [];
+      const list = res.data ?? [];
       all.push(...list);
       if (list.length < GITLAB_PER_PAGE) break;
       if (page === GITLAB_REVIEW_PAGES) capped = true;

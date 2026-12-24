@@ -84,7 +84,8 @@ export interface GithubResponse<T> {
   /** A secondary (abuse) rate limit rather than the hourly one; spec §5.1
    *  gives it its own 60-second backoff, so it needs its own bit. */
   secondary: boolean;
-  /** The transport error's message, for `status: 0`. */
+  /** Why the call failed: for `status: 0` the transport error's message, or this client's own sentence for a refused call or an unreadable GET; for a non-2xx
+   *  GitHub's own, else `HTTP <status>`. Also set beside a 2xx a write or a GraphQL query kept over an unreadable body, and to GraphQL's joined `errors`. */
   error: string | null;
   rate: RateLimit;
   /** A typed GraphQL `RATE_LIMITED` (`graphql()` only; absent everywhere else). GitHub sends it when a query would cost MORE points than are left, so
