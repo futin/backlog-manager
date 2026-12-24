@@ -50,11 +50,15 @@ If a stated fact disagrees with the code, the code wins: say so and do what the 
   - File: a row with `enabled: false` keeps it; `true`, `'false'`, `0` and `null` are each dropped as a key with the row kept.
   - View: with `Pro` off and `Studio` on, `enabled` is `false` and `true` respectively; no key stored reads `true`.
   - `{ name: 'Pro', enabled: false }` stores `enabled: false` on Pro only; `enabled: true` then removes the key; both answer the fresh view.
-  - An unknown key on the row, a second row and an invalid row all survive the write; `order` is unchanged.
+  - Writing the state an entry already has is a 200 that stores the same rows, in both directions; and neither direction makes an outbound call.
+  - Raw rows, in order: an invalid `Pro`, the valid `Pro` with an unknown key, a shadowed `pro`. The key lands on the valid `Pro` only and every other byte
+    survives; `order` is unchanged.
+  - An off entry counts toward the cap (eight stored, one off, a ninth add is 400 `at most 8 dashboards`) and a `POST /settings` order that moves it is stored.
   - Refusals: a body that is no object; name `3`; `enabled` absent, `'false'`, `null`; unknown name `Ghost` (404); `pro` for `Pro` (404, exact spelling, as delete).
-  - With Pro off: an edit that changes its `url` keeps it off; a rename `Pro` → `Max` keeps it off; an entry sent with `enabled: false` for a new name is on.
+  - With Pro off: an edit that changes its `url` keeps it off, even when it sends `enabled: true`; a rename `Pro` → `Max` keeps it off; an entry sent with `enabled: false` for a new name is on.
   - The route is in the guarded list (403 cross-origin) and the outage list (503 while Mongo is down).
-- [ ] Implement, run the five suites, typecheck. Fixtures typed as `DashboardsView` gain `enabled: true`.
+- [ ] Implement, run the five suites, typecheck. Fixtures typed as `DashboardsView` gain `enabled: true`:
+  `settings-dashboards`, `dashboards-client`, `runs-view` and `remote-starting-ui`; run those four too.
 - [ ] Commit `feat(settings): store an off switch per dashboard`.
 
 ### Task 2: Leave a dashboard that is off alone
@@ -68,7 +72,7 @@ If a stated fact disagrees with the code, the code wins: say so and do what the 
 
 - [ ] Failing tests:
   - Offers, tracker project, Pro off: machines are `['home']`, suggestion is home by default, and Pro's dashboard and board stubs saw 0 requests.
-  - Offers with only Pro off beside a local entry that is on: Home and the local entry remain, with usage read.
+  - Offers with only Pro off beside a local entry that is on, Pro first in the order: Home and the local entry remain, with usage read, and Pro is not suggested.
   - Offers, files project, local entry off: Home alone, and no usage route is asked.
   - Machines read, two remotes, one off: the other two answer in order, the off one is absent, and its stub saw 0 requests.
   - Dispatch and orchestrate naming Pro while off: 409 with the exact copy, no request to home, Pro or the board, no spawn. A local entry that is off: same.
@@ -90,7 +94,8 @@ If a stated fact disagrees with the code, the code wins: say so and do what the 
   - Pressing it posts once, and the page draws the answered view: row pill `off`, quiet dot, no meters; detail status line with the exact copy, no usage block.
     Max's row is unchanged.
   - Off is drawn from the view even while the machines read never answers, and even when an older machines answer still holds Pro as healthy with usage.
-  - Switching on draws `checking…` until the next machines read lands.
+  - Switching on draws `checking…` until the next machines read lands: the fixture's last answer was taken while Pro was off, so it lacks Pro, and the next is held.
+  - Remove's `Confirm` replaces the switch: no `switch` in the head while it shows, and it is back after cancel. ↑ ↓ stay usable on a machine that is off.
   - A refusal shows in the server's words under the head, and the switch keeps its old state. The switch is disabled while a save is in flight.
 - [ ] Implement with the existing `Switch`, `Pill` and `Dot`; no new CSS unless the look needs it. Run the suites plus the `test/` hits of every shared symbol
   the diff adds a caller of, and typecheck.
