@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { offArgs, readEnvVar, resolveWebPort, serveArgs, serveFailureRemedies } from './tailnet.mjs';
+import { CLI_CANDIDATES, offArgs, readEnvVar, resolveWebPort, serveArgs, serveFailureRemedies, shownCli } from './tailnet.mjs';
 
 // scripts/tailnet.mjs publishes the Vite dev server onto the tailnet, and the
 // whole reason it exists rather than a hand-typed `tailscale serve` is that the
@@ -154,6 +154,15 @@ test('resolveWebPort returns a number, and the args builders agree on it', () =>
   // `pnpm run tailnet down` could never remove.
   assert.deepEqual(serveArgs(port), ['serve', '--bg', '--http=5187', 'http://127.0.0.1:5187']);
   assert.deepEqual(offArgs(port), ['serve', '--http=5187', 'off']);
+});
+
+test('finds the Windows-side CLI under WSL, after every native one, and prints its path quoted', () => {
+  const windows = '/mnt/c/Program Files/Tailscale/tailscale.exe';
+
+  assert.equal(CLI_CANDIDATES.at(-1), windows);
+  assert.equal(shownCli(windows), `"${windows}"`);
+  assert.equal(shownCli('/usr/bin/tailscale'), '/usr/bin/tailscale');
+  assert.equal(shownCli(undefined), 'tailscale');
 });
 
 test('names the logged-out cause, not just the operator one', () => {

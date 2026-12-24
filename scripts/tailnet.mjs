@@ -48,12 +48,15 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // runs on; the Homebrew paths cover a Mac, and the fourth is the CLI embedded
 // in the GUI app, which is what you have if Tailscale came from the App Store —
 // there the binary is never on PATH, and `which tailscale` finding nothing is
-// not the same as Tailscale being absent.
+// not the same as Tailscale being absent. The last is Tailscale installed on the
+// Windows side of WSL, where no Linux CLI exists: Windows forwards its own loopback
+// into WSL, so a serve registered there reaches the same 127.0.0.1 port.
 export const CLI_CANDIDATES = [
   '/usr/bin/tailscale',
   '/opt/homebrew/bin/tailscale',
   '/usr/local/bin/tailscale',
-  '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+  '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+  '/mnt/c/Program Files/Tailscale/tailscale.exe'
 ];
 
 // The compose default, and the only port literal in this file: everything else
@@ -120,6 +123,9 @@ export const serveArgs = (port) => ['serve', '--bg', `--http=${port}`, `http://1
 export const offArgs = (port) => ['serve', `--http=${port}`, 'off'];
 
 export const findCli = (candidates = CLI_CANDIDATES) => candidates.find((path) => existsSync(path));
+
+// The CLI as --dry-run prints it: quoted when the path holds a space (the Windows one does), so the line can be pasted into a shell.
+export const shownCli = (cli = 'tailscale') => (cli.includes(' ') ? `"${cli}"` : cli);
 
 // Is anything actually behind the port? serve registers happily against a dead
 // target and the failure surfaces on the phone as a bare 502, so it is worth
@@ -196,7 +202,7 @@ export const serveFailureRemedies = () => ['tailscale status', 'sudo tailscale s
 
 async function up(port, cli, dryRun) {
   if (dryRun) {
-    process.stdout.write(`${cli ?? 'tailscale'} ${serveArgs(port).join(' ')}\n`);
+    process.stdout.write(`${shownCli(cli)} ${serveArgs(port).join(' ')}\n`);
     return 0;
   }
 
@@ -223,7 +229,7 @@ async function up(port, cli, dryRun) {
 
 function down(port, cli, dryRun) {
   if (dryRun) {
-    process.stdout.write(`${cli ?? 'tailscale'} ${offArgs(port).join(' ')}\n`);
+    process.stdout.write(`${shownCli(cli)} ${offArgs(port).join(' ')}\n`);
     return 0;
   }
   const { status } = spawnSync(cli, offArgs(port), { stdio: 'inherit' });
@@ -233,7 +239,7 @@ function down(port, cli, dryRun) {
 
 async function status(port, cli, dryRun) {
   if (dryRun) {
-    process.stdout.write(`${cli ?? 'tailscale'} serve status\n`);
+    process.stdout.write(`${shownCli(cli)} serve status\n`);
     return 0;
   }
   spawnSync(cli, ['serve', 'status'], { stdio: 'inherit' });
