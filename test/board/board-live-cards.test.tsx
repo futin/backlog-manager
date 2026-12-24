@@ -148,8 +148,8 @@ describe('BoardView: card live strips', () => {
     return fn;
   }
 
-  async function renderBoard(): Promise<void> {
-    render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+  async function renderBoard(source: 'files' | 'github' = 'files'): Promise<void> {
+    render(<OrchestratorRunsProvider><BoardView source={source} /></OrchestratorRunsProvider>);
     await waitFor(() => expect(screen.getByText('Bugs')).toBeInTheDocument());
   }
 
@@ -663,5 +663,99 @@ describe('BoardView: card live strips', () => {
     await pickStatus('In progress');
     expect(screen.getByText('live claim')).toBeInTheDocument();
     expect(screen.queryByText('stale claim')).not.toBeInTheDocument();
+  });
+
+  /*
+   * #850 — a run's queue holds a tracker item as its bare number (`31`) while the card's id is `#31` (`queueItemIs`, shared/agent.ts, says why). The board
+   * once looked the entry up by the card's own spelling, so no GitHub card ever matched: at `needs-answers` it wore its claim's generic `executing`, and at
+   * `parked`, with the claim released, it wore nothing and left In progress. Every case above uses a files item, where the two spellings are the same string.
+   */
+  describe('a GitHub card and the queue entry without the #', () => {
+    const GITHUB_PROJECTS: ProjectSummary[] = PROJECTS.map((p) => ({ ...p, source: 'github', repo: `futin/${p.name}` }));
+    const RUN_HOLDER = (): ItemHolder => ({ session: 's', host: 'aj_macbook', heartbeat: agoISO(MIN), run: fixture.runId });
+
+    /** The queue entry of issue #31, spelled the way `orchestrate.mjs` writes it. */
+    function entry31(stage: RunStage, stageAt: RunQueueItem['stageAt']): RunQueueItem {
+      return { ...entry('task-14'), id: '31', stage, stageAt };
+    }
+
+    /** An issue nobody holds: what is left once the run parks the item and releases its claim. */
+    function freeBug(id: string, title: string, over: Partial<BacklogItem> = {}): BacklogItem {
+      return fakeItem({ id, title, section: 'bugs', source: 'github', path: `gh:futin/alpha${id}`, created: daysAgoDate(5), ...over });
+    }
+
+    async function barWhenDrawn(title: string): Promise<HTMLElement> {
+      return waitFor(() => {
+        const found = barOf(title);
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      });
+    }
+
+    it('shows the needs-answers stage of the entry, not the claim’s executing, and sorts first', async () => {
+      stub(
+        [alphaRun([entry31('needs-answers', { 'needs-answers': agoISO(45 * MIN) })])],
+        [
+          claimedBug('#32', 'hand-run and newer', { session: 't', host: 'aj_macbook', heartbeat: agoISO(MIN) }, { created: daysAgoDate(1) }),
+          claimedBug('#31', 'the run asks', RUN_HOLDER(), { created: daysAgoDate(20) })
+        ],
+        GITHUB_PROJECTS
+      );
+      await renderBoard('github');
+      const bar = await barWhenDrawn('the run asks');
+      await waitFor(() => expect(bar).toHaveTextContent('needs-answers'));
+      expect(bar).not.toHaveTextContent('executing');
+      expect(within(bar).getByText('45m')).toBeInTheDocument();
+      expect(titlesIn(2)).toEqual(['the run asks', 'hand-run and newer']);
+    });
+
+    it('shows parked once the claim is released, and In progress still lists the card', async () => {
+      stub(
+        [alphaRun([entry31('parked', { parked: agoISO(20 * MIN) })])],
+        [freeBug('#31', 'the run gave up'), freeBug('#33', 'nobody on it')],
+        GITHUB_PROJECTS
+      );
+      await renderBoard('github');
+      expect(await barWhenDrawn('the run gave up')).toHaveTextContent('parked');
+
+      await pickStatus('In progress');
+      expect(screen.getByText('the run gave up')).toBeInTheDocument();
+      expect(screen.queryByText('nobody on it')).not.toBeInTheDocument();
+    });
+
+    it('reads the elapsed of an item being built off the entry’s stageAt, not off the claim', async () => {
+      // The claim's own `started` is two hours old (`claimedBug`), so `2h` would be the claim's clock and `3h` is the dispatch the run recorded.
+      stub(
+        [alphaRun([entry31('dispatched', { dispatched: agoISO(3 * HOUR) })])],
+        [claimedBug('#31', 'being built', RUN_HOLDER())],
+        GITHUB_PROJECTS
+      );
+      await renderBoard('github');
+      const bar = await barWhenDrawn('being built');
+      await waitFor(() => expect(bar).toHaveTextContent('dispatched'));
+      expect(within(bar).getByText('3h')).toHaveClass('board-card-live-mark');
+    });
+
+    it('does not match a files item whose id is task-31 to the entry 31', async () => {
+      stub([alphaRun([entry31('parked', { parked: agoISO(20 * MIN) }), entry('task-14')])], [task('task-31', 'same number, other store'), fakeItem({})]);
+      await renderBoard();
+      // task-14's strip proves the run has been read, so the missing one is an answer rather than a render caught early.
+      await barWhenDrawn('wire the heartbeat');
+      expect(barOf('same number, other store')).toBeNull();
+    });
+
+    it('does not match #31 of another project', async () => {
+      stub(
+        [alphaRun([entry31('parked', { parked: agoISO(20 * MIN) })])],
+        [
+          freeBug('#31', 'the one the run holds'),
+          freeBug('#31', 'same number, other repo', { project: 'beta', projectPath: '/abs/beta', path: 'gh:futin/beta#31' })
+        ],
+        GITHUB_PROJECTS
+      );
+      await renderBoard('github');
+      await barWhenDrawn('the one the run holds');
+      expect(barOf('same number, other repo')).toBeNull();
+    });
   });
 });

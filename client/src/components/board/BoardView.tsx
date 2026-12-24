@@ -23,7 +23,7 @@ import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { projectDispatchGate } from '../../../../shared/agent';
+import { projectDispatchGate, queueItemIs } from '../../../../shared/agent';
 import { FilterBar, FilterSection, ProjectPicks } from '../FilterBar';
 import type { FilterBarSort } from '../FilterBar';
 import { Band } from '../ui/Band';
@@ -274,7 +274,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
      `isStale`) — and the crashed-run case that filter existed for is now
      tested where the rule lives (test/orchestrator/orchestrator-starting.test.ts). */
 
-  /* The id→queue-entry lookup, one map per fresh run, keyed by the run's own
+  /* The item→queue-entry lookup, one list per fresh run, keyed by the run's own
      `project` — the registry's absolute path, the exact string
      `BacklogItem.projectPath` already carries on every item (shared/types.ts
      documents both as "the same string"). Every card below is matched to a run
@@ -283,15 +283,23 @@ export default function BoardView({ source }: { source: SourceSection }) {
      same repo would share the name but never the path, and only the path is
      what the run itself reports.
 
-     The narrow `{ stage, stageAt }` record rather than the bare stage this used
+     Inside that project the entry is found by `queueItemIs`, never by an exact match on the id (#850): a run spells a GitHub item `31` and the card spells
+     it `#31`, so a map keyed by the queue's id and read with the card's never matched one GitHub card. That is why this is a list to search and not a map —
+     and why neither spelling is translated here: `queueItemIs` (shared/agent.ts) is the one place that knows which store an id belongs to.
+     `test/guards/run-queue-id.test.ts` keeps it so.
+
+     The narrow `{ stage, stageAt }` record, plus the id it is found by, rather than the bare stage this used
      to carry: the card's bar reads an elapsed off `stageAt`, and rather than the
      whole `RunQueueItem` (whose sessionId/worktree/verification belong to
      RunDrawer) it carries exactly what a card can render. */
-  const runEntriesByProject = new Map<string, Map<string, RunCardState>>();
+  const runEntriesByProject = new Map<string, (RunCardState & { id: string })[]>();
   for (const run of freshRuns) {
-    runEntriesByProject.set(run.project, new Map(run.queue.map((q) => [q.id, { stage: q.stage, stageAt: q.stageAt }])));
+    runEntriesByProject.set(
+      run.project,
+      run.queue.map((q) => ({ id: q.id, stage: q.stage, stageAt: q.stageAt }))
+    );
   }
-  const runEntryFor = (item: BacklogItem): RunCardState | undefined => runEntriesByProject.get(item.projectPath)?.get(item.id);
+  const runEntryFor = (item: BacklogItem): RunCardState | undefined => runEntriesByProject.get(item.projectPath)?.find((q) => queueItemIs(q.id, item));
   /** The rank's and the filter's half of the same lookup — neither needs `stageAt`. */
   const runStageFor = (item: BacklogItem): RunStage | undefined => runEntryFor(item)?.stage;
 
