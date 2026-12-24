@@ -20,6 +20,7 @@ import {
   saveEntry,
   saveHome,
   saveSuggestion,
+  setEntryEnabled,
   statusFor
 } from '../../client/src/lib/dashboards';
 import { dispatchAgent, startOrchestrate } from '../../client/src/lib/agents';
@@ -167,6 +168,14 @@ describe('the dashboards calls', () => {
     const { url, init } = lastCall(fn);
     expect(url).toBe('/api/dashboards/entries/delete');
     expect(JSON.parse(init.body as string)).toEqual({ name: 'Pro' });
+  });
+
+  it('setEntryEnabled posts { name, enabled } to /entries/enabled, and answers the fresh view', async () => {
+    const fn = stubFetch(VIEW);
+    await expect(setEntryEnabled('Pro', false)).resolves.toEqual(VIEW);
+    const { url, init } = lastCall(fn);
+    expect(url).toBe('/api/dashboards/entries/enabled');
+    expect(JSON.parse(init.body as string)).toEqual({ name: 'Pro', enabled: false });
   });
 
   it('saveHome posts the patch as it is, null included, to /home', async () => {

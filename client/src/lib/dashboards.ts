@@ -149,7 +149,7 @@ export async function fetchOffers(project: string): Promise<ProjectOffers> {
 }
 
 /**
- * The four writes share one posture: a JSON POST (the server's `SameOriginPostGuard` wants the content-type), answering the fresh whole view so the card draws
+ * The five writes share one posture: a JSON POST (the server's `SameOriginPostGuard` wants the content-type), answering the fresh whole view so the card draws
  * the server's value.
  */
 async function post(path: string, body: unknown): Promise<DashboardsView> {
@@ -167,6 +167,11 @@ export function saveEntry(entry: DashboardEntryInput, replaces?: string): Promis
 
 export function deleteEntry(name: string): Promise<DashboardsView> {
   return post('entries/delete', { name });
+}
+
+/** Switches one remote on or off. Its own route rather than a key of `saveEntry`, so saving the edit sheet can never turn a machine back on. */
+export function setEntryEnabled(name: string, enabled: boolean): Promise<DashboardsView> {
+  return post('entries/enabled', { name, enabled });
 }
 
 /** Home's presentation as a patch: an omitted key keeps what is stored, `null` clears it back to its default (the server's `setHome`). */
