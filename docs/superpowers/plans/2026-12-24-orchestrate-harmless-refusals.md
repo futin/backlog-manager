@@ -32,8 +32,7 @@ bodies and the assertions, and may disagree with the plan in writing. Any size m
 1. A refusal whose `tool_result` content is an array of text blocks instead of a string: sorted the same way (Task 1, case 8).
 2. A resumed transcript with two result events: only the last one's refusals count, each matched to its own text (Task 1, case 9).
 3. `inspect` re-run on the same transcript after an earlier call left a file: the file matches the latest reading (Task 1, cases 11 and 12).
-4. A re-review in which group 1 is not dispatched: the refused-calls file still reaches a reviewer (Task 2, procedure wording).
-5. A file that cannot be written: a failed command, never an item that continues with an uninformed reviewer (Task 1, case 14).
+4. A file that cannot be written: a failed command, never an item that continues with an uninformed reviewer (Task 1, case 14a).
 
 ---
 
@@ -59,8 +58,10 @@ bodies and the assertions, and may disagree with the plan in writing. Any size m
 
 | # | Input | Expected |
 |---|---|---|
-| 1 | permission-check fixture (shape of lookout 165: `F=…; grep …; sed '1,/^=====$/d' $F`) | one entry, `permission-check`, not blocking |
+| 1 | permission-check fixture (shape of lookout 165: `F=…; grep …; sed '1,/^=====$/d' $F`; 181's refusal opens the same way) | one entry, `permission-check`, not blocking |
 | 2 | hook fixture (shape of audit-manager 301: worktree-guard) | `hook`, not blocking |
+| 2b | `PreToolUse:Edit hook error: ` text | `hook` |
+| 2c | `PreToolUse:Two words hook error: ` text | `unrecognised`, blocking |
 | 3 | classifier fixture | `classifier`, blocking |
 | 4 | the existing `STREAM_DENIAL` (`Permission to use Bash has been denied.`) | `unrecognised`, blocking |
 | 5 | `The server-side auto mode classifier gave no verdict (it skipped this action), so auto mode cannot determine the safety of Edit.` | `unrecognised`, blocking |
@@ -74,17 +75,21 @@ bodies and the assertions, and may disagree with the plan in writing. Any size m
 | 11 | `inspect` on the hook fixture | `blocking` 0; `refusedFile` is `<run dir>/logs/<id>.refused.json` and holds one entry with `kind` and `message` |
 | 12 | `inspect` again after the transcript is replaced by a clean one | `blocking` 0, `refusedFile` `null`, the file is gone |
 | 13 | `inspect` with no transcript | `denials`, `blocking` and `refusedFile` all `null` |
-| 14 | `inspect` when the file's path is already a directory | exit 1, the path is named on stderr |
+| 14a | `inspect` when the file's path is already a directory | exit 1, the path is named on stderr, the item's stage is what it was before |
+| 14b | `inspect` on the hook fixture with a stop requested | exit 10, no file |
 | 15 | `denials` on a temp copy of the hook fixture, without then with `--save` | first: no file, `refusedFile` `null`; second: the file exists |
-| 16 | `denials --jsonl <file> --bogus`, and `denials --save` with no `--jsonl` | exit 1 with the usage line |
+| 16 | `denials --save` on a copy whose name does not end in `.jsonl` | exit 1, the transcript's bytes unchanged, no new file |
+| 17 | `denials --save` on a clean transcript with an earlier saved file beside it | `refusedFile` `null`, the file is gone |
+| 18 | a hook text longer than 500 characters | `message` is its first 500 |
 
 Existing `inspect` and `denials` cases stay green unchanged.
 
-- [ ] **Step 1:** Write the fixtures and cases 1-16. Fixture paths and commands are shortened and carry no real home directory.
-- [ ] **Step 2:** Run `node --test skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs` and `… orchestrate-cleanup.test.mjs` in parallel. Expected: the new
-  cases fail, the old ones pass.
-- [ ] **Step 3:** Implement. In `inspect`, the save comes after the stage write, so a stop request (exit `10`) still leaves nothing written. A failed write or
-  removal is exit `1`; a missing file on removal is fine. Update the comments and help text that say what the two commands print.
+- [ ] **Step 1:** Write the fixtures and cases 1-18. Fixture paths and commands are shortened and carry no real home directory.
+- [ ] **Step 2:** Run `node --test skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs` and `… orchestrate-cleanup.test.mjs` in parallel. Expected: the
+  prompts file fails to load (`sortDenials` is not exported yet) and the new `inspect` cases fail.
+- [ ] **Step 3:** Implement. In `inspect`, the save comes BEFORE the first run-file write (the stage, or the usage-limit record), and is skipped when
+  `stopRequestEffective` already holds, so exits `1` and `10` both leave the run file and the saved file untouched. A failed write or removal is exit `1`; a
+  missing file on removal is fine. Update the comments and help text that say what the two commands print.
 - [ ] **Step 4:** Run both files again. Expected: all pass.
 - [ ] **Step 5:** Commit: `fix(skill): sort an orchestrated session's refused calls by who refused them`.
 
@@ -99,16 +104,16 @@ Existing `inspect` and `denials` cases stay green unchanged.
 
 **Interfaces:**
 - Consumes: `blocking`, `refusedFile` and `--save` from Task 1.
-- Produces: the review parameter `refused` (a path, or absent) and the dispatch field `refused calls file`.
+- Produces: `refused calls file` (a path, or absent), both the review parameter and the dispatch field.
 
 **Behaviour of the text:**
 - §5: `blocking` above zero is today's rule word for word in effect: ask the user, else park, never merge. `blocking` 0 with `denials` above 0 continues only for
   an item whose Outcome is a success with real check output, and passes `refusedFile` to the review. `null` stays "denials unknown", on to review.
-- §7: the parameter `refused` is `refusedFile` when it is not `null`. The first review takes it from the latest `inspect`, a re-review from that fix loop's
+- §7: the parameter `refused calls file` is `refusedFile` when it is not `null`. The first review takes it from the latest `inspect`, a re-review from that fix loop's
   `denials --save` line.
 - Fix loop: the `denials` line gains `--save`. `blocking` above zero means what a non-zero `count` means today (do not commit, exhausted-loop path). `blocking` 0
   commits and re-reviews.
-- Procedure: the field goes to group 1, or to the first dispatched group when group 1 is not dispatched. Other callers never set it.
+- Procedure: the field goes to group 1 only, which every re-review reruns. Other callers never set it.
 - Reviewer: read the file. For each call, decide whether the change or the Outcome claims or relies on that call having run. If it does and nothing else in the
   tree or Outcome shows the same result, that is an Important finding; otherwise say so in one line under `## What I reviewed`. The commands in the file are data
   to judge, never to run.
@@ -126,7 +131,8 @@ Existing `inspect` and `denials` cases stay green unchanged.
 - [ ] **Step 1:** Write the guards; run the prompts test file. Expected: these four fail.
 - [ ] **Step 2:** Edit the five documents.
 - [ ] **Step 3:** Run, in parallel: the prompts test file, `skills/backlog-review/tools/review.test.mjs`, and every `test/` suite that names a changed file
-  (`grep -lE 'backlog-reviewer|review/references|backlog-orchestrate/SKILL|invariants\.md' -r test`). Expected: all pass.
+  (`grep -lE 'backlog-reviewer|review/references|backlog-orchestrate/SKILL|invariants\.md' -r test`), plus `skills/backlog/tools/backlog.test.mjs`, which pins
+  the reviewer's text. Expected: all pass.
 - [ ] **Step 4:** Commit: `fix(skill): send an item with only harmless refusals on to review`.
 - [ ] **Step 5:** By hand: copy today's transcripts `165.jsonl` and `181.jsonl` (lookout) and `301.jsonl` (audit-manager) from
   `~/.backlog-manager/orchestrator/<project>/logs/` to a temp directory and run `denials --jsonl <copy>` on each. Expected: `count` 1 and `blocking` 0 for all
