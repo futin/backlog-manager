@@ -153,6 +153,27 @@ export const WRITER_TTL_MS = 60 * 60_000;
 export const WRITER_RETRY_MS = 5 * 60_000;
 
 /**
+ * How long a refused label request — the list or a create — holds off the next one for that repo (#867).
+ *
+ * A read-only token or an archived repo answers `403` to every create, and each 15-second sync used to repeat the list and up to eleven creates: up to 2,880
+ * requests an hour of the token's 5000, so two such repos could put every repo to sleep. Five minutes and one create per attempt cap it at 24 an hour, and a
+ * person who gives the token its permission sees the labels within that time, or at once after a restart.
+ */
+export const LABELS_RETRY_MS = WRITER_RETRY_MS;
+
+/** How long a failed read of one merged PR's base holds off the next ask about THAT PR (#867), a `404` included. The other PRs are still asked (#421). */
+export const PULL_BASE_RETRY_MS = WRITER_RETRY_MS;
+
+/**
+ * Whether a request refused at `refusedAt` is still held off: the one home of the rule that a request the poller makes beside its two list reads is not
+ * repeated every 15 seconds while it is being refused (#595, #867). `null` or `undefined` — never refused — is not held off. The viewer read keeps its own
+ * pace (`IDENTITY_RETRY_MS`), because it is per token rather than per repo.
+ */
+function heldOff(refusedAt: number | null | undefined, holdMs: number, now: number): boolean {
+  return refusedAt !== null && refusedAt !== undefined && now - refusedAt < holdMs;
+}
+
+/**
  * One permission answer → a verdict, or `null` for "no verdict" (#595). `admin` and `write` are write (GitHub folds `maintain` into `write` in this field;
  * it is accepted too in case it ever surfaces); `read`, `none` and any other stated permission are not; a `404` is "not a collaborator", also not. Every
  * other answer — a 5xx, a timeout, a 403, a limit — says nothing about the account, so nothing is cached and the login stays unresolved, which the trust
@@ -405,6 +426,9 @@ interface RepoState {
   detail: string | null;
   /** The label bootstrap has run to completion once. */
   labelsEnsured: boolean;
+  /** When a label request — the list or a create — was last refused by anything but a limit, so `ensureLabels` holds off for `LABELS_RETRY_MS` (#867). `null`
+   *  until one is; a limit leaves it alone, because the repo's sleep is that wait. */
+  labelsRefusedAt: number | null;
   /** Epoch ms before which this repo gets no requests at all — a rate limit's
    *  reset, or a secondary limit's backoff. */
   sleepUntil: number | null;
@@ -432,6 +456,8 @@ interface RepoState {
    * base can no longer change, so the answer is never re-asked. Absent means "not known yet", which `reviewLifted` reads as not lifted.
    */
   pullBases: Map<number, boolean>;
+  /** Per merged PR number, when the read of its base last FAILED, so `learnReviewBases` holds that PR off for `PULL_BASE_RETRY_MS` (#867); cleared by an answer. */
+  pullBaseFailedAt: Map<number, number>;
   /**
    * Per login, the last permission verdict read for it and when (#595) — what `writer` answers and what the trust rule reads for a `MEMBER` or
    * `COLLABORATOR`. Filled by `resolveWriters` only, re-asked after `WRITER_TTL_MS`. Lost on restart like the rest of this state: the first sync resolves
@@ -840,12 +866,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   async resolveWriters(repo: string, logins: Iterable<string>, token: string, opts: { fresh?: boolean } = {}): Promise<boolean> {
     const state = this.stateOf(repo);
     if (this.asleep(state)) return false;
-    if (opts.fresh !== true && state.writersDeniedAt !== null && Date.now() - state.writersDeniedAt < WRITER_RETRY_MS) return true;
+    if (opts.fresh !== true && heldOff(state.writersDeniedAt, WRITER_RETRY_MS, Date.now())) return true;
     for (const login of logins) {
       const known = state.writers.get(login);
       if (known !== undefined && Date.now() - known.checkedAt < WRITER_TTL_MS) continue;
-      const failedAt = state.writerFailedAt.get(login);
-      if (opts.fresh !== true && failedAt !== undefined && Date.now() - failedAt < WRITER_RETRY_MS) continue;
+      if (opts.fresh !== true && heldOff(state.writerFailedAt.get(login), WRITER_RETRY_MS, Date.now())) continue;
       const res = await this.client.collaboratorPermission(repo, login, { token });
       const failure = failureVerdict(res, Date.now());
       if (failure !== null && failure.sleepUntil !== null) {
@@ -1131,11 +1156,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         access: 'ok',
         detail: null,
         labelsEnsured: false,
+        labelsRefusedAt: null,
         sleepUntil: null,
         secondaryUntil: null,
         lastSyncAt: null,
         pulls: new Map(),
         pullBases: new Map(),
+        pullBaseFailedAt: new Map(),
         writers: new Map(),
         writersWarned: false,
         writerFailedAt: new Map(),
@@ -1381,7 +1408,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
    * transport failure, a 401 or 403 that is not a limit — is a fact about one PR (#421): the repo-wide reads that just succeeded prove the REPO is readable,
    * so `access` and `detail` stay as they read, and the next PR is still asked about, since stopping would starve every later issue's base behind one PR that
-   * keeps failing. The base stays unknown, the label stays read, and the next sync asks again. A token really revoked is recorded by that sync's issues read.
+   * keeps failing. The base stays unknown, the label stays read, and that PR is asked about again after `PULL_BASE_RETRY_MS` (#867), a `404` included: until
+   * then a sync skips it and goes on to the others. A token really revoked is recorded by the next sync's issues read.
    */
   private async learnReviewBases(repo: string, token: string, state: RepoState): Promise<boolean> {
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {
@@ -1394,6 +1422,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       if (deciding === null || deciding === 'open') continue;
       const [number, pull] = deciding;
       if (pull.mergedAt === null || state.pullBases.has(number)) continue;
+      if (heldOff(state.pullBaseFailedAt.get(number), PULL_BASE_RETRY_MS, Date.now())) continue;
       const res = await this.client.pull(repo, number, { token });
       const verdict = failureVerdict(res, Date.now());
       if (verdict !== null && verdict.sleepUntil !== null) {
@@ -1403,8 +1432,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const base = res.data?.base;
       const ref = base?.ref;
       const fallback = base?.repo?.default_branch;
-      if (res.status !== 200 || typeof ref !== 'string' || typeof fallback !== 'string') continue;
+      if (res.status !== 200 || typeof ref !== 'string' || typeof fallback !== 'string') {
+        state.pullBaseFailedAt.set(number, Date.now());
+        continue;
+      }
       state.pullBases.set(number, ref === fallback);
+      state.pullBaseFailedAt.delete(number);
     }
     return true;
   }
@@ -1536,9 +1569,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *
    * A failure here does NOT set `access`: the repo is readable (a sync just
    * proved it) and the board should render its items rather than an error
-   * about a label. The flag simply stays down and the next tick tries again.
+   * about a label. The first refusal ends the attempt, because the other labels
+   * would meet the same one, and no label request is made for `LABELS_RETRY_MS`
+   * after it (#867). The one exception is a limit, from the list or a create: that
+   * is a fact about the whole repo's budget, so it goes through `handleFailure`
+   * and the repo sleeps as after any other request.
    */
   private async ensureLabels(repo: string, token: string, state: RepoState): Promise<void> {
+    if (heldOff(state.labelsRefusedAt, LABELS_RETRY_MS, Date.now())) return;
     const listed = await this.client.labels(repo, { token });
     // `Array.isArray`, not `!== null`, for the reason the issues and comments
     // reads above give: a throw here ends the whole sweep rather than costing
@@ -1546,7 +1584,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // The client already answers `status: 0` for a 200 whose body is not JSON,
     // or is JSON but not an array (`GithubClient.list`, #865), so this is a
     // second guard — cheaper to keep than to reason about.
-    if (listed.status !== 200 || !Array.isArray(listed.data)) return;
+    if (listed.status !== 200 || !Array.isArray(listed.data)) {
+      this.refuseLabels(state, listed);
+      return;
+    }
 
     // Case-insensitively: GitHub label names preserve case but collide without
     // it, so a repo carrying `Type:Bug` HAS `type:bug` and creating it again
@@ -1561,14 +1602,24 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     );
     const missing = TRACKER_LABELS.filter((l) => !present.has(l.name.toLowerCase()));
 
-    let ok = true;
     for (const label of missing) {
       const created = await this.client.createLabel(repo, label, { token });
       // 201 created, 422 already there (the race). Anything else leaves the
-      // flag down so the next sync retries.
-      if (created.status !== 201 && created.status !== 422) ok = false;
+      // flag down for a later sync, and the labels after it unasked.
+      if (created.status !== 201 && created.status !== 422) {
+        this.refuseLabels(state, created);
+        return;
+      }
     }
-    if (ok) state.labelsEnsured = true;
+    state.labelsEnsured = true;
+  }
+
+  /** What a refused label request does to the repo (#867): a limit sleeps it, anything else starts the `LABELS_RETRY_MS` hold-off and leaves `access` alone. */
+  private refuseLabels(state: RepoState, res: GithubResponse<unknown>): void {
+    const now = Date.now();
+    const verdict = failureVerdict(res, now);
+    if (verdict !== null && verdict.sleepUntil !== null) this.handleFailure(state, res);
+    else state.labelsRefusedAt = now;
   }
 }
 

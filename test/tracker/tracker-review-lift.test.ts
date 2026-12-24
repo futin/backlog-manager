@@ -4,7 +4,7 @@ import { GithubSource } from '../../server/src/items/sources/github.source';
 import type { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { fakeSyncStore } from '../helpers/tracker-sync';
 import { GithubClient } from '../../server/src/tracker/github.client';
-import { pullRefs, TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { PULL_BASE_RETRY_MS, pullRefs, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { inReviewBlock } from '../../shared/agent';
@@ -112,6 +112,12 @@ const MERGED = '2026-10-25T09:00:00Z';
 const pullCalls = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/pulls/'));
 const labelCalls = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes('/labels'));
 
+/** Move the clock forward by `ms` from the real now; `afterEach` puts it back. */
+const realNow = Date.now;
+const later = (ms: number): void => {
+  jest.spyOn(Date, 'now').mockImplementation(() => realNow() + ms);
+};
+
 const ORIGINAL_TOKEN = process.env[GITHUB_TOKEN_ENV];
 
 beforeEach(() => {
@@ -119,6 +125,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   if (ORIGINAL_TOKEN === undefined) delete process.env[GITHUB_TOKEN_ENV];
   else process.env[GITHUB_TOKEN_ENV] = ORIGINAL_TOKEN;
 });
@@ -364,7 +371,7 @@ describe('reviewLifted', () => {
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
   });
 
-  it('stays false while the base lookup fails, and the next tick asks again', async () => {
+  it('stays false while the base lookup fails, and asks again once PULL_BASE_RETRY_MS has passed', async () => {
     const { poller: p, calls } = poller([
       ['/pulls/362', (n) => (n === 1 ? { status: 500, body: { message: 'boom' } } : pull(362, 'main'))],
       ['/issues?', { status: 200, body: [issue(266), pr(362, 'Refs #266', MERGED)] }]
@@ -374,6 +381,7 @@ describe('reviewLifted', () => {
     // One PR's answer says nothing about the repo the issues and comments reads just proved readable (#421).
     expect((await p.summary('futin/x')).access).toBe('ok');
     expect((await p.summary('futin/x')).detail).toBeNull();
+    later(PULL_BASE_RETRY_MS);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(true);
     expect(pullCalls(calls)).toHaveLength(2);
@@ -436,7 +444,7 @@ describe('reviewLifted', () => {
     p.disarm();
   });
 
-  it('reads a transport failure on one PR as base unknown, and the next tick asks again', async () => {
+  it('reads a transport failure on one PR as base unknown, and asks again once PULL_BASE_RETRY_MS has passed', async () => {
     const { poller: p, calls } = poller([
       [
         '/pulls/362',
@@ -450,6 +458,7 @@ describe('reviewLifted', () => {
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
     expect((await p.summary('futin/x')).access).toBe('ok');
+    later(PULL_BASE_RETRY_MS);
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(true);
     expect(pullCalls(calls)).toHaveLength(2);
@@ -476,6 +485,29 @@ describe('reviewLifted', () => {
     await p.tick();
     expect(p.reviewLifted('futin/x', 266)).toBe(false);
     expect((await p.summary('futin/x')).access).toBe('ok');
+    p.disarm();
+  });
+
+  // A `404` is an answer that will not change by itself, and it was asked again on every 15 s sync (#867). The hold-off is per PR: the one beside it is asked.
+  it('asks about a PR that answers 404 once per PULL_BASE_RETRY_MS, and still asks about the PR beside it', async () => {
+    const { poller: p, calls } = poller([
+      ['/pulls/362', { status: 404, body: { message: 'Not Found' } }],
+      ['/pulls/363', pull(363, 'main')],
+      [
+        '/issues?',
+        (n) => ({ status: 200, body: [issue(266), pr(362, 'Refs #266', MERGED), ...(n === 1 ? [] : [issue(267), pr(363, 'Refs #267', MERGED)])] })
+      ]
+    ]);
+    const asked = (): (string | undefined)[] => pullCalls(calls).map((c) => c.url.split('/pulls/')[1]);
+    await p.tick();
+    expect(asked()).toEqual(['362']);
+    later(PULL_BASE_RETRY_MS - 60_000);
+    await p.tick();
+    expect(asked()).toEqual(['362', '363']);
+    expect(p.reviewLifted('futin/x', 267)).toBe(true);
+    later(PULL_BASE_RETRY_MS);
+    await p.tick();
+    expect(asked()).toEqual(['362', '363', '362']);
     p.disarm();
   });
 
