@@ -561,7 +561,8 @@ export class JiraDispatchService {
    * client says.
    *
    * The order is the spec's: agents off (409, `environmentBlock`'s own sentence — a disabled `status()` makes no request), then a `sessionId` that is not live on
-   * this key: a `starting` entry (409 — it has no session id to stop, and its own Start will confirm or release it), a key with nothing live (409), or an id
+   * this key: a `starting` entry (409 — it has no session id to stop; its own Start settles it, or `RUN_STALE_MS` does), a key with nothing live (409), or an
+   id
    * that is another ticket's, unknown or already ended (409, naming its first 8 characters). Any live link can be named, `branch`
    * and `manual` included — the client offers Stop only for a session the dashboard can signal. Then the stop: a 200 and the dashboard's `no live session`
    * 404 both mean the process is gone, and both end the link; any other answer is a 502 from `stopDashboardSession` and the link STAYS, because the session

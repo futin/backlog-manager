@@ -28,7 +28,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   blocks only a second remote orchestrate of that project to that machine, never home and never another machine. So a remote launch never blocks a local RUN; it
   does block one ITEM until its claim shows. A launch whose spawn outcome is unknown is marked too (#877). Each entry copies the machine's claim `host` at mark
   time, and an item entry the highest claim comment id on the issue then (its floor); a capture marks none. It dies on the first of: a claim by that host on the
-  item, live or released, above the floor; a remote run of that project on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
+  item, live or released, above the floor and made since the launch was sent (less `CLAIM_HEARTBEAT_SKEW_MS`: the stamp is that machine's clock); a remote run
+  of that project on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
   the second and deletes what all three retire; `itemBlock` applies the first and age, `projectBlock` age alone. Why:
   [invariants.md](docs/subsystems/invariants.md#a-launch-sent-to-another-machine-rides-in-remotestarting-never-in-starting)
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** One `archiveStem` names both

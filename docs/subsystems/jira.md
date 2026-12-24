@@ -574,7 +574,8 @@ else a 400 from the controller before any write) skips the composition and is sp
 the workspace. The dashboard runs a `desktop` launch's first turn headless and then hands it to the app (`claude://resume`), answering an id like any other,
 so it confirms and reconciles the same way — the reconciler drops it once that turn ends. A dashboard from before the hand-over answers `{ surface:
 'desktop' }` with no id: the key is released and the answer is `{ surface: 'desktop', assigned, transitioned, session: null }`. Everything that can be
-refused is refused before the first write; any failure after the reservation releases it. The branch choice is parsed by the controller (`parseBranchChoice`, a
+refused is refused before the first write; any failure after the reservation releases it, save a spawn whose outcome is unknown, which keeps the key for 15
+minutes (below the status table). The branch choice is parsed by the controller (`parseBranchChoice`, a
 400), and the repo's refs are read and judged (`resolveWorkspace`, a 409) after the mapping check and BEFORE `live.reserve`, so a refused choice has reserved
 nothing and written nothing.
 

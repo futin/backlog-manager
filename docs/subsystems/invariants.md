@@ -2313,8 +2313,10 @@ for the minutes before its claim shows.
 
 An entry dies on the first of: a claim by the entry's `host` (a copy of the machine's `host` taken at mark time, because the machine list is re-read per request
 and an entry edited away must not be answered for by a lookup made later) is on the item, live or released, with a comment id above the entry's floor — the
-highest claim comment id the tracker cache held for the issue at mark time; a remote run of that project on that host started at or after `requestedAt`; or
-`RUN_STALE_MS`. The floor is what keeps an earlier session's claim from reading as this launch's landing. Released counts because a release edits the comment
+highest claim comment id the tracker cache held for the issue at mark time — and made since the launch was sent, less `CLAIM_HEARTBEAT_SKEW_MS` (five minutes,
+because the stamp is the other machine's clock); a remote run of that project on that host started at or after `requestedAt`; or
+`RUN_STALE_MS`. The floor is what keeps an earlier session's claim from reading as this launch's landing, and the instant does the same when the floor was read
+from a cache that had no comments yet, as after a boot. Released counts because a release edits the comment
 and never deletes it, and a groom claims and releases inside one or two poll intervals: when the rule needed the claim LIVE, a sweep that missed that window
 left the entry to age out, and for those 15 minutes it refused the item's natural next step, the execute of the item just groomed. A capture is never marked,
 because it files a new item and never claims the one it was launched from, so nothing but age could retire its entry. Only `list`, which holds the remote runs,
@@ -2619,9 +2621,10 @@ phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five cal
 
 Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
 that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
-while the call is still timing out. Home's own item reservation asks two things more. The claim must also have been made since the launch, because the floor
+while the call is still timing out. The claim must also have been made since the launch, because the floor
 comes from the poller's cache, and right after a boot that cache holds no comments: an old claim arriving on the next sweep would read as the new session's.
-And an item whose next step has changed lets go too, because a files item has no claims, and a groom that did land would otherwise leave its own item refused
+Home's own item reservation has one more end: an item whose next step has changed lets go too, because a files item has no claims, and a groom that did land
+would otherwise leave its own item refused
 for the whole wait. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the
 place to look, and the alternative was two sessions.
 
@@ -4481,10 +4484,13 @@ dashboard — because a session the server knows nothing current about may be mi
 to prevent. A review does not use the quiet check: it is judged by where the key's sessions are (amended 2026-11-30,
 [review-gate-mr-changes](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
 is no reason to hold a review. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until the 8-hour
-backstop; `release` touches a `starting` entry and nothing else, so a late failure path can never drop a session that did start, and a Start whose own `reserve`
+backstop, with one exception: a spawn whose outcome is unknown may have started a session, so its key stays `starting` for `RUN_STALE_MS`
+([why](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)); `release` touches a `starting` entry and nothing else, so a late failure path can never drop
+a session that did start, and a Start whose own `reserve`
 was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`, never deleted
-— it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, and ending it would let a
-second dispatch pass the gate while the first is still launching. When every slot is starting, `reserve` refuses and the caller says the store is busy. The
+— it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, or its outcome is
+unknown and `RUN_STALE_MS` will, and ending it would let a second dispatch pass the gate while the first is still launching. When every slot is starting,
+`reserve` refuses and the caller says the store is busy. The
 8-hour backstop is strict and lazy: a live link whose later of `startedAt` and its last re-attach is strictly older than `JIRA_LIVE_TTL_MS` is ended `expired`
 (never deleted, so it keeps its line in the history) at the top of every call, with no timer — it is the backstop for a session nobody stopped and the
 reconciler could not judge, and a stale `starting` reservation is dropped by the same check. A link that has ended stays ended: a late `confirm` for it does not

@@ -815,8 +815,8 @@ export class AgentsService {
       // session is this machine's, and its claim is visible to the gates above the moment it lands. Never for a capture (final-review I2): it files a NEW
       // item and never claims this one, so nothing could retire the entry but age, and the card would read "Starting on" for the full RUN_STALE_MS. The
       // floor is the newest claim already on the issue, so only a claim this launch's session writes retires the entry (see `RemoteStartingService`).
-      if (!m.home && action !== 'capture') {
-        this.remoteStarting.markItem(item.projectPath, item.id, m, this.remoteRuns.claimFloor(item.projectPath, item.id), Date.now());
+      if (!m.home && reserved !== null) {
+        this.remoteStarting.markItem(item.projectPath, item.id, m, this.remoteRuns.claimFloor(item.projectPath, item.id), reserved.takenAt);
       }
       return spawned;
     } catch (e) {
@@ -825,7 +825,7 @@ export class AgentsService {
       // did start can have claimed while this call was timing out, and that claim is what must be able to retire the entry.
       if (reserved !== null && spawnOutcomeUnknown(e)) {
         if (m.home) reserved.keptAt = Date.now();
-        else this.remoteStarting.markItem(item.projectPath, item.id, m, reserved.floor, Date.now());
+        else this.remoteStarting.markItem(item.projectPath, item.id, m, reserved.floor, reserved.takenAt);
       }
       throw e;
     } finally {
