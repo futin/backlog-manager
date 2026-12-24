@@ -62,7 +62,7 @@ const VIEW: DashboardsView = {
 };
 
 function offer(patch: Partial<MachineOffer>): MachineOffer {
-  return { machine: 'home', label: 'Home', home: true, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, models: [], efforts: [], ...patch };
+  return { machine: 'home', label: 'Home', home: true, url: null, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, models: [], efforts: [], ...patch };
 }
 
 const PRO = offer({ machine: 'Pro', label: 'Pro', home: false, models: ['sonnet'], efforts: ['low', 'medium'] });

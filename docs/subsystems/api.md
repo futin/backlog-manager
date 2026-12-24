@@ -439,8 +439,9 @@ the id as `account`, and one the dashboard refuses for that account is a `409 <n
 before accounts ignores the key and runs the launch on its own login.
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
-reason), its usage and what it can run, plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a machine that cannot
-be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
+reason), its usage, what it can run and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
+entry, whose link is the browser's own `linkBase` — plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a
+machine that cannot be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
 `owner/name`, never a disk path — with sync on, and that dashboard lists the project's path on its own disk. Usage comes from the dashboard's own `account` and
 `usage/profile` routes — for a picked home account, from its entry in `GET /api/accounts` and `usage/profile?account=<id>` — cached 60 s per dashboard and
