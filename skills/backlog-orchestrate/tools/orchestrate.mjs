@@ -5078,8 +5078,9 @@ function cmdCleanup(argv) {
    that is judgement — whether an Outcome is real verification output — and what to do about a denial or a failure shape.
 
    It composes the existing internals rather than copying them: `cmdStage` (so a stop request still exits `10`, and a pause is not
-   a gate here; a usage-limit transcript skips the stage and checks the stop itself), `applyUsageEntry`, `readPermissionDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
-   Everything that can refuse for a reason of THIS call — argv, the lease, the item, the transcript's name and readability — does so
+   a gate here; a usage-limit transcript skips the stage and checks the stop itself), `applyUsageEntry`, `sortDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
+   Of the refused calls it prints how many there are, how many are `blocking`, and `refusedFile`, where their texts were saved for the reviewer.
+   Everything that can refuse for a reason of THIS call — argv, the lease, the item, the transcript's name and readability, saving that file — does so
    before the first write, so an unreadable transcript is exit `1` with the stage untouched, as `denials` is today; after `stage`
    lands the only refusal left is a tracker API one from the snapshot, which leaves `inspecting` and the usage entry written and is
    safe to re-run (replace-by-slot, and a re-stamp of a stage the item already occupies). */
@@ -5122,7 +5123,7 @@ function cmdInspect(argv) {
   if (!noTranscript) {
     try {
       parsed = readSessionUsage(jsonlFile);
-      denials = readPermissionDenials(jsonlFile);
+      denials = sortDenials(jsonlFile);
     } catch (e) {
       // An unreadable transcript answering "no denials" would be indistinguishable from a clean run, and §5 merges on clean.
       throw new OrchestrateError(`--jsonl ${jsonlFile}: could not be read (${e.message})`, 1);
@@ -5134,13 +5135,19 @@ function cmdInspect(argv) {
   // `watch`'s exit 12. The verdict is printed even when the hold is already past: the driver decides by `until`, and a resumed driver re-reading an old
   // limit transcript must continue the item, which only it knows how to do.
   const detected = noTranscript ? { limited: false } : detectUsageLimit(jsonlFile);
+
+  // Before the first run-file write, so a list that could not be saved leaves the item where it was; and not under a stop, which both branches below
+  // refuse with "nothing was written".
+  const stopped = stopRequestEffective(readPauseRequest(first.project), first);
+  const refusedFile = denials === null || stopped ? null : saveRefusals(jsonlFile, denials);
+
   let limit = null;
   if (detected.limited) {
     // The limit branch skips `cmdStage`, which was inspect's only stop gate, so it carries its own: a stop on file refuses here with the same exit `10` and
     // the same "nothing was written" promise `stage` makes, and before the hold or the stamp lands. Without it a stopped run whose child hit the limit
     // would read `limit` back with a past `until` and launch a `--resume` continuation under the stop — the one thing a stop exists to prevent. `watch`
     // already checks the stop before its limit; this is the same order.
-    if (stopRequestEffective(readPauseRequest(first.project), first)) {
+    if (stopped) {
       throw new OrchestrateError(
         `a stop was requested for this run — ${itemId}'s usage-limit transcript is not being recorded. Nothing was written. End the run with \`--abort\` (\`references/stopping.md\`, "Stopping").`,
         EXIT_STOP_REQUESTED
@@ -5163,7 +5170,9 @@ function cmdInspect(argv) {
     id: itemId,
     usage: noTranscript ? 'no-transcript' : parsed === null ? 'no-result' : 'recorded',
     denials: denials === null ? null : denials.length,
-    refused: denials,
+    blocking: denials === null ? null : blockingCount(denials),
+    refusedFile,
+    refused: denials === null ? null : printedRefusals(denials),
     limit
   };
 
@@ -5828,30 +5837,111 @@ export function readPermissionDenials(file) {
   return denials;
 }
 
-const DENIALS_USAGE = 'usage: orchestrate.mjs denials --jsonl <file>';
+// Who refused a call, told by how its refusal starts. A permission check refuses a command's FORM (a multi-part command it cannot match to a rule) and a
+// hook enforces a rule the user wrote, and both tell the session what to do instead; a session that then finished did so another way, and the review and
+// the verify judge the result. The classifier's refusal is a verdict that the call was dangerous, so a person looks. Everything else is `unrecognised` and
+// blocks too: a deny rule, a classifier that gave no verdict, and any wording Claude Code changes later.
+//
+// The START of the text only: hook and classifier messages quote commands, so the same phrase further in proves nothing.
+const REFUSAL_KINDS = [
+  { kind: 'permission-check', blocking: false, opening: /^This Bash command contains multiple operations\. The following part requires approval: / },
+  { kind: 'hook', blocking: false, opening: /^PreToolUse:\S+ hook error: / },
+  { kind: 'classifier', blocking: true, opening: /^Permission for this action was denied by the Claude Code auto mode classifier\./ }
+];
+const REFUSAL_MESSAGE_MAX = 500;
+
+// `readPermissionDenials`' entries, each with the `kind` and `blocking` above and the refusal's own text as `message` — cut, because a hook can print a
+// page. The text is not on the denial: it is the `tool_result` the session read, found by `tool_use_id`. A denial with no such result has a `null`
+// message and blocks, because nothing says who refused it.
+export function sortDenials(file) {
+  const denials = readPermissionDenials(file);
+  if (denials.length === 0) return [];
+  const texts = new Map();
+  for (const line of fs.readFileSync(file, 'utf8').split('\n').slice(0, -1)) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const content = event?.type === 'user' ? event.message?.content : undefined;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block?.type === 'tool_result') texts.set(block.tool_use_id, toolResultText(block.content));
+    }
+  }
+  return denials.map((denial) => {
+    const text = texts.get(denial.tool_use_id) ?? null;
+    const { kind, blocking } = REFUSAL_KINDS.find((k) => text !== null && k.opening.test(text)) ?? { kind: 'unrecognised', blocking: true };
+    return { ...denial, kind, blocking, message: text === null ? null : text.slice(0, REFUSAL_MESSAGE_MAX) };
+  });
+}
+
+// A `tool_result`'s content is a string or an array of blocks.
+function toolResultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return null;
+  return content
+    .filter((block) => block?.type === 'text')
+    .map((block) => block.text)
+    .join('\n');
+}
+
+// What `inspect` and `denials` print of the sorted refusals. The texts stay out: they are for the reviewer, who reads the saved file, not for the driver.
+function printedRefusals(sorted) {
+  return sorted.map(({ message, ...printed }) => printed);
+}
+
+const blockingCount = (sorted) => sorted.filter((d) => d.blocking).length;
+
+// Writes the refused calls beside their transcript, `<name>.jsonl` → `<name>.refused.json`, for the reviewer of the diff the session built without them.
+// Returns the path, or `null` when nothing was refused — and then removes what an earlier session left under that name, so a reviewer never reads a list
+// that is not this session's.
+function saveRefusals(jsonlFile, sorted) {
+  if (!jsonlFile.endsWith('.jsonl')) throw new OrchestrateError(`--jsonl ${jsonlFile}: the refused calls are saved beside a .jsonl file only`, 1);
+  const file = path.resolve(`${jsonlFile.slice(0, -'.jsonl'.length)}.refused.json`);
+  try {
+    if (sorted.length === 0) {
+      fs.rmSync(file, { force: true });
+      return null;
+    }
+    fs.writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`);
+    return file;
+  } catch (e) {
+    throw new OrchestrateError(`${file}: the refused calls could not be saved (${e.message})`, 1);
+  }
+}
+
+const DENIALS_USAGE = 'usage: orchestrate.mjs denials --jsonl <file> [--save]';
 
 // Deliberately run-independent: it takes no item id, reads no run.json, and
 // needs no lock. A crashed run whose run file is in whatever state a crash
 // left it in must still be able to answer "did the session get refused
 // anything?", and the transcript on disk is the whole of the evidence.
+//
+// Prints `count`, `blocking` (how many of them park the item) and the sorted refusals. `--save` also writes them down for the reviewer, as `inspect`
+// does, and prints where; without it nothing is written.
 function cmdDenials(argv) {
   let jsonlFile;
+  let save = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--jsonl') jsonlFile = argv[++i];
+    else if (argv[i] === '--save') save = true;
   }
   if (jsonlFile === undefined) {
     throw new OrchestrateError(DENIALS_USAGE, 1);
   }
-  let denials;
+  let sorted;
   try {
-    denials = readPermissionDenials(jsonlFile);
+    sorted = sortDenials(jsonlFile);
   } catch (e) {
     // An unreadable transcript answering "no denials" would be
     // indistinguishable from a clean run, and step 5 merges on clean. Exit
     // 1 instead, so the caller has to look.
     throw new OrchestrateError(`--jsonl ${jsonlFile}: could not be read (${e.message})`, 1);
   }
-  console.log(JSON.stringify({ count: denials.length, denials }));
+  const refusedFile = save ? saveRefusals(jsonlFile, sorted) : null;
+  console.log(JSON.stringify({ count: sorted.length, blocking: blockingCount(sorted), refusedFile, denials: printedRefusals(sorted) }));
   return 0;
 }
 
@@ -7984,7 +8074,7 @@ commands:
   leftover     say what an earlier run left for an item (read-only)
   worktree     create an item's worktree, refusing any leftover but a bare branch
   cleanup      after a merge or a branch-mode stop: remove the worktree, delete the merged branch, report a runner fix
-  inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count its denials, say where the item stands
+  inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count and save the calls it was refused and how many of them block, say where the item stands
   heartbeat    re-stamp the run's updatedAt
   attention    record something a human should look at
   assume       record a question this run answered itself (decide mode only)
@@ -7992,7 +8082,7 @@ commands:
   unpause      mark a paused run running again (a --resume session's first write)
   status       print the current run
   watch        survive a long headless child across the loop's own Bash cap
-  denials      list the permission denials a session's transcript recorded
+  denials      list the permission denials a session's transcript recorded and how many of them block (--save writes them beside it)
   usage        record what one dispatched session cost, from its transcript
   fix-mode     say whether the next fix loop resumes the last session or starts fresh
   verify       run the project's proof commands and record them

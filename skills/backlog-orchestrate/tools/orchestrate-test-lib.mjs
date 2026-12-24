@@ -537,6 +537,35 @@ export function inspectLogs(fx) {
   return path.join(fx.home, encodeURIComponent(fx.project), 'logs');
 }
 
+// The refused calls of a session, one fixture per refuser the sort in `sortDenials` knows by name.
+export const STREAM_REFUSED_PERMISSION_CHECK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-permission-check.jsonl');
+export const STREAM_REFUSED_HOOK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-hook.jsonl');
+export const STREAM_REFUSED_CLASSIFIER = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-classifier.jsonl');
+
+export const HOOK_REFUSAL = 'PreToolUse:Bash hook error: guard: refusing this command.';
+export const CLASSIFIER_REFUSAL = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: unsafe.';
+
+// Writes a transcript whose sessions were refused calls: each segment is a list of refusal contents and ends in a `result` event naming that segment's
+// refused ids. A content of `undefined` leaves out the matching `tool_result`. Ids are `toolu_<segment>_<n>`.
+export function writeRefusals(file, ...segments) {
+  const events = segments.flatMap((contents, s) => {
+    const id = (n) => `toolu_${s}_${n}`;
+    return [
+      ...contents.flatMap((content, n) =>
+        content === undefined ? [] : [{ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id(n), is_error: true, content }] } }]
+      ),
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        permission_denials: contents.map((_, n) => ({ tool_name: 'Bash', tool_use_id: id(n), tool_input: { command: `call ${s} ${n}` } }))
+      }
+    ];
+  });
+  fs.writeFileSync(file, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+  return file;
+}
+
 // A files-project run with a real linked worktree for `task-5`, a transcript at `<dir>/logs/task-5.jsonl`, and the item file in
 // the worktree in the requested shape. The MAIN tree's copy is always put in the opposite shape, so reading it gives the wrong answer.
 export function inspectFixture(t, { state, outcome, transcript = STREAM_USAGE }) {

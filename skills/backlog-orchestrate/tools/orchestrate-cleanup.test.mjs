@@ -13,10 +13,13 @@ import { spawnSync } from 'node:child_process';
 // than the whole file's link step.
 import * as orch from './orchestrate.mjs';
 import {
+  CLASSIFIER_REFUSAL,
+  HOOK_REFUSAL,
   INSPECT_ID,
   SCRIPT,
   STREAM_DENIAL,
   STREAM_NO_RESULT,
+  STREAM_REFUSED_HOOK,
   STREAM_USAGE,
   branchList,
   commitEverything,
@@ -38,7 +41,8 @@ import {
   seedReadyTask,
   stageOf,
   trackerInspect,
-  treeListing
+  treeListing,
+  writeRefusals
 } from './orchestrate-test-lib.mjs';
 
 // --- cleanup: what follows a merge or a branch-mode stop ---------------------
@@ -475,6 +479,58 @@ test('inspect 5: a transcript with a permission denial — denials 1, the refuse
   assert.equal(result.refused[0].tool_name, 'Bash');
 });
 
+test('inspect 5b: one harmless and one classifier refusal — denials 2, blocking 1', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true, transcript: null });
+  writeRefusals(path.join(fx.logs, `${INSPECT_ID}.jsonl`), [HOOK_REFUSAL, CLASSIFIER_REFUSAL]);
+
+  const result = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.equal(result.denials, 2);
+  assert.equal(result.blocking, 1);
+  assert.deepEqual(result.refused.map((d) => [d.kind, d.blocking]), [['hook', false], ['classifier', true]]);
+});
+
+test('inspect 5c: only harmless refusals — blocking 0, and the refused calls with their texts are saved beside the transcript', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true, transcript: STREAM_REFUSED_HOOK });
+
+  const result = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.equal(result.denials, 1);
+  assert.equal(result.blocking, 0);
+  assert.equal('message' in result.refused[0], false, 'the refusal text belongs in the saved file, not in the driver context');
+  assert.equal(result.refusedFile, path.join(fx.logs, `${INSPECT_ID}.refused.json`));
+  const saved = JSON.parse(fs.readFileSync(result.refusedFile, 'utf8'));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].kind, 'hook');
+  assert.match(saved[0].message, /^PreToolUse:Bash hook error: worktree-guard/);
+});
+
+test('inspect 5d: a second inspect after a clean transcript removes the saved file — an old list never reaches a reviewer', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true, transcript: STREAM_REFUSED_HOOK });
+  const { refusedFile } = inspectOut(inspectCmd(fx, INSPECT_ID));
+  assert.equal(fs.existsSync(refusedFile), true);
+  fs.copyFileSync(STREAM_USAGE, path.join(fx.logs, `${INSPECT_ID}.jsonl`));
+
+  const again = inspectOut(inspectCmd(fx, INSPECT_ID));
+
+  assert.equal(again.blocking, 0);
+  assert.equal(again.refusedFile, null);
+  assert.equal(fs.existsSync(refusedFile), false);
+});
+
+test('inspect 5e: a saved file that cannot be written — exit 1 naming it, and the run file untouched', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true, transcript: STREAM_REFUSED_HOOK });
+  const saved = path.join(fx.logs, `${INSPECT_ID}.refused.json`);
+  fs.mkdirSync(saved);
+  const before = fs.readFileSync(runFile(fx.home, fx.project));
+
+  const out = inspectCmd(fx, INSPECT_ID);
+
+  assert.equal(out.status, 1, `${out.stdout}${out.stderr}`);
+  assert.ok(out.stderr.includes(saved), out.stderr);
+  assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'the item was staged although its refused calls were not saved');
+});
+
 test('inspect 6: a transcript with no result event — usage "no-result", exit 0, nothing recorded, the stage still written', (t) => {
   const fx = inspectFixture(t, { state: 'open', outcome: false, transcript: STREAM_NO_RESULT });
 
@@ -512,6 +568,8 @@ test('inspect 7b: no default transcript and no --jsonl — a reattached item: st
 
   assert.equal(result.usage, 'no-transcript');
   assert.equal(result.denials, null);
+  assert.equal(result.blocking, null);
+  assert.equal(result.refusedFile, null);
   assert.equal(result.refused, null);
   assert.equal(result.item, 'done');
   assert.equal(result.itemPath, path.join(fx.worktree, 'backlog', 'tasks', 'done', `${INSPECT_ID}-fixture.md`));
@@ -538,6 +596,14 @@ test('inspect 8: a stop request — exit 10 from the stage step it composes, and
   assert.equal(out.status, 10, `${out.stdout}${out.stderr}`);
   assert.match(out.stderr, /stop was requested/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'run.json was modified after the refusing step');
+});
+
+test('inspect 8b: a stop request on a session that was refused a call — exit 10, and no saved file', (t) => {
+  const fx = inspectFixture(t, { state: 'done', outcome: true, transcript: STREAM_REFUSED_HOOK });
+  effectiveStop(fx.home, fx.project);
+
+  assert.equal(inspectCmd(fx, INSPECT_ID).status, 10);
+  assert.deepEqual(fs.readdirSync(fx.logs), [`${INSPECT_ID}.jsonl`]);
 });
 
 // #628: a transcript that ended in the usage limit is not a finished session. `inspect` records the hold and the item's stamp and prints `limit`, and does
@@ -686,7 +752,7 @@ test('inspect composes the existing internals and runs no git of its own', () =>
   assert.ok(start !== -1, 'cmdInspect is gone');
   const body = source.slice(start, source.indexOf('\nconst ASSUME_USAGE', start)).replace(/\/\/.*$/gm, '');
   // #322: the Outcome read moved into `readItemOutcome`, shared with `stage --plan-stale`, so the item lookup is asserted there.
-  for (const needle of ['cmdStage(', 'applyUsageEntry(', 'readPermissionDenials(', 'readItemOutcome(', 'writeSnapshot(']) {
+  for (const needle of ['cmdStage(', 'applyUsageEntry(', 'sortDenials(', 'readItemOutcome(', 'writeSnapshot(']) {
     assert.ok(body.includes(needle), `cmdInspect no longer calls ${needle}`);
   }
   assert.doesNotMatch(body, /spawnSync|'merge'|'push'/);
