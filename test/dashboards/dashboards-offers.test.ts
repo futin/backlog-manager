@@ -13,7 +13,7 @@ import { OffersService } from '../../server/src/agents/dashboards/offers.service
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { EFFORTS, MODELS } from '../../shared/agent';
 import type { MachineOffer, ProjectOffers } from '../../shared/types';
-import { ACCOUNT_B, accountsBody } from '../helpers/accounts';
+import { ACCOUNT_A, ACCOUNT_B, accountsBody } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
@@ -263,6 +263,67 @@ describe('GET /api/dashboards/offers', () => {
     expect(byId(body, 'home').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
     expect(byId(body, 'Pro').usage).toMatchObject({ fiveHour: { pct: 5 }, week: { pct: 5 } });
     expect(proDash.seen.map((r) => r.path)).not.toContain('/api/accounts');
+  });
+
+  // A second entry of THIS machine (its url is Home's) is a home in every check: offered for a files project, judged by Home's dashboard gate, never sent
+  // to a board, and read for its own account's usage. accountsBody's A is at 44/69 and B at 15/6, so each card's figures say which account was read.
+  describe('a second entry of this machine', () => {
+    const accountsDashboard = (path: string) =>
+      stub({
+        '/api/health': HEALTH,
+        '/api/configs': { projects: [{ dirName: '-local', path }] },
+        '/api/account': ACCOUNT(10, 20),
+        '/api/accounts': accountsBody(),
+        '/api/usage/profile': PROFILE()
+      });
+    async function startLocal(home: Stub, entryAccount: string, extra: Record<string, unknown> = {}, more: unknown[] = []): Promise<void> {
+      await start(null);
+      await readyStore(app!, 'dashboards', {
+        home: { account: 'Studio Main', accountId: ACCOUNT_A },
+        dashboards: [{ name: 'S', url: home.url, accountId: entryAccount, account: 'x' }, ...more],
+        ...extra
+      });
+    }
+    const profileReads = (s: Stub) => s.seen.filter((r) => r.path === '/api/usage/profile').length;
+
+    it("offers a files project on Home and the entry, each with its own account's usage, and suggests by usage", async () => {
+      const home = await accountsDashboard(files);
+      process.env.BM_AGENTS_URL = home.url;
+      await startLocal(home, ACCOUNT_B, { strategy: 'headroom' });
+      const body = await offers(files);
+      expect(body.machines.map((m) => [m.machine, m.home, m.offered])).toEqual([
+        ['home', true, true],
+        ['S', true, true]
+      ]);
+      expect(byId(body, 'home').usage).toMatchObject({ fiveHour: { pct: 44 }, week: { pct: 69 } });
+      expect(byId(body, 'S').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
+      expect(body.suggestion).toMatchObject({ machine: 'S', basis: 'usage' });
+    });
+
+    it('reads one account once when Home and the entry share it', async () => {
+      const home = await accountsDashboard(files);
+      process.env.BM_AGENTS_URL = home.url;
+      await startLocal(home, ACCOUNT_A);
+      const body = await offers(files);
+      expect(byId(body, 'S').usage).toEqual(byId(body, 'home').usage);
+      expect(profileReads(home)).toBe(1);
+    });
+
+    it('offers a tracker project on all three, judging the entry by Home\'s dashboard and never asking a board for it', async () => {
+      const home = await accountsDashboard(tracker);
+      const proDash = await proDashboard();
+      const board = await proBoard();
+      process.env.BM_AGENTS_URL = home.url;
+      await startLocal(home, ACCOUNT_B, {}, [{ name: 'Pro', url: proDash.url, bmUrl: board.url, host: 'pro-mac' }]);
+      const body = await offers(tracker);
+      expect(body.machines.map((m) => [m.machine, m.offered])).toEqual([
+        ['home', true],
+        ['S', true],
+        ['Pro', true]
+      ]);
+      expect(byId(body, 'S')).toMatchObject({ home: true, reason: null, usage: { fiveHour: { pct: 15 } } });
+      expect(board.seen).toHaveLength(1);
+    });
   });
 
   it('sync off on Pro → not offered, and its usage is never fetched', async () => {
