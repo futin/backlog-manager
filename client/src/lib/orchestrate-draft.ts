@@ -257,7 +257,7 @@ export interface StartInputs {
   model: string;
   effort: string;
   mergeMode: MergeMode;
-  /** `RunOnState.request` — `{ machine }` for a remote pick, `{}` on home. */
+  /** `RunOnState.request` — `{ machine }` for any pick but Home (a remote, or a second entry of this machine), `{}` on Home. */
   machine: { machine?: string };
   questionMode: QuestionMode;
   base: string;

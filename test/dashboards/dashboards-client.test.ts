@@ -11,6 +11,7 @@ import {
   lockedFor,
   machineIds,
   machineLabelByHost,
+  remoteHostsOf,
   narrowTo,
   noUsageText,
   pickSelected,
@@ -93,6 +94,26 @@ describe('machineLabelByHost', () => {
     expect(machineLabelByHost(VIEW, 'elsewhere')).toBeNull();
     expect(machineLabelByHost(VIEW, undefined)).toBeNull();
     expect(machineLabelByHost(null, 'pro-mac')).toBeNull();
+  });
+});
+
+// A view with a second entry of this machine (`S`, local) and a remote (`Linux`, host `linux`): every "which claims are another machine's" reader skips `S`,
+// whose sessions run on Home's dashboard and claim with Home's host.
+describe('a second entry of this machine in the view', () => {
+  const MIXED: DashboardsView = {
+    ...VIEW,
+    dashboards: [
+      { ...VIEW.dashboards[0], name: 'S', url: VIEW.home.url, bmUrl: '', host: 'S', tokenVar: 'BM_AGENTS_TOKEN', local: true, accountId: 'acc-s' },
+      { ...VIEW.dashboards[0], name: 'Linux', host: 'linux' }
+    ]
+  };
+  it('machineLabelByHost names the remote and never the local entry', () => {
+    expect(machineLabelByHost(MIXED, 'S')).toBeNull();
+    expect(machineLabelByHost(MIXED, 'linux')).toBe('Linux');
+  });
+  it('remoteHostsOf holds the remote hosts only', () => {
+    expect([...remoteHostsOf(MIXED)]).toEqual(['linux']);
+    expect(remoteHostsOf(null).size).toBe(0);
   });
 });
 

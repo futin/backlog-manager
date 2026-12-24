@@ -72,10 +72,10 @@ export function parseOriginStamp(body: string | null): PrOrigin | null {
   return { session, machine, items };
 }
 
-/** The slice of `DashboardsView` the resolver reads. */
+/** The slice of `DashboardsView` the resolver reads. `local` marks a second entry of this machine, which the resolver treats as no dashboard at all. */
 export interface OriginView {
   home: { label: string; machine: string | null };
-  dashboards: Array<{ name: string; host: string; url: string }>;
+  dashboards: Array<{ name: string; host: string; url: string; local?: boolean }>;
 }
 
 export type OriginTarget = { kind: 'home'; label: string } | { kind: 'remote'; label: string; linkBase: string } | null;
@@ -83,15 +83,19 @@ export type OriginTarget = { kind: 'home'; label: string } | { kind: 'remote'; l
 /**
  * Which dashboard a PR's origin session lives on. A non-empty machine name that matches nothing is never guessed into Home: a wrong link opens another
  * machine's session list, which is worse than no link. The one guess allowed is a stamp with no machine when Home is the only dashboard there is.
+ *
+ * A second entry of this machine (`local`) is skipped throughout: its sessions run on Home's dashboard and stamp Home's machine name, so no stamp is its, and
+ * it is not "another dashboard" that would make a machine-less stamp ambiguous.
  */
 export function resolveOrigin(origin: PrOrigin, view: OriginView | null): OriginTarget {
   if (view === null) return null;
   const m = origin.machine;
+  const remotes = view.dashboards.filter((d) => !d.local);
   if (m && view.home.machine && m === view.home.machine) return { kind: 'home', label: view.home.label };
   if (m) {
-    const hit = view.dashboards.find((d) => d.host === m || d.name === m);
+    const hit = remotes.find((d) => d.host === m || d.name === m);
     if (hit) return { kind: 'remote', label: hit.name, linkBase: hit.url };
   }
-  if (m === null && view.dashboards.length === 0) return { kind: 'home', label: view.home.label };
+  if (m === null && remotes.length === 0) return { kind: 'home', label: view.home.label };
   return null;
 }

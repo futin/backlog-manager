@@ -26,7 +26,10 @@ export interface RunOnState {
   setEffort: (e: string) => void;
   modelOptions: Option[];
   effortOptions: Option[];
-  /** `{ machine }` for a remote and `{}` for home, spread into the request so a home launch carries no `machine` key at all (Review Focus 1). */
+  /**
+   * `{ machine }` for every pick but Home and `{}` for Home, spread into the request so a home launch carries no `machine` key at all (Review Focus 1). A
+   * second entry of this machine is named too though it is not `remote`: the server needs its id to find the account it launches on, and nothing else.
+   */
   request: { machine?: string };
   /** A launch has nowhere to go yet: the offers are loading, or no machine is offered. A failed read is NOT this — it falls back to home. */
   blocked: boolean;
@@ -104,7 +107,7 @@ export function useRunOn(project: string): RunOnState {
     setEffort,
     modelOptions: lock.models.length > 0 ? asOptions(lock.models, MODEL_OPTIONS) : MODEL_OPTIONS,
     effortOptions: lock.efforts.length > 0 ? asOptions(lock.efforts, EFFORT_OPTIONS) : EFFORT_OPTIONS,
-    request: remote ? { machine } : {},
+    request: machine === HOME_MACHINE ? {} : { machine },
     blocked: loading || noneOffered || (offer !== null && !offer.offered),
     loading,
     note

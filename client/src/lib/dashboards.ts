@@ -181,11 +181,21 @@ export function saveSuggestion(patch: { strategy?: SuggestStrategy; threshold?: 
 
 /**
  * The name of the remote whose `host` matches — what a remote run's claims carry, so a run row or a card can say "on Pro" instead of a hostname. Remotes only:
- * home is never named (a card says nothing about running where you are), and neither is a host no entry owns. `null` for no view yet, the same answer.
+ * home is never named (a card says nothing about running where you are), and neither is a host no entry owns. `null` for no view yet, the same answer. A
+ * second entry of this machine (`local`) is skipped like Home: its sessions run on Home's dashboard and claim with Home's host, so the `host` it stores (the
+ * default, its name) is no claim's and must not name one.
  */
 export function machineLabelByHost(view: DashboardsView | null, host: string | undefined): string | null {
   if (!view || !host) return null;
-  return view.dashboards.find((d) => d.host === host)?.name ?? null;
+  return view.dashboards.find((d) => !d.local && d.host === host)?.name ?? null;
+}
+
+/**
+ * The hosts the configured REMOTES own — the set a live claim is checked against to read as another machine's (the card badge and the item modal's Stop &
+ * release, `claimControl`). A second entry of this machine is not in it, for the reason `machineLabelByHost` gives.
+ */
+export function remoteHostsOf(view: DashboardsView | null): ReadonlySet<string> {
+  return new Set((view?.dashboards ?? []).filter((d) => !d.local).map((d) => d.host));
 }
 
 /**
