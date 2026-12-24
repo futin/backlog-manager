@@ -3364,9 +3364,10 @@ export interface StartingRun {
    *  `OrchestratorRun.project` and `RegistryProject.path` carry, which is
    *  what lets eviction be a plain string compare against a real run. */
   project: string;
-  /** ISO timestamp of the moment the spawn RESOLVED (not of the request):
-   *  a spawn that throws never records anything, so this always names an
-   *  instant at which a session really was on its way. */
+  /** ISO timestamp of the moment the spawn SETTLED (not of the request). A
+   *  spawn known to have started nothing records nothing; one whose outcome
+   *  is unknown (a timeout, a dropped connection, no session id) is recorded
+   *  too, because its session may well be on its way (#877). */
   requestedAt: string;
 }
 

@@ -123,7 +123,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   one place that decides: a non-2xx answer, or a connection never made (`neverConnected`, a closed set of `cause.code`s that leaves `ETIMEDOUT` out), started
   nothing and throws a plain `HttpException`; a timeout, a dropped connection, a 2xx with no session id and a desktop answer to a headless launch throw
   `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. All five launches read it through
-  `spawnOutcomeUnknown`, never by its text: an item dispatch keeps `itemSpawning` (home) or marks `remoteStarting` (a remote), an orchestrate is marked
+  `spawnOutcomeUnknown`, never by its text: an item dispatch keeps `itemSpawning` (home; let go early by `launchLanded`: the item's derived action changed, or a
+  claim above the floor made since the launch) or marks `remoteStarting` (a remote), an orchestrate is marked
   `starting`/`remoteStarting` by the controller before the error goes on, a resume keeps `resumeSpawnAt`, a Jira launch keeps its key and branch hold
   (`keepUnanswered`, `until`) and a pull request resolve its entry — each for `RUN_STALE_MS` at most. `test/agents/spawn-outcome.test.ts` runs one table of
   failures through all five; a sixth launch joins it. Why: [invariants.md](docs/subsystems/invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)

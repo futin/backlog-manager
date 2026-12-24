@@ -14,13 +14,14 @@ import { JIRA_LIVE_CAP, JiraLiveService } from '../../server/src/jira/live.servi
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import * as refsUtil from '../../server/src/jira/refs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { jiraWritesStand } from '../../client/src/lib/jira-actions';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import type { DashboardRow, GitlabMr, GitlabReview, JiraRefBranch, JiraRepoRefs, JiraStatusPayload } from '../../shared/types';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
-import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
+import { JIRA_MENTIONS_WINDOW_DAYS, RUN_STALE_MS } from '../../shared/types';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import type { FailNext, SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -452,6 +453,22 @@ describe('refusals after the reservation — released, so a retry is not a 409',
     sent = stubDashboard();
     await post({ ...BODY, transitionId: null }).expect(200);
     expect(sent.spawns).toHaveLength(1);
+  });
+
+  // #877: the rewrite goes before the advice, and the error stays the marked one — a plain copy would release the key. The sheet reads the same sentence
+  // (`jiraWritesStand`) to learn that the ticket has moved, so the two halves are held together here.
+  it('a spawn with no session id after both writes → the writes-stand sentence, then the advice; the key stays reserved', async () => {
+    await build();
+    let sent = stubDashboard({ spawn: { body: { ok: true } } });
+    const res = await post(BODY).expect(502);
+    expect(res.body.error).toMatch(/ — the Jira writes stand — a session may have started; look for it in the dashboard before you start another$/);
+    expect(res.body.error).toHaveLength(res.body.error.indexOf(SPAWN_UNKNOWN_SUFFIX) + SPAWN_UNKNOWN_SUFFIX.length);
+    expect(jiraWritesStand(res.body.error)).toBe(true);
+    expect(writes()).toEqual(['PUT /issue/PAY-1/assignee', 'POST /issue/PAY-1/transitions']);
+
+    sent = stubDashboard();
+    expect((await post({ ...BODY, transitionId: null }).expect(409)).body).toEqual({ error: 'PAY-1 is starting' });
+    expect(sent.spawns).toEqual([]);
   });
 
   // The prompt carries no ticket text, so nothing is recomposed after the writes: the only issue read after them is the poller's splice, whose failure a write
@@ -1088,6 +1105,21 @@ describe('review', () => {
       sent = stubDashboard({ projectPaths: [MAIN, CLONE], spawn: { ok: false, status: 500, body: { error: 'boom' } } });
       await post(body()).expect(502);
       sent = stubDashboard({ projectPaths: [MAIN, CLONE] });
+      await post(body({ key: 'PAY-3' })).expect(200);
+      expect(sent.spawns).toHaveLength(1);
+    });
+
+    it('a spawn nobody knows the outcome of keeps the branch reserved for RUN_STALE_MS, against another key too (#877)', async () => {
+      sent = stubDashboard({ projectPaths: [MAIN, CLONE], spawn: { body: { ok: true } } });
+      const before = Date.now();
+      await post(body()).expect(502);
+      sent = stubDashboard({ projectPaths: [MAIN, CLONE] });
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(before + RUN_STALE_MS - 1);
+      expect((await post(body({ key: 'PAY-3' })).expect(409)).body).toEqual({ error: `a review is already starting on ${SOURCE}` });
+      expect(sent.spawns).toEqual([]);
+      clock.mockRestore();
+      const later = Date.now() + RUN_STALE_MS;
+      jest.spyOn(Date, 'now').mockReturnValue(later);
       await post(body({ key: 'PAY-3' })).expect(200);
       expect(sent.spawns).toHaveLength(1);
     });

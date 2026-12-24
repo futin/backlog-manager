@@ -123,7 +123,8 @@ export class RemoteRunsService {
     const repo = resolved.marker.repo;
     return claimsFor(Number(number[1]), this.poller.comments(repo), this.poller.writerLookup(repo)).map((c) => ({
       commentId: c.commentId,
-      host: c.record.host ?? null
+      host: c.record.host ?? null,
+      at: c.record.at
     }));
   }
 

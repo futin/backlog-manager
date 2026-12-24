@@ -54,6 +54,8 @@ let trackerPath: string;
 let spawned: string[];
 /** What the dashboard answers for one session's row — #227's stale probe is the one dispatch-route caller of it. `{}` is a row with no status. */
 let sessionRow: Record<string, unknown>;
+/** The body of the dashboard's 2xx to a spawn. One naming no session is an outcome nobody knows (#877). */
+let spawnAnswer: Record<string, unknown>;
 
 function project(name: string, marker?: string, items: Parameters<typeof makeProject>[1] = []): string {
   const root = makeProject(name, items, marker);
@@ -65,6 +67,7 @@ function project(name: string, marker?: string, items: Parameters<typeof makePro
 function stubDashboard(): void {
   spawned = [];
   sessionRow = {};
+  spawnAnswer = { sessionId: 'sess-1' };
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input);
     spawned.push(url);
@@ -83,7 +86,7 @@ function stubDashboard(): void {
                 ]
               }
             : url.endsWith('/api/spawn')
-              ? { sessionId: 'sess-1' }
+              ? spawnAnswer
               : { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' }
         )
     } as Response);
@@ -448,6 +451,25 @@ describe('dispatch over an item claim', () => {
     const res = await send().expect(409);
     expect(res.body.error).toBe("the board's own session sess-1 holds this item — Stop & release it first");
     expect(spawnedAny()).toBe(false);
+  });
+
+  /* #877 — the floor is read from the cache, and the cache can be behind the issue: right after a boot the comments are not in it yet, so an issue that was
+     claimed and released last week reads as never claimed. That old claim turning up on the next sweep is not the launch landing. */
+  it('a launch nobody can vouch for holds the item past an older claim the cache had not seen, and until a claim of its own', async () => {
+    spawnAnswer = { ok: true };
+    await send().expect(502);
+    spawnAnswer = { sessionId: 'sess-2' };
+
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    await claim({ session: 'last-week', at: old, heartbeat: old, released: { at: old, reason: 'done', by: 'last-week' } });
+    expect((await send().expect(409)).body).toEqual({ error: '#31 is already starting' });
+    expect(spawnedAny()).toBe(false);
+
+    const now = new Date().toISOString();
+    gh.claim(record({ session: 'sess-1', at: now, released: { at: now, reason: 'done', by: 'sess-1' } }), 31, 200);
+    await app.get(TrackerPollerService).tick();
+    app.get(TrackerPollerService).disarm();
+    await send().expect(201);
   });
 });
 

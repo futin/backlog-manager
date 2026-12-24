@@ -61,10 +61,14 @@ interface Entry {
   requestedAt: number;
 }
 
-/** One claim on an item as rule 1 reads it: the comment it lives in, and the host that wrote it (`null` when the claim recorded none). */
+/**
+ * One claim on an item as rule 1 reads it: the comment it lives in, and the host that wrote it (`null` when the claim recorded none). `at` is when the claim
+ * was made (`ClaimRecord.at`), which rule 1 does not read: it is another machine's clock there. Home's own item reservation does (`reserveItem`, #877).
+ */
 export interface ItemClaim {
   commentId: number;
   host: string | null;
+  at: string;
 }
 
 export interface RemoteStartingListInput {

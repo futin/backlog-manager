@@ -1559,6 +1559,13 @@ describe('jiraWritesStand', () => {
     expect(jiraWritesStand('transition: Jira refused it — the assign stands')).toBe(true);
   });
 
+  // #877: a spawn nobody knows the outcome of ends in advice, so the sentence the reader looks for is no longer the last one.
+  it('is true when the advice about a session that may have started follows it, and false for the advice alone', () => {
+    const advice = ' — a session may have started; look for it in the dashboard before you start another';
+    expect(jiraWritesStand(`spawn timed out — the Jira writes stand${advice}`)).toBe(true);
+    expect(jiraWritesStand(`spawn timed out${advice}`)).toBe(false);
+  });
+
   it('is false for a refusal before any write, however it is worded', () => {
     expect(jiraWritesStand('transition not offered')).toBe(false);
     expect(jiraWritesStand('PAY-131 already has a live Run session')).toBe(false);

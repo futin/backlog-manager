@@ -2619,7 +2619,10 @@ phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five cal
 
 Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
 that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
-while the call is still timing out. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the
+while the call is still timing out. Home's own item reservation asks two things more. The claim must also have been made since the launch, because the floor
+comes from the poller's cache, and right after a boot that cache holds no comments: an old claim arriving on the next sweep would read as the new session's.
+And an item whose next step has changed lets go too, because a files item has no claims, and a groom that did land would otherwise leave its own item refused
+for the whole wait. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the
 place to look, and the alternative was two sessions.
 
 The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's

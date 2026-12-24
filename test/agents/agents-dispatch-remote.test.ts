@@ -573,7 +573,7 @@ describe('RemoteStartingService', () => {
   const PRO = { id: 'Pro', host: 'pro-mac' };
   const T0 = Date.parse('2026-10-23T10:00:00.000Z');
   const none = { claimsOn: () => [], remoteRuns: [] };
-  const by = (host: string | null, commentId: number) => ({ commentId, host });
+  const by = (host: string | null, commentId: number) => ({ commentId, host, at: '2026-10-23T10:00:01.000Z' });
 
   it('an item entry: listed, blocks the item on any machine, and dies when a claim by its host above the floor is on the item', () => {
     const s = new RemoteStartingService();

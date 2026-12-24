@@ -44,6 +44,7 @@ import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
 import { RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import type { AgentAction } from '../../../shared/agent';
 import type { SyncInterval } from '../../../shared/types';
 import type {
   AgentDispatchRequest,
@@ -325,11 +326,15 @@ function itemSpawningKey(item: BacklogItem): string {
 
 /**
  * One item's launch, from the last awaiting check of `dispatch()` to its spawn's answer. `keptAt` is `null` while that spawn is in flight; a home spawn whose
- * outcome is unknown sets it, and the entry then stands for `RUN_STALE_MS` or until the item shows a claim above `floor`, the newest claim comment it carried
- * when the launch began.
+ * outcome is unknown sets it, and the entry then stands for `RUN_STALE_MS` or until the item shows that the session arrived (`launchLanded`).
  */
 interface ItemSpawning {
+  /** What the launch was for. An item whose next step is no longer this one has been worked since. */
+  action: AgentAction;
+  /** The newest claim comment the item carried when the launch began, as far as the cache knew. */
   floor: number;
+  /** When the launch began: epoch ms, floored to the second, since a claim's own stamp may carry no more than that. */
+  takenAt: number;
   keptAt: number | null;
 }
 
@@ -772,7 +777,7 @@ export class AgentsService {
     // #877 — the item's own reservation, taken with no `await` between the check inside `reserveItem` and its `set`, so of two launches that both cleared
     // everything above exactly one spawns. Every machine and both surfaces, because the item is what must not be worked twice. A capture neither takes nor
     // reads it: it files a NEW item and works on nothing this one's launch could collide with.
-    const reserved = action === 'capture' ? null : this.reserveItem(item);
+    const reserved = action === 'capture' ? null : this.reserveItem(item, action);
     try {
       // Proved last of the checks, and always asked of git — `main` included (`proveBaseBranch`, which says why `resolveBase`'s `'main'` carve-out is wrong
       // here). `item.projectPath` is the registry's own path for the project, resolved from the item, never from the body — and it is THIS machine's clone
@@ -832,20 +837,34 @@ export class AgentsService {
   /**
    * Takes `item`'s launch reservation or refuses with 409 `<id> is already starting`. Synchronous from the read to the `set`, which is the whole of what makes
    * it a lock. An entry kept past an unknown outcome is let go here, lazily: past `RUN_STALE_MS`, this app's one measure of "that session is not coming", or
-   * once the item carries a claim newer than the launch, since from then on the claim checks answer for it.
+   * once the item shows that the session did come.
    */
-  private reserveItem(item: BacklogItem): ItemSpawning {
+  private reserveItem(item: BacklogItem, action: AgentAction): ItemSpawning {
     const key = itemSpawningKey(item);
     const held = this.itemSpawning.get(key);
     if (held !== undefined) {
-      const over =
-        held.keptAt !== null &&
-        (Date.now() - held.keptAt >= RUN_STALE_MS || this.remoteRuns.claimsOn(item.projectPath, item.id).some((c) => c.commentId > held.floor));
+      const over = held.keptAt !== null && (Date.now() - held.keptAt >= RUN_STALE_MS || this.launchLanded(item, action, held));
       if (!over) throw new HttpException({ error: `${item.id} is already starting` }, 409);
     }
-    const taken: ItemSpawning = { floor: this.remoteRuns.claimFloor(item.projectPath, item.id), keptAt: null };
+    const taken: ItemSpawning = {
+      action,
+      floor: this.remoteRuns.claimFloor(item.projectPath, item.id),
+      takenAt: Math.floor(Date.now() / 1000) * 1000,
+      keptAt: null
+    };
     this.itemSpawning.set(key, taken);
     return taken;
+  }
+
+  /**
+   * Whether the item shows that the session of a launch nobody could vouch for did start, after which the ordinary checks answer for it. Two signs, because the
+   * two sources leave different ones. Either: the item's next step is no longer the one launched, which is all a files item can show (it has no claims), and
+   * what a groom that landed looks like. A tracker item: a claim newer than the launch, by comment id AND by the instant it was made. The id alone is not
+   * enough: the floor comes from the poller's cache, which has no comments yet right after a boot, and an old claim arriving later would then read as new.
+   */
+  private launchLanded(item: BacklogItem, action: AgentAction, held: ItemSpawning): boolean {
+    if (action !== held.action) return true;
+    return this.remoteRuns.claimsOn(item.projectPath, item.id).some((c) => c.commentId > held.floor && Date.parse(c.at) >= held.takenAt);
   }
 
   /**

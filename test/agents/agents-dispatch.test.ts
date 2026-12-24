@@ -486,6 +486,21 @@ describe('POST /api/agents/dispatch', () => {
       dash.answers.forEach((answer) => answer(true));
       expect((await Promise.all([groom, capture])).map((r) => r.status)).toEqual([201, 201]);
     });
+
+    /* A files item carries no claim, so nothing but age could end a reservation kept past an unknown outcome — and the groom that did start would leave its
+       own item refused for a quarter of an hour. What the file says IS the sign: once the groom has written the cause and the fix, the next step is an
+       execute, which the launch being waited for could never have been. */
+    it('a groom whose spawn timed out holds the item until the file shows the groom landed', async () => {
+      stubDashboard({ reject: SPAWN_TIMED_OUT });
+      await groomBug1().expect(502);
+      stubDashboard();
+      expect((await groomBug1().expect(409)).body).toEqual({ error: 'bug-1 is already starting' });
+      writeFileSync(
+        bugPath('bug-1-a-fresh-bug.md'),
+        item('bug-1', 'a fresh bug', '## Symptom\n\nx\n\n## Cause\n\nan off-by-one\n\n## Fix\n\ncount from zero\n')
+      );
+      await post({ ...good, itemPath: bugPath('bug-1-a-fresh-bug.md'), prompt: 'Execute bug-1.' }).expect(201);
+    });
   });
 
   it("refuses a groom request when the item's actual next step is capture", async () => {
