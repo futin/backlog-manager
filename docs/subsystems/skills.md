@@ -134,7 +134,7 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   the Run's choice against the fresh refs, enters or makes the tree at `<repo>/.worktrees/<branch with / as ->`, fast-forwards a clean tree with `--ff-only`,
   writes `.worktrees/` and `node_modules` to `info/exclude` and links `node_modules` for a tree it made, and prints one JSON line
   (`{ worktree, branch, created, notes }`). It never runs `--force`, `-D`, `prune` or `reset`. Exit `0`, `1` usage, or `4` — git refused, or a re-check
-  stopped the Run, and nothing changed save by a checkout killed at its 300 s limit, whose sentence names what it may have left — never `2`, `3`, `5` or `6`.
+  stopped the Run, and nothing changed save by a git killed at its limit from the checkout on, whose sentence names the tree it left — never `2`, `3`, `5` or `6`.
 - `skills/backlog-retro/tools/retro.mjs` — `backlog-retro`'s own CLI, and the only writer of `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`). It is the one
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside

@@ -113,7 +113,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `worktree` is an
   API call, a refused connection is exit `5` with a sentence naming the backlog-manager checkout (it runs in a mapped repository, where `pnpm run dev` means
   something else), and its other codes are `2` (a 4xx), `3` (a 5xx) and `6` (no answer within 90 s, `backlog.mjs`'s deadline). `worktree` makes no request — git
-  only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed), never `2`, `3`, `5` or `6`. Why:
+  only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, hit its time limit, or a re-check stopped the Run; nothing changed, save by a
+  git killed at its limit from the checkout on, whose sentence names the tree it left), never `2`, `3`, `5` or `6`. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The eleven write routes refuse a `files`
   project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs

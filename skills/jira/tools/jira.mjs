@@ -28,9 +28,9 @@
 // made) — never `--force`, `-D`, `prune`, `reset` or a merge that is not `--ff-only`, the rule `orchestrate.mjs` keeps for its own worktrees.
 //
 // Exit codes (spec §9): `0` success, `1` usage (including a key that is not one — nothing is sent), `2` a 4xx the server answered, `3` a 5xx (or a 2xx
-// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running, `6` the API took the request
-// and did not answer within the deadline (90 s, `BM_API_TIMEOUT_MS`). `worktree` exits only `0`, `1` or `4`: it makes no request, so the request codes
-// cannot arise.
+// whose body cannot be read), `4` (`worktree` only) git refused, a git command hit its time limit or a re-check stopped the Run — nothing changed unless the
+// sentence says so, `5` the stack is not running, `6` the API took the request and did not answer within the deadline (90 s, `BM_API_TIMEOUT_MS`).
+// `worktree` exits only `0`, `1` or `4`: it makes no request, so the request codes cannot arise.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -665,7 +665,8 @@ function stop(message) {
 
 /**
  * Steps 2–10. The order is the contract: every re-check (step 4) runs before any tree is made (step 6), which is what lets every exit 4 promise that
- * nothing was created — the fetch alone has moved anything, and only remote-tracking refs. The one exception is step 6 itself hitting its limit (#913).
+ * nothing was created — the fetch alone has moved anything, and only remote-tracking refs. The exceptions are a git that hits its limit from step 6 on
+ * (#913) and a tree step 9 finds on another branch, and each of those sentences names the tree it leaves.
  */
 function cutOrEnter({ key, repo, mode, branch, base }) {
   const notes = []
@@ -798,6 +799,16 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
       return 0
     }
   }
+  // What a fast-forward killed at its limit left. Git writes the files, moves HEAD, then runs `post-merge`, so the kill can land on either side of the move:
+  // a clean tree is whole, and HEAD says which side it is on. Anything else is a tree with part of origin's changes in it, which nobody must work on.
+  const fastForwardLanded = () => {
+    const [status, at, wanted] = [gitOrSaid(tree, 'status', '--porcelain'), gitOrSaid(tree, 'rev-parse', 'HEAD'), gitOrSaid(tree, 'rev-parse', remoteRef)]
+    if (status.ok && status.stdout.trim() === '' && at.ok && wanted.ok) return at.stdout === wanted.stdout
+    throw stop(
+      `the fast-forward of ${branch} to origin/${branch} did not finish within ${duration(worktreeTimeoutMs())} — a post-merge hook or a smudge filter ` +
+        `(git-lfs) is stalled; ${tree} may hold part of origin's changes — look at it before anything is committed there, then Start again`,
+    )
+  }
   const behind = behindOrigin()
   if (behind > 0) {
     const status = gitOrSaid(tree, 'status', '--porcelain')
@@ -805,8 +816,10 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
       notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
     } else {
       const merged = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
-      const plural = behind === 1 ? '' : 's'
-      notes.push(merged.ok ? `fast-forwarded ${behind} commit${plural}` : `behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
+      const done = `fast-forwarded ${behind} commit${behind === 1 ? '' : 's'}`
+      if (merged.ok) notes.push(done)
+      else if (merged.timeoutMessage !== undefined && fastForwardLanded()) notes.push(`${done}, but ${merged.timeoutMessage}`)
+      else notes.push(`behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
     }
   }
 
@@ -832,11 +845,11 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
     }
   }
 
-  // 9. The tree must be on the branch, asked from inside it — the session will work there and nowhere else.
+  // 9. The tree must be on the branch, asked from inside it — the session will work there and nowhere else. The tree exists by now, and in the `new` and
+  // `tracked` cases so does a branch this command made, so both sentences name the tree and the retry is Continue: New would refuse the branch as taken.
   const head = gitOrSaid(tree, 'rev-parse', '--abbrev-ref', 'HEAD')
-  if (!head.ok || head.stdout.trim() !== branch) {
-    throw stop(`the worktree is on ${head.ok ? head.stdout.trim() : `nothing git can name (${gitSaid(head)})`}, not ${branch}`)
-  }
+  if (!head.ok) throw stop(`git could not say which branch the worktree ${tree} is on (${gitSaid(head)}) — it was left there; Start again with Continue`)
+  if (head.stdout.trim() !== branch) throw stop(`the worktree is on ${head.stdout.trim()}, not ${branch} — it was left at ${tree}`)
 
   // 10. The path in git's own form — its realpath — whichever way the tree was found or made, so the one path the prompt calls authoritative has one
   // spelling: `entered` reads it from `worktree list`, which prints realpaths, and a created tree is resolved to match.

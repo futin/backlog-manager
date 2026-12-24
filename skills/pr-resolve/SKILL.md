@@ -105,6 +105,8 @@ cd '<root>' && node "${CLAUDE_PLUGIN_ROOT}/skills/pr-resolve/tools/pr-resolve.mj
 cd '<root>' && node "${CLAUDE_PLUGIN_ROOT}/skills/pr-resolve/tools/pr-resolve.mjs" lock take '<owner>/<repo>#<N>' [--reclaim <sessionId>]
 ```
 
+Make this call with the Bash tool's `timeout: 600000`: removing what a dead resolve left may take up to 300 s, and the default cuts the call off at 120 s.
+
 The lock lives outside the trees, at `lockFile`, so nothing a merge stages can ever pick it up, and it is taken with an exclusive create — of two sessions
 exactly one wins. A lock that already exists is stale when it is older than 3 hours, or when `--reclaim` names exactly the session it records; the tool claims a
 stale lock atomically, removes both trees the dead resolve left (`git worktree remove --force`, `git worktree prune`) and takes the lock fresh.
@@ -114,6 +116,8 @@ stale lock atomically, removes both trees the dead resolve left (`git worktree r
   step 8.**
 - **Exit `3`** prints `{ taken: false, reason }` — a live lock, or a stale-claim race this session lost. That is a **lock stop**: the final message ends
   `pr-resolve: stopped — another resolve of #<N> is running` and nothing else happens — no outcome file, no comment, nothing removed.
+- **A call the Bash tool cut off** printed nothing and may hold the lock: stop as below, but run step 8's `lock release` first — it drops only a lock this
+  session holds.
 - **Any other exit** took no lock: a stop the way step 1's after-read stops are — outcome file `stopped` with the stderr line as the reason, final message, no
   comment, no `lock release`.
 

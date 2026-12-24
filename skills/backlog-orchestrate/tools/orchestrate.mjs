@@ -3196,10 +3196,22 @@ function itemHasPhaseMarker(absPath) {
 // whether the worktree directory itself still exists on disk.
 //
 // A `show-ref` that hits its limit THROWS (#913) rather than answering `false`: every caller acts on "no such branch" — `init` refuses a base, `leftover`
-// calls an item new, `cleanup` calls a branch deleted — and a stalled git has said none of that.
+// calls an item new, `cleanup` calls a branch deleted — and a stalled git has said none of that. One that was killed by something else, or never
+// started, has said none of it either: it has no exit status, and throws as well.
 function branchExists(projectRoot, branch) {
   if (!branch) return false;
-  return runBounded('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { timeout: localTimeoutMs() }).status === 0;
+  const asked = runBounded('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], {
+    encoding: 'utf8',
+    timeout: localTimeoutMs()
+  });
+  if (asked.status === null) throw new OrchestrateError(`git could not say whether ${branch} exists (${unansweredBy(asked)})`, 1);
+  return asked.status === 0;
+}
+
+// Why a git that gave no usable answer gave none: its own first line, else the spawn error, the signal, or the exit code.
+function unansweredBy(result) {
+  const said = (result.stderr || '').split('\n').find((l) => l.trim() !== '');
+  return said ?? result.error?.message ?? (result.signal ? `git was killed by ${result.signal}` : `git exited ${result.status}`);
 }
 
 // task-44: the checks a run-scoped base must pass, in this order, before
@@ -5033,10 +5045,12 @@ export function finishFailedDelete(target) {
 
 // Whether `branch` is reachable from `base`, asked of `tree`. Used only to read a `branch -d` refusal: from the base tree it is
 // real evidence of a missing merge, and from anywhere else evidence only of a misaimed command, so the answer is reported and the
-// body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line.
+// body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line. A git that did not list anything throws:
+// `false` tells the driver the merge is missing, and only a list without the branch in it says that.
 function branchMergedInto(tree, base, branch) {
   const listed = runBounded('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8', timeout: localTimeoutMs() });
-  return listed.status === 0 && listed.stdout.split('\n').some((line) => line.trim() === branch);
+  if (listed.status !== 0) throw new OrchestrateError(`git could not say whether ${branch} is merged into ${base} (${unansweredBy(listed)})`, 1);
+  return listed.stdout.split('\n').some((line) => line.trim() === branch);
 }
 
 const RUNNER_FIX_SKILL = 'skills/backlog-orchestrate/SKILL.md';
@@ -5096,8 +5110,17 @@ function cmdCleanup(argv) {
   // park here would tell the board an item that merged did not. What differs between the outcomes is only whether a human is paged.
   let removeSettled = true;
   if (kind === 'ok' || alreadyGone || (timedOut && !fs.existsSync(target))) {
-    // A remove killed at its limit with the directory already gone did what was asked of it, and nobody is paged for that (#913).
+    // A remove killed at its limit with the directory already gone did what was asked of it, and nobody is paged for that (#913). Git deletes the directory
+    // before its own record of the tree, though, and a record left behind holds the branch and the path. A second plain remove clears exactly that record;
+    // if it does not, the driver is told, because on the branch path nothing later in this command would run into it.
     result.removed = 'ok';
+    if (timedOut) {
+      const again = runBounded('git', ['-C', root, 'worktree', 'remove', target], { encoding: 'utf8', timeout: localTimeoutMs(), timeoutAsResult: true });
+      const cleared = again.timeoutMessage === undefined && (again.status === 0 || /is not a working tree/.test(again.stderr || ''));
+      if (!cleared) {
+        result.gitError = `the directory is gone, but git may still list the worktree ${target} (${again.timeoutMessage ?? unansweredBy(again)})`;
+      }
+    }
   } else if (timedOut) {
     // Killed part-way, so the directory may be half deleted. It is NOT finished with `rm`, as 'failed-delete' is: that licence is git's own word that its
     // clean check passed, and a kill says nothing about how far git had got.
@@ -5147,13 +5170,20 @@ function cmdCleanup(argv) {
           // A refusal carries information only about the tree it ran in, and this one ran in the base tree: `--merged` settles
           // whether the merge is real. git's own text rides beside it, never in a string the body puts on a command line.
           result.branchError = (deleted.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git branch -d exited ${deleted.status}`;
-          result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
+          try {
+            result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
+          } catch (e) {
+            // The refusal stands and the question it raises is still open, so it gets a field of its own: written over `branchError`, this would read as
+            // the case below, where nothing was refused and the driver carries on.
+            if (!(e instanceof OrchestrateError)) throw e;
+            result.branchMergeUnknown = e.message;
+          }
         }
       }
     } catch (e) {
-      // The worktree is already dealt with, so a git that stalls here is reported beside that rather than instead of it. `branchMergedIntoBase` stays off
-      // the result: its `false` tells the driver to stop, and a stalled git has not said it.
-      if (e.timedOut !== true) throw e;
+      // The worktree is already dealt with, so a git that gives no answer here is reported beside that rather than instead of it. `branchMergedIntoBase`
+      // stays off the result: its `false` tells the driver to stop, and nothing here has said it.
+      if (!(e instanceof OrchestrateError)) throw e;
       result.branchError = e.message;
     }
   }

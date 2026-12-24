@@ -1143,6 +1143,65 @@ test('worktree: a hanging post-checkout hook is cut off at the limit — exit 4 
   assert.match(out.stderr, /git worktree remove --force/)
 })
 
+/** `PATH` with a git whose calls matching `pattern` (a shell `case` glob over the argument line) run `script`; every other call is the real git. */
+function gitThat(fx, pattern, script) {
+  const bin = path.join(fx.root, 'git-bin')
+  fs.mkdirSync(bin)
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in ${pattern}) ${script} ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}` }
+}
+
+/** A Continue branch whose local copy, in no tree yet, is one commit behind origin's. */
+function behindByOne(fx, branch) {
+  pushCommits(fx, branch, 1, 'main')
+  localFromOrigin(fx, branch)
+  pushCommits(fx, branch, 1)
+}
+
+// A killed fast-forward got no answer, so the note comes from the tree: git moves HEAD before it runs post-merge, and writes files before it moves HEAD.
+test('worktree: a fast-forward killed in its post-merge hook is reported as landed, because HEAD says so', () => {
+  const fx = wtFixture()
+  behindByOne(fx, 'TIMIFY-123-landed')
+  fs.writeFileSync(path.join(fx.repo, '.git', 'hooks', 'post-merge'), '#!/bin/sh\nexec >/dev/null 2>&1\nexec sleep 20\n', { mode: 0o755 })
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-landed'), { BM_WORKTREE_TIMEOUT_MS: '3000' })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(out.json.notes.length, 1, out.json.notes.join(' | '))
+  assert.match(out.json.notes[0], /^fast-forwarded 1 commit, but git .*merge --ff-only.* did not finish within 3 s$/)
+  assert.equal(git(out.json.worktree, 'rev-parse', 'HEAD'), git(fx.repo, 'rev-parse', 'origin/TIMIFY-123-landed'))
+})
+
+test('worktree: a fast-forward killed before it changed anything is reported as not done', () => {
+  const fx = wtFixture()
+  behindByOne(fx, 'TIMIFY-123-idle')
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-idle'), { ...gitThat(fx, '*"merge --ff-only"*', 'exec sleep 30'), BM_WORKTREE_TIMEOUT_MS: '3000' })
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.json.notes.join(' | '), /^behind origin by 1, not fast-forwarded: git .* did not finish within 3 s$/)
+})
+
+test('worktree: a fast-forward killed with files half written stops the Run, naming the tree', () => {
+  const fx = wtFixture()
+  behindByOne(fx, 'TIMIFY-123-half')
+  const env = gitThat(fx, '*"merge --ff-only"*', 'echo half > "$2/half.txt"; exec sleep 30')
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-half'), { ...env, BM_WORKTREE_TIMEOUT_MS: '3000' })
+  assert.equal(out.status, 4, out.stdout)
+  assert.equal(out.stdout, '')
+  assert.match(out.stderr, /the fast-forward of TIMIFY-123-half to origin\/TIMIFY-123-half did not finish within 3 s/)
+  assert.ok(out.stderr.includes(path.join('.worktrees', 'TIMIFY-123-half')), out.stderr)
+})
+
+test('worktree: a git that stalls once the tree is made exits 4 naming the tree it left and the mode that enters it', () => {
+  const fx = wtFixture()
+  const env = { ...gitThat(fx, '*"--abbrev-ref HEAD"*', 'exec sleep 30'), BM_LOCAL_TIMEOUT_MS: '5000' }
+  const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-late', 'main'), env)
+  assert.equal(out.status, 4, out.stdout)
+  assert.match(out.stderr, /which branch the worktree .*TIMIFY-123-late is on \(.*did not finish within 5 s\) — it was left there; Start again with Continue/)
+  // The advice holds: Continue enters the tree this Run left.
+  const again = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-late'))
+  assert.equal(again.status, 0, again.stderr)
+  assert.equal(again.json.created, 'entered')
+})
+
 test('worktree: the fetch runs ssh with BatchMode=yes unless GIT_SSH_COMMAND, GIT_SSH or core.sshCommand already says how', () => {
   const fx = wtFixture()
   git(fx.repo, 'remote', 'set-url', 'origin', 'ssh://example.invalid/origin.git')

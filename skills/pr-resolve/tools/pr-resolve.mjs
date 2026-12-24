@@ -47,7 +47,8 @@ function target(arg) {
   return t;
 }
 
-// 300 s for a worktree delete, which can be a whole checkout on a slow disk (#913) — `orchestrate.mjs`'s number for the same command.
+// 300 s for the whole clean-up, whose deletes can each be a checkout on a slow disk (#913). One budget for its three git calls rather than one each, because
+// the Bash call that runs `lock take` ends at 600 s at the most, and a report nobody reads is no report.
 // `BM_WORKTREE_TIMEOUT_MS` shortens it for the tests, read per call and ignored unless it is a positive integer.
 const WORKTREE_TIMEOUT_MS = 300_000;
 
@@ -72,10 +73,13 @@ export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = 
   throw Object.assign(new Error(timeoutMessage), { timedOut: true });
 }
 
-// One `git worktree` write: `null` when it worked, else what to report — git's own words, or that it hit its limit.
-function worktreeGit(...args) {
-  const r = runBounded('git', ['worktree', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: worktreeTimeoutMs(), timeoutAsResult: true });
-  if (r.timeoutMessage !== undefined) return r.timeoutMessage;
+// One `git worktree` write: `null` when it worked, else what to report — git's own words, or that the clean-up's time ran out in it or before it.
+function worktreeGit(deadline, ...args) {
+  const outOfTime = (what) => `git worktree ${args.join(' ')} ${what}: the clean-up has ${worktreeTimeoutMs()} ms in all`;
+  const left = deadline - Date.now();
+  if (left <= 0) return outOfTime('was not run');
+  const r = runBounded('git', ['worktree', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: left, timeoutAsResult: true });
+  if (r.timeoutMessage !== undefined) return outOfTime('did not finish');
   if (!r.error && r.status === 0) return null;
   return String(r.stderr || r.error?.message || `git worktree ${args[0]} exited ${r.status}`).trim();
 }
@@ -83,12 +87,13 @@ function worktreeGit(...args) {
 // Removes the trees a killed resolve left, so the successor starts clean. Errors are reported, never fatal: a tree that is already gone is the common case, and
 // the lock is taken by now, so one that hangs costs its limit and a line in `cleanup`, never the lock.
 function cleanup(p) {
+  const deadline = Date.now() + worktreeTimeoutMs();
   const messages = [];
   for (const tree of [p.tree, p.baseTree]) {
     if (!fs.existsSync(tree)) continue;
-    messages.push(worktreeGit('remove', '--force', tree));
+    messages.push(worktreeGit(deadline, 'remove', '--force', tree));
   }
-  messages.push(worktreeGit('prune'));
+  messages.push(worktreeGit(deadline, 'prune'));
   return messages.filter((message) => message !== null);
 }
 

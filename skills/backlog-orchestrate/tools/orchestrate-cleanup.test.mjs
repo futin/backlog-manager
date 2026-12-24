@@ -435,23 +435,30 @@ test('cleanup 13: a timed-out worktree remove — stage still merged, flagged na
   assert.ok(attention[0].detail.startsWith(`merged; removing worktree ${tree} did not finish within 300 ms and it may be half deleted`), attention[0].detail);
 });
 
+/** `PATH` with a git whose FIRST `worktree remove` runs `script` instead; every other call, a second remove included, is the real git. */
+function removeOnce(home, script) {
+  const bin = path.join(home, 'remove-once');
+  const seen = path.join(home, 'remove-seen');
+  fs.mkdirSync(bin);
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  const arm = `*"worktree remove"*) if [ ! -e '${seen}' ]; then : > '${seen}'; ${script(real)}; fi ;;`;
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in ${arm} esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  return `${bin}${path.delimiter}${process.env.PATH}`;
+}
+
 test('cleanup 13b: a worktree remove that times out after its directory is gone pages nobody (#913)', (t) => {
   const fx = mergedFixture(t);
   const tree = path.join(fx.project, '.worktrees', CL_ID);
-  const bin = path.join(fx.home, 'late');
-  fs.mkdirSync(bin);
-  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
   // Does the work, then does not exit — a hung filesystem flush, seen from outside. `waited` is written only if nobody cut it off.
   const waited = path.join(fx.home, 'waited');
-  const script = `#!/bin/sh\ncase "$*" in *"worktree remove"*) '${real}' "$@"; sleep 20; : > '${waited}'; exit 0 ;; esac\nexec '${real}' "$@"\n`;
-  fs.writeFileSync(path.join(bin, 'git'), script, { mode: 0o755 });
-  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_WORKTREE_TIMEOUT_MS: '5000' };
+  const PATH = removeOnce(fx.home, (real) => `'${real}' "$@"; sleep 20; : > '${waited}'; exit 0`);
 
-  const out = cleanupOut(runWith(env, fx.project, fx.home, 'cleanup', CL_ID));
+  const out = cleanupOut(runWith({ PATH, BM_WORKTREE_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'cleanup', CL_ID));
 
   assert.equal(fs.existsSync(waited), false, 'cleanup waited the stalled remove out');
   assert.equal(fs.existsSync(tree), false);
   assert.equal(out.removed, 'ok');
+  assert.equal('gitError' in out, false, 'git had dropped its record too, so there is nothing to report');
   assert.equal(out.branchDeleted, true);
   assert.deepEqual(readRunJson(fx).attention, []);
 });
@@ -466,6 +473,61 @@ test('cleanup 13c: a timed-out show-ref is reported as unanswered, never as a br
   assert.equal(out.branchDeleted, false, 'a stalled show-ref read as "no such branch"');
   assert.match(out.branchError, /show-ref .* did not finish within 5 s$/);
   assert.equal('branchMergedIntoBase' in out, false, 'its `false` would stop the run over a git that said nothing');
+  assert.equal('branchMergeUnknown' in out, false, 'nothing was refused, so nothing questions the merge');
+});
+
+// Git deletes the directory first and its record of the tree second, so a kill can fall between the two. The record still holds the branch and the path.
+test('cleanup 13d: a remove killed between the directory and the record — the record is cleared and the branch goes (#913)', (t) => {
+  const fx = mergedFixture(t);
+  const tree = path.join(fx.project, '.worktrees', CL_ID);
+  const PATH = removeOnce(fx.home, () => `rm -rf '${tree}'; exec sleep 30`);
+
+  const out = cleanupOut(runWith({ PATH, BM_WORKTREE_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'cleanup', CL_ID));
+
+  assert.equal(out.removed, 'ok');
+  assert.equal('gitError' in out, false);
+  assert.equal(out.branchDeleted, true, out.branchError);
+  assert.ok(!treeListing(fx.project).some((p) => p.endsWith(`/.worktrees/${CL_ID}`)), 'the stale record still holds the path');
+});
+
+test('cleanup 13e: a record that cannot be cleared is reported on the branch path too, where nothing else would show it (#913)', (t) => {
+  const fx = mergeCheckFixture(t);
+  assert.equal(run(fx.project, fx.home, 'stage', CL_ID, 'branched').status, 0);
+  const tree = path.join(fx.project, '.worktrees', CL_ID);
+  // A locked worktree is one a plain remove refuses, whether or not its directory is there.
+  const PATH = removeOnce(fx.home, (real) => `'${real}' -C '${fx.project}' worktree lock '${tree}'; rm -rf '${tree}'; exec sleep 30`);
+
+  const out = cleanupOut(runWith({ PATH, BM_WORKTREE_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'cleanup', CL_ID));
+
+  assert.equal(out.removed, 'ok');
+  assert.match(out.gitError, /^the directory is gone, but git may still list the worktree .*locked/);
+  assert.deepEqual(readRunJson(fx).attention, [], 'the directory is gone, so nobody is paged');
+});
+
+test('cleanup 13f: a refused delete whose --merged check stalls keeps the refusal and says the merge is unknown (#913)', (t) => {
+  const fx = mergedFixture(t, { merge: false });
+  const PATH = stallingPath(fx.home, 'git', '*"branch --merged"*');
+
+  const out = cleanupOut(runWith({ PATH, BM_LOCAL_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'cleanup', CL_ID));
+
+  assert.equal(out.branchDeleted, false);
+  assert.match(out.branchError, /not fully merged/, 'the timeout was written over the refusal, which reads as "carry on"');
+  assert.match(out.branchMergeUnknown, /branch --merged .* did not finish within 5 s$/);
+  assert.equal('branchMergedIntoBase' in out, false);
+});
+
+test('cleanup 13g: a show-ref killed by something else is no answer either, never a branch already gone (#913)', (t) => {
+  const fx = mergedFixture(t);
+  const bin = path.join(fx.home, 'killed');
+  fs.mkdirSync(bin);
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *show-ref*) kill -KILL $$ ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+
+  const out = cleanupOut(runWith({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }, fx.project, fx.home, 'cleanup', CL_ID));
+
+  assert.equal(out.branchDeleted, false, 'a killed show-ref read as "no such branch"');
+  assert.equal(out.branchError, `git could not say whether backlog/${CL_ID} exists (git was killed by SIGKILL)`);
+  assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
 });
 
 test('cleanup never forces a removal and never merges or pushes — the tool runs no `--force`, `git merge` or `git push` of its own on this path', () => {

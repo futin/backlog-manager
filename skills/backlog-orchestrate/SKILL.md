@@ -550,6 +550,8 @@ For `none` and `reattach`, create it:
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" worktree <id>
 ```
 
+Run it with the Bash tool's `timeout: 600000`: the checkout may take up to 300 s, and the default cuts the call off at 120 s.
+
 It re-runs the probe itself and refuses (exit `1`, nothing changed) on any other verdict. Otherwise it creates `.worktrees/<id>` — on a new `backlog/<id>` cut
 from the run's base branch (§2, `main` unless the run was started with `--base`) for `none`, on the existing branch for `reattach` — and prints `{ worktree,
 branch, created }`: `worktree` is absolute, and `created` is `"new"` or `"reattached"`. The main working tree is never touched by this, and a dirty main tree
@@ -1138,14 +1140,15 @@ Tracker: `references/tracker.md` §9, _the push and its three outcomes_, has eac
 `cleanup <id>` runs after the stage (and, in a tracker project, after the push) in both modes. It removes the item's worktree with a plain `git worktree remove`
 — **never `--force`**: the one state `--force` would work in, a tree holding something never committed, is the one state it must never be used in — and on the
 merge path only it then deletes `backlog/<id>` with `branch -d` from the base tree and reads the merge commit there for the runner-fix pickup below. It prints
-`{ removed, branchDeleted, branchMergedIntoBase?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or `branched`, or that no
-`merge-check` recorded a base tree, and nothing was changed.
+`{ removed, branchDeleted, branchMergedIntoBase?, branchMergeUnknown?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or
+`branched`, or that no `merge-check` recorded a base tree, and nothing was changed. Run it with the Bash tool's `timeout: 600000` in both modes: deleting a
+checkout may take up to 300 s, and the default cuts the call off at 120 s, before it can print any of this.
 
 **The item stays `merged` whatever `removed` says.** The `stage` above landed and was true — the branch is in the base — so never re-stage it to `parked`:
 `removed` only says whether a human is paged.
 
 - **`ok`** or **`deleted`** — nothing further, and say nothing about it. `deleted` is a delete git began and could not finish, which `cleanup` finished and
-  checked; nothing here needs a human.
+  checked; nothing here needs a human. A `gitError` beside `ok` says git may still list a worktree whose directory is gone: name it in the final report.
 - **`leftovers`** — something never committed sat in the worktree. `cleanup` recorded the `parked` attention entry and left the directory and the branch alone;
   a human deletes it after looking. Carry on to the next item.
 - **`failed`** — the worktree could not be removed, or the removal hit its limit and may have left half a directory. `cleanup` recorded the `parked` attention
@@ -1153,8 +1156,10 @@ merge path only it then deletes `backlog/<id>` with `branch -d` from the base tr
 
 `branch -d` runs in the base tree, never `$PWD`: a refusal says something only about the tree it ran in. When `branchDeleted` is `false` and `branchMergedIntoBase`
 is present, `false` means the merge you think happened did not — stop and understand that before the next item builds on a base you may have misread — and
-`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). A `branchError`
-with no `branchMergedIntoBase` is a git that did not answer in time: the merge is not in question, so carry on. The general rule:
+`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9).
+`branchMergeUnknown` means git refused the delete and then could not answer that question: run `git -C "<base tree>" branch --merged <base>` yourself and read
+it the same way before the next item. A `branchError` with neither field is a git that never answered the delete: nothing puts the merge in question, so carry
+on. The general rule:
 every cleanup command that follows a merge belongs in the tree that merge happened in.
 
 Then the next item starts from the updated `<base>`, so later items build on earlier ones. On a `--base` run that is the whole point: item by item, a phased

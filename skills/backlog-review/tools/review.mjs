@@ -801,7 +801,7 @@ function scopeCommand(args) {
 //
 // Reads the group reports the reviewers wrote and answers three questions the caller must not guess at: was every reviewable file covered, what is the
 // verdict, and what is still open. It writes the merged report, the findings file `scope --previous` reads, and — only when coverage is complete — the
-// branch's state. Exit 0 for every verdict; 1 only for bad arguments or an unreadable manifest.
+// branch's state. Exit 0 for every verdict; 1 only for bad arguments, an unreadable manifest, or a git that did not answer within its limit.
 //
 // The check pass (#558): stdout's `check` lists this run's fresh code-located Critical/Important findings, the procedure dispatches one
 // `backlog-finding-checker` per id, and a second `merge` with the same arguments plus `--checks` demotes every finding a checker refuted to Minor — so one

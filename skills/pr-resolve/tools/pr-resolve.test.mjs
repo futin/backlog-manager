@@ -290,6 +290,7 @@ test('CLI lock take on a recovered lock: a hanging worktree remove is cut off an
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
   const p = paths(repo, home, parseTarget('acme/web#12'));
   git(repo, 'worktree', 'add', '-q', p.tree, '-b', 'pr-resolve-12');
+  git(repo, 'worktree', 'add', '-q', '--detach', p.baseTree);
   fs.mkdirSync(path.dirname(p.lockFile), { recursive: true });
   fs.writeFileSync(p.lockFile, JSON.stringify({ sessionId: 's1', at: new Date(Date.now() - H - 60_000).toISOString() }));
   const bin = path.join(home, 'bin');
@@ -304,8 +305,12 @@ test('CLI lock take on a recovered lock: a hanging worktree remove is cut off an
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   assert.equal(out.taken, true);
-  assert.equal(out.cleanup.length, 1, JSON.stringify(out.cleanup));
-  assert.match(out.cleanup[0], /worktree remove .* did not finish within 5 s/);
+  // One budget for the whole clean-up, shorter than the longest Bash call: the stalled delete spent it, so the calls after it report that instead of running.
+  assert.deepEqual(out.cleanup, [
+    `git worktree remove --force ${p.tree} did not finish: the clean-up has 5000 ms in all`,
+    `git worktree remove --force ${p.baseTree} was not run: the clean-up has 5000 ms in all`,
+    'git worktree prune was not run: the clean-up has 5000 ms in all'
+  ]);
   assert.equal(JSON.parse(fs.readFileSync(p.lockFile, 'utf8')).sessionId, 's2');
 });
 

@@ -96,6 +96,9 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/jira/tools/jira.mjs" worktree PAY-131 --repo 
 node "${CLAUDE_PLUGIN_ROOT}/skills/jira/tools/jira.mjs" worktree PAY-131 --repo /abs/path/to/repo --mode continue --branch pay-131-fix-login
 ```
 
+Run it with the Bash tool's `timeout: 600000`: a checkout may take up to 300 s, and the tool's default cuts the call off at 120 s, before it can print anything.
+A call that was cut off all the same may have left a tree or a branch: report that and stop.
+
 `jira.mjs worktree` makes or enters the ticket's git worktree in a mapped repo. It is git only — no request, no Jira call — so it works with the stack down.
 `--repo` must be the repository's top level; `--mode new` cuts `--branch` from `--base` (required), `--mode continue` takes an existing branch and no
 `--base`. In order, it:
@@ -121,8 +124,9 @@ planned without stopping the run; report each one. A fast-forward reads `fast-fo
 
 It never runs `--force`, `-D`, `prune` or `reset`, and never merges except `--ff-only`. A refusal is exit `4` with one sentence — `PAY-131-x exists — Start
 again with Continue`, `… is checked out in the mapped checkout … — a worktree cannot take it`, `… has diverged from origin/… — never reset, never merged` —
-and nothing was changed: report it and stop, never pick another branch. One refusal is different: a checkout that did not finish within 300 s may have left a
-partial tree and a new branch. Its sentence names the directory and how to remove it, which is the person's to do, never yours.
+and nothing was changed: report it and stop, never pick another branch. A refusal that names a worktree it left is different: a checkout that did not finish
+within 300 s may have left a partial tree and a new branch, a fast-forward cut off the same way may have left part of `origin`'s changes in the tree, and a git
+that stalled after that left the tree as it was made. Report the sentence; looking at the tree and removing it are the person's to do, never yours.
 
 ## Exit codes
 

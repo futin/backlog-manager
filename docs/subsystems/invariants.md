@@ -949,7 +949,7 @@ The leftover branch was the small half. The large half was the sentence attached
 wrong in the direction that stops a healthy run, on every item of every `--base` run, since a driver that believes the merge failed has every reason to
 re-merge or park an item already in the base. So the reading is now stated against the tree: a refusal **from the base tree** is real evidence of a missing
 merge, a refusal from anywhere else is evidence only of a misaimed command, and `git branch --merged <base> | grep backlog/<id>` settles which before either is
-believed — `cleanup` asks it on every refusal and reports the answer as `branchMergedIntoBase`.
+believed — `cleanup` asks it on every refusal and reports the answer as `branchMergedIntoBase`, or `branchMergeUnknown` when git gave none.
 
 **The line between the two kinds of command is whether it DEPENDS on the HEAD of the tree it runs in — never whether it names it.** `branch -d` is the
 counterexample that decides the wording, and it is the very command this bug is about: it contains no `HEAD` anywhere and is entirely HEAD-relative, because
@@ -3477,6 +3477,9 @@ and reads `timeoutMessage` before `status`. What each caller does follows from t
   a person to commit `backlog/`, which may already be done.
 - **`cleanup` and `abort`** never finish a killed `worktree remove` with `rm`. That licence is git's own report that its clean check passed, and a kill says
   nothing about how far git had got. `abort` writes the item down and carries on, so one stalled removal does not cost the other items their teardown.
+- **`jira.mjs worktree`** reads the tree again after a killed fast-forward, because git moves `HEAD` before it runs `post-merge`: a clean tree is whole and
+  `HEAD` says whether the commits landed, and any other tree ends the Run instead of being handed to a session.
+- **`pr-resolve.mjs lock take`** gives its whole clean-up one 300 s budget, because the limit has to be shorter than the 600 s its own caller can wait.
 - **`tick.mjs decide`** ends in exit `2` before it takes its lock. `record` is the opposite case: it is the only thing that releases the lock, so a git that
   stalls over the content hash costs the hash and not the record.
 - **`drift`** answers `unknown`, which already means "check every step of the plan".
@@ -5416,10 +5419,11 @@ it names the backlog-manager checkout the two commands belong to.
 **`jira.mjs worktree` is the one exception** (Jira repo/branch, spec §6). It makes no API call at all — it is git only (`fetch`, `worktree add`, a
 `merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
 codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
-it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed. The exception is
-the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first git-writing
-command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`, no merge
-but `--ff-only`.
+it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed. A git killed at its
+time limit is a `4` too, and from the checkout on it does leave something: a partial tree, perhaps with its new branch, or a tree with part of `origin`'s
+changes in it, which its sentence names. The stack exception is the command's, not the tool's: every other `jira.mjs` command still needs the stack and still
+says so with `5`. It is also the tool's first git-writing command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does:
+no `--force`, no `-D`, no `prune`, no `reset`, no merge but `--ff-only`.
 
 **`review <id> on|off` is a plain tracker verb, not an exception.** It sets the `in-review` label through `POST /api/items/review`: API only, exit `5` with the
 stack down, and refused in a files project, which has no label to carry. There is no local-file verb left in `backlog.mjs` — `config`, which read and wrote a
