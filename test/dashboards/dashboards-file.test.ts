@@ -24,6 +24,7 @@ describe('dashboardsFile / tokenVar', () => {
   it('tokenVar uppercases the name', () => {
     expect(tokenVar('Pro')).toBe('BM_AGENTS_TOKEN_PRO');
     expect(tokenVar('studio2')).toBe('BM_AGENTS_TOKEN_STUDIO2');
+    expect(tokenVar('linux_secondary')).toBe('BM_AGENTS_TOKEN_LINUX_SECONDARY');
   });
 });
 
@@ -145,11 +146,14 @@ describe('validateEntry', () => {
     const r = validateEntry({ ...entry('Pro'), url: 'https://a.ts.net:4173/x?y' });
     expect((r as { url: string }).url).toBe('https://a.ts.net:4173');
   });
-  it('rejects a name that does not match the rule', () => {
-    expect(validateEntry({ ...entry('Pro'), name: '2pro' })).toBe('name must match ^[A-Za-z][A-Za-z0-9]{0,23}$');
+  it('takes an underscore after the first letter', () => {
+    expect(validateEntry({ ...entry('Pro'), name: 'linux_secondary' })).toMatchObject({ name: 'linux_secondary' });
+  });
+  it.each(['2pro', '_pro', 'pro-2', 'pro 2'])('rejects the name %p, which does not match the rule', (name) => {
+    expect(validateEntry({ ...entry('Pro'), name })).toBe('name must match ^[A-Za-z][A-Za-z0-9_]{0,23}$');
   });
   it('rejects a name over 24 characters', () => {
-    expect(validateEntry({ ...entry('Pro'), name: 'A'.repeat(25) })).toBe('name must match ^[A-Za-z][A-Za-z0-9]{0,23}$');
+    expect(validateEntry({ ...entry('Pro'), name: 'A'.repeat(25) })).toBe('name must match ^[A-Za-z][A-Za-z0-9_]{0,23}$');
   });
   it('reserves home in any case', () => {
     expect(validateEntry({ ...entry('Pro'), name: 'HOME' })).toBe('name "home" is reserved');
