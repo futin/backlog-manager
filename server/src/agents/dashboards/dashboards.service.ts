@@ -229,14 +229,33 @@ export class DashboardsService {
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const entry = validateEntry(body.entry);
-    if (typeof entry === 'string') throw bad(entry);
+    const valid = validateEntry(body.entry);
+    if (typeof valid === 'string') throw bad(valid);
     const { replaces } = body;
     if (replaces !== undefined && replaces !== null && typeof replaces !== 'string') throw bad('replaces must be a string');
+    // The account half of the saving table, judged on the REQUEST's url (a move to another address is a save that is not local, so its pick goes). The raw
+    // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`.
+    const sent = body.entry as Record<string, unknown>;
+    const local = isThisMachine(valid.url, readAgentsConfig(process.env).url);
+    if (local && sent.account !== undefined && sent.account !== null) throw bad('a dashboard on this machine picks its account; it takes no account text');
+    if (!local && sent.accountId !== undefined && sent.accountId !== null) throw bad("accountId is only for an entry on this machine's dashboard");
+    // `null` clears a pick here, unlike the route's other optional keys where it reads as absent: it is POST /home's rule for the same fact, and the sheet's
+    // "Account default" must be able to say "no pick" while "absent" keeps the stored one. The check is an outbound call, so it runs BEFORE `edit` — the
+    // compare-and-set's mutate must stay pure (it may run twice).
+    const pick = !local || sent.accountId === undefined ? undefined : sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
+    const { account: _text, accountId: _id, ...bare } = valid;
     return this.edit((cur, raw) => {
       const list = cur.dashboards;
-      const target = typeof replaces === 'string' ? replaces : entry.name;
+      const target = typeof replaces === 'string' ? replaces : valid.name;
       const at = list.findIndex((d) => d.name === target);
+      // Absent keeps the pick of the row this save replaces — and only a real pick: a text `account` with no `accountId` beside it was never one.
+      const kept = pick === undefined && local && at >= 0 && list[at].accountId !== undefined ? { id: list[at].accountId, name: list[at].account } : null;
+      const chosen = pick ?? kept;
+      const entry: DashboardEntry = !local
+        ? { ...bare, ...(valid.account !== undefined ? { account: valid.account } : {}) }
+        : chosen !== null
+          ? { ...bare, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
+          : bare;
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
       // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);
