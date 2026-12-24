@@ -16,9 +16,13 @@ export interface Frontmatter {
  * tags is the one key that becomes a list (split on commas); a status: key is
  * rejected outright because the directory a file lives in is its status;
  * unknown keys (from:, promoted-to:, rejected:) are preserved as strings.
+ *
+ * `\r\n` is `\n` before anything is split (#910): a file saved with Windows line endings is a valid item, and the body comes back LF. The other readers of an
+ * item file — that one, `parseItemForGate` and `itemFrontmatterHasKey` in orchestrate.mjs, `readFrontmatter` in tick-lib.mjs — do the same, and
+ * `test/guards/item-reader-twin.test.ts` runs all five over one table: a change to one is a change to all.
  */
 export function parseFrontmatter(text: string): { fm: Frontmatter; body: string } {
-  const lines = text.split('\n');
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[0] !== '---') {
     throw new ItemParseError('frontmatter must start with a --- line');
   }

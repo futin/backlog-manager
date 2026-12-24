@@ -23,10 +23,12 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   every write a temp file in the same directory plus a `rename`/`link`, never in place. `decide` opens the run-state home read-only, to see a `running` or
   `paused` run, and nothing else: no `run.json`, no control file, no sidecar. The tool is self-contained by the same rule every skill's is: it imports nothing
   from another skill's `tools/`, from `server/` or from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, so every rule it shares with
-  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Five of those twins are also RUN against their
+  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Six of those twins are also RUN against their
   originals, every answer stated by hand (#657): the claim window by `test/guards/claim-window-twin.test.ts`, the execute branch and tree names by
-  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts`, the stale-lock claim by `lock-claim-twin.test.ts` and the tick-outcome
-  comment (#835, `renderTickOutcome` against the server's `parseTickOutcome`) by `tick-outcome-twin.test.ts` — a change to one copy is a change to every copy.
+  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts`, the stale-lock claim by `lock-claim-twin.test.ts`, the tick-outcome
+  comment (#835, `renderTickOutcome` against the server's `parseTickOutcome`) by `tick-outcome-twin.test.ts` and the item-file reader (#910, `readFrontmatter`
+  beside orchestrate's two, `backlog.mjs`'s and the server's: `\r\n` is `\n` before the split) by `item-reader-twin.test.ts`, which also fails on a new file
+  that compares a line with `---` — a change to one copy is a change to every copy.
   It writes no git either — every git call is a read. Its ONE write outside the home is on a tracker project: `record … failed` with a hash POSTs a
   `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), and `forget` posts `forgotten` when the
   row's `tickOutcome` is `failed` (exit 1 when that post is refused, or when neither a local nor a shared record exists); `decide` skips an item whose row
@@ -53,7 +55,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
   flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3; a groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
   `groom/<id>` branch or `.worktrees/groom-<id>` tree exists (`groomTaken`). The mark is the label on a tracker project and a `plan-review: true`
-  frontmatter line on a files project, written in the SAME write as the plan — `backlog.mjs body|new --plan-review`, or the frontmatter groom prints — so no
+  frontmatter line on a files project — where an item whose frontmatter is not complete (no opening or closing `---`) counts as marked and is no candidate for
+  either kind of work (#910) — written in the SAME write as the plan — `backlog.mjs body|new --plan-review`, or the frontmatter groom prints — so no
   moment exists where an approved-looking plan has no mark, and every gate refuses it with one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
   `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and the execute skill): the board's Run, the server's `plan`/`dispatch` ladder
   (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write.

@@ -799,6 +799,40 @@ test('ideas and ungroomed tasks are never groomed, nor a started or failed item'
   assert.equal((await decide(fx, ['--dry-run'])).id, 'bug-4');
 });
 
+// #910: the tick used to read a CRLF file as having no frontmatter, so the mark vanished while the plan under it still read as groomed.
+const rewrite = (file, fn) => fs.writeFileSync(file, fn(fs.readFileSync(file, 'utf8')));
+const toCrlf = (text) => text.replace(/\n/g, '\r\n');
+
+test('files: a CRLF task with plan-review is not executed, and counts as awaiting review', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY, { 'plan-review': 'true' }), toCrlf);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.notEqual(v.verdict, 'execute');
+  assert.equal(v.caps.planReview, 1);
+});
+
+test('files: a CRLF task without the mark is executed', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY), toCrlf);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, 'task-1');
+  assert.equal(v.caps.planReview, 0);
+});
+
+// An opening nobody can read hides the marks under it, so such a file is no candidate for either kind of work, and counts as a plan nobody has approved.
+test('files: a task or a bug whose frontmatter cannot be read is neither executed nor groomed', async (t) => {
+  const fx = project(t);
+  rewrite(item(fx, 'task-1', TASK_READY), (text) => `\uFEFF${text}`);
+  rewrite(item(fx, 'bug-2', BUG_RAW), (text) => `\n${text}`);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.caps.planReview, 2);
+});
+
 test('the plan-review count reads the working tree', async (t) => {
   const fx = project(t);
   item(fx, 'bug-4', BUG_RAW);

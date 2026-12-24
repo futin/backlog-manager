@@ -892,6 +892,48 @@ const STAMP_LINE = /^started: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m
 // `parseFrontmatter(...).data.started`) rather than a raw frontmatter line.
 const STAMP_LINE_VALUE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 
+// #910: a CRLF item is a valid item. The time limit is the assertion on `show`: `frontmatterBlock` used to loop until it met a line equal to `---`, so a parser
+// that accepts CRLF beside a block slicer that does not would spin for ever rather than fail.
+const CRLF_BODY = '## Symptom\n\nIt breaks.\n\n## Cause\n\nunknown\n'
+function crlfFixture() {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  const file = writeItemWithBody(backlog, 'bugs/open', 'bug-1', 'Saved on Windows', CRLF_BODY)
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\n/g, '\r\n'))
+  return { dir, file }
+}
+const runBounded = (cwd, ...args) => spawnSync('node', [SCRIPT, ...args], { encoding: 'utf8', cwd, timeout: 20_000 })
+
+test('CLI show on a CRLF item prints its frontmatter and ends', () => {
+  const { dir, file } = crlfFixture()
+
+  const out = runBounded(dir, 'show', 'bug-1')
+
+  assert.equal(out.error, undefined)
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(out.stdout, `${file}\n---\nid: bug-1\ntitle: Saved on Windows\ncreated: 2026-01-02\n---\n`)
+})
+
+test('CLI start and stop on a CRLF item exit 0 and leave an LF file with the same body', () => {
+  const { dir, file } = crlfFixture()
+
+  const started = runBounded(dir, 'start', 'bug-1')
+  assert.equal(started.status, 0, started.stderr)
+  const text = fs.readFileSync(file, 'utf8')
+  assert.ok(!text.includes('\r'), 'start left a carriage return behind')
+  assert.match(text, STAMP_LINE)
+  assert.equal(parseFrontmatter(text).body, CRLF_BODY)
+
+  // Back to CRLF, as an editor would save it over the tool's own write, so `stop` meets one too.
+  fs.writeFileSync(file, text.replace(/\n/g, '\r\n'))
+  const stopped = runBounded(dir, 'stop', 'bug-1')
+  assert.equal(stopped.status, 0, stopped.stderr)
+  const after = fs.readFileSync(file, 'utf8')
+  assert.ok(!after.includes('\r'), 'stop left a carriage return behind')
+  assert.doesNotMatch(after, STAMP_LINE)
+  assert.equal(parseFrontmatter(after).body, CRLF_BODY)
+})
+
 test('CLI start bug-7 adds a started: line stamped to the second in UTC and prints the item path', () => {
   const { dir, openBugPath } = boardFixture()
 
