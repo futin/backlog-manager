@@ -217,6 +217,9 @@ additions, and took the other abort emptying the directory for the child's work.
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" abort
 ```
 
+Run it with the Bash tool's `timeout: 600000`: the teardown may take up to 480 s when git stalls, and the default cuts the call off at 120 s, before it has
+written anything down or ended the run.
+
 No `claim` before it, deliberately: `abort` takes the run over itself, as its first write. A crashed run's driver lease belongs to the session that died, and
 abort is the command whose whole premise is that that session is gone — so the lease may not be allowed to refuse it (a refused abort leaves the run `running`
 forever, and `init` refuses a `running` run file with exit `4`, which locks the project out of the orchestrator entirely). The first thing abort still refuses is
@@ -261,7 +264,8 @@ Before any of that, it fills in every queue item's empty `sessionId` from `<dir>
 
 Then it prints a one-line summary of its counts: the sessions it signalled, what it removed, how many branches it kept because their items were `branched`, how
 many `parked`/`failed` items it kept whole, what it left in place with a marker, and — only when there are any — the items whose git did not finish. Each of
-those has an attention entry with the commands to finish it by hand, and none of them stops the teardown of the items after it. And it ends the run through
+those has an attention entry with the commands to finish it by hand, and none of them stops the abort: the items after it are still torn down while the 480 s
+the teardown has in all last, and one it has no time left for is left as it was, with an entry of its own. And it ends the run through
 `finish --status aborted`, the same command SKILL.md §10 runs, so everything `finish` does on an abort happens here too. **In a run whose `mergeMode` is `pr`
 and that merged nothing, that includes deleting the empty run branch**: one `git update-ref -d` on `refs/heads/<run branch>`, run by the tool, only when the
 branch has no commit beyond `prTarget` and no worktree has it checked out, and otherwise kept with one stderr line (`references/tracker.md` §10, _The pull

@@ -1033,6 +1033,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
+Run `cleanup` with the Bash tool's `timeout: 600000`: deleting a checkout may take up to 300 s, and the default cuts the call off at 120 s.
+
 **In a tracker project, one command comes first** — the branch is pushed before the worktree that holds it is removed:
 
 ```bash
@@ -1065,6 +1067,8 @@ into a branch nobody asked for.
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" merge-check <id>
 ```
+
+Run it with the Bash tool's `timeout: 600000`: creating a base tree may take up to 300 s, and the default cuts the call off at 120 s, before it can park.
 
 It stages the item `merging`, finds the tree that has `<base>` checked out (creating `.worktrees/_base-<sanitised base>` when none does), tests both
 preconditions there, and prints `{ verdict, baseTree, created, paths?, detail? }` with exit `0` for every verdict. **`<base tree>` below is that `baseTree`.** A

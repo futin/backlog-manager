@@ -1190,6 +1190,36 @@ test('worktree: a fast-forward killed with files half written stops the Run, nam
   assert.ok(out.stderr.includes(path.join('.worktrees', 'TIMIFY-123-half')), out.stderr)
 })
 
+test('worktree: a half-written fast-forward stops the Run even where status.showUntrackedFiles=no hides the new file', () => {
+  const fx = wtFixture()
+  behindByOne(fx, 'TIMIFY-123-hidden')
+  git(fx.repo, 'config', 'status.showUntrackedFiles', 'no')
+  const env = gitThat(fx, '*"merge --ff-only"*', 'echo half > "$2/half.txt"; exec sleep 30')
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-hidden'), { ...env, BM_WORKTREE_TIMEOUT_MS: '3000' })
+  assert.equal(out.status, 4, out.stdout)
+  assert.match(out.stderr, /may hold part of origin's changes/)
+})
+
+// The retry finds the tree `entered`, which skips the housekeeping, so the Run that stopped must have done it.
+test('worktree: a tree left by a stopped fast-forward already has its exclude lines and node_modules link when the Run is started again', () => {
+  const fx = wtFixture()
+  behindByOne(fx, 'TIMIFY-123-retry')
+  fs.mkdirSync(path.join(fx.repo, 'node_modules'), { recursive: true })
+  const env = gitThat(fx, '*"merge --ff-only"*', 'echo half > "$2/half.txt"; exec sleep 30')
+  const stopped = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-retry'), { ...env, BM_WORKTREE_TIMEOUT_MS: '3000' })
+  assert.equal(stopped.status, 4, stopped.stdout)
+  const tree = path.join(fx.repo, '.worktrees', 'TIMIFY-123-retry')
+  fs.rmSync(path.join(tree, 'half.txt'))
+
+  const again = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-retry'))
+
+  assert.equal(again.status, 0, again.stderr)
+  assert.equal(again.json.created, 'entered')
+  assert.deepEqual(again.json.notes, ['fast-forwarded 1 commit'])
+  assert.equal(fs.realpathSync(path.join(tree, 'node_modules')), fs.realpathSync(path.join(fx.repo, 'node_modules')))
+  assert.equal(git(fx.repo, 'status', '--porcelain'), '', 'the mapped checkout shows the worktree or the link')
+})
+
 test('worktree: a git that stalls once the tree is made exits 4 naming the tree it left and the mode that enters it', () => {
   const fx = wtFixture()
   const env = { ...gitThat(fx, '*"--abbrev-ref HEAD"*', 'exec sleep 30'), BM_LOCAL_TIMEOUT_MS: '5000' }

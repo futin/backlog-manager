@@ -75,6 +75,9 @@ export class OrchestrateError extends Error {
 // variable a test shortens it with, read per call; anything but a positive integer is ignored.
 const LOCAL_TIMEOUT_MS = 60_000;
 const WORKTREE_TIMEOUT_MS = 300_000;
+// `abort`'s whole teardown, however many items it has: under the 600 s its caller can wait at most, with the rest left for ending the run. Without it, two
+// stalled removes would use up that time, and the call would be cut off with nothing written down.
+const ABORT_TIMEOUT_MS = 480_000;
 
 function limitMs(name, fallback) {
   const raw = Number(process.env[name]);
@@ -83,6 +86,7 @@ function limitMs(name, fallback) {
 
 const localTimeoutMs = () => limitMs('BM_LOCAL_TIMEOUT_MS', LOCAL_TIMEOUT_MS);
 const worktreeTimeoutMs = () => limitMs('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS);
+const abortTimeoutMs = () => limitMs('BM_ABORT_TIMEOUT_MS', ABORT_TIMEOUT_MS);
 
 const formatLimit = (ms) => (ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
 
@@ -4649,6 +4653,19 @@ function changedPaths(tree, args) {
   return { paths: out.stdout.split('\0').filter((p) => p !== '') };
 }
 
+// The untracked files of a tree, ignored ones left out: git refuses a merge that would write over one of these, and silently replaces an ignored one.
+function untrackedPaths(tree) {
+  const out = runBounded('git', ['-C', tree, 'ls-files', '--others', '--exclude-standard', '-z'], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: localTimeoutMs(),
+    timeoutAsResult: true
+  });
+  if (out.timeoutMessage !== undefined) return { error: out.timeoutMessage };
+  if (out.status !== 0) return { error: (out.stderr || '').trim().split('\n')[0] || `git ls-files exited ${out.status}` };
+  return { paths: out.stdout.split('\0').filter((p) => p !== '') };
+}
+
 function samePath(a, b) {
   const real = (p) => {
     try {
@@ -4766,11 +4783,12 @@ function cmdMergeCheck(argv) {
   // Precondition 2: the base tree's uncommitted paths must not overlap the branch's. A dirty base tree is fine — the run
   // does not get to demand a clean one — but only while the dirt sits where the branch does not. Both halves run in the
   // BASE tree: the dirt that can refuse this merge is the dirt in the tree being written to. `--cached` is not optional:
-  // a staged change refuses a merge exactly as an unstaged one does.
+  // a staged change refuses a merge exactly as an unstaged one does, and so does an untracked file the branch adds.
   const branchSide = changedPaths(tree, [`${base}...${branch}`]);
   const unstaged = changedPaths(tree, []);
   const staged = changedPaths(tree, ['--cached']);
-  const failed = [branchSide, unstaged, staged].find((side) => side.error !== undefined);
+  const untracked = untrackedPaths(tree);
+  const failed = [branchSide, unstaged, staged, untracked].find((side) => side.error !== undefined);
   if (failed !== undefined) {
     return park(
       `could not compare ${branch} with the uncommitted paths in ${tree} (git: ${failed.error}) — ` + `branch ${branch} kept for a manual merge`,
@@ -4779,7 +4797,9 @@ function cmdMergeCheck(argv) {
     );
   }
   const branchPaths = [...new Set(branchSide.paths)].sort();
-  const dirtyPaths = [...new Set([...unstaged.paths, ...staged.paths])].sort();
+  // Only the untracked files the branch adds: the rest are a person's own, and would bury the list this writes.
+  const onBranch = new Set(branchPaths);
+  const dirtyPaths = [...new Set([...unstaged.paths, ...staged.paths, ...untracked.paths.filter((p) => onBranch.has(p))])].sort();
   const verifyDir = path.join(dir, 'verify');
   fs.mkdirSync(verifyDir, { recursive: true });
   const lines = (paths) => (paths.length === 0 ? '' : `${paths.join('\n')}\n`);
@@ -7495,6 +7515,15 @@ function cmdAbort() {
   });
   if (run === null) return 0;
 
+  // One deadline for every child this command starts from here to the end of the teardown (#913); a call with no time left is not started and says so.
+  const deadline = Date.now() + abortTimeoutMs();
+  const boundedByDeadline = (limit, cmd, args, options = {}) => {
+    const left = deadline - Date.now();
+    if (left > 0) return runBounded(cmd, args, { ...options, timeout: Math.min(limit, left), timeoutAsResult: true });
+    const why = `this abort has ${formatLimit(abortTimeoutMs())} in all for its teardown`;
+    return { status: null, notRun: true, timeoutMessage: `${[cmd, ...args].join(' ')} was not run: ${why}` };
+  };
+
   const removedIds = [];
   const preservedIds = [];
   const keptBranchIds = [];
@@ -7561,7 +7590,7 @@ function cmdAbort() {
     const pid = resolveItemPid(dir, item);
     if (pid === null) continue;
     if (!pidAlive(pid)) continue;
-    const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: localTimeoutMs(), timeoutAsResult: true });
+    const probe = boundedByDeadline(localTimeoutMs(), 'ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
     if (probe.timeoutMessage !== undefined) console.error(`abort: did not signal pid ${pid} for ${item.id} (${probe.timeoutMessage}) — continuing`);
     if (probe.error || probe.status !== 0 || !/claude/.test(probe.stdout ?? '')) continue;
     try {
@@ -7661,17 +7690,17 @@ function cmdAbort() {
       // main tree's own working copy) simply do not carry.
       // One item's stalled git never costs the others their teardown (#913): what this one left is written down, and the loop goes on. Its branch is
       // left too — git will not delete a branch whose worktree may still be registered.
-      const removed = runBounded('git', ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree], {
-        timeout: worktreeTimeoutMs(),
-        timeoutAsResult: true
-      });
+      const removed = boundedByDeadline(worktreeTimeoutMs(), 'git', ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree]);
       if (removed.timeoutMessage !== undefined) {
         attention.push({
           id: item.id,
           kind: 'parked',
           detail:
-            `abort could not finish removing worktree ${item.worktree} (${removed.timeoutMessage}) — it may be half deleted, and branch ` +
-            `${item.branch ?? '(none recorded)'} was left as it was. ` +
+            (removed.notRun === true
+              ? `abort ran out of time before removing worktree ${item.worktree} (${removed.timeoutMessage}) — it is as it was, and so is branch ` +
+                `${item.branch ?? '(none recorded)'}. `
+              : `abort could not finish removing worktree ${item.worktree} (${removed.timeoutMessage}) — it may be half deleted, and branch ` +
+                `${item.branch ?? '(none recorded)'} was left as it was. `) +
             (item.stage === 'branched' ? `That branch is this item's deliverable and was never merged: keep it. ` : '') +
             `Once git answers again, remove the worktree (\`git -C ${projectRoot} worktree remove --force ${item.worktree}\`)` +
             (item.stage === 'branched' || !item.branch ? '' : ` and the branch (\`git -C ${projectRoot} branch -D ${item.branch}\`)`) +
@@ -7710,7 +7739,7 @@ function cmdAbort() {
         // was already deleted by the run itself at merge time (§9), which
         // makes this call a harmless no-op for that stage rather than a
         // second case needing its own guard.
-        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: localTimeoutMs(), timeoutAsResult: true });
+        const deleted = boundedByDeadline(localTimeoutMs(), 'git', ['-C', projectRoot, 'branch', '-D', item.branch]);
         if (deleted.timeoutMessage !== undefined) {
           attention.push({
             id: item.id,

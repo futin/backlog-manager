@@ -800,47 +800,52 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
     }
   }
   // What a fast-forward killed at its limit left. Git writes the files, moves HEAD, then runs `post-merge`, so the kill can land on either side of the move:
-  // a clean tree is whole, and HEAD says which side it is on. Anything else is a tree with part of origin's changes in it, which nobody must work on.
+  // a clean tree is whole, and HEAD says which side it is on. Anything else is a tree with part of origin's changes in it, which nobody must work on. A file
+  // origin adds is untracked until the index is written, so `status` is told to show those: `status.showUntrackedFiles=no` would hide a half-written one.
   const fastForwardLanded = () => {
-    const [status, at, wanted] = [gitOrSaid(tree, 'status', '--porcelain'), gitOrSaid(tree, 'rev-parse', 'HEAD'), gitOrSaid(tree, 'rev-parse', remoteRef)]
+    const status = gitOrSaid(tree, 'status', '--porcelain', '--untracked-files=normal')
+    const [at, wanted] = [gitOrSaid(tree, 'rev-parse', 'HEAD'), gitOrSaid(tree, 'rev-parse', remoteRef)]
     if (status.ok && status.stdout.trim() === '' && at.ok && wanted.ok) return at.stdout === wanted.stdout
     throw stop(
       `the fast-forward of ${branch} to origin/${branch} did not finish within ${duration(worktreeTimeoutMs())} — a post-merge hook or a smudge filter ` +
         `(git-lfs) is stalled; ${tree} may hold part of origin's changes — look at it before anything is committed there, then Start again`,
     )
   }
-  const behind = behindOrigin()
-  if (behind > 0) {
-    const status = gitOrSaid(tree, 'status', '--porcelain')
-    if (!status.ok || status.stdout.trim() !== '') {
-      notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
-    } else {
-      const merged = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
-      const done = `fast-forwarded ${behind} commit${behind === 1 ? '' : 's'}`
-      if (merged.ok) notes.push(done)
-      else if (merged.timeoutMessage !== undefined && fastForwardLanded()) notes.push(`${done}, but ${merged.timeoutMessage}`)
-      else notes.push(`behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
+  try {
+    const behind = behindOrigin()
+    if (behind > 0) {
+      const status = gitOrSaid(tree, 'status', '--porcelain')
+      if (!status.ok || status.stdout.trim() !== '') {
+        notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
+      } else {
+        const merged = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
+        const done = `fast-forwarded ${behind} commit${behind === 1 ? '' : 's'}`
+        if (merged.ok) notes.push(done)
+        else if (merged.timeoutMessage !== undefined && fastForwardLanded()) notes.push(`${done}, but ${merged.timeoutMessage}`)
+        else notes.push(`behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
+      }
     }
-  }
-
-  // 8. Only for a tree this command made: keep `.worktrees/` and the link out of everybody's `git status` (the common dir's `info/exclude`, shared by
-  // every tree of the repo), and give the tree the repo's `node_modules` unless it already has one of any kind — a branch may track a real one. Both are
-  // conveniences, so a failure is a note: the tree exists and is on its branch, and an exit 4 would wrongly say nothing was made.
-  if (created !== 'entered') {
-    const common = gitOrSaid(repo, 'rev-parse', '--git-common-dir')
-    try {
-      if (!common.ok) throw new Error(gitSaid(common))
-      ensureExcludeLines(path.resolve(repo, common.stdout.trim()), WORKTREE_EXCLUDES)
-    } catch (e) {
-      notes.push(`info/exclude not written: ${e.message}`)
-    }
-    const source = path.join(repo, 'node_modules')
-    const link = path.join(tree, 'node_modules')
-    if (fs.existsSync(source) && !lexists(link)) {
+  } finally {
+    // 8. Only for a tree this command made: keep `.worktrees/` and the link out of everybody's `git status` (the common dir's `info/exclude`, shared by
+    // every tree of the repo), and give the tree the repo's `node_modules` unless it already has one of any kind — a branch may track a real one. Both are
+    // conveniences, so a failure is a note: the tree exists and is on its branch, and an exit 4 would wrongly say nothing was made. In a `finally` because a
+    // step-7 stop leaves this tree behind, and the retry it asks for finds it `entered`, which skips this step.
+    if (created !== 'entered') {
+      const common = gitOrSaid(repo, 'rev-parse', '--git-common-dir')
       try {
-        fs.symlinkSync(source, link)
+        if (!common.ok) throw new Error(gitSaid(common))
+        ensureExcludeLines(path.resolve(repo, common.stdout.trim()), WORKTREE_EXCLUDES)
       } catch (e) {
-        notes.push(`node_modules not linked: ${e.message}`)
+        notes.push(`info/exclude not written: ${e.message}`)
+      }
+      const source = path.join(repo, 'node_modules')
+      const link = path.join(tree, 'node_modules')
+      if (fs.existsSync(source) && !lexists(link)) {
+        try {
+          fs.symlinkSync(source, link)
+        } catch (e) {
+          notes.push(`node_modules not linked: ${e.message}`)
+        }
       }
     }
   }

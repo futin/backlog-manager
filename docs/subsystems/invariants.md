@@ -3476,9 +3476,13 @@ and reads `timeoutMessage` before `status`. What each caller does follows from t
 - **The run's `worktree`** parks an item whose `show` stalled, because nothing proved the item is there, but does not say it is missing: the ordinary park tells
   a person to commit `backlog/`, which may already be done.
 - **`cleanup` and `abort`** never finish a killed `worktree remove` with `rm`. That licence is git's own report that its clean check passed, and a kill says
-  nothing about how far git had got. `abort` writes the item down and carries on, so one stalled removal does not cost the other items their teardown.
+  nothing about how far git had got. `abort` writes the item down and carries on, so one stalled removal does not cost the other items their teardown. Its
+  whole teardown shares one 480 s budget, because it writes its entries and ends the run only after the last item, and two stalled removals would otherwise
+  outlast the 600 s its caller can wait. An item with no time left is not touched, and its entry says so.
 - **`jira.mjs worktree`** reads the tree again after a killed fast-forward, because git moves `HEAD` before it runs `post-merge`: a clean tree is whole and
-  `HEAD` says whether the commits landed, and any other tree ends the Run instead of being handed to a session.
+  `HEAD` says whether the commits landed, and any other tree ends the Run instead of being handed to a session. Untracked files count, whatever
+  `status.showUntrackedFiles` says, because a file `origin` adds is untracked until git has written the index. The exclude lines and the `node_modules` link
+  are made before that stop leaves, since the next Run finds the tree already there and would not make them.
 - **`pr-resolve.mjs lock take`** gives its whole clean-up one 300 s budget, because the limit has to be shorter than the 600 s its own caller can wait.
 - **`tick.mjs decide`** ends in exit `2` before it takes its lock. `record` is the opposite case: it is the only thing that releases the lock, so a git that
   stalls over the content hash costs the hash and not the record.

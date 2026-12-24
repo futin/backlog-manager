@@ -162,7 +162,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   hit its limit got NO answer: the runner throws naming the command and the limit, and a call site with a real failure branch passes `timeoutAsResult: true` and
   reads `timeoutMessage` BEFORE `status`, so a stalled git is never read as a missing branch, item or file. 60 s for local git and `ps` (`BM_LOCAL_TIMEOUT_MS`),
   300 s for a `git worktree` command that writes or deletes a checkout (`BM_WORKTREE_TIMEOUT_MS`), both read per call for the tests. A loop that tears down
-  several items records the stalled one and goes on, and a directory whose removal was killed is never finished with `rm`.
+  several items records the stalled one and goes on, inside one shared budget (`abort`: 480 s, `BM_ABORT_TIMEOUT_MS`) under the 600 s a Bash call can wait,
+  and a directory whose removal was killed is never finished with `rm`.
   `test/guards/skill-spawn-bound.test.ts` reads every tool and fails on a call that goes around this. Why:
   [invariants.md](docs/subsystems/invariants.md#no-child-process-or-request-in-a-skill-tool-is-unbounded)
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick` and `backlog-retro` are

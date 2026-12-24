@@ -1489,6 +1489,32 @@ test("abort: a timed-out worktree remove is written down, and the next item's te
   assert.match(out.stdout, /; removed 1 item\(s\) \(task-28\);/);
 });
 
+// The caller can wait 600 s at most and one remove may take 300 s, so without a shared budget two stalled removes end the call before anything is written down.
+test('abort: the whole teardown shares one budget — an item it has no time left for is left alone and written down, and the run still ends (#913)', (t) => {
+  const { home, project, worktree, file } = raceFixture(t);
+  const second = path.join(project, '.worktrees', 'task-28');
+  assert.equal(spawnSync('git', ['-C', project, 'worktree', 'add', second, '-b', 'backlog/task-28', 'HEAD'], { encoding: 'utf8' }).status, 0);
+  const staged = runAs('sess-427', project, home, 'stage', 'task-28', 'dispatched', '--worktree', second, '--branch', 'backlog/task-28');
+  assert.equal(staged.status, 0, staged.stderr);
+  const PATH = stallingPath(home, 'git', '*"worktree remove"*task-26*');
+
+  // The item's own limit is past the budget, so it is the budget that ends the first remove and leaves nothing for the second.
+  const out = runEnv(project, home, { PATH, BM_WORKTREE_TIMEOUT_MS: '25000', BM_ABORT_TIMEOUT_MS: '3000' }, 'abort');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(fs.existsSync(worktree), true);
+  assert.equal(fs.existsSync(path.join(second, '.git')), true, 'a remove was started with no time left for it');
+  assert.equal(branchExists(project, 'backlog/task-28'), true);
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(after.status, 'aborted');
+  const detailOf = (id) => after.attention.filter((a) => a.id === id).map((a) => a.detail);
+  assert.equal(detailOf('task-26').length, 1);
+  assert.match(detailOf('task-26')[0], /could not finish removing worktree /);
+  assert.equal(detailOf('task-28').length, 1);
+  assert.match(detailOf('task-28')[0], /ran out of time before removing worktree .*was not run: this abort has 3 s in all for its teardown\) — it is as it was/);
+  assert.match(out.stdout, /gave up on 2 item\(s\) whose git did not finish \(task-26, task-28 /);
+});
+
 test('#427: a run lock a live holder keeps past the deadline refuses abort with 1 before any write, signal or git', async (t) => {
   const { home, project, worktree, file } = raceFixture(t);
   const child = spawnFakeClaude(t, home);

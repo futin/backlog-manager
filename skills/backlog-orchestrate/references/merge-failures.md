@@ -35,10 +35,10 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" me
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
-Then continue with the next item, which now takes `SKILL.md` §9's branch path. `cleanup` keeps the branch on `branched` — no `branch -d`, for the
-reason that path gives — and if it prints `removed` as anything but `ok`, handle it exactly as §9's branch path says: the item stays `branched`. (A `merge-mode` exit
-`1` saying the run is already in branch mode is the right state, not a failure — a resumed, already-degraded run hits it, and the stage above has already
-landed.)
+Give `cleanup` the Bash tool's `timeout: 600000`, as `SKILL.md` §9 does. Then continue with the next item, which now takes §9's branch path. `cleanup` keeps the
+branch on `branched` — no `branch -d`, for the reason that path gives — and if it prints `removed` as anything but `ok`, handle it exactly as §9's branch path
+says: the item stays `branched`. (A `merge-mode` exit `1` saying the run is already in branch mode is the right state, not a failure — a resumed,
+already-degraded run hits it, and the stage above has already landed.)
 
 **No `attention` entry here.** The attention list means "a human must look at _this item_", and a green, reviewed branch does not qualify; `ATTENTION_KINDS`
 stays the three kinds it has always taken. One classifier verdict is one run-level fact and is recorded once, in `mergeModeNote` — N identical rows would be N
@@ -55,10 +55,10 @@ Please commit your changes or stash them before you merge.
 Nothing was modified, there is no `MERGE_HEAD`, and **`git merge --abort` is the wrong command** — it errors with `fatal: There is no merge to abort`. The tree
 is already in the state an abort would have restored. This is what `merge-check`'s overlap verdict is for; reaching it means it was skipped or the tree changed
 in the seconds since. Handle it exactly as that verdict does — run `merge-check <id> --park-on-overlap` once, which parks with the paths named when its verdict is
-`overlap`, or resolve worktree-side — and issue no `--abort`. The probe lists tracked changes only, so git's `untracked working tree files would be overwritten
-by merge` variant of this message, and a tracked change made after the probe, are the same case it cannot see: if `merge-check` prints anything but `overlap` and
-parks nothing, park by hand with fixed words — `attention <id> --kind parked --detail "merge refused before it started: local changes in the base tree would be
-overwritten — worktree and branch kept"`, then `stage <id> parked` with no `--abort`, and continue with the next item.
+`overlap`, or resolve worktree-side — and issue no `--abort`. The probe compares paths one by one, so a change made after it ran, or an untracked file sitting
+where the branch needs a directory (git's `untracked working tree files would be overwritten by merge`), is a case it cannot see: if `merge-check` prints
+anything but `overlap` and parks nothing, park by hand with fixed words — `attention <id> --kind parked --detail "merge refused before it started: local changes
+in the base tree would be overwritten — worktree and branch kept"`, then `stage <id> parked` with no `--abort`, and continue with the next item.
 
 **A conflict** — the merge started and left markers behind:
 

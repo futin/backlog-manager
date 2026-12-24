@@ -38,6 +38,8 @@ even if you tried.
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" abort
 ```
 
+Run it with the Bash tool's `timeout: 600000`, for the reason `references/recovery.md` gives beside the same command.
+
 Read `references/recovery.md`'s abort section first, as always — abort's order of operations is its entire safety property, and it is unchanged here. Five
 things are worth knowing before you run it:
 

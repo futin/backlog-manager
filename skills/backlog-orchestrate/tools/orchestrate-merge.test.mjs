@@ -182,6 +182,27 @@ test('merge-check 8: a dirty file the branch does not touch is not an overlap â€
   assert.equal(fs.readFileSync(path.join(verifyDir, `${MC_ID}.dirty-paths`), 'utf8').trim(), 'README.md');
 });
 
+test('merge-check 8b: an untracked file the branch adds is an overlap, because git refuses that merge; one it does not add is not', (t) => {
+  const fx = mergeCheckFixture(t, { branchTouches: ['src/a.ts', 'src/new.ts'] });
+  fs.writeFileSync(path.join(fx.project, 'notes.txt'), 'a person is keeping this here\n');
+  assert.equal(JSON.parse(mergeCheck(fx, MC_ID).stdout.trim()).verdict, 'merge');
+
+  fs.writeFileSync(path.join(fx.project, 'src', 'new.ts'), 'a person made this one too\n');
+  // The premise, asked of git itself: it declines before touching anything.
+  const refused = spawnSync('git', ['-C', fx.project, 'merge', '--no-ff', '--no-edit', `backlog/${MC_ID}`], {
+    encoding: 'utf8',
+    env: { ...process.env, LC_ALL: 'C' }
+  });
+  assert.match(refused.stderr, /untracked working tree files would be overwritten/);
+
+  const out = mergeCheck(fx, MC_ID);
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'overlap');
+  assert.deepEqual(verdict.paths, ['src/new.ts']);
+});
+
 test('merge-check 9: no run exits 3, a foreign lease 7, an unknown id 1, a missing backlog/<id> 1 â€” and none of them writes the run file', (t) => {
   // No run at all.
   const bare = basedFixture(t);
