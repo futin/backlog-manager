@@ -186,9 +186,20 @@ describe('runs list bounded-scroll stylesheet rules (task-16)', () => {
      that floor and the gap, and scrolls itself past the cap; `flex: none` stays, because proportional shrinking would squeeze a short Live list instead. */
   it('caps the Live sheet so the History floor always fits beside it, scrolling past the cap, without letting it shrink', () => {
     expect(declares(base, '.runs-live-sheet', /(^|[\s;])flex\s*:\s*none\b/)).toBe(true);
-    expect(declares(base, '.runs-live-sheet', /(^|[\s;])max-height\s*:\s*calc\(\s*100%\s*-\s*240px\s*-\s*var\(--group-gap\)\s*\)/)).toBe(true);
+    expect(declares(base, '.runs-live-sheet', /(^|[\s;])max-height\s*:\s*max\(\s*220px\s*,\s*calc\(\s*100%\s*-\s*240px\s*-\s*var\(--group-gap\)\s*\)\s*\)/)).toBe(true);
     expect(declares(base, '.runs-live-sheet', /(^|[\s;])overflow-y\s*:\s*auto\b/)).toBe(true);
     expect(declares(base, '.runs-live-sheet', /(^|[\s;])overscroll-behavior\s*:\s*contain\b/)).toBe(true);
+  });
+
+  /* The cap's floor: on a short board (1440×780) the cap alone left the Live sheet 63 px — head clipped, no row visible — because the figure strip yields
+     only once the split reaches its own floor. The cap is floored at 220 px (head + one row) under `max()`, never a `min-height` that would pad a one-row
+     list, and the split's floor grows to both sheets' floors plus the gap while a Live sheet is drawn, so the strip scrolls instead. A `min-height` on the
+     Live sheet itself would be the regression this pins against. */
+  it('floors the Live sheet at one visible row, making the split room for it so the figure strip yields instead', () => {
+    expect(declares(base, '.runs-live-sheet', /(^|[\s;])min-height\s*:/)).toBe(false);
+    expect(
+      declares(base, '.runs-split:has(> .runs-list > .runs-live-sheet)', /(^|[\s;])min-height\s*:\s*calc\(\s*240px\s*\+\s*220px\s*\+\s*var\(--group-gap\)\s*\)/)
+    ).toBe(true);
   });
 
   /* #474: `flex: 1` is a zero basis, so the project name was laid out as needing no width and got whatever the `flex: none` status, counts and wall time
@@ -217,6 +228,8 @@ describe('runs list bounded-scroll stylesheet rules (task-16)', () => {
     // The Live sheet's cap (#474) comes off with the rest of the bound: in one column the page scrolls, and no box inside it may.
     expect(declares(phone, '.runs-live-sheet', /(^|[\s;])max-height\s*:\s*none\b/)).toBe(true);
     expect(declares(phone, '.runs-live-sheet', /(^|[\s;])overflow\s*:\s*visible\b/)).toBe(true);
+    // The split's Live-sheet floor outweighs the bare `.runs-split` above, so the stacked layout must name it to take it off.
+    expect(declares(phone, '.runs-split:has(> .runs-list > .runs-live-sheet)', /(^|[\s;])min-height\s*:\s*auto\b/)).toBe(true);
   });
 });
 
