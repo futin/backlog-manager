@@ -14,8 +14,8 @@ function pageHidden(): boolean {
  *
  * `armed` is each caller's OWN condition for "there is something moving worth polling" (a live run, a syncing tracker, a watched sweeper), passed in
  * unchanged from what its `setInterval` effect used to guard on. Flipping it false clears the pending timer on that render; a request already in flight
- * may still land and set state, but nothing re-arms after it. Leaving it out is a hook with no clock at all (`useAgents`): mount and focus only, with the
- * in-flight coalescing and nothing else.
+ * may still land and set state, but nothing re-arms after it. Leaving it out is a hook with no clock at all (`useOrchestratorArchive`): mount and focus only,
+ * with the in-flight coalescing and nothing else.
  *
  * The hook that calls this owns what a settled request DOES — its state, and its `useMountedRef` guard on that state. What this owns is only WHEN the
  * next request may start. Unmount clears the timer and drops a queued follow-up; the request already in the air finishes into the caller's guard.

@@ -641,7 +641,9 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   `JiraLaunchSheet`'s prompt preview and detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree
   lists, Jira › Setup's projects (#607), `JiraMentionModal`'s thread and detail, and `useReviewSetting`'s and `useHeadlessSetting`'s one GET each all read
   through it.
-- `hooks/useAgents.ts` — status poll on mount and window focus, plus the one re-ask a click against a project-visibility block provokes.
+- `hooks/useAgents.ts` — status read on mount and window focus, plus the one re-ask a click against a project-visibility block provokes. No timer while the last
+  read succeeded; while it failed, a retry every 15 s (`AGENTS_RETRY_MS`, #864). A failed read keeps the status already held — the state reads "off" only when
+  no read has ever succeeded — and `reload` resolves to "off" either way, so the click that asked opens nothing.
 - `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
   `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
   `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards),

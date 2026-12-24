@@ -40,7 +40,7 @@ export function gateView(
      * bug-13 / bug-16: whether a click on the (blocked) control may re-ask the status instead of being swallowed. All three conditions are load-bearing.
      *
      * `gateBlock !== null` — the project-visibility block is the one that can be stale, because it is derived from a payload this tab fetched at some
-     * earlier moment, and `useAgents` has no trigger to re-fetch it while the window keeps focus. A stale *enable* self-corrects (the sheet's own
+     * earlier moment, and `useAgents` has no trigger to re-fetch a good answer while the window keeps focus. A stale *enable* self-corrects (the sheet's own
      * server check refuses), but a stale *disable* cannot: the sheet that would correct it sits behind the control the stale answer made inert.
      *
      * `otherBlock === null` — and it must be the ONLY block. Clearing the visibility half of "invisible project AND claimed by a run" (or AND sync off)

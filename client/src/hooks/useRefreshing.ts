@@ -10,8 +10,8 @@ import { useWindowFocus } from './useWindowFocus';
  * Why mount + focus and not a timer: almost everything these hooks read changes OUTSIDE this tab — a skill run in some terminal moves an item, a
  * dashboard starts, an orchestrator run archives its `run.json` — and the moment you come back to look is exactly the moment a `focus` event fires. A
  * timer would ask the same question worse, and an idle board left open all afternoon would pay for every tick of it. The polls that do exist (a tracker
- * project, a live run, a watched sweeper) are each caller's own `armed` condition, passed straight through to `useCoalescedFetch`; mount and focus keep
- * refreshing whether or not one is armed, which is what lets a quiet board notice a brand new run the instant you switch back to the tab.
+ * project, a live run, a watched sweeper, a failed status read) are each caller's own `armed` condition, passed straight through to `useCoalescedFetch`;
+ * mount and focus keep refreshing whether or not one is armed, which is what lets a quiet board notice a brand new run the instant you switch back to the tab.
  *
  * Every trigger goes through the one coalesced poller, so a focus storm or an explicit refresh that lands mid-flight folds into one follow-up rather than
  * stacking requests (#277). The mount and focus triggers discard their promise with `void`: each caller's task already swallows its own failure, and this

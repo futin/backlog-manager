@@ -2077,8 +2077,8 @@ The in-progress block was bug-12, the same shape one rung down and with the data
 enabled dispatch button side by side, one telling the reader a session held this item and the other offering to start a second one against it.
 
 **One of the four lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
-`useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back to the tab afterwards —
-and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use). The staleness that
+While its reads succeed, `useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back to the tab
+afterwards — and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use). The staleness that
 follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which the sheet's own
 re-check then corrects". True in exactly one direction, and — as bug-16 later found — only of this control. A stale _enable_ is corrected by `LaunchSheet`,
 because clicking opens it and `plan()` re-derives the block server-side; a stale _disable_ is not, because the sheet that would correct it is behind the control
@@ -2099,6 +2099,14 @@ block's case — clearing the visibility half would leave the click refused anyw
 polling interval on `useAgents` asks the same question on a timer for every reader whether or not anyone is looking at a blocked button, which is what the
 mount+focus cadence was chosen over; and a `visibilitychange` listener narrows the window without closing it, since the failing case has the tab visible and the
 window focused the whole time.
+
+**A failed read is the one thing that arms a timer on `useAgents`** (#864), and it is not the interval rejected above: that one asked a healthy server forever,
+this one asks only while the last read failed — every 15 seconds (`AGENTS_RETRY_MS`) — and stops at the first answer. It exists because the failure used to be
+written into the state as a flat "off". A laptop that woke before its network did spent its one focus refetch on a failure, the "off" hid every dispatch
+control on the page (an environment block renders none, so there was not even a button to click for a re-ask), and nothing asked again until the window was
+blurred and focused. Now a failed read keeps the status the server last sent, and the state reads "off" only when there has never been one. Keeping an old
+answer is safe for the reason a stale _enable_ is: the server checks again when a dispatch or a run is started. `reload` still resolves to "off" after a
+failure, whatever is on screen, so the click that asked opens nothing while the server cannot be reached.
 
 ### The toolbar's Orchestrate control asks the same question, from one hook
 
