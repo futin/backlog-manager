@@ -1258,6 +1258,117 @@ describe('DashboardsPage', () => {
     });
   });
 
+  // An entry at Home's own address is this machine with another Claude account (spec "The sheet", "The list"): its sheet picks the account from Home's list
+  // and hides the fields nothing reads, and the list tags it the way it tags Home.
+  describe('an entry on this machine', () => {
+    const LIST: HomeAccounts = {
+      accounts: [
+        { id: 'a-1', name: 'Timify Main', plan: 'Max 20×', signedIn: true, fiveHourPct: 40, weekPct: 51 },
+        { id: 'b-2', name: 'Timify Secondary', plan: 'Max 5×', signedIn: true, fiveHourPct: 15, weekPct: 6 }
+      ],
+      defaultId: 'a-1'
+    };
+    const S: DashboardsView['dashboards'][number] = {
+      name: 'S',
+      url: HOME.url,
+      bmUrl: 'http://127.0.0.1:5177',
+      host: 'S',
+      account: 'Timify Secondary',
+      models: [],
+      efforts: [],
+      tokenVar: 'BM_AGENTS_TOKEN',
+      tokenSet: true,
+      local: true,
+      accountId: 'b-2'
+    };
+    const WITH_S = viewOf({ dashboards: [S, PRO], order: ['home', 'S', 'Pro'] });
+    const box = () => screen.getByRole('combobox', { name: 'Account' }) as HTMLSelectElement;
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const entryPosted = async (fn: jest.Mock) => {
+      await waitFor(() => expect(posts(fn)).toHaveLength(1));
+      return posts(fn)[0].body.entry as Record<string, unknown>;
+    };
+    async function edit(opts: Parameters<typeof stubFetch>[0] = {}): Promise<jest.Mock> {
+      const fn = stubFetch({ get: WITH_S, accounts: LIST, ...opts });
+      await renderPage();
+      await select('S');
+      await userEvent.click(screen.getByRole('button', { name: 'Edit S' }));
+      return fn;
+    }
+
+    it('picks from Home’s accounts, hides Board URL and Machine name, and says whose token it uses', async () => {
+      await edit();
+      await waitFor(() => expect(box()).toBeEnabled());
+      expect(box().selectedOptions[0]?.textContent).toBe('Timify Secondary · Max 5× · 5 h 15% · week 6%');
+      expect(box()).toHaveAccessibleDescription('New sessions started on this entry run on this account.');
+      expect(screen.queryByRole('textbox', { name: 'Board URL' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Machine name' })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Account' })).toBeNull();
+      const hint = "Letters and digits, starting with a letter. This machine: uses Home's token.";
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(hint);
+    });
+
+    it('saves Dashboard default as accountId null, with no account text and no board URL or machine name', async () => {
+      const fn = await edit();
+      await waitFor(() => expect(box()).toBeEnabled());
+      await userEvent.selectOptions(box(), '');
+      await save();
+      expect(await entryPosted(fn)).toEqual({ name: 'S', url: HOME.url, accountId: null });
+    });
+
+    it('sends neither account key when the pick did not change', async () => {
+      const fn = await edit();
+      await waitFor(() => expect(box()).toBeEnabled());
+      await save();
+      expect(await entryPosted(fn)).toEqual({ name: 'S', url: HOME.url });
+    });
+
+    it('draws no Account field and sends neither key when Home lists no accounts and nothing is picked', async () => {
+      const unpicked = viewOf({ dashboards: [{ ...S, accountId: null, account: undefined }, PRO], order: ['home', 'S', 'Pro'] });
+      const fn = await edit({ get: unpicked, accounts: 'reject' });
+      await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull());
+      expect(screen.queryByRole('textbox', { name: 'Account' })).toBeNull();
+      await save();
+      expect(await entryPosted(fn)).toEqual({ name: 'S', url: HOME.url });
+    });
+
+    it('brings the usual fields back, blank, once the URL is another machine’s', async () => {
+      await edit();
+      const url = screen.getByRole('textbox', { name: 'Dashboard URL' });
+      await userEvent.clear(url);
+      await userEvent.type(url, 'http://linux:4173');
+      expect(screen.getByRole('textbox', { name: 'Board URL' })).toHaveValue('');
+      expect(screen.getByRole('textbox', { name: 'Machine name' })).toHaveValue('');
+      expect(screen.getByRole('textbox', { name: 'Account' })).toHaveValue('');
+      expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull();
+    });
+
+    it('reads a new entry typed as localhost as this machine when Home is host.docker.internal on the same port', async () => {
+      stubFetch({ get: viewOf({ home: { ...HOME, url: 'http://host.docker.internal:4173' } }), accounts: LIST });
+      await renderPage();
+      await userEvent.click(screen.getByRole('button', { name: 'Add dashboard' }));
+      await userEvent.type(screen.getByRole('textbox', { name: 'Dashboard URL' }), 'http://localhost:4173');
+      await waitFor(() => expect(box()).toBeEnabled());
+      expect(screen.queryByRole('textbox', { name: 'Board URL' })).toBeNull();
+    });
+
+    it('tags the entry this machine in the list, and not the remote', async () => {
+      stubFetch({ get: WITH_S });
+      await renderPage();
+      expect(within(rowOf('S')).getByText('this machine')).toBeInTheDocument();
+      expect(within(rowOf('Pro')).queryByText('this machine')).toBeNull();
+    });
+
+    it('shows Home’s token line in its detail, and no board URL or machine name', async () => {
+      stubFetch({ get: WITH_S });
+      await renderPage();
+      await select('S');
+      expect(factOf('Token')).toHaveTextContent('BM_AGENTS_TOKEN ✓ set');
+      expect([...detail().querySelectorAll('dt')].map((d) => d.textContent)).not.toContain('Machine name');
+      expect(screen.getByRole('button', { name: 'Remove S' })).toBeInTheDocument();
+    });
+  });
+
   describe('the prefer order', () => {
     it('moves a machine down by posting the whole new order, home included', async () => {
       const fn = stubFetch({ post: () => ({ status: 200, body: viewOf({ order: ['Pro', 'home', 'Max'] }) }) });

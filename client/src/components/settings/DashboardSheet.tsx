@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
+import { isThisMachine } from '../../../../shared/local-dashboard';
 import {
   DASHBOARD_ACCOUNT_MAX,
   DASHBOARD_HOST_MAX,
@@ -47,6 +48,12 @@ import { Select } from '../ui/Select';
  * select of them and Save sends the id only when it changed (or to retire a name typed before there was a pick), so a label edit saves while the dashboard is down and never moves the pick. Otherwise it is the
  * free text it always was, and a remote's always is: this board cannot choose the account of another machine's sessions. The list is read when the sheet
  * opens and never by the page, and a failed read is "no list", not an error: everything else in the sheet still saves.
+ *
+ * **An entry on this machine picks its account the same way.** While the Dashboard URL typed is Home's own (`isThisMachine`, the server's own test), the
+ * entry is this machine with another Claude account: Account is Home's select, read from Home's list, and Save sends `accountId` only when the pick
+ * changed — as Home's does, so a rename saves while the dashboard is down — and never the free text, which the server refuses on such an entry. Where
+ * Home's sheet would draw its text field (no list to pick from, nothing picked) there is no Account field at all. Board URL and Machine name are hidden and
+ * sent blank: nothing reads them on this machine, whose board and claims are Home's. Typing another machine's URL brings them back, blank.
  */
 
 type Remote = DashboardsView['dashboards'][number];
@@ -80,6 +87,8 @@ export function DashboardSheet(
           kind: 'remote';
           /** `null` for `Add dashboard`. */
           initial: Remote | null;
+          /** Home's dashboard URL: a Dashboard URL that is this machine's turns the sheet into the local entry's. */
+          homeUrl: string;
           /** The OTHER entries' names — the ones this form's name may not repeat. */
           taken: string[];
           onSave: (entry: DashboardEntryInput) => void;
@@ -155,7 +164,13 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
           disabled={busy}
         />
       ) : (
-        <AccountSelect options={loading ? null : options} value={accountId} onChange={setAccountId} disabled={busy} />
+        <AccountSelect
+          options={loading ? null : options}
+          value={accountId}
+          onChange={setAccountId}
+          disabled={busy}
+          hint="New sessions this board starts on Home run on this account."
+        />
       )}
       <Checks legend="Models" all={MODELS} value={models} onChange={setModels} disabled={busy} />
       <Checks legend="Efforts" all={EFFORTS} value={efforts} onChange={setEfforts} disabled={busy} />
@@ -165,17 +180,31 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
 
 function RemoteSheet({
   initial,
+  homeUrl,
   taken,
   busy,
   error,
   onClose,
   onSave
-}: Common & { initial: Remote | null; taken: string[]; onSave: (entry: DashboardEntryInput) => void }) {
+}: Common & { initial: Remote | null; homeUrl: string; taken: string[]; onSave: (entry: DashboardEntryInput) => void }) {
+  // A stored local entry's Board URL, Machine name and account text are defaults or leftovers nothing reads, so they start blank: typing another machine's
+  // URL then brings the usual fields back empty rather than filled with this machine's values.
+  const wasLocal = initial?.local === true;
   const [name, setName] = useState(initial?.name ?? '');
   const [url, setUrl] = useState(initial?.url ?? '');
-  const [bmUrl, setBmUrl] = useState(initial?.bmUrl ?? '');
-  const [host, setHost] = useState(initial?.host ?? '');
-  const [account, setAccount] = useState(initial?.account ?? '');
+  const [bmUrl, setBmUrl] = useState(wasLocal ? '' : (initial?.bmUrl ?? ''));
+  const [host, setHost] = useState(wasLocal ? '' : (initial?.host ?? ''));
+  const [account, setAccount] = useState(wasLocal ? '' : (initial?.account ?? ''));
+
+  const local = isThisMachine(url.trim(), homeUrl);
+  const stored = wasLocal && initial.accountId !== null ? { id: initial.accountId, name: initial.account ?? null } : null;
+  const storedId = stored?.id ?? DEFAULT_ACCOUNT;
+  const [accountId, setAccountId] = useState(storedId);
+  // Read only while the URL is this machine's: a remote's sheet never asks Home for its accounts.
+  const read = useFetched(local ? fetchHomeAccounts : null, [local]);
+  const loading = local && read.status !== 'ok' && read.status !== 'failed';
+  const options = local ? homeAccountOptions(read.value ?? NO_ACCOUNT_LIST, stored) : null;
+  const picks = local && (loading || options !== null);
   const [models, setModels] = useState(ticked(initial?.models ?? [], MODELS));
   const [efforts, setEfforts] = useState(ticked(initial?.efforts ?? [], EFFORTS));
 
@@ -187,8 +216,8 @@ function RemoteSheet({
   const why = clash
     ? `a dashboard named "${trimmed}" already exists`
     : ((trimmed === '' ? null : dashboardNameProblem(trimmed)) ??
-      (machine === '' ? null : dashboardHostProblem(machine)) ??
-      lengthWhy(null, account) ??
+      (local || machine === '' ? null : dashboardHostProblem(machine)) ??
+      lengthWhy(null, local ? '' : account) ??
       (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null));
   const complete = trimmed !== '' && url.trim() !== '';
 
@@ -212,9 +241,14 @@ function RemoteSheet({
           onSave={() => {
             // A blank Board URL or Machine name is left out, and the server stores the default the placeholder shows.
             const entry: DashboardEntryInput = { name: trimmed, url: url.trim() };
-            if (bmUrl.trim() !== '') entry.bmUrl = bmUrl.trim();
-            if (machine !== '') entry.host = machine;
-            if (account.trim() !== '') entry.account = account.trim();
+            if (local) {
+              // Only a changed pick, and never while the list loads: an unchanged one is kept by the server without asking Home's dashboard.
+              if (picks && !loading && accountId !== storedId) entry.accountId = accountId === DEFAULT_ACCOUNT ? null : accountId;
+            } else {
+              if (bmUrl.trim() !== '') entry.bmUrl = bmUrl.trim();
+              if (machine !== '') entry.host = machine;
+              if (account.trim() !== '') entry.account = account.trim();
+            }
             // Every box ticked is NO list: absent means the whole list, and follows `MODELS` when it grows.
             if (models.length !== MODELS.length) entry.models = models;
             if (efforts.length !== EFFORTS.length) entry.efforts = efforts;
@@ -227,7 +261,14 @@ function RemoteSheet({
         label="Name"
         hint={
           <>
-            Letters and digits, starting with a letter. Its token is <code>BM_AGENTS_TOKEN_{trimmed === '' ? '<NAME>' : trimmed.toUpperCase()}</code>.
+            Letters and digits, starting with a letter.{' '}
+            {local ? (
+              "This machine: uses Home's token."
+            ) : (
+              <>
+                Its token is <code>BM_AGENTS_TOKEN_{trimmed === '' ? '<NAME>' : trimmed.toUpperCase()}</code>.
+              </>
+            )}
           </>
         }
         value={name}
@@ -244,35 +285,49 @@ function RemoteSheet({
         placeholder="http://pro.tailnet.ts.net:4173"
         disabled={busy}
       />
-      <Field
-        label="Board URL"
-        hint="Optional — the backlog-manager on that machine. Blank is the dashboard's host on the board's default port."
-        value={bmUrl}
-        onChange={setBmUrl}
-        placeholder={defaultBoardUrl(url.trim()) ?? 'http://pro.tailnet.ts.net:5177'}
-        disabled={busy}
-      />
-      <Field
-        label="Machine name"
-        hint={
-          <>
-            Optional — blank is the name. Must equal <code>BM_MACHINE_NAME</code> in that machine's shell environment — it is how a claim says where it runs.
-          </>
-        }
-        value={host}
-        onChange={setHost}
-        placeholder={trimmed === '' ? 'Pro' : trimmed}
-        maxLength={DASHBOARD_HOST_MAX}
-        disabled={busy}
-      />
-      <Field
-        label="Account"
-        hint="Optional — the plan or login that machine runs on, shown beside its name."
-        value={account}
-        onChange={setAccount}
-        maxLength={DASHBOARD_ACCOUNT_MAX}
-        disabled={busy}
-      />
+      {!local && (
+        <>
+          <Field
+            label="Board URL"
+            hint="Optional — the backlog-manager on that machine. Blank is the dashboard's host on the board's default port."
+            value={bmUrl}
+            onChange={setBmUrl}
+            placeholder={defaultBoardUrl(url.trim()) ?? 'http://pro.tailnet.ts.net:5177'}
+            disabled={busy}
+          />
+          <Field
+            label="Machine name"
+            hint={
+              <>
+                Optional — blank is the name. Must equal <code>BM_MACHINE_NAME</code> in that machine's shell environment — it is how a claim says where it
+                runs.
+              </>
+            }
+            value={host}
+            onChange={setHost}
+            placeholder={trimmed === '' ? 'Pro' : trimmed}
+            maxLength={DASHBOARD_HOST_MAX}
+            disabled={busy}
+          />
+          <Field
+            label="Account"
+            hint="Optional — the plan or login that machine runs on, shown beside its name."
+            value={account}
+            onChange={setAccount}
+            maxLength={DASHBOARD_ACCOUNT_MAX}
+            disabled={busy}
+          />
+        </>
+      )}
+      {picks && (
+        <AccountSelect
+          options={loading ? null : options}
+          value={accountId}
+          onChange={setAccountId}
+          disabled={busy}
+          hint="New sessions started on this entry run on this account."
+        />
+      )}
       <Checks legend="Models" all={MODELS} value={models} onChange={setModels} disabled={busy} />
       <Checks legend="Efforts" all={EFFORTS} value={efforts} onChange={setEfforts} disabled={busy} />
     </FormSheet>
@@ -324,17 +379,21 @@ function Field({
   );
 }
 
-/** Home's account as a pick: `Field`'s caption and hint around a `Select`. `options` is `null` while the list is on its way. */
+/**
+ * Home's account as a pick — Home's own or a local entry's: `Field`'s caption and hint around a `Select`. `options` is `null` while the list is on its way.
+ */
 function AccountSelect({
   options,
   value,
   onChange,
-  disabled
+  disabled,
+  hint
 }: {
   options: { value: string; label: string; disabled?: boolean }[] | null;
   value: string;
   onChange: (v: string) => void;
   disabled: boolean;
+  hint: string;
 }) {
   const id = useId();
   return (
@@ -351,7 +410,7 @@ function AccountSelect({
         disabled={disabled || options === null}
       />
       <span className="set-hint" id={`${id}-hint`}>
-        New sessions this board starts on Home run on this account.
+        {hint}
       </span>
     </div>
   );
