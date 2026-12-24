@@ -575,8 +575,10 @@ both through `freshOpenItem` (`client/src/lib/item-surface.ts`, #739). The band 
 cap and ` · tick blocked` once a tick has recorded its caps (`TickProject.lastDecide`); `awaitsPlanReview` is the one rule the chip, `PlanApprove` and the
 Board's filter all call. Since #387 a click flips the Board's `Awaiting review` filter (`Plan review`, one pick chip in the Filters panel, not a fifth Status
 pill), which composes with project, status and search and counts in the Filters badge. It is deliberately NOT persisted: the pile is transient, and a remembered
-toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive stays
-there and the chip can read one more than the filtered board shows. Runs › Ticks prints the same caps per project row.
+toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive is
+missing from the filtered board and the chip can read one more than it shows. It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
+`onApproved` and `onLifted` as `BoardView` does, so `PlanApprove` and `ReviewLift` draw there too, and only the claim control stays the Board's alone. Runs ›
+Ticks prints the same caps per project row.
 
 **The toolbar's Orchestrate control is drawn for a tracker project too, since task-47 (phase 4a).** Task-46 kept it off with a fifth condition,
 `projectIsFiles`, because a tracker project could not then be orchestrated at all; phase 4a made it orchestratable, so that predicate is DELETED and
