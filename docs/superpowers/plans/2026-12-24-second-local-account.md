@@ -194,6 +194,9 @@ Everything else is already right once the machine is `home: true` — `launchInP
   - item Stop (`tracker-abort`) on an item dispatched on `S`: with Mongo up but the `dashboards` document unreadable (`homeAloneWhileDown` reads Home
     alone) → the stop goes to Home's dashboard URL; after `S` is deleted → same, never the 409 `… was dispatched to S, which is no longer configured`. The
     Mongo-down 503 `database unavailable` (sync-off check first) stays as it is.
+    Seed both through a real `POST /api/agents/dispatch` with `machine: 'S'` (store holds `S` at Home's URL; extend the suite's `dispatch()` helper to take a
+    `machine`), so the record written at ~766 is what the Stop reads. Make the document unreadable by stubbing `DashboardsRepository.read` to answer
+    `{ source: 'unavailable' }` after the dispatch. `recordFor(…, 'home')` would pass today and pins nothing.
   - resume of a run whose driver cannot be placed, Home pick `acc-p` and `S` present → resume body `account: 'acc-p'` (accepted fallback, spec "Resume").
 - [ ] **Step 2:** run the four suites → the lock-pair race, the dispatch record and Stop-after-delete FAIL. The rest are characterisation cases that pass
   once Task 2 lands (`launchInProject` and `spawnOrchestrate` already read `m.accountId`; the run-live 409 is `homeOrchestrateLocks`): keep them, expect green.
