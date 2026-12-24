@@ -430,7 +430,7 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, reason: 'futin/backlog-manager is not registered on Pro' });
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({
+    await expect(app!.get(OffersService, { strict: false }).judge(tracker, proM)).resolves.toEqual({
       reason: 'futin/backlog-manager is not registered on Pro'
     });
   });
@@ -443,7 +443,7 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro').offered).toBe(true);
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
+    await expect(app!.get(OffersService, { strict: false }).judge(tracker, proM)).resolves.toMatchObject({ path: REMOTE_PATH });
   });
 
   it('a board whose /api/projects body is not an array → board unreachable, answered no project list', async () => {
@@ -475,21 +475,19 @@ describe('GET /api/dashboards/offers', () => {
     await request(app!.getHttpServer()).get('/api/dashboards/offers').expect(400);
   });
 
-  it('remotePath: the board path for a registered repo, the reason otherwise, and the project itself on home', async () => {
+  it('judge: the board path and the status it was judged by for a registered repo, the reason otherwise', async () => {
     const home = await homeDashboard(tracker);
     const proDash = await proDashboard();
     const board = await proBoard();
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
-    const machines = await app!.get(DashboardsService, { strict: false }).machines();
-    const [homeM, proM] = machines;
-    await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
-    await expect(svc.remotePath(tracker, homeM)).resolves.toEqual({ path: tracker });
-    await expect(svc.remotePath(files, proM)).resolves.toEqual({ reason: `Pro runs tracker projects only — ${files} is files-backed` });
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
+    await expect(svc.judge(tracker, proM)).resolves.toMatchObject({ path: REMOTE_PATH, status: { enabled: true, reachable: true } });
+    await expect(svc.judge(files, proM)).resolves.toEqual({ reason: `Pro runs tracker projects only — ${files} is files-backed` });
   });
 
-  it('remotePath: sync off is a reason, not a path', async () => {
+  it('judge: sync off is a reason, not a path', async () => {
     const home = await homeDashboard(tracker);
     const proDash = await proDashboard();
     const board = await proBoard([boardEntry({ interval: 'off' })]);
@@ -497,6 +495,24 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ reason: 'sync is off for futin/backlog-manager on Pro' });
+    await expect(svc.judge(tracker, proM)).resolves.toEqual({ reason: 'sync is off for futin/backlog-manager on Pro' });
+  });
+
+  // #877 — a launch knows its machine, so it pays for that machine alone: `list` asks every dashboard, and for its usage, which ranks a picker and gates
+  // nothing.
+  it('judge asks the one machine it is given and never for its usage, where the picker asks both for both', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
+    home.seen.length = 0;
+    await app!.get(OffersService, { strict: false }).judge(tracker, proM);
+    expect(home.seen).toEqual([]);
+    expect(askedForUsage(proDash)).toBe(false);
+    await offers(tracker);
+    expect(home.seen).not.toEqual([]);
+    expect(askedForUsage(proDash)).toBe(true);
   });
 });

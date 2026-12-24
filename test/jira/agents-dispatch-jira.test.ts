@@ -7,6 +7,7 @@ import request from 'supertest';
 
 import { JiraLiveReconciler } from '../../server/src/agents/jira-live.service';
 import { AppModule } from '../../server/src/app.module';
+import { SPAWN_UNKNOWN_SUFFIX } from '../../server/src/agents/spawn-outcome.util';
 import { GitlabPollerService } from '../../server/src/gitlab/poller.service';
 import { JiraClient } from '../../server/src/jira/jira.client';
 import { JIRA_LIVE_CAP, JiraLiveService } from '../../server/src/jira/live.service';
@@ -1781,13 +1782,16 @@ describe('reply', () => {
     });
 
     // A reply never sends `surface: 'desktop'` (R2), so `launchInProject` reads an id-less answer as a dashboard breaking its contract — the 502 every
-    // headless launch gets — and the failure `catch` is what releases. The point is which reservation it releases.
-    it('an id-less answer is a 502 that releases the reply reservation, not a run reservation on the key', async () => {
+    // headless launch gets. That answer says a session may have started (#877), so the reply's own reservation is kept; the run reservation beside it is
+    // another launch's and is not this one's to touch.
+    it('an id-less answer is a 502 that keeps the reply reservation, and leaves a run reservation on the key alone', async () => {
       await build({ mentions: ['PAY-1'] });
       expect(live.reserve('PAY-1', REPO)).toBe(true);
       stubDashboard({ spawn: { body: { surface: 'desktop' } } });
-      expect((await post(REPLY).expect(502)).body).toEqual({ error: 'spawn returned no session id' });
-      expect(live.replySession('PAY-1')).toBeNull();
+      expect((await post(REPLY).expect(502)).body).toEqual({ error: `spawn returned no session id${SPAWN_UNKNOWN_SUFFIX}` });
+      expect(live.replySession('PAY-1')).toMatchObject({ sessionId: null });
+      stubDashboard();
+      await post(REPLY).expect(409);
       expect(live.get('PAY-1')).toMatchObject({ sessionId: null });
     });
   });

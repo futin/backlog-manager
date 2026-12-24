@@ -14,6 +14,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
+import { waitUntil } from '../helpers/wait-until';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun, TrackersPayload } from '../../shared/types';
@@ -130,6 +131,77 @@ describe('POST /api/trackers/sync', () => {
     const res = await post({ repo: 'a/one', interval: 'off' });
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('alpha');
+  });
+
+  /* #877 — the starting entry is written only once the spawn has answered, and an orchestrate waits seconds for that. Both halves of the race, end to end:
+     `off` against a spawn already on its way, and an orchestrate against an `off` that landed while it was still looking. */
+  describe('against an orchestrate still on its way', () => {
+    const realFetch = global.fetch;
+    let spawns: number;
+    let answerSpawn: (r: Response) => void;
+    const json = (body: unknown): Response => ({ ok: true, status: 200, json: () => Promise.resolve(body) }) as Response;
+    const orchestrate = () => request(app.getHttpServer()).post('/api/agents/orchestrate').send({ project: trackerPath });
+
+    beforeEach(async () => {
+      Object.assign(process.env, { BM_AGENTS: 'on', BM_AGENTS_URL: 'http://dash.test:4173', BM_AGENTS_TOKEN: 's3cret' });
+      await readyStore(app, 'dashboards');
+      spawns = 0;
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/spawn')) {
+          spawns += 1;
+          return new Promise<Response>((resolve) => (answerSpawn = resolve));
+        }
+        if (url.endsWith('/api/configs')) {
+          return json({ projects: [{ dirName: '-abs-alpha', name: 'alpha', path: trackerPath, lastActiveMs: 1 }] });
+        }
+        return json({ ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'acceptEdits' });
+      }) as jest.Mock;
+    });
+
+    afterEach(() => {
+      global.fetch = realFetch;
+    });
+
+    it('refuses off while an orchestrate awaits its spawn, and stores nothing', async () => {
+      const launch = orchestrate().then((r) => r);
+      await waitUntil(() => spawns === 1);
+
+      const off = await post({ repo: 'a/one', interval: 'off' });
+      expect(off.status).toBe(409);
+      expect(off.body).toEqual({ error: 'sync cannot be turned off while a run is starting in alpha' });
+      expect(await stored()).toEqual({});
+
+      answerSpawn(json({ sessionId: 'sess-1' }));
+      expect((await launch).status).toBe(201);
+    });
+
+    it('allows off again once the orchestrate it waited on was refused by the dashboard', async () => {
+      const launch = orchestrate().then((r) => r);
+      await waitUntil(() => spawns === 1);
+      answerSpawn({ ok: false, status: 429, json: () => Promise.resolve({ error: 'too many launches in flight' }) } as Response);
+      expect((await launch).status).toBe(429);
+
+      expect((await post({ repo: 'a/one', interval: 'off' })).status).toBe(200);
+    });
+
+    it('an orchestrate whose repo went off after its first check and before it reserved spawns nothing', async () => {
+      const poller = app.get(TrackerPollerService);
+      const real = poller.syncOffBlock.bind(poller);
+      // The first check answers from before the write, and the `off` lands right behind it: the gap the second read is there for.
+      jest.spyOn(poller, 'syncOffBlock').mockImplementationOnce(async (project) => {
+        const before = await real(project);
+        await app.get(TrackerSyncRepository).write('a/one', 'off');
+        return before;
+      });
+
+      const res = await orchestrate();
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain('sync is off for a/one');
+      expect(spawns).toBe(0);
+      expect(app.get(StartingRunsService).isReserved(trackerPath)).toBe(false);
+    });
   });
 
   it('reverts an off and answers 409 when a run starts on the repo while the write was in flight', async () => {

@@ -67,9 +67,9 @@ export class StartingRunsService {
    * per project, so a second POST for the same project overwrites rather
    * than accumulating. (A second POST while the first is still between its
    * locks and its spawn's answer — before this map holds anything — is
-   * refused by `AgentsService.orchestrateSpawning`, the reservation #719
-   * added; overwriting here is only the belt under it, refusing to grow a
-   * second card should two marks ever arrive.)
+   * refused by `reserved` below, the reservation #719 added; overwriting here
+   * is only the belt under it, refusing to grow a second card should two
+   * marks ever arrive.)
    *
    * Keyed by project rather than by anything run-shaped because a project is
    * the only identity that exists at this point: there is no runId, no
@@ -77,9 +77,32 @@ export class StartingRunsService {
    */
   private readonly marks = new Map<string, number>();
 
-  /** Record that a spawn for `project` has just succeeded. Called from
-   *  `AgentsController.orchestrate()` AFTER the awaited spawn resolves, so a
-   *  spawn that throws leaves no entry behind. */
+  /**
+   * Home orchestrates between their locks and their spawn's answer (#719), by project path. Moved here from `AgentsService` in #877 so that `POST
+   * /api/trackers/sync` can see a run that is still being spawned: it used to read `marks` alone, which hold nothing until the spawn has answered, so a repo
+   * could be switched off under a run on its way. A remote orchestrate's reservation stays in `AgentsService`, because it holds nothing on this machine open.
+   *
+   * Never in `list`: a reservation is a request that has not been answered, and the board draws only a session that was started, or may have been.
+   */
+  private readonly reserved = new Set<string>();
+
+  /** Take `project` for one orchestrate call. The caller checks `isReserved` first, with no `await` in between, and calls `unreserve` in a `finally`. */
+  reserve(project: string): void {
+    this.reserved.add(project);
+  }
+
+  unreserve(project: string): void {
+    this.reserved.delete(project);
+  }
+
+  isReserved(project: string): boolean {
+    return this.reserved.has(project);
+  }
+
+  /** Record that a spawn for `project` has just succeeded, or that nobody can
+   *  say whether it did (#877). Called from `AgentsController.orchestrate()`
+   *  AFTER the awaited spawn has settled, so a spawn that is known to have
+   *  started nothing leaves no entry behind. */
   mark(project: string): void {
     this.marks.set(project, Date.now());
   }

@@ -2181,9 +2181,16 @@ every time a sender was added.
 That starting lock had a gap of its own until #719: the controller writes the `starting` entry (and, for a remote launch, `remoteStarting.markProject`) only
 after `orchestrate()` resolves, and `orchestrate()` awaits the dashboard's project map, the id and base proofs and the spawn itself after its locks — a window
 of hundreds of milliseconds to seconds in which two quick clicks, or two tabs, both passed every check and spawned two drivers, the second dying at `init`'s
-exit `4` with a "go to `--resume`" message about a run that never crashed. `AgentsService.orchestrateSpawning` closes it with the shape `resumeSpawnAt` and
-pr-resolve's reservation already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock
-methods as part of the refusal they already throw, and deleted in a `finally` on every exit, so a refusal or a failed spawn never leaves the project blocked.
+exit `4` with a "go to `--resume`" message about a run that never crashed. A reservation closes it with the shape `resumeSpawnAt` and pr-resolve's
+already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock methods as part of the
+refusal they already throw, and deleted in a `finally` on every exit, so a refusal never leaves the project blocked — and a spawn whose outcome is unknown
+leaves it to the starting entry instead ([below](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)).
+
+Home's half of it lives in `StartingRunsService` since #877, and a remote's in `AgentsService.remoteOrchestrateSpawning`. The reason is `POST
+/api/trackers/sync`: it refuses `off` while a run is live or starting on the repo, and with the reservation private to `agents/`, which `orchestrator/` cannot
+import, an `off` inside the spawn was accepted and left a run draining a repo whose every write is then refused. The two sides look in opposite orders — the
+sync route checks before and after its write, `orchestrate()` reads the setting again once its reservation stands — so whichever came first, one of them sees
+the other.
 
 ## A board-started run is visible before its run file exists
 
@@ -2217,7 +2224,8 @@ that started after the mark, which is rule 1's half of the same argument. The ac
 Rule 3 used to be a render-time filter in `BoardView` guarding one thing (two strips for one project); it is server-side because the four gates below all need
 it and the server's own lock can read it from nowhere else.
 
-It is `mark`ed from `AgentsController` **after** the awaited spawn, beside `arm()` and for the same layering reason, so a failed spawn leaves no ghost; `runs()`
+It is `mark`ed from `AgentsController` **after** the awaited spawn, beside `arm()` and for the same layering reason, so a spawn that started nothing leaves no
+ghost (one that may have started a run is marked all the same, #877); `runs()`
 calls the pure `list()` and `OrchestratorController.runs()` calls the mutating `sweep()`, the same pure/mutating seam `annotate()`/`observe()` already keep,
 both deferring to one shared predicate. Correctness never depends on the sweep — `list` re-applies all three rules every call, so an unswept map leaks at most
 one entry per project and never lies, which is what makes `AgentsService`'s own direct `runs()` calls safe without one. There is no exception to that since
@@ -2573,6 +2581,28 @@ renders the chip in exactly one. Two mounted chips would be two one-second `useN
 would make "the topmost entry is the only one that closes" depend on which copy happened to mount last. A change of home remounts the chip, which is also what
 closes an open popover instead of leaving it anchored to a chip that moved.
 
+## A spawn whose outcome is unknown keeps its reservation
+
+Every launch takes a reservation before it calls the dashboard, so that a second click inside the spawn is refused, and every one of them used to drop it
+whenever the call threw. That is right for a failure that proves nothing started and wrong for the rest (#877). The spawn call has ten seconds; a loaded
+dashboard answers later than that, with the session already up. The board then said the launch had failed, the reservation was gone, and the natural next click
+started a second session on the same item, a second driver on the same run, or a second pusher on the same pull request.
+
+So the one method that makes the call, `AgentsService.launch()`, says which of the two it was. A non-2xx answer is the dashboard refusing, and a connection that
+was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
+is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
+the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
+phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five callers decide on it, and a reworded sentence must not change what they decide.
+
+Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
+that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
+while the call is still timing out. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the
+place to look, and the alternative was two sessions.
+
+The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
+starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
+work.
+
 ## A resume is serialized at three layers
 
 bug-19. On 2026-09-05 two live sessions held one crashed run (`run-20260905-113818`) inside one afternoon, in two different shapes, and earlier that day three
@@ -2601,9 +2631,9 @@ details:
   returns — could never fix from where it stands.
 - **`RUN_STALE_MS`, not a new number.** The question is "is a resume session believed to be alive in this run", and this app computes liveness once. A resumed
   session that has not heartbeated in fifteen minutes is dead by the app's own definition and a second resume is then right.
-- **Cleared when the spawn throws.** A spawn that threw started no session; keeping the stamp would silence the board's only resume control for a quarter of an
-  hour because the dashboard was briefly down. Grace still covers the failure case, and is untouched — grace is a backoff (write-only from a board click, read
-  only by the sweeper), this is a lock.
+- **Cleared when the spawn started no session, kept when nobody can say** (#877). After a refusal or a connection never made, keeping the stamp would silence
+  the board's only resume control for a quarter of an hour because the dashboard was briefly down. Grace still covers the failure case, and is untouched — grace
+  is a backoff (write-only from a board click, read only by the sweeper), this is a lock.
 - **Its own code, never `RUN_IN_PROGRESS_CODE`.** That code means "a run is alive for this project, right now", which is false here: the run is crashed and a
   resume is on its way. Both callers treat that code as a silent success, which is the wrong reaction to being told to wait. The lock's 409 was uncoded until
   #268 gave it `RESUME_LOCKED_CODE`, because the watchdog has to tell "wait" apart from "refused" (next paragraph).
@@ -4571,8 +4601,9 @@ it gates and maps through the same exported
 `writable` and `answer`, carries the same class
 guard, and its release goes through `ItemWriter.release` on the same per-URN chain. Two proofs, one per case: a session THIS server dispatched (an in-memory
 `DispatchRecordsService` entry — lost on restart on purpose, like a starting run) is stopped through the dashboard first, and only a 200 or the `no live
-session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's session list to
-report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A run-held claim, live or
+session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's one row for it
+to report it neither `working` nor `question` — a session it does not know is refused, because not found is not the same as not running. The row and not the
+list, whose cap could leave out the very session the claim names (#877). A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
 
@@ -4670,7 +4701,8 @@ text, because finding text is a stranger's and the session reads it itself throu
 a caller cannot point a session at an MR the poller does not hold.
 
 Two reviews on one branch would answer the same findings twice and commit over each other, so dispatch refuses a second one: `branchHolds` (memory only, keyed
-`<main checkout>\0<branch>`, taken synchronously with `live.reserve`, released on a failed spawn and on a desktop launch that answered no id), any live link on
+`<main checkout>\0<branch>`, taken synchronously with `live.reserve`, released on a failed spawn and on a desktop launch that answered no id, and held for
+`RUN_STALE_MS` after a spawn whose outcome is unknown), any live link on
 the branch of any `how` — judged by the row it is on now, else the branch it started on (review-gate-mr-changes spec §3) — and any live dashboard row on
 it. A session on the branch does not refuse `Request review` outright: it makes it trigger-only (post the trigger, touch no git, take no hold), the one review
 that cannot be a second pusher. The links and the rows can be 15 to 60 s old; the spec accepts that, because the cost of a second session slipping through that

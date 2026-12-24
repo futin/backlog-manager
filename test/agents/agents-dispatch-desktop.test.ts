@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { SPAWN_UNKNOWN_SUFFIX } from '../../server/src/agents/spawn-outcome.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { desktopSpawnError } from '../../server/src/agents/desktop.util';
@@ -189,7 +190,7 @@ describe('desktop launches through POST /api/agents/dispatch', () => {
 
     it('502s a desktop answer to a launch that never asked for one', async () => {
       stubDashboard(DESKTOP, { body: { surface: 'desktop' } });
-      await execute().expect(502, { error: 'spawn returned no session id' });
+      await execute().expect(502, { error: `spawn returned no session id${SPAWN_UNKNOWN_SUFFIX}` });
     });
   });
 

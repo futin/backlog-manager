@@ -590,6 +590,10 @@ nothing and written nothing.
 A failure after a write landed keeps its status and says the write stands: `— the assign stands` after a failed transition, `— the Jira writes stand` after a
 failed spawn. The write is not undone, and the sentence says so rather than inviting a retry as though it were.
 
+A spawn that timed out, lost its connection or answered with no session id may have started a session (#877). It is still a 502, its sentence ends `— a session
+may have started; look for it in the dashboard before you start another`, and the key stays reserved for 15 minutes (`RUN_STALE_MS`), so a second Start in that
+time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
+
 ### The review action
 
 `{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row's review split (the review row), never from `Run
@@ -602,10 +606,10 @@ review always continues one), and the half the cache still derives (`reviewState
 the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no finding text, and tells the session to use the `mr-review-loop` skill.
 
 Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
-checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch) exists, and `session` when a live link is on that branch — judged by its
-dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the path) when a fresh row places it, else by its stored branch and
-repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every
-review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
+checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch, and held for `RUN_STALE_MS` after a spawn whose outcome is unknown) exists, and
+`session` when a live link is on that branch — judged by its dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the
+path) when a fresh row places it, else by its stored branch and repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no
+longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
 ([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
 branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
 (409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add

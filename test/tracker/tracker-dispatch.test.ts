@@ -52,8 +52,8 @@ let trackerPath: string;
 /** Every URL the DASHBOARD stub was asked for — a spawn in here is a session
  *  that would have started for real. */
 let spawned: string[];
-/** What the dashboard's session list answers — #227's stale probe is the one dispatch-route caller of it. */
-let sessionList: unknown;
+/** What the dashboard answers for one session's row — #227's stale probe is the one dispatch-route caller of it. `{}` is a row with no status. */
+let sessionRow: Record<string, unknown>;
 
 function project(name: string, marker?: string, items: Parameters<typeof makeProject>[1] = []): string {
   const root = makeProject(name, items, marker);
@@ -64,7 +64,7 @@ function project(name: string, marker?: string, items: Parameters<typeof makePro
 /** The dashboard, on global `fetch`: health, the project map, and `/api/spawn`. */
 function stubDashboard(): void {
   spawned = [];
-  sessionList = { sessions: [] };
+  sessionRow = {};
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input);
     spawned.push(url);
@@ -73,8 +73,8 @@ function stubDashboard(): void {
       status: 200,
       json: () =>
         Promise.resolve(
-          url.endsWith('/api/sessions')
-            ? sessionList
+          url.endsWith('/api/sessions/A/row')
+            ? sessionRow
             : url.endsWith('/api/configs')
             ? {
                 projects: [
@@ -407,18 +407,18 @@ describe('dispatch over an item claim', () => {
     await claim({ host: 'another-machine', heartbeat: STALE() });
     await send().expect(201);
     expect(spawnedAny()).toBe(true);
-    expect(spawned.some((u) => u.endsWith('/api/sessions'))).toBe(false);
+    expect(spawned.some((u) => u.includes('/api/sessions'))).toBe(false);
   });
 
   it('spawns over a same-host stale claim the dashboard reports idle', async () => {
-    sessionList = { sessions: [{ id: 'A', status: 'idle' }] };
+    sessionRow = { status: 'idle' };
     await claim({ host: HOST, heartbeat: STALE() });
     await send().expect(201);
     expect(spawnedAny()).toBe(true);
   });
 
   it('409s a same-host stale claim the dashboard reports working, and spawns nothing', async () => {
-    sessionList = { sessions: [{ id: 'A', status: 'working' }] };
+    sessionRow = { status: 'working' };
     await claim({ host: HOST, heartbeat: STALE() });
     const res = await send().expect(409);
     expect(res.body.error).toBe('session A is working on this machine — its heartbeat is late, not stopped; stop it before taking its claim');

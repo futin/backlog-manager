@@ -11,16 +11,19 @@ import { suggest } from './suggest.util';
 import { UsageService } from './usage.service';
 
 /** Every read the offers make of a REMOTE machine is a new outbound read, and every new outbound read gets 5 s (global constraints). A remote launch's own
- *  gate reads (`AgentsService.dispatch`) go out under the same budget, for the same reason. */
+ *  other read (its project map, `AgentsService`) goes out under the same budget, for the same reason. */
 export const OFFERS_TIMEOUT_MS = 5_000;
 export const REMOTE_BUDGET: StatusBudget = { healthMs: OFFERS_TIMEOUT_MS, managementMs: OFFERS_TIMEOUT_MS };
 
 type Judged = { reason: string | null };
 
+/** What a remote launch needs of the machine it goes to, or why the machine is not offered. `status` is the reading `path` was judged against. */
+export type RemoteJudgement = { path: string; status: AgentsStatus } | { reason: string };
+
 /**
  * Which machines one project can run on (spec 2026-10-22-multi-dashboard-design.md, "Which machines are offered for a project" and "What 'offered' checks on a
  * remote machine"), each with the reason it is not and, when it is, its usage — plus the suggestion among the offered ones. `GET /api/dashboards/offers`
- * answers `offers`; tasks 5–6 call `offers` and `remotePath` again at launch time, because a picker's answer is minutes old by the time Start is clicked.
+ * answers `offers`; a remote launch calls `judge` for the one machine it goes to, because a picker's answer is minutes old by the time Start is clicked.
  *
  * Two shapes of answer, and the first is the home-only promise (Review Focus 1): a project that is not a GitHub tracker project, or a setup with no remote
  * configured, gets HOME ALONE — judged by the same gate a launch already applies, suggested as the default when offered, and with no usage fetched at all,
@@ -62,7 +65,7 @@ export class OffersService {
 
     const judged = await Promise.all(
       machines.map(async (m) => {
-        const { reason } = m.home ? await this.judgeHome(project, m) : await this.judgeRemote(project, repo, m);
+        const reason = m.home ? (await this.judgeHome(project, m)).reason : reasonOf(await this.judgeRemote(project, repo, m));
         const read = reason === null ? await this.usage.read(m, nowMs) : { usage: null, ageMs: null };
         return toOffer(m, reason, read.usage, read.ageMs);
       })
@@ -85,14 +88,14 @@ export class OffersService {
   }
 
   /**
-   * The project's path on `m`, or why there is none — the board half of the reason ladder (rungs 2–4), asked again at launch time so a launch never trusts
-   * a path the picker read minutes ago. Home's path is the project itself. A project with no GitHub repo has no identity another machine could know it by.
+   * One REMOTE machine, judged now: the project's path there and the status it was judged from, or the reason it is not offered — the same ladder, in the same
+   * words, as that machine's row in `offers`. For a launch (#877), which needs neither the other machines nor anybody's usage and so asks for neither, and
+   * which must not read the status a second time: a launch judged by one reading and clamped by another could go out under a ceiling nobody checked.
+   * A project with no GitHub repo has no identity another machine could know it by.
    */
-  async remotePath(project: string, m: Machine): Promise<{ path: string } | { reason: string }> {
-    if (m.home) return { path: project };
+  async judge(project: string, m: Machine): Promise<RemoteJudgement> {
     const repo = this.repoOf(project);
-    if (repo === null) return { reason: filesBackedReason(m.label, project) };
-    return fromBoard(await remoteProject(m.bmUrl as string, repo), repo, m.label);
+    return repo === null ? { reason: filesBackedReason(m.label, project) } : this.judgeRemote(project, repo, m);
   }
 
   /** Rungs 1 and 5 — home has no board. Home's dashboard is read with home's own budgets and cache, the same reads `GET /api/agents/status` makes. */
@@ -101,17 +104,19 @@ export class OffersService {
     return { reason: gateReason(status, home.label, project) };
   }
 
-  private async judgeRemote(project: string, repo: string, m: Machine): Promise<Judged> {
+  private async judgeRemote(project: string, repo: string, m: Machine): Promise<RemoteJudgement> {
     // `remoteStatusOf`, not `statusOf`: a remote whose project list cannot be read is unreachable (rung 1), never "does not list" (rung 5) — see there.
     // `BM_AGENTS` off is the whole feature's off switch, remotes included: no egress at all, so the board is not asked either.
     const [status, board] = await Promise.all([
       this.status.remoteStatusOf(m.cfg, REMOTE_BUDGET),
       m.cfg.enabled ? remoteProject(m.bmUrl as string, repo) : Promise.resolve(null)
     ]);
-    if (!status.enabled || !status.reachable) return { reason: gateReason(status, m.label, project) };
-    const there = fromBoard(board, repo, m.label);
+    // Neither can pass the gate, whatever path it is asked about, so the board's answer is not looked at.
+    const down = !status.enabled || !status.reachable;
+    const there = down ? { path: project } : fromBoard(board, repo, m.label);
     if ('reason' in there) return there;
-    return { reason: gateReason(status, m.label, there.path) };
+    const reason = gateReason(status, m.label, there.path);
+    return reason === null ? { path: there.path, status } : { reason };
   }
 
   /**
@@ -127,7 +132,7 @@ export class OffersService {
   }
 }
 
-/** Why a remote cannot run `project` at all — its one home, shared by `remotePath` and the dispatch route's 400 (multi-dashboard task 5). */
+/** Why a remote cannot run `project` at all — its one home, shared by `judge` and the dispatch route's 400 (multi-dashboard task 5). */
 export function filesBackedReason(label: string, project: string): string {
   return `${label} runs tracker projects only — ${project} is files-backed`;
 }
@@ -151,6 +156,10 @@ function gateReason(status: AgentsStatus, label: string, path: string): string |
   if (gate.control === 'enabled') return null;
   if (gate.control === 'disabled') return `${label}'s dashboard does not list ${path}`;
   return gate.reason;
+}
+
+function reasonOf(judged: RemoteJudgement): string | null {
+  return 'reason' in judged ? judged.reason : null;
 }
 
 function toOffer(m: Machine, reason: string | null, usage: MachineUsage | null, usageAgeMs: number | null): MachineOffer {

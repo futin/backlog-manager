@@ -6,7 +6,7 @@ import { WriteThrough } from '../database/write-through';
 
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import type { RunBlockPhrase } from '../../../shared/jira-sessions';
-import { jiraSessionName } from '../../../shared/types';
+import { jiraSessionName, RUN_STALE_MS } from '../../../shared/types';
 import type { DashboardRow, JiraEndReason, JiraLink, JiraLiveSession, JiraMentionReplySession, JiraSaveError } from '../../../shared/types';
 import { JiraLinksRepository, linkId } from './links.repository';
 import type { LoadedLinks, SeqPair } from './links.repository';
@@ -35,6 +35,8 @@ interface Starting {
   repo: string;
   /** `Date.now()` at `reserve`, in ms. */
   startedAt: number;
+  /** Set by `keepUnanswered` (#877): the spawn failed without saying whether it started a session, so the entry stands for `RUN_STALE_MS` and no longer. */
+  unanswered?: true;
 }
 
 /** A Jira page whose last read is this recent counts as open: the reconciler then ticks every 15 s instead of every 60 s (spec §6). Inclusive at the edge. */
@@ -61,8 +63,8 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
  * dashboard's session id; `reserve` is a synchronous check-and-set, so two concurrent dispatches for the same key cannot both pass it, and it ignores `branch`
  * and `manual` links, which the user started outside this board. `get`, `snapshot`, `confirmed` and `hasConfirmed` read the `run` entries alone, for the same reason: their readers (the gate, Stop's
  * starting check, the run chip) are about the Run on the key, and a detected branch link showing through them would block a Run or offer a Stop that is not
- * the board's to give. `release` undoes a reserve whose spawn failed and refuses to touch a confirmed entry — a late failure path must never drop a session
- * that did start.
+ * the board's to give. `release` undoes a reserve whose spawn started nothing and refuses to touch a confirmed entry — a late failure path must never drop a
+ * session that did start. `keepUnanswered` is the other failure (#877): a spawn that never said what it did keeps its key for `RUN_STALE_MS`.
  *
  * The dashboard rows the reconciler last read live here too, in memory only (`setRows`, `rowFor`, `reachable`), with the time a Jira page was last read
  * (`notePageRead`, `pageOpen`), which sets the reconciler's pace. None of it is persisted: it is a cache of the dashboard's state, never a link.
@@ -76,9 +78,9 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
  * The 8-hour backstop is applied lazily at the top of every call rather than by a timer: there is nothing to arm, and no call can observe an expired entry.
  *
  * Eviction at the cap is oldest-first by `startedAt` but NEVER takes a `starting` entry (plan ruling R6): a starting key has a spawn in flight that will
- * `confirm` or `release` it, and evicting it would let a second dispatch pass the gate while the first is still launching. When every entry is starting,
- * `reserve` returns false instead — the caller reads that as "busy", the same as a duplicate. An evicted entry is not deleted: it ends as `expired`, so it
- * keeps its line in the history like any other session that outlived what the reconciler could see.
+ * `confirm`, `release` or `keepUnanswered` it, and evicting it would let a second dispatch pass the gate while the first is still launching. When every entry
+ * is starting, `reserve` returns false instead — the caller reads that as "busy", the same as a duplicate. An evicted entry is not deleted: it ends as
+ * `expired`, so it keeps its line in the history like any other session that outlived what the reconciler could see.
  */
 @Injectable()
 export class JiraLiveService implements OnModuleDestroy {
@@ -239,9 +241,15 @@ export class JiraLiveService implements OnModuleDestroy {
     this.persist();
   }
 
-  /** Drops a `starting` Run or reply — the spawn failed — of that `kind` only. A confirmed one, and any `branch`/`manual` link, is left alone. */
+  /** Drops a `starting` Run or reply — its launch started nothing — of that `kind` only. A confirmed one, and any `branch`/`manual` link, is left alone. */
   release(key: string, kind: 'run' | 'reply' = 'run'): void {
     this.reservations(kind).delete(key);
+  }
+
+  /** The other end of a failed launch (#877): nobody can say whether its session started, so the key stays `starting` for `RUN_STALE_MS` (`expire`). */
+  keepUnanswered(key: string, kind: 'run' | 'reply' = 'run'): void {
+    const reserved = this.reservations(kind).get(key);
+    if (reserved !== undefined) reserved.unanswered = true;
   }
 
   /** The key's reply draft in flight: the starting reservation (no session id yet), else the newest live `reply` link, else `null`. */
@@ -574,12 +582,15 @@ export class JiraLiveService implements OnModuleDestroy {
 
   /**
    * The 8-hour backstop: a live entry strictly older than the TTL ends as `expired` (an exactly-8-hour-old one is still live, one millisecond more is not), and
-   * a `starting` one is dropped — it never reached the file, and its spawn will find the key free.
+   * a `starting` one is dropped — it never reached the file, and its spawn will find the key free. An unanswered one is dropped at `RUN_STALE_MS` instead
+   * (#877): no spawn is left to confirm it, and a session that did come up has shown itself on the dashboard long before.
    */
   private expire(): void {
     const now = Date.now();
     const cutoff = now - JIRA_LIVE_TTL_MS;
-    for (const map of [this.starting, this.startingReply]) for (const [key, s] of map) if (s.startedAt < cutoff) map.delete(key);
+    for (const map of [this.starting, this.startingReply]) {
+      for (const [key, s] of map) if (s.unanswered === true ? now - s.startedAt >= RUN_STALE_MS : s.startedAt < cutoff) map.delete(key);
+    }
     let changed = false;
     for (const l of this.entries) {
       // The clock restarts at a re-attach: an entry the dashboard shows working again has just proved it is not the stale thing the backstop is for.

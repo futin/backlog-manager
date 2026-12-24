@@ -8,7 +8,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `Map<project, requestedAt>`, lost on restart on purpose, riding the payload as a separate top-level `starting` array — never a `status: 'starting'` member of
   `runs`. An entry dies on three rules: a LOCAL run for the project whose `startedAt` is at or after `requestedAt` (never "a `run.json` exists") — never a
   remote one, since bug-57: a board spawn lands only on this machine — age past `RUN_STALE_MS`, or a LOCAL run for that project already
-  `running`, fresh or crashed. Marked from `AgentsController` after the awaited spawn; `resume` is
+  `running`, fresh or crashed. Marked from `AgentsController` after the awaited spawn, one whose outcome is unknown included (#877); `resume` is
   deliberately not marked; the Runs Live sheet renders `starting` with no client-side filter, and a starting row carries no controls
   and cannot be selected — there is no run file for the detail sheet to show. Why:
   [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
@@ -39,10 +39,10 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `PrResolveController` rebuilds nothing from the body but `{ repo, number }` (`parseResolveBody`, 400 otherwise) behind `SameOriginPostGuard`, and
   `PrResolveService.dispatch` runs the ladder in the spec's order — registry and sync (`PullRequestsService.projectFor`), `projectDispatchGate` (502 only when
   dispatch is on and the dashboard unreachable, as `dispatch-jira`), the fresh `readOne`, then the reservation. **The reservation has no `await` between its
-  check and its `set`**, so of two clicks that both cleared the read exactly one spawns; every 409 after it and a failed spawn delete it first. The one thing a
-  file can put in the prompt is a lock's session id for `--reclaim`, and only `RECLAIMABLE_ID` passes; the live map is memory only and its liveness rule asks the
-  dashboard for ONE session's row (`dashboardSessionRow`), never the capped list. The server reads the skill's lock and outcome files and writes neither. Why:
-  [invariants.md](docs/subsystems/invariants.md#dispatch-derives-the-action-it-never-accepts-one)
+  check and its `set`**, so of two clicks that both cleared the read exactly one spawns; every 409 after it, and a spawn that started nothing, deletes it first.
+  The one thing a file can put in the prompt is a lock's session id for `--reclaim`, and only `RECLAIMABLE_ID` passes; the live map is memory only and its
+  liveness rule asks the dashboard for ONE session's row (`dashboardSessionRow`), never the capped list. The server reads the skill's lock and outcome files and
+  writes neither. Why: [invariants.md](docs/subsystems/invariants.md#dispatch-derives-the-action-it-never-accepts-one)
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** `[a-z]+-\d+` (a files id), `#\d+` and the URN
   `gh:<owner>/<repo>#\d+` — still no whitespace, no newline, no quote, no `;`, no `$`. `#` is safe because nothing this predicate guards reaches a shell: the
   dispatch prompt is prose handed over JSON, and the ONE composition that concatenates caller text — the orchestrate prompt — **never carries a `#` because
@@ -99,21 +99,34 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **One run per project, checked twice.** `orchestrate.mjs init` refuses outright on any `status: "running"` run file, fresh or stale (exit `4`; recover via
   `--resume`/`--abort`, never overwrite). `POST /api/agents/orchestrate` re-checks before it spawns: a _fresh_ run file (`RUN_STALE_MS`) or a `starting` entry,
   both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. The starting lock
-  includes `AgentsService.orchestrateSpawning` (#719), a (machine, project) reservation added with no `await` after the locks and deleted in a `finally`,
-  because the controller marks `starting`/`remoteStarting` only after the spawn resolves; a remote launch answers its own uncoded 409. Why:
+  includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a `finally`, because the controller marks
+  `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half lives in `StartingRunsService`
+  (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST /api/trackers/sync` refuses `off` on it too, and `orchestrate()` re-reads the
+  sync setting once it holds it (#877); a remote's is `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as well: `dispatch()` takes `itemSpawning`,
+  keyed (project, item), after its last awaiting check but the base proof, for every machine and both surfaces, and a second launch is a 409
+  `<id> is already starting`; a capture neither takes nor reads it. Why:
   [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
 - **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). (1) The board's Resume control has a
   synchronous in-flight guard and its mark ends on `running` **and `fresh`**. (2) `AgentsService.resume()` takes `WatchdogEntry.resumeSpawnAt` synchronously
-  before its next `await`, holds it for `RUN_STALE_MS`, clears it when the spawn throws, and refuses with a 409 coded `RESUME_LOCKED_CODE` — never
-  `RUN_IN_PROGRESS_CODE`, which both callers swallow (#268). (3) `orchestrate.mjs` records a
-  driver lease (`driver: { sessionId, at } | null`, identity `CLAUDE_CODE_SESSION_ID`, absent means unclaimed); refusal is exit `7`; `claim` refuses only a run
-  that is `running`, fresh and led by another session; `abort` and `unpause` TAKE the lease rather than checking it — that is the rule, not an exception. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
+  before its next `await`, holds it for `RUN_STALE_MS`, clears it when the spawn started nothing, and refuses with a 409 coded `RESUME_LOCKED_CODE` — never
+  `RUN_IN_PROGRESS_CODE`, which both callers swallow (#268). The control file is read once more right before the spawn goes out: a stop written since is the
+  same 409 a stop gives at the top, and the clean-up after the spawn removes that one pause request and never a later one (`clearPauseRequest`'s `only`, #877).
+  (3) `orchestrate.mjs` records a driver lease (`driver: { sessionId, at } | null`, identity `CLAUDE_CODE_SESSION_ID`, absent means unclaimed); refusal is exit
+  `7`; `claim` refuses only a run that is `running`, fresh and led by another session; `abort` and `unpause` TAKE the lease rather than checking it — that is
+  the rule, not an exception. Why: [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
 - **Every home launch names the picked account, and a resume names its run's own.** `launchInProject`, `orchestrate` and `stop` send `account` from
   `Machine.accountId` (no key when nothing is picked). `resumeAccount` takes the driver session's `accountUuid`, then the pick when the driver is placed
   nowhere, and throws when its row cannot be read. A dashboard 409 whose sentence is in `ACCOUNT_REFUSALS` is relayed as `<name>: <sentence>` and never retried
   without the account. An unavailable store is a 503, save for `stop`, whose abort session then goes out with no `account`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resumed-run-keeps-its-account-and-a-refused-account-is-never-swapped-for-another)
+- **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** `launch()` (`agents.service.ts`) is the
+  one place that decides: a non-2xx answer, or a connection never made (`neverConnected`, a closed set of `cause.code`s that leaves `ETIMEDOUT` out), started
+  nothing and throws a plain `HttpException`; a timeout, a dropped connection, a 2xx with no session id and a desktop answer to a headless launch throw
+  `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. All five launches read it through
+  `spawnOutcomeUnknown`, never by its text: an item dispatch keeps `itemSpawning` (home) or marks `remoteStarting` (a remote), an orchestrate is marked
+  `starting`/`remoteStarting` by the controller before the error goes on, a resume keeps `resumeSpawnAt`, a Jira launch keeps its key and branch hold
+  (`keepUnanswered`, `until`) and a pull request resolve its entry — each for `RUN_STALE_MS` at most. `test/agents/spawn-outcome.test.ts` runs one table of
+  failures through all five; a sixth launch joins it. Why: [invariants.md](docs/subsystems/invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
   sweeper is interested"; the keep set is built in `sweep()`, not decided inside `prune()`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)
@@ -129,7 +142,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **Any spawn attempt starts the grace clock; a success counts against the attempt cap and a refusal against the refusal ceiling, which is the same number.**
   `exhausted` is decided before grace. A board resume is a spawn attempt too (`WatchdogService.noteBoardResume`, called from the controller BEFORE `arm()`):
   grace yes, cap no. Two counters on `WatchdogEntry`, both measured against `config.maxAttempts` and neither stored as a verdict — `attempts` (sessions
-  STARTED, moved only by a spawn that returned a session id) and bug-35's `consecutiveFailures` (spawns REFUSED since the last one that started a session).
+  STARTED, moved only by a spawn that returned a session id) and bug-35's `consecutiveFailures` (spawns REFUSED since the last one that started a session,
+  an unknown outcome counted as one, #877).
   The resume lock's `RESUME_LOCKED_CODE` refusal moves neither and logs nothing — "not yet", since grace is shorter than the lock (#268).
   `watchdogExhausted` and `watchdogFailing` (`shared/agent.ts`) are the two derivations, both read by `visit()` and by `annotate()`, which publishes
   `attempts`/`exhausted` and `failures`/`failing` from ONE config read. `failing` is a third REQUIRED input to `watchdogStoodDown`, so the stand-down ladder
@@ -172,11 +186,14 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   and `orchestrate` alike; `DashboardsService.machines()` resolves the id, an id it does not know is a `400`) is accepted for a GitHub tracker project only,
   holds finish and merge mode to `pr` (absent is `pr`; any other value is a `400` — `finish must be pr on <label>`, `merge mode must be pr on <label>` — never
   overridden), takes `model`/`effort` only from that machine's `models`/`efforts` (outside the list is a `400`; no model sent means `DEFAULT_MODEL` if listed,
-  else the first listed), re-judges the offer at launch time rather than trusting the picker's answer, and spawns at the path `remotePath` read from that
-  machine's own board. The `409`s a remote launch or stop answers: `<id> is already starting on <label>`, `<project> is already starting on <label>`, `a run of
+  else the first listed), re-judges the offer at launch time rather than trusting the picker's answer — `OffersService.judge`,
+  which asks that one machine and never for its usage (#877) — and spawns at the path it read from that machine's own board. The `409`s a remote launch or
+  stop answers: `<id> is already starting`, `<id> is already starting on <label>`, `<project> is already starting on <label>`, `a run of
   <repo> is live on <label>`, `<id> was dispatched to <machine>, which is no longer configured`, and `<label> is not offered for <project>: <reason>`. What a
   remote launch blocks, and the memory-only map that marks it in flight, are `orchestrator.md`'s `remoteStarting` rule. Stop and release route by a ladder: a
   dispatch record names its machine; no record plus a claim `host` equal to a configured remote's `host` stops there, then releases; otherwise today's path.
+  Several remotes may carry one `host` (`byHost` answers them all): each is asked to stop it, one `true` releases, and if none did, each must report it
+  neither `working` nor `question` — one that does not know it, or cannot be reached, keeps the claim (#877).
   Every NEW outbound read of a remote (offers, usage, board, status), and of home's account list, is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`,
   `BOARD_TIMEOUT_MS`, `ACCOUNTS_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a

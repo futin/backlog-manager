@@ -23,6 +23,7 @@ import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Multi-dashboard task 5 — `POST /api/agents/dispatch` with a `machine`. Driven end to end through a real `AppModule`: GitHub is the in-memory fake (so the
@@ -62,7 +63,10 @@ interface Stub {
 const servers: Server[] = [];
 const dirs: string[] = [];
 
-/** A route's answer is its JSON body (200), or a bare status code. Every request is recorded, its body included, once it has been read in full. */
+/**
+ * A route's answer is its JSON body (200), a bare status code, or a function that answers by hand — how a case parks a spawn. Every request is recorded, its
+ * body included, once it has been read in full.
+ */
 async function stub(routes: Record<string, unknown>): Promise<Stub> {
   const seen: Seen[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -74,6 +78,10 @@ async function stub(routes: Record<string, unknown>): Promise<Stub> {
       const answer = routes[path];
       if (answer === undefined) {
         res.writeHead(404).end();
+        return;
+      }
+      if (typeof answer === 'function') {
+        (answer as (res: ServerResponse) => void)(res);
         return;
       }
       if (typeof answer === 'number') {
@@ -503,6 +511,52 @@ describe('POST /api/agents/dispatch with a machine', () => {
     const sent = JSON.parse(spawnsOf(pro)[0].body) as { prompt: string };
     expect(sent.prompt).toBe('Use the backlog-execute skill on #31. ' + finishClause('execute', 'pr', 'main', { review: DEFAULT_REVIEW_CONFIG }));
     expect(sent.prompt).toContain('--review-small-max-lines 300`');
+  });
+
+  /* #877 — the remote half of the item reservation. `remoteStarting` is written once the spawn has answered, so before it two clicks inside one spawn both
+     went out. Both spawns are parked, so the second launch is always inside the first one's window; one of the pair is home's, because the item is what is
+     taken and not the machine. */
+  for (const [label, second] of [
+    ['both to Pro', { base: 'main', machine: 'Pro' }],
+    ['one to Pro and one to home', {}]
+  ] as const) {
+    it(`two dispatches of one item at once, ${label}: one spawn, and the other a 409`, async () => {
+      const parked: ServerResponse[] = [];
+      const park = (res: ServerResponse): void => void parked.push(res);
+      pro = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] }, '/api/spawn': park });
+      home = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: '-local-bm', path: trackerPath }] }, '/api/spawn': park });
+      process.env.BM_AGENTS_URL = home.url;
+      gitInit();
+      await start();
+      const first = execute({ base: 'main', machine: 'Pro' }).then((r) => r);
+      await waitUntil(() => parked.length === 1);
+
+      await execute(second).expect(409, { error: '#31 is already starting' });
+      expect([...spawnsOf(pro), ...spawnsOf(home)]).toHaveLength(1);
+
+      parked[0].writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessionId: 'sess-pro' }));
+      expect((await first).status).toBe(201);
+    });
+  }
+
+  it('a launch on Pro asks Pro alone, and never for its usage: home and a third machine hear nothing', async () => {
+    gitInit();
+    const third = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [] }, '/api/account': ACCOUNT, '/api/usage/profile': PROFILE });
+    process.env.BM_AGENTS_TOKEN_MINI = 'tok-mini';
+    await start();
+    await readyStore(app!, 'dashboards', {
+      dashboards: [
+        { name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'] },
+        { name: 'Mini', url: third.url, bmUrl: third.url, host: 'mini' }
+      ]
+    });
+
+    await execute({ base: 'main', machine: 'Pro' }).expect(201);
+
+    expect(spawnsOf(pro)).toHaveLength(1);
+    expect(pro.seen.map((r) => r.path).filter((p) => p === '/api/account' || p === '/api/usage/profile')).toEqual([]);
+    expect(home.seen).toEqual([]);
+    expect(third.seen).toEqual([]);
   });
 
   it('groom and capture on Pro: the groom ends on the in-place clause (the commit rule), capture on its own text; no base, no 400', async () => {

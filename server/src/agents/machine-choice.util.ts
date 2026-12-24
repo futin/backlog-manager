@@ -1,11 +1,9 @@
-import { DEFAULT_MODEL, projectDispatchGate } from '../../../shared/agent';
-import type { AgentsStatus } from '../../../shared/types';
+import { DEFAULT_MODEL } from '../../../shared/agent';
 import type { Machine } from './dashboards/dashboards.service';
 
 /*
- * machine-choice.util.ts — the remote-launch checks against a `Machine`'s own lists and a remote dashboard's gate (multi-dashboard task 5):
- * `machineChoiceBlock` (a model or effort outside the machine's list), `remoteDefaultModel` (the model a launch with no pick runs on there) and
- * `remoteGateBlock` (`projectDispatchGate` asked about the project's path on that machine). `AgentsService` calls all three, for a dispatch and an
+ * machine-choice.util.ts — the remote-launch checks against a `Machine`'s own lists (multi-dashboard task 5): `machineChoiceBlock` (a model or effort
+ * outside the machine's list) and `remoteDefaultModel` (the model a launch with no pick runs on there). `AgentsService` calls both, for a dispatch and an
  * orchestrate alike.
  *
  * Moved out of `agents.service.ts` in #388 (#351): pure functions of their arguments, so a util rather than more of the service file, which exports its
@@ -34,10 +32,4 @@ export function machineChoiceBlock(m: Machine, model: unknown, effort: unknown):
  */
 export function remoteDefaultModel(m: Machine): string {
   return m.models.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : (m.models[0] ?? DEFAULT_MODEL);
-}
-
-/** `dispatchBlock`'s flattening of the gate, for a remote: the same `projectDispatchGate`, asked about the project's path on THAT machine. */
-export function remoteGateBlock(status: AgentsStatus, remotePath: string): string | null {
-  const gate = projectDispatchGate(status, remotePath);
-  return gate.control === 'enabled' ? null : gate.reason;
 }

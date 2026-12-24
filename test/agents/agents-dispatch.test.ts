@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -12,6 +12,7 @@ import { ACCOUNT_B, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { gitRepoWithBranches, item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import homeSpawnFixture from '../fixtures/dispatch-home-spawn.json';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
@@ -402,6 +403,89 @@ describe('POST /api/agents/dispatch', () => {
     const spawn = sent.find((s) => s.url.endsWith('/api/spawn'));
     expect(spawn).toBeDefined();
     expect(JSON.parse(String(spawn?.init?.body)).prompt).toContain('backlog-manager:backlog-capture');
+  });
+
+  /* #877 — two launches of one item. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's starting entry — so two
+     clicks that both cleared the checks both spawned. Every spawn is parked here until the case answers it, so the second click lands inside the first one's
+     window rather than wherever the event loop put it. */
+  describe('two launches at once (#877)', () => {
+    function holdSpawns() {
+      const sent = stubDashboard();
+      const answering = global.fetch;
+      const answers: ((ok: boolean) => void)[] = [];
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await answering(input, init);
+        if (!String(input).endsWith('/api/spawn')) return response;
+        const ok = await new Promise<boolean>((resolve) => answers.push(resolve));
+        return ok ? response : ({ ok: false, status: 429, json: () => Promise.resolve({ error: 'too many launches in flight' }) } as Response);
+      }) as jest.Mock;
+      return { answers, spawns: () => sent.filter((s) => s.url.endsWith('/api/spawn')).length };
+    }
+    const executeBug2 = () => post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') });
+    const groomBug1 = () => post({ ...good, itemPath: bugPath('bug-1-a-fresh-bug.md'), action: 'groom', prompt: 'Groom bug-1.' });
+    const captureOos1 = () =>
+      post({ ...good, itemPath: join(projectPath, 'backlog', 'out-of-scope', 'oos-1-declined.md'), action: 'capture', prompt: 'Capture from oos-1.' });
+
+    it('two simultaneous dispatches of one item: one spawn, and the other a 409', async () => {
+      const dash = holdSpawns();
+      const both = [executeBug2(), executeBug2()].map((r) => r.then((res) => res));
+      // The refused one answers while the other's spawn is still parked, so this settles without anybody answering the dashboard.
+      const refused = await Promise.race(both);
+      expect({ status: refused.status, body: refused.body }).toEqual({ status: 409, body: { error: 'bug-2 is already starting' } });
+      await waitUntil(() => dash.answers.length === 1);
+      dash.answers[0](true);
+      expect((await Promise.all(both)).map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(dash.spawns()).toBe(1);
+    });
+
+    it('two different items: two spawns', async () => {
+      const dash = holdSpawns();
+      const both = [executeBug2(), groomBug1()].map((r) => r.then((res) => res));
+      await waitUntil(() => dash.answers.length === 2);
+      dash.answers.forEach((answer) => answer(true));
+      expect((await Promise.all(both)).map((r) => r.status)).toEqual([201, 201]);
+    });
+
+    it('a dispatch the dashboard refused can be sent again at once', async () => {
+      const dash = holdSpawns();
+      const first = executeBug2().then((res) => res);
+      await waitUntil(() => dash.answers.length === 1);
+      dash.answers[0](false);
+      expect((await first).status).toBe(429);
+
+      const second = executeBug2().then((res) => res);
+      await waitUntil(() => dash.answers.length === 2);
+      dash.answers[1](true);
+      expect((await second).status).toBe(201);
+    });
+
+    // The action is derived, so one item cannot be groomed and captured at the same moment through the API: what stands in for "a launch of this item is in
+    // flight" is another capture, which a reservation taken for captures would refuse just the same.
+    it('a capture neither takes nor meets the reservation: a second one during the first goes out', async () => {
+      const dash = holdSpawns();
+      const both = [captureOos1(), captureOos1()].map((r) => r.then((res) => res));
+      await waitUntil(() => dash.answers.length === 2);
+      dash.answers.forEach((answer) => answer(true));
+      expect((await Promise.all(both)).map((r) => r.status)).toEqual([201, 201]);
+    });
+
+    it('a capture is not refused while a groom of the same item is starting', async () => {
+      const dash = holdSpawns();
+      const groom = groomBug1().then((res) => res);
+      await waitUntil(() => dash.answers.length === 1);
+      // Rejected while the groom's session boots: the id moves to out-of-scope, and its next step is now a capture.
+      mkdirSync(join(projectPath, 'backlog', 'out-of-scope'), { recursive: true });
+      renameSync(bugPath('bug-1-a-fresh-bug.md'), join(projectPath, 'backlog', 'out-of-scope', 'bug-1-a-fresh-bug.md'));
+      const capture = post({
+        ...good,
+        itemPath: join(projectPath, 'backlog', 'out-of-scope', 'bug-1-a-fresh-bug.md'),
+        action: 'capture',
+        prompt: 'Capture from bug-1.'
+      }).then((res) => res);
+      await waitUntil(() => dash.answers.length === 2);
+      dash.answers.forEach((answer) => answer(true));
+      expect((await Promise.all([groom, capture])).map((r) => r.status)).toEqual([201, 201]);
+    });
   });
 
   it("refuses a groom request when the item's actual next step is capture", async () => {

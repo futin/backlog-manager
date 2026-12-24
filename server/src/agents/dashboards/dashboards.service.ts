@@ -123,10 +123,14 @@ export class DashboardsService {
     return all.find((m) => !m.home && m.id === id) ?? null;
   }
 
-  /** The remote whose claims carry `host`, exact match — how a stop after a restart finds the dashboard a session runs on. Never home (it has no `host`). */
-  async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine | null> {
-    if (host === undefined) return null;
-    return (await this.machines(env, opts)).find((m) => !m.home && m.host === host) ?? null;
+  /**
+   * Every remote whose claims carry `host`, exact match, in stored order — how a stop after a restart finds the dashboard a session runs on. Never home (it has
+   * no `host`). A list because two dashboards may run on one machine, a WSL and a Windows one say, and a claim names only the machine (#877): the first match
+   * used to be taken for the only one, so a stop could release the claim of a session the other dashboard was still running.
+   */
+  async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine[]> {
+    if (host === undefined) return [];
+    return (await this.machines(env, opts)).filter((m) => !m.home && m.host === host);
   }
 
   /** The strategy, threshold and prefer order the suggestion reads; the defaults when nothing is stored. */

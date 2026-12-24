@@ -6,7 +6,7 @@ import { answer } from '../items/write-answer.util';
 import { writable } from '../items/write-gate.util';
 import { isLive } from '../tracker/claim';
 import { TrackerPollerService } from '../tracker/poller.service';
-import { readAgentsConfig } from './config.util';
+import { readAgentsConfig, type AgentsConfig } from './config.util';
 import { dashboardSessionStatus, staleClaimProbe } from './dashboard-sessions.util';
 import { stopDashboardSession } from './session-stop.util';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
@@ -35,9 +35,9 @@ import type { ItemAbortResult } from '../../../shared/types';
  *   the double-work this protocol exists to prevent.
  * - **Case B — no record** (a session started at a terminal, or before this server's last restart). Nothing here can stop it, so the release needs proof it
  *   is not running: the claim's `host` equals this server's `BM_MACHINE_NAME` (both non-empty — absence never matches, the `sameHost` rule), and the
- *   dashboard's session list reports the holder as neither `working` nor `question`. A session the list does not carry is refused too: not found is not
- *   the same as not running. What this cannot see is a board-dispatched `claude -p` between turns on a record this server lost — it reads `idle` like a
- *   finished session — which is why the client's confirm for this case says so.
+ *   dashboard's row for the holder (`refuseUnlessIdle`) reads neither `working` nor `question`. A session the dashboard does not know is refused too: not
+ *   found is not the same as not running. What this cannot see is a board-dispatched `claude -p` between turns on a record this server lost — it reads `idle`
+ *   like a finished session — which is why the client's confirm for this case says so.
  *
  * ## Which machine (multi-dashboard task 7)
  *
@@ -48,10 +48,15 @@ import type { ItemAbortResult } from '../../../shared/types';
  *    the session may still be running on a machine this server can no longer reach, and guessing "home" would answer "no live session" for a process that is
  *    alive. A record stays this case A on any machine: the board started the session, so the board may stop it, wherever it runs.
  * 2. **No record** (this server restarted) and the claim's `host` is a configured remote's `host` (exact match): that remote's dashboard is where the session
- *    is, so stop there and release. Only the stop's own answer is the proof here — a remote's session list is NOT consulted — so this is case A's rule applied
+ *    is, so stop there and release. Only the stop's own answer is the proof here — a remote's session row is NOT consulted — so this is case A's rule applied
  *    to a session whose record was lost, and a failed stop is a 502 with the claim untouched. Review Focus 4.
- * 3. **Otherwise** case B exactly as before: the `BM_MACHINE_NAME` and host-equality refusals, then the home session list. A host that matches no machine at
- *    all keeps today's `held on <host>, not this one` refusal.
+ *
+ *    **Several remotes carry that `host`** (two dashboards on one computer, #877): the claim cannot say which one runs the session, and one dashboard's `no
+ *    live session` says nothing about the other's process. So every one of them is asked to stop it, and one that did releases. When none did, each has to
+ *    show that the session is not running, by case B's own question; one that cannot be reached, or does not know the session, keeps the claim, which goes
+ *    stale fifteen minutes after its last heartbeat and is let go then.
+ * 3. **Otherwise** case B exactly as before: the `BM_MACHINE_NAME` and host-equality refusals, then the home dashboard's row for it. A host that matches no
+ *    machine at all keeps today's `held on <host>, not this one` refusal.
  *
  * The remote's `cfg` carries its own URL and token, and its stop keeps `STOP_TIMEOUT_MS` and its 502s — one stop function, one `cfg` argument.
  *
@@ -111,17 +116,20 @@ export class ItemsAbortService {
 
     let stopped = false;
     const record = this.dispatches.get(holder.session);
-    let target: Machine | null = null;
+    let targets: Machine[];
     if (record !== null) {
-      target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
+      const target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
       if (target === null) {
         throw new HttpException({ error: `${id} was dispatched to ${record.machine}, which is no longer configured` }, 409);
       }
+      targets = [target];
     } else {
-      target = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
+      targets = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
     }
-    if (target !== null) {
-      stopped = await stopDashboardSession(target.cfg, holder.session, 'the claim is untouched');
+    if (targets.length === 1) {
+      stopped = await stopDashboardSession(targets[0].cfg, holder.session, 'the claim is untouched');
+    } else if (targets.length > 1) {
+      stopped = await this.stopOnEach(targets, holder.session);
     } else {
       const machine = (process.env.BM_MACHINE_NAME ?? '').trim();
       if (machine === '') {
@@ -130,18 +138,43 @@ export class ItemsAbortService {
       if (typeof holder.host !== 'string' || holder.host.length === 0 || holder.host !== machine) {
         throw new HttpException({ error: `${id} is held on ${holder.host ?? 'a machine the claim did not record'}, not this one (${machine})` }, 409);
       }
-      const status = await dashboardSessionStatus(cfg, holder.session);
-      if (status === null) {
-        throw new HttpException({ error: `the dashboard does not know session ${holder.session}, so nothing shows it is not running` }, 409);
-      }
-      if (status === 'working' || status === 'question') {
-        throw new HttpException({ error: `session ${holder.session} is ${status} — stop it before releasing its claim` }, 409);
-      }
+      await this.refuseUnlessIdle(cfg, holder.session, null);
     }
 
     answer(await w.writer.release(w.project, w.marker, { project, id, commentId: claim.commentId, session: 'board', reason: 'aborted', authority: 'board' }));
     // Forgotten only now: a release GitHub refused leaves the claim live, and the retry must still find the session was ours.
     this.dispatches.forget(holder.session);
     return { id, released: true, stopped };
+  }
+
+  /**
+   * Point 2's second half: the session is on one of `machines` and nobody can say which. `true` when one of them stopped it; `false` when none did and every
+   * one of them showed it is not running; otherwise throws, and the claim stays. `allSettled`, because a dashboard that is down must not hide the answer of
+   * the one that did stop the session — a session runs in one place, so that answer settles it.
+   */
+  private async stopOnEach(machines: Machine[], session: string): Promise<boolean> {
+    const stops = await Promise.allSettled(machines.map((m) => stopDashboardSession(m.cfg, session, 'the claim is untouched')));
+    if (stops.some((s) => s.status === 'fulfilled' && s.value)) return true;
+    const failed = stops.find((s) => s.status === 'rejected');
+    if (failed !== undefined) throw failed.reason;
+    for (const m of machines) await this.refuseUnlessIdle(m.cfg, session, m.label);
+    return false;
+  }
+
+  /**
+   * Returns when the dashboard at `cfg` shows the session is not running, and refuses (409) when it does not know it or reports it `working` or `question`.
+   * `machine` names the dashboard in the sentence, `null` for this machine's own. A dashboard that cannot be read is the read's own 502.
+   */
+  private async refuseUnlessIdle(cfg: AgentsConfig, session: string, machine: string | null): Promise<void> {
+    const status = await dashboardSessionStatus(cfg, session);
+    if (status === null) {
+      const dashboard = machine === null ? 'the dashboard' : `the dashboard on ${machine}`;
+      throw new HttpException({ error: `${dashboard} does not know session ${session}, so nothing shows it is not running` }, 409);
+    }
+    if (status === 'working' || status === 'question') {
+      const where = machine === null ? 'stop it' : 'stop it there';
+      const on = machine === null ? '' : ` on ${machine}`;
+      throw new HttpException({ error: `session ${session} is ${status}${on} — ${where} before releasing its claim` }, 409);
+    }
   }
 }
