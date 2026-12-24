@@ -282,6 +282,33 @@ test('CLI lock take on a recovered lock removes the dead resolve’s trees, prun
   assert.equal(JSON.parse(fs.readFileSync(p.lockFile, 'utf8')).sessionId, 's2');
 });
 
+// #913: the clean-up runs before the lock is handed over, so a `worktree remove` that never answers used to leave the PR with no resolve at all.
+test('CLI lock take on a recovered lock: a hanging worktree remove is cut off and reported, and the lock is still taken', (t) => {
+  const home = tmp(t);
+  const repo = tmp(t);
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const p = paths(repo, home, parseTarget('acme/web#12'));
+  git(repo, 'worktree', 'add', '-q', p.tree, '-b', 'pr-resolve-12');
+  fs.mkdirSync(path.dirname(p.lockFile), { recursive: true });
+  fs.writeFileSync(p.lockFile, JSON.stringify({ sessionId: 's1', at: new Date(Date.now() - H - 60_000).toISOString() }));
+  const bin = path.join(home, 'bin');
+  fs.mkdirSync(bin);
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  const script = `#!/bin/sh\ncase "$*" in *"worktree remove"*) exec sleep 30 ;; esac\nexec '${real}' "$@"\n`;
+  fs.writeFileSync(path.join(bin, 'git'), script, { mode: 0o755 });
+
+  const env = { CLAUDE_CODE_SESSION_ID: 's2', PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_WORKTREE_TIMEOUT_MS: '5000' };
+  const r = cli(home, ['lock', 'take', 'acme/web#12'], env, repo);
+
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.taken, true);
+  assert.equal(out.cleanup.length, 1, JSON.stringify(out.cleanup));
+  assert.match(out.cleanup[0], /worktree remove .* did not finish within 5 s/);
+  assert.equal(JSON.parse(fs.readFileSync(p.lockFile, 'utf8')).sessionId, 's2');
+});
+
 test('CLI outcome: up-to-date is accepted and keeps --from as the head', (t) => {
   const home = tmp(t);
   const r = cli(home, ['outcome', 'acme/web#12', '--outcome', 'up-to-date', '--reason', 'nothing to merge', '--from', 'aaa']);

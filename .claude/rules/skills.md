@@ -156,6 +156,14 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `retro.mjs`'s is the long-form copy. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives — never a count in prose — and it is the only one of
   the cases that covers an entry point nobody has written yet. Why:
   [invariants.md](docs/subsystems/invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit)
+- **No skill tool starts a program or sends a request without a time limit.** Each file under `skills/*/tools/` that starts a program has one `runBounded(cmd,
+  args, { timeout })`, the only place `child_process` is called, and it throws when `timeout` is missing; every `fetch` carries an `AbortSignal`. A call that
+  hit its limit got NO answer: the runner throws naming the command and the limit, and a call site with a real failure branch passes `timeoutAsResult: true` and
+  reads `timeoutMessage` BEFORE `status`, so a stalled git is never read as a missing branch, item or file. 60 s for local git and `ps` (`BM_LOCAL_TIMEOUT_MS`),
+  300 s for a `git worktree` command that writes or deletes a checkout (`BM_WORKTREE_TIMEOUT_MS`), both read per call for the tests. A loop that tears down
+  several items records the stalled one and goes on, and a directory whose removal was killed is never finished with `rm`.
+  `test/guards/skill-spawn-bound.test.ts` reads every tool and fails on a call that goes around this. Why:
+  [invariants.md](docs/subsystems/invariants.md#no-child-process-or-request-in-a-skill-tool-is-unbounded)
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick` and `backlog-retro` are
   typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)

@@ -31,6 +31,7 @@ import {
   runsDir,
   seedReadyTask,
   seedSidecar,
+  stallingPath,
   writeControl
 } from './orchestrate-test-lib.mjs';
 
@@ -1461,6 +1462,31 @@ test("#427: a write that lands during abort's teardown survives it, abort's own 
   );
   assert.equal(after.status, 'aborted');
   assert.equal(fs.readFileSync(seen, 'utf8'), 'false', 'the run lock was held across the teardown subprocess');
+});
+
+// #913: the teardown walks the queue, so one item's stalled `worktree remove` used to keep every later item's worktree and the whole run open forever.
+test("abort: a timed-out worktree remove is written down, and the next item's teardown still runs (#913)", (t) => {
+  const { home, project, worktree, file } = raceFixture(t);
+  const second = path.join(project, '.worktrees', 'task-28');
+  assert.equal(spawnSync('git', ['-C', project, 'worktree', 'add', second, '-b', 'backlog/task-28', 'HEAD'], { encoding: 'utf8' }).status, 0);
+  const staged = runAs('sess-427', project, home, 'stage', 'task-28', 'dispatched', '--worktree', second, '--branch', 'backlog/task-28');
+  assert.equal(staged.status, 0, staged.stderr);
+  const PATH = stallingPath(home, 'git', '*"worktree remove"*task-26*');
+
+  const out = runEnv(project, home, { PATH, BM_WORKTREE_TIMEOUT_MS: '5000' }, 'abort');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(fs.existsSync(worktree), true);
+  assert.equal(branchExists(project, 'backlog/task-26'), true, 'its branch may still be checked out there');
+  assert.equal(fs.existsSync(second), false, "the second item's teardown never ran");
+  assert.equal(branchExists(project, 'backlog/task-28'), false);
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(after.status, 'aborted');
+  const entries = after.attention.filter((a) => a.id === 'task-26');
+  assert.equal(entries.length, 1);
+  assert.match(entries[0].detail, /could not finish removing worktree .*did not finish within 5 s/);
+  assert.match(out.stdout, /gave up on 1 item\(s\) whose git did not finish \(task-26 /);
+  assert.match(out.stdout, /; removed 1 item\(s\) \(task-28\);/);
 });
 
 test('#427: a run lock a live holder keeps past the deadline refuses abort with 1 before any write, signal or git', async (t) => {

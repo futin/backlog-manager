@@ -1129,6 +1129,20 @@ test('worktree: a fetch that hangs is cut off by the timeout, reported as a note
   assert.ok(out.json.notes.includes('fetch failed: git fetch timed out after 300 ms — using refs as of last fetch'), out.json.notes.join(' | '))
 })
 
+// #913: `git worktree add` runs the repo's own `post-checkout`, and a hook that never returns used to hold the headless session for good.
+test('worktree: a hanging post-checkout hook is cut off at the limit — exit 4 naming the timeout and what may be left', () => {
+  const fx = wtFixture()
+  // stderr goes to /dev/null for the same reason as the hanging ssh above: the hook outlives the git that is killed.
+  fs.writeFileSync(path.join(fx.repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexec >/dev/null 2>&1\nexec sleep 20\n', { mode: 0o755 })
+  const started = Date.now()
+  const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-hook', 'main'), { BM_WORKTREE_TIMEOUT_MS: '1500' })
+  assert.equal(out.status, 4, out.stderr)
+  assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`)
+  assert.equal(out.stdout, '')
+  assert.match(out.stderr, /did not finish within 1500 ms/)
+  assert.match(out.stderr, /git worktree remove --force/)
+})
+
 test('worktree: the fetch runs ssh with BatchMode=yes unless GIT_SSH_COMMAND, GIT_SSH or core.sshCommand already says how', () => {
   const fx = wtFixture()
   git(fx.repo, 'remote', 'set-url', 'origin', 'ssh://example.invalid/origin.git')

@@ -33,7 +33,6 @@
 // Async on purpose, and safe to end with `process.exitCode = await main(...)` for the reason `backlog.mjs` and `jira.mjs` give (the skill-CLI exit invariant):
 // every `fetch` is awaited to completion with `connection: close`, its timeout is an `AbortSignal.timeout` (an unref'd timer), and every child is `spawnSync`,
 // so nothing holds the event loop open once `main` returns.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +46,7 @@ import {
   executeTreeName,
   hostIdentity,
   isMarked,
+  localTimeoutMs,
   orchHome,
   orderExecute,
   orderGroom,
@@ -54,6 +54,7 @@ import {
   projectSource,
   readFrontmatter,
   renderTickOutcome,
+  runBounded,
   tickHome,
 } from './tick-lib.mjs';
 import {
@@ -129,8 +130,10 @@ const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value
 
 // --- git (read-only) -----------------------------------------------------
 
+// A git that hits its limit throws, so `decide` ends in `main`'s exit 2 with no lock taken: every call it makes comes before `writeLock` (#913). `ok: false`
+// would read as an answer — not a repository, no such branch, no worktree holding a marker — and the tick would act on it.
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = runBounded('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: localTimeoutMs() });
   return { ok: r.status === 0, stdout: r.stdout ?? '' };
 }
 
@@ -342,10 +345,11 @@ function markerRepo(root) {
 // count is safer than a wrong one: execute is capped. `GH_PROMPT_DISABLED` makes a `gh` that wants input fail at once instead of waiting on a terminal no
 // one is at.
 function openExecutePrs(root) {
-  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'], {
+  const r = runBounded('gh', ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'], {
     cwd: root,
     encoding: 'utf8',
     timeout: ghTimeoutMs(),
+    timeoutAsResult: true,
     env: { ...process.env, GH_PROMPT_DISABLED: '1' }
   });
   if (r.error || r.status !== 0) return null;
@@ -1003,7 +1007,13 @@ async function cmdRecord(argv) {
       base = defaultBase(ctx.root);
       process.stderr.write(`tick.mjs: no lock for ${id}; hashing ${id} at the default base ${base}\n`);
     }
-    hash = await hashFor(ctx, kind, id, base ?? defaultBase(ctx.root));
+    try {
+      hash = await hashFor(ctx, kind, id, base ?? defaultBase(ctx.root));
+    } catch (e) {
+      // Only `record` releases the lock, so a git that stalls over the fingerprint must not keep it (#913). No hash, as for a body that cannot be read.
+      if (e.timedOut !== true) throw e;
+      process.stderr.write(`tick.mjs: ${e.message}; recorded ${id} without a hash\n`);
+    }
   }
   recordOutcome(dir, id, { outcome, kind, reason, at: new Date().toISOString(), ...(hash === undefined ? {} : { hash }) });
 

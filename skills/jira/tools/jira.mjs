@@ -386,7 +386,8 @@ async function unlink(args) {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 // worktree — cut or enter a Jira ticket's git worktree in a mapped repository (spec §5.4 of the repo-and-branch design). Git only: no request, so the
 // stack may be down. The server composed the command line from values it validated, but it may not have been able to read the repo (an unmounted path), so
-// every check that matters is made again here, against the repo as it is after the fetch — and every refusal (exit 4) leaves nothing created.
+// every check that matters is made again here, against the repo as it is after the fetch — and every refusal (exit 4) leaves nothing created,
+// save a checkout killed at its limit, whose sentence names what it may have left.
 
 /** Longest branch or base name accepted — the same number as `BRANCH_NAME_MAX` in shared/jira-branch.ts. */
 const BRANCH_NAME_MAX = 200
@@ -505,21 +506,66 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+// The limits of every git here but the fetch, which has its own (#913). 60 s for a local read. 300 s for the two that write a checkout — `worktree add` and
+// the fast-forward — because either can run a hook or a smudge filter (git-lfs over the network); `orchestrate.mjs`'s number for the same command. The
+// variables shorten them for the tests, read per call and ignored unless a positive integer.
+const LOCAL_TIMEOUT_MS = 60_000
+const WORKTREE_TIMEOUT_MS = 300_000
+
+function limitMs(name, fallback) {
+  const raw = Number(process.env[name])
+  return Number.isInteger(raw) && raw > 0 ? raw : fallback
+}
+
+const localTimeoutMs = () => limitMs('BM_LOCAL_TIMEOUT_MS', LOCAL_TIMEOUT_MS)
+const worktreeTimeoutMs = () => limitMs('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS)
+
+/**
+ * Starts every program this file starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`)
+  const result = spawnSync(cmd, args, { ...options, timeout })
+  if (result.error?.code !== 'ETIMEDOUT') return result
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`
+  if (timeoutAsResult) return { ...result, timeoutMessage }
+  throw Object.assign(new JiraCliError(timeoutMessage, 4), { timedOut: true })
+}
+
 // Every git this command runs, against one directory. `spawnSync` is right here (a CLI, not the server's request path). `GIT_TERMINAL_PROMPT=0`: the
 // session that runs this has no terminal, so a fetch that wants a password must fail — and become the `fetch failed:` note — rather than hang the session.
+//
+// "Local" is not "quick": a stalled disk or a hung hook held the session here for good until #913. A call that hits its limit THROWS exit 4 naming it, because
+// most callers read `ok: false` as an answer — no such ref, not a repository, no `core.sshCommand` — and a stalled git has given none.
 function git(dir, ...args) {
   return gitWith({}, dir, ...args)
 }
 
-// `git` with a bound and extra environment — the fetch's (`timeout` kills it with SIGTERM, which reads as `error.code` `ETIMEDOUT`). Every other git call
-// here is local and quick, so only the fetch carries one.
-function gitWith({ timeout, env = {} }, dir, ...args) {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } })
-  return { ok: !r.error && r.status === 0, stdout: (r.stdout ?? '').replace(/\n$/, ''), stderr: r.stderr ?? '', status: r.status, error: r.error }
+// `git` for a step after the tree is made, where an exit 4 would wrongly say nothing was: a timeout comes back as a failed result `gitSaid` can quote.
+function gitOrSaid(dir, ...args) {
+  return gitWith({ timeoutAsResult: true }, dir, ...args)
+}
+
+// `git` with its own limit and extra environment — the fetch's, and the checkout's.
+function gitWith({ timeout = localTimeoutMs(), timeoutAsResult = false, env = {} }, dir, ...args) {
+  const r = runBounded('git', ['-C', dir, ...args], { encoding: 'utf8', timeout, timeoutAsResult, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } })
+  return {
+    ok: !r.error && r.status === 0,
+    stdout: (r.stdout ?? '').replace(/\n$/, ''),
+    stderr: r.stderr ?? '',
+    status: r.status,
+    error: r.error,
+    timeoutMessage: r.timeoutMessage,
+  }
 }
 
 // The one line of git's stderr worth quoting: its `fatal:` or `error:` line — git prints progress ("Preparing worktree …") before a refusal — else its last.
 function gitSaid(r) {
+  if (r.timeoutMessage !== undefined) return r.timeoutMessage
   if (r.error) return r.error.message
   const lines = r.stderr.split('\n').filter((l) => l.trim() !== '')
   return lines.find((l) => l.startsWith('fatal:') || l.startsWith('error:')) ?? lines[lines.length - 1] ?? `git exited ${r.status}`
@@ -619,7 +665,7 @@ function stop(message) {
 
 /**
  * Steps 2–10. The order is the contract: every re-check (step 4) runs before any tree is made (step 6), which is what lets every exit 4 promise that
- * nothing was created — the fetch alone has moved anything, and only remote-tracking refs.
+ * nothing was created — the fetch alone has moved anything, and only remote-tracking refs. The one exception is step 6 itself hitting its limit (#913).
  */
 function cutOrEnter({ key, repo, mode, branch, base }) {
   const notes = []
@@ -633,13 +679,13 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
   // failure — no `origin`, no network, a refused login — is a note, and the run goes on with the refs as of the last fetch.
   // Each attempt is bounded by `fetchTimeoutMs()` and runs ssh non-interactively (`fetchEnv`), so a fetch that would wait forever is a failure like the rest.
   const timeout = fetchTimeoutMs()
-  const fetchOnce = () => gitWith({ timeout, env: fetchEnv(repo) }, repo, 'fetch', 'origin')
+  const fetchOnce = () => gitWith({ timeout, timeoutAsResult: true, env: fetchEnv(repo) }, repo, 'fetch', 'origin')
   let fetched = fetchOnce()
   if (!fetched.ok && isLockFailure(fetched.stderr)) {
     sleepSync(fetchRetryMs())
     fetched = fetchOnce()
   }
-  const why = fetched.error?.code === 'ETIMEDOUT' ? `git fetch timed out after ${duration(timeout)}` : gitSaid(fetched)
+  const why = fetched.timeoutMessage !== undefined ? `git fetch timed out after ${duration(timeout)}` : gitSaid(fetched)
   if (!fetched.ok) notes.push(`fetch failed: ${why} — using refs as of last fetch`)
 
   // 4. The re-checks. Full ref names throughout, so a tag or a file that shares the branch's name cannot answer for it.
@@ -718,7 +764,14 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
       add = ['worktree', 'add', '--track', '-b', branch, target, remoteRef]
       created = 'tracked'
     }
-    const added = git(repo, ...add)
+    const added = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, repo, ...add)
+    if (added.timeoutMessage !== undefined) {
+      // The one exit 4 that may leave something behind, so it says what. Nothing is removed: what a killed checkout got to is not provable from here.
+      throw stop(
+        `${added.timeoutMessage} — a post-checkout hook, a smudge filter (git-lfs) or a credential prompt is stalled; ${target} may hold a partial ` +
+          `checkout on ${branch} — look at it and remove it with \`git worktree remove --force ${target}\`, then Start again`,
+      )
+    }
     if (!added.ok) {
       // A tree holding the branch DETACHED mid-rebase (or mid-bisect) is invisible to `worktree list`'s `branch` lines while git still knows it owns the
       // branch — `orchestrate.mjs` meets the same thing for a base and notes it at its own `worktree add`. Detected by the create failing, never by the
@@ -731,18 +784,29 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
   }
 
   // 7. Fast-forward a continued branch that is strictly behind origin — only ever `--ff-only`, and only in a clean tree, since the person's uncommitted
-  // work is not this tool's to carry across. Divergence was refused in step 4, before any tree existed.
-  if (mode === 'continue' && hasRef(remoteRef)) {
-    const { ahead, behind } = aheadBehind()
-    if (ahead === 0 && behind > 0) {
-      const status = git(tree, 'status', '--porcelain')
-      if (!status.ok || status.stdout.trim() !== '') {
-        notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
-      } else {
-        const merged = git(tree, 'merge', '--ff-only', '--quiet', remoteRef)
-        const plural = behind === 1 ? '' : 's'
-        notes.push(merged.ok ? `fast-forwarded ${behind} commit${plural}` : `behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
-      }
+  // work is not this tool's to carry across. Divergence was refused in step 4, before any tree existed. The tree is made by now, so a git that hits its limit
+  // here is a note: `behindOrigin` answers 0 — nothing to do — only after saying why.
+  const behindOrigin = () => {
+    if (mode !== 'continue') return 0
+    try {
+      if (!hasRef(remoteRef)) return 0
+      const { ahead, behind } = aheadBehind()
+      return ahead === 0 ? behind : 0
+    } catch (e) {
+      if (e.timedOut !== true) throw e
+      notes.push(`not compared with origin: ${e.message}`)
+      return 0
+    }
+  }
+  const behind = behindOrigin()
+  if (behind > 0) {
+    const status = gitOrSaid(tree, 'status', '--porcelain')
+    if (!status.ok || status.stdout.trim() !== '') {
+      notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
+    } else {
+      const merged = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
+      const plural = behind === 1 ? '' : 's'
+      notes.push(merged.ok ? `fast-forwarded ${behind} commit${plural}` : `behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
     }
   }
 
@@ -750,7 +814,7 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
   // every tree of the repo), and give the tree the repo's `node_modules` unless it already has one of any kind — a branch may track a real one. Both are
   // conveniences, so a failure is a note: the tree exists and is on its branch, and an exit 4 would wrongly say nothing was made.
   if (created !== 'entered') {
-    const common = git(repo, 'rev-parse', '--git-common-dir')
+    const common = gitOrSaid(repo, 'rev-parse', '--git-common-dir')
     try {
       if (!common.ok) throw new Error(gitSaid(common))
       ensureExcludeLines(path.resolve(repo, common.stdout.trim()), WORKTREE_EXCLUDES)
@@ -769,7 +833,7 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
   }
 
   // 9. The tree must be on the branch, asked from inside it — the session will work there and nowhere else.
-  const head = git(tree, 'rev-parse', '--abbrev-ref', 'HEAD')
+  const head = gitOrSaid(tree, 'rev-parse', '--abbrev-ref', 'HEAD')
   if (!head.ok || head.stdout.trim() !== branch) {
     throw stop(`the worktree is on ${head.ok ? head.stdout.trim() : `nothing git can name (${gitSaid(head)})`}, not ${branch}`)
   }

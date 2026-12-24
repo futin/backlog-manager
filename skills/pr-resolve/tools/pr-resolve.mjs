@@ -4,7 +4,7 @@
 // recovered lock left behind.
 //
 // Self-contained: imports only its own lib (see pr-resolve-lib.mjs).
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { paths, parseTarget, prResolveHome, releaseLock, takeLock, writeOutcome } from './pr-resolve-lib.mjs';
@@ -47,23 +47,49 @@ function target(arg) {
   return t;
 }
 
-// Removes the trees a killed resolve left, so the successor starts clean. Errors are reported, never fatal: a tree that is already gone is the common case.
+// 300 s for a worktree delete, which can be a whole checkout on a slow disk (#913) — `orchestrate.mjs`'s number for the same command.
+// `BM_WORKTREE_TIMEOUT_MS` shortens it for the tests, read per call and ignored unless it is a positive integer.
+const WORKTREE_TIMEOUT_MS = 300_000;
+
+export function worktreeTimeoutMs() {
+  const raw = Number(process.env.BM_WORKTREE_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : WORKTREE_TIMEOUT_MS;
+}
+
+/**
+ * Starts every program this file starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options;
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`);
+  const result = spawnSync(cmd, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return result;
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`;
+  if (timeoutAsResult) return { ...result, timeoutMessage };
+  throw Object.assign(new Error(timeoutMessage), { timedOut: true });
+}
+
+// One `git worktree` write: `null` when it worked, else what to report — git's own words, or that it hit its limit.
+function worktreeGit(...args) {
+  const r = runBounded('git', ['worktree', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: worktreeTimeoutMs(), timeoutAsResult: true });
+  if (r.timeoutMessage !== undefined) return r.timeoutMessage;
+  if (!r.error && r.status === 0) return null;
+  return String(r.stderr || r.error?.message || `git worktree ${args[0]} exited ${r.status}`).trim();
+}
+
+// Removes the trees a killed resolve left, so the successor starts clean. Errors are reported, never fatal: a tree that is already gone is the common case, and
+// the lock is taken by now, so one that hangs costs its limit and a line in `cleanup`, never the lock.
 function cleanup(p) {
   const messages = [];
   for (const tree of [p.tree, p.baseTree]) {
     if (!fs.existsSync(tree)) continue;
-    try {
-      execFileSync('git', ['worktree', 'remove', '--force', tree], { stdio: 'pipe' });
-    } catch (e) {
-      messages.push(String(e.stderr || e.message).trim());
-    }
+    messages.push(worktreeGit('remove', '--force', tree));
   }
-  try {
-    execFileSync('git', ['worktree', 'prune'], { stdio: 'pipe' });
-  } catch (e) {
-    messages.push(String(e.stderr || e.message).trim());
-  }
-  return messages;
+  messages.push(worktreeGit('prune'));
+  return messages.filter((message) => message !== null);
 }
 
 function run(argv) {

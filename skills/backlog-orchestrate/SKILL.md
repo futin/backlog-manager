@@ -573,9 +573,9 @@ What it printed decides the next step:
 - **`created: "new"`** — carry on below.
 - **`created: "reattached"`** — record it with the `stage <id> dispatched --worktree … --branch …` line below, then go to **Inspect** (§5), _not_ to dispatch:
   the branch may already carry commits.
-- **`verdict: "park"`**, exit `0` — the item is not present in the worktree checked out from `<base>`. The tool has already recorded the attention entry and
-  staged the item `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
-  nothing. Move on to the next item.
+- **`verdict: "park"`**, exit `0` — the item is not present in the worktree checked out from `<base>`, or the check for it did not finish; `detail` says which.
+  The tool has already recorded the attention entry and staged the item `parked`, and kept the worktree and the branch exactly as every other park path in this
+  file does: delete nothing, `prune` nothing, `-D` nothing. Move on to the next item.
 - **exit `1`** — nothing was recorded. Either a leftover appeared since `leftover` ran (act on that verdict above), or `git worktree add` itself failed or
   ran past its 300 s bound, and stderr says which — a timed-out one may leave a partial tree, which is kept like every park keeps its tree: park it,
   `attention <id> --kind parked --detail "worktree creation failed — <what happened, your words>"`, then `stage <id> parked`.
@@ -1148,12 +1148,14 @@ merge path only it then deletes `backlog/<id>` with `branch -d` from the base tr
   checked; nothing here needs a human.
 - **`leftovers`** — something never committed sat in the worktree. `cleanup` recorded the `parked` attention entry and left the directory and the branch alone;
   a human deletes it after looking. Carry on to the next item.
-- **`failed`** — the worktree could not be removed and `cleanup` recorded the `parked` attention entry with the reason. Carry on.
+- **`failed`** — the worktree could not be removed, or the removal hit its limit and may have left half a directory. `cleanup` recorded the `parked` attention
+  entry with the reason; delete nothing yourself. Carry on.
 
 `branch -d` runs in the base tree, never `$PWD`: a refusal says something only about the tree it ran in. When `branchDeleted` is `false` and `branchMergedIntoBase`
 is present, `false` means the merge you think happened did not — stop and understand that before the next item builds on a base you may have misread — and
-`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). The general
-rule: every cleanup command that follows a merge belongs in the tree that merge happened in.
+`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). A `branchError`
+with no `branchMergedIntoBase` is a git that did not answer in time: the merge is not in question, so carry on. The general rule:
+every cleanup command that follows a merge belongs in the tree that merge happened in.
 
 Then the next item starts from the updated `<base>`, so later items build on earlier ones. On a `--base` run that is the whole point: item by item, a phased
 feature accumulates on its own branch and `main` is never written until a human decides it should be.

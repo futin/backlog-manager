@@ -3455,6 +3455,39 @@ Three cases, because each covers something the others cannot:
   an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
   while being the correct file.
 
+## No child process or request in a skill tool is unbounded
+
+The skill CLIs are synchronous on purpose: a `spawnSync` child is reaped before the call returns, which is what makes the `process.exitCode` rule above safe.
+The price is that a child which never exits is a CLI which never exits, and the CLI's caller is usually a headless session with nobody watching. A stalled
+`post-checkout` hook, a disk that stopped answering or a git waiting on another process's lock then holds an orchestrator run's lease, a tick's lock or a pull
+request's resolve for as long as the stall lasts.
+
+This was fixed one call at a time — the fetches in #586, the two `git worktree add` sites in #760 — and each fix left the calls beside it as they were. #913
+closed the class: one runner per tool file, `runBounded`, which refuses a call that names no limit, and a guard that reads the source of every tool and fails on
+a program started any other way or a `fetch` with no `signal`. A runner is copied rather than shared because no skill's tools may import another skill's.
+
+### A call that hit its limit has not said "no"
+
+`spawnSync` reports a killed child as `status: null`, and `status !== 0` is how these tools ask git a yes/no question. Adding a bare `timeout` would therefore
+have turned a hang into a wrong answer: a `show-ref` that stalled would read as "that branch does not exist", and `cleanup` would report a branch deleted that
+is still there. So the runner throws by default, with the command and the limit in the message, and a caller that has something better to do asks for the result
+and reads `timeoutMessage` before `status`. What each caller does follows from that one rule:
+
+- **The run's `worktree`** parks an item whose `show` stalled, because nothing proved the item is there, but does not say it is missing: the ordinary park tells
+  a person to commit `backlog/`, which may already be done.
+- **`cleanup` and `abort`** never finish a killed `worktree remove` with `rm`. That licence is git's own report that its clean check passed, and a kill says
+  nothing about how far git had got. `abort` writes the item down and carries on, so one stalled removal does not cost the other items their teardown.
+- **`tick.mjs decide`** ends in exit `2` before it takes its lock. `record` is the opposite case: it is the only thing that releases the lock, so a git that
+  stalls over the content hash costs the hash and not the record.
+- **`drift`** answers `unknown`, which already means "check every step of the plan".
+
+### The two limits, and why the signal is SIGTERM
+
+A local git answers in milliseconds, so 60 s is far past slow and into stalled. A `git worktree` command that writes or deletes a checkout gets 300 s: it runs
+the repository's own hooks and filters, and a checkout with git-lfs takes minutes in health. The kill is SIGTERM, because git removes its own lock files on that
+one and SIGKILL would leave an `index.lock` for the next command to trip over. `verify` is the exception: its child is a whole test suite, which it already
+ended with SIGKILL. The kill reaches the program and not what it started, so a hung hook may outlive the git that ran it.
+
 ## This file stays one document (decided 2026-09-12, task-33)
 
 The question task-33 deferred to the end of its pass: now that df008f8 gave **every** `CLAUDE.md` invariant a long-form home here and d7463d2 cut `CLAUDE.md`

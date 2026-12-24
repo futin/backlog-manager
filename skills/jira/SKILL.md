@@ -121,7 +121,8 @@ planned without stopping the run; report each one. A fast-forward reads `fast-fo
 
 It never runs `--force`, `-D`, `prune` or `reset`, and never merges except `--ff-only`. A refusal is exit `4` with one sentence — `PAY-131-x exists — Start
 again with Continue`, `… is checked out in the mapped checkout … — a worktree cannot take it`, `… has diverged from origin/… — never reset, never merged` —
-and nothing was changed: report it and stop, never pick another branch.
+and nothing was changed: report it and stop, never pick another branch. One refusal is different: a checkout that did not finish within 300 s may have left a
+partial tree and a new branch. Its sentence names the directory and how to remove it, which is the person's to do, never yours.
 
 ## Exit codes
 
@@ -131,7 +132,7 @@ and nothing was changed: report it and stop, never pick another branch.
 | `1`  | Usage: a missing argument, a flag, or a key that is not one. Nothing was sent. | Fix the command; check the key's spelling.                                                     |
 | `2`  | The server refused the request (a 4xx).       | Report its sentence. For a transition, run `transitions` and choose again, or ask the person.                 |
 | `3`  | Jira, or the server, could not do it (a 5xx). | Report the server's sentence: it says whether to wait (`retry after <time>`) or to fix the credentials.        |
-| `4`  | `worktree` only: git refused, or a re-check stopped the Run; nothing changed. | Report the sentence and stop. Never work on another branch or in the mapped checkout instead. |
+| `4`  | `worktree` only: git refused, a git command hit its time limit, or a re-check stopped the Run; nothing changed unless the sentence says so. | Report the sentence and stop. Never work on another branch or in the mapped checkout instead. |
 | `5`  | The backlog-manager API is not running (never from `worktree`). | Tell the person the stack is down: start it with `pnpm run dev` or `pnpm run docker:up` in the backlog-manager checkout. Never retry in a loop. |
 | `6`  | The API took the request and did not answer within 90 s (never from `worktree`). | Report the sentence. A read wrote nothing; after `transition` or `assign` the write may have landed — run `show <KEY>` before retrying, and never retry in a loop. |
 

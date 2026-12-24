@@ -318,6 +318,31 @@ export class BacklogError extends Error {
   }
 }
 
+// 60 s for a local git, which answers in milliseconds when nothing is wrong (#913). `BM_LOCAL_TIMEOUT_MS` shortens it for the tests, read per call and
+// ignored unless it is a positive integer.
+const LOCAL_TIMEOUT_MS = 60_000
+
+export function localTimeoutMs() {
+  const raw = Number(process.env.BM_LOCAL_TIMEOUT_MS)
+  return Number.isInteger(raw) && raw > 0 ? raw : LOCAL_TIMEOUT_MS
+}
+
+/**
+ * Starts every program this file starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`)
+  const result = spawnSync(cmd, args, { ...options, timeout })
+  if (result.error?.code !== 'ETIMEDOUT') return result
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`
+  if (timeoutAsResult) return { ...result, timeoutMessage }
+  throw Object.assign(new BacklogError(timeoutMessage, 1), { timedOut: true })
+}
+
 // Walks up from `startDir` looking for a `.git` entry (a directory for a
 // normal clone, a file for a worktree or submodule — existsSync covers
 // both). Throws rather than falling back to `startDir` when none is found:
@@ -500,10 +525,11 @@ export function parseOriginRepo(url) {
 // git-plumbing parsers (`resolveRoot`'s walk and `linkedWorktreeInfo`'s gitdir chase), each of which exists only because there was no cheap way to ask git
 // instead. There is one here, so it is used.
 //
-// Every failure is null, never a throw: git missing from PATH (status null and `error` set), no origin configured (exit 2), a repository git refuses to read.
+// Every failure is null: git missing from PATH (status null and `error` set), no origin configured (exit 2), a repository git refuses to read.
 // The caller turns all of them into one refusal that tells the operator to pass `owner/repo` explicitly, which is a working answer in every one of those cases.
+// The one throw is a git that hit its limit (#913): that refusal says "has no origin remote", and a stalled git has not said so. `main` prints it.
 function originRemoteUrl(root) {
-  const out = spawnSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' })
+  const out = runBounded('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: localTimeoutMs() })
   if (out.status !== 0) return null
   const url = (out.stdout ?? '').trim()
   return url === '' ? null : url
@@ -566,11 +592,15 @@ export function backlogItemFiles(backlog) {
 // `sha` and `pushed` are about the truncation link. A body over `IMPORT_BODY_CAP` keeps its first whole sections and links the rest at this exact commit, so a
 // commit no remote has is a link that 404s for everybody but this machine — and by then the file it pointed at is deleted. `branch -r --contains HEAD` is the
 // question "does some remote-tracking ref contain this commit", asked of git's own refs rather than of the network, so it costs nothing and works offline.
+//
+// Every one of the four reads throws when it hits its limit (#913), and `main` prints that and stops: an empty stdout off a killed `status` reads as "clean",
+// and this answer is what `import` deletes the files on.
 function gitImportState(root, files) {
-  const status = spawnSync('git', ['-C', root, 'status', '--porcelain', '--', 'backlog'], { encoding: 'utf8' })
+  const git = (...args) => runBounded('git', ['-C', root, ...args], { encoding: 'utf8', timeout: localTimeoutMs() })
+  const status = git('status', '--porcelain', '--', 'backlog')
   const dirty = (status.stdout ?? '').replace(/\n+$/, '')
 
-  const listed = spawnSync('git', ['-C', root, 'ls-files', '--', 'backlog'], { encoding: 'utf8' })
+  const listed = git('ls-files', '--', 'backlog')
   const tracked = new Set(
     (listed.stdout ?? '')
       .split('\n')
@@ -579,11 +609,11 @@ function gitImportState(root, files) {
   )
   const untracked = files.filter((rel) => !tracked.has(rel))
 
-  const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+  const head = git('rev-parse', 'HEAD')
   const sha = head.status === 0 ? (head.stdout ?? '').trim() : null
   let pushed = false
   if (sha !== null) {
-    const contains = spawnSync('git', ['-C', root, 'branch', '-r', '--contains', 'HEAD'], { encoding: 'utf8' })
+    const contains = git('branch', '-r', '--contains', 'HEAD')
     pushed = (contains.stdout ?? '')
       .split('\n')
       .map((line) => line.replace(/^[*+ ]+/, '').trim())
@@ -2356,7 +2386,19 @@ const BODY_USAGE = `usage: backlog.mjs body <id> --body <file> --if-updated-at <
 // The entry guard at the bottom of this file becomes `process.exitCode = await main(...)`, which is safe for the identical reason the synchronous form was:
 // every asynchronous thing this file starts is awaited to completion before `main` returns, and the one socket it opens is closed by `connection: close`. See
 // that guard's own comment.
+//
+// A git that hit its limit surfaces here, whichever command asked (#913): one sentence naming the call and exit `1`, before the write it was asked for.
 export async function main(argv) {
+  try {
+    return await runCommand(argv)
+  } catch (e) {
+    if (e?.timedOut !== true) throw e
+    console.error(e.message)
+    return 1
+  }
+}
+
+async function runCommand(argv) {
   const [cmd] = argv
 
   if (cmd === 'root') {
@@ -3998,8 +4040,8 @@ function isMain(url) {
 // and a `--json` payload is cut at exactly 65,536 bytes, while a `> file.json`
 // redirect — synchronous on POSIX — stays perfectly fine, which is why every
 // hand check passed. Safe for THIS file specifically because nothing in it
-// holds the event loop open: every read is synchronous `fs`, its one child
-// process (`connect`'s `git remote get-url`) is a `spawnSync` that is reaped
+// holds the event loop open: every read is synchronous `fs`, every child
+// process is a git `spawnSync` that `runBounded` starts and that is reaped
 // before the call returns, and there is no server anywhere in it. Its one
 // timer is each API request's `AbortSignal.timeout` (#586), which Node unrefs,
 // so it bounds a hung request without holding the loop open once main returns.

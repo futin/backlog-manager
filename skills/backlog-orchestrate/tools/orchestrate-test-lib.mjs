@@ -642,3 +642,26 @@ export function limitTranscriptAs(t, fixtureName, name, { resetsAtMs = Date.now(
   fs.utimesSync(file, when, when);
   return { file, until: new Date(seconds * 1000).toISOString() };
 }
+
+/**
+ * `PATH` with a stand-in `program` first on it (#913): a call whose whole argument line matches one of `patterns` — shell `case` globs — never answers, and
+ * every other call runs the real program. `exec`, so the limit's SIGTERM reaches the sleep itself and no shell outlives it.
+ */
+export function stallingPath(home, program, ...patterns) {
+  const bin = path.join(home, `stall-${program}`);
+  fs.mkdirSync(bin, { recursive: true });
+  const real = spawnSync('which', [program], { encoding: 'utf8' }).stdout.trim();
+  const arms = patterns.map((p) => `${p}) exec sleep 30 ;;`).join(' ');
+  fs.writeFileSync(path.join(bin, program), `#!/bin/sh\ncase "$*" in ${arms} esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  return `${bin}${path.delimiter}${process.env.PATH}`;
+}
+
+/** `run()` with extra environment, for the limits (`BM_LOCAL_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS`) and the `PATH` a stalled-program case needs. */
+export function runWith(env, cwd, home, ...args) {
+  return spawnSync('node', [SCRIPT, ...args], {
+    encoding: 'utf8',
+    cwd,
+    maxBuffer: CLI_MAX_BUFFER,
+    env: { ...process.env, BM_ORCH_HOME: home, BM_ORCH_CONTROL_HOME: `${home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, BM_MACHINE_NAME: '', ...env }
+  });
+}

@@ -67,6 +67,28 @@ for (const [name, lib] of COPIES) {
     assert.equal(lib.parseGroomedAtFooter(stamped), 'def5678')
   })
 
+  // #913: a git that never answers is "could not measure", never "nothing changed" — and a groom must not lose its anchor without a word.
+  test(`[${name}] a timed-out git measures unknown, and headSha throws`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n' }, 'c1')
+    const bin = path.join(dir, '.git', 'stall')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+    const saved = { PATH: process.env.PATH, limit: process.env.BM_LOCAL_TIMEOUT_MS }
+    t.after(() => {
+      process.env.PATH = saved.PATH
+      if (saved.limit === undefined) delete process.env.BM_LOCAL_TIMEOUT_MS
+      else process.env.BM_LOCAL_TIMEOUT_MS = saved.limit
+    })
+    process.env.PATH = `${bin}${path.delimiter}${saved.PATH}`
+    process.env.BM_LOCAL_TIMEOUT_MS = '300'
+
+    const r = lib.planDrift({ projectRoot: dir, body: taskBody('Edit `src/a.ts`.'), frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' })
+    assert.equal(r.status, 'unknown')
+    assert.match(JSON.stringify(r), /did not finish within 300 ms/)
+    assert.throws(() => lib.headSha(dir), (e) => e.timedOut === true && /did not finish within 300 ms/.test(e.message))
+  })
+
   test(`[${name}] case 6: no later commit touches the planned path → none, commits 0`, (t) => {
     const dir = repo(t)
     const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')

@@ -753,6 +753,43 @@ test('a gh that hangs is killed at its bound and caps execute, as a failed one d
   assert.equal(v.caps.openPrs, null);
 });
 
+// #913: a git that never answers. `decide` must end with an error rather than a verdict built on "no", and must leave no lock behind it.
+function stallGit(fx, t, pattern) {
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  const script = path.join(fx.ghDir, 'git');
+  fs.writeFileSync(script, `#!/bin/sh\ncase "$*" in ${pattern}) exec sleep 60 ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  process.env.BM_LOCAL_TIMEOUT_MS = '5000';
+  t.after(() => delete process.env.BM_LOCAL_TIMEOUT_MS);
+}
+
+test('decide over a hanging git exits 2 naming the call and takes no lock', { timeout: 30_000 }, async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY);
+  commitAll(fx.root);
+  stallGit(fx, t, '*"worktree list"*');
+
+  const r = await tick(fx, ['decide']);
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /git .*worktree list.* did not finish within 5 s/);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+});
+
+test('record over a hanging git still writes the failure and releases the lock, without a hash', { timeout: 30_000 }, async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY);
+  commitAll(fx.root);
+  assert.equal((await decide(fx)).verdict, 'execute');
+  assert.equal(fs.existsSync(fx.lockFile), true);
+  stallGit(fx, t, '*" show "*|*cat-file*|*ls-tree*');
+
+  const r = await tick(fx, ['record', 'bug-1', 'failed', '--kind', 'execute', '--reason', 'tests red']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /did not finish within 5 s; recorded bug-1 without a hash/);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+  assert.equal(fs.existsSync(fx.stateFile), true);
+});
+
 // --- groom ---------------------------------------------------------------
 
 test('ungroomed bug before refactor; a refactor alone is promoted', async (t) => {

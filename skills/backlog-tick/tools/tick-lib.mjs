@@ -8,9 +8,39 @@
 //
 // Nothing in this file writes a byte. The one thing under `tickHome()` that a tick owns is written by `tick-state.mjs`, and only there; the one thing a tick
 // writes through the API (a tracker tick outcome, #835) is rendered here by `renderTickOutcome` and sent by `tick.mjs`.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+// --- child processes -----------------------------------------------------
+
+// Here rather than in `tick.mjs` because that file runs `main` on import, so no test could reach a runner inside it.
+//
+// 60 s for a local git, which answers in milliseconds when nothing is wrong (#913). `BM_LOCAL_TIMEOUT_MS` shortens it for the tests, read per call and
+// ignored unless it is a positive integer.
+const LOCAL_TIMEOUT_MS = 60_000;
+
+export function localTimeoutMs() {
+  const raw = Number(process.env.BM_LOCAL_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : LOCAL_TIMEOUT_MS;
+}
+
+/**
+ * Starts every program `tick.mjs` starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options;
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`);
+  const result = spawnSync(cmd, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return result;
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`;
+  if (timeoutAsResult) return { ...result, timeoutMessage };
+  throw Object.assign(new Error(timeoutMessage), { timedOut: true });
+}
 
 // --- where things live ---------------------------------------------------
 

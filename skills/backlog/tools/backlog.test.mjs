@@ -6349,6 +6349,21 @@ test('import refuses an explicit files marker rather than overwriting it', () =>
   assert.deepEqual(treeSnapshot(dir), before)
 })
 
+// #913: read as an answer, a git that never answers would say "no origin" here, or "nothing uncommitted" one check later.
+test('import over a hanging git refuses, naming the call and its limit, and writes nothing', () => {
+  const { dir } = importFixture({ items: [TASK_ONE] })
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-stall-'))
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const before = treeSnapshot(dir)
+
+  const out = runWithEnv(dir, { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_LOCAL_TIMEOUT_MS: '300' }, 'import', 'github')
+
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /git .* did not finish within 300 ms/)
+  assert.doesNotMatch(out.stderr, /\n\s+at /, 'a stack trace is not a refusal')
+  assert.deepEqual(treeSnapshot(dir), before)
+})
+
 test('import refuses a tracker project that has no item files left', () => {
   const { dir } = importFixture({ items: [{ relPath: 'source.json', text: JSON.stringify({ kind: 'github', repo: 'futin/x' }, null, 2) + '\n' }] })
   const before = treeSnapshot(dir)

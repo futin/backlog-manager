@@ -234,7 +234,7 @@ function repoWith(base = {}, feat = {}) {
 
 // Runs `scope` on `repo` against `main` (unless args name a --base); returns the exit, the output and the parsed manifest (null when none was written).
 // `home` is BM_REVIEW_HOME, a fresh dir per call unless a case needs the default state path to persist between calls.
-function scope(repo, args = [], fileContent, home) {
+function scope(repo, args = [], fileContent, home, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(root, `s${counter++}-`));
   const out = path.join(dir, 'manifest.json');
   const file = path.join(dir, 'review.json');
@@ -242,7 +242,7 @@ function scope(repo, args = [], fileContent, home) {
   const base = args.includes('--base') ? [] : ['--base', 'main'];
   const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, ...base, '--out', out, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, BM_REVIEW_HOME: home ?? dir, BM_REVIEW_FILE: file },
+    env: { ...process.env, BM_REVIEW_HOME: home ?? dir, BM_REVIEW_FILE: file, ...extraEnv },
   });
   const manifest = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, manifest, out };
@@ -288,6 +288,23 @@ test('scope gives each skip reason, and reviews a plain file', () => {
   assert.equal(r.stdout, `${JSON.stringify({ mode: 'full', files: 6, review: 1, skip: 5, groups: 1 })}\n`);
   assert.deepEqual(r.manifest.groups.map((grp) => grp.files), [['keep.mjs']]);
 });
+
+// #913: each of these calls has a catch that turns git's failure into an answer — "no merge base", "detached, so no remembered review". A git that never
+// answered has given neither, so the scope fails naming the call instead of reviewing against a guess.
+for (const verb of ['merge-base', 'symbolic-ref']) {
+  test(`scope over a git ${verb} that hangs exits 1 naming the call and its limit, and writes no manifest`, () => {
+    const repo = repoWith({}, { 'a.mjs': 'a\n' });
+    const bin = fs.mkdtempSync(path.join(root, 'bin-'));
+    const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *${verb}*) exec sleep 30 ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+
+    const r = scope(repo, [], undefined, undefined, { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_LOCAL_TIMEOUT_MS: '5000' });
+
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, new RegExp(`git .*${verb}.* did not finish within 5 s`));
+    assert.equal(r.manifest, null);
+  });
+}
 
 // Every work-tree file (outside .git) with its bytes, for a before/after comparison.
 function treeBytes(repo) {

@@ -111,7 +111,7 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout;
 };
-const run = (cwd, args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
+const run = (cwd, args, env = {}) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
 
 function makeRepo() {
   const dir = fs.mkdtempSync(path.join(work, 'case-'));
@@ -142,6 +142,19 @@ test('cli: judges against origin/<base>, not local <base>', () => {
   assert.equal(out.lowRisk, false);
   assert.equal(out.reason, 'src/x.ts added');
   assert.equal(out.files, 2);
+});
+
+// #913: the PR stays open for review, and the reason says the limit was hit rather than leaving a bare `spawnSync git ETIMEDOUT`.
+test('cli: a hanging fetch is not low-risk, and the reason names the call and its limit', () => {
+  const tree = makeRepo();
+  const bin = fs.mkdtempSync(path.join(work, 'bin-'));
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *fetch*) exec sleep 30 ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const r = run(tree, ['--base', 'main'], { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_LOCAL_TIMEOUT_MS: '5000' });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.lowRisk, false);
+  assert.match(out.reason, /git fetch .*did not finish within 5 s/);
 });
 
 test('cli: a docs-only branch is low-risk docs', () => {

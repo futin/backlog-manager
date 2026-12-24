@@ -5,7 +5,7 @@
 // Self-contained by the same rule every skill's tools are: it imports nothing from another skill's `tools/`, from `server/` or from `shared/`. The reviewer
 // config's validator and defaults are therefore a TWIN of `DEFAULT_REVIEW_CONFIG` / `parseReviewConfig` in `shared/agent.ts`; a change to one is a change to
 // the other.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -224,25 +224,55 @@ const GENERATED_DIRS = new Set(['dist', 'build', 'coverage', 'node_modules']);
 // `scope`'s own flags.
 const SCOPE_OPTIONS = ['--tree', '--base', '--item', '--mode', '--out', '--state', '--previous'];
 const GITLINK_MODE = '160000';
-// A large branch's `--numstat`/`--raw` output can pass execFileSync's 1 MB default, which would kill git mid-output and fail the scope.
+// A large branch's `--numstat`/`--raw` output can pass spawnSync's 1 MB default, which would kill git mid-output and fail the scope.
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
+// 60 s for a local git, which answers in milliseconds when nothing is wrong (#913). `BM_LOCAL_TIMEOUT_MS` shortens it for the tests, read per call and
+// ignored unless it is a positive integer.
+const LOCAL_TIMEOUT_MS = 60_000;
+
+export function localTimeoutMs() {
+  const raw = Number(process.env.BM_LOCAL_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : LOCAL_TIMEOUT_MS;
+}
+
+/**
+ * Starts every program this file starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options;
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`);
+  const result = spawnSync(cmd, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return result;
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`;
+  if (timeoutAsResult) return { ...result, timeoutMessage };
+  throw Object.assign(new Error(timeoutMessage), { timedOut: true });
+}
 
 // Every git call: argv, never a shell. `LC_ALL=C` because the snapshot reads one of git's error messages; `GIT_OPTIONAL_LOCKS=0` so no read here refreshes
 // the real index's stat cache behind the user's back. The thrown message carries git's stderr, which is what a person needs to see on an exit 1.
+// A git that hit its limit throws `runBounded`'s own error instead, and every catch below that turns a git failure into an ANSWER — no branch, not an
+// ancestor, no such file — lets that one through with `rethrowTimeout`.
 function git(dir, args, env = {}) {
-  try {
-    return execFileSync('git', ['-C', dir, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: GIT_MAX_BUFFER,
-      env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', ...env },
-    });
-  } catch (error) {
-    const stderr = String(error.stderr ?? '').trim();
-    const failure = new Error(`git ${args[0]} failed${stderr ? `: ${stderr}` : ''}`);
-    failure.stderr = stderr;
-    throw failure;
-  }
+  const result = runBounded('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: GIT_MAX_BUFFER,
+    env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', ...env },
+    timeout: localTimeoutMs(),
+  });
+  if (!result.error && result.status === 0) return result.stdout;
+  const stderr = String(result.stderr ?? '').trim();
+  const failure = new Error(`git ${args[0]} failed${stderr ? `: ${stderr}` : ''}`);
+  failure.stderr = stderr;
+  throw failure;
+}
+
+function rethrowTimeout(error) {
+  if (error.timedOut === true) throw error;
 }
 
 // The work tree as a git tree object, written through a temporary index outside the repo: loose objects only — no ref, no change to the real index (staged
@@ -559,7 +589,8 @@ export function statePath(top, explicit, env = process.env) {
   let branch;
   try {
     branch = git(top, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim();
-  } catch {
+  } catch (error) {
+    rethrowTimeout(error);
     return null;
   }
   const common = git(top, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
@@ -594,7 +625,8 @@ const gitOk = (top, args) => {
   try {
     git(top, args);
     return true;
-  } catch {
+  } catch (error) {
+    rethrowTimeout(error);
     return false;
   }
 };
@@ -698,6 +730,7 @@ function scopeCommand(args) {
   try {
     mergeBase = git(top, ['merge-base', base, head]).trim();
   } catch (error) {
+    rethrowTimeout(error);
     // `merge-base` exits 1 with no output when the histories share nothing; a bad ref says so on stderr itself.
     throw error.stderr ? error : new Error(`${base} and HEAD have no merge base`);
   }
@@ -986,7 +1019,8 @@ function writeAtomic(target, text) {
 function linesAt(tree, rev, file) {
   try {
     return git(tree, ['show', `${rev}:${file}`]).split('\n');
-  } catch {
+  } catch (error) {
+    rethrowTimeout(error);
     return null;
   }
 }

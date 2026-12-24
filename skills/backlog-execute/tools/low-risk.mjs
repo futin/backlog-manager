@@ -6,7 +6,7 @@
 // Exit codes: 0 for either verdict (a git failure is a `lowRisk: false` verdict whose reason is git's error, never a crash), 2 for a usage error.
 //
 // Self-contained by the same rule every skill's tools are: it imports nothing from another skill's `tools/`, from `server/` or from `shared/`. It runs git
-// only through `spawnSync` and only ever READS the tree (`git fetch` updates a remote-tracking ref, never the working tree or a branch).
+// only through `runBounded` and only ever READS the tree (`git fetch` updates a remote-tracking ref, never the working tree or a branch).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url';
 
 const USAGE = 'usage: low-risk.mjs --base <base>';
 
-const GIT_TIMEOUT_MS = 60_000;
 const PATCH_MAX_FILES = 3;
 const PATCH_MAX_LINES = 40;
 
@@ -160,12 +159,43 @@ export function classify(entries) {
   return verdict(true, 'patch', `small patch: ${files} files, ${lines} lines`, files, lines);
 }
 
+// 60 s for a local git, which answers in milliseconds when nothing is wrong (#913). `BM_LOCAL_TIMEOUT_MS` shortens it for the tests, read per call and
+// ignored unless it is a positive integer.
+const LOCAL_TIMEOUT_MS = 60_000;
+
+export function localTimeoutMs() {
+  const raw = Number(process.env.BM_LOCAL_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : LOCAL_TIMEOUT_MS;
+}
+
+/**
+ * Starts every program this file starts, so none can hang it (#913). `options` are `spawnSync`'s, with a positive `timeout` required: leaving it out is a bug
+ * in the caller, so it throws. A call that hit its limit got NO answer, and its status must never be read as "no" — so it throws too, with `timedOut` on the
+ * error, unless the caller has a branch for it and asks (`timeoutAsResult`) for the result with `timeoutMessage` on it. One copy per tool file, none
+ * importing another skill's; `test/guards/skill-spawn-bound.test.ts` runs each and fails on a call that goes around it.
+ */
+export function runBounded(cmd, args, { timeoutAsResult = false, ...options } = {}) {
+  const { timeout } = options;
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`runBounded: ${cmd} needs a positive timeout in ms, not ${timeout}`);
+  const result = spawnSync(cmd, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return result;
+  const timeoutMessage = `${[cmd, ...args].join(' ')} did not finish within ${timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`}`;
+  if (timeoutAsResult) return { ...result, timeoutMessage };
+  throw Object.assign(new Error(timeoutMessage), { timedOut: true });
+}
+
 // Runs git in the cwd; returns { ok, out } or { ok: false, error } carrying git's first stderr line.
 function git(args) {
-  // A hung fetch (credential prompt, dead remote) must land in the `git:` failure verdict, not hang the skill: expiry sets `result.error`.
-  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A hung fetch (credential prompt, dead remote) must land in the `git:` failure verdict, not hang the skill, and the verdict names the limit.
+  const result = runBounded('git', args, {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: localTimeoutMs(),
+    timeoutAsResult: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   if (result.error || result.status !== 0) {
-    const text = (result.error ? result.error.message : result.stderr) || `exit ${result.status}`;
+    const text = result.timeoutMessage ?? ((result.error ? result.error.message : result.stderr) || `exit ${result.status}`);
     return { ok: false, error: text.split('\n').find((line) => line.trim() !== '') ?? `exit ${result.status}` };
   }
   return { ok: true, out: result.stdout };

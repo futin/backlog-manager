@@ -30,8 +30,10 @@ import {
   runApi,
   runAs,
   runFile,
+  runWith,
   seedReadyTask,
   stageOf,
+  stallingPath,
   trackerFixture,
   treeListing,
   withApi
@@ -536,6 +538,35 @@ test('leftover/worktree 8: an item that is not committed on the base parks with 
   const tree = path.join(fx.project, '.worktrees', LW_ID);
   assert.ok(treeListing(fx.project).includes(tree), 'the worktree must be kept');
   assert.ok(branchList(fx.project).includes(`backlog/${LW_ID}`), 'the branch must be kept');
+});
+
+// #913: a `show` that never answers proves nothing about the item. It must park — nothing showed the item is there — without the "commit backlog/" advice,
+// which would send a person to fix something that may already be right.
+test('leftover/worktree 8b: a timed-out show parks saying nothing was learned, never that the item is missing or uncommitted (#913)', (t) => {
+  const fx = leftoverFixture(t);
+  const PATH = stallingPath(fx.home, 'node', '*"backlog.mjs show"*');
+
+  const out = verdictOf(runWith({ PATH, BM_LOCAL_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'worktree', LW_ID));
+
+  assert.equal(out.verdict, 'park');
+  assert.match(out.detail, /did not finish within 5 s — nothing was learned about the item/);
+  assert.doesNotMatch(out.detail, /not present|commit/);
+  assert.equal(stageOf(fx), 'parked');
+  assert.deepEqual(readRunJson(fx).attention.filter((a) => a.id === LW_ID).map((a) => [a.kind, a.detail]), [['parked', out.detail]]);
+  assert.ok(treeListing(fx.project).includes(path.join(fx.project, '.worktrees', LW_ID)), 'the worktree must be kept');
+});
+
+test('leftover/worktree 8c: a timed-out show-ref is an error naming the limit, not "the branch does not exist" (#913)', (t) => {
+  const fx = leftoverFixture(t);
+  const PATH = stallingPath(fx.home, 'git', '*show-ref*');
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  const out = runWith({ PATH, BM_LOCAL_TIMEOUT_MS: '5000' }, fx.project, fx.home, 'leftover', LW_ID);
+
+  assert.equal(out.status, 1, out.stdout);
+  assert.equal(out.stdout, '');
+  assert.match(out.stderr, /show-ref .* did not finish within 5 s/);
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
 });
 
 test('leftover/worktree 5c: when the archive diff fails the park detail is fixed wording, and git\'s own line rides in gitError', (t) => {
