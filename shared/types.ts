@@ -3255,6 +3255,9 @@ export interface MachineOffer {
   machine: string;
   label: string;
   home: boolean;
+  /** The dashboard address a browser can open a session of this machine at. `null` on home (a second entry of this machine included): its own agents URL is
+   *  Docker-internal, and the per-device Settings `linkBase` is the answer there (#849). */
+  url: string | null;
   account: string | null;
   offered: boolean;
   reason: string | null;

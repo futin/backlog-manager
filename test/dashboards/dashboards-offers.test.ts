@@ -190,6 +190,7 @@ describe('GET /api/dashboards/offers', () => {
           machine: 'home',
           label: 'Home',
           home: true,
+          url: null,
           account: null,
           offered: true,
           reason: null,
@@ -234,6 +235,22 @@ describe('GET /api/dashboards/offers', () => {
     expect(byId(body, 'home')).toMatchObject({ offered: true, reason: null, usage: { fiveHour: { pct: 10 }, week: { pct: 20 } } });
     // Prefer order defaults to home first, and home is under 80% on both windows.
     expect(body.suggestion).toEqual({ machine: 'home', reason: 'Prefer order: Home comes first under 80% on both windows', basis: 'usage' });
+  });
+
+  // #849: the launch sheet links a remote session to that machine's own dashboard. Home's address is Docker-internal, so it is never offered.
+  it("carries a remote's dashboard url, null for Home, and no token", async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const body = await offers(tracker);
+    expect(byId(body, 'Pro').url).toBe(proDash.url);
+    expect(byId(body, 'home').url).toBeNull();
+    const text = JSON.stringify(body);
+    expect(text).not.toContain(PRO_TOKEN);
+    expect(text).not.toContain(HOME_TOKEN);
+    expect(text).not.toContain(home.url);
   });
 
   it('lists machines in the prefer order the file sets, and the suggestion follows it', async () => {
@@ -295,6 +312,7 @@ describe('GET /api/dashboards/offers', () => {
         ['home', true, true],
         ['S', true, true]
       ]);
+      expect(byId(body, 'S').url).toBeNull();
       expect(byId(body, 'home').usage).toMatchObject({ fiveHour: { pct: 44 }, week: { pct: 69 } });
       expect(byId(body, 'S').usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
       expect(body.suggestion).toMatchObject({ machine: 'S', basis: 'usage' });

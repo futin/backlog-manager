@@ -61,6 +61,8 @@ function stub(handlers: {
   dispatch?: { ok: boolean; body: unknown };
   branches?: string[] | 'reject';
   offers?: ProjectOffers | 'reject' | 'pending';
+  /** Holds the dispatch answer open until it settles — a click while the launch is in flight (#849). */
+  dispatchGate?: Promise<void>;
   review?: ReviewSetting | 'fail' | Promise<ReviewSetting>;
 }) {
   const calls: { url: string; body: unknown }[] = [];
@@ -87,7 +89,8 @@ function stub(handlers: {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ branches: handlers.branches ?? [] }) } as Response);
     }
     const d = handlers.dispatch ?? { ok: true, body: { sessionId: 'sess-1' } };
-    return Promise.resolve({ ok: d.ok, status: d.ok ? 200 : 409, json: () => Promise.resolve(d.body) } as Response);
+    const answer = { ok: d.ok, status: d.ok ? 200 : 409, json: () => Promise.resolve(d.body) } as Response;
+    return (handlers.dispatchGate ?? Promise.resolve()).then(() => answer);
   }) as jest.Mock;
   return calls;
 }
@@ -1076,6 +1079,83 @@ describe('LaunchSheet', () => {
       await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
       expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('opus');
       expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('max');
+    });
+
+    /**
+     * #849 — the launched session's link. A remote session lives on that machine's dashboard only, so the Settings `linkBase` (home's, seeded here to a host
+     * no offer names) must never carry a remote id, and with no address to give there is no link at all.
+     */
+    describe('the link to the launched session', () => {
+      const LINK = /open in .*dashboard/;
+      const startOnPro = async () => {
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+        await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      };
+      beforeEach(() => localStorage.setItem('backlog-manager.settings', JSON.stringify({ linkBase: 'http://dash:5174' })));
+
+      it('a home launch links to the Settings linkBase, with a remote on offer beside it', async () => {
+        stub({ offers: { ...proSuggested(), suggestion: null } });
+        await openSheet();
+        await userEvent.click(screen.getByRole('button', { name: 'launch' }));
+        const link = await screen.findByRole('link', { name: 'open in dashboard ↗' });
+        expect(link).toHaveAttribute('href', 'http://dash:5174/?session=sess-1');
+      });
+
+      it("a second entry of this machine links to the Settings linkBase, since its sessions are on Home's dashboard", async () => {
+        stub({ offers: { project: '/abs/alpha', machines: [homeOffer(), homeOffer({ machine: 'S', label: 'S' })], suggestion: null } });
+        await openSheet();
+        await userEvent.click(screen.getByRole('button', { name: /^S\b/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'launch' }));
+        const link = await screen.findByRole('link', { name: 'open in dashboard ↗' });
+        expect(link).toHaveAttribute('href', 'http://dash:5174/?session=sess-1');
+      });
+
+      it("a remote launch links to the remote's own dashboard, and names it", async () => {
+        stub({ offers: proSuggested() });
+        renderSheet({ item: ITEM, onClose: () => {} });
+        await startOnPro();
+        const link = await screen.findByRole('link', { name: "open in Pro's dashboard ↗" });
+        expect(link).toHaveAttribute('href', 'http://pro.test:5174/?session=sess-1');
+      });
+
+      it('a remote without an address shows the session id and no link', async () => {
+        stub({ offers: { ...proSuggested(), machines: [homeOffer(), proOffer({ url: null })] } });
+        renderSheet({ item: ITEM, onClose: () => {} });
+        await startOnPro();
+        expect(await screen.findByText('launched · sess-1')).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: LINK })).not.toBeInTheDocument();
+        expect(screen.getByText(/^Its questions appear on Pro's dashboard/)).toBeInTheDocument();
+      });
+
+      it('keeps the link when the offers change after the launch', async () => {
+        const handlers: Parameters<typeof stub>[0] = { offers: proSuggested() };
+        const calls = stub(handlers);
+        const sheet = (item: BacklogItem) => (
+          <SettingsProvider>
+            <LaunchSheet item={item} onClose={() => {}} />
+          </SettingsProvider>
+        );
+        const { rerender } = render(sheet(ITEM));
+        await startOnPro();
+        await screen.findByRole('link', { name: LINK });
+        // A new project path is what makes the sheet ask for offers again.
+        handlers.offers = { ...proSuggested('/abs/beta'), machines: [homeOffer(), proOffer({ url: 'http://moved.test:5174' })] };
+        rerender(sheet({ ...ITEM, projectPath: '/abs/beta' }));
+        await waitFor(() => expect(calls.filter((c) => c.url.includes('/api/dashboards/offers'))).toHaveLength(2));
+        await act(async () => {});
+        expect(screen.getByRole('link', { name: LINK })).toHaveAttribute('href', 'http://pro.test:5174/?session=sess-1');
+      });
+
+      it('keeps the machine the launch was sent to when another is picked before the answer', async () => {
+        let answer = (): void => {};
+        stub({ offers: proSuggested(), dispatchGate: new Promise<void>((resolve) => (answer = resolve)) });
+        renderSheet({ item: ITEM, onClose: () => {} });
+        await startOnPro();
+        await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
+        answer();
+        const link = await screen.findByRole('link', { name: "open in Pro's dashboard ↗" });
+        expect(link).toHaveAttribute('href', 'http://pro.test:5174/?session=sess-1');
+      });
     });
 
     it("shows the server's 409 in the error slot and stays open", async () => {

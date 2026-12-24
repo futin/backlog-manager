@@ -35,7 +35,7 @@ function usage(fiveHour: number, week: number, resetMs: number): MachineUsage {
 }
 
 function offer(patch: Partial<MachineOffer>): MachineOffer {
-  return { machine: 'home', label: 'Home', home: true, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, models: [], efforts: [], ...patch };
+  return { machine: 'home', label: 'Home', home: true, url: null, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, models: [], efforts: [], ...patch };
 }
 
 const HOME = offer({ usage: usage(28, 9, 3 * 3_600_000 + 12 * 60_000), usageAgeMs: 12_000 });

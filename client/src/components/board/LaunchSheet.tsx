@@ -100,7 +100,9 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   // Never stored, never seeded from a previous launch: a base is a fact about one repository's branches, so every open starts on `'main'`.
   const [base, setBase] = useState<string>('main');
   const { busy, error, run } = useAction();
-  const [launched, setLaunched] = useState<ItemDispatchResult | null>(null);
+  // The answer names no machine, so where the session went is recorded beside it, as it stood when the launch was SENT: the cards stay clickable while the
+  // request is out and the offers can be re-read after it, and neither may move the link of a session that already runs. `label` is `null` on home.
+  const [launched, setLaunched] = useState<(ItemDispatchResult & { linkBase: string | null; label: string | null }) | null>(null);
 
   // `prompt` and `mode` are editable, so they are state seeded from the plan rather than read off it: once per fetched plan, keyed on the plan object
   // itself, so a re-render of the parent never overwrites what was typed. The stale-answer guard is `useFetched`'s.
@@ -181,6 +183,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   const launch = (): void => {
     // `reviewerBlocked` too: the chip is disabled on it, and this is the defence for any path that reaches `launch` without the chip.
     if (plan === null || reviewerBlocked) return;
+    const sentTo = { linkBase: runOn.remote ? runOn.linkBase : settings.linkBase, label: runOn.label };
     run(
       () =>
         dispatchAgent({
@@ -220,7 +223,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
           // Only when the control was drawn: a sheet that offered no choice sends no key, so its spawn body is byte-identical to one from before the control.
           ...(offersDesktop ? { surface: pickedSurface } : {})
         }),
-      { onSuccess: setLaunched }
+      { onSuccess: (answer) => setLaunched({ ...answer, ...sentTo }) }
     );
   };
 
@@ -270,13 +273,19 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
         </>
       ) : launched !== null ? (
         /* The form is gone on purpose: the session exists, and a second
-           Launch would start a second one on the same item. */
+           Launch would start a second one on the same item. A remote session is on that machine's dashboard only, so its link is that address or none:
+           a wrong link opens another machine's session list, which is worse than no link (`shared/pr-origin.ts`). */
         <>
           <div className="sheet-ok">launched · {launched.sessionId}</div>
-          <a className="sheet-link" href={sessionUrl(settings.linkBase, launched.sessionId)} target="_blank" rel="noreferrer">
-            open in dashboard ↗
-          </a>
-          <div className="sheet-note">Its questions appear there — and on your phone, if the dashboard's hooks are installed.</div>
+          {launched.linkBase !== null && (
+            <a className="sheet-link" href={sessionUrl(launched.linkBase, launched.sessionId)} target="_blank" rel="noreferrer">
+              {launched.label === null ? 'open in dashboard ↗' : `open in ${launched.label}'s dashboard ↗`}
+            </a>
+          )}
+          <div className="sheet-note">
+            Its questions appear {launched.linkBase === null ? `on ${launched.label}'s dashboard` : 'there'} — and on your phone, if the dashboard's hooks are
+            installed.
+          </div>
         </>
       ) : blocked !== null && blocked !== undefined ? (
         <div className="sheet-blocked">{blocked}</div>
