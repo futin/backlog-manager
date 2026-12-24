@@ -122,7 +122,8 @@ The eleventh write route, `POST /api/items/abort` (#225, body `project, id`), is
 (`items/write-answer.util.ts`) these routes use. It releases a live, non-run claim with `reason: 'aborted'` and `authority: 'board'` (a field `release`
 never parses) once one proof holds — the holder is a session this server dispatched, which it stops through the
 dashboard first (`POST /api/sessions/:id/stop`; a 200 or the `no live session` 404 proceeds, anything else is a 502 and the claim is untouched), or the claim's
-`host` equals `BM_MACHINE_NAME` and `GET /api/sessions` reports the holder neither `working` nor `question`. Every other case is a 409 naming what failed.
+`host` equals `BM_MACHINE_NAME` and `GET /api/sessions` reports the holder neither `working` nor `question`. A claim on a configured remote's `host` has its own
+rung ([Launching on another machine](#launching-on-another-machine)). Every other case is a 409 naming what failed.
 A STALE non-run claim this server did not dispatch (#227) is released with `reason: 'stale'` and no `authority`, answering `stopped: false`, unless the claim was
 taken on this machine and `GET /api/sessions` reports the holder `working` or `question` — every unknown, agents off included, proceeds. `POST
 /api/agents/dispatch` re-checks a tracker item's claim with the same probe: a run's claim, a live one, or one held by a session this server dispatched is a 409.
@@ -475,7 +476,10 @@ is never remembered); an orchestrate, once a run on its host shows.
 
 `POST /api/items/abort` routes by where the work is: a dispatch record names its machine and the stop goes to that dashboard; with no record, a claim whose
 `host` equals a configured remote's `host` stops there; otherwise the stop is today's, checked against `BM_MACHINE_NAME`. Either way the release follows the
-stop, and a record whose machine has since left the file is a `409` (`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
+stop — save that without a record a remote's `no live session` 404 is not enough (#862), because its dashboard answers the same for a session somebody started at
+that machine's terminal: its `GET /api/sessions` must then list the holder as neither `working` nor `question`, or the abort is a `409` naming the machine (a
+`502` when the list cannot be read) and the claim stays. A record whose machine has since left the file is a `409`
+(`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
 the run `stop` stay home-only: they act on a run file, and a remote run has none here — the board draws a remote run read-only.
 
 Every new outbound read — the offers' dashboard and board reads, usage, home's account list, and a remote's status — is held to 5 s. Home keeps its 4 s health

@@ -186,7 +186,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   machine's own board. The `409`s a remote launch or stop answers: `<id> is already starting on <label>`, `<project> is already starting on <label>`, `a run of
   <repo> is live on <label>`, `<id> was dispatched to <machine>, which is no longer configured`, and `<label> is not offered for <project>: <reason>`. What a
   remote launch blocks, and the memory-only map that marks it in flight, are `orchestrator.md`'s `remoteStarting` rule. Stop and release route by a ladder: a
-  dispatch record names its machine; no record plus a claim `host` equal to a configured remote's `host` stops there, then releases; otherwise today's path.
+  dispatch record names its machine; no record plus a claim `host` equal to a configured remote's `host` stops there, then releases — on a
+  `no live session` only once that remote's session list carries the holder as neither `working` nor `question` (#862); otherwise today's path.
   Every NEW outbound read of a remote (offers, usage, board, status), and of home's account list, is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`,
   `BOARD_TIMEOUT_MS`, `ACCOUNTS_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a

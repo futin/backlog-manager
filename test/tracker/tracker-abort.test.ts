@@ -431,7 +431,7 @@ describe('stop routed to the machine', () => {
   });
 
   /* Review Focus 4: this server restarted, so there is no record. The claim's host is the only trace of where the session runs. */
-  it('with no record, finds Pro by the claim host, stops there, then releases', async () => {
+  it('with no record, finds Pro by the claim host, stops there, then releases without asking Pro’s list', async () => {
     await seed({ session: 'sess-pro', host: 'pro-mac' });
 
     const res = await abort().expect(201);
@@ -440,6 +440,76 @@ describe('stop routed to the machine', () => {
     expect(stopCalls()).toEqual([{ method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` }]);
     expect(dashAuth.get(`${PRO}/api/sessions/sess-pro/stop`)).toBe('Bearer pro-token');
     expect(dashCalls.some((c) => c.url.endsWith('/api/sessions'))).toBe(false);
+    expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+  });
+
+  /* #862. With no record nothing shows the board started this session, so Pro's `no live session` can mean "never one of mine" — a backlog-execute somebody
+     typed at Pro's own terminal, still working. Pro's session list is the second question, and only a listed session that is not running is released. */
+  describe('with no record and a stop that found no process on Pro', () => {
+    const STOP = { method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` };
+    const LIST = { method: 'GET', url: `${PRO}/api/sessions` };
+
+    beforeEach(async () => {
+      await seed({ session: 'sess-pro', host: 'pro-mac' });
+      dash.stop = { status: 404, body: { error: 'no live session' } };
+    });
+
+    for (const status of ['working', 'question']) {
+      it(`refuses (409) a session Pro’s list reports ${status}, naming it and Pro, and the claim stays`, async () => {
+        dash.sessions = { status: 200, body: { sessions: [{ id: 'sess-pro', status }] } };
+
+        const res = await abort().expect(409);
+
+        expect(res.body).toEqual({ error: `session sess-pro is ${status} on Pro — stop it there before releasing its claim` });
+        expect(commentPatches()).toEqual([]);
+        expect(claimIn(100)?.released).toBeUndefined();
+      });
+    }
+
+    it('refuses (409) a session Pro’s list does not carry — not found is not the same as not running', async () => {
+      dash.sessions = { status: 200, body: { sessions: [{ id: 'someone-else', status: 'idle' }] } };
+
+      const res = await abort().expect(409);
+
+      expect(res.body).toEqual({ error: 'the dashboard on Pro does not know session sess-pro, so nothing shows it is not running' });
+      expect(commentPatches()).toEqual([]);
+      expect(claimIn(100)?.released).toBeUndefined();
+    });
+
+    it('releases a session Pro’s list reports idle, with stopped: false, asking Pro’s list with Pro’s token and never home’s', async () => {
+      dash.sessions = { status: 200, body: { sessions: [{ id: 'sess-pro', status: 'idle' }] } };
+
+      const res = await abort().expect(201);
+
+      expect(res.body).toEqual({ id: '#31', released: true, stopped: false });
+      expect(dashCalls).toEqual([STOP, LIST]);
+      expect(dashAuth.get(LIST.url)).toBe('Bearer pro-token');
+      expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+    });
+
+    it('502s when Pro’s list cannot be read, and edits nothing', async () => {
+      dash.sessions = { status: 500, body: { error: 'boom' } };
+
+      await abort().expect(502);
+
+      expect(dashCalls).toEqual([STOP, LIST]);
+      expect(commentPatches()).toEqual([]);
+      expect(claimIn(100)?.released).toBeUndefined();
+    });
+  });
+
+  /* A record is what makes `no live session` enough: the board started that process, so the answer is about it. The list says `working` here, so a list that
+     was read after all would refuse. */
+  it('with a record for Pro, releases on Pro’s 404 no live session without asking Pro’s list', async () => {
+    await seed({ session: 'sess-pro', host: 'pro-mac' });
+    recordFor('sess-pro', 'Pro');
+    dash.stop = { status: 404, body: { error: 'no live session' } };
+    dash.sessions = { status: 200, body: { sessions: [{ id: 'sess-pro', status: 'working' }] } };
+
+    const res = await abort().expect(201);
+
+    expect(res.body).toEqual({ id: '#31', released: true, stopped: false });
+    expect(dashCalls).toEqual([{ method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` }]);
     expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
   });
 
