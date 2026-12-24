@@ -11,7 +11,7 @@ import { AppModule } from '../../server/src/app.module';
 import { DashboardsService } from '../../server/src/agents/dashboards/dashboards.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { MachinesStatus, MachineStatus } from '../../shared/types';
-import { ACCOUNT_B, accountsBody } from '../helpers/accounts';
+import { ACCOUNT_A, ACCOUNT_B, accountsBody } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeRegistry } from '../helpers/store';
@@ -148,6 +148,24 @@ describe('GET /api/dashboards/machines', () => {
     expect(l.usageAgeMs).toBeGreaterThanOrEqual(0);
     expect(byId(all, 'home').usage?.fiveHour.pct).toBe(12);
     expect(byId(all, 'Pro').usage?.fiveHour.pct).toBe(5);
+  });
+
+  // Characterisation of spec "Machines": a second entry of this machine is listed beside Home, its health read from Home's dashboard (so the same answer),
+  // and its usage from its OWN account — accountsBody's A at 44/69 for Home, B at 15/6 for the entry.
+  it("lists a second entry of this machine with Home's health and its own account's usage", async () => {
+    const home = await stub({ '/api/health': HEALTH, '/api/account': ACCOUNT(12, 30), '/api/accounts': accountsBody(), '/api/usage/profile': PROFILE() });
+    process.env.BM_AGENTS_URL = home.url;
+    await start(null);
+    await readyStore(app!, 'dashboards', {
+      home: { account: 'Studio Main', accountId: ACCOUNT_A },
+      dashboards: [{ name: 'S', url: home.url, accountId: ACCOUNT_B, account: 'Studio Secondary' }]
+    });
+    const all = await machines();
+    expect(all.map((m) => m.machine)).toEqual(['home', 'S']);
+    const s = byId(all, 'S');
+    expect(s).toMatchObject({ enabled: true, reachable: true, remoteAnswer: true, spawnAvailable: true });
+    expect(s.usage).toMatchObject({ fiveHour: { pct: 15 }, week: { pct: 6 } });
+    expect(byId(all, 'home').usage).toMatchObject({ fiveHour: { pct: 44 }, week: { pct: 69 } });
   });
 
   it('an unreachable remote is an answer, not an error, and the others still answer', async () => {

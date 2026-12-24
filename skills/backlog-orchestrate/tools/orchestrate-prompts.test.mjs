@@ -543,6 +543,13 @@ test('the refused calls reach the reviewer: the run passes them, the procedure h
   }
 });
 
+test('the retry that takes over a dead group 1 is handed the refused calls too', () => {
+  const procedure = fs.readFileSync(path.join(path.dirname(SKILL_MD), '..', 'backlog-review', 'references', 'procedure.md'), 'utf8');
+  const start = procedure.indexOf('\n## 4. One coverage retry');
+  assert.notEqual(start, -1, 'the coverage retry section is gone (renamed?)');
+  assert.match(procedure.slice(start, procedure.indexOf('\n## ', start + 1)), /`itemChecks` is `missing`[^]*`refused calls file`/);
+});
+
 test('a session cut off by the usage limit is judged on both halves', () => {
   const text = fs.readFileSync(path.join(REFERENCES, 'usage-limit.md'), 'utf8');
   const lines = text.split('\n').filter((line) => line.includes('orchestrate.mjs" denials --jsonl'));
@@ -1960,7 +1967,7 @@ test('every park instruction gives fixed --detail words and never quotes tool te
     // The grouped review's two no-verdict exits: an `incomplete` merge parks pointing at the merged report, never listing the uncovered paths a branch named.
     [
       'references/check-failures.md',
-      '--detail "review incomplete — uncovered files are listed in the merged review report"',
+      '--detail "review incomplete — see the coverage section of the merged review report"',
       'an incomplete review parks pointing at the merged report, not listing the uncovered files'
     ],
     [

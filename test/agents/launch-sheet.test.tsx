@@ -931,6 +931,46 @@ describe('LaunchSheet', () => {
       expect(calls.some((c) => c.url.includes('/api/agents/branches'))).toBe(false);
     });
 
+    // A second entry of this machine (`S`, `home: true`) is Home with another account: picking it names it in the request — the server needs the id to
+    // find the account — but locks nothing and keeps the plain button, while a remote beside it (`Linux`) is still another machine.
+    describe('with a second entry of this machine and a remote', () => {
+      const MIXED = {
+        project: '/abs/alpha',
+        machines: [homeOffer(), homeOffer({ machine: 'S', label: 'S', account: 'Studio Secondary' }), proOffer({ machine: 'Linux', label: 'Linux' })],
+        suggestion: null
+      };
+      const ready = async () => {
+        renderSheet({ item: ITEM, onClose: () => {} });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'launch' })).toBeEnabled());
+      };
+
+      it('sends the entry as the machine, with Finish unlocked and the plain button', async () => {
+        const calls = stub({ offers: MIXED });
+        await ready();
+        await userEvent.click(screen.getByRole('button', { name: /^S\b/ }));
+        expect(screen.getByRole('button', { name: /^S\b/ })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByLabelText('Finish')).toBeEnabled();
+        expect(screen.queryByText(/^Required when running on/)).not.toBeInTheDocument();
+        const body = await launchBody(calls, 'launch');
+        expect(body).toMatchObject({ machine: 'S', finish: 'in-place' });
+      });
+
+      it('sends no machine key for Home', async () => {
+        const calls = stub({ offers: MIXED });
+        await ready();
+        const body = await launchBody(calls, 'launch');
+        expect(body).not.toHaveProperty('machine');
+      });
+
+      it('still treats the remote beside it as another machine', async () => {
+        const calls = stub({ offers: MIXED });
+        await ready();
+        await userEvent.click(screen.getByRole('button', { name: /^Linux\b/ }));
+        const body = await launchBody(calls, 'Start on Linux');
+        expect(body).toMatchObject({ machine: 'Linux', finish: 'pr' });
+      });
+    });
+
     // Until the offers answer, `useRunOn` reads home; a groom that drew Finish then would lose it the moment a suggested remote landed, so it waits.
     it('draws no groom Finish and reads no branches while the offers load', async () => {
       localStorage.setItem('backlog-manager.settings', JSON.stringify({ groomDefaultFinish: 'pr' }));

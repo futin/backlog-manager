@@ -3147,12 +3147,21 @@ export interface DashboardEntry {
   bmUrl: string;
   host: string;
   account?: string;
+  /**
+   * The Claude account an entry ON THIS MACHINE (its `url` is Home's own, `shared/local-dashboard.ts`) launches on: the dashboard's `accountUuid`, with
+   * `account` holding its name. Read only while the entry is local; a row that is not local any more keeps it on disk and ignores it, so moving Home back
+   * restores the pick. A remote never stores one — its account is the other machine's to choose, and its `account` is a free-text label.
+   */
+  accountId?: string;
   models?: string[];
   efforts?: string[];
 }
 
-/** What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a `DashboardEntry`. */
-export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host'> & { bmUrl?: string; host?: string };
+/**
+ * What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a
+ * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it.
+ */
+export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId'> & { bmUrl?: string; host?: string; accountId?: string | null };
 
 /** This machine's own presentation: everything optional, and home's URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, never in the file. */
 export interface HomeEntry {
@@ -3307,7 +3316,12 @@ export interface DashboardsView {
   source: 'file' | 'default';
   file: string;
   home: { label: string; machine: string | null; url: string; account: string | null; accountId: string | null; models: string[]; efforts: string[]; tokenVar: 'BM_AGENTS_TOKEN'; tokenSet: boolean };
-  dashboards: Array<DashboardEntry & { tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
+  /**
+   * `local` is whether the entry is on this machine (judged now, never stored): a local entry reads Home's token (`tokenVar` is `BM_AGENTS_TOKEN`) and
+   * `accountId` is its pick; on every other entry `accountId` is `null`. `account` is present only when it is a label worth showing — beside an `accountId` on
+   * a local entry, and only with no `accountId` stored on a remote.
+   */
+  dashboards: Array<Omit<DashboardEntry, 'accountId'> & { local: boolean; accountId: string | null; tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
   order: string[];
   strategy: SuggestStrategy;
   threshold: number;

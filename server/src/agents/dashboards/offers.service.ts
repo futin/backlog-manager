@@ -22,10 +22,11 @@ type Judged = { reason: string | null };
  * remote machine"), each with the reason it is not and, when it is, its usage — plus the suggestion among the offered ones. `GET /api/dashboards/offers`
  * answers `offers`; tasks 5–6 call `offers` and `remotePath` again at launch time, because a picker's answer is minutes old by the time Start is clicked.
  *
- * Two shapes of answer, and the first is the home-only promise (Review Focus 1): a project that is not a GitHub tracker project, or a setup with no remote
- * configured, gets HOME ALONE — judged by the same gate a launch already applies, suggested as the default when offered, and with no usage fetched at all,
+ * Two shapes of answer, and the first is the home-only promise (Review Focus 1): a setup whose only candidate is Home — a files project with no second
+ * entry of this machine, or any project with nothing but Home configured — gets HOME ALONE — judged by the same gate a launch already applies, suggested as the default when offered, and with no usage fetched at all,
  * because there is nothing to choose between and the account/profile routes are a cost the home-only board never paid. A files project cannot run remotely
- * at all (a remote session writes its items through the remote's own backlog-manager, which only a tracker project has), so it never sees a remote.
+ * at all (a remote session writes its items through the remote's own backlog-manager, which only a tracker project has), so it never sees a remote — but it
+ * does see a second entry of this machine (its url is Home's), which runs it in the same checkout on another account.
  *
  * Otherwise every configured machine is judged AT ONCE (`Promise.all`): the usage reader and the board read each cost up to 5 s when their peer hangs, and the
  * usage reader does not remember a failed refetch, so judging in sequence would add one hung machine's timeout to every machine after it (Review Focus 2).
@@ -49,9 +50,12 @@ export class OffersService {
     const { machines, settings } = await this.dashboards.machinesAndSettings();
     const { order, strategy, threshold } = settings;
     const repo = this.repoOf(project);
+    // The machines that can run it: every machine for a tracker project; for a files project only this machine's — Home and each entry at Home's own address, which
+    // run the project in the same checkout with a different account. A remote is never one: its session writes items through its own board.
+    const runners = repo === null ? machines.filter((m) => m.home) : machines;
 
-    if (repo === null || machines.length === 1) {
-      const home = machines[0];
+    if (runners.length === 1) {
+      const home = runners[0];
       const { reason } = await this.judgeHome(project, home);
       const offer = toOffer(home, reason, null, null);
       // `suggest` with no usage anywhere is exactly the default pick, worded by its one home rather than by a second copy of the sentence here.
@@ -61,8 +65,9 @@ export class OffersService {
     }
 
     const judged = await Promise.all(
-      machines.map(async (m) => {
-        const { reason } = m.home ? await this.judgeHome(project, m) : await this.judgeRemote(project, repo, m);
+      runners.map(async (m) => {
+        // `repo` is non-null whenever a remote is a runner: a files project's runners are all `home`.
+        const { reason } = m.home ? await this.judgeHome(project, m) : await this.judgeRemote(project, repo as string, m);
         const read = reason === null ? await this.usage.read(m, nowMs) : { usage: null, ageMs: null };
         return toOffer(m, reason, read.usage, read.ageMs);
       })

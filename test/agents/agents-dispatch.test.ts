@@ -8,7 +8,7 @@ import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
-import { ACCOUNT_B, overlayDashboard, PICKED_B } from '../helpers/accounts';
+import { ACCOUNT_A, ACCOUNT_B, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { gitRepoWithBranches, item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
@@ -1076,6 +1076,52 @@ describe('POST /api/agents/dispatch', () => {
     it('relays an account sentence verbatim for a launch that named no account', async () => {
       stubDashboard({ ok: false, status: 409, body: { error: 'account is not signed in' } });
       await launch().expect(409, { error: 'account is not signed in' });
+    });
+
+    // A second entry ON THIS MACHINE (its url is Home's): a home launch in every respect — Home's dashboard, Home's token, Home's finish modes and the
+    // desktop app — with the entry's own account. Its dispatch record names `home`, so Stop finds the session wherever the entry has gone since.
+    describe('on a second entry of this machine', () => {
+      const LOCAL = { name: 'S', url: 'http://dash.test:4173', accountId: ACCOUNT_B, account: 'Studio Secondary' };
+      const seeded = (s: Record<string, unknown> = LOCAL) => readyStore(app, 'dashboards', { home: { account: 'Studio Main', accountId: ACCOUNT_A }, dashboards: [s] });
+
+      it("spawns on Home's dashboard with the entry's account and records the session under home", async () => {
+        await seeded();
+        const sent = stubDashboard();
+        await launch({ machine: 'S' }).expect(201, { sessionId: 'sess-1' });
+        const spawns = sent.filter((s) => s.url.endsWith('/api/spawn'));
+        expect(spawns.map((s) => s.url)).toEqual(['http://dash.test:4173/api/spawn']);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+        expect(app.get(DispatchRecordsService).get('sess-1')?.machine).toBe('home');
+      });
+
+      it("takes Home's finish in-place, which a remote refuses", async () => {
+        await seeded();
+        const sent = stubDashboard();
+        await launch({ machine: 'S', finish: 'in-place' }).expect(201);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B })]);
+      });
+
+      it('launches into the desktop app with its account', async () => {
+        await seeded();
+        const sent = stubDashboard({ body: { surface: 'desktop' } });
+        overlayDashboard({ '/api/health': { body: { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'acceptEdits', desktopAvailable: true } } });
+        await launch({ machine: 'S', surface: 'desktop' }).expect(201, { surface: 'desktop' });
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_B, surface: 'desktop' })]);
+      });
+
+      it("a launch with no machine still runs on Home's own pick", async () => {
+        await seeded();
+        const sent = stubDashboard();
+        await launch().expect(201);
+        expect(spawnBodies(sent)).toEqual([expect.objectContaining({ account: ACCOUNT_A })]);
+      });
+
+      it('sends no account key when nothing is picked on the entry, whatever Home picked', async () => {
+        await seeded({ name: 'S', url: 'http://dash.test:4173' });
+        const sent = stubDashboard();
+        await launch({ machine: 'S' }).expect(201);
+        expect(spawnBodies(sent)[0]).not.toHaveProperty('account');
+      });
     });
 
     it('503s with no spawn while Mongo is down, because the pick cannot be read', async () => {

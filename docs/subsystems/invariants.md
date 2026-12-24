@@ -2320,7 +2320,7 @@ own live-run gate first and an entry the sweep would have retired but no read ha
 machine ("home", id `home`, the dashboard `BM_AGENTS_URL` names) or on another machine's dashboard (a "remote", id = its `name`).
 The `dashboards` document of the `settings` collection (read per call and cached nowhere; `~/.backlog-manager/settings/dashboards.json`, `$BM_DASHBOARDS_FILE` to
 override, is only the first-boot import's source) lists the remotes and carries the person's own presentation: `{ home?, dashboards: [{ name, url, bmUrl, host,
-account?, models?, efforts? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
+account?, accountId?, models?, efforts? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
 difference that matters: NO skill and no tool reads it. The server writes it (`DashboardsRepository.update`, the only write path, behind `POST
 /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
 decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the four POSTs are guarded like every other agents POST and
@@ -2358,6 +2358,29 @@ family (an entry, the home block, the strategy), so editing one machine never fo
 silently drop the other's family, a lost race now re-reads and re-applies once, and a second loss answers 409 `settings changed while saving — try again; nothing was
 written`. The document never holds anything a machine owns: a remote's `host` is the value that machine's claims carry (its `BM_MACHINE_NAME`), recorded here only
 so a stop after a restart can route by it.
+
+## A dashboard entry at Home's own address is this machine with another account
+
+One dashboard on this Mac can run sessions on more than one Claude account, and a person who wants two of them side by side — each its own card in Run on,
+each with its own usage — adds a second entry whose URL is Home's. Before this, such an entry was read as a remote: it got a text account nobody launched on,
+its launches were held to `pr` mode, and a files project never offered it, so the only way to reach the second account was to repoint Home's own pick.
+
+**Locality is judged, never stored.** `isThisMachine` compares origins, with `localhost`, `127.0.0.1`, `[::1]` and `host.docker.internal` as one host, because
+the server in Docker and the person in a browser name this Mac differently; it runs on every read against Home's effective URL, so moving either address
+changes the answer without a migration. An entry that stops being local keeps its row and its stored `accountId` — ignored, not dropped — so the pick comes
+back if the address matches again; while it is stored, its text `account` is not shown either, since that text was the pick's name, not a label.
+
+**It is Home in every branch but its account.** `Machine.home` already decided launch path, finish mode, offers and stop routing, so a local entry is
+`home: true` with its own id and `accountId` and Home's url, token and cfg. Three places then had to stop reading "home" as "the id `home`": the
+between-clicks reservation (`spawningKey`, #719) must be shared by every entry of this machine or two clicks on two cards start two runs of one project; the
+dispatch record stores `home` so Stop works with the database down and after the entry is deleted; and a run whose driver cannot be placed resumes on Home's
+pick, never a second entry's, because the record does not say which card launched it. The client's origin and claim joins skip local entries for the same
+reason: a claim or PR made on this machine carries Home's `BM_MACHINE_NAME`, and labelling it with a second entry's name would point at a machine that does
+not exist.
+
+**The account is a pick, never text.** `POST /entries` takes `accountId` on a local entry by `POST /home`'s rules and refuses free text there, because a
+typed name would be a label no launch runs on; it refuses `accountId` on a remote, whose account belongs to another machine's dashboard. An absent key keeps
+the stored pick so a rename saves while the dashboard is down, as Home's does.
 
 ## Every agents POST is guarded by content-type and origin
 

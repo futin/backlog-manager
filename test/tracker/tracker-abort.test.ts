@@ -14,6 +14,8 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { parseClaim } from '../../server/src/tracker/claim';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
+import { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, seedStore, withMongoDown } from '../helpers/mongo';
@@ -111,10 +113,10 @@ async function seed(over: Partial<ClaimRecord> = {}): Promise<void> {
  * Seeding the claim first and dispatching over it was how #225's cases read, and #227 made the dispatch route refuse that: an item somebody holds is not
  * dispatchable, whether or not it is the id the stub dashboard is about to hand back.
  */
-async function seedDispatched(over: Partial<ClaimRecord> = {}): Promise<void> {
+async function seedDispatched(over: Partial<ClaimRecord> = {}, machine?: string): Promise<void> {
   gh.issue({ labels: [{ name: 'type:bug' }, { name: 'in-progress' }], assignees: [{ login: 'futin' }] });
   await sync();
-  await dispatch();
+  await dispatch(machine);
   gh.claim(record({ session: 'sess-1', ...over }), 31, 100);
   await sync();
 }
@@ -131,10 +133,17 @@ function abort(body: Record<string, unknown> = { project: trackerPath, id: '#31'
   return request(app.getHttpServer()).post('/api/items/abort').send(body);
 }
 
-async function dispatch(): Promise<void> {
+/** `machine` names the dashboard entry to launch on — absent, Home, as every case but the second-entry ones sends. */
+async function dispatch(machine?: string): Promise<void> {
   const res = await request(app.getHttpServer())
     .post('/api/agents/dispatch')
-    .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'Use the backlog-execute skill on #31.', permissionMode: 'acceptEdits' })
+    .send({
+      itemPath: `gh:${FAKE_REPO}#31`,
+      action: 'execute',
+      prompt: 'Use the backlog-execute skill on #31.',
+      permissionMode: 'acceptEdits',
+      ...(machine === undefined ? {} : { machine })
+    })
     .expect(201);
   expect(res.body).toEqual({ sessionId: 'sess-1' });
   dashCalls.length = 0;
@@ -478,6 +487,40 @@ describe('stop routed to the machine', () => {
     expect(dashCalls).toEqual([]);
     expect(commentPatches()).toEqual([]);
     expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  // A session launched on a second entry of THIS machine runs on Home's dashboard, and its dispatch record says `home` — so Stop reaches it whether the
+  // entry is still there, was deleted since, or the dashboards document cannot be read. Seeded through a real dispatch: the record the route wrote is
+  // what Stop reads, so a record that named the entry would show up here as the 409 `… was dispatched to S, which is no longer configured`.
+  describe('a session launched on a second entry of this machine', () => {
+    const S = { name: 'S', url: 'http://dash.test:4173' };
+
+    beforeEach(async () => {
+      await writeDashboards([pro, S]);
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('is stopped on Home after the entry was deleted', async () => {
+      await seedDispatched({}, 'S');
+      await writeDashboards([pro]);
+
+      const res = await abort().expect(201);
+
+      expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+      expect(stopCalls()).toEqual([{ method: 'POST', url: 'http://dash.test:4173/api/sessions/sess-1/stop' }]);
+      expect(dashAuth.get('http://dash.test:4173/api/sessions/sess-1/stop')).toBe('Bearer home-token');
+    });
+
+    it('is stopped on Home while the dashboards document cannot be read', async () => {
+      await seedDispatched({}, 'S');
+      jest.spyOn(app.get(DashboardsRepository), 'read').mockResolvedValue({ source: 'unavailable', error: new DatabaseUnavailableError() });
+
+      await abort().expect(201);
+
+      expect(stopCalls()).toEqual([{ method: 'POST', url: 'http://dash.test:4173/api/sessions/sess-1/stop' }]);
+    });
   });
 
   // While Mongo is down the machine list reads as home alone, but the sync-interval gate (`syncOffBlock`) cannot be answered at all, and it runs before the

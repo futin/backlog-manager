@@ -95,6 +95,23 @@ describe('resolveOrigin', () => {
   it('absence never matches', () => {
     expect(resolveOrigin(origin(null), view(null))).toBeNull();
   });
+  // A second entry of THIS machine (`local`) is not another dashboard: its sessions run on Home's dashboard and stamp Home's machine name, so a stamp is
+  // never routed to it, and a stamp with no machine still reads as Home's when it is the only other row.
+  describe('a second entry of this machine', () => {
+    const S = { name: 'S', host: 'S', url: 'http://home.tail:5174', local: true };
+    it('never routes a stamp to it, by host or by name', () => {
+      expect(resolveOrigin(origin('S'), view(null, [S, ...remotes]))).toBeNull();
+    });
+    it("reads a stamp naming Home's machine as home beside it", () => {
+      expect(resolveOrigin(origin('mac'), view('mac', [S]))).toEqual({ kind: 'home', label: 'Home' });
+    });
+    it('does not count as another dashboard: no machine with only local rows is home', () => {
+      expect(resolveOrigin(origin(null), view('mac', [S]))).toEqual({ kind: 'home', label: 'Home' });
+    });
+    it('still routes a remote beside it', () => {
+      expect(resolveOrigin(origin('linux'), view(null, [S, ...remotes]))).toEqual({ kind: 'remote', label: 'linux', linkBase: 'http://linux.tail:5174' });
+    });
+  });
   it('unmatched machine with remotes configured', () => {
     expect(resolveOrigin(origin('mac'), view(null))).toBeNull();
   });

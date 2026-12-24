@@ -161,7 +161,8 @@ export function DashboardDetail({
             <code>{remote.url}</code>
           </dd>
         )}
-        {remote !== null && (
+        {/* A second entry of this machine has no board or machine name of its own: both are Home's, so neither is drawn as if it were its own. */}
+        {remote !== null && !remote.local && (
           <>
             <dt>Board</dt>
             <dd>{remote.bmUrl ? <code>{remote.bmUrl}</code> : '—'}</dd>
@@ -172,7 +173,13 @@ export function DashboardDetail({
         <dt>Account</dt>
         <dd>{machine.account ? <Pill>{machine.account}</Pill> : '—'}</dd>
         <dt>Token</dt>
-        <dd>{remote === null ? <TokenLine tokenVar={home.tokenVar} set={home.tokenSet} /> : <TokenLine tokenVar={remote.tokenVar} set={remote.tokenSet} />}</dd>
+        <dd>
+          {remote === null || remote.local ? (
+            <TokenLine tokenVar={home.tokenVar} set={home.tokenSet} />
+          ) : (
+            <TokenLine tokenVar={remote.tokenVar} set={remote.tokenSet} />
+          )}
+        </dd>
       </dl>
     </Sheet>
   );
