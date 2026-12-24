@@ -239,10 +239,11 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
   the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. `armed`
-  stays each hook's OWN condition for "something is moving" — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
+  stays each hook's OWN condition for asking again — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
   watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents`'s "the last
   read failed" (#864: a retry every 15 s, `AGENTS_RETRY_MS`; none while the last read succeeded — mount, focus and the explicit `reload`, coalesced). A failed
-  read keeps the status already held and is "off" only when there is none; `reload` still resolves to "off". A hook still guards the state its settled request
+  read keeps the status already held and is "off" only when there is none; `reload` still resolves to "off", so a click that
+  re-asks opens nothing, while a click on a control the held status enables asks nothing and still acts. A hook still guards the state its settled request
   sets with `useMountedRef`. `useTrackers` is the deliberate exception, and the rule is scoped to the hooks built on this for it: its timer chases the server's
   own poll clock, and a focus refetch, the timer's read and `saveInterval`'s refetch CAN overlap — it guards writes by sequence number (only the newest read may
   write) instead of preventing the overlap (#231). `useJira` (`hooks/useJira.ts`) is the second exception, the same shape on the same counter: its timer is

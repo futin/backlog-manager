@@ -30,7 +30,8 @@ const OFF: AgentsStatus = {
  * cache means a focus refetch is nearly free.
  *
  * #864: a failed read never replaces a status the server did send. It says our own API did not answer, nothing about the dashboard, and overwriting the
- * good answer with "off" made every dispatch control vanish until the next focus. Keeping an old answer is safe because the server checks again when a
+ * good answer with "off" made every dispatch control vanish until the next focus. So a control the held status enables stays enabled through an outage, and a
+ * click on it acts with no re-ask (the board's chips open their sheet). That is safe because nothing starts without the server, which checks again when a
  * dispatch or a run is started, and refuses it there. While the last read failed, the hook asks again every `AGENTS_RETRY_MS`.
  *
  * #277: never two requests in flight FROM ONE HOOK INSTANCE. Focus storms and
@@ -80,7 +81,9 @@ export function useAgents(): { status: AgentsStatus | null; reload: () => Promis
         // Resolved, never rejected, and always to "off", even while the state keeps an older good answer: an awaiting caller is inside a click
         // handler, where an unhandled rejection would be an uncaught error in
         // the UI, and `enabled: false` already reads as an environment-level
-        // block — i.e. "open nothing" — to everything that consumes it.
+        // block — i.e. "open nothing" — to the caller that awaited it. Only a
+        // click on a project-visibility block awaits it (`GatedChip`); a click
+        // on a control the held status enables never asks, and still acts.
         .catch(() => {
           if (mounted.current) {
             setStatus((held) => held ?? OFF);

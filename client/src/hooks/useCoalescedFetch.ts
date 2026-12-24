@@ -12,8 +12,8 @@ function pageHidden(): boolean {
  * request in flight, every trigger that lands during it folded into one follow-up — plus, when `armed`, the timer chain that re-asks `intervalMs` after
  * each answer settles. See that module's header for why the chain is armed by an answer rather than by the clock.
  *
- * `armed` is each caller's OWN condition for "there is something moving worth polling" (a live run, a syncing tracker, a watched sweeper), passed in
- * unchanged from what its `setInterval` effect used to guard on. Flipping it false clears the pending timer on that render; a request already in flight
+ * `armed` is each caller's OWN condition for "there is something moving worth polling" (a live run, a syncing tracker, a watched sweeper) or, for
+ * `useAgents`, "the last read failed" (#864). Flipping it false clears the pending timer on that render; a request already in flight
  * may still land and set state, but nothing re-arms after it. Leaving it out is a hook with no clock at all (`useOrchestratorArchive`): mount and focus only,
  * with the in-flight coalescing and nothing else.
  *

@@ -36,7 +36,7 @@ type Kind = 'live' | 'quiet';
 
 interface Subject {
   name: string;
-  /** null: no clock while its reads succeed — mount and focus only (`useOrchestratorArchive` never has one; `useAgents` retries only after a failed read, #864). */
+  /** null: no clock while its reads succeed — mount and focus only. `useOrchestratorArchive` never has one; `useAgents` retries after a failed read (#864). */
   periodMs: number | null;
   /** How many `fetch` calls one request makes (`useBoard` reads `items` and `projects` as a pair). */
   perRequest: number;
