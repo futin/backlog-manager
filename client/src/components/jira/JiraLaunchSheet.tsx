@@ -26,7 +26,7 @@ import { projectLabel } from '../../lib/project-label';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
 import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
-import type { GitlabMr, JiraAction, JiraDispatchResult, JiraIssue, JiraLink, LaunchSurface, PermissionMode, ReviewHalf, ReviewSkillMr } from '../../../../shared/types';
+import type { GitlabMr, JiraAction, JiraDispatchResult, JiraIssue, JiraIssueDetail, JiraLink, LaunchSurface, PermissionMode, ReviewHalf, ReviewSkillMr } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
 import { GlyphTile } from '../ui/GlyphTile';
@@ -66,8 +66,10 @@ export const PREVIEW_SETTLE_MS = 350;
  * preview of the previous repository's branch is a sentence nobody chose. A choice the section refuses asks for no preview either, so Copy prompt has nothing
  * to copy and Start carries the refusal as its reason — the server would refuse the same choice with the same sentence.
  *
- * **Two reads, one sheet.** The ticket's transitions and assignee come from one `GET /api/jira/issue/:key` on open — the board card carries neither — and
+ * **Two reads, one sheet.** The ticket's transitions and assignee come from `GET /api/jira/issue/:key` on open — the board card carries neither — and
  * the agents status (`useAgents`) is asked on open too, never inherited from the board, because the board's copy may be minutes old.
+ * The ticket is read AGAIN after a Start whose Jira writes landed and whose session did not (#880): the transitions held then belong to the status the ticket
+ * has just left, and sending one of them is a 400. While that read is out `Move to` offers `leave as is` alone and the last assignee read stays on screen.
  *
  * **Start is gated by one function.** `projectDispatchGate(status, repo)` is the board's own gate: `hidden` (agents off, dashboard unreachable) draws no
  * Start at all — Copy prompt is the whole point of the sheet then — and `disabled` draws it with the gate's reason as its title. No Start is drawn before
@@ -167,6 +169,8 @@ export function JiraLaunchSheet({
   const [pickedEffort, setEffort] = useState<string | null>(null);
   const [assign, setAssign] = useState(false);
   const [transitionId, setTransitionId] = useState('');
+  // Raised to read the ticket again; see "Two reads, one sheet".
+  const [revision, setRevision] = useState(0);
   const [remoteControl, setRemoteControl] = useState(true);
   // Seeded in render, not an effect, for the board sheet's reason: an effect would paint one frame of Dashboard on a sheet whose default is Desktop. `null`
   // until the status first lands — the shell's `useAgents` may still be loading when the sheet opens.
@@ -227,7 +231,11 @@ export function JiraLaunchSheet({
     choiceKey,
     half
   ]);
-  const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
+  const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key, revision]);
+  // The last detail that landed, kept while a re-read is out or has failed: `useFetched` answers a new key with no value, and falling back to the card would
+  // show the assignee from before the write.
+  const [landed, setLanded] = useState<JiraIssueDetail | null>(null);
+  if (detail.status === 'ok' && detail.value !== null && detail.value !== landed) setLanded(detail.value);
 
   const promptText = preview.status === 'ok' ? preview.value : null;
   const promptRefusal = preview.status === 'failed' ? (preview.error instanceof Error ? preview.error.message : String(preview.error)) : null;
@@ -254,10 +262,12 @@ export function JiraLaunchSheet({
   // failed or predates `builtinModels` is `{}` here — Settings, never a blocked sheet.
   const { model, effort } = deriveModelEffort({ model: pickedModel, effort: pickedEffort }, actionModelEffort(action, skills, data?.builtinModels), settings);
 
-  // The detail's assignee is the fresher copy; the card's is what stands until it lands (or for good, if that read fails).
-  const assignee = detail.value?.assignee ?? issue.assignee;
+  // The detail's assignee is the fresher copy, `null` (unassigned) included; the card's is what stands until one lands (or for good, if that read fails).
+  const assignee = landed !== null && landed.key === issue.key ? landed.assignee : issue.assignee;
   const assignBlock =
     me === null ? 'your Jira identity is not known yet' : assignee !== null && assignee.accountId === me.accountId ? 'already assigned to you' : null;
+  // A tick the ticket no longer needs is cleared, not only hidden: after a landed assign it would come back by itself the moment somebody else took the ticket.
+  if (assign && detail.status === 'ok' && me !== null && assignee?.accountId === me.accountId) setAssign(false);
   const transitions = detail.value?.transitions ?? [];
   const detailFailure = detail.status === 'failed' ? (detail.error instanceof Error ? detail.error.message : String(detail.error)) : null;
 
@@ -319,8 +329,8 @@ export function JiraLaunchSheet({
           onStarted();
         },
         // Returns nothing, so the refusal still renders. A write that landed before the spawn failed has moved the ticket: the board is told (the same reload and
-        // nudge a landed Start triggers) and `Move to` goes back to `leave as is`, because the fresh read no longer offers that transition and a second Start
-        // sending it would be a 400 `transition not offered` the reader could only clear by hand. A refusal before any write carries no such sentence.
+        // nudge a landed Start triggers) and `Move to` goes back to `leave as is`, and the ticket is read again: the transitions held here are those of
+        // the status it has left, and a second Start sending one would be a 400 `transition not offered`. A refusal before any write carries no such sentence.
         onError: (err) => {
           // The 409's `half` names what the sheet should offer now. The edit is dropped with the switch — the server refuses an edited trigger prompt, and
           // the text was written for the other half — and the changed half re-keys the preview, so a new one is asked for before Start can fire again. The
@@ -331,6 +341,7 @@ export function JiraLaunchSheet({
           }
           if (!jiraWritesStand(errorMessage(err))) return;
           setTransitionId('');
+          setRevision((n) => n + 1);
           onWrote();
         }
       }

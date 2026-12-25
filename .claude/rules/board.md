@@ -27,9 +27,12 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   Filters and Sort, the Jira chip's (`components/JiraChip.tsx`), the Jira board picker (`components/jira/JiraBoardPicker.tsx`), the board sheet's roots
   search (`components/jira/JiraBoardSheet.tsx`) `Run ▾`'s panel (`components/jira/JiraRunMenu.tsx`) the Jira Detail's Move-to panel (`components/jira/JiraTicketStrip.tsx`, the Status chip in the ticket body's strip) and `SessionOpen`'s `Session actions` menu (`components/jira/SessionOpen.tsx`, on the deck card and in Detail) and `PrActions`' `Merge menu` (`components/github/PrActions.tsx`, beside every pull request) and the Delivery row's `Review menu` (`components/jira/ReviewMenu.tsx`, the split's `More reviewers` chevron or the ghost `Review ▾`); the Jira board's Filters are `FilterBar`'s own — mounted only while open, which joins the same way and closes
   only itself; its click-outside is its own `pointerdown` listener, since the stack owns the key and not the pointer. The third is the Skills card's inline
-  editor (`SkillEditor`, `components/jira/JiraSkillsGroup.tsx`), joined only while a row is being edited, Escape cancelling the edit alone. The fourth is the Board drag (`JiraDragEscape`, `components/jira/JiraDragEscape.tsx`), joined from a card's lift until one
+  editor (`SkillEditor`, `components/jira/JiraSkillsGroup.tsx`), joined only while a row is being edited, Escape cancelling the edit alone — held while a write is out, below. The fourth is the Board drag (`JiraDragEscape`, `components/jira/JiraDragEscape.tsx`), joined from a card's lift until one
   macrotask after the drag ends and absorbing the key only — dnd-kit's own sensors cancel the drag, and nothing under it closes. Still ten dialogs
   counted.
+  A form whose own write is out stays open (#880): `FormSheet`'s `busy` turns Escape, the scrim and ✕ into nothing, still absorbing the key, and the two Skills
+  editors and the group switch hold the same way, because the refusal has to land on the typed draft. `test/guards/one-home.test.ts` fails a `FormSheet`
+  composer without `busy`, save the three launch sheets it lists.
   Ranking is by mount order; entries are removed by identity, never popped.
   Why:
   [invariants.md](docs/subsystems/invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes)
@@ -259,7 +262,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `issues` or `dismissed` carries
   a reply-draft `session` (phase 2), `nextDelay` caps that same timer at `JIRA_REPLY_REREAD_MS` (15 s) — the 15 s re-read is the one timer shortened, never a
   second one, and it is the same sequence-numbered `reload`, so a POST's answer still wins over an older GET; once no `session` is left it is the cache clock
-  again. `useJiraBoard` IS built on `useCoalescedFetch`. The three exceptions share one home (#822): `lib/newest-read-poll.ts` (`createNewestReadPoll`,
+  again. `useJiraBoard` IS built on `useCoalescedFetch`; its `armed` is "the board syncs, or no read of it has succeeded yet and the last one failed" (#880),
+  so an `off` board retries until its first list and then has no timer. The three exceptions share one home (#822): `lib/newest-read-poll.ts` (`createNewestReadPoll`,
   pure of React) and its shell `hooks/useNewestReadPoll.ts` own the sequence counter, the one timer each answer's `onAnswer`/`onFailure` delay aims
   (`null`: none), the deadline, the hidden-tab park and `wake`, the focus refetch, the `enabled` gate and `supersede` (a write's answer retiring older
   reads); each hook keeps only its read, payload guard, state and `nextDelay`, and `test/guards/one-home.test.ts` keeps `deadline(POLL_FETCH_TIMEOUT_MS)`

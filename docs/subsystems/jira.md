@@ -348,8 +348,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   payload kept through a failed read, its scheduling `hooks/useNewestReadPoll.ts`'s since #822 — it is the second
   deliberate exception to the `useCoalescedFetch` rule
   ([invariants.md](invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)). `useJiraBoard(id, interval, nudge)`
-  (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, once and then only on
-  `reload` for an `off` one, and only an answer for the current id may write. It and `JiraBoardSheet`'s roots read that route through one parser,
+  (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, and for an `off` one
+  only until a read succeeds (#880), then only on `reload`; and only an answer for the current id may write. It and `JiraBoardSheet`'s roots read that route through one parser,
   `parseJiraBoardIssues` (`lib/jira-api.ts`): a body with no `issues` array is `null`, a failed poll to the hook and a silent no-op to the sheet, and a row without a
   string `key` and `summary` is dropped rather than blanking the board. A CHANGE of `nudge` — a counter `JiraView` owns and bumps when the Detail dialog
   reports a landed write — asks at once through the same coalesced request, whatever the interval, `off` included (spec §6.1).
@@ -416,13 +416,16 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   Repositories card. The Boards card's `Open board` writes the pick straight to `localStorage` (the page unmounts in the commit that navigates, so a
   `usePersistedState` effect would never run) and calls `onOpenJiraPage('board')`. `JiraBoardSheet` composes `ui/FormSheet`, seeds its fields once at
   mount, debounces the root search (`JIRA_ROOT_SEARCH_DEBOUNCE_MS`, 300 ms) and the JQL check (`JIRA_JQL_CHECK_DEBOUNCE_MS`, 500 ms), leaves validation to the
-  server, and on any answer but a 200 stays open with the server's sentence. `JiraReposGroup` sends a project's whole list per write, the typed path trimmed
+  server, and on any answer but a 200 stays open with the server's sentence — which it cannot be closed under while the write is out (`FormSheet`'s `busy`, #880).
+  `JiraReposGroup` sends a project's whole list per write, the typed path trimmed
   but otherwise as typed — the server alone normalises. After a landed path write it holds every path-writing control (`×`, the project select, the path
   field, `Add`) until `GET /api/jira` answers with a new object or fails — a failure only when the status was readable when the write landed — so a second
   write cannot build its list from the pre-write status and undo the first (#587); a path's defaults `Save` is not held. Since the repo/branch work each
   distinct path's first row also carries its defaults — a base field
   (placeholder `e.g. develop`, the branches offered once the row's one `/refs` read lands), a pattern field (`{key}-{slug}`, `patternProblem` as a hint that
   never blocks) and `Save` to `/repo-defaults` — and an unreadable repo says `branches unavailable — <path> <reason>` with both fields still usable.
+  A field nobody has touched follows the status, and `Save` sends that current value beside the typed one, so saving one never writes an old copy of the other
+  back (#880).
   The base has a never-blocking hint too, `defaultBaseProblem`'s `base is a branch name, without origin/`, which the route also refuses with: the tool adds
   `origin/` itself, so a stored prefix would make every Start exit 4.
   `JiraConnectionGroup` is a read-only report. Every landed write reloads the shell's status, even if

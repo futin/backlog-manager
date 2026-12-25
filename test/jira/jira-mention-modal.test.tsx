@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 
 import { JiraMentionsView } from '../../client/src/components/jira/JiraMentionsView';
 import { JiraReplyEditor } from '../../client/src/components/jira/JiraReplyEditor';
+import { keptReply, resetKeptReplies } from '../../client/src/components/jira/keptReplies';
 import { JiraMentionsProvider } from '../../client/src/hooks/JiraMentionsContext';
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
@@ -201,6 +202,8 @@ function hold(): { promise: Promise<void>; release: () => void } {
 
 beforeEach(() => {
   localStorage.clear();
+  // The kept replies are a module store that outlives a mount: every case opens on the server's draft.
+  resetKeptReplies();
   answer = payload();
   unreadable = new Set();
   onOpenPage.mockReset();
@@ -908,6 +911,113 @@ describe('the mention modal — Draft a reply (phase 2, Task 8; mock `ModalDraft
     await user.click(btn('Use it'));
     expect(box().value).toBe('Third draft.');
     expect(within(dialog()).queryByText(/A newer draft arrived/)).toBeNull();
+  });
+
+  // #880: the edited text was the box's own state, and every way out of the dialog unmounts the box.
+  describe('an edited reply outlives the dialog', () => {
+    const FIRST = 'Stored per branch.';
+    const EDITED = 'Stored per branch. Mine.';
+    async function editSup(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      withSup({ draft: draft(FIRST, 5) });
+      await openSup(user);
+      await user.type(box(), ' Mine.');
+    }
+    async function reopen(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      await user.click(within(bodyRows()[0]).getByRole('button', { name: 'SUP-208' }));
+      await settle();
+    }
+
+    it.each([
+      ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+      ['the scrim', (user: ReturnType<typeof userEvent.setup>) => user.click(document.querySelector('.ui-modal-scrim') as HTMLElement)],
+      ['✕', (user: ReturnType<typeof userEvent.setup>) => user.click(btn('close'))],
+      ['Open full page ↗', (user: ReturnType<typeof userEvent.setup>) => user.click(btn('Open full page ↗'))]
+    ])('closed by %s and opened again, the edit is there', async (_way, close) => {
+      const user = userEvent.setup();
+      await editSup(user);
+      await close(user);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await reopen(user);
+      expect(box().value).toBe(EDITED);
+      expect(within(dialog()).queryByText(/A newer draft arrived/)).toBeNull();
+    });
+
+    it('the walk’s Next mention to the ticket brings its edit back, and the ticket stepped from opened on its own draft', async () => {
+      const user = userEvent.setup();
+      answer = payload({ issues: [{ ...SUP, draft: draft('Not mine.', 5) }, { ...PAY, draft: draft(FIRST, 5) }] });
+      await openList();
+      await user.click(screen.getByRole('button', { name: 'PAY-131' }));
+      await settle();
+      await user.type(box(), ' Mine.');
+      await user.keyboard('{Escape}');
+      await user.click(within(bodyRows()[0]).getByRole('button', { name: 'SUP-208' }));
+      await settle();
+      expect(box().value).toBe('Not mine.');
+      await user.click(btn('Post reply'));
+      await settle();
+      await user.click(btn('Next mention'));
+      await settle();
+      expect(crumbs()).toContain('PAY-131');
+      expect(box().value).toBe(EDITED);
+    });
+
+    it('typed back to the draft, or discarded, nothing is kept', async () => {
+      const user = userEvent.setup();
+      await editSup(user);
+      await user.clear(box());
+      await user.type(box(), FIRST);
+      await user.keyboard('{Escape}');
+      expect(keptReply('SUP-208', answer.issues[0].draft!.at)).toBeNull();
+
+      await reopen(user);
+      await user.type(box(), ' Mine.');
+      const { at } = answer.issues[0].draft!;
+      expect(keptReply('SUP-208', at)?.text).toBe(EDITED);
+      await user.click(btn('Discard'));
+      await settle();
+      expect(keptReply('SUP-208', at)).toBeNull();
+    });
+
+    it('posted — even when the dialog closed before the answer — nothing is kept; a refused post keeps it', async () => {
+      const user = userEvent.setup();
+      await editSup(user);
+      const { at } = answer.issues[0].draft!;
+      replyRefusal = { status: 502, error: 'Jira did not answer' };
+      await user.click(btn('Post reply'));
+      await settle();
+      expect(keptReply('SUP-208', at)?.text).toBe(EDITED);
+
+      replyRefusal = null;
+      const held = hold();
+      const send = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+        url === '/api/jira/mentions/reply' ? held.promise.then(() => send(url, init)) : send(url, init)
+      );
+      await user.click(btn('Post reply'));
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await act(async () => held.release());
+      await settle();
+      expect(posts('reply')).toHaveLength(2);
+      expect(keptReply('SUP-208', at)).toBeNull();
+    });
+
+    it('a newer draft that arrived over the edit is offered again after a reopen; one that arrived while closed is what opens', async () => {
+      const user = userEvent.setup();
+      await editSup(user);
+      withSup({ draft: draft('Second draft.', 1) });
+      await poll();
+      await user.keyboard('{Escape}');
+      await reopen(user);
+      expect(box().value).toBe(EDITED);
+      expect(within(dialog()).getByText(/A newer draft arrived/)).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      withSup({ draft: draft('Third draft.', 0) });
+      await poll();
+      await reopen(user);
+      expect(box().value).toBe('Third draft.');
+    });
   });
 
   it('Redraft with no live session dispatches again and keeps the draft; Discard posts the key', async () => {
