@@ -4405,7 +4405,7 @@ export interface ItemPlanReviewRequest extends ItemWriteRequest {
   /**
    * The sha256 of the body the caller read, as `GET /api/items/body` named it in `BODY_HASH_HEADER` (#884). With it the server reads the issue fresh and
    * answers 409 when the body is another one by now, so an approval lifts the hold on the plan that was read and on no other. Absent means no check: the
-   * CLI's `plan-review` sends none.
+   * CLI's `plan-review` sends none, and the board never leaves it out (`PlanApprove` offers no approval without one).
    */
   ifBodyHash?: string;
 }

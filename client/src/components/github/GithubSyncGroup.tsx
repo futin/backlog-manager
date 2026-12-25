@@ -57,7 +57,9 @@ export function GithubSyncGroup() {
                   value={project.interval ?? DEFAULT_SYNC_INTERVAL}
                   options={INTERVAL_OPTIONS}
                   onChange={(interval) => {
-                    if (interval !== project.interval) save(repo, interval);
+                    // With a refusal standing, the value drawn may not be the server's: a write that never answered may have landed (#884). So picking the
+                    // drawn value is then a real request, not "no change".
+                    if (interval !== project.interval || refusals[repo] !== undefined) save(repo, interval);
                   }}
                   disabled={saving.has(repo)}
                   label="Sync interval"

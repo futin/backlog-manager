@@ -23,7 +23,8 @@ export interface RunOnState {
   linkBase: string | null;
   lock: { prOnly: boolean; models: string[]; efforts: string[] };
   /** The picked machine's own permission ceiling: a remote's off its offer, Home's as the caller passed it. The one value a sheet cuts its permission modes
-   *  with (`modesUpTo` for the options, `clampMode` for what is shown and sent) — two dashboards are configured apart, so Home's says nothing about a remote's. */
+   *  with (`modesUpTo` for the options, `clampMode` for what is shown and sent) — two dashboards are configured apart, so Home's says nothing about a
+   *  remote's. */
   ceiling: PermissionMode | null;
   /** The values the selects show and a request sends — narrowed when a remote is picked, the person's own on home. */
   model: string;

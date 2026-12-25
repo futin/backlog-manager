@@ -1166,6 +1166,29 @@ describe('DashboardsPage', () => {
         expect(screen.queryByText(NAME_RULE)).toBeNull();
       });
 
+      it('asks for the Dashboard URL when only a Name is there', async () => {
+        stubFetch();
+        await renderPage();
+        await openAdd();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText('needs a Name and a Dashboard URL')).toBeInTheDocument();
+        expect(screen.queryByText('url must be an http(s) origin')).toBeNull();
+      });
+
+      // A machine reached on this computer has no board of its own to name: its Board URL field is not drawn, so what was typed there may not hold Save.
+      it('drops a bad Board URL once the Dashboard URL is this machine’s own', async () => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        fireEvent.change(field('Board URL'), { target: { value: BAD_DASHBOARD_URLS[0] } });
+        expect(save()).toBeDisabled();
+        fireEvent.change(field('Dashboard URL'), { target: { value: 'http://localhost:4310' } });
+        expect(save()).toBeEnabled();
+        await userEvent.click(save());
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ entry: { name: 'Team', url: 'http://localhost:4310' } });
+      });
+
       it('judges what it sends, so spaces around a name and a blank Machine name still save', async () => {
         const fn = await openWithUrl();
         fireEvent.change(field('Name'), { target: { value: ' Team ' } });

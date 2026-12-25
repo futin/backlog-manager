@@ -209,7 +209,8 @@ through Settings' `linkBase` as `open in dashboard ↗`, a remote through its of
 the session id and no link (#849). Jira's launch sheet has no picker: its Start stays home-only ([jira.md](jira.md)).
 
 The item modal reads its body again whenever the item's `updated` moves (`useItemBody`, #884), keeping the text on screen until the new one lands: a different
-text draws `the plan changed while this was open`, and a failed re-read keeps the old text under a line saying it may be out of date.
+text draws `the plan changed while this was open`, and a failed re-read keeps the old text under a line saying it may be out of date. Nothing retries a failed
+read while the item stays still, so both failures, that one and a first read with no text to show, draw `Read again`.
 
 Both sheets, the item modal and the other overlays are on the Escape stack (`useDialogEscape`, called by `Modal` and `FormSheet`, and by `ReleasesDrawer` itself
 since its shell is ui-kit's, #298); `ui/Confirm` (bug-53), `ui/Popover` and the Jira Skills card's inline editor join it while drawn without being dialogs. The
@@ -361,7 +362,10 @@ connected by committing `backlog/source.json`, so what the card offers instead o
 copyable text, with the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its two
 links, `GitHub › Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`), each drawn only while the section it opens is
 drawn — GitHub's while the rail's projects answer draws its row (`useProjectsContext().drawn`, not the tracker counts, a separate fetch that can be out of step
-with it), Jira's while configured.
+with it), Jira's while configured. An empty list is not always none, so `serviceWord` takes the reason one may be unread (#884): the Jira pill says `settings
+unreadable` while `configUnreadable` is set, with the reason in the row's hint in place of `0 boards`, and the GitHub pill `marker unreadable` when no GitHub
+repo is known but some project's `backlog/source.json` cannot be read. An unreadable registry is a 503, so GitHub's row is `unavailable` then. GitLab's pill
+reads its server's `state` and counts nothing.
 
 **Dashboards** is the one page that writes the machine list (`DashboardsPage`, drawn to `.claude/DESIGN.md` §8.6): the Suggest card, then `DashboardsList`
 beside `DashboardDetail`, folding to one column at 1100 px. The detail also states, for a remote, its Board and the `BM_MACHINE_NAME` a claim's `host` must
@@ -469,8 +473,8 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   whole tracker, so it is drawn once — in the strip above the well (`.topstrip`), or, below 700 px where the strip does not exist, in the phone bar through
   `SideRail`'s `chipSlot`; `App` builds the one element and hands it to exactly one of the two homes. It is drawn only while `hasTracker` finds a github row in
   `/api/trackers`. Tone is `serviceTone` (grey while no sync-on repo has been polled, amber while one is `rate-limited` or polled more than twice its interval
-  ago, red when `githubDown`, green on time); its accessible name is `GitHub: on time|late|down`, or for a grey pill `sync off` (every repo off), `nothing
-  connected` or `not polled yet` (`serviceWord`, #884), no age. Clicking opens `TrackerPopover` (`ui/Popover`): `Sync
+  ago, red when `githubDown`, green on time); its accessible name is `GitHub: on time|late|down`, or for a grey pill `sync off` (every repo off) or
+  `not polled yet` (`serviceWord`, #884), no age. Clicking opens `TrackerPopover` (`ui/Popover`): `Sync
   now` (`POST /api/github/sweep`), a per-repo sync icon (`POST /api/github/sweep { repo }`), each repo's `polled 12 s ago` line and access sentence, or the
   `BM_GITHUB_TOKEN` note when no token is set. A row the server's running sweep still owes (`row.syncing`) reads `syncing…`, and while any does `Sync now` and
   every icon are disabled with the title `a sync is running` and `useTrackers` re-reads at its one-second floor, so the sweep lands row by row. Each repo runs
@@ -594,7 +598,10 @@ follows:
 **A plan that awaits review is something to act on, on the card and in the modal** (#367). Given `onReview` (`ItemCard` passes its own `onOpen`),
 `DispatchButton` draws `Review plan` in place of the disabled chip when the plan-review rung speaks alone, and a click opens the item; the modal's own chip
 stays the disabled one. Under it the modal draws `PlanApprove`: on a tracker item a confirm-gated `Approve plan` posting `planReview: false` to `POST
-/api/items/plan-review` (`approvePlan`) with the hash of the body on screen as `ifBodyHash`, so a plan edited since is refused (#884), and then re-reading (`onApproved`); on a files item no request, only a `Copy prompt` (`planApprovePrompt`), because the
+/api/items/plan-review` (`approvePlan`) with the hash of the body on screen as `ifBodyHash`, so a plan edited since is refused (#884), and then re-reading
+(`onApproved`). The board never approves a body it has not shown: with no hash — the read is out, it failed, or the answer named none — the chip is disabled
+over a sentence that says why and names the way on (`Read again`, or `backlog.mjs plan-review '<id>' off`), until a read brings one. On a files item no request,
+only a `Copy prompt` (`planApprovePrompt`), because the
 board never writes item files. So the modal reflects the approval, `BoardView` hands it the FRESH item — found in the payload by project and id during render,
 the click's snapshot only when the payload no longer has it — never an effect that calls `setOpen`; `ArchiveView` derives its open item the same way (#350),
 both through `freshOpenItem` (`client/src/lib/item-surface.ts`, #739). The band adds `PlanReviewChip`: `N plans awaiting review`, with the tick's `--max-plans`

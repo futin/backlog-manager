@@ -179,6 +179,7 @@ describe('GitHub › Settings: the sync card', () => {
   });
 
   it('keeps the saved value when the refetch fails, so picking the old one sends a request', async () => {
+    rows = [row(), row({ name: 'gamma', path: '/abs/gamma', repo: 'futin/y' }), files];
     await renderPage();
     const base = global.fetch as jest.Mock;
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
@@ -188,8 +189,27 @@ describe('GitHub › Settings: the sync card', () => {
     await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '5m' }));
     await waitFor(() => expect(within(pillOf('alpha')).getByRole('button', { name: '1m' })).toBeEnabled());
     expect(selected('alpha')).toBe('5m');
+    // The saved value goes into this repo's rows and no other's.
+    expect(selected('gamma')).toBe('1m');
     await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '1m' }));
     await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', interval: '5m' }, { repo: 'futin/x', interval: '1m' }]));
+  });
+
+  // The write may have landed with nothing left to say so: the pill still reads the old value, and picking it must reach the server.
+  it('sends the drawn value too when the last write never answered and the refetch failed', async () => {
+    await renderPage();
+    const base = global.fetch as jest.Mock;
+    let dead = true;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (dead ? Promise.reject(new Error('down')) : base(input, init))) as jest.Mock;
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '5m' }));
+    await within(rowOf('alpha')).findByText('the server did not answer — the change may or may not be saved');
+    await waitFor(() => expect(within(pillOf('alpha')).getByRole('button', { name: '1m' })).toBeEnabled());
+    expect(selected('alpha')).toBe('1m');
+
+    dead = false;
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '1m' }));
+    await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', interval: '1m' }]));
+    await waitFor(() => expect(hintOf('alpha')).toBe('futin/x'));
   });
 
   it('leaves the old value selected on a 409 and shows the refusal in place of the repo hint', async () => {

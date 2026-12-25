@@ -2005,6 +2005,27 @@ describe('OrchestrateSheet', () => {
       expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'acceptEdits' });
     });
 
+    // The sheet already holds Home's ceiling, from the agents status it is redrawn on; the offer's copy is as old as the offers read.
+    it('takes Home’s ceiling from the sheet and never from Home’s own offer', async () => {
+      stubOrchestrate(OK, covered, 'ok', { ...proSuggested(), machines: [homeOffer({ maxPermission: 'plan' }), proOffer()] });
+      await renderSheet({ spawnMaxPermission: 'bypassPermissions' });
+      await toModes();
+      await userEvent.click(await screen.findByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+    });
+
+    it('offers a mode above Home’s ceiling on a machine that runs it', async () => {
+      const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
+      await renderSheet({ spawnMaxPermission: 'acceptEdits' });
+      await toModes();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto']);
+      await userEvent.selectOptions(screen.getByLabelText('Permission mode'), 'auto');
+      await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'auto' });
+    });
+
     it('puts the group above every other field of the step', async () => {
       stubOrchestrate(OK, covered, 'ok', proSuggested());
       await renderSheet();

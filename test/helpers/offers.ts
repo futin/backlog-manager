@@ -48,7 +48,8 @@ export function proOffer(patch: Partial<MachineOffer> = {}): MachineOffer {
     reason: null,
     usage: usage(12, 5),
     usageAgeMs: 40_000,
-    // Above Home's, so a sheet that still read Home's ceiling on Pro would offer too little and one that ignored Pro's own would pass by luck.
+    // Above Home's, so a sheet that still read Home's ceiling on Pro offers too little and fails. It cannot catch a sheet that ignores ceilings altogether:
+    // a case about that lowers Pro's below Home's.
     maxPermission: 'auto',
     models: ['opus', 'sonnet'],
     efforts: ['low', 'high'],

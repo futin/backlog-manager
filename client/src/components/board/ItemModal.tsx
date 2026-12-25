@@ -3,6 +3,7 @@ import { isInProgress, isLiveWork } from '../../lib/item-progress';
 import { renderMarkdown } from '../../lib/markdown';
 import { claimReading } from '../../lib/tracker';
 import type { ProjectHues } from '../../lib/project-hue';
+import { Chip } from '../ui/Chip';
 import { Dot } from '../ui/Dot';
 import { Fact } from '../ui/Fact';
 import { Modal } from '../ui/Modal';
@@ -121,7 +122,7 @@ export function ItemModal({
    *  remotes. */
   remoteHosts?: ReadonlySet<string>;
 }) {
-  const { body, hash, failed, changed, outdated } = useItemBody(item);
+  const { body, hash, failed, changed, outdated, readAgain } = useItemBody(item);
 
   /* The shared predicate, not a local copy of its two conditions — see
      item-progress.ts for why it is two and not one. This modal and the card
@@ -147,6 +148,14 @@ export function ItemModal({
      hand-builds every link/image tag with its
      href/src escaped — see its header. */
   const html = body === null ? '' : renderMarkdown(body);
+
+  // Drawn by both failures, each under the sentence that reports it: nothing else asks again until the item moves, and an approval waits on the text (or,
+  // with an older text on screen, on the one the server would compare it with).
+  const again = (
+    <Chip size={28} onClick={readAgain}>
+      Read again
+    </Chip>
+  );
 
   const facts = (
     <div className="item-facts">
@@ -229,7 +238,7 @@ export function ItemModal({
         </div>
       )}
       {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
-      {onApproved && <PlanApprove item={item} bodyHash={hash} onApproved={onApproved} />}
+      {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
       {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
     </div>
   );
@@ -250,9 +259,13 @@ export function ItemModal({
           this item changed and its text could not be read again — what is below may be out of date
         </p>
       )}
+      {outdated && <div className="item-body-again">{again}</div>}
       <div className="item-body">
         {failed ? (
-          <div className="drawer-empty">item file unavailable</div>
+          <>
+            <div className="drawer-empty">item file unavailable</div>
+            <div className="item-body-again item-body-again-only">{again}</div>
+          </>
         ) : body === null ? (
           <div className="drawer-empty">loading…</div>
         ) : (

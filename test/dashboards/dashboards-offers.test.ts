@@ -265,6 +265,14 @@ describe('GET /api/dashboards/offers', () => {
     expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, maxPermission: null });
   });
 
+  // Its health did answer `auto`, but a ceiling beside `offered: false` would be one nobody can launch under.
+  it('answers a null ceiling for Home too, when its dashboard is up but does not list the project', async () => {
+    const home = await homeDashboard('/somewhere/else');
+    process.env.BM_AGENTS_URL = home.url;
+    await start(null);
+    expect(byId(await offers(tracker), 'home')).toMatchObject({ offered: false, maxPermission: null });
+  });
+
   // #849: the launch sheet links a remote session to that machine's own dashboard. Home's address is Docker-internal, so it is never offered.
   it("carries a remote's dashboard url, null for Home, and no token", async () => {
     const home = await homeDashboard(tracker);

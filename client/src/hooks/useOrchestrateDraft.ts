@@ -113,8 +113,9 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   // high" always lands on the same rung this way, whether it runs on the
   // server for a per-item plan or here for a whole project.
   //
-  // The pick is stored and the sent value derived in render (below `runOn`, whose ceiling clamps it), `mergeMode`'s pattern below (#306): seeded once, `mode` would keep a pick above a ceiling that
-  // dropped while the sheet was open — sent with Start and refused by the server — and clamping it into state would lose the pick when the ceiling rose again.
+  // The pick is stored and the sent value derived in render (below `runOn`, whose ceiling clamps it), `mergeMode`'s pattern below (#306): seeded once, `mode`
+  // would keep a pick above a ceiling that dropped while the sheet was open — sent with Start and refused by the server — and clamping it into state would lose
+  // the pick when the ceiling rose again.
   const [pickedMode, setMode] = useState<PermissionMode>(clampMode('auto', spawnMaxPermission));
   // Seeded from Settings and nowhere else — same invariant, same fields,
   // same reasoning as LaunchSheet's identical two lines (see that file's own

@@ -9,7 +9,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
 import type { JiraPage } from '../../lib/jira-page';
 import type { GithubPage } from '../../lib/source-page';
-import { githubDown, gitlabLines, gitlabTone, jiraDown, serviceTone, serviceWord, TONE_WORD } from '../../lib/service-status';
+import { githubDown, githubUnread, gitlabLines, gitlabTone, jiraDown, jiraUnread, serviceTone, serviceWord, TONE_WORD } from '../../lib/service-status';
 import { projectsPerSource, sourceSectionOf } from '../../lib/sources';
 import { postSweep, refusalText, type SweepOutcome } from '../../lib/sweep';
 import type { StateTone } from '../../lib/tones';
@@ -154,7 +154,10 @@ export function SourcesGroup({
         }
         more={repoLines.length > 0 ? <Lines lines={repoLines} /> : undefined}
       >
-        <StatusPill tone={githubTone ?? 'grey'} word={githubTone === null ? pending : serviceWord(githubTone, githubRows, CARD_WORD)} />
+        <StatusPill
+          tone={githubTone ?? 'grey'}
+          word={githubTone === null ? pending : serviceWord(githubTone, githubRows, githubUnread(data?.projects ?? []), CARD_WORD)}
+        />
         {/* Gated on the rail's `drawn`, never on `counts`: the counts read `/api/trackers` and the rail reads `/api/projects`, two separate fetches that can be
             out of step. "Drawn only while the section it opens is drawn" is the rail's fact, so it is read where the rail reads it; unknown (`null`) draws no
             link, as the rail draws no row on a guess. */}
@@ -169,7 +172,15 @@ export function SourcesGroup({
       <SettingsRow name="Jira" hint={<Lines lines={[jiraLine(jira.data, jira.loading)]} />}>
         <StatusPill
           tone={jiraTone ?? 'grey'}
-          word={jiraTone !== null && jira.data !== null ? serviceWord(jiraTone, jira.data.boards, CARD_WORD) : jira.data === null ? (jira.loading ? 'checking…' : 'unavailable') : 'not configured'}
+          word={
+            jiraTone !== null && jira.data !== null
+              ? serviceWord(jiraTone, jira.data.boards, jiraUnread(jira.data), CARD_WORD)
+              : jira.data === null
+                ? jira.loading
+                  ? 'checking…'
+                  : 'unavailable'
+                : 'not configured'
+          }
         />
         {jira.data?.configured === true && onOpenJiraPage && (
           <button type="button" className="set-link" onClick={() => onOpenJiraPage('setup')}>
@@ -237,10 +248,14 @@ function filesLine(project: TrackerProjectRow): ReactNode[] {
   ];
 }
 
-/** `configured · acme.atlassian.net · 2 boards`, `not configured`, or the read's own state before Jira has answered. */
+/**
+ * `configured · acme.atlassian.net · 2 boards`, `not configured`, or the read's own state before Jira has answered. With the settings unreadable the server's
+ * reason stands where the count would: the list is empty then whatever it holds, so `0 boards` would be a guess.
+ */
 function jiraLine(data: ReturnType<typeof useJiraContext>['data'], loading: boolean): string {
   if (data === null) return loading ? 'checking…' : 'unavailable';
   if (!data.configured) return 'not configured';
+  if (jiraUnread(data) !== null) return `configured · ${data.site ?? '—'} · settings cannot be read — ${data.configUnreadable}`;
   const n = data.boards.length;
   return `configured · ${data.site ?? '—'} · ${n} ${n === 1 ? 'board' : 'boards'}`;
 }

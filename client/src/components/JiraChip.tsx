@@ -15,7 +15,7 @@ import { useTimeZone } from '../hooks/TimeZoneContext';
 import { JIRA_BOARD_KEY, accessPhrase, boardsByName, pickBoard } from '../lib/jira-boards';
 import { failurePhrase } from '../lib/jira-copy';
 import { initialsOf } from '../lib/jira';
-import { fastestInterval, jiraDown, newestAge, serviceTone, serviceWord } from '../lib/service-status';
+import { fastestInterval, jiraDown, jiraUnread, newestAge, serviceTone, serviceWord } from '../lib/service-status';
 import { checkedAge, mentionsCheckGate } from '../lib/jira-mentions';
 import { sweepJiraMentions } from '../lib/jira-api';
 import { pollAge, polledPhrase } from '../lib/tracker';
@@ -25,9 +25,11 @@ import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, type JiraBoardStatus, t
 
 /**
  * The Jira status pill (Shell mock, top right; spec §4.9) — `TrackerChip`'s sibling: a 28 px `StatusPill` (dot, `Jira`, the newest board's poll age) in a
- * button that names it `Jira: <on time|late|down>` (no age: it ticks every second under a minute, and a changing name is re-announced, #230), and a popover whose head is `ServiceHead` (the same head, so the two cannot disagree about
- * where focus lands or what `Sync now` does). It wears `TrackerChip`'s classes (`.tracker-chip*`, `.tracker-av`, `.tracker-pop-*`, `.tracker-row*`): the look
- * is one look. What differs is the testid, `.jira-setup-failure` for red copy (the Setup page's own class) and `.jira-chip-board`/`-line`, the board row.
+ * button that names it `Jira: <on time|late|down>` or, on a grey pill, `sync off`, `nothing connected`, `settings unreadable` or `not polled yet`
+ * (`serviceWord`; no age: it ticks every second under a minute, and a changing name is re-announced, #230), and a popover whose head is `ServiceHead` (the same
+ * head, so the two cannot disagree about where focus lands or what `Sync now` does). It wears `TrackerChip`'s classes (`.tracker-chip*`, `.tracker-av`,
+ * `.tracker-pop-*`, `.tracker-row*`): the look is one look. What differs is the testid, `.jira-setup-failure` for red copy (the Setup page's own class) and
+ * `.jira-chip-board`/`-line`, the board row.
  *
  * **In the shell, from the shell's one `useJira`.** A configured Jira site is a property of the machine, as the GitHub token is, so `App` renders this once
  * beside `TrackerChip` — in the strip at desktop width, in the rail bar's `chipSlot` below 700 px, never both and never one hidden by CSS (two mounted chips
@@ -114,7 +116,7 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
         data-testid="jira-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Jira: ${serviceWord(tone, data.boards)}`}
+        aria-label={`Jira: ${serviceWord(tone, data.boards, jiraUnread(data))}`}
         onClick={() => setOpen((o) => !o)}
       >
         <StatusPill tone={tone} word="Jira" age={age} />
@@ -196,6 +198,9 @@ function JiraPopover({
   const access = accessPhrase(data.access);
   const last = newestAge(data.boards, now);
   const every = fastestInterval(data.boards);
+  // With the settings unreadable the board list is empty whatever it holds, so an age or an interval read off it would say `not yet · sync off` of boards that
+  // may have been polled a minute ago. The figure says what is wrong instead, and the note under the head gives the server's reason, in the Jira pages' words.
+  const unread = jiraUnread(data);
   const last429 = pollAge(data.calls.last429At, now);
   const { zone } = useTimeZone();
   const [storedBoard] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
@@ -221,7 +226,7 @@ function JiraPopover({
         notice={site.notice}
         onSync={() => site.run()}
         figures={[
-          { label: 'Last sweep', value: `${last === null ? 'not yet' : `${last} ago`} · ${!data.armed ? 'idle' : every === 'off' ? 'sync off' : `every ${every}`}` },
+          { label: 'Last sweep', value: unread ?? `${last === null ? 'not yet' : `${last} ago`} · ${!data.armed ? 'idle' : every === 'off' ? 'sync off' : `every ${every}`}` },
           { label: 'Calls', value: `${data.calls.sweep} · ${last429 === null ? 'no 429 since start' : `last 429 ${last429} ago`}` }
         ]}
       />
@@ -230,6 +235,11 @@ function JiraPopover({
         <p className="tracker-pop-note">
           <span className="jira-setup-failure">{access}</span>
           {data.detail ? ` · ${data.detail}` : ''}
+        </p>
+      )}
+      {unread !== null && (
+        <p className="tracker-pop-note">
+          <span className="jira-setup-failure">Jira settings cannot be read — {data.configUnreadable}</span>
         </p>
       )}
       {boardsByName(data.boards).map((board) => {

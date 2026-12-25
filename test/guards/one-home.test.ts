@@ -53,6 +53,15 @@ const RULES: readonly Rule[] = [
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
   // #884: a tone alone cannot say why it is grey (never polled, switched off, nothing connected), so indexing the table skips `serviceWord`'s answer.
   { what: 'the word for a whole service', home: null, scope: 'client/src', needles: ['TONE_WORD['], use: 'serviceWord in client/src/lib/service-status.ts' },
+  // The Sources card's own table, by the two tones that have a list of rows behind them. Never a bare `CARD_WORD[`: GitLab's pill has no such list — its state
+  // is the server's — and indexes the table by right.
+  {
+    what: 'the word for a whole service on the Sources card',
+    home: null,
+    scope: 'client/src',
+    needles: ['CARD_WORD[githubTone', 'CARD_WORD[jiraTone'],
+    use: 'serviceWord(tone, rows, unread, CARD_WORD)'
+  },
   // #884: a plan's modes are Home's ladder. Drawn as the options of a sheet whose pick can be another machine, they offer what that machine clamps.
   { what: 'the modes a launch sheet offers', home: null, scope: 'client/src', needles: ['plan.allowedModes'], use: "modesUpTo(runOn.ceiling), the picked machine's" },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.

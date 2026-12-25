@@ -105,7 +105,6 @@ describe('HeadlessPluginsGroup', () => {
     expect(screen.getByRole('textbox', { name: 'Plugin name' })).toBeDisabled();
     expect(screen.getByText(/^\/etc\/bm\/trim\.json: invalid headless config: plugins — runs trim nothing/)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('.backlog-manager/settings/headless.json');
-    expect(screen.getByRole('textbox', { name: 'Plugin name' })).toBeDisabled();
   });
 
   it('refuses an answer without the error key, rather than drawing an unreadable file with nothing to say about it', async () => {

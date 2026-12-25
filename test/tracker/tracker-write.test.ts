@@ -17,7 +17,7 @@ import { FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
-import { CLAIM_STALE_MS } from '../../shared/types';
+import { BODY_HASH_HEADER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
 
 /**
@@ -926,6 +926,20 @@ describe('plan-review', () => {
       await sync();
       gh.issues.get(31)!.body = 'the new plan';
       await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the old plan') }).expect(409);
+      // The refusal's own read is in the cache, so the modal's next body read is the text the person has to look at — no poll in between.
+      const res = await request(app.getHttpServer()).get('/api/items/body').query({ path: 'gh:futin/x#31' }).expect(200);
+      expect(res.text).toBe('the new plan');
+      expect(res.headers[BODY_HASH_HEADER]).toBe(bodyHash('the new plan'));
+    });
+
+    it('refuses when the fresh read fails, with the label untouched: a check that could not be made is not one that passed', async () => {
+      gh.issue(held);
+      await sync();
+      gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+      const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the new plan') });
+      expect(res.status).toBe(502);
+      expect(gh.matching('/labels/plan-review', 'DELETE')).toHaveLength(0);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toContain('plan-review');
     });
 
     it('removes the label when the hash is of the body the issue has', async () => {

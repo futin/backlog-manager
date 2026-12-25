@@ -387,6 +387,21 @@ describe('the status pills', () => {
     await renderCard(jiraStatus({ boards: [] }));
     expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['nothing connected', 'grey']);
     expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['nothing connected', 'grey']);
+    cleanup();
+
+    // One of each, so a pill that read the other service's list would show it.
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), pillOf('Jira')]).toEqual(['sync off', 'nothing connected']);
+  });
+
+  // An empty list that means "could not be read" is not one that means "none".
+  it('says what could not be read when the list is empty for that reason', async () => {
+    payload = { platforms: [TOKEN], projects: [gamma, beta] };
+    await renderCard(jiraStatus({ boards: [], configUnreadable: 'database unavailable' }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['marker unreadable', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['settings unreadable', 'grey']);
+    expect(linesOf('Jira')).toEqual(['configured · acme.atlassian.net · settings cannot be read — database unavailable']);
   });
 
   it('draws Jira green when configured and polled, grey `not configured` otherwise', async () => {

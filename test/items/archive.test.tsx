@@ -793,7 +793,7 @@ describe('ArchiveView item modal writes', () => {
     itemReads = 0;
     let current = before;
     const answer = (payload: unknown): Promise<Response> =>
-      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload), text: () => Promise.resolve('the plan body') } as Response);
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload), headers: { get: () => 'h1' }, text: () => Promise.resolve('the plan body') } as unknown as Response);
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === 'POST') {
@@ -836,7 +836,7 @@ describe('ArchiveView item modal writes', () => {
 
     await waitFor(() => expect(document.querySelector('.board-card')).toBeNull());
     expect(within(modal).getByTestId('plan-approved')).toHaveTextContent('plan approved');
-    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/ghproj', id: '#41', planReview: false } }]);
+    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/ghproj', id: '#41', planReview: false, ifBodyHash: 'h1' } }]);
     expect(itemReads).toBe(readsBefore + 1);
   });
 

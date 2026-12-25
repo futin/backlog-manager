@@ -503,6 +503,35 @@ describe('saveInterval refusals', () => {
       expect(reads()).toBe(2);
     });
   });
+
+  // #884: what a control waits on to open again. Settled at the POST's answer, it opened over the old value.
+  it.each([
+    ['landed', () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) } as Response)],
+    ['got no answer', () => Promise.reject(new TypeError('Failed to fetch'))]
+  ])('stays pending until the refetch after a write that %s has answered', async (_how, post) => {
+    let settled = false;
+    let answerRead!: () => void;
+    function Awaiting() {
+      const { saveInterval } = useTrackers();
+      return <button onClick={() => void saveInterval('futin/x', '5m').then(() => (settled = true))}>save</button>;
+    }
+    render(<Awaiting />);
+    await flush();
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/trackers/sync'
+        ? post()
+        : new Promise((resolve) => (answerRead = () => resolve(answer(healthy()))))
+    );
+    await act(async () => {
+      screen.getByRole('button', { name: 'save' }).click();
+    });
+    for (let i = 0; i < 6; i++) await flush();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/trackers')).toHaveLength(2);
+    expect(settled).toBe(false);
+    await act(async () => answerRead());
+    for (let i = 0; i < 6; i++) await flush();
+    expect(settled).toBe(true);
+  });
 });
 
 describe('TrackersContext', () => {

@@ -353,6 +353,9 @@ describe('createNewestReadPoll', () => {
       const h = harness();
       const superseded = watch(h.poll.reload());
       h.poll.supersede(null);
+      // Before `stop()`, which would resolve it too and hide a `supersede` that did not.
+      await flush();
+      expect(superseded.done).toBe(true);
       const stopped = watch(h.poll.reload());
       h.poll.stop();
       const idle = watch(h.poll.reload());

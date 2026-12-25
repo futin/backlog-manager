@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useAction } from '../../hooks/useAction';
 import { useCopy } from '../../hooks/useCopy';
+import type { ItemBody } from '../../hooks/useItemBody';
 import { approvePlan } from '../../lib/agents';
 import { awaitsPlanReview, planApprovePrompt } from '../../lib/plan-review';
 import { Chip } from '../ui/Chip';
@@ -27,10 +29,26 @@ import type { BacklogItem } from '../../../../shared/types';
  * Drawn only for an item `awaitsPlanReview` answers true for — open and carrying the mark, the rule the band chip counts and the Board's `Awaiting review`
  * filter narrows by; anything else renders nothing, so the modal can mount it unconditionally.
  *
- * **An approval is for the text on screen** (#884). `bodyHash` names it, goes out with the write, and the server refuses when the issue has another body by
+ * **An approval is for the text on screen** (#884). `plan.hash` names it, goes out with the write, and the server refuses when the issue has another body by
  * then. A hash that changes while the question is open closes the question: it was asked about a plan that is no longer the one shown.
+ *
+ * **With no such text there is no approval.** The route reads a request without a hash as "do not check" (the CLI sends none), so a chip left live over
+ * `loading…` or a failed read would approve a plan nobody has seen. The chip is held instead, `holdOf`'s sentence under it says why, and it lets go on the
+ * read that brings a text with its hash. The sentence always names the way on, so no item is left unapprovable: the modal's `Read again` after a failed read,
+ * the CLI when the server names no hash (a server from before #884, or a proxy that drops the header), where reading again may never help.
  */
-export function PlanApprove({ item, bodyHash = null, onApproved }: { item: BacklogItem; bodyHash?: string | null; onApproved?: () => void }) {
+export function PlanApprove({
+  item,
+  plan,
+  onApproved
+}: {
+  item: BacklogItem;
+  /** The body the modal is drawing — what an approval would be for. */
+  plan: Pick<ItemBody, 'body' | 'hash' | 'failed'>;
+  onApproved?: () => void;
+}) {
+  const bodyHash = plan.hash;
+  const holdId = useId();
   const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
   // Compared during render, not in an effect: an effect would paint one frame of the old question over the new text, and that frame can be clicked.
   const [askedOf, setAskedOf] = useState(bodyHash);
@@ -53,10 +71,13 @@ export function PlanApprove({ item, bodyHash = null, onApproved }: { item: Backl
   if (!awaitsPlanReview(item)) return null;
   if (item.source === 'files') return <PlanApprovePrompt item={item} />;
 
+  const hold = holdOf(item, plan);
+
   // The confirm closes at once and the chip comes back disabled while the request is out; a refusal lands back at `idle` with the message under the chip.
   const accept = (): void => {
     setStage('idle');
-    run(() => approvePlan(item.projectPath, item.id, bodyHash ?? undefined), {
+    if (bodyHash === null) return;
+    run(() => approvePlan(item.projectPath, item.id, bodyHash), {
       onSuccess: () => {
         setStage('done');
         onApproved?.();
@@ -78,9 +99,21 @@ export function PlanApprove({ item, bodyHash = null, onApproved }: { item: Backl
           {`Approve the plan on ${item.id}? The next tick, or Execute here, can then run it.`}
         </Confirm>
       ) : (
-        <Chip size={28} data-testid="plan-approve" title="lift the plan-review mark so the plan can be executed" disabled={busy} onClick={() => setStage('confirm')}>
+        <Chip
+          size={28}
+          data-testid="plan-approve"
+          title="lift the plan-review mark so the plan can be executed"
+          disabled={busy || hold !== null}
+          aria-describedby={hold === null ? undefined : holdId}
+          onClick={() => setStage('confirm')}
+        >
           Approve plan
         </Chip>
+      )}
+      {hold !== null && (
+        <p className="item-claim-note" id={holdId} data-testid="plan-approve-hold">
+          {hold}
+        </p>
       )}
       {error !== null && (
         <span className="run-controls-error" data-testid="plan-approve-error">
@@ -88,6 +121,19 @@ export function PlanApprove({ item, bodyHash = null, onApproved }: { item: Backl
         </span>
       )}
     </div>
+  );
+}
+
+/** Why the chip is held, or `null` when the text on screen can be approved. Non-null exactly when `plan.hash` is null: a hash only ever comes with a text. */
+function holdOf(item: BacklogItem, plan: Pick<ItemBody, 'body' | 'hash' | 'failed'>): ReactNode {
+  if (plan.hash !== null) return null;
+  if (plan.failed) return 'The plan’s text could not be read, so there is nothing to approve yet — press Read again.';
+  if (plan.body === null) return 'Waiting for the plan’s text — there is nothing to approve yet.';
+  return (
+    <>
+      The server did not say which text this is, so the board cannot approve it. Open the item again to re-read it, or run{' '}
+      <code>{`backlog.mjs plan-review '${item.id}' off`}</code> in this project.
+    </>
   );
 }
 

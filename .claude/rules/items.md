@@ -38,7 +38,8 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   PATCH, which replaces the set and would race the claim's and the queue's labels. The `plan-review` route re-reads and absorbs too, and takes an optional
   `ifBodyHash` (#884; blank or a non-string is a 400, never "absent"): the issue is read fresh inside the chain first, and a body with another `bodyHash` is a 409
   `#<n> changed since you read it` with no label touched. `GET /api/items/body` names the text it served in `x-bm-body-hash` (`BODY_HASH_HEADER`), the value the
-  board's Approve plan sends back.
+  board's Approve plan sends back. A request without `ifBodyHash` stays valid and unchecked, for the CLI; the board never sends one (`PlanApprove` is held while
+  it has no hash).
   Its label is `PLAN_REVIEW_LABEL` (`tracker/labels.ts`), the eleventh.
   The two READS beside them are unguarded like every other GET: `GET /api/items/claim`, which exists because `start` and `stop` are two processes, and
   `GET /api/items/held` (`localHold`, `items/held.util.ts`), which reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the Lift review

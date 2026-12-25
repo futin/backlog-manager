@@ -1,4 +1,4 @@
-import { githubDown, jiraDown, newestAge, serviceTone, serviceWord, TONE_WORD, type ServiceRow } from '../../client/src/lib/service-status';
+import { githubDown, githubUnread, jiraDown, jiraUnread, newestAge, serviceTone, serviceWord, TONE_WORD, type ServiceRow } from '../../client/src/lib/service-status';
 import type { SyncInterval } from '../../shared/types';
 
 const NOW = Date.parse('2026-09-18T12:00:00Z');
@@ -85,12 +85,26 @@ describe('serviceWord', () => {
     ['one live row never polled', [{ interval: 'off', polledAt: at }, { interval: '1m', polledAt: null }], 'not polled yet'],
     ['a row with no interval of its own, never polled', [{ interval: null, polledAt: null }], 'not polled yet']
   ])('names the grey of %s', (_name, rows, word) => {
-    expect(serviceWord('grey', rows)).toBe(word);
+    expect(serviceWord('grey', rows, null)).toBe(word);
+  });
+
+  // An empty list has two causes, and only the caller knows which: nothing is there, or what fills it could not be read.
+  it('says what could not be read in place of `nothing connected`, for an empty list and a grey tone only', () => {
+    expect(serviceWord('grey', [], 'settings unreadable')).toBe('settings unreadable');
+    expect(serviceWord('grey', [{ interval: 'off' }], 'settings unreadable')).toBe('sync off');
+    expect(serviceWord('red', [], 'settings unreadable')).toBe('down');
+  });
+
+  it('Jira’s list is unread while its settings are; GitHub’s, while a registered project’s marker is', () => {
+    expect(jiraUnread({ configUnreadable: 'database unavailable' })).toBe('settings unreadable');
+    expect(jiraUnread({ configUnreadable: null })).toBeNull();
+    expect(githubUnread([{ source: 'files' }, { source: 'unsupported' }])).toBe('marker unreadable');
+    expect(githubUnread([{ source: 'files' }, { source: 'github' }, { source: null }])).toBeNull();
   });
 
   it('gives every other tone the caller’s own word, whatever the rows say', () => {
-    expect(serviceWord('red', [])).toBe('down');
+    expect(serviceWord('red', [], null)).toBe('down');
     const polled: ServiceRow[] = [{ interval: '1m', polledAt: at }];
-    expect(serviceWord('green', polled, { ...TONE_WORD, green: 'connected' })).toBe('connected');
+    expect(serviceWord('green', polled, null, { ...TONE_WORD, green: 'connected' })).toBe('connected');
   });
 });
