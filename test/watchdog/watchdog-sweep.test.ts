@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import type { Connection } from 'mongoose';
+import { HttpException } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { MigrationService } from '../../server/src/database/migration.service';
+import { AgentsService } from '../../server/src/agents/agents.service';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
 import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
@@ -24,6 +26,7 @@ import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import { COUPLING_ROWS, rowWatchdog } from '../helpers/watchdog-coupling';
 import { DEFAULT_MODEL, watchdogStoodDown } from '../../shared/agent';
 import rawFixture from '../fixtures/orchestrator-run.json';
+import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
 import type { OrchestratorRun, RunWatchdog, UsageHold, WatchdogEventKind } from '../../shared/types';
 
 /**
@@ -821,8 +824,8 @@ describe('watchdog sweeper', () => {
     expect(state().entry(fixture.runId)?.consecutiveFailures).toBe(2);
     expect(dash.spawns()).toHaveLength(2);
 
-    // The run heartbeats again. `recovered` needs `attempts > 0` to be logged
-    // at all, and none of these refusals started a session — so this asserts
+    // The run heartbeats again. `recovered` is logged only after a spawn that
+    // started a session, and none of these refusals did — so this asserts
     // the counter is cleared on the branch itself, not on the event.
     writeRun(freshRun(projectPath));
     await svc().tick();
@@ -1146,6 +1149,151 @@ describe('watchdog sweeper', () => {
     expect(kinds('recovered')).toHaveLength(1);
     expect(dash.spawns()).toHaveLength(1);
     expect(state().entry(fixture.runId)).toBeDefined();
+  });
+
+  // --- 14b (#878): one crash's bookkeeping ends with that crash --------------
+
+  it('logs recovered once per resume that worked: two for crash, resume, fresh twice over, however many fresh sweeps follow', async () => {
+    const dash = stubDashboard();
+    await writeConfig({ maxAttempts: 3 });
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    await svc().tick();
+    writeRun(freshRun(projectPath));
+    for (let i = 0; i < 10; i += 1) await svc().tick();
+    expect(kinds('recovered')).toHaveLength(1);
+
+    writeRun(crashedRun(projectPath));
+    rewind(state().entry(fixture.runId)!, 16 * 60 * 1000);
+    await svc().tick();
+    expect(dash.spawns()).toHaveLength(2);
+    writeRun(freshRun(projectPath));
+    await svc().tick();
+
+    expect(kinds('recovered')).toHaveLength(2);
+  });
+
+  it('a fresh run ends everything that belongs to the crash, and nothing else on the entry', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(freshRun(projectPath));
+    const at = '2026-01-01T00:00:00.000Z';
+    // Every member set, by a typed literal: a field added to `WatchdogEntry` later does not compile here until somebody decides below whether it outlives a
+    // crash, and one that is reset nowhere fails the whole-object comparison.
+    const seeded: WatchdogEntry = {
+      runId: fixture.runId,
+      project: projectPath,
+      attempts: 1,
+      lastSpawnAt: at,
+      resumeSpawnAt: at,
+      consecutiveFailures: 1,
+      lastSessionId: 'sess-1',
+      lastError: 'refused',
+      awaitingRecovery: true,
+      exhaustedLogged: true,
+      stalledLogged: true,
+      disabledLogged: true,
+      stoppedLogged: true,
+      heldLogged: true,
+      heldResumePending: true
+    };
+    Object.assign(state().upsert(fixture.runId, projectPath), seeded);
+
+    await svc().tick();
+
+    expect(state().entry(fixture.runId)).toEqual({
+      runId: fixture.runId,
+      project: projectPath,
+      // The cap is per run, and the two clocks answer for the last spawn, whatever became of it.
+      attempts: 1,
+      lastSpawnAt: at,
+      resumeSpawnAt: at,
+      lastSessionId: 'sess-1',
+      // Over with the crash.
+      consecutiveFailures: 0,
+      lastError: null,
+      awaitingRecovery: false,
+      heldLogged: false,
+      heldResumePending: false,
+      // Conditions a heartbeat does not end: the cap is still spent, the switch still off, the stop still asked for. `stalledLogged` is cleared by the ladder,
+      // on the first crashed sweep that is not standing down.
+      exhaustedLogged: true,
+      stalledLogged: true,
+      disabledLogged: true,
+      stoppedLogged: true
+    });
+  });
+
+  // --- 13b (#878): the disabled line is once per switch-off, not per run -----
+
+  it('logs disabled again after off, on, off with a crashed run, and once across three sweeps while off', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+
+    await writeConfig({ enabled: false });
+    for (let i = 0; i < 3; i += 1) await svc().tick();
+    expect(kinds('disabled')).toHaveLength(1);
+    await writeConfig({ enabled: true });
+    await svc().tick();
+    await writeConfig({ enabled: false });
+    await svc().tick();
+
+    expect(kinds('disabled')).toHaveLength(2);
+  });
+
+  it('logs disabled again after off, on, off for a run that is exhausted', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    state().upsert(fixture.runId, projectPath).attempts = 2;
+
+    await writeConfig({ enabled: false });
+    await svc().tick();
+    await writeConfig({ enabled: true });
+    await svc().tick();
+    expect(kinds('exhausted')).toHaveLength(1);
+    await writeConfig({ enabled: false });
+    await svc().tick();
+
+    expect(kinds('disabled')).toHaveLength(2);
+  });
+
+  // --- 9d (#878): the run came back between the sweep's read and its spawn ---
+
+  it('counts no failure and logs nothing when the run is fresh again by the time of the resume (RUN_IN_PROGRESS_CODE)', async () => {
+    const dash = stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    // The hold read sits between the sweep's one `runs()` read and the resume, which is exactly the window: the run heartbeats inside it.
+    jest.spyOn(app!.get(UsageHoldService), 'current').mockImplementation(async () => {
+      writeRun(freshRun(projectPath));
+      return { hold: null, meter: { hold: null, fetchedAtMs: null } };
+    });
+    const resume = jest.spyOn(app!.get(AgentsService), 'resume');
+
+    await svc().tick();
+
+    // The refusal is the real one, so this case follows the code `resume()` throws.
+    expect(resume).toHaveBeenCalledTimes(1);
+    const refusal = (await resume.mock.results[0].value.catch((e: unknown) => e)) as HttpException;
+    expect(refusal.getResponse()).toMatchObject({ code: RUN_IN_PROGRESS_CODE });
+    expect(dash.spawns()).toHaveLength(0);
+    const entry = state().entry(fixture.runId)!;
+    expect(entry).toMatchObject({ attempts: 0, consecutiveFailures: 0, lastError: null });
+    expect(kinds('failed')).toHaveLength(0);
+  });
+
+  it('still counts a 409 that carries no code', async () => {
+    stubDashboard();
+    await createApp();
+    writeRun(crashedRun(projectPath));
+    jest.spyOn(app!.get(AgentsService), 'resume').mockRejectedValue(new HttpException({ error: 'refused' }, 409));
+
+    await svc().tick();
+
+    expect(state().entry(fixture.runId)).toMatchObject({ attempts: 0, consecutiveFailures: 1, lastError: 'refused' });
+    expect(kinds('failed')).toHaveLength(1);
   });
 
   it('prunes the entry and goes idle once the recovered run finishes', async () => {
@@ -1777,6 +1925,68 @@ describe('watchdog sweeper', () => {
 
       expect(dash.spawns()).toHaveLength(2);
       expect(entry.attempts).toBe(1);
+    });
+
+    it('counts the spawn of a later crash when the held run came back through a terminal', async () => {
+      stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      writeRun(freshRun(projectPath));
+      await svc().tick();
+
+      hold.set(null);
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+
+      expect(state().entry(fixture.runId)?.attempts).toBe(1);
+      expect(kinds('spawned').map((e) => e.detail)).toEqual(['spawned resume 1/2 → session sess-1']);
+    });
+
+    it('counts the spawn of a later crash when the held run was resumed from the board, with no fresh sweep between', async () => {
+      stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      svc().noteBoardResume(projectPath, 'sess-by-hand');
+
+      hold.set(null);
+      rewind(state().entry(fixture.runId)!, 16 * 60 * 1000);
+      await svc().tick();
+
+      expect(state().entry(fixture.runId)?.attempts).toBe(1);
+      expect(kinds('spawned')[0].detail).toBe('spawned resume 1/2 → session sess-1');
+    });
+
+    it('logs held again when a held run comes back and crashes while the limit is still hit', async () => {
+      stubDashboard();
+      await createApp();
+      holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      writeRun(freshRun(projectPath));
+      await svc().tick();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+
+      expect(kinds('held')).toHaveLength(2);
+    });
+
+    it('logs recovered for the uncounted resume after a hold', async () => {
+      stubDashboard();
+      await createApp();
+      const hold = holdStub();
+      writeRun(crashedRun(projectPath));
+      await svc().tick();
+      hold.set(null);
+      await svc().tick();
+      writeRun(freshRun(projectPath));
+      await svc().tick();
+
+      expect(state().entry(fixture.runId)?.attempts).toBe(0);
+      expect(kinds('recovered')).toHaveLength(1);
     });
 
     it('reads the hold once per sweep for two crashed runs, holds each, and resumes both uncounted', async () => {

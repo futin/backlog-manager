@@ -357,7 +357,9 @@ function statusOf(claims: readonly ParsedClaim[], nowMs: number): { status: Remo
     const beat = ms(record.heartbeat);
     if (beat !== null && beat > finishedAt) resumed = true;
   }
-  return resumed ? { status: 'running', fresh } : { status: finished.status, fresh };
+  // Freshness is asked of a `running` run only, as `OrchestratorService.runs()` asks it (#878): a finished one's last heartbeat can be a minute old, and a
+  // reader that trusts the flag would count its frozen items as active.
+  return resumed ? { status: 'running', fresh } : { status: finished.status, fresh: false };
 }
 
 /**

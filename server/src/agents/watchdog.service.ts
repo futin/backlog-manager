@@ -13,7 +13,7 @@ import { SweepHolds } from './dashboards/sweep-holds';
 import { UsageHoldService } from './dashboards/usage-hold.service';
 import type { WatchdogEntry } from '../orchestrator/watchdog-state.service';
 import { watchdogExhausted, watchdogFailing, watchdogStoodDown } from '../../../shared/agent';
-import { DEFAULT_WATCHDOG_CONFIG, RESUME_LOCKED_CODE } from '../../../shared/types';
+import { DEFAULT_WATCHDOG_CONFIG, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE } from '../../../shared/types';
 import type { OrchestratorRunsPayload, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
 /**
@@ -465,22 +465,29 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
   ): Promise<void> {
     // 1. Fresh — the run is alive. The only thing worth saying is that a run
     //    this sweeper had already spawned against has come back, which is
-    //    also the moment it stops trying: `attempts > 0` is what makes this
-    //    "the resume worked" rather than "a healthy run stayed healthy".
+    //    also the moment it stops trying: `awaitingRecovery` is what makes
+    //    this "the resume worked" rather than "a healthy run stayed healthy".
     if (run.fresh) {
       const entry = this.state.entry(run.runId);
       if (entry) {
         // bug-35 — a live run is proof that whatever the refusals were about
         // is no longer this run's problem, so the ceiling goes with them.
         // Cleared on the BRANCH, not inside the `recovered` guard below:
-        // that guard needs `attempts > 0`, and a run of refusals starts no
-        // sessions at all, so the one state this field exists for would be
+        // that guard needs a spawn that started a session, and a run of
+        // refusals starts none at all, so the one state this field exists for would be
         // exactly the one state that never cleared it — the run would go
         // healthy, crash again an hour later and stand down on its first
         // tick, against a count of failures from before it recovered.
         entry.consecutiveFailures = 0;
-        if (entry.attempts > 0 && !entry.recovered) {
-          entry.recovered = true;
+        // #878 — everything else that belongs to the crash that is over goes the same way, whoever ended it: the run may have come back through a terminal,
+        // which passes none of the places further down that reset these. A `heldResumePending` left behind made the next, unrelated crash's resume free of the
+        // cap, and a `heldLogged` left behind kept that crash's own hold silent.
+        entry.lastError = null;
+        entry.heldResumePending = false;
+        entry.heldLogged = false;
+        // Once per spawn that worked, a second crash's included, and the uncounted resume after a usage hold too, which moves no `attempts`.
+        if (entry.awaitingRecovery) {
+          entry.awaitingRecovery = false;
           this.push(run, 'recovered', 'run fresh again — standing down');
         }
       }
@@ -559,6 +566,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    counters cannot be one), and so one re-entry: raising the field
     //    revives a stalled run exactly as it revives an exhausted one.
     const enabled = this.state.spawningEnabled(config);
+    // #878 — the `disabled` line's condition ends here, before the branch rather than past it like the other two guards: a run that is exhausted or stalled
+    // never gets past the branch, and switching the watchdog off again is news for it as well.
+    if (enabled) entry.disabledLogged = false;
     const exhausted = watchdogExhausted(entry.attempts, config.maxAttempts);
     const failing = watchdogFailing(entry.consecutiveFailures, config.maxAttempts);
     if (watchdogStoodDown({ enabled, exhausted, failing })) {
@@ -738,6 +748,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // attempt the sweeper made, but it IS evidence the run of refusals is
     // over, which is the only thing this counter measures.
     entry.consecutiveFailures = 0;
+    // #878 — this resume is the one a usage hold was waiting for, so the next spawn of the sweeper's own is an ordinary, counted one.
+    entry.heldResumePending = false;
     this.push(run, 'spawned', `resumed by hand from the board → session ${sessionId} (not counted against the cap)`);
   }
 
@@ -761,6 +773,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       entry.consecutiveFailures = 0;
       entry.lastSessionId = sessionId;
       entry.lastError = null;
+      entry.awaitingRecovery = true;
       this.push(
         run,
         'spawned',
@@ -777,7 +790,11 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // logged: `lastSpawnAt` is already re-stamped above, so the next try is
       // one grace window on — at the five-minute floor the third such window
       // is the one past the lock.
-      if (resumeErrorCode(e) === RESUME_LOCKED_CODE) return;
+      //
+      // #878 — nor is `RUN_IN_PROGRESS_CODE`: the run began heartbeating between this sweep's one `runs()` read and this spawn, so there was nothing left to
+      // resume. The next sweep takes the `fresh` branch and settles the entry there.
+      const code = resumeErrorCode(e);
+      if (code === RESUME_LOCKED_CODE || code === RUN_IN_PROGRESS_CODE) return;
       // Catches EVERYTHING, deliberately. This runs inside a timer callback
       // with no caller to reject to: an escaping rejection would be an
       // unhandled promise rejection that takes the whole chain down with it,
@@ -833,8 +850,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
  * "Http Exception", which is exactly the kind of degradation nobody notices
  * until they need the feed.
  */
-/** The `code` on a refusal `resume()` threw, or `undefined` — the same response-body probe `resumeErrorMessage` makes, for the one code the sweeper
- *  reads (#268). */
+/** The `code` on a refusal `resume()` threw, or `undefined` — the same response-body probe `resumeErrorMessage` makes, for the two codes the
+ *  sweeper reads as no failure (#268, #878). */
 function resumeErrorCode(e: unknown): unknown {
   const probe = e as { getResponse?: () => unknown } | null;
   const body = typeof probe?.getResponse === 'function' ? probe.getResponse() : undefined;

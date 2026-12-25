@@ -131,19 +131,23 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `exhausted` is decided before grace. A board resume is a spawn attempt too (`WatchdogService.noteBoardResume`, called from the controller BEFORE `arm()`):
   grace yes, cap no. Two counters on `WatchdogEntry`, both measured against `config.maxAttempts` and neither stored as a verdict — `attempts` (sessions
   STARTED, moved only by a spawn that returned a session id) and bug-35's `consecutiveFailures` (spawns REFUSED since the last one that started a session).
-  The resume lock's `RESUME_LOCKED_CODE` refusal moves neither and logs nothing — "not yet", since grace is shorter than the lock (#268).
+  The resume lock's `RESUME_LOCKED_CODE` refusal moves neither and logs nothing — "not yet", since grace is shorter than the lock (#268) — and so does
+  `RUN_IN_PROGRESS_CODE`, a run that came back between the sweep's read and its spawn (#878).
   `watchdogExhausted` and `watchdogFailing` (`shared/agent.ts`) are the two derivations, both read by `visit()` and by `annotate()`, which publishes
   `attempts`/`exhausted` and `failures`/`failing` from ONE config read. `failing` is a third REQUIRED input to `watchdogStoodDown`, so the stand-down ladder
   has three rungs — `off`, then `exhausted`, then `stalled`, a ninth `WatchdogEventKind` logged once per condition behind `stalledLogged` and never a reuse of
   `exhausted` (whose line would read "exhausted after 0 attempts"). `consecutiveFailures` is zeroed by anything proving the refusals are over: a spawn that
-  started a session, the run heartbeating again (on the `fresh` branch itself, NOT inside the `recovered` guard, which needs `attempts > 0`), and
-  `noteBoardResume`. Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. A usage-limit hold (#628) is the rung after the
+  started a session, the run heartbeating again (on the `fresh` branch itself, NOT inside the `recovered` guard, which needs a spawn that started a
+  session), and `noteBoardResume`. The `fresh` branch ends the whole crash (#878): `lastError`, `heldLogged` and `heldResumePending` go too, and `recovered` is
+  logged once per spawn that worked, behind `awaitingRecovery`. `disabledLogged` clears wherever spawning reads enabled; `stoppedLogged` never does.
+  Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. A usage-limit hold (#628) is the rung after the
   stand-down ladder and before grace: `sweep()` builds one `SweepHolds`, only when a run is running and `spawningEnabled`, which reads
   `UsageHoldService.current()` once per Claude ACCOUNT and stores each meter half in `WatchdogStateService.setMeterHold` for the runs route (fresh for
   `USAGE_FRESH_MS`; the route reads no meter). `visit()` judges a run by the account its driver session is on (`readDriverAccount`, handed on to `resume()`); a
   driver placed nowhere is judged by the pick, else the dashboard's default, and one that cannot be read by every account's hold; the meter itself is home's,
   read only
-  behind `BM_AGENTS` and an enabled, reachable health answer. While held, `visit()` spawns nothing, sets `heldResumePending`, and logs `held` — a tenth
+  behind `BM_AGENTS` and an enabled, reachable health answer. While held, `visit()` spawns nothing, sets `heldResumePending`
+  (cleared by a spawn, a board resume or a fresh run), and logs `held` — a tenth
   `WatchdogEventKind` — once per outage behind `heldLogged`; the first successful spawn after it moves no `attempts` and logs `resumed after the usage limit —
   not counted → session <id>`. Why:
   [invariants.md](docs/subsystems/invariants.md#grace-any-attempt-starts-the-clock-only-a-success-counts)

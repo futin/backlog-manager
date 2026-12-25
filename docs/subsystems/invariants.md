@@ -2801,9 +2801,16 @@ otherwise explain it are exactly what the next fifty events push out.
 
 The counter is zeroed by anything that proves the run of refusals is over — a spawn that returned a session id, the run heartbeating again, a person's own
 resume from the board — so a transient outage leaves no ceiling behind for the next crash. The `fresh` case clears it on the BRANCH rather than inside the
-`recovered` guard: that guard needs `attempts > 0`, and a run of pure refusals has spent none, so the one state this field exists for would have been precisely
-the state that never cleared it. `noteBoardResume` clears it for a reason worth stating separately — the stand-down exists to ask a person to act, and a person
-who acts must not be asked again for the same reason the moment their resumed session takes its usual ninety seconds to heartbeat.
+`recovered` guard: that guard needs a spawn that started a session, and a run of pure refusals has none, so the one state this field exists for would have been
+precisely the state that never cleared it. `noteBoardResume` clears it for a reason worth stating separately — the stand-down exists to ask a person to act, and a
+person who acts must not be asked again for the same reason the moment their resumed session takes its usual ninety seconds to heartbeat.
+
+**#878 applies the same reading to every flag on the entry.** An entry lives as long as its run, so a flag reset at only one rung of `visit()`'s ladder survives
+any event that leaves the ladder earlier. A usage hold ended by a hand-typed `--resume` left `heldResumePending` set, and the next, unrelated crash got a resume
+free of the cap; `recovered` was set once and never cleared, so a second resume that worked left the feed ending on `spawned`; and a second switch-off logged
+nothing. The `fresh` branch now ends everything that belongs to the crash, and a test compares the whole entry after it, so a flag added later has to be decided
+there. `RUN_IN_PROGRESS_CODE` joined `RESUME_LOCKED_CODE` as a refusal that is not a failure: it says that the run is alive again, and counting it logged a
+`failed` line for a healthy run.
 
 ### The Resume coupling: the board offers a hand resume exactly when the sweeper will not
 
