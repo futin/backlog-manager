@@ -283,7 +283,9 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   its count, so the section earns the screen only when it has something in it. Selection is one run across both sheets: the first live run is selected on
   arrival, and with nothing live the newest History row is, so a reader lands on the current item's stage track with no second click. Every reading in the head,
   facts strip, notes and chip row is `runDetailModel` (`lib/run-detail.ts`, #271) — a pure function of the three tiers and one `now`, unit-tested without a
-  render. For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
+  render. The sheet's clock ticks each second for a fresh run, once a minute for a crashed one and not at all for a finished one; a crashed run needs it only
+  for `last heartbeat`, which names its day once midnight has passed (#883), and its durations stay held at the heartbeat (`crashedNow`, `lib/run-time.ts`).
+  For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
   and a line under the items says the ones the run has not claimed yet are not visible from here. A LOCAL run of a tracker project that has claimed nothing yet
   says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds all three derivations, and
   `hooks/useProjectSources.ts` reads the project sources once on mount.
@@ -309,9 +311,10 @@ which its subtitle says rather than buries.
 **Ticks** — the tick breaker's page (`TickMonitor`, `RunsMode` `'ticks'`), reached only through the rail's tree. It mounts `useTicks({ live: true })` — the one
 source, a 15 s poll while the page is open. Its `Policy in Settings ›` chip opens Runs › Settings, where the Backlog tick card is, through its one prop
 `onOpenTickSettings` (`RunsView` passes its own mode setter, #883), and is not drawn without the callback, like the Watchdog page's twin: the threshold is
-edited in Settings and a Reset is the only write here. Every stamp on the page — halted since, last tick, a strip cell's title, the ledger — goes through
-`formatDatedClock`, which adds the weekday or the date once a stamp is not from today. The last-24-hours figure (`ticksLast24h`) is the one reading that moves
-with no new payload, so the page's clock ticks at a minute; the policy figure reads `tick.json cannot be read — showing the default` when the server answers
+edited in Settings and a Reset is the only write here. Every stamp on the page — halted since, last tick, the caps line's `as of`, a strip cell's title, the
+ledger — goes through `formatDatedClock`, which adds the weekday or the date once a stamp is not from today. The last-24-hours figure (`ticksLast24h`) is the
+one reading that moves with no new payload, so the page's clock ticks at a minute; the policy figure reads `tick.json cannot be read — showing the default` when
+the server answers
 `source: "unreadable"`. A Projects sheet lists every project the server listed, halted first (`sortTickProjects`), each with a strip of its newest twelve ticks
 (`tickStrip`), and a `Reset` button on a halted row. `streak`, `halted` and `haltedSince` arrive derived by the server (the rule is
 `server/src/tick/tick-breaker.util.ts`, never recomputed in the browser), so a row prints a verdict rather than computing one. Reset is guarded twice, both in

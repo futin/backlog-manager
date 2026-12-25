@@ -51,6 +51,16 @@ jest.mock('../../client/src/components/settings/SettingsView', () => ({
   }
 }));
 
+/* The same switch for ONE page of Runs, so a crash there can be left for another page of the same section (#883). The real page is drawn otherwise. */
+let mockTicksThrows = false;
+jest.mock('../../client/src/components/runs/TickMonitor', () => ({
+  __esModule: true,
+  TickMonitor: (props: object) => {
+    if (mockTicksThrows) throw new Error('malformed tick');
+    return require('react').createElement(jest.requireActual('../../client/src/components/runs/TickMonitor').TickMonitor, props);
+  }
+}));
+
 const SECTION_KEY = 'backlog-manager.section';
 /** Written the way the shell's `readRaw` reads it back: JSON, not a bare string. */
 const storeSection = (raw: string): void => localStorage.setItem(SECTION_KEY, JSON.stringify(raw));
@@ -186,6 +196,25 @@ describe('the section rail', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     } finally {
       mockSettingsThrows = false;
+      quiet.mockRestore();
+    }
+  });
+
+  // Its twin on Runs, whose page reaches `resetKey` from a store of its own: the failing page stays failing here, so only the page switch can clear it.
+  it('clears a failure on a switch between two pages of Runs', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockTicksThrows = true;
+    try {
+      storeSection('runs');
+      localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('ticks'));
+      render(<App />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('this section failed to load');
+
+      await userEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'History' }));
+      expect(await screen.findByText(RUNS_EMPTY)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      mockTicksThrows = false;
       quiet.mockRestore();
     }
   });

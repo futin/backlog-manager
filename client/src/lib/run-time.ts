@@ -341,6 +341,19 @@ export function runClockMs(run: Pick<OrchestratorRun, 'status' | 'updatedAt'>, n
 }
 
 /**
+ * The instant to measure a run's durations at once the SERVER has called it crashed: `now`, but never earlier than its heartbeat's stale line, so
+ * `runIsLive` above says no for it whatever this browser's clock says (#883).
+ *
+ * `fresh` is judged on the API host's clock and `runIsLive` on the browser's. A browser some minutes behind therefore still finds a crashed run's heartbeat
+ * recent, and a caller whose clock keeps moving would tick that run's elapsed time and open stage on, then jump them back to the heartbeat when the browser
+ * reaches the line. An unreadable heartbeat returns `now` as it is: `runIsLive` is already false for one.
+ */
+export function crashedNow(updatedAt: string, now: number): number {
+  const updated = parseStamp(updatedAt);
+  return updated === null ? now : Math.max(now, updated + RUN_STALE_MS);
+}
+
+/**
  * When work on this item actually started, as a parsed instant — the earliest
  * `stageAt` arrival that is NOT the `pending` stamp.
  *

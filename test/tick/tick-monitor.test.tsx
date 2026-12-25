@@ -11,9 +11,9 @@ import type { TickProject, TickRecentEntry, TicksPayload } from '../../shared/ty
 
 /**
  * `TickMonitor` (tick-breaker spec, "Client") driven standalone: it owns `useTicks({ live: true })` and its one prop is where the policy chip goes, so the only
- * seam is `fetch`. The stub
- * rejects every url but the two it knows, so a request to anything else is a bug in the component, not in the fixture. The clock is pinned with fake timers
- * and every fixture time is `NOW − n`, never a literal date (the repo's jsdom-fixture rule): the 24 h figure reads the same clock the assertion runs under.
+ * seam is `fetch`. The stub rejects every url but the two it knows, so a request to anything else is a bug in the component, not in the fixture. The clock is
+ * pinned with fake timers and every fixture time is `NOW − n`, never a literal date (the repo's jsdom-fixture rule): the 24 h figure reads the same clock the
+ * assertion runs under.
  */
 
 const NOW = Date.parse('2026-10-22T12:00:00.000Z');
@@ -140,20 +140,20 @@ describe('TickMonitor', () => {
   });
 
   /* #883: ticks run at most a few times a day and the page keeps fifty of them, so most stamps on it are not today's. NOW is Thursday 22 Oct, 08:00 in the
-     pinned New York zone: three days back is Monday, three weeks back is past the weekday names. */
+     pinned New York zone: four days back is Sunday, three is Monday, and three weeks back is past the weekday names. */
   it('names the day of every stamp that is not from today', async () => {
     const DAY = 24 * HOUR;
     const old = project({
       halted: true,
       streak: 3,
-      haltedSince: ago(3 * DAY),
+      haltedSince: ago(4 * DAY),
       recent: [entry({ at: ago(3 * DAY), id: 'bug-9', outcome: 'failed' }), entry({ at: ago(21 * DAY), id: 'bug-8', outcome: 'ok' })],
       lastDecide: { at: ago(2 * DAY), caps: { planReview: 1, maxPlans: 2, openPrs: 1, maxPrs: 3 } } as TickProject['lastDecide']
     });
     await renderMonitor(payload([old]));
 
     const row = screen.getByTestId('tick-row');
-    expect(row).toHaveTextContent('since Mon 08:00');
+    expect(row).toHaveTextContent('since Sun 08:00');
     expect(row).toHaveTextContent('last tick Mon 08:00 · execute bug-9 → failed');
     expect(screen.getByTestId('tick-row-caps')).toHaveTextContent('as of Tue 08:00');
     expect([...screen.getByTestId('tick-strip').children].map((cell) => cell.getAttribute('title'))).toEqual([

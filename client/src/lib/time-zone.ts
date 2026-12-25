@@ -186,9 +186,14 @@ export function zonedDayClock(at: number, now: number, zone: string): string {
  * Whether `at` is recent enough for a weekday to name its day without doubt: on `now`'s zoned day or one of the six before it. The seventh day back carries
  * today's own weekday name, so from there a reading needs the date. The one boundary `zonedDatedClock` and the Jira Sessions' Started column (`startedLabel`)
  * share; a stamp later than `now` (clock skew) is inside it.
+ *
+ * The six days are calendar days, stepped as `zonedDayStart` says to. Six times 24 h back from midnight lands an hour off when a DST change sits between: in
+ * spring it let in the last hour of the seventh day, which then read as today's weekday, and in autumn it left out the first hour of the sixth.
  */
 export function withinZonedWeek(at: number, now: number, zone: string): boolean {
-  return at >= startOfZonedDay(now, zone) - 6 * MS_PER_DAY;
+  const today = zonedParts(now, zone);
+  const sixth = new Date(Date.UTC(today.year, today.month - 1, today.day - 6));
+  return at >= zonedDayStart(sixth.getUTCFullYear(), sixth.getUTCMonth() + 1, sixth.getUTCDate(), zone);
 }
 
 /**

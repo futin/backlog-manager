@@ -67,7 +67,6 @@ describe('formatZonedClock', () => {
   });
 });
 
-// #822: the one home of the today-or-weekday split three surfaces wrote by hand. 2027-01-15 is a Friday.
 /**
  * #883: the clock for a stamp that may be days old. Its first caller printed a halt from last week as a bare `20:15`, the reading today's ticks have. Read in
  * Berlin (UTC+2 on these days) against stamps late in the UTC evening, so a helper that split the days in UTC names the wrong one in every case but the last.
@@ -100,6 +99,30 @@ describe('zonedDatedClock', () => {
     expect(withinZonedWeek(at('2026-10-15T21:59:59Z'), now, 'Europe/Berlin')).toBe(false);
   });
 
+  // The six days are calendar days. Counted as 144 hours, each of these windows starts an hour off, because one of its days is 23 or 25 hours long.
+  it('a spring-forward inside the window does not let the seventh day back in under today’s weekday name', () => {
+    // Monday 30 Mar 2026, 10:00 in Berlin; the clocks went forward on Sunday the 29th, and Monday the 23rd is the seventh day back.
+    const spring = at('2026-03-30T08:00:00Z');
+    expect(zonedDatedClock(at('2026-03-23T22:30:00Z'), spring, 'Europe/Berlin')).toBe('23 mar 23:30');
+    expect(withinZonedWeek(at('2026-03-23T22:59:59Z'), spring, 'Europe/Berlin')).toBe(false);
+    expect(zonedDatedClock(at('2026-03-23T23:00:00Z'), spring, 'Europe/Berlin')).toBe('Tue 00:00');
+  });
+
+  it('a fall-back inside the window does not push the first hour of the sixth day out of it', () => {
+    // Monday 26 Oct 2026, 10:00 in Berlin; the clocks went back on Sunday the 25th, and Tuesday the 20th is the sixth day back.
+    const autumn = at('2026-10-26T09:00:00Z');
+    expect(zonedDatedClock(at('2026-10-19T22:30:00Z'), autumn, 'Europe/Berlin')).toBe('Tue 00:30');
+    expect(withinZonedWeek(at('2026-10-19T22:00:00Z'), autumn, 'Europe/Berlin')).toBe(true);
+    expect(zonedDatedClock(at('2026-10-19T21:59:00Z'), autumn, 'Europe/Berlin')).toBe('19 oct 23:59');
+  });
+
+  it('steps back over a month boundary', () => {
+    // Tuesday 3 Mar 2026: the sixth day back is Wednesday 25 Feb.
+    const march = at('2026-03-03T12:00:00Z');
+    expect(zonedDatedClock(at('2026-02-25T00:00:00Z'), march, 'UTC')).toBe('Wed 00:00');
+    expect(zonedDatedClock(at('2026-02-24T23:59:00Z'), march, 'UTC')).toBe('24 feb 23:59');
+  });
+
   it('formatDatedClock is the same reading off a stamp, null when it will not parse', () => {
     expect(formatDatedClock('2026-10-18T22:30:00Z', now, 'Europe/Berlin')).toBe('Mon 00:30');
     expect(formatDatedClock('not-a-date', now, 'Europe/Berlin')).toBeNull();
@@ -107,6 +130,7 @@ describe('zonedDatedClock', () => {
   });
 });
 
+// #822: the one home of the today-or-weekday split three surfaces wrote by hand. 2027-01-15 is a Friday.
 describe('zonedDayClock', () => {
   const now = at('2027-01-15T06:00:00Z');
 
