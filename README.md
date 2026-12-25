@@ -114,7 +114,7 @@ marker first, one issue per item, and deletes the files only once every cross-li
 ### 1. Requirements
 
 - Node 22.13+ (the floor `engines.node` in `package.json` declares; the image ships Node 24)
-- pnpm 12+ (`corepack enable`, then `corepack prepare --activate` in this repo)
+- pnpm 12.10+ (`corepack enable`, then `corepack prepare --activate` in this repo)
 - Docker, if you want the containerized stack rather than running the two Node processes on the host
 - Claude Code, for the skills
 - Optional: [claude-agents-dashboard](https://github.com/futin/claude-agents-dashboard), for starting sessions from the board; Tailscale, for reading the board
