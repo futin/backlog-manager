@@ -4946,6 +4946,17 @@ released, so every later claimant lost to a session that had already given up, f
 edits `released: { reason: 'lost' }` into it; and when that fails too the cache keeps it, because GitHub does. `newestClaim` skips a `lost` claim: its counters
 are the seed it was posted with, and as the highest id it would hide everything the winner billed afterwards.
 
+**A claimant whose second list fails releases its comment as `lost` too (#866).** It does not know whether it won, and its caller is told it holds nothing. The
+comment used to stay live on purpose, on the argument that fifteen minutes of self-healing beats a delete that can be wrong — but for those fifteen minutes
+every session that asked for the item lost to one that had given up. The release answers both: nothing is deleted, and nobody is blocked. It covers every failed
+second read (a 5xx, a limit, an unreadable page, a claimant whose write access could not be checked), and when the edit fails as well the claim goes stale as
+before.
+
+**A comment list that could not be read is not an empty one (#866).** The reconcile deletes what a list lacks and the claim protocol decides from what it lacks,
+so both used to turn an unreadable `200` into "no comments": a live claim left the cache, and `claim` could have won an item somebody held. The reconcile now
+skips the issue for that tick, and `allComments` refuses with `upstream`. `GithubClient.list` hides such a page from both already (#865); the two checks stand
+beside the decisions they protect, and `test/guards/unread-list.test.ts` fails when either goes or a third loop is written the old way.
+
 **Who may release: the holder always, the RUN that owns the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is
 dead.** The last clause is the same rule seen from the other side. A
 dead claim is not somebody's property, and requiring the original session to come back and clear it would wedge an issue on the crash of a process that is

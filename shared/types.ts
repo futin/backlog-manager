@@ -3877,9 +3877,10 @@ export interface ClaimRecord {
    *  comment a permanent record of one session's work rather than a mutable
    *  flag. `by` is the session that released it, which is NOT always the
    *  holder: a dead claim may be retired by whoever next contests the issue,
-   *  with `reason: 'stale'`. `reason: 'lost'` is a race loser retiring its own
-   *  comment because GitHub refused the delete (#807): no work, so its counters
-   *  are never read as the item's. */
+   *  with `reason: 'stale'`. `reason: 'lost'` is a `claim` call retiring its own
+   *  comment — a race loser whose delete GitHub refused (#807), or a call whose
+   *  second list failed (#866): no work, so its counters are never read as the
+   *  item's. */
   released?: { at: string; reason: string; by: string };
   /**
    * Which orchestrator run holds this claim (task-47, spec §7.1).

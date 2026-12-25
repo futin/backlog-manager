@@ -30,7 +30,8 @@ import type { GithubComment } from './github.client';
  * clocks: GitHub assigns comment ids monotonically, so "lowest" means "posted
  * first" and every reader of the same comment list reaches the same verdict.
  * The loser deletes its own comment (or, when GitHub refuses the delete,
- * releases it as `lost`); the winner sets the assignee and the
+ * releases it as `lost`, which is also what a claimant whose second list
+ * failed does with its own); the winner sets the assignee and the
  * `in-progress` label. Contrast the alternative — highest id, i.e. last writer
  * wins — which is not convergent at all: a third claimant arriving mid-race
  * would change the answer for everyone who had already decided.
@@ -363,9 +364,10 @@ export function isLive(record: ClaimRecord, nowMs: number): boolean {
 }
 
 /**
- * `released.reason` on a race loser's own claim whose DELETE GitHub refused
- * (#807): the fallback that keeps a comment nobody could remove from blocking
- * the next claimant. The only claim on an issue that records no work at all.
+ * `released.reason` on a claim its own `claim` call retired: a race loser's whose
+ * DELETE GitHub refused (#807), or one whose second list failed, so the call
+ * never learned whether it had won (#866). It keeps a comment nobody holds from
+ * blocking the next claimant. The only claim on an issue that records no work at all.
  */
 export const LOST_REASON = 'lost';
 
@@ -379,8 +381,8 @@ export const LOST_REASON = 'lost';
  * separate question, asked separately (`isLive`).
  *
  * One released claim is skipped: a `LOST_REASON` one. Its counters are a copy of
- * the seed it was posted with, frozen at the start of somebody else's session,
- * and its id is higher than the winner's — so read as the newest it would hide
+ * the seed it was posted with, frozen before any work was done,
+ * and its id can be higher than the winner's — so read as the newest it would hide
  * everything the winner went on to bill, and seed the next claim without it.
  */
 export function newestClaim(claims: readonly ParsedClaim[]): ParsedClaim | null {
@@ -421,7 +423,8 @@ export function winner(live: readonly ParsedClaim[]): ParsedClaim | null {
  * `show` prints its session. Inside a race window the loser's comment is both
  * live and NEWER, so answering `newestClaim` there named the loser as the
  * holder until the loser deleted it — and `claim` leaves that comment standing
- * for the full stale window when its delete and its fallback release both fail.
+ * for the full stale window when its delete and its fallback release both fail,
+ * or when its second list failed and the release after it did too (#866).
  *
  * The newest-claim fallback is not a convenience. With nothing live the
  * counters live on the newest claim, and `stop`'s released and stale paths
