@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { act, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { settle } from '../helpers/settle';
 
 import {
   fetchAgentsStatus,
@@ -33,6 +34,7 @@ import type {
   OrchestratorArchiveRun,
   OrchestratorRun,
   OrchestratorRunsPayload,
+  TicksPayload,
   RemoteStarting,
   RunQueueItem,
   RunSessionUsage,
@@ -98,6 +100,13 @@ jest.mock('../../client/src/lib/agents', () => ({
     }
   }
 }));
+
+/*
+  #883: the Ticks page's read, for the one case that opens it. `lib/ticks` unwraps through the mocked `lib/agents` module above (`unwrap` is `undefined` here),
+  so the fetcher is replaced and the module's derivations stay real. It rejects by default, which is what every pre-existing case already saw.
+*/
+const mockTicks = jest.fn<Promise<TicksPayload>, []>(() => Promise.reject(new Error('no ticks in this suite')));
+jest.mock('../../client/src/lib/ticks', () => ({ ...jest.requireActual('../../client/src/lib/ticks'), fetchTicks: () => mockTicks() }));
 
 /*
   Multi-dashboard task 10: `RunsView` reads the dashboards view for the machine labels. The real hook reaches `fetch` through the mocked `lib/agents` module above
@@ -1920,6 +1929,26 @@ describe('RunsView history paging (task-16)', () => {
     expect(onOpenWatchdogSettings).toHaveBeenCalledTimes(1);
   });
 
+  // #883: the Ticks page's chip needs nothing from App — both pages are this component's own, so it switches its mode.
+  it('opens Runs › Settings from the Ticks page’s policy chip', async () => {
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('ticks'));
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+    const ticks: TicksPayload = {
+      config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' },
+      projects: []
+    };
+    // Once for the page and once for the Settings card behind the click; the default takes over again for the next case.
+    mockTicks.mockResolvedValueOnce(ticks).mockResolvedValueOnce(ticks);
+    render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
+
+    await userEvent.click(await screen.findByTestId('tick-policy-link'));
+
+    expect(await screen.findByTestId('runs-settings')).toHaveTextContent('Backlog tick');
+    expect(screen.queryByTestId('tick-monitor')).toBeNull();
+    await settle();
+  });
+
   // settings-by-product task 2: the fourth page. A band titled Settings, four cards each naming its own scope, and nothing of the run list on it.
   it('draws Runs › Settings: the band, the four cards and no run count or filter', async () => {
     localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('settings'));
@@ -2636,6 +2665,54 @@ describe('RunsView · shape D (task-38)', () => {
     expect(isLiveRow(RUN_LIVE.runId)).toBe(true);
     // The earned pill, which a running-and-fresh row does not draw.
     expect(screen.getByTestId(`runs-row-${RUN_LIVE.runId}`)).toHaveTextContent('crashed');
+  });
+
+  // #883: the polls after the first one FAIL, so nothing but the page's own clock can re-render the row. Without it the attempt keeps reading as today's after
+  // midnight for as long as the API is down.
+  it('dates a crashed run’s last resume attempt once midnight passes, with every later poll failing', async () => {
+    jest.useFakeTimers();
+    try {
+      // 23:59 on Wednesday in New York.
+      jest.setSystemTime(new Date('2026-09-03T03:59:00Z'));
+      const crashed: OrchestratorRunsPayload['runs'][number] = {
+        ...LIVE_RUNS[0],
+        fresh: false,
+        watchdog: {
+          enabled: true,
+          attempts: 1,
+          maxAttempts: 2,
+          lastSpawnAt: '2026-09-03T03:40:00Z',
+          lastSessionId: 'sess-1',
+          lastError: null,
+          exhausted: false,
+          failures: 0,
+          failing: false
+        }
+      };
+      mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+      mockRuns.mockRejectedValue(new Error('API down'));
+      mockRuns.mockResolvedValueOnce({ runs: [crashed], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+      (fetchTimeZone as jest.Mock).mockResolvedValue({ timeZone: ZONE });
+
+      render(
+        <TimeZoneProvider>
+          <OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>
+        </TimeZoneProvider>
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      const line = () => screen.getByTestId(`runs-live-crashed-${crashed.runId}`).textContent ?? '';
+      expect(line()).toContain('watchdog: attempt 1/2 spawned 23:40');
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(mockRuns.mock.calls.length).toBeGreaterThan(1);
+      expect(line()).toContain('watchdog: attempt 1/2 spawned Wed 23:40');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   /**

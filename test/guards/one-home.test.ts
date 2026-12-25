@@ -161,4 +161,41 @@ describe('one home per copied behaviour (#658)', () => {
     const inCss = OLD.filter((c) => css.includes(`.${c}`)).map((c) => `client/src/styles.css styles .${c}; style .ui-issue-type / .ui-person-av`);
     expect([...inSource, ...inCss]).toEqual([]);
   });
+
+  /*
+    #883: `formatClock` prints a bare `09:12`, which reads as today's whatever day it is from, so four surfaces printed yesterday's stamps as this morning's.
+    `formatDatedClock` names the day. The files below may still call a bare one, each for its reason, and the COUNT is pinned rather than the file alone: a
+    second stamp added to a listed file is a new reading that owes its own answer to "could this be from another day?". `formatZonedClock` is the same bare
+    reading one layer down, so it has its own list; without it, a stamp could skip the day through that door and pass.
+  */
+  const BARE_CLOCKS: Record<string, Record<string, { calls: number; why: string }>> = {
+    formatClock: {
+      'client/src/lib/run-time.ts': { calls: 3, why: 'the definition, and two stage stamps of one run item, under a head whose run id carries the date' },
+      'client/src/lib/run-detail.ts': { calls: 2, why: "the facts strip's started and finished clocks, in the same dated run detail" },
+      'client/src/components/runs/StageTrack.tsx': { calls: 1, why: "an item's terminal stamp, in the same dated run detail" }
+    },
+    formatZonedClock: {
+      'client/src/lib/time-zone.ts': { calls: 3, why: 'the definition, and the clock half of the two readings that name the day' },
+      'client/src/lib/run-time.ts': { calls: 1, why: 'the body of formatClock, whose own callers are listed above' },
+      'client/src/lib/jira-sessions.ts': { calls: 1, why: "the History fold's last end, printed right after its date" },
+      'client/src/components/jira/JiraSessionCard.tsx': { calls: 1, why: "a session's start, printed right before its age" },
+      'client/src/lib/tracker.ts': { calls: 1, why: "GitHub's rate-limit reset, ahead of now and within the hour" },
+      'client/src/lib/sweep.ts': { calls: 1, why: "the end of a 429's wait, ahead of now" },
+      'client/src/lib/jira-mentions.ts': { calls: 1, why: "the end of a 429's wait, drawn only while it is ahead of now" }
+    }
+  };
+
+  it.each(Object.entries(BARE_CLOCKS))('%s is a bare clock: only the listed files call it, anywhere else formatDatedClock is the home (#883)', (fn, bare) => {
+    const found: Record<string, number> = {};
+    for (const file of sourceFiles(CLIENT)) {
+      const n = stripComments(readFileSync(file, 'utf8')).match(new RegExp(`\\b${fn}\\(`, 'g'))?.length ?? 0;
+      if (n > 0) found[rel(file)] = n;
+    }
+    const wrong = [...new Set([...Object.keys(found), ...Object.keys(bare)])].flatMap((file) => {
+      const allowed = bare[file]?.calls ?? 0;
+      const n = found[file] ?? 0;
+      return n === allowed ? [] : [`${file} has ${n} ${fn}( where ${allowed} is allowed; use formatDatedClock in client/src/lib/run-time.ts`];
+    });
+    expect(wrong).toEqual([]);
+  });
 });

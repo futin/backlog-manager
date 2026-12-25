@@ -1,4 +1,4 @@
-import { zonedParts } from './time-zone';
+import { MONTHS, zonedParts } from './time-zone';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -78,20 +78,6 @@ export function elapsedSince(started: string, now: number = Date.now()): string 
   if (ms < MS_PER_DAY) return `${Math.floor(ms / MS_PER_HOUR)}h`;
   return `${Math.floor(ms / MS_PER_DAY)}d`;
 }
-
-/**
- * Hardcoded rather than toLocaleString('en', { month: 'short' }): the board is
- * a shared view of shared files, and a date that renders `aug` on one machine
- * and `ago` on another (Catalan, same abbreviation slot) is a date two people
- * cannot talk about. Lowercase to sit with the mono meta line it prints into
- * rather than shouting over it.
- *
- * Exported for `item-month.ts`, which labels Archive's month subheaders and
- * needs exactly this list for exactly this reason — a heading that reads a
- * different month name per machine is the same problem one size up. Imported
- * rather than copied so the locale decision above is stated once.
- */
-export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
  * A `created` date short enough to share the card's foot with the item id:

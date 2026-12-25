@@ -1,5 +1,5 @@
 import type { PillTone } from './tones';
-import { formatClock } from './run-time';
+import { formatDatedClock } from './run-time';
 import type { RunWatchdog, WatchdogConfig, WatchdogEventKind, WatchdogStatus } from '../../../shared/types';
 
 /**
@@ -96,20 +96,12 @@ export { isCrashed } from '../../../shared/agent';
  * exists — a caller renders nothing for an empty string exactly as it
  * always has for a `null`.
  *
- * `now` is accepted for the same reason every "describe a moment in time"
- * function in this codebase does — `elapsedSince` (item-age.ts) is the
- * precedent — even though none of the five phrasings below actually read it:
- * the one that touches a clock at all (`lastSpawnAt`) prints its own absolute
- * wall time via `formatClock`, in the board's shared `zone` (#241), not an
- * age relative to now. Keeping the parameter is what lets a later phrasing
- * (say, "spawned Nm ago") add a relative reading without a signature change
- * breaking every caller that already has one pinned. It lost its `Date.now()`
- * default when `zone` arrived behind it: a required parameter cannot follow a
- * defaulted one without every caller passing `undefined` to reach it.
+ * `now` is what the last attempt's clock is dated against (`formatDatedClock`, in the board's shared `zone`, #241): `spawned 11:14` today, `spawned Wed 23:40`
+ * after that (#883). The stamp is usually minutes old and need not be. The sweeper returns before its next spawn while a usage limit holds the run or a stop is
+ * on file, so an attempt from last night can still be the last one, and a bare clock would read as today's. A caller must hand it a `now` that moves: a frozen
+ * one keeps calling the attempt today's after midnight.
  */
 export function watchdogClause(w: RunWatchdog | undefined, now: number, zone: string): string {
-  void now;
-
   if (w === undefined) return '';
   if (w.exhausted) return `watchdog: exhausted after ${w.attempts} — resume by hand`;
   if (!w.enabled) return 'watchdog: off — resume by hand';
@@ -121,7 +113,7 @@ export function watchdogClause(w: RunWatchdog | undefined, now: number, zone: st
   if (w.failing) return `watchdog: resume refused ${w.failures}× — resume by hand`;
   if (w.lastError !== null) return `watchdog: resume failed: ${w.lastError}`;
   if (w.attempts > 0) {
-    const clock = w.lastSpawnAt === null ? null : formatClock(w.lastSpawnAt, zone);
+    const clock = w.lastSpawnAt === null ? null : formatDatedClock(w.lastSpawnAt, now, zone);
     return clock === null ? `watchdog: attempt ${w.attempts}/${w.maxAttempts} spawned` : `watchdog: attempt ${w.attempts}/${w.maxAttempts} spawned ${clock}`;
   }
   return 'watchdog: waiting for next check';

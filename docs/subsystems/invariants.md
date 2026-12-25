@@ -674,7 +674,8 @@ stop's `requestedAt` and would retire it without a word. Where it differs: it th
 standing down on it and `abort` will already take the lease on the strength of it, so the refusal rides back in `abortRefused` naming the one command a person
 can run instead. A 5xx here would tell a caller the stop did not land when the half that matters did. The tracker queue sweep that runs between the two
 halves (the orchestrator:queued spec, §3.1) is a third outcome held to the same rule: a refused label removal — or one not confirmed within the sweep's
-5 s budget — adds its id to an optional `unqueueFailed` and the stop proceeds, because the label is advisory and the `--abort` session repeats the sweep.
+5 s budget — adds its id to an optional `unqueueFailed` and the stop proceeds, because the label is advisory and the `--abort` session repeats the sweep. When
+that session was refused nothing repeats it, so the board names the ids still carrying the label under the refusal (#883).
 
 **A stop cannot be withdrawn, so it asks first (bug-53).** The route's `cancel: true` was copied from pause's along with the rest of its shape, and the board
 drew it as a `Cancel stop` chip — but a pause is a REQUEST the run honours at the next boundary, so withdrawing it genuinely returns the run to where it was,
@@ -5218,10 +5219,16 @@ and at `--abort`. A pause keeps it: a paused run still plans those items.
 session would leave the whole queue labelled for that session — the opposite of what a stop says, which is that the plan is off. A dead driver reads nothing
 at all. The server holds the token and can read the run file's queue, so `AgentsService.stop` sweeps every never-claimed item itself, through the item writer
 (never `GithubClient` directly, so the per-item lock and the refusal mapping stay in `items/`), before the abort spawns. The sweep never fails the stop: the ids
-it could not clear come back in `StopResult.unqueueFailed`, and the spawned `--abort` sweeps again as the backstop — idempotent by the route's 404 rule. A
+it could not clear come back in `StopResult.unqueueFailed`, and the spawned `--abort` sweeps again as the backstop — idempotent by the route's 404 rule. With
+`abortRefused` set there is no such session, so `RunControls` names those ids to the person instead (#883). A
 `files` project has no writer, so its stop asks nothing. The sweep is held to a 5 s budget for the whole queue (`UNQUEUE_BUDGET_MS`, #708), because the abort
 spawns only after it and each removal is bounded only by the client's 10 s deadline: an id not confirmed in time — and every never-claimed id after it — is
 reported in `unqueueFailed` like a refused one, and the abandoned removal may still land, harmlessly, since a removal is idempotent.
+
+**What an absent `unqueueFailed` does not say.** It lists what the sweep asked about and could not confirm, so a missing list is not proof that every label is
+gone (#883). The claim swap ignores the result of its own `removeLabel`, because failing there would report a won claim as lost; when GitHub refuses that one
+call the claimed item keeps the label, and both this sweep and the driver's skip claimed items. A project with no item writer (unregistered, or a marker the
+server cannot use) is asked about nothing. The label is advisory, so either case leaves a wrong hint on a card and never blocks work.
 
 **Why stale is drawn, not hidden.** A crashed run, a run on another machine that died without its Stop, or a label added by hand all leave the label on the
 issue with no live run behind it. Hiding the strip then would make the board disagree with GitHub's own issue list, which still shows the label, and would

@@ -10,6 +10,7 @@ import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
 import { formatSpan, formatSpanCompact, itemQueueWaitMs } from '../../lib/run-time';
+import { isCrashed } from '../../lib/run-watchdog';
 import { RunControls } from '../RunControls';
 import type { RunControlsChange } from '../RunControls';
 import { Dot } from '../ui/Dot';
@@ -184,12 +185,17 @@ export function RunDetail({
   // already written — so `useNow(false, ...)` installs no interval at all and
   // this render stays a pure function of its props, matching every other
   // archived-row reading on this pane. bug-29 narrowed the gate from presence
-  // to freshness for COST rather than correctness: a stale live entry now
-  // exists where it used to be `null`, and every clock on this pane already
-  // freezes itself on a dead heartbeat (`runWallMs`, `runStageTotals`,
+  // to freshness for COST rather than correctness: every duration on this
+  // pane freezes itself on a dead heartbeat (`runWallMs`, `runStageTotals`,
   // `runClockMs`, all through `runIsLive`), so a 1s interval on a crashed run
   // would only repaint numbers that cannot move.
-  const now = useNow(live?.fresh === true, 1_000);
+  //
+  // A crashed run still gets a clock, once a minute (#883): its "last
+  // heartbeat" line names the day once that is not today, and "today" ends at
+  // midnight with no event. The durations stay still under it — the model
+  // measures them at `durationNow`, which holds a crashed run at its heartbeat.
+  const fresh = live?.fresh === true;
+  const now = useNow(fresh || (live !== null && isCrashed(live)), fresh ? 1_000 : 60_000);
 
   // Every header/summary reading this sheet draws — the three-tier precedence
   // the file header describes, the counts, the facts strip, the notes and the
@@ -202,6 +208,7 @@ export function RunDetail({
     rows,
     runLive,
     clock,
+    durationNow,
     liveFresh,
     merged,
     branched,
@@ -376,8 +383,8 @@ export function RunDetail({
         // narrow cell of a wrapping facts grid is not readable, and the
         // `status` fact says `crashed` in its chip either way, so the box
         // keeps the sentence and the fact keeps the word. The Live row carries
-        // the age; this line carries a fixed stamp, which is a fact that never
-        // goes stale — and no interval is installed for a crashed run.
+        // the age; this line carries a stamp that names its day when that is not
+        // today (#883), which the pane's once-a-minute clock keeps true past midnight.
         <div className="run-detail-crashed" data-testid="run-detail-crashed">
           {/* Null-tolerant, matching the facts above: a run whose `updatedAt`
               will not parse is exactly the run the server already reads as
@@ -714,7 +721,7 @@ export function RunDetail({
         <span className="run-detail-sub">queue wait excluded</span>
       </div>
       <div className="run-detail-rollup">
-        <StageBars totals={runStageTotals(source, now)} testId="run-detail-machine" />
+        <StageBars totals={runStageTotals(source, durationNow)} testId="run-detail-machine" />
       </div>
 
       {/* Attention sits LAST — the user's call on 2026-09-17, made while picking the wide layout, and a reversal of task-38's move of this block to the

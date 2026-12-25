@@ -1245,6 +1245,11 @@ button.rail-count { cursor: pointer }
    alerts. */
 .run-controls-note { flex: none; font-size: 12px; color: var(--ink2) }
 .run-controls-error { flex: none; font-size: 12px; color: var(--red) }
+/* A stopped run's branch holds sentences, not chips: the refusal, and the ids still labelled queued, which can be as many as the queue is long (#883). The
+   head's right column never shrinks, so unbounded they make one line as wide as all of them together and widen the page at 390 px — `.run-detail-remote`'s
+   problem (#233, below) and its answer: the cap sits on the text, and each sentence wraps inside it. */
+.run-controls-stopped { max-width: 20ch; justify-content: flex-end; text-align: right }
+.run-controls-stopped > * { flex: 0 1 auto; overflow-wrap: anywhere }
 
 /* §8.8's needs-you fade. The control arrives mid-read — the sweeper has given
    up and a person is the only path left — so it fades in over the slot its

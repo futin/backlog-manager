@@ -1,6 +1,6 @@
 import { unwrap } from './agents';
 import { sendJson } from './http';
-import { formatClock } from './run-time';
+import { formatDatedClock } from './run-time';
 import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
 /**
@@ -143,14 +143,15 @@ export const TICK_STRIP_CELLS = 12;
  * The strip beside a project's name (spec §4.7): its newest `TICK_STRIP_CELLS` ticks, oldest on the LEFT so a failing streak reads as a red run ending at
  * the right edge. `recent` arrives newest-first, so the slice takes from the front and the result is reversed. A project with three ticks draws three cells —
  * never padded with placeholders, because an empty cell would read as a tick that did nothing. `ok` and `failed` are the two outcomes the breaker reads;
- * anything else (`skipped`, `idle`, a value a future `tick.mjs` writes) is `other`. The title is the hover text: `<clock> · <kind> <id> · <outcome>`.
+ * anything else (`skipped`, `idle`, a value a future `tick.mjs` writes) is `other`. The title is the hover text: `<clock> · <kind> <id> · <outcome>`,
+ * the clock naming its day against `now` once it is not today's (#883): twelve ticks can span weeks.
  */
-export function tickStrip(p: TickProject, zone: string): { tone: 'ok' | 'failed' | 'other'; title: string }[] {
+export function tickStrip(p: TickProject, now: number, zone: string): { tone: 'ok' | 'failed' | 'other'; title: string }[] {
   return p.recent
     .slice(0, TICK_STRIP_CELLS)
     .reverse()
     .map((e) => ({
       tone: e.outcome === 'ok' ? 'ok' : e.outcome === 'failed' ? 'failed' : 'other',
-      title: `${formatClock(e.at, zone) ?? '—:—'} · ${e.kind} ${e.id} · ${e.outcome}`
+      title: `${formatDatedClock(e.at, now, zone) ?? '—:—'} · ${e.kind} ${e.id} · ${e.outcome}`
     }));
 }

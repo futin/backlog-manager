@@ -42,7 +42,9 @@ rows](invariants.md#a-source-row-is-drawn-only-while-a-registered-project-has-th
 
 A section that fails to render does not take the rail with it (#270). The lazy sections sit inside `SectionBoundary`
 (`client/src/components/SectionBoundary.tsx`), keyed by view (`files:board`, `github:settings`, `runs`, …) so a crash on one source page does not follow the
-reader to its sibling; it draws `this section failed to load` and a reload button in the well, and switching views clears it. Its common cause — a rebuild
+reader to its sibling; it draws `this section failed to load` and a reload button in the well, and switching views clears it. So does switching pages inside
+Runs, Jira or Settings, which share one view (#883): `App` hands the boundary the page on screen as `resetKey`, a prop and not a second React key, because a key
+would remount a healthy Jira section on every page switch and drop its open modal. Its common cause — a rebuild
 deleting the chunk an open tab asks for next — rarely gets that far: `installPreloadReload` (`client/src/lib/preload-reload.ts`, installed in `main.tsx`)
 answers Vite's `vite:preloadError` with one page reload, and a second failure within `RELOAD_GUARD_MS` of it (a timestamp in `sessionStorage`) is left to the
 boundary instead, so a chunk a reload cannot bring back never loops.
@@ -281,7 +283,9 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   its count, so the section earns the screen only when it has something in it. Selection is one run across both sheets: the first live run is selected on
   arrival, and with nothing live the newest History row is, so a reader lands on the current item's stage track with no second click. Every reading in the head,
   facts strip, notes and chip row is `runDetailModel` (`lib/run-detail.ts`, #271) — a pure function of the three tiers and one `now`, unit-tested without a
-  render. For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
+  render. The sheet's clock ticks each second for a fresh run, once a minute for a crashed one and not at all for a finished one; a crashed run needs it only
+  for `last heartbeat`, which names its day once midnight has passed (#883), and its durations stay held at the heartbeat (`crashedNow`, `lib/run-time.ts`).
+  For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
   and a line under the items says the ones the run has not claimed yet are not visible from here. A LOCAL run of a tracker project that has claimed nothing yet
   says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds all three derivations, and
   `hooks/useProjectSources.ts` reads the project sources once on mount.
@@ -300,14 +304,18 @@ live, so each landed watchdog status that is not `armed`, or that watches an id 
 hook's `refresh`). That is one extra read per 15 s while idle, and per 5 s only while an unknown id is watched. A run started from a terminal is therefore on
 the page within one idle poll with no focus event, and the same `GET /api/orchestrator/runs` arms the sweeper for it, which `GET /api/agents/watchdog` never
 does. The other readers of the payload — Board, Archive, GitHub › PRs, History — still learn of such a run on focus.
+The activity ledger names the day of an event that is not from today (`formatDatedClock`, #883), so the page's clock runs at a minute even while idle.
 The activity ledger is the last `WATCHDOG_EVENT_CAP` events, held in the API process's memory and emptied by a restart,
 which its subtitle says rather than buries.
 
 **Ticks** — the tick breaker's page (`TickMonitor`, `RunsMode` `'ticks'`), reached only through the rail's tree. It mounts `useTicks({ live: true })` — the one
-source, a 15 s poll while the page is open — and takes no props. Its `Policy in Settings ›` chip is still inert, where the Watchdog page's twin navigates since
-#588, since the threshold is edited in Settings and a Reset is the only write here. The last-24-hours figure (`ticksLast24h`) is the one reading that moves with
-no new payload, so the page's clock ticks at a minute; the policy figure reads `tick.json cannot be read — showing the default` when the server answers `source:
-"unreadable"`. A Projects sheet lists every project the server listed, halted first (`sortTickProjects`), each with a strip of its newest twelve ticks
+source, a 15 s poll while the page is open. Its `Policy in Settings ›` chip opens Runs › Settings, where the Backlog tick card is, through its one prop
+`onOpenTickSettings` (`RunsView` passes its own mode setter, #883), and is not drawn without the callback, like the Watchdog page's twin: the threshold is
+edited in Settings and a Reset is the only write here. Every stamp on the page — halted since, last tick, the caps line's `as of`, a strip cell's title, the
+ledger — goes through `formatDatedClock`, which adds the weekday or the date once a stamp is not from today. The last-24-hours figure (`ticksLast24h`) is the
+one reading that moves with no new payload, so the page's clock ticks at a minute; the policy figure reads `tick.json cannot be read — showing the default` when
+the server answers
+`source: "unreadable"`. A Projects sheet lists every project the server listed, halted first (`sortTickProjects`), each with a strip of its newest twelve ticks
 (`tickStrip`), and a `Reset` button on a halted row. `streak`, `halted` and `haltedSince` arrive derived by the server (the rule is
 `server/src/tick/tick-breaker.util.ts`, never recomputed in the browser), so a row prints a verdict rather than computing one. Reset is guarded twice, both in
 the component: a ref-held in-flight set closes the button before the first POST settles, and each refusal is kept per project root from that call's own answer
@@ -609,7 +617,8 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   (the archive-refresh signal), `scopeRuns` (range before project, the starting placeholders filtered by project only, the split after filtering),
   `windowHistory` (task-16's window, History alone) and `pickSelected` — pinned directly by `test/runs/runs-list.test.ts`; `RunsView` is the one consumer.
 - `lib/time-zone.ts` (#241) — the one home of wall-clock and calendar math: `zonedParts`, `startOfZonedDay`, `zonedDayStart` (a calendar date's first
-  instant, DST and midnight-skipping days included), `formatZonedClock`, `browserTimeZone` and `timeZoneOptions`, every one taking the zone as an argument.
+  instant, DST and midnight-skipping days included), `formatZonedClock`, `zonedDayClock`, `withinZonedWeek`, `zonedDatedClock` (a clock that names its day when
+  that is not today: `09:12`, `Mon 09:12`, `12 oct 09:12`), `browserTimeZone` and `timeZoneOptions`, every one taking the zone as an argument.
   `run-time`, `run-stats`, `run-range`, `runs-list`, `run-detail`, `run-watchdog`, `tracker`, `dashboards`, `item-age`, `item-month` and `jira` read dates
   through it and take `zone` as a required parameter, never a default — so a caller cannot fall back to the browser's zone by forgetting it.
   `test/guards/time-zone-guard.test.ts` reads every other client source for a `Date`'s local getters and setters and the locale date/time formatters.
