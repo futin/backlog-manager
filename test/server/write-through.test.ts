@@ -18,14 +18,14 @@ function deferred(): { promise: Promise<void>; resolve(): void; reject(e: Error)
   return { promise, resolve, reject };
 }
 
-function harness(opts: { upsert?: (items: Doc[]) => Promise<void>; remove?: (keys: string[]) => Promise<void> } = {}) {
+function harness(opts: { upsert?: (items: Doc[], timeoutMS?: number) => Promise<void>; remove?: (keys: string[]) => Promise<void> } = {}) {
   const upserts: Doc[][] = [];
   const removes: string[][] = [];
   const wt = new WriteThrough<Doc>({
     key: (d) => d.id,
-    upsert: async (items) => {
+    upsert: async (items, timeoutMS) => {
       upserts.push(items);
-      await opts.upsert?.(items);
+      await opts.upsert?.(items, timeoutMS);
     },
     remove: async (keys) => {
       removes.push(keys);
@@ -376,5 +376,108 @@ describe('WriteThrough overlapping flights', () => {
     await wt.flush();
     expect(wt.dirtyCount()).toBe(0);
     expect(upserts.at(-1)).toEqual([{ id: 'a', v: 2 }]);
+  });
+});
+
+describe('WriteThrough.resend (#879)', () => {
+  it('sends the whole state again with its own limit, and only its batches carry it', async () => {
+    const limits: Array<number | undefined> = [];
+    const { wt, upserts } = harness({ upsert: async (_items, timeoutMS) => void limits.push(timeoutMS) });
+    const state = [{ id: 'a', v: 1 }, { id: 'b', v: 1 }];
+    wt.sync(state);
+    await wt.flush();
+    await wt.resend(state, 60_000);
+    wt.sync([{ id: 'a', v: 2 }, { id: 'b', v: 1 }]);
+    await wt.flush();
+    expect(upserts).toEqual([state, state, [{ id: 'a', v: 2 }]]);
+    expect(limits).toEqual([undefined, 60_000, undefined]);
+  });
+
+  it('rejects when the batch fails, keeps every item dirty, and the next live write is back on the ordinary limit', async () => {
+    const limits: Array<number | undefined> = [];
+    let fail = true;
+    const { wt } = harness({
+      upsert: async (_items, timeoutMS) => {
+        limits.push(timeoutMS);
+        if (fail) throw new Error('boom');
+      }
+    });
+    await expect(wt.resend([{ id: 'a', v: 1 }], 60_000)).rejects.toThrow('boom');
+    expect(wt.dirtyCount()).toBe(1);
+    fail = false;
+    await wt.flush();
+    expect(limits).toEqual([60_000, undefined]);
+    expect(wt.dirtyCount()).toBe(0);
+    wt.dispose();
+  });
+
+  // Mongo can hold a document memory has dropped even after the loss: it was written to the new, empty volume before the resend, and its remove failed.
+  it.each([
+    ['nothing is left in memory', []],
+    ['other items are left in memory', [{ id: 'b', v: 1 }]]
+  ])('sends a remove still owed when %s', async (_what, left: Doc[]) => {
+    let fail = true;
+    const { wt, upserts, removes } = harness({
+      remove: async () => {
+        if (fail) throw new Error('boom');
+      }
+    });
+    wt.sync([{ id: 'a', v: 1 }, ...left]);
+    await wt.flush();
+    wt.sync(left);
+    await expect(wt.flush()).rejects.toThrow('boom');
+    // The first resend meets the same failure, so it must reject (the repair records nothing) and still owe the remove to the second.
+    await expect(wt.resend(left, 60_000)).rejects.toThrow('boom');
+    expect(wt.dirtyCount()).toBe(1);
+    fail = false;
+    await wt.resend(left, 60_000);
+    expect(removes).toEqual([['a'], ['a'], ['a']]);
+    expect(upserts.slice(1)).toEqual(left.length > 0 ? [left, left] : []);
+    expect(wt.dirtyCount()).toBe(0);
+  });
+
+  it('sends nothing when memory is empty and no remove is owed', async () => {
+    const { wt, upserts, removes } = harness();
+    wt.sync([{ id: 'a', v: 1 }]);
+    await wt.flush();
+    wt.sync([]);
+    await wt.flush();
+    await wt.resend([], 60_000);
+    expect(upserts).toHaveLength(1);
+    expect(removes).toEqual([['a']]);
+  });
+
+  it('a live change synced while the resend is in flight goes out on the ordinary limit', async () => {
+    const limits: Array<number | undefined> = [];
+    const gate = deferred();
+    const { wt, upserts } = harness({
+      upsert: async (_items, timeoutMS) => {
+        limits.push(timeoutMS);
+        if (limits.length === 1) await gate.promise;
+      }
+    });
+    const done = wt.resend([{ id: 'a', v: 1 }], 60_000);
+    wt.sync([{ id: 'a', v: 2 }]);
+    gate.resolve();
+    await done;
+    expect(upserts).toEqual([[{ id: 'a', v: 1 }], [{ id: 'a', v: 2 }]]);
+    expect(limits).toEqual([60_000, undefined]);
+  });
+
+  it('a resend that begins during a live flight still gives its own batch the longer limit', async () => {
+    const limits: Array<number | undefined> = [];
+    const gate = deferred();
+    const { wt, upserts } = harness({
+      upsert: async (_items, timeoutMS) => {
+        limits.push(timeoutMS);
+        if (limits.length === 1) await gate.promise;
+      }
+    });
+    wt.sync([{ id: 'a', v: 1 }]);
+    const done = wt.resend([{ id: 'a', v: 1 }, { id: 'b', v: 1 }], 60_000);
+    gate.resolve();
+    await done;
+    expect(upserts).toEqual([[{ id: 'a', v: 1 }], [{ id: 'b', v: 1 }]]);
+    expect(limits).toEqual([undefined, 60_000]);
   });
 });

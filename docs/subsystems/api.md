@@ -701,11 +701,21 @@ once, fails on a Mongo-down boot and never retries; `MigrationService` builds ev
 event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
 
+**How long an operation may take.** `MONGO_CONNECT_OPTIONS` also sets `timeoutMS: 5000`, the limit for one whole operation with server selection and the driver's
+own retry inside it, so a Mongo that is connected but answers nothing costs a request five seconds and then the 503, not the 42 seconds measured without it (#879;
+`socketTimeoutMS` alone still took 33). A write that ran out of time may have landed, as after any lost connection. `MigrationService`'s long work carries
+`MIGRATION_TIMEOUT_MS` (60 s) instead: each `createCollection` and index build, the import transaction as a whole, and each bulk write of a tier-1 resend, which
+gets it through `resync(timeoutMS)`. Mongoose drops a `timeoutMS` handed to `createIndexes`, so that one rides on every index's own options. The transaction of
+`writeSkillOrder` keeps the five seconds, but the driver gives the abort that follows a timeout a fresh five, so its 503 can take about ten. Inside a
+transaction a `bulkWrite` or an `insertMany` throws `MongoInvalidArgumentError` before it is sent, because the driver copies the connection's limit into it and
+then refuses the pair, so a transaction here writes one document per call.
+
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
 settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
 unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
 A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
-unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable too, never a 500, and so does an operation that ran out of time (`MongoOperationTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk
+write wraps it in). `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's
@@ -733,9 +743,12 @@ retry re-reads the file. A refused store arms none. **A connected pass also repa
 its data while the server ran (a volume removed under a live container), and `connected` alone never re-imports a store that already settled (#757). A tier-2
 store goes un-ready before the pass rebuilds any index (#807), so nothing reads or writes the empty database meanwhile, and is imported again through steps
 2–4 above; after the index build, a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
-store's write-through and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the same
-retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails skips the repair for that pass. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
-`registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
+store's write-through, together with any remove the write-through still owes (a document can reach the new volume before the resend and be dropped from memory
+with its remove failing), and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the
+same retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails touches no store, whatever the
+error, and arms that same retry pass, which reads them again (#879); so does an index build that failed with every store ready. The import never deletes a file,
+and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`, `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as
+the import's source seam only.
 
 **The stores.**
 

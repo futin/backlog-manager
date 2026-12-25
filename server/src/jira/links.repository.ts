@@ -33,7 +33,7 @@ export interface LoadedLinks {
 export interface LinksMemory {
   fill(state: LoadedLinks): void;
   clear(): void;
-  resync(): Promise<void>;
+  resync(timeoutMS?: number): Promise<void>;
 }
 
 /** One (key, session) as a single string: the write-through's key and the id `removeLinks` takes back apart. */
@@ -73,7 +73,7 @@ export class JiraLinksRepository implements OnModuleInit {
       parse: parseLinksFile,
       write: (raw, session) => this.importFile(placeLinksFile(raw, jiraLinksFile()), session),
       load: async () => this.memory?.fill(await this.loadAll()),
-      resync: async () => this.memory?.resync(),
+      resync: async (timeoutMS) => this.memory?.resync(timeoutMS),
       clearMemory: () => this.memory?.clear(),
       models: () => [this.links, this.pairs]
     });
@@ -104,11 +104,12 @@ export class JiraLinksRepository implements OnModuleInit {
     return { links, suppressed: pairsOf('suppressed'), neverLink: pairsOf('neverLink') };
   }
 
-  async upsertLinks(items: JiraLink[]): Promise<void> {
+  /** `timeoutMS`, here and in `upsertPairs`: a resend's own limit (`StoreImporter.resync`); a live write leaves it out and keeps the connection's. */
+  async upsertLinks(items: JiraLink[], timeoutMS?: number): Promise<void> {
     if (items.length === 0) return;
     await this.links.bulkWrite(
       items.map((l) => ({ replaceOne: { filter: { key: l.key, sessionId: l.sessionId }, replacement: l, upsert: true } })),
-      { ordered: false }
+      { ordered: false, timeoutMS }
     );
   }
 
@@ -118,11 +119,11 @@ export class JiraLinksRepository implements OnModuleInit {
     await this.links.deleteMany({ $or: ids.map(splitId) });
   }
 
-  async upsertPairs(kind: JiraPairKind, items: SeqPair[]): Promise<void> {
+  async upsertPairs(kind: JiraPairKind, items: SeqPair[], timeoutMS?: number): Promise<void> {
     if (items.length === 0) return;
     await this.pairs.bulkWrite(
       items.map((p) => ({ replaceOne: { filter: { kind, key: p.key, sessionId: p.sessionId }, replacement: { kind, ...p }, upsert: true } })),
-      { ordered: false }
+      { ordered: false, timeoutMS }
     );
   }
 
@@ -131,24 +132,15 @@ export class JiraLinksRepository implements OnModuleInit {
     await this.pairs.deleteMany({ kind, $or: ids.map(splitId) });
   }
 
+  /** One document per call, not a `bulkWrite`: the driver refuses one inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`). */
   private async importFile(raw: ParsedLinksFile, session: ClientSession): Promise<{ imported: number; unplaced: number }> {
-    let imported = 0;
-    if (raw.links.length > 0) {
-      await this.links.bulkWrite(
-        raw.links.map((l) => ({ replaceOne: { filter: { key: l.key, sessionId: l.sessionId }, replacement: l, upsert: true } })),
-        { session, ordered: false }
-      );
-      imported += raw.links.length;
-    }
+    const opts = { upsert: true, session };
+    for (const l of raw.links) await this.links.replaceOne({ key: l.key, sessionId: l.sessionId }, l, opts);
+    let imported = raw.links.length;
     for (const kind of ['suppressed', 'neverLink'] as const) {
-      const list = raw[kind];
-      if (list.length === 0) continue;
       // `seq` is the file's array index: the order the lists' "oldest out" cap has always worked on.
-      await this.pairs.bulkWrite(
-        list.map((p, seq) => ({ replaceOne: { filter: { kind, key: p.key, sessionId: p.sessionId }, replacement: { kind, ...p, seq }, upsert: true } })),
-        { session, ordered: false }
-      );
-      imported += list.length;
+      for (const [seq, p] of raw[kind].entries()) await this.pairs.replaceOne({ kind, key: p.key, sessionId: p.sessionId }, { kind, ...p, seq }, opts);
+      imported += raw[kind].length;
     }
     return { imported, unplaced: await recordUnplaced(this.connection, 'jira-links', raw.unplaced, session) };
   }
