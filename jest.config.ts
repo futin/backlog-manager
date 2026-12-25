@@ -1,3 +1,5 @@
+import { availableParallelism } from 'node:os';
+
 import type { Config } from 'jest';
 
 const config: Config = {
@@ -34,6 +36,12 @@ const config: Config = {
   // the suite leaked every fixture into `/tmp` until the tmpfs ran out of inodes (#243, `test/helpers/tmp-root.ts`).
   globalTeardown: '<rootDir>/test/helpers/global-teardown.ts',
   testTimeout: 30_000,
+  // Jest's default is one worker per core minus one, 15 on a 16-core machine, and each worker holds ts-jest plus a Nest app or jsdom in many suites.
+  // audit-manager's suite on that default used up all RAM and swap of a 15.6 GB WSL machine and froze it. Four at most; a machine with fewer cores keeps
+  // Jest's own default.
+  maxWorkers: Math.min(4, Math.max(1, availableParallelism() - 1)),
+  // A worker's memory grows from suite to suite, so one that is over this when it finishes a suite is restarted.
+  workerIdleMemoryLimit: '1GB',
   // marked ships ESM-only (package.json "type": "module", no cjs entry), but
   // ts-jest compiles this repo's own code to CommonJS, so a plain `require`
   // of the package hits its .esm.js file and Jest chokes on the bare `export`
