@@ -4183,8 +4183,9 @@ missing until the next restart, with access `ok` and a fresh age. A mark says "t
 rule is not "unless cold": a cold read that failed part-way has already set a mark, and a write before the retry must not push it past the unread pages.
 
 **A deletion is invisible to that stream, so every claimed issue is reconciled on its own (bug-55).** `since` returns what was created or edited, and a
-deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covered the one deletion the protocol makes — a loser removing
-its own claim — but only on the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
+deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covers the only deletion the protocol makes — a `claim` call
+removing the comment it posted itself, a race loser's or, since #866, one whose second list and release both failed — but only on
+the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
 both times the loser's deleted claim stayed in the WINNER's cache as a `running`, `fresh` remote run, an `executing` card and the answer `GET /api/items/claim`
 gave, until the process restarted. Each tick now re-reads the comments of every issue the cache holds an unreleased claim on — conditionally, so a quiet held
 issue is a budget-free `304`, and not at all when nothing is held — and a cached comment on that issue the list does not carry is dropped, unless it is younger
@@ -4946,6 +4947,22 @@ released, so every later claimant lost to a session that had already given up, f
 edits `released: { reason: 'lost' }` into it; and when that fails too the cache keeps it, because GitHub does. `newestClaim` skips a `lost` claim: its counters
 are the seed it was posted with, and as the highest id it would hide everything the winner billed afterwards.
 
+**A claimant whose second list fails releases its comment as `lost` too (#866).** It does not know whether it won, and its caller is told it holds nothing. The
+comment used to stay live on purpose, on the argument that fifteen minutes of self-healing beats a delete that can be wrong — but for those fifteen minutes
+every session that asked for the item lost to one that had given up. The release answers both: the record stays, and nobody is blocked. It covers every failed
+second read (a 5xx, a limit, an unreadable page, a claimant whose write access could not be checked). When the edit fails the comment is deleted instead: a
+missing record costs less than a live claim nobody holds.
+
+**When GitHub takes neither, the claim stays live, and the refusal says so (#866).** A rate limit refuses the list, the edit and the delete alike, and then this
+server has nothing left to send: the next claimant loses to that comment until `CLAIM_STALE_MS` after it was posted. No retry is kept for later, because the
+limit's reset can be further away than the stale window that ends the claim anyway, and a retry held in memory dies with the process. So the sentence the caller
+gets names the comment, the session it reads as held by and the time it goes stale. That session is its holder, so its own `release` clears it sooner.
+
+**A comment list that could not be read is not an empty one (#866).** The reconcile deletes what a list lacks and the claim protocol decides from what it lacks,
+so both used to turn an unreadable `200` into "no comments": a live claim left the cache, and `claim` could have won an item somebody held. The reconcile now
+skips the issue for that tick, and `allComments` refuses with `upstream`. `GithubClient.list` hides such a page from both already (#865); the two checks stand
+beside the decisions they protect, and `test/guards/unread-list.test.ts` fails when either goes or a third loop is written the old way.
+
 **Who may release: the holder always, the RUN that owns the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is
 dead.** The last clause is the same rule seen from the other side. A
 dead claim is not somebody's property, and requiring the original session to come back and clear it would wedge an issue on the crash of a process that is
@@ -5287,7 +5304,8 @@ and its counters are carried forward by the ordinary seed. Three things this is 
 
 - it never drops the caller's own comment, which carries the same `runId` and would otherwise take itself out of the race;
 - it never matches a claim with **no `run`** — a hand `backlog.mjs start` is somebody working the item at a terminal, and a run has no standing to evict them;
-- it never deletes. The only thing this protocol ever deletes is a loser's own comment, seconds after posting it.
+- it never deletes. The protocol only ever deletes a comment the same `claim` call posted seconds earlier: a race loser's, or one whose second list failed and
+  whose release as `lost` failed after it (#866). So a comment that is gone does not prove its session lost a race.
 
 ### Ids, and the outcome file
 

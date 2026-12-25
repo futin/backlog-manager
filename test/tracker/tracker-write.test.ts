@@ -1049,7 +1049,8 @@ describe('claim', () => {
   });
 
   /* Lowest LIVE comment id wins — posted first. The loser deletes its own
-     comment, which is the one thing this protocol ever deletes. */
+     comment: this protocol only ever deletes one the same call posted. (The
+     other such delete, #866, is in `tracker-claim.test.ts`.) */
   it('loses to an older live claim, deletes its own comment and names the holder', async () => {
     gh.issue();
     gh.claim(record({ session: 'A' }), 31, 100);
@@ -1951,8 +1952,8 @@ describe('claim.run', () => {
 
     expect(res.body.holder.session).toBe('A');
     expect(claimIn(100)?.released).toBeUndefined();
-    // The loser deletes its OWN comment, which is the one thing this protocol
-    // ever deletes.
+    // The loser deletes its OWN comment: this protocol only ever deletes one
+    // the same call posted, never another session's.
     expect(gh.comments.has(101)).toBe(false);
   });
 

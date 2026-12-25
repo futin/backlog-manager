@@ -1,3 +1,9 @@
+import { rmSync } from 'node:fs';
+import type { INestApplication } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+
 import {
   CLAIM_HEARTBEAT_SKEW_MS,
   claimsFor,
@@ -13,7 +19,17 @@ import {
 } from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord } from '../../shared/types';
-import type { GithubComment } from '../../server/src/tracker/github.client';
+import { DatabaseModule } from '../../server/src/database/database.module';
+import { ItemsModule } from '../../server/src/items/items.module';
+import { GithubSource } from '../../server/src/items/sources/github.source';
+import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { GithubClient, type GithubComment } from '../../server/src/tracker/github.client';
+import { TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
+import { listenLoopback } from '../helpers/app';
+import { FakeGithub, FAKE_REPO, UNREADABLE_BODIES, UNREADABLE_PAGES } from '../helpers/github';
+import { readyStore } from '../helpers/mongo';
+import { makeProject, makeRegistry } from '../helpers/store';
 
 /**
  * The claim protocol's readable half (task-46, spec §6.3), one case per row.
@@ -23,6 +39,10 @@ import type { GithubComment } from '../../server/src/tracker/github.client';
  * in the middle, and a suite that could only drive it through that sequence
  * would have no way to state "exactly `CLAIM_STALE_MS` old is dead" as a case.
  * Here it is one line.
+ *
+ * The last describe is the exception (#866): what the protocol does when the
+ * comments it decides from cannot be read. That is a fact about the network
+ * half, so it runs the write routes over the in-memory GitHub.
  */
 
 const NOW = Date.parse('2026-09-18T12:00:00.000Z');
@@ -285,8 +305,8 @@ describe('newestClaim and winner', () => {
     expect(newestClaim(claims)?.commentId).toBe(40);
   });
 
-  /* A `lost` claim is a race loser's comment whose delete failed (#807): its counters are a copy of the seed it was posted with, so as the newest it would
-     hide everything the winner billed after it. */
+  /* A `lost` claim is a race loser's comment whose delete failed (#807), or one whose call could not read the second list (#866): its counters are a copy of
+     the seed it was posted with, so as the newest it would hide everything the winner billed after it. */
   it('skips a claim released as lost, however new', () => {
     const lost = { commentId: 41, record: record({ released: { at: '2026-09-18T11:00:00Z', reason: 'lost', by: 'B' } }) };
     expect(newestClaim([{ commentId: 40, record: record() }, lost])?.commentId).toBe(40);
@@ -402,5 +422,214 @@ describe('writerLogins (#595)', () => {
       { author_association: 'MEMBER', user: null }
     ]);
     expect([...logins].sort()).toEqual(['c', 'm']);
+  });
+});
+
+/**
+ * An unread comment list is not an empty one (#866). A live claim on the page nobody could read is invisible, so a `claim` that went on would win an item
+ * somebody holds, and a `release` or a `heartbeat` would report the caller's own claim as gone. All three read through `allComments`, and all three refuse.
+ *
+ * `UNREADABLE_BODIES` is what the wire carries, where the client answers `status: 0` (#865); `UNREADABLE_PAGES` is the same page handed over as a `200`,
+ * which is what pins `allComments`' own check.
+ */
+describe('the write routes when the comment list cannot be read (#866)', () => {
+  const env = { ...process.env };
+  const UNREAD = 'the comments of #31 could not be read';
+  let app: INestApplication;
+  let gh: FakeGithub;
+  let project: string;
+
+  /** A live claim, heartbeat now, so nothing here turns on staleness. */
+  const live = (session: string): ClaimRecord => record({ session, at: new Date(Date.now() - 60_000).toISOString(), heartbeat: new Date().toISOString() });
+  const post = (route: string, body: Record<string, unknown>): request.Test =>
+    request(app.getHttpServer())
+      .post(`/api/items/${route}`)
+      .send({ project, id: '#31', ...body });
+  const claimIn = (id: number): ClaimRecord | null => parseClaim(gh.comments.get(id) as never, NO_WRITERS);
+  const writes = (): string[] => gh.calls.filter((c) => c.method !== 'GET').map((c) => c.method);
+
+  beforeEach(async () => {
+    process.env[GITHUB_TOKEN_ENV] = 'ghp_bug866ClaimSentinel';
+    gh = new FakeGithub();
+    gh.issue({ number: 31, title: 'contested' });
+    project = makeProject('gamma', [], JSON.stringify({ kind: 'github', repo: FAKE_REPO }));
+    const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
+      .overrideProvider(REGISTRY_FILE)
+      .useValue(makeRegistry([{ name: 'gamma', path: project }]))
+      .overrideProvider(GithubClient)
+      .useValue(new GithubClient(gh.fetch))
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    await listenLoopback(app);
+    await readyStore(app, 'tracker-sync');
+    app.get(GithubSource).settleMs = 0;
+    // One sweep and no successor, then a clean log: every call recorded from here is the case's own.
+    await app.get(TrackerPollerService).tick();
+    app.get(TrackerPollerService).disarm();
+    gh.calls.length = 0;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await app.close();
+    process.env = { ...env };
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  it.each(UNREADABLE_BODIES)('claim refuses with a 502 and posts nothing when the first list %s', async (_name, body) => {
+    gh.claim(live('holder'), 31, 100);
+    gh.failNext = { fragment: '/issues/31/comments', status: 200, ...body };
+
+    await post('claim', { session: 'late', phase: 'execute' }).expect(502);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each(UNREADABLE_PAGES)('claim refuses with a 502, says whose comments, and posts nothing when the first list carries %s', async (_name, page) => {
+    gh.claim(live('holder'), 31, 100);
+    jest.spyOn(app.get(GithubClient), 'issueComments').mockResolvedValueOnce(page);
+
+    const res = await post('claim', { session: 'late', phase: 'execute' }).expect(502);
+    expect(res.body.error).toContain(UNREAD);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each(UNREADABLE_PAGES)('claim refuses when page 1 reads and page 2 carries %s', async (_name, page) => {
+    gh.claim(live('holder'), 31, 100);
+    gh.claim(record({ session: 'done', released: { at: '2026-09-18T12:01:00.000Z', reason: 'stopped', by: 'done' } }), 31, 90);
+    gh.pageSize = 1;
+    jest.spyOn(app.get(GithubClient), 'page').mockResolvedValueOnce(page as never);
+
+    const res = await post('claim', { session: 'late', phase: 'execute' }).expect(502);
+    expect(res.body.error).toContain(UNREAD);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each(UNREADABLE_PAGES)('claim releases its own comment as lost when the second list carries %s, so no live claim stays behind', async (_name, page) => {
+    const client = app.get(GithubClient);
+    const real = client.issueComments.bind(client);
+    jest.spyOn(client, 'issueComments').mockImplementationOnce(real).mockResolvedValueOnce(page);
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    expect(res.body.error).toContain(UNREAD);
+    expect(writes()).toEqual(['POST', 'PATCH']);
+    const [id] = [...gh.comments.keys()];
+    expect(claimIn(id)?.released).toMatchObject({ reason: 'lost', by: 'first' });
+    // The cache says the same, so this board does not draw the item as held either.
+    const cached = [...app.get(TrackerPollerService).comments(FAKE_REPO)].find((c) => c.id === id);
+    expect(parseClaim(cached!, NO_WRITERS)?.released?.reason).toBe('lost');
+
+    // And the item is free: the next session takes it without waiting out the stale window.
+    await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
+  /** Any failed second read, not only an unreadable one: the caller is told it holds nothing, whatever the reason. */
+  it('claim releases its own comment when the second list is a 502', async () => {
+    const client = app.get(GithubClient);
+    const real = client.issueComments.bind(client);
+    jest
+      .spyOn(client, 'issueComments')
+      .mockImplementationOnce(real)
+      .mockImplementationOnce((repo, number, opts) => {
+        gh.failNext = { fragment: '/issues/31/comments', status: 502 };
+        return real(repo, number, opts);
+      });
+
+    await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    const [id] = [...gh.comments.keys()];
+    expect(claimIn(id)?.released?.reason).toBe('lost');
+  });
+
+  /** The second list fails, and each of `methods` is answered as given on the comment this call posted, in the order the calls are made. */
+  const failSecondListAnd = (...methods: { method: 'PATCH' | 'DELETE'; status: number; headers?: Record<string, string>; breaksOff?: true }[]): void => {
+    const client = app.get(GithubClient);
+    const list = client.issueComments.bind(client);
+    const edit = client.updateComment.bind(client);
+    const remove = client.deleteComment.bind(client);
+    const arm = (method: string): void => {
+      const f = methods.find((m) => m.method === method);
+      if (f !== undefined) gh.failNext = { fragment: '/issues/comments/', ...f };
+    };
+    jest
+      .spyOn(client, 'issueComments')
+      .mockImplementationOnce(list)
+      .mockImplementationOnce((...args) => {
+        gh.failNext = { fragment: '/issues/31/comments', status: 502, message: 'second list broke' };
+        return list(...args);
+      });
+    jest.spyOn(client, 'updateComment').mockImplementationOnce((...args) => {
+      arm('PATCH');
+      return edit(...args);
+    });
+    jest.spyOn(client, 'deleteComment').mockImplementationOnce((...args) => {
+      arm('DELETE');
+      return remove(...args);
+    });
+  };
+  const cachedIds = (): number[] => [...app.get(TrackerPollerService).comments(FAKE_REPO)].map((c) => c.id);
+
+  it('claim deletes its own comment when the second list and the release both fail, so the item is free at once', async () => {
+    failSecondListAnd({ method: 'PATCH', status: 502 });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    // Nothing is left behind, so the refusal is the second list's own and says nothing more.
+    expect(res.body.error).toBe('second list broke');
+    expect(writes()).toEqual(['POST', 'PATCH', 'DELETE']);
+    expect(gh.comments.size).toBe(0);
+    expect(cachedIds()).toEqual([]);
+
+    await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
+  /* A PATCH answered 200 has landed whatever its body looks like, so a delete after it would throw away the record it had just written. */
+  it('claim deletes nothing when the release answers 200 with a body that breaks off', async () => {
+    failSecondListAnd({ method: 'PATCH', status: 200, breaksOff: true });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    expect(res.body.error).toBe('second list broke');
+    expect(writes()).toEqual(['POST', 'PATCH']);
+    expect(gh.comments.size).toBe(1);
+  });
+
+  /* GitHub refusing every write leaves nothing to send. What is left is a claim that still blocks the item, and the refusal has to say so: which comment, whose
+     session, until when — and the one way to clear it sooner, which the end of this case takes. */
+  it('claim names the comment it could not take back when the release and the delete both fail', async () => {
+    const limited = { status: 403, headers: { 'retry-after': '60' } };
+    failSecondListAnd({ method: 'PATCH', ...limited }, { method: 'DELETE', ...limited });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    expect(writes()).toEqual(['POST', 'PATCH', 'DELETE']);
+    const [id] = [...gh.comments.keys()];
+    const left = claimIn(id)!;
+    expect(left.released).toBeUndefined();
+    expect(cachedIds()).toEqual([id]);
+    const until = new Date(Date.parse(left.heartbeat) + CLAIM_STALE_MS).toISOString();
+    expect(res.body.error).toBe(
+      `second list broke — and GitHub confirmed neither the release nor the deletion of claim comment ${id}, which this call posted: ` +
+        `#31 can read as held by session first until ${until}, unless that session releases it sooner`
+    );
+
+    // True as said: the item is blocked, and the session named is the one that can free it.
+    const blocked = await post('claim', { session: 'second', phase: 'execute' }).expect(409);
+    expect(blocked.body.holder).toMatchObject({ session: 'first', commentId: id });
+    await post('release', { session: 'first', commentId: id, reason: 'stopped' }).expect(201);
+    await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
+  it.each(UNREADABLE_PAGES)('heartbeat and release refuse and edit nothing when the list carries %s', async (_name, page) => {
+    gh.claim(live('holder'), 31, 100);
+    const before = gh.comments.get(100)!.body;
+    const read = jest.spyOn(app.get(GithubClient), 'issueComments');
+
+    for (const [route, body] of [
+      ['heartbeat', { session: 'holder' }],
+      ['release', { session: 'holder', reason: 'stopped' }]
+    ] as const) {
+      read.mockResolvedValueOnce(page);
+      const res = await post(route, { commentId: 100, ...body }).expect(502);
+      expect(res.body.error).toContain(UNREAD);
+    }
+    expect(writes()).toEqual([]);
+    expect(gh.comments.get(100)!.body).toBe(before);
   });
 });

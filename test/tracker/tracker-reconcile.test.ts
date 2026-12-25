@@ -13,7 +13,7 @@ import { GithubClient } from '../../server/src/tracker/github.client';
 import { RECONCILE_GRACE_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { renderClaim } from '../../server/src/tracker/claim';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
-import { FakeGithub, FAKE_REPO } from '../helpers/github';
+import { FakeGithub, FAKE_REPO, UNREADABLE_BODIES, UNREADABLE_PAGES } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
@@ -24,12 +24,13 @@ import type { ClaimRecord, ClaimResult, ClaimRun, ItemsIndex } from '../../share
  *
  * The poller's repository-wide comment read is incremental — `since` plus an
  * ETag — and a deleted comment is simply never mentioned again by any later
- * response. `forgetComment` closes that hole for the one deletion this process
- * makes itself, a claim that lost the race seconds after posting it. A loser on
- * the OTHER machine is deleted by that machine's server, so on this one it sat
- * in the cache for good: a phantom remote run in `GET /api/orchestrator/runs`,
- * an `executing` card on the board, and the answer `GET /api/items/claim` gave
- * — observed live on 2026-09-22, twice, once per lost race.
+ * response. `forgetComment` closes that hole for the deletions this process
+ * makes itself: a claim it posted seconds earlier that lost the race, or whose
+ * second list and release both failed (#866). A loser on the OTHER machine is
+ * deleted by that machine's server, so on this one it sat in the cache
+ * for good: a phantom remote run in `GET /api/orchestrator/runs`, an `executing`
+ * card on the board, and the answer `GET /api/items/claim` gave — observed live
+ * on 2026-09-22, twice, once per lost race.
  *
  * The fix re-reads, once per tick, the comments of every issue the cache holds
  * an UNRELEASED claim on, and lets that list be the truth for that issue. Every
@@ -313,6 +314,90 @@ describe('failures', () => {
 
     expect(cachedIds()).toEqual([]);
     expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
+  });
+});
+
+/**
+ * A `200` whose list cannot be read says nothing about which comments exist (#866). It used to count as an empty, complete one, so every comment on the
+ * issue older than the grace was deleted — a live claim included — and the board showed an item a session was working on as free.
+ *
+ * Two layers, two groups of cases: what the wire carries, where the client's own check (#865) answers `status: 0`, and the same page handed to the poller
+ * as a `200`, which is what pins the reconcile's check beside its delete.
+ */
+describe('a 200 whose comment list cannot be read', () => {
+  async function holderOf(id: string): Promise<string | undefined> {
+    const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+    return (res.body as ItemsIndex).items.find((i) => i.id === id)?.holder?.session;
+  }
+
+  /** The next per-issue read in the client's place, and only that one. */
+  function nextIssueRead(page: (typeof UNREADABLE_PAGES)[number][1]): jest.SpyInstance {
+    return jest.spyOn(app.get(GithubClient), 'issueComments').mockResolvedValueOnce(page);
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each(UNREADABLE_BODIES)('keeps a live claim in the cache, and the row still names its holder, when the body %s', async (_name, body) => {
+    await sweep();
+    gh.failNext = { fragment: '/issues/5/comments', status: 200, headers: { etag: '"unreadable"' }, ...body };
+    await sweep();
+
+    expect(gh.failNext).toBeNull();
+    expect(cachedIds()).toEqual([100, 200]);
+    expect(await holderOf('#5')).toBe('mac-driver');
+  });
+
+  it.each(UNREADABLE_PAGES)('keeps a live claim in the cache, and the row still names its holder, when the page carries %s', async (_name, page) => {
+    await sweep();
+    const read = nextIssueRead(page);
+    await sweep();
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(cachedIds()).toEqual([100, 200]);
+    expect(await holderOf('#5')).toBe('mac-driver');
+  });
+
+  it.each(UNREADABLE_PAGES)('deletes nothing when page 1 reads and page 2 carries %s', async (_name, page) => {
+    await sweep();
+    gh.pageSize = 1;
+    // Moves the list's ETag, so the next read is a paginated `200` and not a `304`.
+    gh.comments.get(100)!.updated_at = new Date().toISOString();
+    // The repo-wide reads paginate at this size too, so every other page is the real one.
+    const client = app.get(GithubClient);
+    const real = client.page.bind(client);
+    const second = jest
+      .spyOn(client, 'page')
+      .mockImplementation(((url, opts) => (/\/issues\/5\/comments/.test(url) ? Promise.resolve(page) : real(url, opts))) as typeof client.page);
+    await sweep();
+
+    expect(second.mock.calls.filter(([url]) => /\/issues\/5\/comments/.test(url))).toHaveLength(1);
+    expect(cachedIds()).toEqual([100, 200]);
+  });
+
+  it('asks again on the next tick with the ETag of the last good read, and a readable list that lacks the claim deletes it', async () => {
+    await sweep();
+    otherMachineDeletes(200);
+    nextIssueRead(UNREADABLE_PAGES[0][1]);
+    await sweep();
+    expect(cachedIds()).toEqual([100, 200]);
+
+    const before = issueReads();
+    await sweep();
+    const next = issueReads().slice(before.length);
+    expect(next).toHaveLength(1);
+    expect(next[0].ifNoneMatch).toBeDefined();
+    expect(next[0].ifNoneMatch).not.toBe('"unreadable"');
+    expect(cachedIds()).toEqual([100]);
+  });
+
+  it('counts an empty array as readable: every comment on the issue is gone', async () => {
+    await sweep();
+    otherMachineDeletes(100);
+    otherMachineDeletes(200);
+    await sweep();
+    expect(cachedIds()).toEqual([]);
   });
 });
 

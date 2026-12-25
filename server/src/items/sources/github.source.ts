@@ -24,6 +24,7 @@ import { DispatchRecordsService } from '../dispatch-records.service';
 import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
 import type { SourceMarker } from './resolve.util';
 import type { CreatedItem, ItemSource, ItemWriter, SourceSummary, WriteOutcome, WriteRefusal } from './source';
+import { CLAIM_STALE_MS } from '../../../../shared/types';
 import type {
   BacklogItem,
   ClaimCounters,
@@ -399,7 +400,7 @@ export class GithubSource implements ItemSource, ItemWriter {
    *    start, and a claim comment on a closed issue is litter nobody will
    *    notice to clean up.
    * 2. **List the comments.** Two things come off this list: the counters to
-   *    seed (from the newest prior claim that was not a race loser's, so ONE
+   *    seed (from the newest prior claim not released as `lost`, so ONE
    *    comment is a whole history — see Decision 5 in the item) and the claims already in play.
    * 3. **Post our claim.** Its comment id is our ticket in the race.
    * 4. **Wait `settleMs`, then list again, and take the UNION of both lists.**
@@ -410,7 +411,9 @@ export class GithubSource implements ItemSource, ItemWriter {
    * 5. **Lowest live comment id wins.** Ours → set the assignee, add
    *    `in-progress`, and RELEASE (never delete) every other unreleased claim
    *    whose heartbeat has gone stale. Not ours → delete our own comment and
-   *    refuse with the holder named.
+   *    refuse with the holder named. Second list failed → release our own
+   *    comment as `lost`, or delete it when the release fails, and answer
+   *    that failure — naming the comment when neither landed (#866).
    *
    * The plan for this item wrote step 2 as happening after step 3. It is done
    * before, and the difference is the counters: a seed read from a list made
@@ -471,19 +474,24 @@ export class GithubSource implements ItemSource, ItemWriter {
       await sleep(this.settleMs);
 
       const after = await this.allClaims(repo, number, token);
-      /* The posted comment is deliberately NOT deleted on this path. A failure
-         here is a rate limit or a transport error, not a lost race, and the two
-         want opposite things: a loser knows it lost and cleans up after itself,
-         while this call does not know whether it won. Deleting would throw away
-         a claim that may be the only one, and on a second machine mid-protocol
-         that is the claim somebody is about to rely on.
+      /* This call does not know whether it won, and its caller is told it holds nothing — so the comment it posted must not stay live (#866): it would
+         be the lowest live claim for up to `CLAIM_STALE_MS`, and every session that asked for the item would lose to one that already gave up. Released as
+         `lost` rather than deleted: a rival that listed in between may already have lost to this id, and a released comment is the record of why nobody holds
+         the item, where a deleted one leaves nothing to read. It never did any work, which is what `lost` says and why `newestClaim` skips it. When GitHub
+         does not take the edit the comment is deleted after all, because a missing record costs less than a live claim nobody holds.
 
-         The cost is an issue that reads as claimed by a session whose `start`
-         reported failure, until something contests it — which the protocol
-         handles on its own, because the heartbeat never moves and the next
-         claimant retires it as stale. Self-healing in fifteen minutes beats a
-         delete that can be wrong immediately. */
-      if (!after.ok) return after;
+         When it takes neither — a rate limit refuses both — there is nothing left to send, and the comment DOES stay live: the item is blocked until the
+         heartbeat ages out. That cannot be closed from here, so the refusal says it: which comment, whose session, until when. Only the sentence grows;
+         `refused`, `status` and `resetAt` stay the second read's, which is the failure the caller can act on. */
+      if (!after.ok) {
+        if (await this.releaseAsLost(repo, mine.id, record, token)) return after;
+        if (await this.deleteOwnClaim(repo, mine.id, token)) return after;
+        const until = new Date(Date.parse(record.heartbeat) + CLAIM_STALE_MS).toISOString();
+        const left =
+          `GitHub confirmed neither the release nor the deletion of claim comment ${mine.id}, which this call posted: ` +
+          `#${number} can read as held by session ${req.session} until ${until}, unless that session releases it sooner`;
+        return { ok: false as const, refusal: { ...after.refusal, error: `${after.refusal.error} — and ${left}` } };
+      }
 
       // The union, keyed by comment id, with our own claim included
       // unconditionally: a listing that has not caught up with our own POST
@@ -529,8 +537,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       const held = winner(live.filter((c) => !sameRunIds.has(c.commentId)));
 
       if (held === null || held.commentId !== mine.id) {
-        // Lost. Our comment is deleted — the ONE thing this protocol ever
-        // deletes, and only ever a comment this same call posted seconds ago.
+        // Lost. Our comment is deleted — the only KIND of comment this protocol
+        // ever deletes: one this same call posted seconds ago.
         // The client never throws, so a failed DELETE is a status like any
         // other, and the cache forgets the comment only when it is really gone
         // (a 404 says so too). Anything else leaves a live claim on GitHub, the
@@ -540,14 +548,7 @@ export class GithubSource implements ItemSource, ItemWriter {
         // dead. If that edit fails too the cache keeps the comment, because
         // GitHub does, and it goes stale on its own. The refusal below is the
         // same in every case: the race is lost whatever became of the comment.
-        const deleted = await this.client.deleteComment(repo, mine.id, { token });
-        if ((deleted.status >= 200 && deleted.status < 300) || deleted.status === 404) {
-          this.poller.forgetComment(repo, mine.id);
-        } else {
-          const lost: ClaimRecord = { ...record, released: { at: new Date().toISOString(), reason: LOST_REASON, by: req.session } };
-          const edited = await this.client.updateComment(repo, mine.id, renderClaim(lost), { token });
-          if (edited.status === 200 && edited.data !== null) this.poller.absorbComment(repo, edited.data);
-        }
+        if (!(await this.deleteOwnClaim(repo, mine.id, token))) await this.releaseAsLost(repo, mine.id, record, token);
         // `held === null` cannot normally happen (our own claim was live a
         // moment ago), but a clock that jumped could make it so; refusing with
         // ourselves named is the honest answer rather than a 500.
@@ -1163,9 +1164,9 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Answering the newest there named the LOSER to every caller: `stop` refused
    * the winner, or later released the loser's comment and orphaned the
    * winner's; `heartbeat` was refused and let the winner's claim go stale.
-   * `claim` leaves the loser's comment behind LIVE on two paths — a failed
-   * `deleteComment` whose fallback release failed as well (#807), and the
-   * after-read failure, which by design never deletes — and on those the window
+   * `claim` leaves its own comment behind LIVE on two paths — a race loser's
+   * failed delete whose fallback release failed as well (#807), and a failed
+   * second read whose release and delete both failed too (#866) — and on those the window
    * is the full `CLAIM_STALE_MS`, not a poll tick.
    * `currentClaim` resolves the holder the way `claim` does.
    *
@@ -1255,6 +1256,26 @@ export class GithubSource implements ItemSource, ItemWriter {
     return { ok: true, value: fetched.data };
   }
 
+  /** Retire a claim this same `claim` call posted and does not hold: a race loser whose DELETE GitHub refused (#807), or a call whose second read failed
+   *  (#866). Answers whether GitHub took the edit. On `false` the claim is still live there, so the cache keeps it as it is, and it blocks the item until it
+   *  goes stale unless the caller finds another way to be rid of it. */
+  private async releaseAsLost(repo: string, commentId: number, record: ClaimRecord, token: string): Promise<boolean> {
+    const lost: ClaimRecord = { ...record, released: { at: new Date().toISOString(), reason: LOST_REASON, by: record.session } };
+    const edited = await this.client.updateComment(repo, commentId, renderClaim(lost), { token });
+    if (edited.status === 200 && edited.data !== null) this.poller.absorbComment(repo, edited.data);
+    // The status alone: a PATCH answered 200 has landed even when its body could not be read.
+    return edited.status === 200;
+  }
+
+  /** Delete a claim this same `claim` call posted, the other way to be rid of one, and answer whether it is gone. A 404 says it is as well as a 2xx does;
+   *  on anything else GitHub still has the comment, so the cache keeps it too. Never for a claim another call posted: those are released. */
+  private async deleteOwnClaim(repo: string, commentId: number, token: string): Promise<boolean> {
+    const deleted = await this.client.deleteComment(repo, commentId, { token });
+    const gone = (deleted.status >= 200 && deleted.status < 300) || deleted.status === 404;
+    if (gone) this.poller.forgetComment(repo, commentId);
+    return gone;
+  }
+
   /** Every claim on one issue, fresh off the network and paginated to the end.
    *  Fresh because the protocol's whole job is to see a comment posted a second
    *  ago, which no cache can promise.
@@ -1285,13 +1306,21 @@ export class GithubSource implements ItemSource, ItemWriter {
   }
 
   /** Every comment on one issue, fresh and paginated to the end, absorbed into the cache — `allClaims`'s read, and `state`'s outcome dedupe (#348), which
-   *  must see a comment a failed close left behind seconds ago. */
+   *  must see a comment a failed close left behind seconds ago.
+   *
+   *  A page that is not a list refuses the whole read (#866). Every caller acts on what is MISSING — `claim` on no rival, `release` and `heartbeat` on no
+   *  claim, the dedupe on no earlier outcome — so an unread page counted as empty is a wrong answer to each of them. The client answers `status: 0` for such
+   *  a page already (#865); the check stands here too, because these are the decisions it protects. */
   private async allComments(repo: string, number: number, token: string): Promise<WriteOutcome<GithubComment[]>> {
     const comments: GithubComment[] = [];
     let page = await this.client.issueComments(repo, number, { token });
     for (;;) {
       if (page.status !== 200) return { ok: false, refusal: refusalFor(page) };
-      if (Array.isArray(page.data)) comments.push(...page.data);
+      if (!Array.isArray(page.data)) {
+        const error = `the comments of #${number} could not be read — GitHub answered ${page.status} without a list, try again shortly`;
+        return { ok: false, refusal: { refused: 'upstream', error } };
+      }
+      comments.push(...page.data);
       if (page.next === null) break;
       page = await this.client.page<GithubComment[]>(page.next, { token });
     }

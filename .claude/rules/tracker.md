@@ -13,7 +13,9 @@ paths: ["server/src/tracker/**"]
   `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
   is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
   eventually consistent. A LOSER deletes its own comment — or, when the DELETE answers neither 2xx nor 404, releases it as `lost`,
-  which `newestClaim` skips (#807); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
+  which `newestClaim` skips (#807); a claimant whose SECOND list failed releases its own as `lost` too — deletes it when that
+  edit fails — and answers the failure, whose sentence names the comment, its session and its stale time when GitHub
+  took neither (#866); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
   it is the permanent record of work somebody did and carries the counters to prove it. **Who may release is a quadruple: the holder always, the RUN that owns
   the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is dead** (bug-42, bug-48) — the second clause is task-47
   §7.6's same-run takeover, which `claim` enforced and `release` did not, so a board force stop's spawned `--abort` could not release the dead driver's claims.
@@ -112,8 +114,11 @@ paths: ["server/src/tracker/**"]
   Only the repo-wide list read moves a mark; a write's own response never moves either one, cold or warm (#852).
   **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
-  absent, `commentsHwm` never moved by it, a `404` read as an empty list — because the repo-wide `since` read can never see a deletion, and `forgetComment`
-  only ever hears of the loser THIS process deleted. **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
+  absent, `commentsHwm` never moved by it, a `404` read as an empty list, a page whose `data` is not an array read as UNREAD: the issue is skipped,
+  nothing is deleted and the remembered ETag stays, and `allComments` refuses the claim routes on the same page (#866,
+  `test/guards/unread-list.test.ts`) — because the repo-wide `since` read can never see a deletion, and `forgetComment`
+  only ever hears of a claim THIS process posted and deleted itself: a race loser's, or one whose second list and release both failed (#866).
+  **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
