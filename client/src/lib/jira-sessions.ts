@@ -1,5 +1,5 @@
 import { QUIET_TITLE, type JiraSessionState } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup, type JiraStatusPayload } from '../../../shared/types';
 import { sessionUrl } from './agents';
 import { elapsedSince, formatCreated } from './item-age';
 import { formatZonedClock } from './time-zone';
@@ -189,6 +189,27 @@ export function ticketSessions(key: string, payload: JiraSessionsPayload | null)
     live: mine.filter((l) => l.endedAt === null).sort(newest('startedAt')),
     ended: mine.filter((l) => l.endedAt !== null).sort(newest('endedAt'))
   };
+}
+
+/**
+ * Every ticket this server knows a session to be live on, sorted. Three sources:
+ * - the live links, whatever linked them (a Run, a branch, a hand) — the status's `live` map alone would miss the last two, since the server puts only `run`
+ *   links in it (#881);
+ * - the status's `starting` reservations, which have no link yet;
+ * - a confirmed `live` entry whose session the payload links to that ticket nowhere, live or ended: a Run started elsewhere that the 15 s sessions poll has not
+ *   seen, `runHold`'s window (`jira-actions.ts`). An entry the payload holds as ENDED does not count: the status is then normally the older of
+ *   the two reads (a re-attached session reads ended until the next sessions poll).
+ * While the sessions have not loaded, the `live` map is all there is, and its every key counts.
+ *
+ * A key's absence means no KNOWN session, not that nothing runs: one a person started in a terminal is linked only once the reconciler has found it on a branch
+ * (agents on, the dashboard reachable, its row `working` or `question`) or `/jira link` has named it. Neither payload carries anything about it before then.
+ */
+export function liveTicketKeys(sessions: JiraSessionsPayload | null, live: JiraStatusPayload['live']): string[] {
+  if (sessions === null) return Object.keys(live).sort();
+  const linked = sessions.links.filter((l) => l.endedAt === null).map((l) => l.key);
+  const seen = (key: string): boolean => sessions.links.some((l) => l.key === key && l.sessionId === live[key].sessionId);
+  const unlinked = Object.keys(live).filter((key) => live[key].starting || !seen(key));
+  return [...new Set([...linked, ...unlinked])].sort();
 }
 
 /**

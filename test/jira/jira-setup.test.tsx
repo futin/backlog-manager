@@ -9,15 +9,17 @@ import JiraView from '../../client/src/components/jira/JiraView';
 import { JiraSetupView } from '../../client/src/components/jira/JiraSetupView';
 import { JiraConnectionGroup } from '../../client/src/components/jira/JiraConnectionGroup';
 import { JiraContext, JiraProvider } from '../../client/src/hooks/JiraContext';
+import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { JIRA_BOARD_KEY, accessPhrase } from '../../client/src/lib/jira-boards';
 import { JIRA_QUERY_PRESETS } from '../../client/src/lib/jira';
 import { boardRowLine } from '../../client/src/lib/jira-copy';
+import type { SessionLink } from '../../client/src/lib/jira-sessions';
 import { JIRA_PAGE_KEY } from '../../client/src/lib/jira-page';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { GitlabContext, type GitlabContextValue } from '../../client/src/hooks/GitlabContext';
-import type { GitlabPayload, GitlabStatus, JiraBoardStatus, JiraIssue, JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../shared/types';
+import type { GitlabPayload, GitlabStatus, JiraBoardStatus, JiraIssue, JiraSessionsPayload, JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { readStyles, ruleBlocks } from '../helpers/css-rule';
 
@@ -262,14 +264,16 @@ let onOpenJiraPage: jest.Mock;
 
 /* Mounted through the real `JiraView`, with `onOpenJiraPage` doing what `App`'s does for the page half — writing the store — so a case can assert that the
    page store moved and the page under it switched. */
-async function renderSetup(): Promise<void> {
+async function renderSetup(sessions: JiraSessionsPayload | null = null): Promise<void> {
   onOpenJiraPage = jest.fn((p) => setJiraPage(p));
   render(
     <main>
       <SettingsProvider>
         <JiraProvider>
           <NoGitlab>
-            <JiraView onOpenJiraPage={onOpenJiraPage} />
+            <JiraSessionsContext.Provider value={{ data: sessions, reload: () => Promise.resolve() }}>
+              <JiraView onOpenJiraPage={onOpenJiraPage} />
+            </JiraSessionsContext.Provider>
           </NoGitlab>
         </JiraProvider>
       </SettingsProvider>
@@ -1339,6 +1343,62 @@ describe('the Repositories card — a path\'s worktrees', () => {
     expect(within(liveRow).getByText('PAY-1')).toBeInTheDocument();
     expect(within(freeRow).getByText('idle')).toBeInTheDocument();
     expect(freeRow.querySelectorAll('.ui-pill')).toHaveLength(1);
+  });
+
+  /* The status's `live` holds `run` links only; a session found on a branch or linked by hand reaches the client through `/api/jira/sessions` alone (#881). */
+  describe('which tickets are live', () => {
+    const run = { sessionId: 's1', name: 'pay-1', startedAt: new Date(Date.now() - 60_000).toISOString(), repo: '/home/ada/pay', starting: false };
+    const link = (over: Partial<SessionLink>): SessionLink => ({
+      key: 'PAY-1',
+      sessionId: 's1',
+      how: 'branch',
+      action: null,
+      name: 'pay-1',
+      repo: '/home/ada/pay',
+      branch: 'pay-1-x',
+      surface: null,
+      model: null,
+      effort: null,
+      snapshot: { summary: 'Refunds', type: 'Story', parentKey: null },
+      startedAt: run.startedAt,
+      endedAt: null,
+      endReason: null,
+      quietSince: null,
+      reattachedAt: null,
+      skillAtSpawn: null,
+      state: 'working',
+      row: null,
+      stateSince: run.startedAt,
+      ...over
+    });
+    const loaded = (...links: JiraSessionsPayload['links']): JiraSessionsPayload => ({ links, reachable: true, rowsAt: run.startedAt });
+    const ended = link({ how: 'run', endedAt: run.startedAt, endReason: 'stopped', state: 'ended' });
+
+    it.each<[string, JiraStatusPayload['live'], JiraSessionsPayload | null, boolean]>([
+      ['a `branch` session', {}, loaded(link({ how: 'branch' })), true],
+      ['a `manual` session', {}, loaded(link({ how: 'manual' })), true],
+      ['a `starting` reservation, which has no link yet', { 'PAY-1': { ...run, sessionId: null, starting: true } }, loaded(), true],
+      ['a confirmed Run the sessions payload does not hold yet', { 'PAY-1': run }, loaded(), true],
+      ['a confirmed Run beside an older ended session of the ticket', { 'PAY-1': { ...run, sessionId: 's2' } }, loaded(ended), true],
+      ['an ended session, even while the status still names it', { 'PAY-1': run }, loaded(ended), false],
+      ['the `live` map alone, before the sessions load', { 'PAY-1': run }, null, true],
+      ['neither, before the sessions load', {}, null, false]
+    ])('%s decides', async (_name, live, sessions, isLive) => {
+      statusAnswer = status({ projects: PROJECTS, repos: { PAY: ['/home/ada/pay'] }, live });
+      worktreesAnswer = () => answer({ worktrees: [tree('/home/ada/pay', '/home/ada/pay/.worktrees/pay-1-x', 'pay-1-x')], unavailable: [] });
+      await renderSetup(sessions);
+      await userEvent.click(await within(reposCard()).findByRole('button', { name: '1 worktree' }));
+      const remove = await within(reposCard()).findByRole('button', { name: 'Remove worktree pay-1-x' });
+      const row = remove.closest('.jira-wt-row') as HTMLElement;
+      if (isLive) {
+        expect(remove).toBeDisabled();
+        expect(within(row).getByText('session live')).toBeInTheDocument();
+        expect(within(row).queryByText('idle')).toBeNull();
+      } else {
+        expect(remove).toBeEnabled();
+        expect(within(row).getByText('idle')).toBeInTheDocument();
+      }
+    });
   });
 
   it('reads the trees once per set of mapped paths — a defaults save does not re-read — and a failed read draws no list', async () => {

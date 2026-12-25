@@ -15,6 +15,7 @@ import { ticketWorktrees } from '../../lib/jira-branch-choice';
 import { childSessions } from '../../lib/jira-deck';
 import { ticketSessions } from '../../lib/jira-sessions';
 import { stripAgent, stripDelivery } from '../../lib/jira-strip';
+import { childrenCount } from '../../lib/jira-copy';
 import { projectLabel } from '../../lib/project-label';
 import type { GitlabMr, JiraAction, JiraIssue, JiraIssueDetail, JiraWorktreesPayload, ReviewHalf } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
@@ -163,7 +164,7 @@ export function JiraTicketBody({
     ticket: null,
     delivery: targets.length === 0 ? null : { text: targets.length === 1 ? '1 target' : `${targets.length} targets` },
     agent: liveCount > 0 ? { text: `${liveCount} live`, live: true } : ended.length > 0 ? { text: String(ended.length) } : null,
-    children: detail === null || detail.children.length === 0 ? null : { text: String(detail.children.length) }
+    children: detail === null || detail.children.length === 0 ? null : { text: childrenCount(detail) }
   };
   const tabs: DetailTab[] = deliveryCell === null ? ['ticket', 'agent', 'children'] : ['ticket', 'delivery', 'agent', 'children'];
   const remembered = useJiraDetailTab();

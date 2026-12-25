@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 
 import { JiraContext } from '../../client/src/hooks/JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from '../../client/src/hooks/useJira';
-import { JIRA_MENTIONS_POLL_MS } from '../../shared/types';
+import { JIRA_MENTIONS_DISMISS_MAX, JIRA_MENTIONS_POLL_MS } from '../../shared/types';
 import { JIRA_REPLY_REREAD_MS, useJiraMentions } from '../../client/src/hooks/useJiraMentions';
 import { TRACKER_FETCH_SLACK_MS } from '../../client/src/hooks/useTrackers';
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
@@ -298,6 +298,61 @@ describe('useJiraMentions', () => {
       await last.restore('PAY-1');
     });
     expect(last.error?.message).toBe('could not save — nothing changed');
+  });
+
+  describe('dismiss in groups the server accepts (#881)', () => {
+    const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => String(i + 1));
+    const bodies = (): { key: string; commentIds: string[] }[] =>
+      fetchMock.mock.calls.filter(([u]) => u === '/api/jira/mentions/dismiss').map(([, init]) => JSON.parse(init.body));
+
+    it.each([
+      [50, [50]],
+      [51, [50, 1]]
+    ])('%i ids go out as requests of %j, every id once and in order', async (n, sizes) => {
+      render(tree());
+      await flush();
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await last.dismiss('PAY-1', ids(n));
+      });
+      expect(outcome).toEqual({ ok: true });
+      expect(bodies().map((b) => b.commentIds.length)).toEqual(sizes);
+      expect(bodies().flatMap((b) => b.commentIds)).toEqual(ids(n));
+      expect(bodies().every((b) => b.key === 'PAY-1')).toBe(true);
+    });
+
+    it('waits for one group before the next, and a second dismiss meanwhile sends nothing', async () => {
+      render(tree());
+      await flush();
+      const d = deferred();
+      fetchMock.mockImplementation(() => d.promise);
+      let first!: Promise<unknown>;
+      await act(async () => {
+        first = last.dismiss('PAY-1', ids(51));
+        await last.dismiss('PAY-1', ids(51));
+      });
+      expect(bodies()).toHaveLength(1);
+      await act(async () => {
+        d.resolve((await res(payload())) as unknown as Response);
+        await first;
+      });
+      expect(bodies()).toHaveLength(2);
+    });
+
+    it('a refused second group of three stops the third, returns the refusal and keeps the first group’s answer on screen', async () => {
+      render(tree());
+      await flush();
+      let n = 0;
+      fetchMock.mockImplementation(() => (++n === 2 ? res({ error: 'not an open mention' }, 400) : res(payload({ me: `group ${n}` }))));
+      let outcome: unknown;
+      await act(async () => {
+        outcome = await last.dismiss('PAY-1', ids(2 * JIRA_MENTIONS_DISMISS_MAX + 1));
+      });
+      expect(outcome).toEqual({ ok: false, message: 'not an open mention' });
+      expect(bodies()).toHaveLength(2);
+      expect(screen.getByTestId('p')).toHaveTextContent('ok:group 1');
+      expect(last.error?.message).toBe('not an open mention');
+    });
   });
 
   it('a successful write re-reads the shell status, so the rail and popover counts follow the page; a refused one does not', async () => {

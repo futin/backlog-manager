@@ -863,6 +863,23 @@ describe('issueDetail', () => {
     expect(r.value.boards).toEqual([]);
   });
 
+  it.each([
+    [199, 199, false],
+    [200, 200, false],
+    [201, 200, true],
+    // Past a second full page: the cut is seen from the page Jira still offers, not only from the issues read beyond the cap.
+    [350, 200, true]
+  ])('%i children: %i are listed, childrenTruncated %s (#881)', async (n, listed, cut) => {
+    fake.issues.set('PAY-1000', makeRawIssue({ key: 'PAY-1000' }));
+    seedMany(n, 'KID', 1, { parent: { key: 'PAY-1000', fields: { summary: 'root' } } });
+    writeConfig([board({ roots: ['PAY-120'] })]);
+    await booted();
+    const r = await poller.issueDetail('PAY-1000');
+    if (!r.ok) throw new Error('expected ok');
+    expect(r.value.children).toHaveLength(listed);
+    expect(r.value.childrenTruncated).toBe(cut);
+  });
+
   it('names the boards holding the key, and renders a null description as empty (Review Focus 5)', async () => {
     writeConfig([board({ roots: ['PAY-120'] })]);
     await poller.tick();

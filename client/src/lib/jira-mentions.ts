@@ -422,17 +422,26 @@ export function chipMentions(html: string, names: readonly string[]): string {
     .join('');
 }
 
+/** A display name without the `@` it may already carry, so a mention never reads `@@name` — the server's own rule for the node it posts. */
+const bareName = (name: string): string => name.replace(/^@+/, '');
+
 /**
  * The Markdown a reply becomes once Jira holds it: `@<to>` before the text, placed by the rule `replyDoc` (server/src/jira/adf-write.ts) applies to the ADF
  * it posts — opening the first paragraph, followed by a space, when the reply opens with a paragraph; in a paragraph of its own, a blank line before the
  * text, when it opens with a heading, a list, code, a quote, a rule or a table (a mention inside a heading would make the name a heading). The first block
  * is decided by `marked`'s lexer, the one the server uses, so the editor's preview and the posted comment place it where Jira will. `to` null — a mention
  * Jira sent without an author — is the text alone, as the server posts no mention node then.
+ *
+ * The text and the name are prepared as `replyDoc` prepares them (#881): CRLF is LF, blank lines at the start and whitespace at the end go, a leading `@` on
+ * the name goes. The first line's own indent stays, because four spaces open a code block. `jira-mentions-lib.test.ts` runs one table through both sides.
  */
 export function replyMarkdown(to: string | null, text: string): string {
-  if (to === null) return text;
-  const first = marked.lexer(text, { gfm: true }).find((t) => t.type !== 'space');
-  return first === undefined || first.type === 'paragraph' ? `@${to} ${text}` : `@${to}\n\n${text}`;
+  const source = text.replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
+  if (to === null) return source;
+  const at = `@${bareName(to)}`;
+  const first = marked.lexer(source, { gfm: true }).find((t) => t.type !== 'space');
+  if (first === undefined) return at;
+  return first.type === 'paragraph' ? `${at} ${source}` : `${at}\n\n${source}`;
 }
 
 // ── Draft a reply ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -449,10 +458,13 @@ export function draftState(issue: JiraMentionIssue): 'idle' | 'drafting' | 'read
   return 'replacing';
 }
 
-/** Who a reply is addressed to: the author of the newest open mention (`mentions` is newest first), or `null` when none is left. */
+/**
+ * Who a reply is addressed to: the author of the newest open mention (`mentions` is newest first), or `null` when none is left — or when that author has no
+ * account id (an app, a deleted account): the server posts no mention then, so naming `Someone` would promise a notification nobody gets (#881).
+ */
 export function replyTo(issue: JiraMentionIssue): { accountId: string; name: string } | null {
   const a = issue.mentions[0]?.author;
-  return a === undefined ? null : { accountId: a.accountId, name: a.name };
+  return a === undefined || a.accountId === '' ? null : { accountId: a.accountId, name: bareName(a.name) };
 }
 
 /** The `@ N` mark's words (§8.9.7): the chip's label and the sentence a screen reader and the hover title both say, singular for one. */

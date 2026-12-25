@@ -545,13 +545,13 @@ describe('JiraDetail — the body', () => {
     expect(onOpenIssue).not.toHaveBeenCalled();
   });
 
-  it('says comments stay in Jira, with the link', async () => {
+  it('says where comments are, with the link', async () => {
     mount();
     await screen.findByText('not');
     // The Children & comments tab's closed `Comments` fold (spec §6).
     await openTab(/^Children/);
     fireEvent.click(within(modal()).getByText('Comments', { selector: '.jira-fold-label' }));
-    const line = screen.getByText(/Comments stay in Jira — v1 neither reads nor writes them/);
+    const line = screen.getByText(/Comments are not shown here\. Mentions of you, and your replies, are on Jira › Mentions\./);
     expect(within(line).getByRole('link')).toHaveAttribute('href', CARD.url);
   });
 });

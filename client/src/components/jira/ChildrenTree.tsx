@@ -19,6 +19,8 @@ import { SpreadBar } from '../ui/SpreadBar';
  * List row can read `Working` for a sub-task's session, and this is where the reader finds which one. `head={false}` drops the head row, for the Children
  * & comments tab, whose fold summary already carries the `Children` label, the count and `N in all` (Jira detail tabs spec §6).
  *
+ * `cut` — the detail read listed only the first of the children (`childrenTruncated`) — makes the bar's words say which children they count.
+ *
  * A row's plain click is a walk step (`onOpenIssue`). Given `onOpenPage` — the modal hands it, the ticket page does not, since it already IS the page — a
  * Cmd-, Ctrl- or middle-click on a row opens the ticket page on that child instead (spec §2.3, `wantsPage`), and the row's title names the modifier.
  */
@@ -29,7 +31,8 @@ export function ChildrenTree({
   childrenOf,
   onOpenIssue,
   onOpenPage,
-  head = true
+  head = true,
+  cut = false
 }: {
   direct: number;
   tree: ReturnType<typeof modalTree>;
@@ -40,8 +43,12 @@ export function ChildrenTree({
   onOpenPage?: (issue: JiraIssue) => void;
   /** Draw the `Children` head row (the old Detail column); the tab's fold passes `false` because its summary is that head. */
   head?: boolean;
+  /** `direct` is the server's cap and not the whole count. */
+  cut?: boolean;
 }) {
   const { rows, progress } = tree;
+  const said = progressLine(progress);
+  const caption = cut && said !== null ? `${said} · first ${direct} children only` : said;
   const live = new Map(underway.map((e) => [e.issue.key, e.state] as const));
   const pageTitle = onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform());
   return (
@@ -49,13 +56,13 @@ export function ChildrenTree({
       {head && (
         <div className="jira-tree-head">
           <h3>Children</h3>
-          <Pill tone="neutral">{direct}</Pill>
-          {rows.length > direct && <span className="jira-tree-all">{`${rows.length} in all`}</span>}
+          <Pill tone="neutral">{cut ? `${direct}+` : direct}</Pill>
+          {rows.length > direct && <span className="jira-tree-all">{`${rows.length}${cut ? '+' : ''} in all`}</span>}
         </div>
       )}
       {/* Wrapped, because the spacing is this surface's and the primitive's own selectors stay in the ui block (design-guard 7). */}
       <div className="jira-tree-spread">
-        <SpreadBar done={progress.done} doing={progress.doing} todo={progress.todo} caption={progressLine(progress)} />
+        <SpreadBar done={progress.done} doing={progress.doing} todo={progress.todo} caption={caption} />
       </div>
       <ul className="jira-tree">
         {rows.map(({ issue: row, depth }) => (
