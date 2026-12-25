@@ -4948,9 +4948,14 @@ are the seed it was posted with, and as the highest id it would hide everything 
 
 **A claimant whose second list fails releases its comment as `lost` too (#866).** It does not know whether it won, and its caller is told it holds nothing. The
 comment used to stay live on purpose, on the argument that fifteen minutes of self-healing beats a delete that can be wrong — but for those fifteen minutes
-every session that asked for the item lost to one that had given up. The release answers both: nothing is deleted, and nobody is blocked. It covers every failed
-second read (a 5xx, a limit, an unreadable page, a claimant whose write access could not be checked), and when the edit fails as well the claim goes stale as
-before.
+every session that asked for the item lost to one that had given up. The release answers both: the record stays, and nobody is blocked. It covers every failed
+second read (a 5xx, a limit, an unreadable page, a claimant whose write access could not be checked). When the edit fails the comment is deleted instead: a
+missing record costs less than a live claim nobody holds.
+
+**When GitHub takes neither, the claim stays live, and the refusal says so (#866).** A rate limit refuses the list, the edit and the delete alike, and then this
+server has nothing left to send: the next claimant loses to that comment until `CLAIM_STALE_MS` after it was posted. No retry is kept for later, because the
+limit's reset can be further away than the stale window that ends the claim anyway, and a retry held in memory dies with the process. So the sentence the caller
+gets names the comment, the session it reads as held by and the time it goes stale. That session is its holder, so its own `release` clears it sooner.
 
 **A comment list that could not be read is not an empty one (#866).** The reconcile deletes what a list lacks and the claim protocol decides from what it lacks,
 so both used to turn an unreadable `200` into "no comments": a live claim left the cache, and `claim` could have won an item somebody held. The reconcile now

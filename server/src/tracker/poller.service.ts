@@ -917,7 +917,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * Drop one comment from the cache — the deletion half, for the ONE thing the
-   * protocol deletes: a claim that lost the race, seconds after posting it.
+   * protocol deletes: a claim its own `claim` call retires, seconds after posting it.
    *
    * The poller's repository-wide comment read is conditional and incremental
    * (`since` plus an ETag), so a comment that no longer exists is never

@@ -417,7 +417,8 @@ export class GithubClient {
 
   /** Remove one comment. 204, no body. The ONE thing the protocol ever deletes,
    *  and only ever a comment this same call chain posted seconds earlier — a
-   *  claim that LOST the race. A claim that merely went stale is released, never
+   *  claim that LOST the race, or one whose call failed before it knew and whose
+   *  release GitHub did not take (#866). A claim that merely went stale is released, never
    *  deleted (spec §6.3 step 5). */
   async deleteComment(repo: string, commentId: number, opts: { token: string }): Promise<GithubResponse<unknown>> {
     const bad = refuseRepo<unknown>(repo, this.rate);

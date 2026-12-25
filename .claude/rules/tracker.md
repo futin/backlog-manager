@@ -13,8 +13,9 @@ paths: ["server/src/tracker/**"]
   `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
   is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
   eventually consistent. A LOSER deletes its own comment — or, when the DELETE answers neither 2xx nor 404, releases it as `lost`,
-  which `newestClaim` skips (#807); a claimant whose SECOND list failed releases its own as `lost` too and answers the failure
-  (#866); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
+  which `newestClaim` skips (#807); a claimant whose SECOND list failed releases its own as `lost` too — deletes it when that
+  edit fails — and answers the failure, whose sentence names the comment, its session and its stale time when GitHub
+  took neither (#866); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
   it is the permanent record of work somebody did and carries the counters to prove it. **Who may release is a quadruple: the holder always, the RUN that owns
   the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is dead** (bug-42, bug-48) — the second clause is task-47
   §7.6's same-run takeover, which `claim` enforced and `release` did not, so a board force stop's spawned `--abort` could not release the dead driver's claims.

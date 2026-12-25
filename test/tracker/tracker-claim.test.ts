@@ -540,6 +540,72 @@ describe('the write routes when the comment list cannot be read (#866)', () => {
     expect(claimIn(id)?.released?.reason).toBe('lost');
   });
 
+  /** The second list fails, and so does each of `methods` on the comment this call posted, in the order the calls are made. */
+  const failSecondListAnd = (...methods: { method: 'PATCH' | 'DELETE'; status: number; headers?: Record<string, string> }[]): void => {
+    const client = app.get(GithubClient);
+    const list = client.issueComments.bind(client);
+    const edit = client.updateComment.bind(client);
+    const remove = client.deleteComment.bind(client);
+    const arm = (method: string): void => {
+      const f = methods.find((m) => m.method === method);
+      if (f !== undefined) gh.failNext = { fragment: '/issues/comments/', ...f };
+    };
+    jest
+      .spyOn(client, 'issueComments')
+      .mockImplementationOnce(list)
+      .mockImplementationOnce((...args) => {
+        gh.failNext = { fragment: '/issues/31/comments', status: 502, message: 'second list broke' };
+        return list(...args);
+      });
+    jest.spyOn(client, 'updateComment').mockImplementationOnce((...args) => {
+      arm('PATCH');
+      return edit(...args);
+    });
+    jest.spyOn(client, 'deleteComment').mockImplementationOnce((...args) => {
+      arm('DELETE');
+      return remove(...args);
+    });
+  };
+  const cachedIds = (): number[] => [...app.get(TrackerPollerService).comments(FAKE_REPO)].map((c) => c.id);
+
+  it('claim deletes its own comment when the second list and the release both fail, so the item is free at once', async () => {
+    failSecondListAnd({ method: 'PATCH', status: 502 });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    // Nothing is left behind, so the refusal is the second list's own and says nothing more.
+    expect(res.body.error).toBe('second list broke');
+    expect(writes()).toEqual(['POST', 'PATCH', 'DELETE']);
+    expect(gh.comments.size).toBe(0);
+    expect(cachedIds()).toEqual([]);
+
+    await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
+  /* GitHub refusing every write leaves nothing to send. What is left is a claim that still blocks the item, and the refusal has to say so: which comment, whose
+     session, until when — and the one way to clear it sooner, which the end of this case takes. */
+  it('claim names the comment it could not take back when the release and the delete both fail', async () => {
+    const limited = { status: 403, headers: { 'retry-after': '60' } };
+    failSecondListAnd({ method: 'PATCH', ...limited }, { method: 'DELETE', ...limited });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    expect(writes()).toEqual(['POST', 'PATCH', 'DELETE']);
+    const [id] = [...gh.comments.keys()];
+    const left = claimIn(id)!;
+    expect(left.released).toBeUndefined();
+    expect(cachedIds()).toEqual([id]);
+    const until = new Date(Date.parse(left.heartbeat) + CLAIM_STALE_MS).toISOString();
+    expect(res.body.error).toBe(
+      `second list broke — and GitHub confirmed neither the release nor the deletion of claim comment ${id}, which this call posted: ` +
+        `#31 can read as held by session first until ${until}, unless that session releases it sooner`
+    );
+
+    // True as said: the item is blocked, and the session named is the one that can free it.
+    const blocked = await post('claim', { session: 'second', phase: 'execute' }).expect(409);
+    expect(blocked.body.holder).toMatchObject({ session: 'first', commentId: id });
+    await post('release', { session: 'first', commentId: id, reason: 'stopped' }).expect(201);
+    await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
   it.each(UNREADABLE_PAGES)('heartbeat and release refuse and edit nothing when the list carries %s', async (_name, page) => {
     gh.claim(live('holder'), 31, 100);
     const before = gh.comments.get(100)!.body;

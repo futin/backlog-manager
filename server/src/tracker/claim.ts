@@ -424,7 +424,8 @@ export function winner(live: readonly ParsedClaim[]): ParsedClaim | null {
  * live and NEWER, so answering `newestClaim` there named the loser as the
  * holder until the loser deleted it — and `claim` leaves that comment standing
  * for the full stale window when its delete and its fallback release both fail,
- * or when its second list failed and the release after it did too (#866).
+ * or when its second list failed and the release and the delete after it did
+ * too (#866).
  *
  * The newest-claim fallback is not a convenience. With nothing live the
  * counters live on the newest claim, and `stop`'s released and stale paths
