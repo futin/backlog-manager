@@ -386,7 +386,9 @@ tick skip the item. It is bounded to one release in a row because an execute can
 board-started run that has no run file yet (server memory, so readable only while the stack is up — with it down there is no board to have started one, and the
 check is skipped); a `started:` marker on any open item in the main checkout or a linked worktree, since an in-place groom or execute in a linked worktree
 writes its marker there; a live claim; and, on a tracker project, a fresh remote run, because between items such a run holds no claim and the claim race alone
-would let a tick slip an item in under it. The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
+would let a tick slip an item in under it. A remote run that is `paused` counts too, while its last stamp is younger than fifteen minutes: the server calls no
+finished status fresh (#878), so the tick reads its `updatedAt`, and the bound is there because nothing on this machine can end another machine's run.
+The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
 `.worktrees/groom-<id>` trees are skipped, because the run file speaks for the first and the lock and the candidate exclusions for the others, and a killed
 execute or groom there would otherwise block the project for good. A tracker project with the stack down is `idle: stack down`, taken before the lock. A tracker
 project whose repo the server's poller has not read yet, cannot read, or read into no rows for it is

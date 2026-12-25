@@ -50,7 +50,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own
   session and ends with `record`, which releases it. Busy is any of: a `running` or `paused` orchestrator run, a board-started run with no run file yet (read
   through the API, so skipped with the stack down), a `started:` marker on any open item in the main checkout or a linked worktree (the orchestrator's
-  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a fresh remote run.
+  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a remote run
+  that is `running` and `fresh`, or `paused` with an `updatedAt` younger than 15 minutes (the server calls no finished status fresh, #878).
   Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
   flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3; a groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
