@@ -61,7 +61,8 @@ paths: ["server/src/tracker/**"]
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
   login — and `trustedAuthor`, `isUnvetted`, `parseAttention`, `parseTickOutcome` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
   otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
-  alone — a groom of an item carrying it skips the `plan-review` mark. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
+  — a groom of an item carrying it skips the `plan-review` mark — and by a resumed `backlog.mjs import`, which refuses a `bm:imported` footer without it
+  (#870). `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
   failure nothing and a retry held off `WRITER_RETRY_MS`, repo-wide on a non-limit `403`), one request per `writerLogins` login per `WRITER_TTL_MS`;
   `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and

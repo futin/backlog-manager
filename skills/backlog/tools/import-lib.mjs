@@ -61,8 +61,9 @@ export function splitOutcome(body) {
  * The two-line footer every imported issue ends with.
  *
  * Line one is an HTML comment and is the IDEMPOTENCY KEY: a re-run lists the repo's issues, reads `from=<id>` out of it and skips those items (§8.6). Line two
- * is the same fact for a human scrolling the issue. They are two different things on purpose — the parser matches only the comment, so an issue whose body
- * merely mentions an old id is never mistaken for an imported one.
+ * is the same fact for a human scrolling the issue. They are two different things on purpose — the id is read only from the comment, so an issue whose body
+ * merely mentions an old id is never mistaken for an imported one. `parseImportFooter` still wants BOTH lines, in this order and last in the body, so
+ * rewording either one breaks the resume of every import already part way through.
  *
  * `tags=` carries what the tracker has no field for: the label set is a closed ten (`server/src/tracker/labels.ts`), so free-text `tags:` become no label at
  * all, and the key is omitted entirely rather than written empty when an item has none.
@@ -73,17 +74,33 @@ export function renderImportFooter({ id, created, tags, relPath }) {
   return `<!-- bm:imported ${parts.join(' ')} -->\n_Imported from backlog/${relPath}_`
 }
 
-const FOOTER_MARKER = /<!-- bm:imported from=([^\s]+)/g
+const FOOTER_MARKER = /^<!-- bm:imported from=(\S+) (?:.* )?-->[ \t]*$/
+const FOOTER_READABLE = /^_Imported from backlog\/.+_[ \t]*$/
+// `drift-lib.mjs` writes this line and has its own pattern for it; repeated here because that module spawns git and this one imports nothing.
+const GROOMED_AT_LINE = /^<!-- bm:groomed-at [0-9a-f]{7,64} -->[ \t]*$/
 
 /**
- * The old id out of a body's marker comment, or `null`. Never reads the readable line — see `renderImportFooter`.
+ * The old id out of the footer a body ENDS with, or `null`.
  *
- * The LAST marker, never the first: the footer is always appended at the very end, while an item's own text can quote the marker format — the item that
- * specified this command does, and read from the top it resolved to `<id>`, so every resume re-created that item as a fresh issue.
+ * Only the end counts: the marker line and its readable line have to be the last two lines, which is where `renderImportFooter`'s output always goes. A marker
+ * anywhere else is somebody quoting the format — the item that specified this command does, and read from the top it resolved to `<id>`, so every resume
+ * re-created that item as a fresh issue. Where the footer sits says nothing about who wrote it: the caller checks the author (#870).
+ *
+ * Two things can happen to an issue between the stopped import and the resume, and neither may hide its footer: a groom puts a `bm:groomed-at` line below it,
+ * and an edit in the browser saves the body with CRLF.
  */
 export function parseImportFooter(body) {
-  const matches = [...(typeof body === 'string' ? body : '').matchAll(FOOTER_MARKER)]
-  return matches.length === 0 ? null : matches[matches.length - 1][1]
+  const lines = (typeof body === 'string' ? body : '').split(/\r?\n/)
+  const dropBlank = () => {
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+  }
+  dropBlank()
+  if (lines.length > 0 && GROOMED_AT_LINE.test(lines[lines.length - 1])) {
+    lines.pop()
+    dropBlank()
+  }
+  if (lines.length < 2 || !FOOTER_READABLE.test(lines[lines.length - 1])) return null
+  return FOOTER_MARKER.exec(lines[lines.length - 2])?.[1] ?? null
 }
 
 /** The SHA-pinned blob link §6.6 uses, which is what makes "HEAD is on an `origin/*` ref" a precondition of the whole command. */
