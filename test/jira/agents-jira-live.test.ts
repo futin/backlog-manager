@@ -331,6 +331,9 @@ describe('tick — re-attach (C5)', () => {
       answer.mockImplementationOnce((input: string) => {
         at(T0 + afterMs);
         expect(live.end('PAY-1', 's1', 'stopped')).toBe(true);
+        // The answer lands later still, so the start of the read, the end and the tick's own `now` are three times: a rule that compared the end with the
+        // read's COMPLETION would pass a clock that stood still here and undo every real Stop.
+        at(T0 + afterMs + 500);
         return plain(input);
       });
       await reconciler.tick();
