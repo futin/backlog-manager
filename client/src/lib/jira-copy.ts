@@ -2,7 +2,7 @@ import { pollAge, polledPhrase } from './tracker';
 import { serviceTone } from './service-status';
 import type { StateTone } from './tones';
 import { JIRA_BOARD_CAP } from '../../../shared/types';
-import type { JiraBoardFailure, JiraBoardStatus } from '../../../shared/types';
+import type { JiraBoardFailure, JiraBoardStatus, JiraIssueDetail } from '../../../shared/types';
 import type { JiraProgress } from './jira-lanes';
 
 /**
@@ -28,6 +28,14 @@ export function progressLine(p: JiraProgress): string | null {
   const parts = [p.done > 0 ? `${p.done} done` : null, p.doing > 0 ? `${p.doing} in progress` : null, p.todo > 0 ? `${p.todo} to do` : null];
   const said = parts.filter((s): s is string => s !== null);
   return said.length > 0 ? said.join(' · ') : null;
+}
+
+/**
+ * A ticket's direct-children count, on the tab and on the fold: `12`, or `200+` when the server listed only the first of them (`childrenTruncated`), so a cut
+ * list never reads as the whole (#881).
+ */
+export function childrenCount(detail: Pick<JiraIssueDetail, 'children' | 'childrenTruncated'>): string {
+  return `${detail.children.length}${detail.childrenTruncated === true ? '+' : ''}`;
 }
 
 /** A lane header's count (parent-lanes spec §3.2): the matching issues of its subtree, `1 issue` / `n issues`. */

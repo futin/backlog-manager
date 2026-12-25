@@ -99,7 +99,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/jira`                   | `JiraStatusPayload`, from memory, the env and the stored Jira settings — no outbound call; 200 with `configured: false` when unconfigured     |
 | `GET /api/jira/boards/:id/issues` | `{ issues, polledAt }` from the cache; 404 `unknown board` for an id that is not a `b_` id or not in the settings               |
-| `GET /api/jira/issue/:key`        | `JiraIssueDetail`, read fresh (issue, children, transitions); `?format=text` → the ticket block as `text/plain`; 400 bad key/format |
+| `GET /api/jira/issue/:key`        | `JiraIssueDetail`, read fresh (issue, children — the first 200, `childrenTruncated` when Jira had more — transitions); `?format=text` → the ticket block as `text/plain`; 400 bad key/format |
 | `GET /api/jira/issue/:key/transitions` | `JiraIssueTransitions` `{ key, status, transitions }`, read fresh in ONE Jira call (`issue/{key}?fields=status&expand=transitions`) — the board drag's read; 400 bad key, 503, then the detail's failure mapping |
 | `GET /api/jira/search?q=`         | ≤ 20 issues for the roots picker; `q` required (400), trimmed, blank → `[]` with no call, over 100 characters → 400            |
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
@@ -237,7 +237,7 @@ process. Otherwise it is due when `SYNC_INTERVALS[interval]` has passed since it
 `truncated` when it bit — the constant lives in `shared/types.ts`, because the board band renders it as `first 500 shown`)
 and swapped into the cache whole. A query is one JQL, paged by `nextPageToken` at `maxResults: 100`, kept to `JIRA_QUERY_CAP` (200).
 A root is `key = "K"` and then `JIRA_DESCENDANT_ROUNDS` (2) rounds of `parent in (…)` over the keys the previous round returned, the whole walk kept to
-`JIRA_ROOT_CAP` (200). The field list is `JIRA_ISSUE_FIELDS` plus the discovered sprint field. Only the 500 cap is reported; the other two are silent.
+`JIRA_ROOT_CAP` (200). The field list is `JIRA_ISSUE_FIELDS` plus the discovered sprint field. In a sweep only the 500 cap is reported; the other two are silent.
 
 **Failures.** A transport failure, a 5xx, a 401 or a 429 on any search is WHOLE-BOARD: the cache keeps its last good list and `polledAt`, the site-level
 `access` and `detail` say why, and the sweep ends there. A 400, 403 or 404 is PER-ENTRY: Jira answered, about that root or query, so it becomes a
@@ -801,7 +801,7 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   live session, titled `a session is running on <KEY>`.
 - **Setup's per-path worktrees** (M7, final review). Card and modal find a tree by the key its branch carries, so a Continue on a key-less branch (`develop`,
   `hotfix/login`) makes a tree neither ever shows. `JiraReposGroup` therefore reads the same route — on mount, and again only when the set of mapped paths or
-  of live keys changes — and lists under each distinct path's first row every tree it has open beside its own checkout (`repoWorktrees`), ticket or not, with
+  of live keys (`liveTicketKeys`: every live link plus the `starting` reservations) changes — and lists under each distinct path's first row every tree it has open beside its own checkout (`repoWorktrees`), ticket or not, with
   the modal's own row (`JiraWorktreeRow`) and its copy-only `Remove`; `treeLiveKey` disables a row a live key's branch is on. The launch sheet says a Continue
   on such a branch (`continueOffTicket`) in one note, `this tree won't show on the card — it's listed under the repo in Setup`; it refuses nothing.
 

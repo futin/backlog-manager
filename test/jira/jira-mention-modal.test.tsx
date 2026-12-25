@@ -1306,6 +1306,20 @@ describe('the mention modal — Draft a reply (phase 2, Task 8; mock `ModalDraft
       expect(within(editor()).queryByText(/A newer draft arrived/)).toBeNull();
     });
 
+    it('a mention whose author has no id shows no `To @Someone`, in the box or the editor, and no mention in the preview (#881)', async () => {
+      const user = userEvent.setup();
+      withSup({
+        draft: draft('Stored per branch.', 2),
+        mentions: [{ ...mention('103', 'Someone', '@Andreja build failed', 0.5, 'SUP-208'), author: { accountId: '', name: 'Someone' } }, ...SUP.mentions]
+      });
+      await openSup(user);
+      await user.click(within(mentionDlg()).getByRole('button', { name: 'Open editor' }));
+      expect(screen.queryByText(/^To @/)).toBeNull();
+      expect(preview()).toHaveTextContent('Stored per branch.');
+      expect(preview()).not.toHaveTextContent('@Someone');
+      expect(preview().querySelector('.jira-mentions-at')).toBeNull();
+    });
+
     it('with no author to address, the head has no To line and the textarea is named for the ticket', () => {
       render(
         <div className="shell">

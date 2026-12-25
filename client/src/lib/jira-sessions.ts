@@ -1,5 +1,5 @@
 import { QUIET_TITLE, type JiraSessionState } from '../../../shared/jira-sessions';
-import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup } from '../../../shared/types';
+import { JIRA_BUILTIN_LABELS, isJiraBuiltin, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraSkillGroup, type JiraStatusPayload } from '../../../shared/types';
 import { sessionUrl } from './agents';
 import { elapsedSince, formatCreated } from './item-age';
 import { formatZonedClock } from './time-zone';
@@ -189,6 +189,18 @@ export function ticketSessions(key: string, payload: JiraSessionsPayload | null)
     live: mine.filter((l) => l.endedAt === null).sort(newest('startedAt')),
     ended: mine.filter((l) => l.endedAt !== null).sort(newest('endedAt'))
   };
+}
+
+/**
+ * Every ticket a session is live on, sorted: the live links, whatever linked them (a Run, a branch, a hand), plus the status's `starting` reservations, which
+ * have no link yet. The status's `live` map alone would miss the sessions a person started in a terminal, because the server puts only `run` links in it
+ * (#881). While the sessions have not loaded, that map is all there is, and its every key counts. `JiraTicketBody` asks the same of its one ticket.
+ */
+export function liveTicketKeys(sessions: JiraSessionsPayload | null, live: JiraStatusPayload['live']): string[] {
+  if (sessions === null) return Object.keys(live).sort();
+  const linked = sessions.links.filter((l) => l.endedAt === null).map((l) => l.key);
+  const starting = Object.keys(live).filter((key) => live[key].starting);
+  return [...new Set([...linked, ...starting])].sort();
 }
 
 /**

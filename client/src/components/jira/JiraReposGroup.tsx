@@ -1,12 +1,14 @@
 import { useId, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
+import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
 import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
+import { liveTicketKeys } from '../../lib/jira-sessions';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
 import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
@@ -45,7 +47,8 @@ import { WorktreeRow } from './JiraWorktreeRow';
  * and still removable. `GET /api/jira/worktrees` is read once on mount and again only when the set of mapped paths or of live keys changes (the moments a
  * tree can appear), never on a status reload; the last answer is kept while a re-read is out, so a mapping write does not blank every list for a frame. A
  * failed read draws no list anywhere, as on the card: the defaults row above already says when a path cannot be read. A row is disabled while a live key's
- * session is on it (`treeLiveKey`), which only a key-carrying branch can show — a key-less tree's `Remove` keeps the title that says so.
+ * session is on it (`treeLiveKey`), which only a key-carrying branch can show — a key-less tree's `Remove` keeps the title that says so. The live keys are
+ * `liveTicketKeys`': the shell's sessions, so one found on a branch or linked by hand holds its tree here as it does on the ticket page (#881).
  *
  * **A write replaces one project's whole list** (`POST /api/jira/repos` `{ project, paths }`, spec §5), so `×` sends the list minus that path and `Add` the
  * list plus the typed one. An emptied list removes the key, which is how a project becomes unmapped again. The typed path goes out TRIMMED but otherwise as
@@ -65,6 +68,7 @@ import { WorktreeRow } from './JiraWorktreeRow';
  */
 export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   const { data, error: unreadable, reload } = useJiraContext();
+  const { data: sessions } = useJiraSessionsContext();
   const mounted = useMountedRef();
   const [project, setProject] = useState('');
   const [path, setPath] = useState('');
@@ -90,7 +94,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   const shownDefaults = new Set<string>();
 
   const distinctPaths = [...new Set(mapped.flatMap((m) => m.paths))].sort().join('\n');
-  const liveKeys = Object.keys(data?.live ?? {}).sort();
+  const liveKeys = liveTicketKeys(sessions, data?.live ?? {});
   const trees = useFetched(data === null ? null : () => fetchJiraWorktrees(), [distinctPaths, liveKeys.join(',')]);
   const keptTrees = useRef<JiraWorktreesPayload | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = trees.value;

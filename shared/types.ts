@@ -1470,7 +1470,10 @@ export interface JiraIssueTransitions {
 export interface JiraIssueDetail extends JiraIssue {
   /** Markdown, converted from Jira's ADF (§8). */
   description: string;
+  /** The direct children, at most the server's cap (`JIRA_ROOT_CAP`, 200). */
   children: JiraIssue[];
+  /** Jira had more children than `children` lists (#881). Optional in the type because an older server sends none; absent reads as `false`. */
+  childrenTruncated?: boolean;
   transitions: JiraTransition[];
   /** The ids of the boards whose cache holds this issue. */
   boards: string[];

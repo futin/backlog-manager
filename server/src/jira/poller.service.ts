@@ -332,6 +332,8 @@ interface Pages {
   raw: string[];
   issues: JiraIssue[];
   failure: JiraResponse<unknown> | null;
+  /** The read stopped at its room with more to come; `false` on a failure, which says less than this could. */
+  truncated: boolean;
 }
 
 @Injectable()
@@ -885,6 +887,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         // `null` on a ticket with no description; `adfToMarkdown` folds any non-document to '' (Review Focus 5).
         description: adfToMarkdown(fields.description).markdown,
         children: children.issues,
+        childrenTruncated: children.truncated,
         transitions,
         // A display field: a store that cannot be read costs the issue its board chips, not the whole answer.
         boards: await this.boardsHolding(key).catch(() => []),
@@ -1658,7 +1661,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * dropped by the Done window), stopping early at `JIRA_ROOT_CAP` kept issues or an empty round. A root Jira answers with no issue at all is `unknown`
    * (P3 — Jira says 200 with nothing for a key it does not know); a root the window dropped is not unknown, and its walk still runs.
    */
-  private async walk(auth: JiraAuth, root: string, ctx: MapContext): Promise<Pages & { unknown: boolean }> {
+  private async walk(auth: JiraAuth, root: string, ctx: MapContext): Promise<Omit<Pages, 'truncated'> & { unknown: boolean }> {
     const first = await this.pages(auth, `key = ${jqlString(root)}`, ctx, JIRA_ROOT_CAP);
     if (first.failure !== null) return { ...first, unknown: false };
     if (first.raw.length === 0) return { ...first, unknown: true };
@@ -1675,17 +1678,19 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
 
   /**
    * One JQL, paged by `nextPageToken`, until `room` issues are kept, Jira says `isLast`, or a page names no next token — a page claiming `isLast: false`
-   * with no token ends the walk there rather than asking for the first page again forever (Review Focus 3).
+   * with no token ends the walk there rather than asking for the first page again forever (Review Focus 3). `truncated` says the room is what stopped it:
+   * issues were read past the room, or the page that filled it names a next one. Exactly `room` issues on Jira's last page are all of them.
    */
   private async pages(auth: JiraAuth, jql: string, ctx: MapContext, room: number): Promise<Pages> {
     const raw: string[] = [];
     const issues: JiraIssue[] = [];
     let nextPageToken: string | undefined;
+    let more = true;
     while (issues.length < room) {
       // A route may have opened a 429 window while this walk awaited; the sweep makes no call inside it (the header).
-      if (this.inWindow(Date.now())) return { raw, issues: issues.slice(0, room), failure: synthetic(429, null) };
+      if (this.inWindow(Date.now())) return { raw, issues: issues.slice(0, room), failure: synthetic(429, null), truncated: false };
       const res = await this.client.search(auth, { jql, fields: this.sweepFields(), maxResults: JIRA_PAGE_SIZE, nextPageToken });
-      if (!ok(res)) return { raw, issues: issues.slice(0, room), failure: res };
+      if (!ok(res)) return { raw, issues: issues.slice(0, room), failure: res, truncated: false };
       const page = Array.isArray(res.data?.issues) ? res.data.issues : [];
       for (const r of page) {
         if (isObj(r) && typeof r.key === 'string') raw.push(r.key);
@@ -1693,10 +1698,13 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
         if (issue !== null) issues.push(issue);
       }
       const next = res.data?.nextPageToken;
-      if (res.data?.isLast !== false || typeof next !== 'string' || next === '') break;
+      if (res.data?.isLast !== false || typeof next !== 'string' || next === '') {
+        more = false;
+        break;
+      }
       nextPageToken = next;
     }
-    return { raw, issues: issues.slice(0, room), failure: null };
+    return { raw, issues: issues.slice(0, room), failure: null, truncated: more || issues.length > room };
   }
 
   /** The sweep's field list (§4) plus the discovered sprint field, when the site has one. */
