@@ -4598,7 +4598,13 @@ whole lookback, so "present" proves nothing and only "not busy" reads as ended. 
 the link records `quietSince`, the first tick that saw it quiet (cleared by any tick that sees it active), and ends only when that mark is two minutes old as
 well as the link itself — one clock would end a session between two turns of the same conversation. The list is capped, so an absent session is judged `gone`
 only from a list shorter than the cap; a full one proves nothing and the 8-hour backstop decides. An ended session the dashboard shows working again is
-re-attached on its own entry, the backstop's clock restarting, so a resumed session comes back without the history growing. A `starting` entry is never judged,
+re-attached on its own entry, the backstop's clock restarting, so a resumed session comes back without the history growing. "Working again" needs rows newer than
+the end (#863): the list is read across an await of up to 15 s, so a Stop could land after the dashboard had written `working`, and the tick then undid it — the
+stopped Run showed live, refused a new one, and was later recorded `idle` or `gone`. So an end at or after the start of the read waits for the next tick, and a
+row the dashboard marks `stopping` is not working again whatever its status says, because the process outlives the signal for a moment. The reason `stopped`
+does not bar a re-attach by itself: a person can resume a session they stopped, and a Stop answered `no live session` can be about a process the dashboard does
+not own, which works on. An `expired` end is exempt from the age test, because the backstop judges the link and not the session, and it often fires inside the
+tick — holding it back would show a busy Run as ended, with its gate open, for a whole tick. A `starting` entry is never judged,
 and a link younger than two minutes is never judged on ABSENCE — a just-spawned session has no transcript, so the list does not carry it, and absent then means
 "not yet". A row the list does carry is judged at any age (2026-11-27): an idle one stamps `quietSince` on the tick that delivers it, so the Run gate opens in
 the same tick the strip first reads Quiet, and no link ends early for it, because `quietSince` is never earlier than `startedAt`. A list

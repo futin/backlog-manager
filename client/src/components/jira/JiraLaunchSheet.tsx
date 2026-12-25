@@ -36,10 +36,10 @@ import { Select } from '../ui/Select';
 import { Switch } from '../ui/Switch';
 
 /**
- * How long a typed branch choice must stand still before the preview asks about it (final review, I1). Every `GET /api/jira/prompt` is a fresh issue read —
- * three Jira calls against the same 429 budget the board's poller lives on — plus a refs read of several git spawns, so a request per keystroke turned a
- * 30-character name into ~90 Jira calls. 350 ms sits inside the 300–400 ms band where a steady typist's next key lands first and a pause reads as done; it is
- * exported so the suite advances the clock by the constant, never by a copy of it.
+ * How long a typed branch choice must stand still before the preview asks about it (final review, I1). Every `GET /api/jira/prompt` is a refs read of several
+ * git spawns, and was a fresh issue read too — three Jira calls against the same 429 budget the board's poller lives on, so a request per keystroke turned a
+ * 30-character name into ~90 of them, until the server came to remember the ticket for a minute (#882). 350 ms sits inside the 300–400 ms band where a
+ * steady typist's next key lands first and a pause reads as done; it is exported so the suite advances the clock by the constant, never by a copy of it.
  */
 export const PREVIEW_SETTLE_MS = 350;
 
@@ -59,7 +59,8 @@ export const PREVIEW_SETTLE_MS = 350;
  * composition behind three readers — so the sheet never builds a prompt, and a refusal (`unknown skill s_…` for a skill deleted since the menu was drawn,
  * `prompt too long`) is drawn where the prompt would be, with Start disabled: a sentence the server refused is not one to launch. It is keyed on the
  * action, the repository and the branch choice through `useFetched`, so a superseded answer never lands over the one the reader is looking at — and a
- * typed choice is asked about only once it has stood still for `PREVIEW_SETTLE_MS`, because every preview is three Jira calls and a git read.
+ * typed choice is asked about only once it has stood still for `PREVIEW_SETTLE_MS`, because every preview is a git read, and three Jira calls when the server
+ * does not remember the ticket.
  *
  * **The branch choice is the Branch section's** (`JiraBranchSection`, spec §5.3): this sheet holds its state, because the preview, Copy prompt and Start all
  * carry it — the preview on its query, Start as the five flat fields. Until the section has seeded from the chosen repository's refs nothing is asked: a

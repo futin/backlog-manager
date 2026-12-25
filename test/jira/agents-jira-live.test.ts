@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { JiraLiveService } from '../../server/src/jira/live.service';
+import { JIRA_LIVE_TTL_MS, JiraLiveService } from '../../server/src/jira/live.service';
 import type { JiraPollerService, JiraResult } from '../../server/src/jira/poller.service';
 import { fakeLinksStore } from '../helpers/jira-links-fake';
 import type { FakeLinksStore } from '../helpers/jira-links-fake';
@@ -92,7 +92,7 @@ function seed(key: string, sessionId: string, ageMs: number): void {
   jest.setSystemTime(now);
 }
 
-const list = (...entries: { id: string; status?: string }[]) => {
+const list = (...entries: { id: string; status?: string; stopState?: string }[]) => {
   sessions = { status: 200, body: { sessions: entries } };
 };
 const OLD = JIRA_LIVE_GRACE_MS + 1;
@@ -283,9 +283,10 @@ describe('tick — re-attach (C5)', () => {
     expect(live.end('PAY-1', 's1', 'idle')).toBe(true);
     seed('PAY-1', 's2', 10 * 60_000); // a second live Run, allowed now the first has ended
     const before = live.links().length;
+    at(T0 + 1000); // the rows are read after the end, which is what makes them evidence that the session works again
     list({ id: 's1', status: 'working' }, { id: 's2', status: 'working' });
     await reconciler.tick();
-    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0) });
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0 + 1000) });
     expect(entryOf('PAY-1', 's2')).toMatchObject({ endedAt: null, reattachedAt: null });
     expect(live.links()).toHaveLength(before);
     expect(live.liveLinks()).toHaveLength(2);
@@ -297,6 +298,7 @@ describe('tick — re-attach (C5)', () => {
       live.end(key, id, 'idle');
     }
     seed('PAY-9', 'keep', 10 * 60_000); // something live, so the tick reads the list at all
+    at(T0 + 1000);
     list({ id: 'q', status: 'question' }, { id: 'i', status: 'idle' }, { id: 'keep', status: 'working' });
     await reconciler.tick();
     expect(entryOf('PAY-1', 'q')?.endedAt).toBeNull();
@@ -308,12 +310,88 @@ describe('tick — re-attach (C5)', () => {
     await mapRepo(); // nothing else is live, so only a mapped repo makes the tick read the list at all
     seed('PAY-1', 's1', 10 * 60_000);
     live.end('PAY-1', 's1', 'idle');
+    at(T0 + 1000);
     list({ id: 's1', status: 'working' });
     await reconciler.tick();
-    at(T0 + 1000);
+    at(T0 + 2000);
     list({ id: 's1', status: 'incomplete' });
     await reconciler.tick();
-    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, quietSince: iso(T0 + 1000) });
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, quietSince: iso(T0 + 2000) });
+  });
+
+  /* #863: the list is read across an await, so a Stop can land after the dashboard wrote its answer and before the tick judges it. */
+  describe('after a Stop', () => {
+    /** One tick at T0 whose list still shows `s1` working, with the Stop on it landing `afterMs` into the read. */
+    async function stopDuringTheRead(afterMs: number): Promise<void> {
+      await mapRepo(); // the Stop leaves nothing live, so only a mapped repo keeps the later ticks reading
+      seed('PAY-1', 's1', 10 * 60_000);
+      list({ id: 's1', status: 'working' });
+      const answer = global.fetch as jest.Mock;
+      const plain = answer.getMockImplementation() as (input: string) => Promise<Response>;
+      answer.mockImplementationOnce((input: string) => {
+        at(T0 + afterMs);
+        expect(live.end('PAY-1', 's1', 'stopped')).toBe(true);
+        // The answer lands later still, so the start of the read, the end and the tick's own `now` are three times: a rule that compared the end with the
+        // read's COMPLETION would pass a clock that stood still here and undo every real Stop.
+        at(T0 + afterMs + 500);
+        return plain(input);
+      });
+      await reconciler.tick();
+    }
+    const stoppedAt = (ms: number) => ({ endedAt: iso(ms), endReason: 'stopped', reattachedAt: null });
+
+    it('a Stop during the list read keeps endReason stopped: the working row is older than the end', async () => {
+      await stopDuringTheRead(500);
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0 + 500));
+    });
+
+    it('a Stop in the same millisecond as the start of the read is not older than it either', async () => {
+      await stopDuringTheRead(0);
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0));
+    });
+
+    it('a new Run on the key is accepted between the Stop and the next tick', async () => {
+      await stopDuringTheRead(500);
+      expect(live.reserve('PAY-1', REPO)).toBe(true);
+    });
+
+    it('a stopping row stays ended on the next tick, though it still reads working', async () => {
+      await stopDuringTheRead(500);
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'stopping' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0 + 500));
+    });
+
+    it('a resumed session comes back: working again on a later tick, without stopState', async () => {
+      await stopDuringTheRead(500);
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'stopping' });
+      await reconciler.tick();
+      at(T0 + 30_000);
+      list({ id: 's1', status: 'working' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0 + 30_000) });
+    });
+
+    it('a session the Stop did not reach comes back on the first read made after the end, not before; a stop that is only possible (ready) holds nothing back', async () => {
+      await stopDuringTheRead(500);
+      expect(entryOf('PAY-1', 's1')?.endedAt).not.toBeNull();
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'ready' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, reattachedAt: iso(T0 + 15_000) });
+    });
+  });
+
+  /* The backstop is applied lazily, so it fires inside the tick itself. It is a verdict on the link's age and none on the session, so a busy session's link must
+     not stay ended — and its Run gate open — for a whole tick because of it. */
+  it('a working session whose link reaches the 8-hour backstop during the tick is live again in that same tick', async () => {
+    await mapRepo();
+    seed('PAY-1', 's1', JIRA_LIVE_TTL_MS + 1);
+    list({ id: 's1', status: 'working' });
+    await reconciler.tick();
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0) });
   });
 });
 

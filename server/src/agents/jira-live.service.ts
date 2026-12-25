@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
 import { branchCarriesKey, keysInBranch } from '../../../shared/jira-branch';
-import type { DashboardRow } from '../../../shared/types';
+import type { DashboardRow, JiraLink } from '../../../shared/types';
 import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraPollerService } from '../jira/poller.service';
@@ -46,6 +46,24 @@ export const JIRA_DETECT_RETRY_MS = 5 * 60_000;
 const ACTIVE = new Set(['working', 'question']);
 
 /**
+ * C5: whether `row`, from a list whose read began at `readAt` (epoch ms), shows the ENDED `link`'s session working again. An active status alone does not say so
+ * (#863) — it can be the session as it was before the end:
+ *
+ * - **The rows must be newer than the end.** The list is read across an await, so a Stop can land after the dashboard wrote its answer and before the tick
+ *   judges it. An end at or after `readAt` waits for the next tick's rows. `expired` is the one exception: the 8-hour backstop is a verdict on the link's age,
+ *   not on its session, and it is applied lazily, so it often fires inside this very tick — a session read as busy a moment before is still busy.
+ * - **The dashboard must not be stopping it.** The signal is sent before the process goes, and until it does the row can still read `working`.
+ *
+ * An end of `stopped` is NOT refused for its reason: a person can resume a session they stopped, and a Stop can be answered `no live session` for a process the
+ * dashboard does not own and which works on. Both show an active row, not `stopping`, on the first read made after the end.
+ */
+function worksAgain(link: JiraLink, row: DashboardRow | undefined, readAt: number): boolean {
+  if (link.endedAt === null || row === undefined) return false;
+  if (!ACTIVE.has(row.status) || row.stopState === 'stopping') return false;
+  return link.endReason === 'expired' || Date.parse(link.endedAt) < readAt;
+}
+
+/**
  * Keeps `JiraLiveService` honest about sessions that ended without a Stop (Jira phase 5; spec §3 "reconciliation"), and — since Jira sessions — the one reader of
  * the dashboard's session rows the Jira page and detection draw on. A session that finished, was stopped from the dashboard or crashed leaves its link live, and
  * the card would show a strip for it until the 8-hour expiry — this is the timer that ends it.
@@ -61,8 +79,9 @@ const ACTIVE = new Set(['working', 'question']);
  * `working` or `question` row clears its Quiet mark; any other row, at any age, or — past the grace — no row in a list shorter than the cap (`gone`), is Quiet — marked on the
  * first such tick, and ended (`idle`, or `gone`) once that mark is JIRA_QUIET_MS old. A full list proves nothing about an absent session, so it is left alone.
  * Never touched: a `starting` entry (no session id — its own Start or `RUN_STALE_MS` settles it) and an entry younger than the grace whose row is absent.
- * Then, C5: an ENDED entry whose row is `working` or `question` again is re-attached — its own entry re-opened, the 8-hour clock restarted — so a session
- * the user resumed comes back without the history growing.
+ * Then, C5: an ENDED entry whose row is `working` or `question` again, in a list read after the end and not `stopping`, is re-attached (`worksAgain`) — its
+ * own entry re-opened, the 8-hour clock restarted — so a session the user resumed comes back without the history growing, and one the user just stopped does
+ * not.
  *
  * ## Armed, idle — and why it is the watchdog's shape
  *
@@ -207,6 +226,8 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
     const cfg = readAgentsConfig();
     await this.refreshMapped();
     if (!cfg.enabled || !this.watchable()) return;
+    // Taken before the request leaves: the rows are at least this new, and nothing later is certain of them (`worksAgain`).
+    const readAt = Date.now();
     let answer: Awaited<ReturnType<typeof dashboardSessionRows>>;
     try {
       answer = await dashboardSessionRows(cfg);
@@ -238,8 +259,7 @@ export class JiraLiveReconciler implements OnApplicationBootstrap, OnApplication
     }
     // C5: a session that ended and is working again is live again, on its own entry.
     for (const link of this.live.links()) {
-      const row = link.sessionId === null ? undefined : rows.get(link.sessionId);
-      if (link.endedAt !== null && link.sessionId !== null && row !== undefined && ACTIVE.has(row.status)) this.live.reattach(link.key, link.sessionId, now);
+      if (link.sessionId !== null && worksAgain(link, rows.get(link.sessionId), readAt)) this.live.reattach(link.key, link.sessionId, now);
     }
     await this.detect(answer.rows);
   }

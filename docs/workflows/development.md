@@ -139,7 +139,8 @@ or, when the test has nothing of the fetch's to await, `settle()` (`test/helpers
 
 Every fixture either runner creates lands in one per-run temp root, not in `/tmp` itself: jest's `globalSetup` points `TMPDIR` at a `bm-jest-<pid>-…`
 directory and `globalTeardown` removes it (`test/helpers/tmp-root.ts`), and `test:skills` goes through `scripts/test-tmpdir.mjs`, which does the same around
-`node --test` with a `bm-nodetest-<pid>-…` root. A run killed before its teardown leaves its root behind, and the next run sweeps every root whose pid is dead.
+`node --test` with a `bm-nodetest-<pid>-…` root and caps it at four files at once. A run killed before its teardown leaves its root
+behind, and the next run sweeps every root whose pid is dead.
 So a new suite can keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's
 inodes and broke every `Bash` call on the machine (#243).
 

@@ -9,6 +9,8 @@ import {
   JIRA_DESCENDANT_ROUNDS,
   JIRA_PAGE_SIZE,
   JIRA_POLL_MS,
+  JIRA_PREVIEW_CAP,
+  JIRA_PREVIEW_TTL_MS,
   JIRA_QUERY_CAP,
   JIRA_ROOT_CAP,
   JIRA_SAVE_SWEEP_WAIT_MS,
@@ -20,6 +22,7 @@ import {
 import { mentionsJql } from '../../server/src/jira/mentions.util';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { FakeJira, makeRawIssue, type FakeTransition, type JiraCall } from '../helpers/jira';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Jira phase 1 — `identity.ts` and `poller.service.ts` (spec §3, §5 and §8; plan Review Focus 2, 3 and 5; preflight rulings P1–P5, P13).
@@ -945,6 +948,109 @@ describe('issueDetail', () => {
   });
 });
 
+/*
+  #882: the launch sheet previews a prompt per action, and each preview read the ticket from Jira in three calls although its text names the key and the project
+  alone. `issueDetailForPreview` is the one reader allowed an answer up to a minute old; `issueDetail` keeps asking. The route-level cases are
+  `jira-routes.test.ts`'s — here are the ones that need the clock or an answer held in flight.
+*/
+describe('issueDetailForPreview (#882)', () => {
+  const START: FakeTransition = { id: '31', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } };
+  /** The ticket reads alone: a detail is three calls, and `issue/<KEY>` is the one only a detail (or a write's splice) makes. */
+  const reads = (key: string) => labels().filter((l) => l === `issue/${key}`).length;
+  const summaryOf = async (key: string) => {
+    const r = await poller.issueDetailForPreview(key);
+    if (!r.ok) throw new Error('expected ok');
+    return r.value.summary;
+  };
+
+  beforeEach(async () => {
+    seedMany(JIRA_PREVIEW_CAP + 1);
+    fake.transitions.set('PAY-1', [START]);
+    await booted();
+  });
+
+  it('answers from the last good read for a minute, and asks again at 60 s', async () => {
+    const read = await poller.issueDetail('PAY-1');
+    expect(await poller.issueDetailForPreview('PAY-1')).toEqual(read);
+    now += JIRA_PREVIEW_TTL_MS - 1;
+    await poller.issueDetailForPreview('PAY-1');
+    expect(reads('PAY-1')).toBe(1);
+    now += 1;
+    await poller.issueDetailForPreview('PAY-1');
+    expect(reads('PAY-1')).toBe(2);
+  });
+
+  it('joins a read of the same ticket already in flight, and shares its failure without keeping it', async () => {
+    const [read, preview] = await Promise.all([poller.issueDetail('PAY-1'), poller.issueDetailForPreview('PAY-1')]);
+    expect(preview).toEqual(read);
+    expect(reads('PAY-1')).toBe(1);
+
+    fake.failNext = ({ url }) => (url.includes('/issue/PAY-2?') ? { status: 500 } : null);
+    const failed = await Promise.all([poller.issueDetail('PAY-2'), poller.issueDetailForPreview('PAY-2')]);
+    expect(failed.map((r) => r.ok)).toEqual([false, false]);
+    expect(reads('PAY-2')).toBe(1);
+    fake.failNext = null;
+    expect((await poller.issueDetailForPreview('PAY-2')).ok).toBe(true);
+    expect(reads('PAY-2')).toBe(2);
+  });
+
+  it('issueDetail never answers from it, and never joins', async () => {
+    await poller.issueDetailForPreview('PAY-1');
+    await poller.issueDetail('PAY-1');
+    expect(reads('PAY-1')).toBe(2);
+    await Promise.all([poller.issueDetail('PAY-1'), poller.issueDetail('PAY-1')]);
+    expect(reads('PAY-1')).toBe(4);
+  });
+
+  it(`keeps the ${JIRA_PREVIEW_CAP} newest tickets: one more drops the oldest alone`, async () => {
+    for (let i = 1; i <= JIRA_PREVIEW_CAP; i++) await poller.issueDetailForPreview(`PAY-${i}`);
+    // Read again, so PAY-1 is the newest and PAY-2 the oldest.
+    await poller.issueDetail('PAY-1');
+    await poller.issueDetailForPreview(`PAY-${JIRA_PREVIEW_CAP + 1}`);
+    fake.calls.length = 0;
+    await poller.issueDetailForPreview('PAY-1');
+    await poller.issueDetailForPreview('PAY-3');
+    expect(fake.calls).toEqual([]);
+    await poller.issueDetailForPreview('PAY-2');
+    expect(reads('PAY-2')).toBe(1);
+  });
+
+  it.each([
+    ['an assign', () => poller.assignToMe('PAY-1')],
+    ['a transition', () => poller.transitionIssue('PAY-1', '31')]
+  ])('%s through this app drops the ticket, and no other', async (_label, write) => {
+    await poller.issueDetailForPreview('PAY-1');
+    await poller.issueDetailForPreview('PAY-2');
+    expect(await write()).toMatchObject({ ok: true });
+    fake.calls.length = 0;
+    await poller.issueDetailForPreview('PAY-1');
+    await poller.issueDetailForPreview('PAY-2');
+    expect([reads('PAY-1'), reads('PAY-2')]).toEqual([1, 0]);
+  });
+
+  it('a write whose answer never came drops the ticket too, since it may have landed', async () => {
+    await poller.issueDetailForPreview('PAY-1');
+    fake.failNext = ({ method }) => (method === 'PUT' ? 'transport' : null);
+    expect((await poller.assignToMe('PAY-1')).ok).toBe(false);
+    fake.failNext = null;
+    fake.calls.length = 0;
+    await poller.issueDetailForPreview('PAY-1');
+    expect(reads('PAY-1')).toBe(1);
+  });
+
+  it('a read that began before a write is not kept, though it answers after it', async () => {
+    // The read's children search is parked, so the ticket itself has been read — before the write — when the assign goes out.
+    const release = fake.holdNextSearch();
+    const read = poller.issueDetail('PAY-1');
+    await waitUntil(() => labels().includes('search parent in ("PAY-1")'));
+    expect((await poller.assignToMe('PAY-1')).ok).toBe(true);
+    release();
+    await read;
+    fake.issues.get('PAY-1')!.fields.summary = 'After the write';
+    expect(await summaryOf('PAY-1')).toBe('After the write');
+  });
+});
+
 describe('issueTransitions', () => {
   beforeEach(() => {
     seedTree();
@@ -1182,6 +1288,38 @@ describe('boardStatuses()', () => {
     fake.calls.length = 0;
     expect(await poller.boardStatuses(B1)).toMatchObject({ ok: false, response: { status: 429 } });
     expect(fake.calls).toEqual([]);
+  });
+
+  /** Three projects: PAY from the issues, OPS and WEB from the roots — a cold board, so one read owes one call per project. */
+  async function threeProjects(): Promise<void> {
+    fake.projectStatuses.set('PAY', [TASK]);
+    fake.projectStatuses.set('OPS', [{ type: 'Task', statuses: [st('Blocked', 'indeterminate')] }]);
+    fake.projectStatuses.set('WEB', [{ type: 'Task', statuses: [st('Live', 'done')] }]);
+    await sweptBoard({ roots: ['OPS-9', 'WEB-9'] });
+  }
+
+  it('two reads at once share their Jira calls: three projects are three calls, not six, and both answer the same (#882)', async () => {
+    await threeProjects();
+    const [a, b] = await Promise.all([poller.boardStatuses(B1), poller.boardStatuses(B1)]);
+    expect(statusCalls()).toEqual(['project/OPS/statuses', 'project/PAY/statuses', 'project/WEB/statuses']);
+    if (a === null || !a.ok) throw new Error('expected ok');
+    expect(a.value.statuses.map((s) => s.name)).toEqual(['Blocked', 'To Do', 'In Progress', 'In Testing', 'Done', 'Live']);
+    expect(b).toEqual(a);
+  });
+
+  it('two reads at once share a failure too, and the next read asks the project that failed again (#882)', async () => {
+    await threeProjects();
+    fake.failNext = ({ url }) => (url.endsWith('/project/PAY/statuses') ? { status: 500 } : null);
+    const [a, b] = await Promise.all([poller.boardStatuses(B1), poller.boardStatuses(B1)]);
+    expect(a).toMatchObject({ ok: false, response: { status: 500 } });
+    expect(b).toEqual(a);
+    expect(statusCalls()).toEqual(['project/OPS/statuses', 'project/PAY/statuses']);
+
+    fake.failNext = null;
+    fake.calls.length = 0;
+    expect(await poller.boardStatuses(B1)).toMatchObject({ ok: true });
+    // OPS answered before the failure and is kept; the failed PAY and the never-asked WEB go out.
+    expect(statusCalls()).toEqual(['project/PAY/statuses', 'project/WEB/statuses']);
   });
 
   it('skips a status entry with no name and maps an unknown category to new (P5)', async () => {

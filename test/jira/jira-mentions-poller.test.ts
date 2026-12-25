@@ -499,6 +499,32 @@ describe('a posted reply (R7: answeredAt, applied on read)', () => {
     expect(poller.mentionCandidate('SUP-208', fresh.id)).toMatchObject({ commentId: fresh.id });
   });
 
+  it('drops the ticket a prompt preview remembered (#882): a posted reply, an unconfirmed one and an adopted one alike', async () => {
+    const mine = { accountId: ME, displayName: 'Ada Lovelace' };
+    mentionIssue('SUP-208', [comment(MARA, 120, ME)]);
+    mentionIssue('SUP-300', [comment(IVO, 60, ME)]);
+    await poller.tick();
+    const reads = (key: string) => fake.calls.filter((c) => c.url.includes(`/issue/${key}?`)).length;
+    const preview = async (key: string) => expect((await poller.issueDetailForPreview(key)).ok).toBe(true);
+
+    await preview('SUP-208');
+    expect((await poller.postReply('SUP-208', 'done')).ok).toBe(true);
+    await preview('SUP-208');
+    expect(reads('SUP-208')).toBe(2);
+
+    await preview('SUP-300');
+    fake.failNext = ({ method, url }) => (method === 'POST' && url.endsWith('/comment') ? { status: 502 } : null);
+    expect(await poller.postReply('SUP-300', 'done')).toEqual({ ok: false, refusal: 'unconfirmed' });
+    await preview('SUP-300');
+    expect(reads('SUP-300')).toBe(2);
+    // The reply had landed after all: the next attempt adopts it from the thread, with no POST of its own.
+    fake.addComments('SUP-300', [comment(mine, 0)]);
+    expect((await poller.postReply('SUP-300', 'done')).ok).toBe(true);
+    expect(fake.posted.map((p) => p.key)).toEqual(['SUP-208']);
+    await preview('SUP-300');
+    expect(reads('SUP-300')).toBe(3);
+  });
+
   it('a check started before the post and resolving after it swaps in without the ticket', async () => {
     mentionIssue('SUP-208', [comment(MARA, 120, ME)]);
     await poller.tick();

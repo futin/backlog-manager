@@ -852,6 +852,84 @@ describe('GET /api/jira/prompt', () => {
 });
 
 /**
+ * #882: the launch sheet asks for a preview per action (and per typed branch letter, debounced), and each one read the ticket again. The prompt route alone may
+ * answer from a read up to a minute old. A key per case, because the app — and so what it remembers — is the describe's.
+ */
+describe('GET /api/jira/prompt remembers the ticket (#882)', () => {
+  const REPO = '/work/pay';
+  const SKILL = { id: 's_0123abcd', name: 'Review it', prompt: 'Review {key} in {repo}, then stop.' };
+  const START = { id: '31', name: 'Start', to: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } };
+  const reads = (key: string) => fake.calls.filter((c) => c.method === 'GET' && c.url.includes(`/issue/${key}?`)).length;
+  const preview = (key: string, params: Record<string, string> = { action: 'context', mode: 'none' }) =>
+    get(`/prompt?${new URLSearchParams({ key, repo: REPO, ...params }).toString()}`);
+  /** The three actions a person clicks through: their texts differ, and one ticket read is behind all of them. */
+  const threePreviews = async (key: string): Promise<string[]> => [
+    (await preview(key, { action: 'execute', mode: 'new', branch: `${key.toLowerCase()}-export`, base: 'develop' }).expect(200)).text,
+    (await preview(key).expect(200)).text,
+    (await preview(key, { action: `skill:${SKILL.id}`, mode: 'none' }).expect(200)).text
+  ];
+
+  beforeAll(async () => {
+    prepare('prompt-memory');
+    for (const key of ['PAY-701', 'PAY-702', 'PAY-703', 'PAY-704', 'PAY-705']) {
+      fake.issues.set(key, makeRawIssue({ key }));
+      fake.transitions.set(key, [START]);
+    }
+    boot = { repos: { PAY: [REPO] }, skills: [SKILL] };
+    await build(false);
+  });
+  afterAll(() => app.close());
+  afterEach(() => {
+    fake.failNext = null;
+    jest.restoreAllMocks();
+  });
+
+  it('the ticket read, then three previews: one read of the ticket from Jira, and three different texts', async () => {
+    await get('/issue/PAY-701').expect(200);
+    expect(new Set(await threePreviews('PAY-701')).size).toBe(3);
+    expect(reads('PAY-701')).toBe(1);
+  });
+
+  it('a preview after 60 seconds reads the ticket again', async () => {
+    await get('/issue/PAY-702').expect(200);
+    await preview('PAY-702').expect(200);
+    expect(reads('PAY-702')).toBe(1);
+    const later = Date.now() + 60_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => later);
+    await preview('PAY-702').expect(200);
+    expect(reads('PAY-702')).toBe(2);
+  });
+
+  it('a preview after a transition through this app reads the ticket again', async () => {
+    await preview('PAY-703').expect(200);
+    await request(app.getHttpServer())
+      .post('/api/jira/issue/transition')
+      .set('content-type', 'application/json')
+      .send(JSON.stringify({ key: 'PAY-703', transitionId: '31' }))
+      .expect(200);
+    const after = reads('PAY-703');
+    await preview('PAY-703').expect(200);
+    expect(reads('PAY-703')).toBe(after + 1);
+  });
+
+  it('GET /issue/:key twice reads the ticket twice, a remembered one included', async () => {
+    await preview('PAY-704').expect(200);
+    await get('/issue/PAY-704').expect(200);
+    await get('/issue/PAY-704').expect(200);
+    expect(reads('PAY-704')).toBe(3);
+  });
+
+  it('a failed read is not remembered: the next preview asks again', async () => {
+    fake.failNext = ({ url }) => (url.includes('/issue/PAY-705?') ? { status: 500 } : null);
+    const refused = await preview('PAY-705');
+    expect(refused.status).toBeGreaterThanOrEqual(500);
+    fake.failNext = null;
+    await preview('PAY-705').expect(200);
+    expect(reads('PAY-705')).toBe(2);
+  });
+});
+
+/**
  * `GET /api/jira/refs` and `GET /api/jira/worktrees` (Jira repo/branch, Task 3; spec §4 and §5.2) — the launch sheet's branch picker and Setup's warnings. The
  * git reads are stubbed here (`jira-refs.test.ts` runs them against real git): what this suite owns is the contract around them — the order of the refusals,
  * the mapping check, the distinct-path rule and the shape handed back. Its own app for the same reason the prompt's is: the routes read `repos` from

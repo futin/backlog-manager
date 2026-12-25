@@ -173,8 +173,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   first such tick and ends the link (`idle`, or `gone` for no row) once that mark is `JIRA_QUIET_MS` (2 min) old, so a session is Quiet for two minutes after
   every finished turn, not only its first; a full 50-row list proves nothing about an absent session, which stays live for the backstop. A `starting` entry is
   never judged, and a verdict applies only to its own `(key, sessionId)`. Then C5: an ENDED link whose row is `working` or `question` again is re-attached —
-  its own entry re-opened, the 8-hour clock restarted — so history does not grow. The edge runs agents → jira and never back: `jira/` imports nothing from
-  `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
+  its own entry re-opened, the 8-hour clock restarted — so history does not grow, but only when `worksAgain` holds: the row is not `stopState: 'stopping'`, and
+  the link ended before the tick's list read began (an `expired` end is exempt, being about the link's age). A later or same-millisecond end waits for the next
+  tick's rows, so a Stop landing during the read stands; `endReason: 'stopped'` alone never bars a re-attach (#863). The edge runs agents → jira and never
+  back: `jira/` imports nothing from `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
   while the store does not. Why:
   [invariants.md](docs/subsystems/invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it)
 - **`review` is a third built-in action, and it is built from the GitLab cache, never from the request's spelling.** `parseJiraAction` / `parseJiraActionParam`
@@ -241,4 +243,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   @-mention and handed over with `jira.mjs draft <KEY>` on stdin — never posted, never a Jira call; it carries no ticket or thread text, so the preview equals
   the spawn. The preview has no mention gate. `JIRA_BUILTIN_LABELS.reply` (`Draft a reply`) is a label for links and the List, never a menu row. Why:
   [invariants.md](docs/subsystems/invariants.md#a-reply-draft-session-reads-only-and-only-a-persons-click-posts)
+- **Only `GET /api/jira/prompt` may answer from a remembered ticket** (`issueDetailForPreview`: 60 s, 20 tickets, memory only, joining a read already out);
+  `GET /api/jira/issue/:key` and the dispatch read fresh. Every Jira write of ours to a ticket calls `forgetDetail`, whatever Jira answered, and a failed read
+  is never remembered. Mechanism: `docs/subsystems/jira.md`, "The two reads that are shared" (#882).
+- **`boardStatuses` calls Jira once per project however many ask at once**: a second caller joins the read that is out, its failure included, and the entry is
+  dropped when the read settles, so the next call after a failure asks again (#882).
 - **`jira.mjs` writes no file of its own**; its one exception, `worktree`, is git only — it fetches and makes the ticket's worktree in a mapped repo.
