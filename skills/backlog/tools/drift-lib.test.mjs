@@ -127,6 +127,59 @@ for (const [name, lib] of COPIES) {
     )
   })
 
+  // #869: a location the suffix pattern could not read left the token whole, git knew no such path, and the file fell out of the check in silence — `none` for a
+  // plan whose cited file had moved. The unchanged second path is what makes it `none` rather than `unknown`.
+  test(`[${name}] a changed path cited with a line range is reported as drifted (#869)`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')
+    commit(dir, { 'src/a.ts': 'a2\n' }, 'a2')
+
+    const body = taskBody('Edit `src/a.ts:10-20`, then read `src/b.ts`.')
+    const r = lib.planDrift({ projectRoot: dir, body, frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' })
+
+    assert.equal(r.status, 'drifted')
+    assert.equal(lib.driftLine(r), `drifted — 1 commit since ${c1.slice(0, 7)} (groomed-at) touch: src/a.ts`)
+  })
+
+  test(`[${name}] a line location of any shape is cut off its path (#869)`, () => {
+    const suffixes = [':12', ':4:2', ':12-20', ':12–20', ':12,20', ':12, 20', ':12-20,31', ':~40', '#L12', '#L12-L20']
+    for (const suffix of suffixes) {
+      assert.deepEqual(lib.pathTokens(`See \`src/a.ts${suffix}\`.`), ['src/a.ts'], suffix)
+      // No slash: only the extension makes this a path, so it is one only when the cut comes before the shape test.
+      assert.deepEqual(lib.pathTokens(`See \`a.ts${suffix}\`.`), ['a.ts'], `a.ts${suffix}`)
+    }
+  })
+
+  test(`[${name}] a deleted path cited only with a line range is reported as missing (#869)`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')
+    commit(dir, { 'src/a.ts': null }, 'delete a')
+
+    const body = taskBody('Edit `src/a.ts:10-20`, then read `src/b.ts`.')
+    const r = lib.planDrift({ projectRoot: dir, body, frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' })
+
+    assert.equal(r.status, 'drifted')
+    assert.match(lib.driftLine(r), /missing: src\/a\.ts$/)
+  })
+
+  test(`[${name}] one path cited at two locations is one entry (#869)`, () => {
+    assert.deepEqual(lib.pathTokens('`src/a.ts:1-2` and `src/a.ts:9`'), ['src/a.ts'])
+  })
+
+  test(`[${name}] a token that ends in no line location names no path git knows (#869)`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')
+    commit(dir, { 'src/a.ts': 'a2\n' }, 'a2')
+
+    const body = taskBody('`src/a.ts:functionName`, `v1.2:3`, `curl http://localhost:4322` and `src/b.ts`.')
+    const r = lib.planDrift({ projectRoot: dir, body, frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' })
+
+    assert.deepEqual(
+      r.paths.map((p) => p.path),
+      ['src/b.ts'],
+    )
+  })
+
   test(`[${name}] case 10: one commit touching two planned paths counts once`, (t) => {
     const dir = repo(t)
     const c1 = commit(dir, { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n' }, 'c1')

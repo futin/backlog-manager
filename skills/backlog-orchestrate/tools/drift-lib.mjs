@@ -86,10 +86,13 @@ export function planHash(text) {
 
 // A token "looks like a path" when it holds a `/` or ends in a file extension. The extension must start with a letter, so `v1.2` and `0.5` stay numbers.
 const EXTENSION = /\.[A-Za-z][A-Za-z0-9]*$/
-const LINE_SUFFIX = /:\d+(?::\d+)?$/
+// A line location in any shape plans write one: `:12`, `:4:2`, `:12-20`, `:12,20`, `:12-20,31`, `:~40`, `#L12-L20`. It runs from the first `:` or `#L` that a
+// line number follows to the token's end. A shape missing here is not harmless: the token keeps its suffix, git knows no such path, and `planDrift` drops the
+// file in silence — `none` for a plan whose cited file changed (#869). Any other ending (`:functionName`) is left on, and git drops that token.
+const LINE_SUFFIX = /(?::~?|#L)\d[\d\-–,:~L ]*$/
 
 /**
- * Backtick-quoted tokens in `text` that look like paths, `:line` / `:line:col` stripped, a leading `./` and trailing `/` removed, in first-seen order and
+ * Backtick-quoted tokens in `text` that look like paths, any line location (`LINE_SUFFIX`) stripped, a leading `./` and trailing `/` removed, in first-seen order,
  * deduplicated. This is only the SHAPE test: `planDrift` then keeps a token only if git knows it at the anchor or the base, which is what drops a command line
  * such as `node skills/x/y.mjs drift <id>` that happens to contain a slash.
  */
