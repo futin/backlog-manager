@@ -347,6 +347,23 @@ describe('JiraMentionsStore after a lost volume (bug #757)', () => {
     await expect(app.get(JiraMentionsRepository).resync()).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 
+  it('a mark written after the loss and then dropped, whose remove failed, is gone from Mongo after the resend (#879)', async () => {
+    const { app, conn } = await build();
+    const poller = app.get(JiraPollerService) as unknown as { answeredAt: Map<string, string>; syncMarks(): void; marks: { flush(): Promise<void> } };
+    poller.answeredAt.set('ABC-9', iso(0));
+    poller.syncMarks();
+    await poller.marks.flush();
+    expect(await conn.model(JIRA_MENTION_MARK_MODEL).countDocuments()).toBe(1);
+
+    jest.spyOn(app.get(JiraMentionsRepository), 'removeMarks').mockRejectedValueOnce(new Error('boom'));
+    poller.answeredAt.delete('ABC-9');
+    poller.syncMarks();
+    await expect(poller.marks.flush()).rejects.toThrow('boom');
+
+    await app.get(JiraMentionsRepository).resync();
+    expect(await conn.model(JIRA_MENTION_MARK_MODEL).countDocuments()).toBe(0);
+  });
+
   it('a resend slower than the general limit lands with the limit it is given, and a live save keeps the general one: 503 (#879)', async () => {
     const saved = process.env.BM_MONGO_URL;
     const proxy = await mongoProxy(testMongoUrl());

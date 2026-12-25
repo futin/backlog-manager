@@ -11,6 +11,8 @@ export interface MongoProxy {
   resume(): void;
   /** From now on, holds each request that carries the command `name` for `ms` before forwarding it — "an index build that takes a minute", in little. */
   slow(name: string, ms: number): void;
+  /** How many requests `slow(name, …)` has held. Zero means the match found nothing, so a case that passed on it proved nothing. */
+  slowed(name: string): number;
   close(): Promise<void>;
 }
 
@@ -25,6 +27,7 @@ export async function mongoProxy(target: string): Promise<MongoProxy> {
   const sockets = new Set<Socket>();
   const held: Array<() => void> = [];
   const delays = new Map<string, number>();
+  const counts = new Map<string, number>();
   let silent = false;
   const forward = (s: Socket, chunk: Buffer): void => {
     const send = (): void => void (s.destroyed || s.write(chunk));
@@ -46,7 +49,9 @@ export async function mongoProxy(target: string): Promise<MongoProxy> {
     }
     client.on('data', (chunk: Buffer) => {
       const text = delays.size > 0 ? chunk.toString('latin1') : '';
-      const wait = Math.max(0, ...[...delays].filter(([name]) => text.includes(`\u0002${name}\u0000`)).map(([, ms]) => ms));
+      const matched = [...delays].filter(([name]) => text.includes(`\u0002${name}\u0000`));
+      for (const [name] of matched) counts.set(name, (counts.get(name) ?? 0) + 1);
+      const wait = Math.max(0, ...matched.map(([, ms]) => ms));
       if (wait > 0) setTimeout(() => forward(upstream, chunk), wait);
       else forward(upstream, chunk);
     });
@@ -69,6 +74,7 @@ export async function mongoProxy(target: string): Promise<MongoProxy> {
     slow: (name, ms) => {
       delays.set(name, ms);
     },
+    slowed: (name) => counts.get(name) ?? 0,
     close: async () => {
       const closed = new Promise<void>((r) => server.close(() => r()));
       for (const s of sockets) s.destroy();

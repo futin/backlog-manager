@@ -21,6 +21,7 @@ import type { StoreImporter } from '../../server/src/database/store-importer';
 import { listenLoopback } from '../helpers/app';
 import { resetStore, seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
 import { mongoProxy, setGeneralLimit } from '../helpers/mongo-proxy';
+import type { MongoProxy } from '../helpers/mongo-proxy';
 import { waitUntil } from '../helpers/wait-until';
 
 interface Entry {
@@ -957,7 +958,7 @@ describe('MigrationService work outlives the general operation limit', () => {
   const SLOW_MS = 1_500;
 
   /** Boots through a proxy that holds every `command` longer than the general limit allows, and returns once the boot's passes are done. */
-  async function bootSlow(commands: string[]): Promise<{ b: Built; undo: () => Promise<void> }> {
+  async function bootSlow(commands: string[]): Promise<{ b: Built; proxy: MongoProxy; undo: () => Promise<void> }> {
     const proxy = await mongoProxy(freshUrl());
     for (const command of commands) proxy.slow(command, SLOW_MS);
     const restoreLimit = setGeneralLimit(GENERAL_MS);
@@ -971,7 +972,7 @@ describe('MigrationService work outlives the general operation limit', () => {
       const b = await build({ url: proxy.url, text: JSON.stringify([{ key: 'a', value: 1 }, { value: 'no key' }]) });
       await b.connection.asPromise();
       await b.mig.run();
-      return { b, undo };
+      return { b, proxy, undo };
     } catch (err) {
       await undo();
       throw err;
@@ -979,16 +980,10 @@ describe('MigrationService work outlives the general operation limit', () => {
   }
 
   it('the general limit does cut an ordinary operation off, so the cases below prove something', async () => {
-    const { b, undo } = await bootSlow([]);
+    const { b, proxy, undo } = await bootSlow([]);
     try {
-      const proxy = await mongoProxy(b.url);
       proxy.slow('find', SLOW_MS);
-      const own = await build({ url: proxy.url });
-      await own.connection.asPromise();
-      await expect(own.fake.findOne().lean().exec()).rejects.toBeInstanceOf(mongo.MongoOperationTimeoutError);
-      await own.app.close();
-      apps.splice(apps.indexOf(own.app), 1);
-      await proxy.close();
+      await expect(b.fake.findOne().lean().exec()).rejects.toBeInstanceOf(mongo.MongoOperationTimeoutError);
     } finally {
       await undo();
     }
@@ -998,8 +993,9 @@ describe('MigrationService work outlives the general operation limit', () => {
     ['creating a collection', 'create'],
     ['an index build', 'createIndexes']
   ])('%s that takes longer than the general limit finishes, and the store opens', async (_what, command) => {
-    const { b, undo } = await bootSlow([command]);
+    const { b, proxy, undo } = await bootSlow([command]);
     try {
+      expect(proxy.slowed(command)).toBeGreaterThan(0);
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('index build failed'))).toEqual([]);
       expect(b.mig.isReady('timezone')).toBe(true);
       expect((await b.fake.collection.indexes()).map((i) => i.name)).toContain('key_1');
@@ -1009,8 +1005,10 @@ describe('MigrationService work outlives the general operation limit', () => {
   }, 60_000);
 
   it('an import that takes longer than the general limit finishes, its unplaced rows included', async () => {
-    const { b, undo } = await bootSlow(['update', 'insert']);
+    const { b, proxy, undo } = await bootSlow(['update', 'insert']);
     try {
+      expect(proxy.slowed('update')).toBeGreaterThan(0);
+      expect(proxy.slowed('insert')).toBeGreaterThan(0);
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('import did not finish'))).toEqual([]);
       expect(b.mig.isReady('timezone')).toBe(true);
       expect(await entries(b)).toEqual([['a', 1]]);

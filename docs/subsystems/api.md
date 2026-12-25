@@ -706,8 +706,9 @@ own retry inside it, so a Mongo that is connected but answers nothing costs a re
 `socketTimeoutMS` alone still took 33). A write that ran out of time may have landed, as after any lost connection. `MigrationService`'s long work carries
 `MIGRATION_TIMEOUT_MS` (60 s) instead: each `createCollection` and index build, the import transaction as a whole, and each bulk write of a tier-1 resend, which
 gets it through `resync(timeoutMS)`. Mongoose drops a `timeoutMS` handed to `createIndexes`, so that one rides on every index's own options. The transaction of
-`writeSkillOrder` keeps the five seconds. Inside a transaction a `bulkWrite` or an `insertMany` throws `MongoInvalidArgumentError` before it is sent, because the
-driver copies the connection's limit into it and then refuses the pair, so a transaction here writes one document per call.
+`writeSkillOrder` keeps the five seconds, but the driver gives the abort that follows a timeout a fresh five, so its 503 can take about ten. Inside a
+transaction a `bulkWrite` or an `insertMany` throws `MongoInvalidArgumentError` before it is sent, because the driver copies the connection's limit into it and
+then refuses the pair, so a transaction here writes one document per call.
 
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
 settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
@@ -742,8 +743,9 @@ retry re-reads the file. A refused store arms none. **A connected pass also repa
 its data while the server ran (a volume removed under a live container), and `connected` alone never re-imports a store that already settled (#757). A tier-2
 store goes un-ready before the pass rebuilds any index (#807), so nothing reads or writes the empty database meanwhile, and is imported again through steps
 2–4 above; after the index build, a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
-store's write-through and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the same
-retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails touches no store, whatever the
+store's write-through, together with any remove the write-through still owes (a document can reach the new volume before the resend and be dropped from memory
+with its remove failing), and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the
+same retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails touches no store, whatever the
 error, and arms that same retry pass, which reads them again (#879); so does an index build that failed with every store ready. The import never deletes a file,
 and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`, `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as
 the import's source seam only.

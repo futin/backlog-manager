@@ -667,10 +667,10 @@ export class JiraLiveService implements OnModuleDestroy {
 
   /**
    * Mongo lost the store's documents while the server ran (`MigrationService.resendLost`): memory is still the truth, but every write-through's `sent` snapshot
-   * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `resend` empties that snapshot — every current document is dirty
-   * again — and sends the whole state, each batch with `timeoutMS` to land in. Awaited with `Promise.all`, not `settled()`'s `allSettled`: a failure must reach
-   * the repair, which records the store only once the resend landed. A flight already running when `resend` empties `sent` re-adds its keys on success, so the
-   * worst a race costs is one duplicate upsert of an identical document.
+   * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `resend` marks that whole snapshot unknown — every current
+   * document is dirty again, and a remove still owed stays owed — and sends the whole state in one upsert with `timeoutMS` to land in. Awaited with
+   * `Promise.all`, not `settled()`'s `allSettled`: a failure must reach the repair, which records the store only once the resend landed. A flight already
+   * running when `resend` marks `sent` records its own keys on success, so the worst a race costs is one duplicate upsert of an identical document.
    */
   async resync(timeoutMS?: number): Promise<void> {
     await Promise.all([

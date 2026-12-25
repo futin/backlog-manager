@@ -306,7 +306,7 @@ export class JiraConfigRepository implements OnModuleInit {
         if (ids.every((id, i) => id === accepted[i])) return;
         const placed = [...ids, ...rejected];
         // One update per call, not a `bulkWrite`: the driver refuses one inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`).
-        // That limit is the whole reorder's, on purpose: a request waits on it.
+        // That limit is the whole reorder's, on purpose: a request waits on it. Only the driver's abort after a timeout gets a fresh one of the same length.
         for (const [order, id] of placed.entries()) await this.skills.updateOne({ _id: id }, { $set: { order } }, { session });
       })
     );

@@ -313,6 +313,32 @@ describe('after a lost volume (bug #757)', () => {
     await expect(live.resync()).rejects.toThrow('boom');
   });
 
+  it('a link or a pair written after the loss and then dropped, whose remove failed, is gone from Mongo after the resend (#879)', async () => {
+    const { app, live, conn } = await build();
+    await readyStore(app, 'jira-links');
+    const repo = app.get(JiraLinksRepository);
+    const inner = live as unknown as { neverLink: unknown[]; persist(): void };
+    addBranch(live, 'PAY-1', 'sess-a');
+    live.markNeverLink('PAY-6', 'sess-never');
+    await live.settled();
+    expect(await links(conn)).toHaveLength(1);
+    expect(await pairs(conn, 'neverLink')).toHaveLength(1);
+
+    const failed = [
+      jest.spyOn(repo, 'removeLinks').mockRejectedValueOnce(new Error('boom')),
+      jest.spyOn(repo, 'removePairs').mockRejectedValueOnce(new Error('boom'))
+    ];
+    live.unlink('PAY-1', 'sess-a');
+    inner.neverLink.splice(0);
+    inner.persist();
+    await live.settled();
+    for (const f of failed) expect(f).toHaveBeenCalled();
+
+    await live.resync();
+    expect(await links(conn)).toEqual([]);
+    expect(await pairs(conn, 'neverLink')).toEqual([]);
+  });
+
   // The limit goes through five calls before the driver sees it, so this asks the driver: a write slower than the general limit lands only if it arrived.
   it('a resend slower than the general limit lands with the limit it is given, and a live write keeps the general one (#879)', async () => {
     const proxy = await mongoProxy(freshUrl());
