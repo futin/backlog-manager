@@ -6,7 +6,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { IMPORT_BODY_CAP, splitOutcome, renderImportFooter, parseImportFooter, blobLink, fitBody, rewriteOldIds, importOrder, countersOf } from './import-lib.mjs'
+import {
+  IMPORT_BODY_CAP,
+  splitOutcome,
+  renderImportFooter,
+  parseImportFooter,
+  strayImportMarkers,
+  blobLink,
+  fitBody,
+  rewriteOldIds,
+  importOrder,
+  countersOf,
+} from './import-lib.mjs'
 
 // --- splitOutcome ------------------------------------------------------------
 // The Outcome leaves the body because on a tracker the outcome is the CLOSING COMMENT (spec §8.3 step 1), so an imported done item reads like a natively
@@ -106,6 +117,15 @@ test('parseImportFooter reads a footer with CRLF line endings, groomed or not', 
   const crlf = (text) => text.replaceAll('\n', '\r\n')
   assert.equal(parseImportFooter(crlf(`x\n\n${FOOTER}\n`)), 'task-7')
   assert.equal(parseImportFooter(crlf(`x\n\n${FOOTER}\n\n<!-- bm:groomed-at 73311ec1ffee -->\n`)), 'task-7')
+})
+
+test('strayImportMarkers names every marker line once, wherever it sits, and no marker inside a sentence', () => {
+  const [marker, readable] = FOOTER.split('\n')
+  assert.deepEqual(strayImportMarkers(`x\n\n${FOOTER}\n\na note`), ['task-7'])
+  assert.deepEqual(strayImportMarkers(`x\r\n${marker}\r\na note\r\n${marker}`), ['task-7'])
+  assert.deepEqual(strayImportMarkers(`${marker}\n${marker.replace('task-7', 'bug-2')}`), ['task-7', 'bug-2'])
+  assert.deepEqual(strayImportMarkers(`see \`${marker}\`\n${readable}`), [])
+  assert.deepEqual(strayImportMarkers(undefined), [])
 })
 
 // --- blobLink / fitBody ------------------------------------------------------

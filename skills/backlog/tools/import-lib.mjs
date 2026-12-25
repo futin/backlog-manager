@@ -84,7 +84,8 @@ const GROOMED_AT_LINE = /^<!-- bm:groomed-at [0-9a-f]{7,64} -->[ \t]*$/
  *
  * Only the end counts: the marker line and its readable line have to be the last two lines, which is where `renderImportFooter`'s output always goes. A marker
  * anywhere else is somebody quoting the format — the item that specified this command does, and read from the top it resolved to `<id>`, so every resume
- * re-created that item as a fresh issue. Where the footer sits says nothing about who wrote it: the caller checks the author (#870).
+ * re-created that item as a fresh issue. It can also be a real footer that text was added below; `strayImportMarkers` is how the caller notices. Where the
+ * footer sits says nothing about who wrote it: the caller checks the author (#870).
  *
  * Two things can happen to an issue between the stopped import and the resume, and neither may hide its footer: a groom puts a `bm:groomed-at` line below it,
  * and an edit in the browser saves the body with CRLF.
@@ -101,6 +102,18 @@ export function parseImportFooter(body) {
   }
   if (lines.length < 2 || !FOOTER_READABLE.test(lines[lines.length - 1])) return null
   return FOOTER_MARKER.exec(lines[lines.length - 2])?.[1] ?? null
+}
+
+/**
+ * Every old id a marker line names, wherever that line sits, for a body `parseImportFooter` answered `null` for.
+ *
+ * Never evidence of an import, only a reason to ask: text added below the footer of an issue an import created hides it from `parseImportFooter`, and from here
+ * that issue looks the same as one quoting a footer. The marker has to be a line of its own, which leaves out a mention inside a sentence. Its readable line is
+ * not required, because an edit that removed it hides the footer just as well.
+ */
+export function strayImportMarkers(body) {
+  const lines = (typeof body === 'string' ? body : '').split(/\r?\n/)
+  return [...new Set(lines.map((line) => FOOTER_MARKER.exec(line)?.[1]).filter((id) => id !== undefined))]
 }
 
 /** The SHA-pinned blob link §6.6 uses, which is what makes "HEAD is on an `origin/*` ref" a precondition of the whole command. */

@@ -7234,6 +7234,25 @@ test('a resumed import refuses two issues of ours that name the same item id, na
   assert.doesNotMatch(out.stderr, /task-3/)
 })
 
+test('a resumed import refuses an issue of ours whose footer is no longer last, instead of creating the item again', async () => {
+  const out = await refusedResume([{ ...RESUME_SEED[0], body: `${RESUME_SEED[0].body}\n\na note added in the browser` }, RESUME_SEED[1]])
+
+  assert.match(out.stderr, /#4\b.*task-1\b.*back to the end of the body/)
+  assert.doesNotMatch(out.stderr, /#6\b/)
+})
+
+test('a resumed import ignores a footer quoted in an issue of ours when another issue of ours is that item’s import', async () => {
+  const { dir } = resumeFixture()
+  const seed = [{ number: 3, body: `${RESUME_SEED[0].body}\n\nis what the import wrote` }, ...RESUME_SEED]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /resuming: 2 of 4 item\(s\) already imported/)
+  assert.deepEqual(posts(requests, 'create').map((r) => r.body.title), ['two', 'five'])
+})
+
 test('a resumed import ignores a footer in the middle of an outsider’s issue, and creates that item', async () => {
   const { dir, backlog } = resumeFixture({ extra: [TASK_SEVEN] })
   const seed = [...RESUME_SEED, { number: 5, ours: false, body: `${PLANTED}\n\nand some more text` }]

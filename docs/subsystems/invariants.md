@@ -5438,6 +5438,11 @@ its file. So a footer naming an item of this import needs `filedByUs: true` on t
 the later one used to win silently. It is a stop and not a skip because the key is also absent when the server is older or has not yet confirmed a colleague's
 permission: skipping would then create every one of those items a second time. The whole scan runs before the first write, so there is nothing to undo.
 
+The same stop covers an issue of ours that carries an item's marker line without ending in the footer, when no other issue of ours claims that item. Text added
+below the footer in the browser produces exactly that, and so does an issue quoting a footer; reading it as a quote would create the item a second time without
+a word. On an issue without `filedByUs: true` a marker outside the footer is ignored, since otherwise any stranger's quote could block an import. One gap
+remains: an issue of a colleague the server has not confirmed yet, whose footer was also moved, is not noticed and its item is created again.
+
 Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. Only a footer that ENDS the body is parsed, after dropping
 a `bm:groomed-at` line and blank lines below it: the footer is always appended at the very end, while an item's own text can quote the marker format — and read
 from the top, such an item resolved to `<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left

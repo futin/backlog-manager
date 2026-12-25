@@ -24,6 +24,7 @@ import {
   splitOutcome,
   renderImportFooter,
   parseImportFooter,
+  strayImportMarkers,
   blobLink,
   fitBody,
   rewriteOldIds,
@@ -3650,13 +3651,25 @@ export async function main(argv) {
     // Anyone can write that footer into an issue on a public repository (#870), and believing a planted one means the item is never created and its file is
     // deleted. So a footer naming an item of this import counts only on an issue the server says we filed, and only once per item. Anything else STOPS the
     // import instead of being skipped: `filedByUs` is also absent when the server is older or has not confirmed a colleague's permission yet, and carrying on
-    // would then create every one of those items a second time. This runs before the first write of any kind, files included, so a refusal has nothing to undo.
+    // would then create every one of those items a second time.
+    //
+    // An issue of ours can also carry the marker without ending in the footer: somebody added text below it, or it only quotes one. The two look the same from
+    // here, and guessing "quote" creates the item a second time, so that stops the import too — unless another issue of ours already answers for the item. On
+    // an issue nobody vouches for such a marker is ignored, or any stranger could block an import with a quote. The limit that leaves: a colleague's issue the
+    // server has not confirmed yet, whose footer was also moved, is not noticed, and its item is created again.
+    //
+    // This runs before the first write of any kind, files included, so a refusal has nothing to undo.
     if (resuming) {
       const importing = new Set(ordered.map((item) => item.id))
       const foreign = []
       const claimants = new Map()
+      const strays = []
       for (const row of (index.items ?? []).filter((it) => it.projectPath === project)) {
-        const oldId = parseImportFooter(await apiGetText(`/api/items/body?path=${encodeURIComponent(row.path)}`))
+        const body = await apiGetText(`/api/items/body?path=${encodeURIComponent(row.path)}`)
+        const oldId = parseImportFooter(body)
+        if (oldId === null && row.filedByUs === true) {
+          for (const id of strayImportMarkers(body)) if (importing.has(id)) strays.push({ id, ref: row.id })
+        }
         // An issue with no footer, or with one naming no item of this import, is not part of it: reading a number off it would map an item onto a stranger's
         // work.
         if (oldId === null || !importing.has(oldId)) continue
@@ -3669,7 +3682,8 @@ export async function main(argv) {
         resumedRow.set(oldId, row)
       }
       const doubled = [...claimants].filter(([, refs]) => refs.length > 1)
-      if (foreign.length > 0 || doubled.length > 0) {
+      const misplaced = strays.filter(({ id }) => !claimants.has(id))
+      if (foreign.length > 0 || doubled.length > 0 || misplaced.length > 0) {
         for (const line of foreign) console.error(line)
         if (foreign.length > 0) {
           console.error(
@@ -3680,6 +3694,12 @@ export async function main(argv) {
         for (const [oldId, refs] of doubled) {
           console.error(
             `${oldId} is named by the import footers of ${refs.join(' and ')} — remove the footer (the last two lines) from the one that is not its import`,
+          )
+        }
+        for (const { id, ref } of misplaced) {
+          console.error(
+            `${ref} carries the import marker of ${id}, but not as the footer that ends its body — if it is the import of ${id}, move the marker line and its ` +
+              '"_Imported from …_" line back to the end of the body; if it only quotes them, remove the marker line',
           )
         }
         console.error('nothing was written and no item file was deleted')

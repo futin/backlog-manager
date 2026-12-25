@@ -120,7 +120,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   only after pass 2 has rewritten every cross-link. A re-run rebuilds `old id → #n` from the `<!-- bm:imported from=<id> … -->` footer on each indexed issue and
   skips those items — the footer is on the tracker, where a crash cannot lose it, and the id is never read from the readable `_Imported from …_` line. A footer
   counts only as the body's last two lines (below them only a `bm:groomed-at` line), and one naming an item of this import on an issue without
-  `filedByUs: true`, or on two issues, is exit `1` before any write, never a skip (#870); one naming any other id is ignored. Counters
+  `filedByUs: true`, or on two issues, is exit `1` before any write, never a skip (#870); one naming any other id is ignored. A marker line
+  anywhere else in a `filedByUs: true` issue (`strayImportMarkers`) is the same exit `1` unless another issue of ours claims that item. Counters
   ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
   `bug`/`task`/`idea`/`ref` item are created open and closed by a later `state` request, only a born-rejected `oos-N` is created closed, and an `oos-N` carrying
   counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's
