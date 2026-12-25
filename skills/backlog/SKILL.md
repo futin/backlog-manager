@@ -168,6 +168,18 @@ the whole record — it is on the tracker, where a crash cannot lose it. The `ba
 carries it (untracked or staged), a resume leaves it out of the uncommitted-changes check. Every other change under `backlog/` — a hand edit to a committed
 marker included — still refuses.
 
+A resume believes a footer only when it is the last thing in the issue's body (a `bm:groomed-at` line below it is fine) and only on an issue filed by somebody
+with confirmed write access, because anyone can write one into an issue on a public repository. In three cases the command exits `1` before writing anything and
+names the issues:
+
+- **Filed by somebody without confirmed write access** — not yours: remove the footer from that issue. Yours: run the same command again once the server has
+  synced and confirmed the author's permission; a server too old to report it needs an update first.
+- **Two issues of yours name the same item** — remove the footer from the one that is not that item's import.
+- **An issue of yours carries an item's marker line, but not in a footer that ends the body**, and no other issue of yours is that item's import — text was added
+  below the footer: move the footer's two lines back to the end. The issue only quotes a footer: remove the marker line.
+
+Removing or moving a footer edits somebody's issue, so show the user the refusal and let them decide; never do it on your own.
+
 Three things do not survive the move. A body over GitHub's 65,536-character cap is cut at a `## ` heading boundary and gains a line linking the full file at
 HEAD. `tags:` live in the footer only, since the tracker's label set is a closed eleven. And the file's git history stays in the repository — the issue is dated
 by its `created` frontmatter, not by the commit that filed it.

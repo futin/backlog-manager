@@ -5427,13 +5427,26 @@ one change on the repository and have to be staged together by a person who can 
 readable `_Imported from backlog/<path>_` line. A re-run rebuilds `old id → #n` by reading each indexed issue's body and parsing that comment, prints
 `resuming: <k> of <total> item(s) already imported`, and skips those items in pass 1. Two properties make this the right place for the record. It survives a crash
 that killed the importing process between two requests, which a local file would not; and it cannot disagree with the tracker, because it IS on the tracker. **The
-comment and the readable line are two different things** and only the comment is ever parsed — the line is for a human reading the issue, and rewording it is a
-prose change, while rewording the comment would break every resume. An issue with no footer is skipped when the map is built: it is somebody's own issue, filed by
+comment and the readable line are two different things**: the id is only ever read from the comment, and the line is for a human reading the issue. The parser
+does require both, as the last two lines of the body (#870), so rewording either one breaks the resume of an import already part way through. An issue with no
+footer is skipped when the map is built: it is somebody's own issue, filed by
 hand, and taking a number off it would map an item onto a stranger's work.
 
-Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. The LAST marker in a body is the one parsed, never the
-first: the footer is always appended at the very end, while an item's own text can quote the marker format — and read from the top, such an item resolved to
-`<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left neighbour in `OLD_ID`): rewritten to
+**A footer is believed only on an issue we filed, and one that cannot be believed stops the import** (#870). On a public repository anyone can file an issue
+ending in a valid footer for an item id they read off `backlog/`. Planted before a resume, it made the resume skip that item, never create it, and then delete
+its file. So a footer naming an item of this import needs `filedByUs: true` on the issue's row, and two issues of ours naming one item are refused as well, where
+the later one used to win silently. It is a stop and not a skip because the key is also absent when the server is older or has not yet confirmed a colleague's
+permission: skipping would then create every one of those items a second time. The whole scan runs before the first write, so there is nothing to undo.
+
+The same stop covers an issue of ours that carries an item's marker line without ending in the footer, when no other issue of ours claims that item. Text added
+below the footer in the browser produces exactly that, and so does an issue quoting a footer; reading it as a quote would create the item a second time without
+a word. On an issue without `filedByUs: true` a marker outside the footer is ignored, since otherwise any stranger's quote could block an import. One gap
+remains: an issue of a colleague the server has not confirmed yet, whose footer was also moved, is not noticed and its item is created again.
+
+Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. Only a footer that ENDS the body is parsed, after dropping
+a `bm:groomed-at` line and blank lines below it: the footer is always appended at the very end, while an item's own text can quote the marker format — and read
+from the top, such an item resolved to `<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left
+neighbour in `OLD_ID`): rewritten to
 `from=#4`, the key matched nothing, and the next resume re-created every issue pass 2 had already patched — 72 duplicates here. And pass 2 prepends the
 `_From #n._` line only to a body that does not already open with one, because a resume re-patches every issue a previous pass 2 reached.
 

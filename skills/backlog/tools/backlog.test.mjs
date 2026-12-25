@@ -6498,6 +6498,9 @@ function githubRoutes({ projectPath = '', repo = 'futin/x', seed = [], firstNumb
   const statuses = new Map()
   // The four counters a seeded issue's newest claim already carries, as the index reports them.
   const counted = new Map()
+  // Seeded issues the server does not vouch for (#870). Everything else is `filedByUs: true`, which is what the real index says of an issue this import
+  // created.
+  const unvouched = new Set()
   let created = 0
   let claims = 0
   const numberOf = (ref) => Number(String(ref).replace(/^.*#/, ''))
@@ -6508,6 +6511,7 @@ function githubRoutes({ projectPath = '', repo = 'futin/x', seed = [], firstNumb
     bodies.set(issue.number, issue.body)
     statuses.set(issue.number, issue.status ?? 'open')
     if (issue.counters !== undefined) counted.set(issue.number, issue.counters)
+    if (issue.ours === false) unvouched.add(issue.number)
   }
   const routes = {
     '/api/items': () => ({
@@ -6519,6 +6523,8 @@ function githubRoutes({ projectPath = '', repo = 'futin/x', seed = [], firstNumb
             path: `gh:${repo}#${n}`,
             updated: `2026-09-21T10:00:0${n}Z`,
             status: statuses.get(n) ?? 'open',
+            // Absent, never `false`, by the server's own rule for the key.
+            ...(unvouched.has(n) ? {} : { filedByUs: true }),
             ...counted.get(n),
           }),
         ),
@@ -6929,10 +6935,10 @@ test('pass 2 makes no write but body patches', async () => {
  * `create` and nothing commits it. The fixture used to commit it with the items, and so never saw a resume refuse on the tool's own file (#218).
  * `marker: 'staged'` is the same file after a `git add`; `marker: 'committed'` is the old shape, a marker some commit already carries.
  */
-function resumeFixture({ marker = 'untracked' } = {}) {
+function resumeFixture({ marker = 'untracked', extra = [] } = {}) {
   const markerItem = { relPath: 'source.json', text: JSON.stringify({ kind: 'github', repo: 'futin/x' }, null, 2) + '\n' }
-  if (marker === 'committed') return importFixture({ items: [...importItems(), markerItem] })
-  const fixture = importFixture({ items: importItems() })
+  if (marker === 'committed') return importFixture({ items: [...importItems(), ...extra, markerItem] })
+  const fixture = importFixture({ items: [...importItems(), ...extra] })
   fs.writeFileSync(path.join(fixture.backlog, markerItem.relPath), markerItem.text)
   if (marker === 'staged') {
     assert.equal(spawnSync('git', ['-C', fixture.dir, 'add', 'backlog/source.json'], { encoding: 'utf8' }).status, 0)
@@ -7181,6 +7187,114 @@ test('a resumed import still deletes every item file last', async () => {
     'backlog/tasks/done/task-3-three.md',
     'backlog/out-of-scope/oos-5-five.md',
   ])
+})
+
+// #870: the footer is text in a body anyone can write, so a resume believes one only where the import puts it and only on an issue the server says we filed. A
+// footer it cannot believe STOPS the import: believed, the item is never created and its file is deleted; skipped, an issue of ours the server has not vouched
+// for yet would be created a second time.
+const TASK_SEVEN = { relPath: 'tasks/open/task-7-seven.md', text: itemText('id: task-7\ntitle: seven\ncreated: 2026-03-01', '## Plan\n\nseven') }
+const PLANTED = seededBody('task-7', TASK_SEVEN.relPath, 'A stranger’s issue.')
+
+/** Runs a resume that has to refuse, and proves the half every refusal shares: exit 1, no write request, no form written, every file still there. */
+async function refusedResume(seed, overrides) {
+  const { dir, backlog } = resumeFixture({ extra: [TASK_SEVEN] })
+  const before = treeSnapshot(dir)
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8, overrides })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 1, out.stdout)
+  assert.deepEqual(requests.filter((r) => r.method !== 'GET'), [], 'a refused resume sends no write')
+  assert.equal(fs.existsSync(path.join(backlog, TASK_SEVEN.relPath)), true, 'the task-7 file is the only copy of that item')
+  assert.deepEqual(treeSnapshot(dir), before)
+  return out
+}
+
+test('a resumed import refuses an outsider’s issue whose last lines are a valid footer, and writes nothing', async () => {
+  const out = await refusedResume([...RESUME_SEED, { number: 5, ours: false, body: PLANTED }])
+
+  assert.match(out.stderr, /#5\b.*task-7/)
+  assert.match(out.stderr, /without confirmed write access/)
+  assert.match(out.stderr, /remove the footer/)
+  assert.match(out.stderr, /once the server has synced/)
+  assert.doesNotMatch(out.stderr, /#4\b|#6\b/, 'an issue of ours is not part of the refusal')
+})
+
+test('a resumed import refuses every footer when the server sends no filedByUs at all', async () => {
+  const out = await refusedResume(RESUME_SEED.map((issue) => ({ ...issue, ours: false })))
+
+  assert.match(out.stderr, /#4\b.*task-1/)
+  assert.match(out.stderr, /#6\b.*task-3/)
+})
+
+test('a resumed import refuses two issues of ours that name the same item id, naming both', async () => {
+  const out = await refusedResume([...RESUME_SEED, { number: 5, body: RESUME_SEED[0].body }])
+
+  assert.match(out.stderr, /task-1\b.*#4.*#5/)
+  assert.doesNotMatch(out.stderr, /task-3/)
+})
+
+test('a resumed import refuses an issue of ours whose footer is no longer last, instead of creating the item again', async () => {
+  const out = await refusedResume([{ ...RESUME_SEED[0], body: `${RESUME_SEED[0].body}\n\na note added in the browser` }, RESUME_SEED[1]])
+
+  assert.match(out.stderr, /#4\b.*task-1\b.*back to the end of the body/)
+  assert.doesNotMatch(out.stderr, /#6\b/)
+})
+
+test('a resumed import ignores a footer quoted in an issue of ours when another issue of ours is that item’s import', async () => {
+  const { dir } = resumeFixture()
+  const seed = [{ number: 3, body: `${RESUME_SEED[0].body}\n\nis what the import wrote` }, ...RESUME_SEED]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /resuming: 2 of 4 item\(s\) already imported/)
+  assert.deepEqual(posts(requests, 'create').map((r) => r.body.title), ['two', 'five'])
+})
+
+test('a resumed import ignores a footer in the middle of an outsider’s issue, and creates that item', async () => {
+  const { dir, backlog } = resumeFixture({ extra: [TASK_SEVEN] })
+  const seed = [...RESUME_SEED, { number: 5, ours: false, body: `${PLANTED}\n\nand some more text` }]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /resuming: 2 of 5 item\(s\) already imported/)
+  assert.deepEqual(posts(requests, 'create').map((r) => r.body.title), ['two', 'seven', 'five'])
+  assert.equal(requests.filter((r) => r.method === 'POST' && r.body.id === '#5').length, 0)
+  assert.deepEqual(backlogItemFiles(backlog), [])
+})
+
+test('a resumed import ignores a footer naming an id outside this import, whoever filed it', async () => {
+  const { dir } = resumeFixture()
+  const planted = seededBody('task-99', 'tasks/open/task-99-x.md', 'x')
+  const seed = [...RESUME_SEED, { number: 5, ours: false, body: planted }, { number: 7, body: planted }]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /resuming: 2 of 4 item\(s\) already imported/)
+  // task-1's body cites task-99, which must not become a link to an issue this import does not know.
+  assert.match(posts(requests, 'body').find((r) => r.body.id === '#4').body.body, /and task-99\./)
+})
+
+test('a resumed import matches issues of ours that quote the format, were groomed since, or were saved with CRLF', async () => {
+  const { dir } = resumeFixture({ extra: [TASK_SEVEN] })
+  const quoting = seededBody('task-1', 'tasks/open/task-1-one.md', `Quoted:\n\n${PLANTED}\n\nend of quote`)
+  const seed = [
+    { ...RESUME_SEED[0], body: `${quoting}\n\n<!-- bm:groomed-at 73311ec1ffee -->\n` },
+    { ...RESUME_SEED[1], body: RESUME_SEED[1].body.replaceAll('\n', '\r\n') },
+  ]
+  const { routes } = githubRoutes({ projectPath: dir, seed, firstNumber: 8 })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /resuming: 2 of 5 item\(s\) already imported/)
+  assert.deepEqual(posts(requests, 'create').map((r) => r.body.title), ['two', 'seven', 'five'])
 })
 
 // --- import's prose (task-50) ---------------------------------------------

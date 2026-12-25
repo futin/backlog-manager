@@ -24,6 +24,7 @@ import {
   splitOutcome,
   renderImportFooter,
   parseImportFooter,
+  strayImportMarkers,
   blobLink,
   fitBody,
   rewriteOldIds,
@@ -3635,6 +3636,78 @@ export async function main(argv) {
       return e.code
     }
 
+    const project = registryRoot(root)
+    const ordered = importOrder(plan)
+    const map = new Map()
+    // What a resume already found on the tracker, keyed by OLD id: the issue's whole index row — its status, and the four counters its newest claim carries.
+    const resumedRow = new Map()
+
+    // --- the resume map (§8.6) ----------------------------------------------
+    //
+    // A resume rebuilds the map from the TRACKER, never from anything a previous run wrote down locally: the run that stopped half way through may have died
+    // between two requests, so the only record that survived is the `bm:imported` footer on each issue it managed to create. Every body is read for it, because
+    // the footer is the one place the old id appears — a title, a section and a label all belong to more than one item.
+    //
+    // Anyone can write that footer into an issue on a public repository (#870), and believing a planted one means the item is never created and its file is
+    // deleted. So a footer naming an item of this import counts only on an issue the server says we filed, and only once per item. Anything else STOPS the
+    // import instead of being skipped: `filedByUs` is also absent when the server is older or has not confirmed a colleague's permission yet, and carrying on
+    // would then create every one of those items a second time.
+    //
+    // An issue of ours can also carry the marker without ending in the footer: somebody added text below it, or it only quotes one. The two look the same from
+    // here, and guessing "quote" creates the item a second time, so that stops the import too — unless another issue of ours already answers for the item. On
+    // an issue nobody vouches for such a marker is ignored, or any stranger could block an import with a quote. The limit that leaves: a colleague's issue the
+    // server has not confirmed yet, whose footer was also moved, is not noticed, and its item is created again.
+    //
+    // This runs before the first write of any kind, files included, so a refusal has nothing to undo.
+    if (resuming) {
+      const importing = new Set(ordered.map((item) => item.id))
+      const foreign = []
+      const claimants = new Map()
+      const strays = []
+      for (const row of (index.items ?? []).filter((it) => it.projectPath === project)) {
+        const body = await apiGetText(`/api/items/body?path=${encodeURIComponent(row.path)}`)
+        const oldId = parseImportFooter(body)
+        if (oldId === null && row.filedByUs === true) {
+          for (const id of strayImportMarkers(body)) if (importing.has(id)) strays.push({ id, ref: row.id })
+        }
+        // An issue with no footer, or with one naming no item of this import, is not part of it: reading a number off it would map an item onto a stranger's
+        // work.
+        if (oldId === null || !importing.has(oldId)) continue
+        if (row.filedByUs !== true) {
+          foreign.push(`${row.id} says it is the import of ${oldId}, but it was filed by somebody without confirmed write access to ${repo}`)
+          continue
+        }
+        claimants.set(oldId, [...(claimants.get(oldId) ?? []), row.id])
+        map.set(oldId, Number(String(row.id).replace('#', '')))
+        resumedRow.set(oldId, row)
+      }
+      const doubled = [...claimants].filter(([, refs]) => refs.length > 1)
+      const misplaced = strays.filter(({ id }) => !claimants.has(id))
+      if (foreign.length > 0 || doubled.length > 0 || misplaced.length > 0) {
+        for (const line of foreign) console.error(line)
+        if (foreign.length > 0) {
+          console.error(
+            'if such an issue is not yours, remove the footer (the last two lines) from its body; if it is, run the same command again once the server has ' +
+              'synced and confirmed who filed it (a server too old to say needs an update first)',
+          )
+        }
+        for (const [oldId, refs] of doubled) {
+          console.error(
+            `${oldId} is named by the import footers of ${refs.join(' and ')} — remove the footer (the last two lines) from the one that is not its import`,
+          )
+        }
+        for (const { id, ref } of misplaced) {
+          console.error(
+            `${ref} carries the import marker of ${id}, but not as the footer that ends its body — if it is the import of ${id}, move the marker line and its ` +
+              '"_Imported from …_" line back to the end of the body; if it only quotes them, remove the marker line',
+          )
+        }
+        console.error('nothing was written and no item file was deleted')
+        return 1
+      }
+      console.log(`resuming: ${map.size} of ${ordered.length} item(s) already imported`)
+    }
+
     // --- the marker, then the writes (§8.2) ---------------------------------
     //
     // The marker goes down FIRST because the item write routes refuse a `files` project, and it is not rewritten on a resume: it is already this
@@ -3649,31 +3722,10 @@ export async function main(argv) {
     // for the reason `init` and `new` use it: a registry this command cannot update is not a reason to refuse an import, and the refusal it would cause instead
     // arrives from the server with its own sentence.
     registerBestEffort(root)
-    const project = registryRoot(root)
 
-    const ordered = importOrder(plan)
-    const map = new Map()
-    // What a resume already found on the tracker, keyed by OLD id: the issue's whole index row — its status, and the four counters its newest claim carries.
-    const resumedRow = new Map()
     // Old ids whose counters could not be billed because the stopped run's own claim is still live. Any one of them keeps every item file (below).
     const unbilled = []
 
-    // --- the resume map (§8.6) ----------------------------------------------
-    //
-    // A resume rebuilds the map from the TRACKER, never from anything a previous run wrote down locally: the run that stopped half way through may have died
-    // between two requests, so the only record that survived is the `bm:imported` footer on each issue it managed to create. Every body is read for it, because
-    // the footer is the one place the old id appears — a title, a section and a label all belong to more than one item.
-    if (resuming) {
-      for (const row of (index.items ?? []).filter((it) => it.projectPath === project)) {
-        const oldId = parseImportFooter(await apiGetText(`/api/items/body?path=${encodeURIComponent(row.path)}`))
-        // An issue with no footer is somebody's own issue, filed on the tracker by hand — this import neither created it nor owns it, and reading a number off
-        // it would map an item onto a stranger's work.
-        if (oldId === null) continue
-        map.set(oldId, Number(String(row.id).replace('#', '')))
-        resumedRow.set(oldId, row)
-      }
-      console.log(`resuming: ${map.size} of ${ordered.length} item(s) already imported`)
-    }
     // One stamp for the whole command, so every synthetic claim this import takes carries the same session identity — they are one session's work, and a claim
     // per timestamp would read as a different importer for every item.
     const stamp = new Date().toISOString()
