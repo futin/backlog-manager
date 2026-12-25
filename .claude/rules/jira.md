@@ -241,4 +241,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   @-mention and handed over with `jira.mjs draft <KEY>` on stdin — never posted, never a Jira call; it carries no ticket or thread text, so the preview equals
   the spawn. The preview has no mention gate. `JIRA_BUILTIN_LABELS.reply` (`Draft a reply`) is a label for links and the List, never a menu row. Why:
   [invariants.md](docs/subsystems/invariants.md#a-reply-draft-session-reads-only-and-only-a-persons-click-posts)
+- **Only `GET /api/jira/prompt` may answer from a remembered ticket** (`issueDetailForPreview`: 60 s, 20 tickets, memory only, joining a read already out);
+  `GET /api/jira/issue/:key` and the dispatch read fresh. Every Jira write of ours to a ticket calls `forgetDetail`, whatever Jira answered, and a failed read
+  is never remembered. Mechanism: `docs/subsystems/jira.md`, "The two reads that are shared" (#882).
+- **`boardStatuses` calls Jira once per project however many ask at once**: a second caller joins the read that is out, its failure included, and the entry is
+  dropped when the read settles, so the next call after a failure asks again (#882).
 - **`jira.mjs` writes no file of its own**; its one exception, `worktree`, is git only — it fetches and makes the ticket's worktree in a mapped repo.

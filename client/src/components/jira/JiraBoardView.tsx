@@ -178,8 +178,9 @@ export function JiraBoardView({
   else if (worktrees.status === 'failed') lastTrees.current = null;
   const treesOf = (key: string): readonly JiraWorktree[] => (lastTrees.current === null ? NO_TREES : ticketWorktrees(key, lastTrees.current));
   // The board's workflow statuses, so the Status filter offers a chip for a status no loaded ticket sits in yet (`boardFilterOptions`). Re-read on a board
-  // switch and on each sweep's `polledAt` — the server answers from its hour-long cache, so that costs Jira nothing — because a sweep can bring the
-  // board's first ticket of a new project or issue type. Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
+  // switch and on each sweep's `polledAt`, because a sweep can bring the board's first ticket of a new project or issue type. That costs Jira nothing while
+  // the server's hour-long cache holds the project; on a cold one the first `polledAt` lands while the board switch's own read is still out, and the server
+  // answers both from one call per project (#882). Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
   // a failed read just leaves the chips the loaded list offers, which is what the panel drew before the catalogue existed.
   const boardId = board?.id ?? null;
   const catalogueRead = useFetched(boardId === null ? null : () => fetchJiraBoardStatuses(boardId), [boardId, list.polledAt]);

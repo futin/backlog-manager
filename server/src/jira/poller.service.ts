@@ -53,8 +53,9 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * `identity.ts`, §5's read routes, §8's error mapping). The shape is `tracker/poller.service.ts`'s, deliberately: one `setTimeout` chain whose next link is
  * made only after the current sweep's awaits finish, an in-flight promise that `tick()` hands back instead of starting a second sweep, `unref` on the timer,
  * and `stopped` on shutdown — since #822 not a copy but the same `PollChain` (`server/src/poll-chain.util.ts`) the tracker and GitLab pollers run on, which
- * also logs a thrown sweep (`jira sweep failed:`) and makes the successor through `owed()`. Every route answers from the cache this file fills, or from ONE fresh read this file performs — nothing else in the server
- * talks to Jira, so the 429 window and the 401 reset below have one place to be true.
+ * also logs a thrown sweep (`jira sweep failed:`) and makes the successor through `owed()`. Every route answers from the cache this file fills, or from ONE
+ * fresh read this file performs (the filter's statuses for an hour, and a preview's ticket for a minute, from what the last such read left behind) — nothing
+ * else in the server talks to Jira, so the 429 window and the 401 reset below have one place to be true.
  *
  * ## The arming rule (Jira › Mentions spec "Poller arming")
  *
@@ -212,6 +213,14 @@ export const JIRA_SAVE_SWEEP_WAIT_MS = 20_000;
 export const JIRA_STATUSES_TTL_MS = 3600_000;
 /** Projects one `boardStatuses` answer asks Jira about. A board spanning more is unusual; past the cap the rest fall back to the loaded issues' statuses. */
 export const JIRA_STATUSES_PROJECT_CAP = 10;
+/**
+ * How long a prompt preview may answer from the last good read of its ticket (`issueDetailForPreview`, #882). The launch sheet previews once per action and per
+ * settled edit of the branch, and the text takes the key, its URL and the project alone, so a minute — one sitting at the sheet — costs it nothing it would
+ * show.
+ */
+export const JIRA_PREVIEW_TTL_MS = 60_000;
+/** Tickets a preview may be answered for from memory; one more drops the oldest. A detail carries its children, so the store is bounded, not only aged. */
+export const JIRA_PREVIEW_CAP = 20;
 /** Issues kept per saved query. Silent: spec §3 ties `truncated` to the board cap alone (`JIRA_BOARD_CAP`, `shared/types.ts`), which the band names. */
 export const JIRA_QUERY_CAP = 200;
 /** Issues kept per root walk, the root itself counting as the first. Silent, for the same reason. */
@@ -367,6 +376,12 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
   private forceSeq = 0;
   /** Per project key, its workflow statuses by issue type and when Jira gave them (`boardStatuses`). Memory only; a restart re-asks. */
   private readonly projectStatuses = new Map<string, { at: number; byType: Map<string, JiraIssueStatus[]> }>();
+  /** Per project key, the statuses read that is out, resolving to its refusal or `null` once stored: a second caller waits for it instead of asking (#882). */
+  private readonly statusReads = new Map<string, Promise<JiraRefusal | null>>();
+  /** Per ticket, the last good detail and when it was read — `issueDetailForPreview`'s alone, oldest first, at most `JIRA_PREVIEW_CAP`. Memory only. */
+  private readonly previewDetails = new Map<string, { at: number; detail: JiraIssueDetail }>();
+  /** Per ticket, the newest detail read that is out: what a preview joins, and the one read whose answer may be remembered (`forgetDetail`). */
+  private readonly detailReads = new Map<string, Promise<JiraResult<JiraIssueDetail>>>();
   /** The calls the last sweep made, for the chip's CALLS meter (§6). */
   private sweepCalls = 0;
   /**
@@ -855,8 +870,50 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     return { ok: true, value: { key: str(res.data?.key) || key, status: mapStatus(fields.status), transitions: mapTransitions(res.data?.transitions) } };
   }
 
-  /** `GET /api/jira/issue/:key`: the issue, its children and its transitions, read fresh, the Done window off. Any of the three failing fails it (P4). */
+  /**
+   * `GET /api/jira/issue/:key`: the issue, its children and its transitions, read fresh, the Done window off. Any of the three failing fails it (P4). Always
+   * asks Jira, for the dispatch above all: a spawn must not follow a minute-old ticket. It only leaves its answer behind for `issueDetailForPreview` — a good
+   * one, and only while it is still the newest read of the ticket and no write of ours has gone out since it began (`forgetDetail`).
+   */
   async issueDetail(key: string): Promise<JiraResult<JiraIssueDetail>> {
+    const read = this.readDetail(key);
+    this.detailReads.set(key, read);
+    try {
+      const answer = await read;
+      if (answer.ok && this.detailReads.get(key) === read) {
+        // Deleted first, so a ticket read again moves to the newest end and the first key is always the oldest read.
+        this.previewDetails.delete(key);
+        this.previewDetails.set(key, { at: Date.now(), detail: answer.value });
+        if (this.previewDetails.size > JIRA_PREVIEW_CAP) this.previewDetails.delete(this.previewDetails.keys().next().value!);
+      }
+      return answer;
+    } finally {
+      if (this.detailReads.get(key) === read) this.detailReads.delete(key);
+    }
+  }
+
+  /**
+   * The ticket for `GET /api/jira/prompt`, and for nothing else (#882): the last good read while it is under `JIRA_PREVIEW_TTL_MS` old, else the read that is
+   * already out, else a fresh one. Three clicks through the launch sheet's actions were nine Jira calls for texts that take only the key, its URL and the
+   * project. A remembered answer passes no `gate()`, since it sends nothing a 429 window could refuse; a failure is never remembered, so the next preview asks
+   * again.
+   */
+  async issueDetailForPreview(key: string): Promise<JiraResult<JiraIssueDetail>> {
+    const held = this.previewDetails.get(key);
+    if (held !== undefined && Date.now() - held.at < JIRA_PREVIEW_TTL_MS) return { ok: true, value: held.detail };
+    return this.detailReads.get(key) ?? this.issueDetail(key);
+  }
+
+  /**
+   * A write of ours to the ticket was answered: what a preview remembers of it goes, and so does its claim on a read that is still out, which may have seen the
+   * ticket before the write and would otherwise be remembered after it. Called whatever the answer was — a status 0 or a 5xx may have landed.
+   */
+  private forgetDetail(key: string): void {
+    this.previewDetails.delete(key);
+    this.detailReads.delete(key);
+  }
+
+  private async readDetail(key: string): Promise<JiraResult<JiraIssueDetail>> {
     const gate = this.gate();
     if ('refused' in gate) return gate.refused;
     const { auth } = gate;
@@ -962,9 +1019,10 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    *
    * The projects are the key prefixes of the board's cached issues and of its roots — a board is JQL and roots, not a Jira agile board, so it has no
    * `board/{id}/configuration` to ask. Each project's answer is kept `JIRA_STATUSES_TTL_MS` in memory, so a board re-read on every sweep costs Jira nothing
-   * until the hour is up; only a stale or missing project goes through the gate and out. A 403 or 404 for one project (deleted, or not browsable) is kept
-   * as an empty answer for the hour rather than failing the rest — the client falls back to the loaded issues' statuses for it anyway. Any other failure is
-   * the route's, through `routeFailed`, and the client keeps drawing what the loaded list offers.
+   * until the hour is up; only a stale or missing project goes through the gate and out. Two reads at once share each project's one call, its failure included
+   * (`readProjectStatuses`, #882): opening a board sends two, the second when the first `polledAt` lands. A 403 or 404 for one project (deleted, or not
+   * browsable) is kept as an empty answer for the hour rather than failing the rest — the client falls back to the loaded issues' statuses for it anyway. Any
+   * other failure is the route's, through `routeFailed`, and the client keeps drawing what the loaded list offers.
    *
    * The types filter is what keeps an Epic's or a sub-task's workflow off a board of stories: a status only those types can reach is a chip that empties
    * the board. While the board holds no issues every type counts — the alternative is no chips at all.
@@ -974,19 +1032,18 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     if (board === undefined) return null;
     const issues = this.caches.get(id)?.issues ?? [];
     const projects = [...new Set([...issues.map((i) => i.key), ...board.roots].filter(isJiraKey).map(projectOf))].sort().slice(0, JIRA_STATUSES_PROJECT_CAP);
-    const now = Date.now();
-    const stale = projects.filter((p) => {
+    const stale = (p: string): boolean => {
       const held = this.projectStatuses.get(p);
-      return held === undefined || now - held.at >= JIRA_STATUSES_TTL_MS;
-    });
-    if (stale.length > 0) {
+      return held === undefined || Date.now() - held.at >= JIRA_STATUSES_TTL_MS;
+    };
+    if (projects.some(stale)) {
       const gate = this.gate();
       if ('refused' in gate) return gate.refused;
-      for (const p of stale) {
-        const res = await this.client.projectStatuses(gate.auth, p);
-        if (res.status === 403 || res.status === 404) this.projectStatuses.set(p, { at: Date.now(), byType: new Map() });
-        else if (!ok(res)) return this.routeFailed(res);
-        else this.projectStatuses.set(p, { at: Date.now(), byType: statusesByType(res.data) });
+      for (const p of projects) {
+        // Judged as its turn comes, not once up front: another board's read may have stored this project while an earlier one was out.
+        if (!stale(p)) continue;
+        const refused = await this.readProjectStatuses(gate.auth, p);
+        if (refused !== null) return refused;
       }
     }
     const types = new Set(issues.map((i) => i.type.name));
@@ -998,6 +1055,24 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       }
     }
     return { ok: true, value: { statuses: [...byName.values()] } };
+  }
+
+  /**
+   * One project's statuses from Jira into `projectStatuses`, joining the read that is already out for it. `null` once stored, else the refusal, which every
+   * caller waiting on it gets — `routeFailed` runs once per answer, not once per caller. The entry goes when the read settles, so the next call after a
+   * failure asks again.
+   */
+  private readProjectStatuses(auth: JiraAuth, project: string): Promise<JiraRefusal | null> {
+    const out = this.statusReads.get(project);
+    if (out !== undefined) return out;
+    const read = (async (): Promise<JiraRefusal | null> => {
+      const res = await this.client.projectStatuses(auth, project);
+      if (res.status !== 403 && res.status !== 404 && !ok(res)) return this.routeFailed(res);
+      this.projectStatuses.set(project, { at: Date.now(), byType: ok(res) ? statusesByType(res.data) : new Map() });
+      return null;
+    })().finally(() => this.statusReads.delete(project));
+    this.statusReads.set(project, read);
+    return read;
   }
 
   /**
@@ -1035,6 +1110,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     if (me === null) return { ok: false, refusal: 'no identity' };
 
     const res = await this.client.assign(gate.auth, key, me.accountId);
+    this.forgetDetail(key);
     if (!ok(res)) return this.routeFailed(res);
     return { ok: true, value: { ok: true, reread: await this.splice(gate.auth, key) } };
   }
@@ -1062,6 +1138,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     const refused = this.windowRefusal();
     if (refused !== null) return refused;
     const res = await this.client.transition(auth, key, transitionId);
+    this.forgetDetail(key);
     if (!ok(res)) return this.routeFailed(res);
     return { ok: true, value: { ok: true, reread: await this.splice(auth, key) } };
   }
@@ -1122,6 +1199,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
       // a plain comment rather than costing the reply; any other failure, a 5xx above all, is not, because that one may have landed.
       let res = await this.client.addComment(gate.auth, key, doc, answered.parentId ?? answered.commentId);
       if (res.status === 400) res = await this.client.addComment(gate.auth, key, doc);
+      this.forgetDetail(key);
       if (!ok(res)) {
         const failed = this.routeFailed(res);
         // Unconfirmed: the mark persisted before the POST is exactly what the next attempt needs, so it stays.
@@ -1147,6 +1225,8 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     this.answeredAt.set(key, created);
     this.uncertain.delete(key);
     this.syncMarks();
+    // For the adopted reply, whose own POST was another request's; a posted one was already forgotten when its answer came.
+    this.forgetDetail(key);
     return { id, created, url: `https://${auth.site}/browse/${key}?focusedCommentId=${id}` };
   }
 

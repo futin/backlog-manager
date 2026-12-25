@@ -331,18 +331,18 @@ function ProjectPick({ projects, onPick }: { projects: JiraProjectList; onPick: 
 /**
  * The roots search: a field and, once Jira has answered for its text, a `Popover` of the matches (key and summary). The request carries the field's text,
  * trimmed and URL-encoded, `JIRA_ROOT_SEARCH_DEBOUNCE_MS` after the last keystroke; a blank field sends nothing. Only the newest request may write — a slow
- * answer for `pa` must not replace the list for `pay` — and a refusal (Jira's 400 on a reserved character is the server's 409, spec §5) is the server's
- * sentence under the field, with no popover. A request that gets no answer at all (the server down, the network gone) closes the popover the same way
- * (#808): the matches still up belong to the last term that answered, and leaving them pickable under the failure line would add an issue the new term never
- * found.
+ * answer for `pa` must not replace the list for `pay` — so the effect's cleanup ABORTS the one that is out when the text changes or the sheet closes (#882):
+ * the browser frees the connection, and an aborted request writes nothing here, not even the failure line `searchJira` words it as.
+ *
+ * A refusal (Jira's 400 on a reserved character is the server's 409, spec §5) is the server's sentence under the field, with no popover. A request that gets
+ * no answer at all (the server down, the network gone) closes the popover the same way (#808): the matches still up belong to the last term that answered, and
+ * leaving them pickable under the failure line would add an issue the new term never found.
  *
  * The popover's anchor is the field's wrapper, so a press in the field does not count as "outside" and typing on keeps the list up; Escape closes the list
  * first, then (a second press) the sheet.
  */
 function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (picked: JiraIssue) => void }) {
-  const mounted = useMountedRef();
   const wrap = useRef<HTMLDivElement>(null);
-  const latest = useRef(0);
   const [text, setText] = useState('');
   const [matches, setMatches] = useState<JiraIssue[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -350,18 +350,18 @@ function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (pick
 
   useEffect(() => {
     const term = text.trim();
-    const mine = ++latest.current;
     if (term === '') {
       setMatches(null);
       setError(null);
       setOpen(false);
       return;
     }
+    const request = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const answer = await searchJira(term);
-          if (!mounted.current || mine !== latest.current) return;
+          const answer = await searchJira(term, request.signal);
+          if (request.signal.aborted) return;
           if (!answer.ok) {
             setError(answer.error);
             setOpen(false);
@@ -372,15 +372,18 @@ function RootSearch({ roots, onPick }: { roots: readonly string[]; onPick: (pick
           setMatches(answer.issues);
           setOpen(true);
         } catch (e) {
-          // `searchJira` throws only for no answer at all, with its own sentence (#822); the popover closes with it (#808).
-          if (!mounted.current || mine !== latest.current) return;
+          // `searchJira` throws only for no answer at all, with its own sentence (#822); the popover closes with it (#808). An abort lands here too.
+          if (request.signal.aborted) return;
           setError((e as Error).message);
           setOpen(false);
         }
       })();
     }, JIRA_ROOT_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [text, mounted]);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [text]);
 
   const pick = (picked: JiraIssue): void => {
     onPick(picked);
@@ -427,7 +430,8 @@ type Check = { kind: 'idle' } | { kind: 'checking' } | { kind: 'ok'; count: numb
  * keystrokes 100 ms apart are ONE request), and again for a row that arrives with JQL (a preset, or an edited board's stored query), so every row says
  * whether Jira accepts it before Save is pressed. `4 issues match · checked 3 s ago` (the age through `pollAge`), or Jira's parse message in red — the
  * server folds a parse error and the count call's refusal of an unbounded query into one `{ ok: false, message }` (spec §5). A refused CHECK (400, 503) is
- * red too, with the server's sentence: a line that said nothing then would read as a JQL nobody had looked at.
+ * red too, with the server's sentence: a line that said nothing then would read as a JQL nobody had looked at. An edit, the row's removal and the sheet's close
+ * each abort the check that is out (#882), and an aborted check changes nothing on the line: it stays `checking…` until the new text's own check answers.
  */
 function QueryRow({
   row,
@@ -438,28 +442,30 @@ function QueryRow({
   onChange: (patch: Partial<Pick<QueryRowState, 'label' | 'jql'>>) => void;
   onRemove: () => void;
 }) {
-  const mounted = useMountedRef();
-  const latest = useRef(0);
   const [check, setCheck] = useState<Check>({ kind: 'idle' });
   const now = useNow(check.kind === 'ok' || check.kind === 'bad', 1_000);
 
   useEffect(() => {
     const jql = row.jql.trim();
-    const mine = ++latest.current;
     if (jql === '') {
       setCheck({ kind: 'idle' });
       return;
     }
+    const request = new AbortController();
     const timer = setTimeout(() => {
       setCheck({ kind: 'checking' });
       void (async () => {
-        const answer = await checkJql(jql);
-        if (!mounted.current || mine !== latest.current) return;
+        const answer = await checkJql(jql, request.signal);
+        // `checkJql` never rejects: an abort comes back as its `bad` sentence, which is about no JQL anybody is still looking at.
+        if (request.signal.aborted) return;
         setCheck({ ...answer, at: new Date().toISOString() });
       })();
     }, JIRA_JQL_CHECK_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [row.jql, mounted]);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [row.jql]);
 
   const checked = (at: string): string => `checked ${pollAge(at, now) ?? '0 s'} ago`;
 
