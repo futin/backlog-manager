@@ -888,6 +888,11 @@ the diff
 once; a low-risk verdict runs `auto-merge.md` as `--auto-merge --fix` would, every other outcome (a verdict of no, a denied call, a failed tool, no PR) arms
 nothing
 and leaves the PR open, because the classifier can only ever unlock arming.
+The classifier's own rule is **listed or refused** (#911): it names the kinds of file that may be low-risk — docs, tests, patch source — and a path on no list
+refuses the whole change. It used to list the risky paths and pass the rest, so every path nobody had thought of passed: on 2026-12-23 `compose.yaml`, `.npmrc`,
+`.husky/pre-push`, `Makefile` and `scripts/deploy.sh` all came out low-risk. The two mistakes do not cost the same — a file wrongly refused costs a person one
+click, a file wrongly accepted merges unseen — so a new kind is added to a list on purpose, never by default. The lists are described in
+[skills.md](skills.md).
 
 **A Jira Run's push is not a skill's, so it does not contradict this rule** (Jira repo/branch, spec §6). This rule is about this plugin's skills operating on
 backlog items. A Jira Run started with **Open MR when done** ticked is told by its prompt to push its branch and open one merge request once the work is done:

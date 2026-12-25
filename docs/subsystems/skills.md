@@ -60,6 +60,14 @@ ignored under an `[orchestrator-run` marker. After the PR is open execute runs `
 tests-only or a small patch) proceeds exactly as `--auto-merge --fix`, anything else — including a classifier that was denied, failed or never ran for want of a
 PR — prints one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from
 `prLowRiskAutoMergeDefault`, and a tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
+The classifier's rule is **listed or refused** (#911): every changed file must be docs, a test or patch source, and a file that is none of them refuses the
+whole change with `<path> is not on the low-risk list`. Docs are markdown-like files and `LICENSE`-type names. Tests are source files with a test name, plus
+listed data extensions inside a test-data directory (`fixtures`, `__snapshots__`, `testdata`, …) below a test directory; a `testdata` or `__snapshots__` outside
+one counts as tests only when the file has a test name, and otherwise as patch. Patch source is a file with a known source extension, or an agent instruction
+file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `agents/*.md`), in a modification of at most 3 files and 40 lines. Source that steers a tool is never patch
+source: a file at the repository root, a `.config.`, `.setup.` or dot name, a runner or build config (`conftest.py`, `setup.py`, `gulpfile.*`, …), anything below
+a dot directory, `scripts/`, `bin/` or `ci/`. Shell scripts are on no list. The deny list (manifests, lockfiles, `.github/`, `skills/`, …) runs first and only
+gives well-known names a clearer reason.
 The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`)
 is behaviour and denies like `skills/` or `.github/` (#759). Source under a test directory counts as a test only by its name (`*.test.*`, `*.spec.*`,
 `*_test.*`, `test_*.*`); without one it is harness — `test/helpers/env.ts` — and answers to the small-patch limits (#806).
