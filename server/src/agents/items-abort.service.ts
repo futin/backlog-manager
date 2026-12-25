@@ -9,6 +9,7 @@ import { TrackerPollerService } from '../tracker/poller.service';
 import { readAgentsConfig, type AgentsConfig } from './config.util';
 import { dashboardSessionStatus, staleClaimProbe } from './dashboard-sessions.util';
 import { stopDashboardSession } from './session-stop.util';
+import { HOME_ID } from './dashboards/dashboards-file.util';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
 import type { ItemAbortResult } from '../../../shared/types';
 
@@ -35,9 +36,9 @@ import type { ItemAbortResult } from '../../../shared/types';
  *   the double-work this protocol exists to prevent.
  * - **Case B — no record** (a session started at a terminal, or before this server's last restart). Nothing here can stop it, so the release needs proof it
  *   is not running: the claim's `host` equals this server's `BM_MACHINE_NAME` (both non-empty — absence never matches, the `sameHost` rule), and the
- *   dashboard's session list reports the holder as neither `working` nor `question`. A session the list does not carry is refused too: not found is not
- *   the same as not running. What this cannot see is a board-dispatched `claude -p` between turns on a record this server lost — it reads `idle` like a
- *   finished session — which is why the client's confirm for this case says so.
+ *   dashboard's row for the holder (`refuseUnlessNotRunning`) reads neither `working` nor `question`. A session the dashboard does not know is refused too: not
+ *   found is not the same as not running. What this cannot see is a board-dispatched `claude -p` between turns on a record this server lost — it reads `idle`
+ *   like a finished session — which is why the client's confirm for this case says so.
  *
  * ## Which machine (multi-dashboard task 7)
  *
@@ -49,13 +50,19 @@ import type { ItemAbortResult } from '../../../shared/types';
  *    alive. A record stays this case A on any machine: the board started the session, so the board may stop it, wherever it runs.
  * 2. **No record** and the claim's `host` is a configured remote's `host` (exact match): that remote's dashboard is where the session is, so the stop goes
  *    there, and a 200 releases. A `no live session` does not (#862): this server may have restarted and lost the record, but the session may as well have been
- *    started at that machine's terminal, which its dashboard cannot signal and answers the same 404 for while it works. So the remote's session list is asked
- *    case B's question, and a session it reports `working` or `question`, or does not carry, is a 409. A failed stop or an unreadable list is a 502; the claim
- *    is untouched either way, and once its heartbeat goes stale the branch below lets it go. Review Focus 4.
- * 3. **Otherwise** case B exactly as before: the `BM_MACHINE_NAME` and host-equality refusals, then the home session list. A host that matches no machine at
- *    all keeps today's `held on <host>, not this one` refusal.
+ *    started at that machine's terminal, which its dashboard cannot signal and answers the same 404 for while it works. So that dashboard is asked case B's
+ *    question about the session's row, and a session it reports `working` or `question`, or does not know, is a 409. A failed stop or an unreadable row is a
+ *    502; the claim is untouched either way, and once its heartbeat goes stale the branch below lets it go. Review Focus 4.
  *
- * The remote's `cfg` carries its own URL and token, and its stop keeps `STOP_TIMEOUT_MS` and its 502s — one stop function and one session-list check, each
+ *    **Several dashboards carry that `host`** (two on one computer, #877): the claim cannot say which one runs the session, and one dashboard's `no live
+ *    session` says nothing about the other's process. So every one of them is asked to stop it, and one that did releases. When none did, each has to show
+ *    that the session is not running, by the same question; one that cannot be reached, or does not know the session, keeps the claim, which goes stale
+ *    fifteen minutes after its last heartbeat and is let go then. Home is one of them when that `host` is this server's own `BM_MACHINE_NAME`: a dashboard at
+ *    another port of this computer is a remote here (`isThisMachine`) and runs under the same name, so its 404 must not speak for a session of Home's.
+ * 3. **Otherwise** case B exactly as before: the `BM_MACHINE_NAME` and host-equality refusals, then the home dashboard's row for it. A host that matches no
+ *    machine at all keeps today's `held on <host>, not this one` refusal.
+ *
+ * The remote's `cfg` carries its own URL and token, and its stop keeps `STOP_TIMEOUT_MS` and its 502s — one stop function and one session-row check, each
  * taking the `cfg` to ask.
  *
  * The release is `reason: 'aborted'`, `by: 'board'`, and carries `authority: 'board'` — the release rule's fifth clause, which no HTTP body can set.
@@ -114,19 +121,28 @@ export class ItemsAbortService {
 
     let stopped = false;
     const record = this.dispatches.get(holder.session);
-    let target: Machine | null = null;
+    let targets: Machine[];
     if (record !== null) {
-      target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
+      const target = await this.dashboards.machine(record.machine, process.env, { homeAloneWhileDown: true });
       if (target === null) {
         throw new HttpException({ error: `${id} was dispatched to ${record.machine}, which is no longer configured` }, 409);
       }
+      targets = [target];
     } else {
-      target = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
+      targets = await this.dashboards.byHost(holder.host, process.env, { homeAloneWhileDown: true });
+      // A remote under this server's own name is another dashboard on this computer, so the session may just as well be Home's. With no such remote, Home
+      // alone is the last branch below, which stops nothing: case B.
+      if (targets.length > 0 && holder.host === (process.env.BM_MACHINE_NAME ?? '').trim()) {
+        const home = await this.dashboards.machine(HOME_ID, process.env, { homeAloneWhileDown: true });
+        if (home !== null) targets = [home, ...targets];
+      }
     }
-    if (target !== null) {
-      stopped = await stopDashboardSession(target.cfg, holder.session, 'the claim is untouched');
+    if (targets.length === 1) {
+      stopped = await stopDashboardSession(targets[0].cfg, holder.session, 'the claim is untouched');
       // `no live session` is about a process of ours only when a record says we started it; without one it can mean "never one of mine" (#862).
-      if (!stopped && record === null) await this.refuseUnlessNotRunning(target.cfg, holder.session, target.label);
+      if (!stopped && record === null) await this.refuseUnlessNotRunning(targets[0].cfg, holder.session, targets[0].label);
+    } else if (targets.length > 1) {
+      stopped = await this.stopOnEach(targets, holder.session);
     } else {
       const machine = (process.env.BM_MACHINE_NAME ?? '').trim();
       if (machine === '') {
@@ -145,8 +161,22 @@ export class ItemsAbortService {
   }
 
   /**
-   * The proof for a session no dispatch record names: `cfg`'s session list must carry it, as neither `working` nor `question`. A 409 otherwise, and a 502 when
-   * the list cannot be read. `remote` is the remote machine's label for the sentences, `null` for home.
+   * Point 2's second half: the session is on one of `machines` and nobody can say which. `true` when one of them stopped it; `false` when none did and every
+   * one of them showed it is not running; otherwise throws, and the claim stays. `allSettled`, because a dashboard that is down must not hide the answer of
+   * the one that did stop the session — a session runs in one place, so that answer settles it.
+   */
+  private async stopOnEach(machines: Machine[], session: string): Promise<boolean> {
+    const stops = await Promise.allSettled(machines.map((m) => stopDashboardSession(m.cfg, session, 'the claim is untouched')));
+    if (stops.some((s) => s.status === 'fulfilled' && s.value)) return true;
+    const failed = stops.find((s) => s.status === 'rejected');
+    if (failed !== undefined) throw failed.reason;
+    for (const m of machines) await this.refuseUnlessNotRunning(m.cfg, session, m.label);
+    return false;
+  }
+
+  /**
+   * The proof for a session no dispatch record names: the dashboard at `cfg` must know it, as neither `working` nor `question`. A 409 otherwise, and a 502 when
+   * its row cannot be read. `remote` is the label of the machine asked, for the sentences, and `null` when only home was ever in question.
    */
   private async refuseUnlessNotRunning(cfg: AgentsConfig, session: string, remote: string | null): Promise<void> {
     const status = await dashboardSessionStatus(cfg, session);

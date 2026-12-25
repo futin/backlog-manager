@@ -238,7 +238,16 @@ export function writePauseRequest(
  * no-op rather than a throw, which is the behaviour every caller wants: a
  * cancel for a project that was never paused is a request the user is
  * entitled to make, and the resume path clears the file speculatively.
+ *
+ * **`only` is the resume path's half (#877).** With it, the file is removed only while it still holds THAT request — not a stop, and the same `requestedAt`.
+ * One file holds both kinds and the resume's spawn takes seconds, so a Stop pressed meanwhile has overwritten the pause the resume read; deleting whatever is
+ * there threw that Stop away. The read and the delete are both synchronous, and this server is the file's only writer, so nothing can land between them.
+ * Without `only` whatever is there goes, which is what `pause`'s own `cancel` means.
  */
-export function clearPauseRequest(project: string, root: string = controlHome()): void {
+export function clearPauseRequest(project: string, root: string = controlHome(), only?: PauseRequest): void {
+  if (only !== undefined) {
+    const held = readPauseRequest(project, root);
+    if (held === null || held.kind === 'stop' || held.requestedAt !== only.requestedAt) return;
+  }
   rmSync(controlFile(project, root), { force: true });
 }

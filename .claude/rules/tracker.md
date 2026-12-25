@@ -156,7 +156,8 @@ paths: ["server/src/tracker/**"]
   `{ error }` from the ten `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
-  in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry exists — then
+  in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an
+  orchestrate's reservation (`StartingRunsService.isReserved`, #877) exists — then
   writes, `arm()`s and returns `summary(repo)`; the write itself answers 503 for ANY interval while the store is unavailable or its import is refused,
   leaving the store untouched (#270). The sync check answers 503 `database unavailable` — never the 409 `sync is off …` sentence, because the repo is not
   known to be off — on every tracker write path and from `plan()` (the item goes to `blocked` with that reason); the refusal copy below also comes from the sync check on every

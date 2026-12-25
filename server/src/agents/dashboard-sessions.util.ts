@@ -84,10 +84,9 @@ export async function dashboardSessionRows(cfg: AgentsConfig): Promise<{ rows: D
 }
 
 /**
- * The dashboard's session list as `id → status` — `'unknown'` for an entry with no status string — or a 502 when it cannot be read. One parse for every reader:
- * #225's case B and #227's stale probe ask for one session's status (`dashboardSessionStatus`), and none of them can disagree with another, or with the
- * reconciler's rows, about what the list said. It keeps the bare URL — the dashboard's own default caps — because these readers want any session a claim could
- * name, not the reconciler's capped window, and `test/tracker/tracker-abort.test.ts` matches that URL.
+ * The dashboard's session list as `id → status` — `'unknown'` for an entry with no status string — or a 502 when it cannot be read. It keeps
+ * the bare URL, and so the dashboard's own default caps, which is why nothing that asks about ONE session may use it: a session past the cap is missing from
+ * it and reads as gone (#877). Those ask `dashboardSessionStatus` or `dashboardSessionRow`.
  */
 export async function dashboardSessions(cfg: AgentsConfig): Promise<Map<string, string>> {
   const { rows } = await readSessions(cfg, '');
@@ -95,12 +94,12 @@ export async function dashboardSessions(cfg: AgentsConfig): Promise<Map<string, 
 }
 
 /**
- * A session's status in the dashboard's session list — `null` when the list does not carry it, `'unknown'` for an entry with no status string — or a
- * 502 when the list cannot be read. #225's case B asked this first (`ItemsAbortService`); #227's stale probe asks it too, through `staleClaimProbe` below,
- * and there is one copy so the two can never disagree about what the list said.
+ * One session's status, from its own row — `null` when the dashboard has no such session, `'unknown'` for a row with no status string — or a 502 when it
+ * cannot be read. #225's case B asked this first (`ItemsAbortService`); #227's stale probe asks it too, through `staleClaimProbe` below, and there is one
+ * copy so the two can never disagree. It used to look the id up in the whole list, whose cap could leave out the very session a claim names (#877).
  */
 export async function dashboardSessionStatus(cfg: AgentsConfig, session: string): Promise<string | null> {
-  return (await dashboardSessions(cfg)).get(session) ?? null;
+  return (await dashboardSessionRow(cfg, session))?.status ?? null;
 }
 
 /**

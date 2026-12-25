@@ -7,11 +7,13 @@ import { readAgentsConfig, type AgentsConfig } from './config.util';
 import { dashboardSessionRow } from './dashboard-sessions.util';
 import { JIRA_LIVE_GRACE_MS } from './jira-live.service';
 import { PR_RESOLVE_LOCK_TTL_MS, RECLAIMABLE_ID, fileKey, parseFileKey, parseResolveBody, prResolveHome, readLock, readOutcome, resolveTrigger } from './pr-resolve.util';
+import { spawnOutcomeUnknown } from './spawn-outcome.util';
 import { PullRequestsService } from '../tracker/pulls.service';
 import { projectDispatchGate } from '../../../shared/agent';
+import { RUN_STALE_MS } from '../../../shared/types';
 import type { AgentDispatchResult, PrResolveOutcome, PrResolvePayload, PrResolveState } from '../../../shared/types';
 
-/** One resolve this server started: `sessionId` is `null` from the reservation until the spawn answers. */
+/** One resolve this server started, or may have (#877): `sessionId` is `null` from the reservation until the spawn answers, and stays so when it never said. */
 interface Entry {
   startedAt: number;
   sessionId: string | null;
@@ -39,7 +41,7 @@ export class PrResolveService {
     private readonly pulls: PullRequestsService
   ) {}
 
-  /** `<repo>#<number>` → the entry. Only `dispatch` adds and only a judged-dead or failed one is removed. */
+  /** `<repo>#<number>` → the entry. Only `dispatch` adds, and only one judged dead, refused, or known to have started nothing is removed. */
   private readonly live = new Map<string, Entry>();
 
   /**
@@ -71,7 +73,8 @@ export class PrResolveService {
   /**
    * The ladder, in the spec's order; every refusal is an `HttpException({ error }, status)`. Rungs 1–5 reserve nothing. Rung 6 is the only synchronous
    * check-and-set in the method — no `await` between reading the map and writing the entry — so of two clicks that both cleared rung 5, one passes. Every
-   * refusal after it, and a failed spawn, drops the reservation first.
+   * refusal after it, and a spawn that started nothing, drops the reservation first. One whose outcome is unknown keeps it (#877): the session may be up and
+   * about to push, and `isLive` bounds the wait at `RUN_STALE_MS`.
    */
   async dispatch(body: unknown): Promise<AgentDispatchResult> {
     const req = parseResolveBody(body);
@@ -120,7 +123,7 @@ export class PrResolveService {
       entry.sessionId = started.sessionId;
       return { sessionId: started.sessionId };
     } catch (e) {
-      if (this.live.get(label) === entry) this.live.delete(label);
+      if (!spawnOutcomeUnknown(e) && this.live.get(label) === entry) this.live.delete(label);
       throw e;
     }
   }
@@ -151,15 +154,16 @@ export class PrResolveService {
 
   /**
    * The spec's live rule. An entry is dropped when an outcome file carries ITS session id (a `null` id never matches, so a terminal run's outcome cannot kill a
-   * reservation still spawning), and is live while younger than the grace (a just-spawned session has no dashboard row yet) or still spawning past it. After
-   * that the dashboard is asked about the one session — never its list, whose cap would read a truncated answer as "gone" — and unknown (a throw) is live, so a
-   * second click cannot slip through an outage.
+   * reservation still spawning), and is live while younger than the grace (a just-spawned session has no dashboard row yet). An entry with no session id is a
+   * spawn in flight or one that never said what it did, and there is no row to ask about: it is live for `RUN_STALE_MS` and no longer. Past the grace, for an
+   * entry with an id, the dashboard is asked about the one session — never its list, whose cap would read a truncated answer as "gone" — and unknown (a throw)
+   * is live, so a second click cannot slip through an outage.
    */
   private async isLive(entry: Entry, repo: string, number: number, now: number, cfg: AgentsConfig): Promise<boolean> {
     const outcome = this.outcomeOf(prResolveHome(), `${fileKey(repo, number)}.json`);
     if (entry.sessionId !== null && outcome?.sessionId === entry.sessionId) return false;
     if (now - entry.startedAt < JIRA_LIVE_GRACE_MS) return true;
-    if (entry.sessionId === null) return true;
+    if (entry.sessionId === null) return now - entry.startedAt < RUN_STALE_MS;
     try {
       const row = await dashboardSessionRow(cfg, entry.sessionId);
       return row !== null && row.processLive === true;

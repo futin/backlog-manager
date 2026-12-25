@@ -920,15 +920,14 @@ describe('POST /api/agents/orchestrate', () => {
     expect(res.body.starting).toEqual([]);
   });
 
-  it('records nothing when the spawn returns no session id', async () => {
-    // A 200 with a body this server cannot read a session out of is still a
-    // failed spawn (502) — a card claiming a run is starting would be the
-    // one thing on the board asserting otherwise.
+  it('records a starting entry when the spawn returns no session id: a 502, and a run that may be starting all the same', async () => {
+    // A 200 with a body this server cannot read a session out of is a spawn whose outcome is unknown (#877): the dashboard took it, so a driver may be up.
+    // Marked, the project is held until that run's own file retires the entry, or `RUN_STALE_MS` does; unmarked, a second click starts a second driver.
     stubDashboard({ ok: true, body: {} });
     await post({ project: projectPath }).expect(502);
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
-    expect(res.body.starting).toEqual([]);
+    expect(res.body.starting).toEqual([{ project: projectPath, requestedAt: expect.any(String) }]);
   });
 
   it('records nothing for a request refused before the spawn — the run-in-progress lock', async () => {

@@ -60,9 +60,9 @@ const ACTIVE = new Set(['working', 'question']);
  * and ends NOTHING — lost contact is not evidence about any session, and the 8-hour expiry is the floor. For each live entry that holds a session id: a
  * `working` or `question` row clears its Quiet mark; any other row, at any age, or — past the grace — no row in a list shorter than the cap (`gone`), is Quiet — marked on the
  * first such tick, and ended (`idle`, or `gone`) once that mark is JIRA_QUIET_MS old. A full list proves nothing about an absent session, so it is left alone.
- * Never touched: a `starting` entry (no session id — its own Start settles it) and an entry younger than the grace whose row is absent. Then, C5: an ENDED entry whose row is
- * `working` or `question` again is re-attached — its own entry re-opened, the 8-hour clock restarted — so a session the user resumed comes back without the
- * history growing.
+ * Never touched: a `starting` entry (no session id — its own Start or `RUN_STALE_MS` settles it) and an entry younger than the grace whose row is absent.
+ * Then, C5: an ENDED entry whose row is `working` or `question` again is re-attached — its own entry re-opened, the 8-hour clock restarted — so a session
+ * the user resumed comes back without the history growing.
  *
  * ## Armed, idle — and why it is the watchdog's shape
  *

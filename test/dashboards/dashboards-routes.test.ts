@@ -974,10 +974,16 @@ describe('the dashboards settings routes', () => {
     });
 
     it('byHost() matches a remote host exactly, and never home or a stranger', async () => {
-      expect((await svc.byHost('pro-mac'))?.id).toBe('Pro');
-      expect((await svc.byHost('studio-mini'))?.id).toBe('Studio');
-      expect(await svc.byHost('ghost')).toBeNull();
-      expect(await svc.byHost(undefined)).toBeNull();
+      expect((await svc.byHost('pro-mac')).map((m) => m.id)).toEqual(['Pro']);
+      expect((await svc.byHost('studio-mini')).map((m) => m.id)).toEqual(['Studio']);
+      expect(await svc.byHost('ghost')).toEqual([]);
+      expect(await svc.byHost(undefined)).toEqual([]);
+    });
+
+    // #877 — two dashboards on one computer. Answering the first alone let its `no live session` speak for a session the second was running.
+    it('byHost() answers every remote that carries the host, in stored order', async () => {
+      await seedStore(app!, 'dashboards', { dashboards: [pro, { ...studio, host: 'pro-mac' }] });
+      expect((await svc.byHost('pro-mac')).map((m) => m.id)).toEqual(['Pro', 'Studio']);
     });
 
     it('settings() reads the stored document per call', async () => {
@@ -991,7 +997,7 @@ describe('the dashboards settings routes', () => {
         await expect(svc.machines()).rejects.toThrow('database unavailable');
         await expect(svc.settings()).rejects.toThrow('database unavailable');
         expect((await svc.machines(process.env, { homeAloneWhileDown: true })).map((m) => m.id)).toEqual(['home']);
-        expect(await svc.byHost('pro-mac', process.env, { homeAloneWhileDown: true })).toBeNull();
+        expect(await svc.byHost('pro-mac', process.env, { homeAloneWhileDown: true })).toEqual([]);
         expect(await svc.machine('Pro', process.env, { homeAloneWhileDown: true })).toBeNull();
         expect((await svc.machine(undefined, process.env, { homeAloneWhileDown: true }))?.id).toBe('home');
       });

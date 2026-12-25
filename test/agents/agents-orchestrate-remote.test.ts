@@ -321,7 +321,9 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     expect(sent.project).toBe(PRO_DIRNAME);
     expect(sent.model).toBe(DEFAULT_MODEL);
     expect(spawns[0].body).not.toContain(trackerPath);
-    expect(spawnsOf(home)).toEqual([]);
+    // The machine was picked, so nobody else is asked, and it is not asked what only a picker ranks by (#877).
+    expect(home.seen).toEqual([]);
+    expect(pro.seen.map((r) => r.path).filter((p) => p === '/api/account' || p === '/api/usage/profile')).toEqual([]);
 
     expect(arm).not.toHaveBeenCalled();
     expect(app!.get(StartingRunsService).list([])).toEqual([]);
