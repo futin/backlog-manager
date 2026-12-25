@@ -105,13 +105,16 @@ paths: ["server/src/tracker/**"]
   `tickOutcome`), are the only readers of a cached comment's BODY, so a comment carrying none of `CLAIM_MARKER`, `ATTENTION_PREFIX` and `TICK_OUTCOME_MARKER`
   is cached with `body: ''` and every other field kept (`keepsBody`, #712). **Issues and comments have SEPARATE high-water marks and each paginates to the end** — sharing one mark asked for comments `since` the newest
   ISSUE's stamp, which hid every claim older than that from a fresh process, and `readClaim` therefore falls back to one fresh read on a cache miss
-  rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself: GitHub's listing is
+  rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself (one exception, below): GitHub's listing is
   eventually consistent, and a mark moved past a row a lagging response missed excludes that row until restart (brickwright#28, 2026-09-29).
   A GET answered 2xx whose body breaks off, does not parse or (a list read, `GithubClient.list`) is not an array is `status: 0` with no ETag, while a write keeps
   its status (a deadline that runs out mid-body is still `0`), and so does GraphQL (a POST, queries included), whose callers must check
   `error`; `syncRepo` stores each stream's ETag only after its last page is absorbed (#865).
   **An ETag is kept only for a list that was one page with room left on it** (`wholeListEtag`, #876) — the issues read, the comments read and each claimed
   issue's re-read alike; a longer or exactly full list keeps `null` and is read whole next time, because page 1's `304` says nothing about page 2.
+  **The exception to the overlap (`heldMark`, #876):** a repo-wide list too long for an ETag, read in full again `SINCE_OVERLAP_MS` or more after its mark
+  was first held, settles that mark, and the next reads ask from one second past it — else a bulk edit of 100+ rows is re-read and billed every tick for good.
+  Both times are this machine's clock, never GitHub's stamp against it; a mark that moves gets the overlap back.
   **Rows reach `issues`, `comments` and `pulls` only through `upsertNewer`**, called with the moment the request was sent: the cached copy stays when its
   `updated_at` is newer, or equal and written by this server after that moment, and a comment `forgetComment` dropped after it is not put back (`moment()` is
   a counter, never a clock; the remembered writes go once a sync's reads all succeed). `test/guards/poller-cache-writes.test.ts` pins both helpers as the only

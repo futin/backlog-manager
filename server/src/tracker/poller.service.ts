@@ -127,8 +127,11 @@ export const RECONCILE_GRACE_MS = 10_000;
  * do the same: `absorbIssue` moves no mark (#852).
  *
  * Asking from `mark - overlap` re-reads the last few minutes on every tick, which costs nothing the cache notices: it upserts by number (and comments by
- * id), and the URL stays the same while the mark does, so a quiet repo still answers `304` to the ETag. Five minutes is far past any replication lag seen,
- * and the mark itself is still the newest stamp the list returned — only the REQUEST moves back.
+ * id), and the URL stays the same while the mark does, so a quiet repo whose last few minutes fit one page still answers `304` to the ETag. Five minutes is
+ * far past any replication lag seen, and the mark itself is still the newest stamp the list returned — only the REQUEST moves back.
+ *
+ * A hundred rows or more inside the overlap have no ETag to send (`wholeListEtag`), so they are read in full, and billed, at every sync — but only until the
+ * mark has been held this long, when `heldMark` drops the overlap for that mark (#876).
  */
 export const SINCE_OVERLAP_MS = 5 * 60_000;
 
@@ -187,12 +190,45 @@ export function permissionVerdict(res: GithubResponse<{ permission?: string }>):
   return permission === 'admin' || permission === 'write' || permission === 'maintain';
 }
 
-/** The `since` one incremental read sends for a stored mark: `null` (a first, full read) stays `null`, anything else is moved back by the overlap. A mark
- *  that does not parse is sent as-is rather than dropped, so a surprise from GitHub degrades to the old behaviour instead of to a full re-read per tick. */
-export function sinceFor(mark: string | null): string | null {
+/** How long one stream has stood at one mark, and whether everything up to it is known to be read — see `heldMark`. */
+interface HeldMark {
+  mark: string;
+  /** This machine's clock when a finished read first left the stream at `mark`. */
+  heldSince: number;
+  settled: boolean;
+}
+
+/**
+ * What one stream knows about its mark after a read that reached the list's last page (#876). `askedAt` is this machine's clock when the read was sent, `whole`
+ * whether the list was one an ETag can speak for (`wholeListEtag`).
+ *
+ * The mark SETTLES when a list too long for an ETag is read in full `SINCE_OVERLAP_MS` or more after the mark was first held: any row the listing was still
+ * missing has shown up by then, so the overlap has done its work. Without this, 150 issues relabelled at once were two billed requests per tick for as long as
+ * nothing else changed. A list an ETag covers never settles: its re-read is a free `304`, and there is nothing to save.
+ *
+ * Both times are this machine's own, never GitHub's stamp against our clock: a clock a few minutes ahead would otherwise drop the overlap while a row was
+ * still lagging, and that row would stay missing until a restart. A mark that moves starts over, with the overlap back.
+ */
+function heldMark(prior: HeldMark | null, mark: string | null, askedAt: number, whole: boolean): HeldMark | null {
+  if (mark === null) return null;
+  if (prior === null || prior.mark !== mark) return { mark, heldSince: Date.now(), settled: false };
+  if (prior.settled || whole || askedAt - prior.heldSince < SINCE_OVERLAP_MS) return prior;
+  return { ...prior, settled: true };
+}
+
+/**
+ * The `since` one incremental read sends for a stored mark: `null` (a first, full read) stays `null`, a mark that has settled (`heldMark`) is asked from one
+ * second past itself, anything else is moved back by the overlap. One second is the resolution of GitHub's stamps and `since` is inclusive, so that is the
+ * first moment a change can carry that has not been read; asking from the mark itself would bring back every row that shares its stamp, which after a bulk
+ * edit can be the whole list. A mark that does not parse is sent as-is rather than dropped, so a surprise from GitHub degrades to the old behaviour instead
+ * of to a full re-read per tick.
+ */
+export function sinceFor(mark: string | null, held: HeldMark | null = null): string | null {
   if (mark === null) return null;
   const at = Date.parse(mark);
-  return Number.isNaN(at) ? mark : new Date(at - SINCE_OVERLAP_MS).toISOString();
+  if (Number.isNaN(at)) return mark;
+  const settled = held !== null && held.settled && held.mark === mark;
+  return new Date(settled ? at + 1000 : at - SINCE_OVERLAP_MS).toISOString();
 }
 
 /**
@@ -218,9 +254,9 @@ function cachedComment(comment: GithubComment): GithubComment {
 /**
  * The ETag a later sync may send for this list, given the list's FIRST page: that page's own when it was the whole list and had room left on it, else `null`
  * (#876). An ETag speaks for the page it came with, and a `304` to it is read as "the whole list is as it was" — which page 1 cannot say about a page 2, nor a
- * full page 1 about the page that starts with the next row. A longer list is therefore read in full at the next sync; for the two repo-wide lists that is
- * rare, because the high-water mark moves past everything read and the next request is short again. The one place an ETag is taken off a list answer
- * (`test/guards/poller-cache-writes.test.ts`).
+ * full page 1 about the page that starts with the next row. A longer list is therefore read in full at the next sync. For the two repo-wide lists that ends:
+ * the mark moves past what was read, and when a hundred rows or more changed so close together that the overlap still brings them all back, `heldMark` drops
+ * the overlap once the mark has stood for `SINCE_OVERLAP_MS`. The one place an ETag is taken off a list answer (`test/guards/poller-cache-writes.test.ts`).
  */
 function wholeListEtag(first: GithubResponse<unknown[]>): string | null {
   return first.next === null && Array.isArray(first.data) && first.data.length < LIST_PAGE_SIZE ? first.etag : null;
@@ -436,7 +472,7 @@ interface RepoState {
    */
   issueWrites: Map<number, number>;
   commentWrites: Map<number, number>;
-  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876), sent (less the overlap) as the next ISSUES poll's `since`. `null` before the first
+  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
    *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
    *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
@@ -459,6 +495,10 @@ interface RepoState {
    * this one moves only from what the comments responses themselves return.
    */
   commentsHwm: string | null;
+  /** How long each stream has stood at its mark, which is what lets a long list drop the overlap (`heldMark`, #876). Set only by a read that reached the
+   *  list's last page; `null` before the first. */
+  issuesHeld: HeldMark | null;
+  commentsHeld: HeldMark | null;
   issuesEtag: string | null;
   commentsEtag: string | null;
   /**
@@ -1230,6 +1270,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         commentWrites: new Map(),
         hwm: null,
         commentsHwm: null,
+        issuesHeld: null,
+        commentsHeld: null,
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
@@ -1277,7 +1319,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // guidance is one token's requests in series, and a secondary limit sleeps every repo) and a page cap (it breaks the Done column and the claim-counter
     // seeding #712 protects). The one way out left is a cache that survives a restart — a separate project, with no backlog item filed for it here.
     let sentAt = this.moment();
-    const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm), etag: state.issuesEtag });
+    let askedAt = Date.now();
+    const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm, state.issuesHeld), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 
     if (first.status === 304) {
@@ -1315,6 +1358,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         page = nextPage;
       }
       state.issuesEtag = wholeListEtag(first);
+      if (page.next === null) state.issuesHeld = heldMark(state.issuesHeld, state.hwm, askedAt, state.issuesEtag !== null);
       state.polledAt = new Date().toISOString();
       state.access = 'ok';
       state.detail = null;
@@ -1341,7 +1385,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // only its first page, and the claim the CLI needs is as likely to be on
     // the second as on the first.
     sentAt = this.moment();
-    const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm), etag: state.commentsEtag });
+    askedAt = Date.now();
+    const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm, state.commentsHeld), etag: state.commentsEtag });
     if (this.handleFailure(state, comments)) return;
     if (comments.status === 200) {
       let page = comments;
@@ -1356,6 +1401,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       }
       // After the last page, and only for a one-page list, as the issues ETag is.
       state.commentsEtag = wholeListEtag(comments);
+      if (page.next === null) state.commentsHeld = heldMark(state.commentsHeld, state.commentsHwm, askedAt, state.commentsEtag !== null);
     }
 
     // The permission verdicts the trust rule needs (#595), before the reconcile, which picks the issues to re-read from the claims that parse — and a

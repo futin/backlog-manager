@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fakeSyncStore } from '../helpers/tracker-sync';
 import type { FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
-import { IDENTITY_RETRY_MS, LABELS_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
+import { IDENTITY_RETRY_MS, LABELS_RETRY_MS, SECONDARY_BACKOFF_MS, SINCE_OVERLAP_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
@@ -1295,6 +1295,67 @@ describe('long lists and late answers (#876)', () => {
     expect(second.url).toContain(`since=${encodeURIComponent('2026-09-01T01:55:00.000Z')}`);
     expect(reads(gh, ISSUES_READ)).toHaveLength(3);
     p.disarm();
+  });
+
+  it.each([
+    ['issues, all under one stamp', ISSUES_READ, 'issues', (i: number) => issue(i + 1, stamp(0))],
+    ['pull requests, seconds apart', ISSUES_READ, 'issues', (i: number) => pull(i + 1, `2026-08-31T23:5${7 + Math.floor(i / 60)}:${String(i % 60).padStart(2, '0')}Z`)],
+    ['comments, all under one stamp', REPO_COMMENTS_READ, 'repoComments', (i: number) => comment(i + 1, stamp(0), 'hi')]
+  ] as const)('150 %s, then nothing: read in full for SINCE_OVERLAP_MS, then one empty page and free 304s', async (_name, match, list, row) => {
+    const gh = listServer();
+    gh[list] = Array.from({ length: 150 }, (_, i) => row(i)) as never;
+    const p = over(gh);
+    const t0 = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    const tickAt = async (ms: number): Promise<ListServer['calls']> => {
+      clock.mockReturnValue(t0 + ms);
+      const from = gh.calls.length;
+      await p.tick();
+      return gh.calls.slice(from).filter((c) => match.test(c.url));
+    };
+    const since = (call: { url: string }): string => new URL(call.url).searchParams.get('since') as string;
+    const mark = Math.max(...gh[list].map((r) => Date.parse(r.updated_at)));
+    try {
+      expect(await tickAt(0)).toHaveLength(2);
+      // Lag may still hide a row, so the overlap stays, and the read that proves it has passed is itself a full one.
+      for (const ms of [15_000, SINCE_OVERLAP_MS - 1, SINCE_OVERLAP_MS]) {
+        const full = await tickAt(ms);
+        expect(full).toHaveLength(2);
+        expect(Date.parse(since(full[0]))).toBe(mark - SINCE_OVERLAP_MS);
+      }
+      const short = await tickAt(SINCE_OVERLAP_MS + 15_000);
+      expect(short.map((c) => [Date.parse(since(c)), c.ifNoneMatch])).toEqual([[mark + 1000, undefined]]);
+      const quiet = await tickAt(SINCE_OVERLAP_MS + 30_000);
+      expect(quiet.map((c) => [Date.parse(since(c)), typeof c.ifNoneMatch])).toEqual([[mark + 1000, 'string']]);
+
+      // The next change is seen, and its own mark is asked from with the overlap again.
+      const next = mark + SINCE_OVERLAP_MS + 60_000;
+      gh[list].push({ ...row(500), updated_at: new Date(next).toISOString().replace('.000Z', 'Z') } as never);
+      await tickAt(SINCE_OVERLAP_MS + 45_000);
+      const after = await tickAt(SINCE_OVERLAP_MS + 60_000);
+      expect(after.map((c) => Date.parse(since(c)))).toEqual([next - SINCE_OVERLAP_MS]);
+    } finally {
+      clock.mockRestore();
+      p.disarm();
+    }
+  });
+
+  it('a row that lags behind the mark of a long list is still found while the overlap is kept', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 150 }, (_, i) => issue(i + 1, stamp(10))) as never;
+    const p = over(gh);
+    const t0 = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+    try {
+      await p.tick();
+      gh.issues.push(issue(500, stamp(9)) as never);
+      clock.mockReturnValue(t0 + SINCE_OVERLAP_MS);
+      await p.tick();
+      expect(states(p)).toContainEqual([500, 'open']);
+    } finally {
+      clock.mockRestore();
+      p.disarm();
+    }
   });
 
   it.each([
