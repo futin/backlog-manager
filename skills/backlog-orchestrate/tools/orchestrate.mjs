@@ -5852,8 +5852,11 @@ export function readPermissionDenials(file) {
 // blocks too: a deny rule, a classifier that gave no verdict, and any wording Claude Code changes later.
 //
 // The START of the text only: hook and classifier messages quote commands, so the same phrase further in proves nothing.
+//
+// The permission check words one refusal two ways: "part requires", and "parts require" as soon as two parts of the command need approval (#967).
+const PERMISSION_CHECK_OPENING = /^This Bash command contains multiple operations\. The following (?:part requires|parts require) approval: /;
 const REFUSAL_KINDS = [
-  { kind: 'permission-check', blocking: false, opening: /^This Bash command contains multiple operations\. The following part requires approval: / },
+  { kind: 'permission-check', blocking: false, opening: PERMISSION_CHECK_OPENING },
   { kind: 'hook', blocking: false, opening: /^PreToolUse:\S+ hook error: / },
   { kind: 'classifier', blocking: true, opening: /^Permission for this action was denied by the Claude Code auto mode classifier\./ }
 ];

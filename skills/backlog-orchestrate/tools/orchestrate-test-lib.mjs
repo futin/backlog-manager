@@ -537,8 +537,10 @@ export function inspectLogs(fx) {
   return path.join(fx.home, encodeURIComponent(fx.project), 'logs');
 }
 
-// The refused calls of a session, one fixture per refuser the sort in `sortDenials` knows by name.
+// The refused calls of a session, at least one fixture per refuser the sort in `sortDenials` knows by name. The permission check has two, because Claude
+// Code words its refusal differently when more than one part of the command needs approval (#967).
 export const STREAM_REFUSED_PERMISSION_CHECK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-permission-check.jsonl');
+export const STREAM_REFUSED_PERMISSION_CHECK_PARTS = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-permission-check-parts.jsonl');
 export const STREAM_REFUSED_HOOK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-hook.jsonl');
 export const STREAM_REFUSED_CLASSIFIER = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-classifier.jsonl');
 

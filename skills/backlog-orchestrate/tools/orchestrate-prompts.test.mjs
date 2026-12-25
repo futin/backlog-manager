@@ -23,6 +23,7 @@ import {
   STREAM_REFUSED_CLASSIFIER,
   STREAM_REFUSED_HOOK,
   STREAM_REFUSED_PERMISSION_CHECK,
+  STREAM_REFUSED_PERMISSION_CHECK_PARTS,
   addWorktree,
   orchFixture,
   run,
@@ -316,6 +317,13 @@ function sortedRefusal(t, content) {
 
 for (const [who, file, kind, blocking, opening] of [
   ['the permission check', STREAM_REFUSED_PERMISSION_CHECK, 'permission-check', false, /^This Bash command contains multiple operations\./],
+  [
+    'the permission check over several parts',
+    STREAM_REFUSED_PERMISSION_CHECK_PARTS,
+    'permission-check',
+    false,
+    /^This Bash command contains multiple operations\. The following parts require approval: /
+  ],
   ['a hook', STREAM_REFUSED_HOOK, 'hook', false, /^PreToolUse:Bash hook error: worktree-guard/],
   ['the classifier', STREAM_REFUSED_CLASSIFIER, 'classifier', true, /^Permission for this action was denied/],
   ['a deny rule', STREAM_DENIAL, 'unrecognised', true, /^Permission to use Bash has been denied\.$/]
