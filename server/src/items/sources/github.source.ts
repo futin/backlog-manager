@@ -1164,8 +1164,8 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Answering the newest there named the LOSER to every caller: `stop` refused
    * the winner, or later released the loser's comment and orphaned the
    * winner's; `heartbeat` was refused and let the winner's claim go stale.
-   * `claim` leaves the loser's comment behind LIVE on two paths — a failed
-   * `deleteComment` whose fallback release failed as well (#807), and a failed
+   * `claim` leaves its own comment behind LIVE on two paths — a race loser's
+   * failed delete whose fallback release failed as well (#807), and a failed
    * second read whose release and delete both failed too (#866) — and on those the window
    * is the full `CLAIM_STALE_MS`, not a poll tick.
    * `currentClaim` resolves the holder the way `claim` does.

@@ -24,12 +24,13 @@ import type { ClaimRecord, ClaimResult, ClaimRun, ItemsIndex } from '../../share
  *
  * The poller's repository-wide comment read is incremental — `since` plus an
  * ETag — and a deleted comment is simply never mentioned again by any later
- * response. `forgetComment` closes that hole for the one deletion this process
- * makes itself, a claim that lost the race seconds after posting it. A loser on
- * the OTHER machine is deleted by that machine's server, so on this one it sat
- * in the cache for good: a phantom remote run in `GET /api/orchestrator/runs`,
- * an `executing` card on the board, and the answer `GET /api/items/claim` gave
- * — observed live on 2026-09-22, twice, once per lost race.
+ * response. `forgetComment` closes that hole for the deletions this process
+ * makes itself: a claim it posted seconds earlier that lost the race, or whose
+ * second list and release both failed (#866). A loser on the OTHER machine is
+ * deleted by that machine's server, so on this one it sat in the cache
+ * for good: a phantom remote run in `GET /api/orchestrator/runs`, an `executing`
+ * card on the board, and the answer `GET /api/items/claim` gave — observed live
+ * on 2026-09-22, twice, once per lost race.
  *
  * The fix re-reads, once per tick, the comments of every issue the cache holds
  * an UNRELEASED claim on, and lets that list be the truth for that issue. Every

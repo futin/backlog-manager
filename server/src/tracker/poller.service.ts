@@ -358,9 +358,10 @@ interface RepoState {
    *
    *  Filled by the repository-wide `since` read, which can ADD and EDIT but
    *  never delete: a deleted comment is simply not mentioned by any later
-   *  response. Deletions reach this map two ways — `forgetComment`, for the
-   *  loser THIS process deleted, and the per-issue reconcile in `syncRepo`,
-   *  for every other machine's (bug-55). */
+   *  response. Deletions reach this map two ways — `forgetComment`, for a
+   *  claim THIS process posted and deleted itself (a race loser's, or one whose
+   *  second list and release both failed, #866), and the per-issue reconcile in
+   *  `syncRepo`, for every other machine's (bug-55). */
   comments: Map<number, GithubComment>;
   /** The newest issue `updated_at` the repo-wide LIST read has returned, sent (less the overlap) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
@@ -922,7 +923,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * The poller's repository-wide comment read is conditional and incremental
    * (`since` plus an ETag), so a comment that no longer exists is never
    * mentioned again by any later response. The per-issue reconcile in
-   * `syncRepo` catches that within a tick for ANY deletion — including a loser
+   * `syncRepo` catches that within a tick for ANY deletion — including a claim
    * deleted by another machine's server, which never reaches this method
    * (bug-55) — so this is no longer the only thing standing between a deleted
    * claim and a permanent ghost. It stays as the zero-latency path for the

@@ -540,8 +540,8 @@ describe('the write routes when the comment list cannot be read (#866)', () => {
     expect(claimIn(id)?.released?.reason).toBe('lost');
   });
 
-  /** The second list fails, and so does each of `methods` on the comment this call posted, in the order the calls are made. */
-  const failSecondListAnd = (...methods: { method: 'PATCH' | 'DELETE'; status: number; headers?: Record<string, string> }[]): void => {
+  /** The second list fails, and each of `methods` is answered as given on the comment this call posted, in the order the calls are made. */
+  const failSecondListAnd = (...methods: { method: 'PATCH' | 'DELETE'; status: number; headers?: Record<string, string>; breaksOff?: true }[]): void => {
     const client = app.get(GithubClient);
     const list = client.issueComments.bind(client);
     const edit = client.updateComment.bind(client);
@@ -579,6 +579,16 @@ describe('the write routes when the comment list cannot be read (#866)', () => {
     expect(cachedIds()).toEqual([]);
 
     await post('claim', { session: 'second', phase: 'execute' }).expect(201);
+  });
+
+  /* A PATCH answered 200 has landed whatever its body looks like, so a delete after it would throw away the record it had just written. */
+  it('claim deletes nothing when the release answers 200 with a body that breaks off', async () => {
+    failSecondListAnd({ method: 'PATCH', status: 200, breaksOff: true });
+
+    const res = await post('claim', { session: 'first', phase: 'execute' }).expect(502);
+    expect(res.body.error).toBe('second list broke');
+    expect(writes()).toEqual(['POST', 'PATCH']);
+    expect(gh.comments.size).toBe(1);
   });
 
   /* GitHub refusing every write leaves nothing to send. What is left is a claim that still blocks the item, and the refusal has to say so: which comment, whose

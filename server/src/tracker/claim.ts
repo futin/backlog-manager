@@ -30,9 +30,10 @@ import type { GithubComment } from './github.client';
  * clocks: GitHub assigns comment ids monotonically, so "lowest" means "posted
  * first" and every reader of the same comment list reaches the same verdict.
  * The loser deletes its own comment (or, when GitHub refuses the delete,
- * releases it as `lost`, which is also what a claimant whose second list
- * failed does with its own); the winner sets the assignee and the
- * `in-progress` label. Contrast the alternative — highest id, i.e. last writer
+ * releases it as `lost`). A claimant whose second list failed never learns
+ * which it was, and does the reverse with its own: releases it as `lost`, or
+ * deletes it when GitHub refuses the edit (#866). The winner sets the assignee
+ * and the `in-progress` label. Contrast the alternative — highest id, i.e. last writer
  * wins — which is not convergent at all: a third claimant arriving mid-race
  * would change the answer for everyone who had already decided.
  */
@@ -422,10 +423,10 @@ export function winner(live: readonly ParsedClaim[]): ParsedClaim | null {
  * refuses or releases by it, `heartbeat` beats it, `abort` checks its host and
  * `show` prints its session. Inside a race window the loser's comment is both
  * live and NEWER, so answering `newestClaim` there named the loser as the
- * holder until the loser deleted it — and `claim` leaves that comment standing
- * for the full stale window when its delete and its fallback release both fail,
- * or when its second list failed and the release and the delete after it did
- * too (#866).
+ * holder until the loser deleted it — and `claim` leaves a comment nobody holds
+ * standing for the full stale window when it lost and both the delete and the
+ * fallback release failed (#807), or when its second list failed and the release
+ * and the delete after it did too (#866).
  *
  * The newest-claim fallback is not a convenience. With nothing live the
  * counters live on the newest claim, and `stop`'s released and stale paths

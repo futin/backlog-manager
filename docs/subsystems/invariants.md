@@ -4183,8 +4183,9 @@ missing until the next restart, with access `ok` and a fresh age. A mark says "t
 rule is not "unless cold": a cold read that failed part-way has already set a mark, and a write before the retry must not push it past the unread pages.
 
 **A deletion is invisible to that stream, so every claimed issue is reconciled on its own (bug-55).** `since` returns what was created or edited, and a
-deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covered the one deletion the protocol makes — a loser removing
-its own claim — but only on the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
+deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covers the only deletion the protocol makes — a `claim` call
+removing the comment it posted itself, a race loser's or, since #866, one whose second list and release both failed — but only on
+the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
 both times the loser's deleted claim stayed in the WINNER's cache as a `running`, `fresh` remote run, an `executing` card and the answer `GET /api/items/claim`
 gave, until the process restarted. Each tick now re-reads the comments of every issue the cache holds an unreleased claim on — conditionally, so a quiet held
 issue is a budget-free `304`, and not at all when nothing is held — and a cached comment on that issue the list does not carry is dropped, unless it is younger
@@ -5303,7 +5304,8 @@ and its counters are carried forward by the ordinary seed. Three things this is 
 
 - it never drops the caller's own comment, which carries the same `runId` and would otherwise take itself out of the race;
 - it never matches a claim with **no `run`** — a hand `backlog.mjs start` is somebody working the item at a terminal, and a run has no standing to evict them;
-- it never deletes. The only thing this protocol ever deletes is a loser's own comment, seconds after posting it.
+- it never deletes. The protocol only ever deletes a comment the same `claim` call posted seconds earlier: a race loser's, or one whose second list failed and
+  whose release as `lost` failed after it (#866). So a comment that is gone does not prove its session lost a race.
 
 ### Ids, and the outcome file
 
