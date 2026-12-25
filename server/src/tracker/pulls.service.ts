@@ -1,7 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
 import { GithubClient, isRepo, type GithubCombinedStatus, type GithubResponse, type GithubRunJobs, type GithubWorkflowRuns } from './github.client';
-import { TrackerPollerService, failureVerdict, type Access, type FailureVerdict } from './poller.service';
+import { TrackerPollerService, WRITER_RETRY_MS, failureVerdict, heldOff, type Access, type FailureVerdict } from './poller.service';
 import { actionsChecks, newestRuns, readPull, readPullList, setAutoMerge, type PullOne } from './pulls.query';
 import { githubToken } from './token.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
@@ -52,11 +52,12 @@ import {
  * TTL exists to cap; a failing repo is retried once a minute like a healthy one.
  *
  * Two things make an entry due BEFORE its TTL. A sweep that names its repo makes it due at once, unless a read has started since the press (`refreshNow`'s
- * `pressedAt`, #505). And an accepted update-branch sets `dueAt` to `PR_UPDATING_MS` after the write. GitHub merges the base in
+ * `pressedAt`, #505). And an accepted update-branch adds a time to `dueAt`, `PR_UPDATING_MS` after the write. GitHub merges the base in
  * asynchronously, the write's own re-read usually still shows the old head, and the page's row says `updating…` for exactly that long and then re-reads
  * once (`shared/types.ts`, the one home of the number). Served from a 60 s TTL, that re-read would bring back the old head with the row's actions enabled on
  * it — and a `Merge` clicked then sends a stale SHA into a self-caused 409. `dueAt` only ever makes a read happen sooner; the in-flight join still holds,
- * so it never causes a second concurrent read.
+ * so it never causes a second concurrent read. It is a list, because two PRs of one repo updated twenty seconds apart need a read each: with room for one time
+ * the later was dropped, and the second PR's row kept its old head (#876).
  *
  * ## A read in flight never undoes a write
  *
@@ -90,6 +91,16 @@ export const PR_TTL_MS = 60_000;
  *  to `GITHUB_TIMEOUT_MS` per row while REST stalled. Small on purpose: GitHub's secondary limits punish bursts of concurrent requests from one token. */
 export const ACTIONS_CONCURRENCY = 4;
 
+/** How long a refused Actions or commit-status read (a `401` or `403` that is not a limit) holds the fallback off for that repo (#876). The missing permission
+ *  is the token's, so every row would meet the same refusal: at 25 PRs, two requests each and one list read a minute, that was 3,000 of the 5,000 REST requests
+ *  an hour the issue poller, the merges and the claims share. `forceRefresh` ends it, so a person who has just granted the permission need not wait. */
+export const ACTIONS_RETRY_MS = WRITER_RETRY_MS;
+
+/** How long after its start one read's fallback may still start a row (#876). The list is stored and answered only once the fallback ends, and the client gives
+ *  up at 60 s (`POLL_FETCH_TIMEOUT_MS`): the list read's 10 s, these 20 s, and at most 20 s more for a row started at the last moment (its two reads, then its
+ *  jobs, 10 s each) end before that. A stalled REST ends sooner, at its first timed-out request; this bound is for answers that are slow but do come. */
+export const ACTIONS_START_WINDOW_MS = 20_000;
+
 /** The two primary rate-limit pools a PR request spends from — GitHub counts them apart (ruling R1). */
 type PrPool = 'rest' | 'graphql';
 
@@ -110,9 +121,9 @@ interface PrEntry {
   detail: string | null;
   /** Per pool, the limit this cache met itself (an hourly reset or a secondary backoff), before whose end that pool gets no request; `null` when none. */
   sleeps: Record<PrPool, PoolSleep | null>;
-  /** Epoch ms at which the entry is due again although its TTL has not run out — set by an accepted update-branch (`PR_UPDATING_MS`); cleared by a read
-   *  that started at or after it. `null` when only the TTL decides. */
-  dueAt: number | null;
+  /** The epoch ms, in no order, at which the entry is due again although its TTL has not run out — one per accepted update-branch (`PR_UPDATING_MS`) or press;
+   *  each cleared by a read that started at or after it (`answerDue`). Empty when only the TTL decides. */
+  dueAt: number[];
   /** How many splices this entry has taken — a read that lands with a different count than it started with drops its rows. */
   splices: number;
   prs: PullRequestRow[];
@@ -187,6 +198,8 @@ export class PullRequestsService {
    *  a write's re-read use it too, and must not create a list entry for a repo nobody listed (`view` would then report an entry with `polledAt: null`).
    *  Pruned to the list's heads on each successful list read (`pruneActions`); a repo's map goes with its last key. */
   private readonly actions = new Map<string, Map<string, ActionsMemo>>();
+  /** Per repo, when GitHub last refused the fallback for a missing permission (`ACTIONS_RETRY_MS`, #876). Outside `PrEntry` for the reason `actions` is. */
+  private readonly actionsRefusedAt = new Map<string, number>();
 
   constructor(
     private readonly registry: RegistryService,
@@ -218,6 +231,9 @@ export class PullRequestsService {
    * through `dueBy`, the mechanism `refreshNow`'s `pressedAt` and update-branch use, so `refresh` reads it inside its TTL and the read clears the due time. A
    * repo asleep in the GraphQL pool is not marked either: the sleep wins (`refresh` would skip it anyway, and a due time left standing would fire the moment
    * the sleep ends). Every repo not forced follows `list()`'s own TTL rule.
+   *
+   * The press also ends the named repos' `ACTIONS_RETRY_MS` hold-off (#876), a repo with a read out or asleep included: it is what a person presses after
+   * giving the token its permission, and the next read should find out.
    */
   async forceRefresh(repo: string | null, now: number = Date.now()): Promise<PullRequestsPayload> {
     const repos = this.registeredRepos();
@@ -225,6 +241,7 @@ export class PullRequestsService {
     const token = githubToken();
     if (token === null) return { token: false, repos: [] };
     for (const target of repo === null ? repos.keys() : [repo]) {
+      this.actionsRefusedAt.delete(target);
       if (this.reading.has(target) || this.sleepingUntil(target, now, 'graphql') !== null) continue;
       this.dueBy(target, now);
     }
@@ -255,7 +272,7 @@ export class PullRequestsService {
    * before the second press gets here. Due-now would read again for the second; a read that started at or after the second press already shows everything
    * that press could ask about, so it answers it. A read still in flight has not stamped its attempt yet, so it never counts as answering — it is joined,
    * never doubled, and because it began before the due time it leaves that time standing and the next `GET /api/prs` reads once more (its rows may predate
-   * the merge the press was about). `dueBy` never moves a due time later.
+   * the merge the press was about). `dueBy` never drops or moves another due time.
    */
   async refreshNow(repos: string[], now: number = Date.now(), opts: { pressedAt?: number } = {}): Promise<void> {
     const token = githubToken();
@@ -344,18 +361,20 @@ export class PullRequestsService {
 
   /**
    * `POST /api/prs/auto-merge`. The PR is read FIRST — the mutations take its node id, which never leaves the server, and the read says whether anything is
-   * armed — and that read is spliced. A disarm of a PR with nothing armed is `200 noop` with no mutation sent. GitHub's refusal of the mutation (auto-merge
+   * armed — and that read is spliced, its refused checks filled as every other re-read's are (#876): spliced bare, it put `unknown` over the counts the list
+   * read had found. A disarm of a PR with nothing armed is `200 noop` with no mutation sent. GitHub's refusal of the mutation (auto-merge
    * off on the repo, a PR already clean to merge) is a typed GraphQL error on a `200`, answered `409` with its text.
    */
   autoMerge(req: PrAutoMergeRequest, at?: number): Promise<PrWriteAnswer> {
     return this.write(req.repo, req.number, at, 'graphql', async (token, now) => {
       const before = await readPull(this.client, req.repo, req.number, { token });
       if (!succeeded(before) || before.data === null) return this.refusal(req.repo, before, now, 'graphql');
-      this.splice(req.repo, openRow(before.data), req.number);
-      if (!req.enable && before.data.row.autoMerge === null) return answered(200, 'noop', before.data);
+      const one = await this.oneWithChecks(req.repo, before.data, token, now);
+      this.splice(req.repo, openRow(one), req.number);
+      if (!req.enable && one.row.autoMerge === null) return answered(200, 'noop', one);
 
       const change = req.enable ? { enable: true as const, method: req.method ?? 'merge' } : { enable: false as const };
-      const res = await setAutoMerge(this.client, before.data.id, change, { token });
+      const res = await setAutoMerge(this.client, one.id, change, { token });
       if (!succeeded(res)) {
         const refusal = this.refusal(req.repo, res, now, 'graphql');
         if (refusal.status !== 429) await this.reread(req.repo, req.number, token, now);
@@ -463,11 +482,16 @@ export class PullRequestsService {
     return { ok: true, pr: one };
   }
 
-  /** Make `repo`'s entry due no later than `until`, whatever its TTL says — never later than a due time already set. An entry never read is due anyway. */
+  /** Make `repo`'s entry due at `until`, whatever its TTL says, beside every due time already set. An entry never read is due anyway. */
   private dueBy(repo: string, until: number): void {
     const entry = this.entries.get(repo);
     if (entry === undefined) return;
-    if (entry.dueAt === null || until < entry.dueAt) entry.dueAt = until;
+    if (!entry.dueAt.includes(until)) entry.dueAt.push(until);
+  }
+
+  /** Clear the due times a read that started at `startedAt` answers: those at or before its start. */
+  private answerDue(entry: PrEntry, startedAt: number): void {
+    entry.dueAt = entry.dueAt.filter((due) => due > startedAt);
   }
 
   /**
@@ -519,11 +543,13 @@ export class PullRequestsService {
    * Fill each row whose `statusCheckRollup` GitHub refused (`checks: 'unknown'`) from the head commit's workflow runs, their jobs and its combined status
    * (`actionsChecks`). The rollup is refused to EVERY fine-grained PAT on a private repo, because none can be granted `Checks`; `Actions: Read-only` and
    * `Commit statuses: Read-only` can be, and are all these reads need (lookout, 2026-12-04). They spend the REST pool, so they keep its rules: none is sent
-   * while `rest` is asleep, and a limit one meets sleeps that pool through `noteSleep` and stops the rest of this read's fallback. A row the reads could
+   * while `rest` is asleep, and a limit one meets sleeps that pool through `noteSleep` and stops the rest of this read's fallback. Three more things stop it
+   * (#876): a permission refusal, which also holds the repo's fallback off for `ACTIONS_RETRY_MS`, since it is the same for every row; a request that timed out,
+   * since the next ones would each cost the same 10 s; and `ACTIONS_START_WINDOW_MS` since it began. A row the reads could
    * not finish keeps `unknown`. `answered` is false when any refused row's reads failed or were not sent — the token may still lack those permissions —
    * and true when each was answered, including an answer with nothing to count (the row then stays `unknown`, but there is no permission left to name).
    * The first refused row is read alone — it probes the pool, so a limit it meets costs one head's requests, never a burst — and the rest go out up to
-   * `ACTIONS_CONCURRENCY` at a time, parallel within one row too, and only on a read the TTL already allowed. A limit met mid-way stops every row not yet
+   * `ACTIONS_CONCURRENCY` at a time, parallel within one row too, and only on a read the TTL already allowed. Whatever stops it mid-way stops every row not yet
    * sent; the reads already in flight finish, and their answers are kept. Rows keep the list's order whatever order the reads land in. Conditional per head
    * (#709, `readActions`): two requests per refused head carrying the ETags of its last answer — a head nothing has happened to answers two `304`s — plus a
    * jobs read only for each newest run that was not `completed` on the same attempt when last read.
@@ -533,15 +559,21 @@ export class PullRequestsService {
     let stopped = false;
     const out: PullRequestRow[] = rows.slice();
     const refused = rows.flatMap((row, i) => (row.checks === 'unknown' ? [i] : []));
+    // The real clock, not `now`: `now` is when the whole read started, and a case may pin it.
+    const startedAt = Date.now();
+    const held = (): boolean =>
+      this.sleepingUntil(repo, now, 'rest') !== null ||
+      heldOff(this.actionsRefusedAt.get(repo), ACTIONS_RETRY_MS, now) ||
+      Date.now() - startedAt >= ACTIONS_START_WINDOW_MS;
     const fill = async (i: number): Promise<void> => {
-      if (stopped || this.sleepingUntil(repo, now, 'rest') !== null) {
+      if (stopped || held()) {
         stopped = true;
         answered = false;
         return;
       }
       const read = await this.readActions(repo, rows[i].headSha, token, now);
-      if (read === 'limited') stopped = true;
-      if (read === 'limited' || read === 'failed') answered = false;
+      if (read === 'stop') stopped = true;
+      if (read === 'stop' || read === 'failed') answered = false;
       else if (read !== null) out[i] = { ...rows[i], ...read };
     };
     if (refused.length > 0) await fill(refused[0]);
@@ -553,9 +585,10 @@ export class PullRequestsService {
     return { rows: out, answered };
   }
 
-  /** One head's runs, status and newest runs' jobs → `actionsChecks`' answer; `'failed'` for a refused or failed read, `'limited'` for one that met a
-   *  REST limit (already slept on). Uses and refreshes the head's `ActionsMemo`: the runs and status reads carry its ETags, a `304` reuses its body, and a
-   *  newest run `completed` on an attempt whose jobs it holds is not re-read. A `'failed'` or `'limited'` answer leaves the memo as it was, so the next read
+  /** One head's runs, status and newest runs' jobs → `actionsChecks`' answer; `'failed'` for a read that failed for this head alone, `'stop'` for one
+   *  whose failure the other heads would meet too: a REST limit (already slept on), a missing permission (already held off) or a timeout (#876).
+   *  Uses and refreshes the head's `ActionsMemo`: the runs and status reads carry its ETags, a `304` reuses its body, and a
+   *  newest run `completed` on an attempt whose jobs it holds is not re-read. A `'failed'` or `'stop'` answer leaves the memo as it was, so the next read
    *  retries with the old ETags; a success replaces it, keeping only the jobs this answer used, so it never outgrows the current newest runs. The counts are
    *  `actionsChecks` over whichever bodies were used, so they come out the same whether each part came from GitHub or the memo. */
   private async readActions(
@@ -563,15 +596,20 @@ export class PullRequestsService {
     sha: string,
     token: string,
     now: number
-  ): Promise<Pick<PullRequestRow, 'checks' | 'checkCounts'> | null | 'failed' | 'limited'> {
+  ): Promise<Pick<PullRequestRow, 'checks' | 'checkCounts'> | null | 'failed' | 'stop'> {
     const memo = this.actions.get(repo)?.get(sha);
-    let limited = false;
+    let stop = false;
     const ok = <T>(res: GithubResponse<T>): res is GithubResponse<T> & { data: T } => {
       if (succeeded(res) && res.data !== null) return true;
       const verdict = failureVerdict(res, now);
       if (verdict !== null && verdict.sleepUntil !== null) {
         this.noteSleep(repo, verdict, 'rest');
-        limited = true;
+        stop = true;
+      } else if (res.status === 401 || res.status === 403) {
+        this.actionsRefusedAt.set(repo, now);
+        stop = true;
+      } else if (res.timedOut === true) {
+        stop = true;
       }
       return false;
     };
@@ -586,7 +624,7 @@ export class PullRequestsService {
     ]);
     const runs = take(runsRes, memo?.runs);
     const status = take(statusRes, memo?.status);
-    if (runs === null || status === null) return limited ? 'limited' : 'failed';
+    if (runs === null || status === null) return stop ? 'stop' : 'failed';
     const newest = newestRuns(runs.data);
     const kept = new Map<string, GithubRunJobs>();
     const answers = await Promise.all(
@@ -600,7 +638,7 @@ export class PullRequestsService {
     );
     const jobs = new Map<number, GithubRunJobs>();
     for (const [i, answer] of answers.entries()) {
-      if (answer.data === null) return limited ? 'limited' : 'failed';
+      if (answer.data === null) return stop ? 'stop' : 'failed';
       jobs.set(newest[i].id, answer.data);
       if (answer.key !== null) kept.set(answer.key, answer.data);
     }
@@ -666,12 +704,12 @@ export class PullRequestsService {
     return repos;
   }
 
-  /** Read `repo` unless its entry is fresh or it is asleep; join the read already in flight when there is one. Fresh is "inside the TTL and not past a
-   *  `dueAt`". */
+  /** Read `repo` unless its entry is fresh or it is asleep; join the read already in flight when there is one. Fresh is "inside the TTL and past
+   *  none of its due times". */
   private refresh(repo: string, now: number, token: string): Promise<void> {
     const entry = this.entries.get(repo);
     const last = Math.max(entry?.polledAt ?? -Infinity, entry?.attemptedAt ?? -Infinity);
-    const due = entry?.dueAt != null && now >= entry.dueAt;
+    const due = entry?.dueAt.some((at) => now >= at) === true;
     if (now - last < PR_TTL_MS && !due) return Promise.resolve();
     if (this.sleepingUntil(repo, now, 'graphql') !== null) return Promise.resolve();
     const inFlight = this.reading.get(repo);
@@ -687,13 +725,13 @@ export class PullRequestsService {
     const splices = entry.splices;
     const res = await readPullList(this.client, repo, { token });
     entry.attemptedAt = now;
-    // A read that started at or after the due time answers it; one that started before (a `dueAt` set while it was out) does not — its answer predates
+    // A read answers every due time at or before its start; one after it (a `dueAt` added while it was out, or another update's) it
+    // does not — its answer predates
     // the update it was meant to see. It is answered by a read that FAILED (retrying a failing repo on every GET is what the TTL exists to stop) or one
     // whose rows were stored — never by one dropped for a splice below, which leaves the page holding the pre-update head it was due to replace.
-    const answersDue = entry.dueAt !== null && entry.dueAt <= now;
     const verdict = failureVerdict(res, now);
     if (verdict !== null || res.data === null) {
-      if (answersDue) entry.dueAt = null;
+      this.answerDue(entry, now);
       // `data` null on a 2xx cannot happen through `readPullList` (it maps a missing repository to a 404) — counted as an error rather than trusted.
       const v = verdict ?? { access: 'error' as const, detail: res.error ?? 'empty answer from GitHub', sleepUntil: null, secondary: false };
       entry.access = v.access;
@@ -724,7 +762,7 @@ export class PullRequestsService {
     // A write spliced this repo while the read was out: its rows predate that write, so they are dropped and `polledAt` — the age of the rows held —
     // stays where it was. The attempt above still counts, so the next read waits the TTL like any other.
     if (entry.splices !== splices) return;
-    if (answersDue) entry.dueAt = null;
+    this.answerDue(entry, now);
     entry.polledAt = now;
     entry.prs = filled.rows;
     entry.total = list.totalCount;
@@ -749,7 +787,7 @@ export class PullRequestsService {
         access: 'ok',
         detail: null,
         sleeps: { rest: null, graphql: null },
-        dueAt: null,
+        dueAt: [],
         splices: 0,
         prs: [],
         total: 0,

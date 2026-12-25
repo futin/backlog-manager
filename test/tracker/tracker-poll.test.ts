@@ -13,6 +13,8 @@ import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
 import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/orchestrator/remote-runs.util';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
+import { ISSUES_READ, REPO_COMMENTS_READ, listServer } from '../helpers/github-lists';
+import type { ListServer } from '../helpers/github-lists';
 import type { RegistryService } from '../../server/src/registry/registry.service';
 
 /**
@@ -1192,7 +1194,7 @@ describe('a 200 whose body cannot be read', () => {
   it.each([
     ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
     ['comments', '/issues/comments?', commentReads, []]
-  ] as const)('%s: both pages land, and the stored ETag is page 1’s, the URL the next tick asks for', async (_name, rule, reads, rows) => {
+  ] as const)('%s: both pages land, and no ETag is kept, because page 1’s says nothing about page 2 (#876)', async (_name, rule, reads, rows) => {
     const page2 = 'https://api.github.com/repositories/1/rows?page=2';
     const { poller: p, calls } = poller(registryOf(githubProject()), [
       ['page=2', { status: 200, body: [], headers: { etag: 'W/"page-2"' } }],
@@ -1202,7 +1204,7 @@ describe('a 200 whose body cannot be read', () => {
     await p.tick();
     await p.tick();
     expect(calls.some((c) => c.url === page2)).toBe(true);
-    expect(reads(calls)[1].headers['if-none-match']).toBe('W/"page-1"');
+    expect(reads(calls)[1].headers['if-none-match']).toBeUndefined();
     p.disarm();
   });
 
@@ -1217,6 +1219,149 @@ describe('a 200 whose body cannot be read', () => {
     expect(summary.polledAt).not.toBeNull();
     await p.tick();
     expect(issueReads(calls)[1].headers['if-none-match']).toBe('W/"empty"');
+    p.disarm();
+  });
+});
+
+/**
+ * #876. A page's ETag speaks for that page alone, so it may stand for the list only when the list IS that one page and has room left on it. And a read is a
+ * picture of GitHub from when it was sent: a write of this server that landed after that moment is newer than the read's answer, however late it arrives.
+ */
+describe('long lists and late answers (#876)', () => {
+  const stamp = (minute: number): string => new Date(Date.UTC(2026, 8, 1, 0, minute)).toISOString().replace('.000Z', 'Z');
+  const pull = (number: number, updated: string, over: Record<string, unknown> = {}): Record<string, unknown> =>
+    issue(number, updated, { pull_request: { url: 'u', merged_at: null }, ...over });
+  const comment = (id: number, updated: string, body: string): Record<string, unknown> => ({
+    id,
+    issue_url: 'https://api.github.com/repos/futin/x/issues/1',
+    html_url: `https://github.com/futin/x/issues/1#issuecomment-${id}`,
+    created_at: '2026-09-01T00:00:00Z',
+    updated_at: updated,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    body
+  });
+  const reads = (gh: ListServer, match: RegExp): ListServer['calls'] => gh.calls.filter((c) => match.test(c.url));
+  function over(gh: ListServer): TrackerPollerService {
+    return new TrackerPollerService(registryOf(githubProject()), new GithubClient(gh.fetch), fakeSyncStore().repo);
+  }
+  const states = (p: TrackerPollerService): [number, string][] => p.issues('futin/x').map((i) => [i.number, i.state]);
+
+  it('100 pull request rows on page 1 and a new issue on page 2: the next sync shows the issue, although page 1 would answer 304', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 100 }, (_, i) => pull(i + 1, stamp(i))) as never;
+    const p = over(gh);
+    await p.tick();
+    expect(p.issues('futin/x')).toEqual([]);
+
+    gh.issues.push(issue(500, stamp(200)) as never);
+    await p.tick();
+    expect(states(p)).toEqual([[500, 'open']]);
+    p.disarm();
+  });
+
+  it('exactly 100 rows and no next page: no ETag is sent at the next sync', async () => {
+    const gh = listServer();
+    // One stamp for all, so the mark's overlap keeps the whole list in the second read as well.
+    gh.issues = Array.from({ length: 100 }, (_, i) => issue(i + 1, stamp(0))) as never;
+    const p = over(gh);
+    await p.tick();
+    await p.tick();
+    expect(reads(gh, ISSUES_READ).map((c) => c.ifNoneMatch)).toEqual([undefined, undefined]);
+    p.disarm();
+  });
+
+  it('one short page sends its ETag at the next sync, and the 304 moves polledAt', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 99 }, (_, i) => issue(i + 1, stamp(0))) as never;
+    const p = over(gh);
+    await p.tick();
+    // The mark moved, so the second URL differs from the first; the ETag still matches because the rows do.
+    const before = (await p.summary('futin/x')).polledAt as string;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await p.tick();
+    expect(reads(gh, ISSUES_READ)[1].ifNoneMatch).toEqual(expect.any(String));
+    expect(Date.parse((await p.summary('futin/x')).polledAt as string)).toBeGreaterThan(Date.parse(before));
+    p.disarm();
+  });
+
+  it('pull request rows move the mark, so a repo with many of them returns to one short page', async () => {
+    const gh = listServer();
+    gh.issues = [issue(1, stamp(0)), ...Array.from({ length: 120 }, (_, i) => pull(i + 2, stamp(i + 1)))] as never;
+    const p = over(gh);
+    await p.tick();
+    await p.tick();
+    const [, , second] = reads(gh, ISSUES_READ);
+    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-01T01:55:00.000Z')}`);
+    expect(reads(gh, ISSUES_READ)).toHaveLength(3);
+    p.disarm();
+  });
+
+  it.each([
+    ['a newer stamp', stamp(9)],
+    ['the same stamp', stamp(5)]
+  ])('an issues response sent before a move and landing after it leaves the issue closed: %s', async (_name, written) => {
+    const gh = listServer();
+    gh.issues = [issue(31, stamp(5))] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', issue(31, written, { state: 'closed' }) as never);
+    release();
+    await tick;
+    expect(states(p)).toEqual([[31, 'closed']]);
+    p.disarm();
+  });
+
+  it('a response newer than the write replaces it, and so does one sent after the write under the same stamp', async () => {
+    const gh = listServer();
+    gh.issues = [issue(31, stamp(9), { state: 'closed' })] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', issue(31, stamp(5)) as never);
+    release();
+    await tick;
+    expect(states(p)).toEqual([[31, 'closed']]);
+
+    p.absorbIssue('futin/x', issue(31, stamp(9), { title: 'written' }) as never);
+    await p.tick();
+    // The list is unchanged, so its ETag would answer 304; a changed row under the write's own stamp is what is asked about here.
+    gh.issues = [issue(31, stamp(9), { title: 'read later' })] as never;
+    await p.tick();
+    expect(p.issues('futin/x').map((i) => i.title)).toEqual(['read later']);
+    p.disarm();
+  });
+
+  it('an older copy of a pull request does not reopen one the index holds as merged', async () => {
+    const gh = listServer();
+    gh.issues = [issue(1, stamp(0)), pull(2, stamp(5), { body: 'Closes #1' })] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', pull(2, stamp(9), { body: 'Closes #1', state: 'closed', closed_at: stamp(9), pull_request: { url: 'u', merged_at: stamp(9) } }) as never);
+    release();
+    await tick;
+    expect(p.reviewPullOpen('futin/x', 1)).toBe(false);
+    p.disarm();
+  });
+
+  it('a comment edited or deleted while the repo-wide read was out keeps the edit and stays deleted', async () => {
+    const gh = listServer();
+    gh.repoComments = [comment(900, stamp(5), `${CLAIM_MARKER} old`), comment(901, stamp(5), `${CLAIM_MARKER} doomed`)] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(REPO_COMMENTS_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbComment('futin/x', comment(900, stamp(5), `${CLAIM_MARKER} edited`) as never);
+    p.absorbComment('futin/x', comment(901, stamp(5), `${CLAIM_MARKER} doomed`) as never);
+    p.forgetComment('futin/x', 901);
+    release();
+    await tick;
+    expect([...p.comments('futin/x')].map((c) => [c.id, c.body])).toEqual([[900, `${CLAIM_MARKER} edited`]]);
     p.disarm();
   });
 });

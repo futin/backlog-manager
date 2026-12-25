@@ -91,6 +91,9 @@ export interface GithubResponse<T> {
   /** A typed GraphQL `RATE_LIMITED` (`graphql()` only; absent everywhere else). GitHub sends it when a query would cost MORE points than are left, so
    *  `remaining` can still be above zero — and `failureVerdict` reads this bit, not `remaining`, as the limit it is. */
   rateLimited?: boolean;
+  /** `GITHUB_TIMEOUT_MS` ran out before the answer was in (always with `status: 0`; absent everywhere else). Told apart from the other transport failures
+   *  because it costs the caller the whole deadline: the PR cache stops sending requests of the same kind after one (#876). */
+  timedOut?: boolean;
   /** A 200's `errors` array, as GitHub sent it (`graphql()` only; absent everywhere else, and absent on a GraphQL answer without errors). Beside `error`,
    *  which is their messages joined, because GraphQL errors are PER FIELD: one on a field deep in `data` leaves the rest of the answer whole, and only the
    *  raw `path`s let a caller decide whether what GitHub did deliver is still the answer it asked for. */
@@ -98,6 +101,9 @@ export interface GithubResponse<T> {
 }
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Rows per page of the three lists the poller reads, GitHub's maximum. The poller reads it too: a first page this full may have had rows after it (#876). */
+export const LIST_PAGE_SIZE = 100;
 
 /** Which of GitHub's two primary rate-limit pools a request draws on. REST's hourly 5,000 and GraphQL's hourly 5,000 POINTS are separate budgets, each
  *  reported in its own responses' `x-ratelimit-*` headers — so a response's headers are recorded into the pool the request spent from, never the other. */
@@ -225,7 +231,7 @@ export class GithubClient {
   async issues(repo: string, opts: { token: string; since?: string | null; etag?: string | null }): Promise<GithubResponse<GithubIssue[]>> {
     const bad = refuseRepo<GithubIssue[]>(repo, this.rate);
     if (bad !== null) return bad;
-    const query = `state=all&per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
+    const query = `state=all&per_page=${LIST_PAGE_SIZE}&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
     return this.list<GithubIssue[]>(`${API}/repos/${repo}/issues?${query}`, opts);
   }
 
@@ -248,7 +254,7 @@ export class GithubClient {
   async comments(repo: string, opts: { token: string; since?: string | null; etag?: string | null }): Promise<GithubResponse<GithubComment[]>> {
     const bad = refuseRepo<GithubComment[]>(repo, this.rate);
     if (bad !== null) return bad;
-    const query = `per_page=100&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
+    const query = `per_page=${LIST_PAGE_SIZE}&sort=updated&direction=asc${opts.since ? `&since=${encodeURIComponent(opts.since)}` : ''}`;
     return this.list<GithubComment[]>(`${API}/repos/${repo}/issues/comments?${query}`, opts);
   }
 
@@ -392,7 +398,7 @@ export class GithubClient {
   async issueComments(repo: string, number: number, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubComment[]>> {
     const bad = refuseRepo<GithubComment[]>(repo, this.rate);
     if (bad !== null) return bad;
-    return this.list<GithubComment[]>(`${API}/repos/${repo}/issues/${number}/comments?per_page=100`, opts);
+    return this.list<GithubComment[]>(`${API}/repos/${repo}/issues/${number}/comments?per_page=${LIST_PAGE_SIZE}`, opts);
   }
 
   /** A new comment on an issue. 201 with the created comment — whose `id` is
@@ -536,7 +542,8 @@ export class GithubClient {
       retryAfter: null,
       secondary: false,
       error: transportMessage(e),
-      rate: rate()
+      rate: rate(),
+      ...(init.signal.aborted ? { timedOut: true } : {})
     });
 
     let res: Response;

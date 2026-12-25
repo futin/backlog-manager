@@ -4133,6 +4133,18 @@ alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke 
 `test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
 is absorbed.
 
+**An ETag is kept only for a list that fits one page with room left on it (#876).** GitHub's ETag covers the page it came with. Page 1's was stored for the
+whole list, so while page 1 stood still a `304` hid every change on page 2; a page of exactly 100 rows has the same hole, because row 101 lands on a page the
+ETag never covered. All three list reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is then read in full. PR rows
+move the issues mark for the same reason a full page matters: they come back in the issues list, and a hundred of them newer than the newest issue made every
+tick read the same full page again.
+
+**An answer sent for before a write never undoes that write (#876).** Reads and this server's own writes share the maps, and an answer already on its way
+when a claim, a move or a delete landed used to be put in over it: a held item drew as free, or a deleted claim came back, until something else changed.
+`upsertNewer` compares GitHub's `updated_at` first, and on a tie, which is common because the stamp is whole seconds, keeps a copy written here after the
+request was sent. The order comes from a counter rather than the clock, since two events in one millisecond, or a clock stepped back, have no order there.
+Only the PR index compares the stamp alone: nothing here writes a PR row.
+
 **A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
 cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was
 missing until the next restart, with access `ok` and a fresh age. A mark says "the list has been read up to here", and only the list read can prove that. The
