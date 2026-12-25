@@ -1,6 +1,7 @@
 import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 
 import { OrchestratorService } from './orchestrator.service';
+import { StartingRunsService } from './starting-runs.service';
 import { SameOriginPostGuard } from '../origin.guard';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import type { SourceSummary } from '../items/sources/source';
@@ -15,14 +16,15 @@ import { DEFAULT_SYNC_INTERVAL, isSyncInterval } from '../../../shared/types';
  * `TrackerSyncRepository` owns; this handler validates, refuses, writes and re-arms, and never touches the store itself.
  *
  * **Why it lives in `OrchestratorModule` and not beside `GET /api/trackers`** (plan amendment 3): the 409 below needs `OrchestratorService` (the run files)
- * and `StartingRunsService` (the in-memory starting entries), and both are provided here. `TrackerModule` is imported BY this module, so hosting the route
- * there would need those two back — orchestrator → tracker → orchestrator, a module cycle. The path stays `/api/trackers/…` because the route is about the
- * tracker; which module owns the class is plumbing.
+ * and `StartingRunsService` (the in-memory starting entries and spawn reservations), and both are provided here. `TrackerModule` is imported BY this module, so
+ * hosting the route there would need those two back — orchestrator → tracker → orchestrator, a module cycle. The path stays `/api/trackers/…` because the route
+ * is about the tracker; which module owns the class is plumbing.
  *
  * **Why `off` is refused under a live run** (spec §6, amendment 1): a run's driver claims, releases and writes through this server, and every one of those
  * refuses while a repo is `off` (`TrackerPollerService.syncOffBlock`) — so switching a repo off under a running drain would park it at its next write, and
- * under a PAUSED one would park its resume. A run file reading `running` or `paused` for any registered project on the repo, or a starting entry for one,
- * therefore answers 409. Any other interval during a run is allowed: slowing a live run's sync costs latency, and that is the user's call to make.
+ * under a PAUSED one would park its resume. A run file reading `running` or `paused` for any registered project on the repo, a starting entry for one, or an
+ * orchestrate of one whose spawn has not answered yet (`isReserved`, #877) therefore answers 409. Any other interval during a run is allowed: slowing a live
+ * run's sync costs latency, and that is the user's call to make.
  *
  * Guarded like every agents POST (`SameOriginPostGuard`, content type and origin): it calls nothing outbound, but it changes what this server will write
  * and refuse, which a cross-origin page must not be able to reach.
@@ -33,7 +35,8 @@ export class TrackerSyncController {
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
     private readonly orchestrator: OrchestratorService,
-    private readonly syncRepo: TrackerSyncRepository
+    private readonly syncRepo: TrackerSyncRepository,
+    private readonly startingRuns: StartingRunsService
   ) {}
 
   /**
@@ -64,8 +67,8 @@ export class TrackerSyncController {
     const previous = interval === 'off' ? ((await this.syncRepo.readAll()).get(repo) ?? DEFAULT_SYNC_INTERVAL) : null;
     await this.syncRepo.write(repo, interval);
     // The check above and the write are no longer one event-loop turn: an orchestrate POST for a project on this repo can read its `syncOffBlock` before this
-    // write commits, pass it, and add a starting entry this handler already looked past — a run that would park at its first write. Check again now that the
-    // `off` is visible to every later reader, and put the old interval back; whatever starts after this write sees `off` and refuses itself.
+    // write commits, pass it, and reserve the project after this handler already looked — a run that would park at its first write. Check again now that the
+    // `off` is visible to every later reader, and put the old interval back; whatever reserves after this write reads `off` once more and refuses itself.
     if (previous !== null) {
       const raced = this.liveRunOn(repo);
       if (raced !== null) {
@@ -100,7 +103,9 @@ export class TrackerSyncController {
     for (const project of onRepo) {
       const run = runs.find((r) => r.project === project.path && (r.status === 'running' || r.status === 'paused'));
       if (run !== undefined) return `sync cannot be turned off while a run is ${run.status} in ${project.name} (run ${run.runId})`;
-      if (starting.some((s) => s.project === project.path)) return `sync cannot be turned off while a run is starting in ${project.name}`;
+      if (starting.some((s) => s.project === project.path) || this.startingRuns.isReserved(project.path)) {
+        return `sync cannot be turned off while a run is starting in ${project.name}`;
+      }
     }
     return null;
   }

@@ -122,10 +122,10 @@ The eleventh write route, `POST /api/items/abort` (#225, body `project, id`), is
 (`items/write-answer.util.ts`) these routes use. It releases a live, non-run claim with `reason: 'aborted'` and `authority: 'board'` (a field `release`
 never parses) once one proof holds — the holder is a session this server dispatched, which it stops through the
 dashboard first (`POST /api/sessions/:id/stop`; a 200 or the `no live session` 404 proceeds, anything else is a 502 and the claim is untouched), or the claim's
-`host` equals `BM_MACHINE_NAME` and `GET /api/sessions` reports the holder neither `working` nor `question`. A claim on a configured remote's `host` has its own
-rung ([Launching on another machine](#launching-on-another-machine)). Every other case is a 409 naming what failed.
+`host` equals `BM_MACHINE_NAME` and `GET /api/sessions/:id/row` reports the holder neither `working` nor `question`. A claim on a configured remote's `host` has
+its own rung ([Launching on another machine](#launching-on-another-machine)). Every other case is a 409 naming what failed.
 A STALE non-run claim this server did not dispatch (#227) is released with `reason: 'stale'` and no `authority`, answering `stopped: false`, unless the claim was
-taken on this machine and `GET /api/sessions` reports the holder `working` or `question` — every unknown, agents off included, proceeds. `POST
+taken on this machine and `GET /api/sessions/:id/row` reports the holder `working` or `question` — every unknown, agents off included, proceeds. `POST
 /api/agents/dispatch` re-checks a tracker item's claim with the same probe: a run's claim, a live one, or one held by a session this server dispatched is a 409.
 Answers `{ id, released: true, stopped }`. The dispatch record is `DispatchRecordsService` (`items/`, in memory, 24 h / 200 entries), written by
 `AgentsService.dispatch` and read by `GithubSource.list` to set `BacklogItem.holder.dispatched` — the mapper fills the rest of `holder` from the live claim.
@@ -167,10 +167,11 @@ nothing for an `off` repo. Both
 `POST /api/trackers/sync` (`{ repo, interval }`) is `orchestrator/tracker-sync.controller.ts`, in `OrchestratorModule` rather than beside `GET /api/trackers`
 because its 409 needs the run files and the starting entries and `TrackerModule` hosting it would be a module cycle. Guarded like the agents POSTs; 400 for a
 repo that fails `isRepo` or an interval outside the four; 404 for a repo no registered project is connected to; 409 for `off` while a run file on any project
-of that repo reads `running` or `paused`, or a starting entry exists for one; otherwise write, `arm()`, and 200 with the repo's `summary()`. It calls nothing
-outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does not parse is never imported as empty, so every
-write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it is fixed, because importing it as empty would drop
-every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database unavailable`.
+of that repo reads `running` or `paused`, or a starting entry or an orchestrate still waiting for its spawn exists for one; otherwise write, `arm()`, and 200
+with the repo's `summary()`. It calls nothing outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does
+not parse is never imported as empty, so every write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it
+is fixed, because importing it as empty would drop every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database
+unavailable`.
 
 While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the
 repo is not known to be off) before any request to GitHub or the dashboard — the ten `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
@@ -365,8 +366,10 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   `ItemsService` rather than against a directory scan, accepts `#31` / the URN / a bare `31`, and **emits bare digits alone**, so the prompt never carries a
   `#`. A URN must name the project's own repository, compared case-insensitively, or the id is a 400 (#270) — the digits after the `#` are never read alone.
   `mergeMode: 'pr'` is accepted only for a project whose source resolves to `github`; any other project is a 400. From the lock check until the spawn answers, the
-  (machine, project) pair is reserved in memory (`orchestrateSpawning`, #736), so a second orchestrate in that window meets the same refusal a starting entry gives;
-  the reservation is released on every exit, and the controller's starting entry takes over from it.
+  (machine, project) pair is reserved in memory (#736: home's in `StartingRunsService`, a remote's in `remoteOrchestrateSpawning`), so a second orchestrate in
+  that window meets the same refusal a starting entry gives; the reservation is released on every exit, and the controller's starting entry takes over from it —
+  after a spawn whose outcome is unknown too ([invariants.md](invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)). The sync setting is read
+  again once the reservation stands, since `POST /api/trackers/sync` looks at it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
 - `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates.
 - `POST /api/agents/stop` — writes a STOP request to the same one control file (`kind: 'stop'`) and then attempts one `/backlog-orchestrate --abort` spawn.
@@ -401,7 +404,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   synchronous reservation in the in-memory live map (409 `a resolve of <repo>#<n> is already running`); then the lock file — none is the plain trigger, a
   lock whose owner the dashboard still reports `processLive` (or younger than the 120 s grace, or an unreachable dashboard) is that same 409, a dead owner
   adds `--reclaim <id>`, a lock with no session id refuses for 3 hours. It spawns at the repo's FIRST registered project, default model and effort, and answers
-  201 `{ sessionId }`; every refusal after the reservation, and a failed spawn, drops it first.
+  201 `{ sessionId }`; every refusal after the reservation, and a spawn that started nothing, drops it first; one whose outcome is unknown keeps it for
+  15 minutes.
 - `GET /api/agents/pr-resolve` — `{ resolves: PrResolveState[] }`: every PR with a live entry (memory only, lost on restart on purpose) or an outcome file
   under `~/.backlog-manager/pr-resolve/` (the skill's tool is its one writer; `$BM_PR_RESOLVE_HOME` overrides the home). An entry is dropped when an outcome
   file carries its session id, and past the 120 s grace when the dashboard's one-session row says it is not live; a lookup that throws counts as live. The
@@ -475,18 +479,20 @@ read under a `default` source as well, since the page draws home's meters either
 A remote launch is for a GitHub tracker project only (a files project is a `400`) and goes to the dashboard of the machine named in `machine`: an id the file no
 longer holds is a `400` (`unknown machine`), `finish` and `mergeMode` are held to `pr` (absent means `pr`, another value is a `400`), `model` and `effort` must
 be on that machine's list (else `400`; no model sent means `DEFAULT_MODEL` if it is listed, else the first listed), the offer is judged again at launch time,
-and the session starts at the project's path on THAT machine, read from its board. The `409`s, in the order a launch meets them: `<id> is already starting on
-<label>`, `<project> is already starting on <label>`, `a run of <repo> is live on <label>` and `<label> is not offered for <project>: <reason>`. A remote run
-never blocks a local one, and a live remote run blocks only a second orchestrate to the same machine. A launch is remembered in `RemoteStartingService` (see
-`orchestrator/`) until that machine shows it landed: a card dispatch, once a claim by its host newer than the launch is on the item, released or not (a capture
-is never remembered); an orchestrate, once a run on its host shows.
+and the session starts at the project's path on THAT machine, read from its board (`OffersService.judge`, which asks that machine alone and never for its
+usage). The `409`s, in the order a launch meets them: `<id> is already starting on <label>`, `<project> is already starting on <label>`, `a run of <repo> is
+live on <label>` and `<label> is not offered for <project>: <reason>`; and, on any machine, `<id> is already starting` for a second launch of an item whose
+first still waits for its spawn. A remote run never blocks a local one, and a live remote run blocks only a second orchestrate to the same machine. A launch is
+remembered in `RemoteStartingService` (see `orchestrator/`) until that machine shows it landed: a card dispatch, once a claim by its host newer than the launch
+is on the item, released or not (a capture is never remembered); an orchestrate, once a run on its host shows.
 
 `POST /api/items/abort` routes by where the work is: a dispatch record names its machine and the stop goes to that dashboard; with no record, a claim whose
 `host` equals a configured remote's `host` stops there; otherwise the stop is today's, checked against `BM_MACHINE_NAME`. Either way the release follows the
 stop — save that without a record a remote's `no live session` 404 is not enough (#862), because its dashboard answers the same for a session somebody started at
-that machine's terminal: its `GET /api/sessions` must then list the holder as neither `working` nor `question`, or the abort is a `409` naming the machine (a
-`502` when the list cannot be read) and the claim stays. A record whose machine has since left the file is a `409`
-(`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
+that machine's terminal: its `GET /api/sessions/:id/row` must then report the holder as neither `working` nor `question`, or the abort is a `409` naming the
+machine (a `502` when the row cannot be read) and the claim stays. When several dashboards carry that `host` — Home among them when it is this server's own
+`BM_MACHINE_NAME` — every one is asked to stop the session, and the claim is released only once one stopped it or every one reports it not running (#877). A
+record whose machine has since left the file is a `409` (`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
 the run `stop` stay home-only: they act on a run file, and a remote run has none here — the board draws a remote run read-only.
 
 Every new outbound read — the offers' dashboard and board reads, usage, home's account list, and a remote's status — is held to 5 s. Home keeps its 4 s health
@@ -526,7 +532,7 @@ owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotate
 `remote-starting.service.ts` (in memory — a launch sent to a remote machine's dashboard — a card dispatch keyed by (project, item), blocking that item on every
 machine, a remote orchestrate keyed by (project, machine), blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
 because `starting` blocks home's own lock and a remote launch must block none of it; it clears on a claim by the host above the floor recorded at mark time
-(live or released), on a remote run of that project on
+and made since the launch was sent (live or released), on a remote run of that project on
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
 claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is

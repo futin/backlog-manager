@@ -3,7 +3,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 
 import { environmentBlock, projectDispatchGate } from '../../../shared/agent';
 import { reviewHalf, reviewState } from '../../../shared/review';
-import { jiraSessionName } from '../../../shared/types';
+import { jiraSessionName, RUN_STALE_MS } from '../../../shared/types';
 import type {
   GitlabMr,
   ItemDispatchResult,
@@ -34,6 +34,7 @@ import { authHeaders, dashboardError, readAgentsConfig } from './config.util';
 import { dashboardSessionRow } from './dashboard-sessions.util';
 import { JiraLiveReconciler } from './jira-live.service';
 import { stopDashboardSession } from './session-stop.util';
+import { SpawnOutcomeUnknown, spawnOutcomeUnknown } from './spawn-outcome.util';
 import { mainCheckoutOf } from './worktree-main.util';
 
 /** What a failure after a landed write says, appended to its own sentence: the write is not undone (spec §7), and the reader must not retry as if it were. */
@@ -45,11 +46,13 @@ const OPEN_DESKTOP_TIMEOUT_MS = 10_000;
 
 /**
  * A review dispatch's hold on its MR's source branch, from the branch gate to `confirm` (or the release). `token` is this dispatch's own object, so the
- * release compares identity rather than the key: a late `catch` can never drop an entry another dispatch now owns for the same repo and branch.
+ * release compares identity rather than the key: a late `catch` can never drop an entry another dispatch now owns for the same repo and branch. `until` is
+ * set only on a hold whose spawn never said whether it started a session (#877): a time in ms, after which the hold no longer stands.
  */
 interface BranchHold {
   key: string;
   token: object;
+  until?: number;
 }
 
 /**
@@ -122,6 +125,7 @@ interface ReviewChecked {
  *     nothing and still bumps `updated`.
  *  7. the spawn, with the prompt from step 5. The prompt carries no ticket text (`prompt.util.ts` says why), so the writes change nothing in it and nothing
  *     is recomposed after them. A spawn failure keeps its status and gains WRITES_STAND when a write landed.
+ *     One that cannot say whether a session started (`SpawnOutcomeUnknown`, #877) keeps its advice to go and look as the last words, after WRITES_STAND.
  *  8. `live.confirm` (a trigger's link marked `triggerOnly`), `reconciler.arm()` and the answer — or, for a desktop answer with no id, `live.release` and a
  *     `session: null` answer. A review's branch hold is dropped at either: the confirmed link takes over the gate (its row's place once the reconciler reads
  *     one, its stored `branch` until then), and an id-less session is one nothing can see to gate on.
@@ -135,8 +139,9 @@ interface ReviewChecked {
  * the reply session's (`replySession`), since `get` is the Run's reader and would answer a Run on the same key.
  *
  * Every failure from step 5 on runs through one `catch` that releases the reservation, so no failure class can leave a key `starting` until the 8-hour expiry
- * — a retry after any of them is a fresh Start, never a 409. `release` only drops a STARTING entry, so the catch cannot take down a session that did start.
- * The same `catch` drops a review's branch hold, by its token.
+ * — a retry after any of them is a fresh Start, never a 409 — with ONE exception (#877): a spawn whose outcome is unknown may have started a session, so its
+ * reservation and its branch hold stand for `RUN_STALE_MS`, and a retry inside that time is the 409 of a key that is starting. `release` only drops a STARTING
+ * entry, so the catch cannot take down a session that did start. The same `catch` drops a review's branch hold, by its token.
  */
 @Injectable()
 export class JiraDispatchService {
@@ -151,9 +156,9 @@ export class JiraDispatchService {
 
   /**
    * Review dispatches between their branch gate and their `confirm`, keyed `<candidate repo>\0<branch>` (spec §5.2). Memory only and never written: like the
-   * key's `starting` entry it covers the seconds a spawn takes, before any link holds the branch, and a restart has no spawn in flight to cover. The key
-   * reservation cannot do this job — two sub-tasks of one story are two keys on ONE MR branch, and two sessions pushing one branch is the race the gate exists
-   * to stop.
+   * key's `starting` entry it covers the seconds a spawn takes, before any link holds the branch — or `RUN_STALE_MS` after a spawn that never said whether it
+   * started one (`until`, #877) — and a restart has no spawn in flight to cover. The key reservation
+   * cannot do this job — two sub-tasks of one story are two keys on ONE MR branch, and two sessions pushing one branch is the race the gate exists to stop.
    */
   private readonly branchHolds = new Map<string, BranchHold>();
 
@@ -237,6 +242,11 @@ export class JiraDispatchService {
     try {
       return await this.launch(req, composeAction, repo, workspace, status.spawnMaxPermission, review === null ? null : { mr: review.mr, hold });
     } catch (err) {
+      if (spawnOutcomeUnknown(err)) {
+        this.live.keepUnanswered(req.key, kind);
+        if (hold !== null) hold.until = Date.now() + RUN_STALE_MS;
+        throw err;
+      }
       this.live.release(req.key, kind);
       this.dropHold(hold);
       throw err;
@@ -376,7 +386,7 @@ export class JiraDispatchService {
    * insert with no `await`, and that is the whole race guarantee.
    */
   private branchBusy(candidates: string[], branch: string): 'session' | 'hold' | null {
-    if (candidates.some((c) => this.branchHolds.has(`${c}\0${branch}`))) return 'hold';
+    if (candidates.some((c) => this.held(`${c}\0${branch}`))) return 'hold';
     const inCandidate = (path: string | null | undefined): boolean => {
       if (path === null || path === undefined || path === '') return false;
       const normalised = normaliseRepoPath(path, homedir());
@@ -413,6 +423,13 @@ export class JiraDispatchService {
       return new HttpException({ error: `a session is live on ${branch}` }, 409);
     }
     return review.half === 'trigger' ? new HttpException({ error: `the review on !${review.mr.iid} moved on — reopen the sheet` }, 409) : null;
+  }
+
+  /** Whether a hold stands on `key`: one that outlived its `until` is dropped here, the only place that asks. */
+  private held(key: string): boolean {
+    const hold = this.branchHolds.get(key);
+    if (hold?.until !== undefined && Date.now() >= hold.until) this.branchHolds.delete(key);
+    return this.branchHolds.has(key);
   }
 
   /** Drops `hold` if the map still holds THIS dispatch's entry under its key; `null` (not a review, or the gate refused) is a no-op. */
@@ -543,8 +560,8 @@ export class JiraDispatchService {
    * client says.
    *
    * The order is the spec's: agents off (409, `environmentBlock`'s own sentence — a disabled `status()` makes no request), then a `sessionId` that is not live on
-   * this key: a `starting` entry (409 — it has no session id to stop, and its own Start will confirm or release it), a key with nothing live (409), or an id
-   * that is another ticket's, unknown or already ended (409, naming its first 8 characters). Any live link can be named, `branch`
+   * this key: a `starting` entry (409 — it has no session id to stop; its own Start settles it, or `RUN_STALE_MS` does), a key with nothing live (409), or an
+   * id that is another ticket's, unknown or already ended (409, naming its first 8 characters). Any live link can be named, `branch`
    * and `manual` included — the client offers Stop only for a session the dashboard can signal. Then the stop: a 200 and the dashboard's `no live session`
    * 404 both mean the process is gone, and both end the link; any other answer is a 502 from `stopDashboardSession` and the link STAYS, because the session
    * may still be running and a page that says otherwise would invite a second Start on a busy repository.
@@ -729,8 +746,13 @@ function withSuffix(err: unknown, suffix: string): unknown {
   return reworded(err, (sentence) => `${sentence}${suffix}`);
 }
 
-/** A copy of an `{ error }` `HttpException` with its sentence rewritten and every other field (`retryAt`, `access`) and the status kept. */
+/**
+ * A copy of an `{ error }` `HttpException` with its sentence rewritten and every other field (`retryAt`, `access`) and the status kept. An unknown spawn
+ * outcome is rebuilt as itself (#877): a plain copy would lose the marker the `catch` in `dispatch` keeps the reservation on, and would put the rewrite after
+ * the advice its sentence has to end with.
+ */
 function reworded(err: unknown, rewrite: (sentence: string) => string): unknown {
+  if (spawnOutcomeUnknown(err)) return new SpawnOutcomeUnknown(rewrite(err.reason), err.launchedOn);
   if (!(err instanceof HttpException)) return err;
   const body = err.getResponse();
   if (typeof body !== 'object' || body === null || typeof (body as { error?: unknown }).error !== 'string') return err;

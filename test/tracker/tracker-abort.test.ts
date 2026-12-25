@@ -28,8 +28,8 @@ import type { BacklogItem, ClaimRecord, ItemsIndex } from '../../shared/types';
  *
  * Two fakes, kept apart for the reason `tracker-dispatch.test.ts` gives: GitHub is the in-memory `FakeGithub` behind a real `GithubClient`, and the
  * DASHBOARD is global `fetch`, because that is the one `AgentsService` and the abort path both call it through. `dash` below is what the dashboard answers
- * for the two calls an abort can make — the session stop (case A) and the session list (case B) — and `dashCalls` is every URL it was asked for, so a case
- * can say "the dashboard was never asked" as well as "it was asked once".
+ * for the two calls an abort can make — the session stop (case A) and the holder's one row (case B), found in `sessions` — and `dashCalls` is every URL it was
+ * asked for, so a case can say "the dashboard was never asked" as well as "it was asked once".
  *
  * Every case seeds the claim as comment 100 on issue #31 and asserts against the comment itself (`claimIn`), never only against the route's answer: the
  * release that matters is the one GitHub now holds.
@@ -49,7 +49,13 @@ let filesPath: string;
 let trackerPath: string;
 
 type Answer = { status: number; body: unknown } | 'throw';
-let dash: { stop: Answer; sessions: Answer };
+interface Dash {
+  stop: Answer;
+  sessions: Answer;
+}
+let dash: Dash;
+/** Answers for one dashboard alone, by its origin, for the cases that need two dashboards to disagree; `dash` answers for every other. */
+let dashAt: Map<string, Partial<Dash>>;
 let dashCalls: { method: string; url: string }[];
 /** The `authorization` header each call carried, keyed by URL — kept apart from `dashCalls` so the older `toEqual` assertions on it stay as they were. */
 let dashAuth: Map<string, string | undefined>;
@@ -65,16 +71,26 @@ function answer(a: Answer): Promise<Response> {
   return Promise.resolve({ ok: a.status >= 200 && a.status < 300, status: a.status, json: () => Promise.resolve(a.body) } as Response);
 }
 
+/** `GET /api/sessions/<id>/row` as the dashboard answers it from the sessions a case listed: the row, or its 404. A failure is passed through as it is. */
+function rowOf(sessions: Answer, id: string): Answer {
+  if (sessions === 'throw' || sessions.status !== 200) return sessions;
+  const row = (sessions.body as { sessions: { id: string }[] }).sessions.find((s) => s.id === id);
+  return row === undefined ? { status: 404, body: { error: 'no such session' } } : { status: 200, body: row };
+}
+
 function stubDashboard(): void {
   dashCalls = [];
+  dashAt = new Map();
   dashAuth = new Map();
   dash = { stop: { status: 200, body: { stopped: true } }, sessions: { status: 200, body: { sessions: [] } } };
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     dashCalls.push({ method: init?.method ?? 'GET', url });
     dashAuth.set(url, (init?.headers as Record<string, string> | undefined)?.authorization);
-    if (/\/api\/sessions\/[^/]+\/stop$/.test(url)) return answer(dash.stop);
-    if (url.endsWith('/api/sessions')) return answer(dash.sessions);
+    const here = { ...dash, ...dashAt.get(new URL(url).origin) };
+    if (/\/api\/sessions\/[^/]+\/stop$/.test(url)) return answer(here.stop);
+    const row = /\/api\/sessions\/([^/]+)\/row$/.exec(url);
+    if (row !== null) return answer(rowOf(here.sessions, decodeURIComponent(row[1])));
     if (url.endsWith('/api/configs')) {
       return answer({ status: 200, body: { projects: [{ dirName: '-abs-gamma', name: 'gamma', path: trackerPath, lastActiveMs: 1 }] } });
     }
@@ -153,6 +169,11 @@ function stopCalls(): { method: string; url: string }[] {
   return dashCalls.filter((c) => c.url.includes('/stop'));
 }
 
+/** Every read of a session, row or list: what a case that needs neither, or exactly one row, asserts on. */
+function sessionReads(): string[] {
+  return dashCalls.filter((c) => c.method === 'GET' && c.url.includes('/api/sessions')).map((c) => c.url);
+}
+
 function commentPatches(): unknown[] {
   return gh.matching('/issues/comments/100', 'PATCH');
 }
@@ -225,13 +246,13 @@ describe('case A — the board dispatched the holding session', () => {
     expect(claimIn(100)?.released).toBeUndefined();
   });
 
-  /* Case A needs no host match and no session list: the board started this session itself, so the stop it just sent is the proof. */
-  it('needs neither a host match nor the session list', async () => {
+  /* Case A needs no host match and no session row: the board started this session itself, so the stop it just sent is the proof. */
+  it('needs neither a host match nor the session’s row', async () => {
     delete process.env.BM_MACHINE_NAME;
     await seedDispatched({ session: 'sess-1', host: 'another-machine' });
 
     await abort().expect(201);
-    expect(dashCalls.some((c) => c.url.endsWith('/api/sessions'))).toBe(false);
+    expect(sessionReads()).toEqual([]);
     expect(claimIn(100)?.released?.reason).toBe('aborted');
   });
 
@@ -306,6 +327,15 @@ describe('case B — no dispatch record', () => {
     expect(stopCalls()).toEqual([]);
     expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
     expect(gh.issues.get(31)?.labels.map((l) => l.name)).not.toContain('in-progress');
+  });
+
+  /* #877 — the list has a cap, so a session missing from it may be running. One row has none. */
+  it('asks for the holder’s one row, never the whole session list', async () => {
+    await seed();
+    dash.sessions = { status: 200, body: { sessions: [{ id: 'A', status: 'idle' }] } };
+
+    await abort().expect(201);
+    expect(sessionReads()).toEqual(['http://dash.test:4173/api/sessions/A/row']);
   });
 
   it('releases a same-host claim the dashboard reports incomplete', async () => {
@@ -431,7 +461,7 @@ describe('stop routed to the machine', () => {
   });
 
   /* Review Focus 4: this server restarted, so there is no record. The claim's host is the only trace of where the session runs. */
-  it('with no record, finds Pro by the claim host, stops there, then releases without asking Pro’s list', async () => {
+  it('with no record, finds Pro by the claim host, stops there, then releases without asking Pro about the session', async () => {
     await seed({ session: 'sess-pro', host: 'pro-mac' });
 
     const res = await abort().expect(201);
@@ -439,7 +469,7 @@ describe('stop routed to the machine', () => {
     expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
     expect(stopCalls()).toEqual([{ method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` }]);
     expect(dashAuth.get(`${PRO}/api/sessions/sess-pro/stop`)).toBe('Bearer pro-token');
-    expect(dashCalls.some((c) => c.url.endsWith('/api/sessions'))).toBe(false);
+    expect(sessionReads()).toEqual([]);
     expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
   });
 
@@ -460,10 +490,10 @@ describe('stop routed to the machine', () => {
   });
 
   /* #862. With no record nothing shows the board started this session, so Pro's `no live session` can mean "never one of mine" — a backlog-execute somebody
-     typed at Pro's own terminal, still working. Pro's session list is the second question, and only a listed session that is not running is released. */
+     typed at Pro's own terminal, still working. Pro's row for the session is the second question, and only a session it knows as not running is released. */
   describe('with no record and a stop that found no process on Pro', () => {
     const STOP = { method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` };
-    const LIST = { method: 'GET', url: `${PRO}/api/sessions` };
+    const ROW = { method: 'GET', url: `${PRO}/api/sessions/sess-pro/row` };
 
     beforeEach(async () => {
       await seed({ session: 'sess-pro', host: 'pro-mac' });
@@ -471,7 +501,7 @@ describe('stop routed to the machine', () => {
     });
 
     for (const status of ['working', 'question']) {
-      it(`refuses (409) a session Pro’s list reports ${status}, naming it and Pro, and the claim stays`, async () => {
+      it(`refuses (409) a session Pro reports ${status}, naming it and Pro, and the claim stays`, async () => {
         dash.sessions = { status: 200, body: { sessions: [{ id: 'sess-pro', status }] } };
 
         const res = await abort().expect(409);
@@ -482,7 +512,7 @@ describe('stop routed to the machine', () => {
       });
     }
 
-    it('refuses (409) a session Pro’s list does not carry — not found is not the same as not running', async () => {
+    it('refuses (409) a session Pro does not know — not found is not the same as not running', async () => {
       dash.sessions = { status: 200, body: { sessions: [{ id: 'someone-else', status: 'idle' }] } };
 
       const res = await abort().expect(409);
@@ -492,31 +522,31 @@ describe('stop routed to the machine', () => {
       expect(claimIn(100)?.released).toBeUndefined();
     });
 
-    it('releases a session Pro’s list reports idle, with stopped: false, asking Pro’s list with Pro’s token and never home’s', async () => {
+    it('releases a session Pro reports idle, with stopped: false, asking Pro for its row with Pro’s token and never home’s', async () => {
       dash.sessions = { status: 200, body: { sessions: [{ id: 'sess-pro', status: 'idle' }] } };
 
       const res = await abort().expect(201);
 
       expect(res.body).toEqual({ id: '#31', released: true, stopped: false });
-      expect(dashCalls).toEqual([STOP, LIST]);
-      expect(dashAuth.get(LIST.url)).toBe('Bearer pro-token');
+      expect(dashCalls).toEqual([STOP, ROW]);
+      expect(dashAuth.get(ROW.url)).toBe('Bearer pro-token');
       expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
     });
 
-    it('502s when Pro’s list cannot be read, and edits nothing', async () => {
+    it('502s when Pro’s row cannot be read, and edits nothing', async () => {
       dash.sessions = { status: 500, body: { error: 'boom' } };
 
       await abort().expect(502);
 
-      expect(dashCalls).toEqual([STOP, LIST]);
+      expect(dashCalls).toEqual([STOP, ROW]);
       expect(commentPatches()).toEqual([]);
       expect(claimIn(100)?.released).toBeUndefined();
     });
   });
 
-  /* A record is what makes `no live session` enough: the board started that process, so the answer is about it. The list says `working` here, so a list that
+  /* A record is what makes `no live session` enough: the board started that process, so the answer is about it. The row says `working` here, so a row that
      was read after all would refuse. */
-  it('with a record for Pro, releases on Pro’s 404 no live session without asking Pro’s list', async () => {
+  it('with a record for Pro, releases on Pro’s 404 no live session without asking Pro about the session', async () => {
     await seed({ session: 'sess-pro', host: 'pro-mac' });
     recordFor('sess-pro', 'Pro');
     dash.stop = { status: 404, body: { error: 'no live session' } };
@@ -573,6 +603,134 @@ describe('stop routed to the machine', () => {
     expect(dashCalls).toEqual([]);
     expect(commentPatches()).toEqual([]);
     expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  /* #877 — two dashboards on one computer carry one `host`, and `byHost` used to answer the first. Its 404 `no live session` then released the claim of a
+     session the second one was running. */
+  describe('two dashboards on the claim’s host', () => {
+    const MINI = 'http://mini.test:4173';
+    const noLive: Answer = { status: 404, body: { error: 'no live session' } };
+    const reporting = (status: string): Answer => ({ status: 200, body: { sessions: [{ id: 'sess-pro', status }] } });
+
+    beforeEach(async () => {
+      process.env.BM_AGENTS_TOKEN_MINI = 'mini-token';
+      await writeDashboards([pro, { name: 'Mini', url: MINI, bmUrl: 'http://mini.test:4322', host: 'pro-mac' }]);
+      await seed({ session: 'sess-pro', host: 'pro-mac' });
+    });
+
+    for (const status of ['working', 'question']) {
+      it(`keeps the claim (409) when the first knows no live session and the second reports it ${status}`, async () => {
+        dashAt.set(PRO, { stop: noLive, sessions: reporting('idle') });
+        dashAt.set(MINI, { stop: noLive, sessions: reporting(status) });
+
+        const res = await abort().expect(409);
+
+        expect(res.body).toEqual({ error: `session sess-pro is ${status} on Mini — stop it there before releasing its claim` });
+        expect(commentPatches()).toEqual([]);
+        expect(claimIn(100)?.released).toBeUndefined();
+      });
+    }
+
+    it('releases, stopped, when the first knows no live session and the second stops it — each asked with its own token', async () => {
+      dashAt.set(PRO, { stop: noLive });
+
+      const res = await abort().expect(201);
+
+      expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+      expect(stopCalls().map((c) => c.url)).toEqual([`${PRO}/api/sessions/sess-pro/stop`, `${MINI}/api/sessions/sess-pro/stop`]);
+      expect(dashAuth.get(`${PRO}/api/sessions/sess-pro/stop`)).toBe('Bearer pro-token');
+      expect(dashAuth.get(`${MINI}/api/sessions/sess-pro/stop`)).toBe('Bearer mini-token');
+      expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+    });
+
+    it('releases, stopped, even when the first is down: the session runs in one place, and that place stopped it', async () => {
+      dashAt.set(PRO, { stop: 'throw' });
+
+      expect((await abort().expect(201)).body.stopped).toBe(true);
+    });
+
+    it('releases, not stopped, when neither has it live and both report it idle', async () => {
+      dash.stop = noLive;
+      dash.sessions = reporting('idle');
+
+      expect((await abort().expect(201)).body).toEqual({ id: '#31', released: true, stopped: false });
+    });
+
+    it('keeps the claim (409) when one of them does not know the session', async () => {
+      dash.stop = noLive;
+      dashAt.set(PRO, { sessions: reporting('idle') });
+
+      const res = await abort().expect(409);
+
+      expect(res.body).toEqual({ error: 'the dashboard on Mini does not know session sess-pro, so nothing shows it is not running' });
+      expect(claimIn(100)?.released).toBeUndefined();
+    });
+
+    it('keeps the claim (502) when neither stopped it and one cannot be reached', async () => {
+      dashAt.set(PRO, { stop: noLive, sessions: reporting('idle') });
+      dashAt.set(MINI, { stop: 'throw' });
+
+      expect((await abort().expect(502)).body.error).toBe('the dashboard session stop failed: ECONNREFUSED');
+      expect(claimIn(100)?.released).toBeUndefined();
+    });
+  });
+
+  /* #877 — Home may be one of the dashboards on the claim's computer: an entry at another port of this machine is a remote here (`isThisMachine` compares
+     origins), and a session it runs claims under the same BM_MACHINE_NAME as Home's own. Its 404 `no live session` must not speak for a session of Home's. */
+  describe('a dashboard that shares Home’s own machine name', () => {
+    const HOME = 'http://dash.test:4173';
+    const WIN = 'http://win.test:4173';
+    const noLive: Answer = { status: 404, body: { error: 'no live session' } };
+    const reporting = (status: string): Answer => ({ status: 200, body: { sessions: [{ id: 'sess-h', status }] } });
+
+    beforeEach(async () => {
+      process.env.BM_AGENTS_TOKEN_WIN = 'win-token';
+      await writeDashboards([pro, { name: 'Win', url: WIN, bmUrl: 'http://win.test:4322', host: HOST }]);
+      await seed({ session: 'sess-h', host: HOST });
+    });
+
+    for (const status of ['working', 'question']) {
+      it(`keeps the claim (409) when Home reports the session ${status}, though the other one reports it idle`, async () => {
+        dashAt.set(WIN, { stop: noLive, sessions: reporting('idle') });
+        dashAt.set(HOME, { stop: noLive, sessions: reporting(status) });
+
+        const res = await abort().expect(409);
+
+        expect(res.body.error).toMatch(new RegExp(`^session sess-h is ${status} on .+ — stop it there before releasing its claim$`));
+        expect(commentPatches()).toEqual([]);
+        expect(claimIn(100)?.released).toBeUndefined();
+      });
+    }
+
+    it('releases, stopped, when Home stops it — Home asked with its own token, and Pro, on another machine, never asked', async () => {
+      dashAt.set(WIN, { stop: noLive });
+
+      const res = await abort().expect(201);
+
+      expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+      expect(
+        stopCalls()
+          .map((c) => c.url)
+          .sort()
+      ).toEqual([`${HOME}/api/sessions/sess-h/stop`, `${WIN}/api/sessions/sess-h/stop`]);
+      expect(dashAuth.get(`${HOME}/api/sessions/sess-h/stop`)).toBe('Bearer home-token');
+      expect(dashAuth.get(`${WIN}/api/sessions/sess-h/stop`)).toBe('Bearer win-token');
+    });
+
+    it('releases, not stopped, when neither has it live and both report it idle', async () => {
+      dash.stop = noLive;
+      dash.sessions = reporting('idle');
+
+      expect((await abort().expect(201)).body).toEqual({ id: '#31', released: true, stopped: false });
+    });
+
+    it('asks the other one alone when this server has no BM_MACHINE_NAME: nothing says the claim is of this machine', async () => {
+      delete process.env.BM_MACHINE_NAME;
+
+      await abort().expect(201);
+
+      expect(stopCalls().map((c) => c.url)).toEqual([`${WIN}/api/sessions/sess-h/stop`]);
+    });
   });
 
   // A session launched on a second entry of THIS machine runs on Home's dashboard, and its dispatch record says `home` — so Stop reaches it whether the
@@ -693,7 +851,7 @@ describe('a stale claim', () => {
 
     await abort().expect(201);
 
-    expect(dashCalls).toEqual([{ method: 'GET', url: 'http://dash.test:4173/api/sessions' }]);
+    expect(dashCalls).toEqual([{ method: 'GET', url: 'http://dash.test:4173/api/sessions/A/row' }]);
     expect(claimIn(100)?.released).toMatchObject({ reason: 'stale', by: 'board' });
   });
 

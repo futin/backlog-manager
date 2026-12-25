@@ -83,9 +83,12 @@ export function skillCommand(prompt: string): string | null {
  * write ends its own sentence `— the assign stands` (a transition that failed after the assign) or `— the Jira writes stand` (the re-read, the re-composition
  * or the spawn) — `ASSIGN_STANDS` and `WRITES_STAND` in `jira-dispatch.service.ts`. A refusal before any write (400, 409, 503) carries neither, so the sentence
  * is the only signal the client has that the ticket has changed under a sheet that is still showing a refusal.
+ *
+ * One thing may follow it: a spawn nobody knows the outcome of ends in advice to look for the session (`SPAWN_UNKNOWN_SUFFIX`, #877). The match stays anchored
+ * to the end with that one tail spelled out, so a refusal that merely quotes the phrase is still not taken for it.
  */
 export function jiraWritesStand(message: string): boolean {
-  return /— the (?:assign stands|Jira writes stand)$/.test(message);
+  return /— the (?:assign stands|Jira writes stand)(?: — a session may have started; look for it in the dashboard before you start another)?$/.test(message);
 }
 
 /**

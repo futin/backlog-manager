@@ -150,7 +150,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   row's `gitBranch` and `projectPath`, only while `up && rowsAtMs !== null`. A live `branch` or `manual` link is the user's own and blocks nothing. A `reply`
   reserves in its own map beside `starting`, refused only by another live or starting `reply` on the key, so a Run and a reply draft on one key coexist;
   `get`/`snapshot`/`confirmed` stay `run`-only, and `unlink` refuses a `reply` link (409). Every failure after the reservation runs through one `catch` that
-  `release`s it; `release` touches only a `starting` entry, so it can never drop a session that did start, and a refused `reserve` releases nothing (it would
+  `release`s it, save a spawn whose outcome is unknown, which `keepUnanswered` holds for `RUN_STALE_MS` (#877);
+  `release` touches only a `starting` entry, so it can never drop a session that did start, and a refused `reserve` releases nothing (it would
   drop the other request's entry). `confirm` follows the spawn and turns the reservation into a `run` link (over a live `branch` or `manual` link for the same
   pair it upgrades that entry to `run`); a key released meanwhile is not resurrected, and a pair that has ended keeps its end — only the reconciler's
   re-attach revives one. Live links are capped at `JIRA_LIVE_CAP` (100, `starting` included): one more ENDS the oldest live link by `startedAt` as `expired` —
@@ -196,7 +197,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `GitlabMr.changes.files` is 0 (`null` blocks nothing; `fix` is never changes-gated; a skill is, unconditionally). The ticket gate's 409s keep their text; the
   branch has its own gate (spec 5.2, amended by [review-gate-mr-changes](docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)). It is synchronous
   with the key reservation — no `await` between `live.reserve`, the gate's reads and the insert — so of two reviews racing for one branch exactly one holds
-  it: a memory-only `branchHolds` map keyed `<candidate repo>\0<branch>`, never written, released by token on a failed spawn, on a desktop launch that answered
+  it: a memory-only `branchHolds` map keyed `<candidate repo>\0<branch>`, never written, released by token on a failed spawn (one whose
+  outcome is unknown leaves it standing for `RUN_STALE_MS`, #877), on a desktop launch that answered
   no id, and at `confirm` (the stored link's `branch` then carries the gate). The gate (`branchBusy`, answering `'hold' | 'session' | null`) reads another
   review's hold, then each live link BY WHERE IT IS — `JiraLiveService.locate`'s row branch and path when the link has a fresh row, else its stored `branch`
   and `repo` (any `how`; a linked worktree folded to its main checkout by `mainCheckoutOf`) — and `JiraLiveService.activeRows()` — `working` / `question`

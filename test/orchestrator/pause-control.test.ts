@@ -189,4 +189,22 @@ describe('writePauseRequest / clearPauseRequest', () => {
     expect(existsSync(controlFile('/a/b', root))).toBe(false);
     expect(() => clearPauseRequest('/a/b', root)).not.toThrow();
   });
+
+  // #877 — a resume removes the request it read, after a spawn that took seconds. The file has room for one, so whatever was written meanwhile replaced it.
+  it('given a request, removes the file only while it still holds that one', () => {
+    const root = tempRoot();
+    const read = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root);
+
+    const stop = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
+    clearPauseRequest('/a/b', root, read);
+    expect(readPauseRequest('/a/b', root)).toEqual(stop);
+
+    const later = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:05.000Z'), root);
+    clearPauseRequest('/a/b', root, read);
+    expect(readPauseRequest('/a/b', root)).toEqual(later);
+
+    clearPauseRequest('/a/b', root, later);
+    expect(existsSync(controlFile('/a/b', root))).toBe(false);
+    expect(() => clearPauseRequest('/a/b', root, later)).not.toThrow();
+  });
 });
