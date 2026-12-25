@@ -3393,6 +3393,29 @@ const proseSection = (file, heading, next) => {
 }
 const planTheFix = () => proseSection(GROOM_SKILL_MD, '### Plan the fix', '### Reject')
 
+// "Groom all open bugs" had no step of its own, so each session improvised one. On 2026-12-24 one of them handed 22 bugs to six subagents at more than twice
+// the tokens per bug of the sessions that worked theirs in sequence, and it finished no sooner. Each rule below is a choice a session would otherwise make
+// again, and a different way every time.
+test('backlog-groom works several items in one session, in sequence, one claim at a time', () => {
+  const section = proseSection(GROOM_SKILL_MD, '## Several items in one session', '## In a tracker project')
+  const RULES = [
+    ['in sequence, and never hand them to subagents', 'no fan-out'],
+    ['before the next `start`', 'one claim at a time, never all of them up front'],
+    ['a plan as deep as it would get alone', 'a batch does not thin the plans'],
+    ['never a Reject', 'a section-wide trigger is not consent to reject an item'],
+    ['ask about all of those in one round at the end', 'the open questions wait, and come together'],
+    ['trust the store and not the summary', 'a compacted session re-reads what is done'],
+    ['Under `[backlog-tick]` it never applies', 'a tick stays at one unit of work'],
+    ['a `pr` groom takes one item per session', 'pr mode cuts one tree and one PR for one item'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `"Several items in one session" lost the rule: ${rule} (${needle})`)
+  }
+  // The section is only reached if the step that picks an item sends a session there before it claims anything.
+  const pick = proseSection(GROOM_SKILL_MD, '## Pick an item', '## Several items in one session')
+  assert.ok(pick.includes('"Several items in one session" below before the first `start`'), '"Pick an item" no longer points at the several-items section')
+})
+
 test('backlog-groom records a sibling search in both shapes, before it releases the marker', () => {
   const section = planTheFix()
   const stop = section.search(/backlog\.mjs" stop <id>/)

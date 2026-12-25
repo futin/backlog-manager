@@ -89,6 +89,10 @@ defect, and answers with one `Sibling sweep:` line in `## Outcome`; the reviewer
 on the `Sibling search:` line, so a bug groomed without one executes and is reviewed as before. A site too large for the change is left with the reason
 `needs its own item`, never filed by the groom. Why: `/recurring` on 2026-12-23 found 18 causes still in the code after an earlier fix, most often because the
 fix repaired the reported place and left its copies (#909).
+A groom asked for several items ("groom all open bugs") works them in one session, in sequence: one claim at a time, no subagents, each plan as deep as it
+would get alone, and never a reject without asking. `--finish pr` and a tick stay at one item. Why: over 82 groom sessions up to 2026-12-25, an item cost 37–72k
+billable tokens in a session that worked several in sequence, about 107k in a session of its own, where 60% is the start-up context, and 153k when one session
+handed its 22 bugs to six subagents. That last figure is one run, and nothing controlled for how hard the items were.
 
 #### Descriptions carry routing only
 

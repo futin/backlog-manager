@@ -54,13 +54,17 @@ once, before `show`:
 
 ## Pick an item
 
-If the trigger already named one ("plan idea 3", "reject task 5"), use that id directly. Otherwise show what's open first — run `/backlog`, or:
+If the trigger already named one ("plan idea 3", "reject task 5"), use that id directly. If it named several, or a whole section ("groom all open bugs"), read
+"Several items in one session" below before the first `start`. Otherwise show what's open first — run `/backlog`, or:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" board
 ```
 
 — and ask the user which item, and which verdict.
+
+To shorten these commands, put only the path in a variable and keep `node` outside it: `B="<path to backlog.mjs>"; node "$B" show <id>`. zsh does not split a
+variable into words, so `B="node <path>"; $B show <id>` fails with `no such file or directory`.
 
 This skill never runs `init`. If a command below exits `3`, there's no `backlog/` store in this repo yet — that's `backlog-capture`'s job, not this one; send
 the user there instead of creating it yourself. If a command exits `2`, you're not inside a git repository at all.
@@ -73,6 +77,25 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" show <id>
 
 This prints the item's absolute path on line 1, then its frontmatter block — **never the body**. Read the file at that printed path yourself to see the actual
 headings and content; there's no tool command that prints the body, and none is needed.
+
+## Several items in one session
+
+For a trigger that names several ids or a whole section. Under `[backlog-tick]` it never applies. Under `--finish pr` a groom is one item, one tree and one PR:
+stop, and say that a `pr` groom takes one item per session.
+
+- **Work the items here, in sequence, and never hand them to subagents.** Each subagent pays the whole start-up context again, and it is no faster.
+- **List the ids and their order first**, from one `board`. Leave out an item that is already groomed or that another session holds, and say which. Put items
+  that cite the same files next to each other, so the second uses what the first one read.
+- **One claim at a time.** `start` an item when its turn comes, and finish it — its verdict written and its marker released, as its own section below says —
+  before the next `start`. A marker taken early locks an item nobody is working on, and on a tracker project it goes stale after 15 minutes.
+- **Every item gets the full procedure of its verdict, and a plan as deep as it would get alone**: the same headings, `file:line` references, exact test cases
+  and `## Verify` lines. If the later items would come out thinner, stop after the one in hand and name the ids that are left.
+- **The trigger confirms Promote and Plan the fix for every item it covers, never a Reject.** Leave an item that should be rejected, or whose shape only the
+  user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end.
+- **After a context compaction, trust the store and not the summary.** Run `board` again to see what is done, and before a promote check that no task from that
+  item exists yet.
+
+End with one line per item: its id, its verdict, and the new task's id for a promote.
 
 ## In a tracker project
 
@@ -374,9 +397,8 @@ one.
 
 ### Plan the fix — bug stays a bug
 
-1. Invoke `superpowers:brainstorming` only if the fix actually needs design work — a diagnosed one-line fix doesn't. To find the cause, start from
-   `codegraph explore "<symbols the symptom names>"` (Bash; or `codegraph_explore`) when a `.codegraph/` index exists at or above this tree — one call returns
-   the source and its callers, so `## Cause` can cite `file:line` without a grep-and-read loop.
+1. Invoke `superpowers:brainstorming` only if the fix actually needs design work — a diagnosed one-line fix doesn't. Find the cause in the code, so `## Cause`
+   can cite `file:line`.
 2. Search the whole repository for the same defect, once the cause is known: look for the call or pattern the cause names, not for the symptom's wording.
    Include tests, scripts and the other skills' tools, because several tools keep hand-copied twins of one rule. The most common reason a fixed problem comes
    back is that the reported place was repaired and its copies were left. What the search finds goes into the edit of step 3:
