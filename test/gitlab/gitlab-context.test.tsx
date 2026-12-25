@@ -5,17 +5,33 @@ import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import { GitlabProvider, useGitlabContext } from '../../client/src/hooks/GitlabContext';
-import type { GitlabPayload } from '../../shared/types';
+import { bandDelivery, deliveryIndex, deliveryLook, deliveryNext, deliveryShown, deliveryTargets, mrRepo, ticketDelivery } from '../../client/src/lib/delivery';
+import { ignoreHolds } from '../../client/src/lib/ignored-steps';
+import { changesPhrase, reviewChangesBlock, reviewRowText } from '../../client/src/lib/review-copy';
+import { gitlabLines, gitlabTone } from '../../client/src/lib/service-status';
+import { pollAge } from '../../client/src/lib/tracker';
+import { daysAgoStamp } from '../helpers/dates';
+import type { GitlabMr, GitlabPayload, GitlabProjectView, GitlabStatus, JiraIssue } from '../../shared/types';
 
 /**
  * The shell's GitLab reader: a 200 reaches a consumer, a failed read leaves `data: null` and sets `error` WITHOUT taking down a sibling that reads something
  * else (spec Review Focus 4), and the context throws outside its provider so a bare render cannot pass for "GitLab is not configured".
  */
-const PAYLOAD = {
-  status: { configured: false, mappedRepos: 0, foundHosts: [], problems: [] },
-  jiraProjects: {},
-  mrs: []
-} as unknown as GitlabPayload;
+const STATUS: GitlabStatus = {
+  state: 'connected',
+  site: 'gitlab.example.test',
+  malformedSite: false,
+  user: { username: 'ada', name: 'Ada' },
+  httpStatus: null,
+  reason: null,
+  armed: true,
+  retryAt: null,
+  mappedRepos: 1,
+  foundHosts: [],
+  problems: [],
+  interval: '1m'
+};
+const PAYLOAD: GitlabPayload = { status: STATUS, jiraProjects: {}, mrs: [] };
 
 function Probe() {
   const { data, error } = useGitlabContext();
@@ -67,9 +83,9 @@ it('throws outside the provider', () => {
  */
 it('normalises an MR without `review` to null and a project view without `repos` to []', async () => {
   const old = {
-    status: { configured: true, mappedRepos: 1, foundHosts: [], problems: [] },
+    status: STATUS,
     jiraProjects: { PAY: [{ path: 'g/p', repo: 'p', polledAt: null, capped: false, failed: false }] },
-    mrs: [{ iid: 1, state: 'opened', keys: ['PAY-1'] }]
+    mrs: [{ project: 'g/p', iid: 1, state: 'opened', keys: ['PAY-1'] }]
   };
   global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(old) } as Response)) as unknown as typeof fetch;
   let seen: GitlabPayload | null = null;
@@ -86,4 +102,196 @@ it('normalises an MR without `review` to null and a project view without `repos`
   const got = seen as unknown as GitlabPayload;
   expect(got.mrs[0].review).toBeNull();
   expect(got.jiraProjects.PAY[0].repos).toEqual([]);
+});
+
+/**
+ * The entrance's field tables (#885). Each starts from a complete object typed as the payload, removes one field, and reads the rest through the real provider
+ * and then through every derivation the Jira surfaces and the Sources row draw from it. The answer is one of three, and never a throw from a reader: the value
+ * a field added after the route shipped is given (an older API leaves it out, and the value already means "not read yet"), `malformed` for a field the route
+ * always had and a reader dereferences, or the reason its absence is harmless. `Record<keyof …>` over the type is the guard: a field added to `GitlabMr`,
+ * `GitlabProjectView` or `GitlabStatus` does not compile here until it has an answer, which is the step `changes` skipped (#660 added it, the defaults did not
+ * learn it, and `changesPhrase(undefined)` threw in the Delivery pane).
+ */
+describe('a payload one field short', () => {
+  type Answer = 'malformed' | { value: unknown } | { reads: string };
+  const now = Date.now();
+
+  const MR: GitlabMr = {
+    project: 'g/p',
+    iid: 7,
+    title: 'PAY-1 | refunds',
+    webUrl: 'https://gitlab.example.test/g/p/-/merge_requests/7',
+    state: 'opened',
+    draft: false,
+    sourceBranch: 'pay-1-refunds',
+    targetBranch: 'develop',
+    createdAt: daysAgoStamp(3),
+    updatedAt: daysAgoStamp(1),
+    mergedAt: null,
+    headSha: 'abc123',
+    pipeline: 'success',
+    keys: ['PAY-1'],
+    review: {
+      open: 2,
+      resolved: 1,
+      worst: null,
+      bySeverity: { critical: 0, major: 0, minor: 0, trivial: 0, other: 2 },
+      triggeredAt: daysAgoStamp(2),
+      landedAt: daysAgoStamp(2),
+      commitsSince: 0,
+      capped: false,
+      readAt: daysAgoStamp(0),
+      failed: false
+    },
+    changes: { files: 3, capped: false }
+  };
+  const VIEW: GitlabProjectView = { path: 'g/p', repo: 'p', polledAt: daysAgoStamp(0), capped: false, failed: false, repos: ['/r/p'] };
+  const ISSUE: JiraIssue = {
+    key: 'PAY-1',
+    id: '1',
+    url: 'https://acme.atlassian.net/browse/PAY-1',
+    summary: 'Refunds',
+    project: { key: 'PAY', name: 'Payments' },
+    type: { name: 'Task', level: 0, subtask: false },
+    status: { name: 'Done', category: 'done' },
+    priority: null,
+    assignee: null,
+    reporter: null,
+    parent: null,
+    subtasks: 0,
+    labels: [],
+    sprint: null,
+    created: daysAgoStamp(9),
+    updated: daysAgoStamp(1),
+    resolved: null
+  };
+
+  /** The payload as a consumer of the shell's provider holds it: the data, or the read's error. */
+  async function read(body: unknown): Promise<{ data: GitlabPayload | null; error: string | null }> {
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response)) as unknown as typeof fetch;
+    let seen: { data: GitlabPayload | null; error: string | null } = { data: null, error: null };
+    function Grab() {
+      const { data, error } = useGitlabContext();
+      seen = { data, error };
+      return null;
+    }
+    const view = render(
+      <GitlabProvider>
+        <Grab />
+      </GitlabProvider>
+    );
+    await waitFor(() => expect(seen.data ?? seen.error).not.toBeNull());
+    view.unmount();
+    return seen;
+  }
+
+  /**
+   * The exported derivations the surfaces draw from the payload, run for their throw alone: what each one says is pinned by its own suite. `pollAge` stands for
+   * the Delivery pane's own `stepWords`, which is private and hands it the created and merged stamps.
+   */
+  function draw(payload: GitlabPayload): void {
+    const index = deliveryIndex(payload);
+    deliveryShown(payload);
+    ticketDelivery(ISSUE, index);
+    bandDelivery([ISSUE], index, now);
+    deliveryTargets(payload.mrs);
+    gitlabTone(payload.status, now);
+    // Mapped by the Sources row, one element per line, so "no answer" is a throw there.
+    expect(gitlabLines(payload.status, now)).toEqual(expect.any(Array));
+    for (const mr of payload.mrs) {
+      mrRepo(mr, index);
+      pollAge(mr.createdAt, now);
+      if (mr.mergedAt !== null) pollAge(mr.mergedAt, now);
+      deliveryLook(mr, now);
+      deliveryNext(mr, now, undefined);
+      reviewRowText(mr.review, now);
+      reviewChangesBlock(mr);
+      changesPhrase(mr.changes);
+      ignoreHolds({ pipeline: { status: 'failed', sha: 'abc123', updatedAt: MR.updatedAt } }, mr, now);
+    }
+  }
+
+  const without = (whole: object, key: string): Record<string, unknown> => Object.fromEntries(Object.entries(whole).filter(([k]) => k !== key));
+
+  async function check(body: unknown, expected: Answer, field: (p: GitlabPayload) => unknown): Promise<void> {
+    const { data, error } = await read(body);
+    if (expected === 'malformed') {
+      expect(data).toBeNull();
+      expect(error).toBe('unexpected /api/gitlab response');
+      return;
+    }
+    expect(error).toBeNull();
+    const got = data as GitlabPayload;
+    expect(() => draw(got)).not.toThrow();
+    if ('value' in expected) expect(field(got)).toEqual(expected.value);
+    else expect(field(got)).toBeUndefined();
+  }
+
+  it('a complete payload is handed on as it was sent, and draws', async () => {
+    const whole: GitlabPayload = { status: STATUS, jiraProjects: { PAY: [VIEW] }, mrs: [MR] };
+    const { data } = await read(whole);
+    expect(data).toEqual(whole);
+    expect(() => draw(whole)).not.toThrow();
+  });
+
+  const MR_WITHOUT: Record<keyof GitlabMr, Answer> = {
+    project: 'malformed',
+    iid: { reads: 'printed, never dereferenced' },
+    title: { reads: 'printed, never dereferenced' },
+    webUrl: { reads: 'an href, and an absent one is a link that goes nowhere' },
+    state: { reads: 'compared; an unknown state draws as open' },
+    draft: { reads: 'read as a truth value' },
+    sourceBranch: { reads: 'compared and printed, never dereferenced' },
+    targetBranch: { reads: 'a grouping key and a printed word' },
+    createdAt: { reads: 'parsed; an unparseable stamp draws no age under Pushed and MR open (`stepWords`)' },
+    updatedAt: { reads: 'parsed; an unparseable stamp sorts last and draws no age' },
+    mergedAt: { reads: 'parsed; an unparseable stamp draws no age under Merged (`stepWords`)' },
+    headSha: { value: null },
+    pipeline: { reads: 'a switch whose default is "open, no pipeline"' },
+    keys: 'malformed',
+    review: { value: null },
+    changes: { value: null }
+  };
+  it.each(Object.entries(MR_WITHOUT))('an MR without `%s`', async (key, expected) => {
+    const body = { status: STATUS, jiraProjects: { PAY: [VIEW] }, mrs: [without(MR, key)] };
+    await check(body, expected, (p) => p.mrs[0][key as keyof GitlabMr]);
+  });
+
+  const VIEW_WITHOUT: Record<keyof GitlabProjectView, Answer> = {
+    path: { reads: 'a map key; the MR then names its repo by its own project path' },
+    repo: { reads: 'printed, and `mrRepo` falls back to the project path' },
+    polledAt: { reads: 'parsed; an unparseable stamp draws `not polled yet`' },
+    capped: { reads: 'read as a truth value' },
+    failed: { reads: 'read as a truth value' },
+    repos: { value: [] }
+  };
+  it.each(Object.entries(VIEW_WITHOUT))('a project view without `%s`', async (key, expected) => {
+    const body = { status: STATUS, jiraProjects: { PAY: [without(VIEW, key)] }, mrs: [MR] };
+    await check(body, expected, (p) => p.jiraProjects.PAY[0][key as keyof GitlabProjectView]);
+  });
+
+  const STATUS_WITHOUT: Record<keyof GitlabStatus, Answer> = {
+    state: 'malformed',
+    site: { reads: 'read as `site ?? ""`' },
+    malformedSite: { reads: 'no surface reads it' },
+    user: 'malformed',
+    httpStatus: { reads: 'read as `httpStatus ?? "?"`' },
+    reason: { reads: 'read as a truth value' },
+    armed: { reads: 'read as a truth value' },
+    retryAt: { reads: 'parsed; an unparseable stamp is no rate-limit window' },
+    mappedRepos: { reads: 'printed, never dereferenced' },
+    foundHosts: 'malformed',
+    problems: 'malformed',
+    interval: { reads: 'an absent one draws no sync card (`GitlabSyncGroup`)' }
+  };
+  it.each(Object.entries(STATUS_WITHOUT))('a status without `%s`', async (key, expected) => {
+    const body = { status: without(STATUS, key), jiraProjects: { PAY: [VIEW] }, mrs: [MR] };
+    await check(body, expected, (p) => p.status[key as keyof GitlabStatus]);
+  });
+
+  it('an ignored pipeline still holds on an MR an older API sent without `headSha`, judged by `updatedAt`', async () => {
+    const { data } = await read({ status: STATUS, jiraProjects: {}, mrs: [without({ ...MR, pipeline: 'failed' }, 'headSha')] });
+    const entry = { pipeline: { status: 'failed' as const, sha: 'abc123', updatedAt: MR.updatedAt } };
+    expect(ignoreHolds(entry, (data as GitlabPayload).mrs[0], now).pipeline).toBe(true);
+  });
 });

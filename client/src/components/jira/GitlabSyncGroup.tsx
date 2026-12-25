@@ -17,7 +17,7 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  * on Jira tickets, and the repos it reads are the ones this page's Repositories card maps.
  *
  * **It renders nothing until there is something true to say.** No answer yet, GitLab `unconfigured` (no site or token in the environment, so no poller to
- * pace), or an answer with no `interval` — an API one release older than this client, the `withReviewDefaults` situation in `useGitlab.ts` — each draws no
+ * pace), or an answer with no `interval` — an API one release older than this client, the `withOlderApiDefaults` situation in `useGitlab.ts` — each draws no
  * card, rather than a pill holding a value the server never said. A wrong selected value would be worse than an absent card: it would read as the setting.
  *
  * The pill shows the server's answer after a refetch, never the value clicked — `GithubSyncGroup`'s rule, for its reason: a save the server refused (a

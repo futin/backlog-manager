@@ -283,14 +283,15 @@ export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePay
 }
 
 /**
- * `GET /api/orchestrator/archive/run` (Task 2) — one archived run, verbatim,
+ * `GET /api/orchestrator/archive/run` (Task 2) — one archived run, in full,
  * tails included: the detail pane's one fetch, made only when a viewer
  * actually opens that run. Unlike `fetchOrchestratorArchive` above this
  * function carries no shape guard, and deliberately so — the response is
  * rendered exactly once, by the same pane that issued the fetch, in the same
  * round trip; there is no hook state for a malformed shape to lie quietly
  * inside of, so a downstream `undefined` read fails exactly where and when
- * it happened rather than needing to be pre-empted here. A 404 (unknown run,
+ * it happened rather than needing to be pre-empted here. The fields the pane
+ * dereferences are the server's to repair (`sanitizeRun`, #885). A 404 (unknown run,
  * unregistered project, a runId shaped like path traversal — every failure
  * mode the controller has collapses to the same 404, on purpose) already
  * arrives as an `ApiError` via `unwrap`, which is the one failure this

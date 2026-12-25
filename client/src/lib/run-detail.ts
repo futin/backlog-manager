@@ -65,8 +65,8 @@ export interface DetailRow {
   questions: string[];
   /** What the run decided on its own for this item (task-19). `?? []` at
    *  both mapping sites below, not here: an archived run written before the
-   *  field existed carries no key at all, and the archive endpoints serve
-   *  run files verbatim. */
+   *  field existed carries no key at all, and the server leaves an absent one
+   *  absent. A malformed pair never gets here (`sanitizeRun`, #885). */
   assumptions: { question: string; answer: string }[];
   verify: { cmd: string; ok: boolean; tail: string | null } | null;
   branch: string | null;

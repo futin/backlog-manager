@@ -14,7 +14,7 @@ const DAY_MS = 24 * 3_600_000;
 /**
  * `unwrap`'s `as T` only promises a shape; this makes it true for the fields the Ticks page and the Settings card dereference — the same posture
  * `isWatchdogStatus` takes, and for the same reason: `useTicks` caches the payload in state, so a bad one would lie to every reader for as long as it sticks.
- * Checked at the field level (config's three numbers and its source, each project's identity, `lock` present, `recent` an array), not every entry's own
+ * Checked at the field level (every field `TickConfig` requires, each project's identity, `lock` present, `recent` an array), not every entry's own
  * keys — nothing here branches on an entry beyond `at`/`outcome`, and the derivations below tolerate an `at` that does not parse.
  */
 function isTicksPayload(data: unknown): data is TicksPayload {
@@ -25,6 +25,8 @@ function isTicksPayload(data: unknown): data is TicksPayload {
   if (typeof c.haltAfter !== 'number' || typeof c.maxPlans !== 'number' || typeof c.maxPrs !== 'number') return false;
   // The server always sends the flag; a payload without a boolean one is a stale or foreign server, and a toggle bound to `undefined` would lie.
   if (typeof c.lowRiskAutoMerge !== 'boolean') return false;
+  // `null` is "no usage hold" and the card asks `maxUsage !== null`, so an absent one drew the hold as switched on, with no value to show (#885).
+  if (c.maxUsage !== null && typeof c.maxUsage !== 'number') return false;
   if (!(c.source === 'default' || c.source === 'file' || c.source === 'unreadable')) return false;
   if (!Array.isArray(p.projects)) return false;
   return p.projects.every(

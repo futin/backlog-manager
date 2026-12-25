@@ -1,13 +1,16 @@
 /**
  * @jest-environment jsdom
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { act, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { DAMAGED_RUNS } from '../helpers/damaged-runs';
 import { settle } from '../helpers/settle';
+import { writeRunFile } from '../helpers/store';
 
 import {
   fetchAgentsStatus,
@@ -23,6 +26,7 @@ import { RANGE_BUTTON, RUN_RANGES } from '../../client/src/lib/run-range';
 import type { RunRange } from '../../client/src/lib/run-range';
 import { RUNS_MODE_KEY } from '../../client/src/lib/runs-mode';
 import { setRunsMode } from '../../client/src/hooks/useRunsMode';
+import { STAGE_TONE } from '../../client/src/lib/run-stage';
 import { MACHINE_STAGES, dayKey, dayLabel } from '../../client/src/lib/run-stats';
 import { TimeZoneProvider } from '../../client/src/hooks/TimeZoneContext';
 import { fetchTimeZone } from '../../client/src/lib/settings-api';
@@ -48,6 +52,9 @@ import type {
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { usageHoldChipText } from '../../client/src/lib/usage-hold';
+import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
+import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -3220,5 +3227,133 @@ describe('RunsView · the usage-limit hold (#628)', () => {
     // The detail head draws `RunControls` for the selected run; give it the agents answer it waits on before asserting an absence.
     await waitFor(() => expect(fetchAgentsStatus).toHaveBeenCalled());
     expect(screen.queryByTestId('run-controls-resume')).toBeNull();
+  });
+});
+
+/**
+ * #885 — one run file short of a field used to take the whole section with it: the list folds every run it was handed, so the healthy ones left the page too.
+ * The payload here is the server's own answer over files on disk, never a hand-written repaired one: the repair lives there, and a fixture that already had it
+ * would draw whatever the server did.
+ */
+describe('a damaged run file, read through the server', () => {
+  let orchHome: string;
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    orchHome = mkdtempSync(join(tmpdir(), 'bm-runs-view-damaged-'));
+    process.env.BM_ORCH_HOME = orchHome;
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(orchHome, { recursive: true, force: true });
+  });
+
+  const HEALTHY: OrchestratorRun = {
+    ...RUN_DONE_ALPHA,
+    queue: [
+      liveQueueItem('bug-1', 'parked', { stageAt: { pending: '2026-08-31T07:00:00.000Z', parked: '2026-08-31T07:05:00.000Z' } }),
+      liveQueueItem('a-4', 'merged', { fixLoops: 2 })
+    ],
+    // Names the item every case damages: the detail reads an item's `questions` only under its attention entry.
+    attention: [{ id: 'bug-1', kind: 'parked', detail: 'needs a look' }]
+  };
+  const DAMAGED: OrchestratorRun = { ...HEALTHY, runId: 'run-20260831-090000', project: '/abs/damaged' };
+  const CASES = [
+    ...DAMAGED_RUNS,
+    // Kept rather than dropped, so what a newer driver's stage does to the page is this suite's to prove. The page always drew it; the case holds it to that.
+    {
+      name: 'an item at a stage this build does not know',
+      damage: (r: OrchestratorRun) => ({ ...r, queue: r.queue.map((q) => ({ ...q, stage: 'teleporting' })) }),
+      repaired: (r: OrchestratorRun) => r
+    },
+    {
+      name: 'a run at a status this build does not know',
+      damage: (r: OrchestratorRun) => ({ ...r, status: 'teleporting' }),
+      repaired: (r: OrchestratorRun) => r
+    }
+  ];
+
+  it.each(CASES)('$name: every run is listed and the damaged one opens as its repaired self', async ({ damage, repaired }) => {
+    writeRunFile(orchHome, HEALTHY.project, HEALTHY);
+    writeRunFile(orchHome, RUN_DONE_BETA.project, RUN_DONE_BETA);
+    writeRunFile(orchHome, DAMAGED.project, damage(DAMAGED));
+    const service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    const { runs } = await service.archive();
+    mockFetchArchivedRun.mockImplementation((project: string, runId: string) => Promise.resolve(service.archivedRun(project, runId)));
+
+    await renderRunsView(runs);
+    for (const { runId } of [HEALTHY, RUN_DONE_BETA, DAMAGED]) expect(screen.getByTestId(`runs-row-${runId}`)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId(`runs-row-${DAMAGED.runId}`));
+    await waitFor(() => expect(mockFetchArchivedRun).toHaveBeenCalledWith(DAMAGED.project, DAMAGED.runId));
+    await settle();
+    expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
+
+    const want = repaired(DAMAGED);
+    const rows = [...screen.getByTestId('run-detail-items').children];
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(want.queue.map((q) => `run-detail-item-${q.id}`));
+    rows.forEach((row, i) => expect(row.querySelector('.run-drawer-item-title')).toHaveTextContent(want.queue[i].title));
+    expect(screen.getByTestId('run-detail-chip-fixloops')).toHaveTextContent(`${want.queue.reduce((n, q) => n + q.fixLoops, 0)} fix loops`);
+    const notes = screen.queryAllByTestId('run-detail-attention-bug-1');
+    expect(notes.map((note) => note.querySelector('.run-drawer-attn-detail')?.textContent)).toEqual(want.attention.map((a) => a.detail));
+    // A cost folded over a malformed entry throws nowhere: it prints.
+    expect(document.body.textContent).not.toMatch(/NaN|\[object/);
+  });
+
+  /**
+   * The other half of the question: a field that is PRESENT and is not what the type says. One value at a time is put in every field of a run, of an item at
+   * every stage and of an attention entry, so a field no case above thought of is covered too, and one a later build adds is once `EVERY_…_FIELD` names it —
+   * which `Record<keyof …>` makes the compiler ask for. The fields left out are the ones a file is refused without (`isPlausibleRun`) and an item's own `id`
+   * and `stage`: those must be text, and a value that is not text there removes the run or the item before any page sees it.
+   *
+   * Read through all three doors a local run has: the History list and its opened sheet (the archive routes), the Live sheet, and the Watchdog mode.
+   */
+  const EVERY_ITEM_FIELD: Record<Exclude<keyof RunQueueItem, 'id' | 'stage'>, true> = {
+    title: true, sessionId: true, worktree: true, branch: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true, verification: true,
+    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true
+  };
+  const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
+    startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,
+    prTarget: true, prUrl: true, questionMode: true, driver: true, reviewConfig: true, attention: true
+  };
+  const allSetTo = (fields: object, value: unknown): Record<string, unknown> => Object.fromEntries(Object.keys(fields).map((key) => [key, value]));
+  // `{ toString: 1 }` is the hard one: React refuses it as a child like any object, and `Date.parse`, a template literal or `join` throws on it as well.
+  const VALUES: unknown[] = [null, 7, true, 'x', {}, { toString: 1 }, [], [null], ['x'], [{}], [{ toString: 1 }]];
+  const MALFORMED = VALUES.map((value) => [JSON.stringify(value), value] as const);
+  const STAGES = Object.keys(STAGE_TONE) as RunStage[];
+
+  it.each(MALFORMED)('every field set to %s: the page still draws the list, the opened run, the Live sheet and the Watchdog mode', async (_name, value) => {
+    const bad = {
+      ...allSetTo(EVERY_RUN_FIELD, value),
+      runId: DAMAGED.runId,
+      project: DAMAGED.project,
+      status: 'done',
+      updatedAt: DAMAGED.updatedAt,
+      queue: [value, ...STAGES.map((stage) => ({ ...allSetTo(EVERY_ITEM_FIELD, value), id: `bug-${stage}`, stage }))]
+    };
+    const entry = { id: 'bug-parked', kind: 'parked', detail: 'd' };
+    const entries = [value, { ...entry, detail: value }, { ...entry, id: value }, { ...entry, kind: value }];
+    // Two files of one shape: a finished run whose `attention` is the value itself, and a crashed one whose entries hold it.
+    writeRunFile(orchHome, DAMAGED.project, bad);
+    writeRunFile(orchHome, '/abs/crashed', { ...bad, runId: 'run-20260831-093000', project: '/abs/crashed', status: 'running', attention: entries });
+    writeRunFile(orchHome, HEALTHY.project, HEALTHY);
+    const service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    mockFetchArchivedRun.mockImplementation((project: string, runId: string) => Promise.resolve(service.archivedRun(project, runId)));
+    // Through JSON, as the browser gets it.
+    const live = JSON.parse(JSON.stringify(service.runs(DEFAULT_WATCHDOG_CONFIG))) as OrchestratorRunsPayload;
+    const { runs } = await service.archive();
+
+    await renderRunsView(runs, live.runs);
+    for (const runId of [HEALTHY.runId, DAMAGED.runId, 'run-20260831-093000']) {
+      await userEvent.click(screen.getByTestId(`runs-row-${runId}`));
+      await settle();
+      expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/NaN|\[object/);
+    }
+    for (const stage of STAGES) expect(screen.getByTestId(`run-detail-item-bug-${stage}`)).toBeInTheDocument();
+    expect(screen.getByTestId('run-detail-branch-bug-branched')).toHaveTextContent('git merge --no-ff');
+    act(() => setRunsMode('watchdog'));
+    await settle();
+    expect(document.querySelectorAll('.watchdog-row')).toHaveLength(1);
   });
 });
