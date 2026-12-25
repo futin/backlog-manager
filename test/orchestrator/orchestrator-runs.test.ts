@@ -19,6 +19,7 @@ import { SettingsRepository } from '../../server/src/settings/settings.repositor
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { ACCOUNT_A, ACCOUNT_B, PICKED_B } from '../helpers/accounts';
+import { DAMAGED_RUNS } from '../helpers/damaged-runs';
 import { resetStore, seedStore } from '../helpers/mongo';
 import { makeRegistry, runStateDir, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -250,6 +251,28 @@ describe('GET /api/orchestrator/runs', () => {
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
     expect(res.body.runs[0].queue[0].verification).toEqual([]);
+  });
+
+  // #885: the same repair for every other field a browser reader dereferences, asked at both routes the Runs page reads. A second project's healthy run sits
+  // beside each damaged one, because the harm was never the one bad item — it was every OTHER run leaving the page with it.
+  it.each(DAMAGED_RUNS)('answers 200 with $name repaired, and the healthy run beside it unchanged byte for byte', async ({ damage, repaired }) => {
+    const healthy = { ...fixture, project: '/abs/healthy', updatedAt: new Date().toISOString() };
+    const run = { ...fixture, updatedAt: healthy.updatedAt };
+    writeRunFile(orchHome, healthy.project, healthy);
+    writeRunFile(orchHome, run.project, damage(run));
+
+    const live = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    // The entry less the four keys the route adds, so what is compared is the file as the browser gets it.
+    const fileOf = (project: string): unknown => {
+      const { fresh, pastRuns, pauseRequested, stopRequested, ...file } = live.body.runs.find((r: OrchestratorRun) => r.project === project);
+      expect({ fresh, pastRuns, pauseRequested, stopRequested }).toEqual({ fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false });
+      return file;
+    };
+    expect(fileOf(run.project)).toEqual(repaired(run));
+    expect(JSON.stringify(fileOf(healthy.project))).toBe(JSON.stringify(healthy));
+
+    const archive = await request(app.getHttpServer()).get('/api/orchestrator/archive').expect(200);
+    expect(archive.body.runs.map((r: OrchestratorRun) => r.project).sort()).toEqual([healthy.project, run.project].sort());
   });
 
   // spec P4/P5. The two PR fields are read at the same two sites as the merge fields and degrade the same way — a reading of a run that already happened, so

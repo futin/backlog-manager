@@ -67,8 +67,8 @@ function isRunStage(value: unknown): value is RunStage {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(RUN_STAGE_SET, value);
 }
 
-const isString = (v: unknown): v is string => typeof v === 'string';
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isString = (v: unknown): v is string => typeof v === 'string';
+export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** `Number.isFinite`, not `typeof`, so a hand-edited `NaN` or `Infinity` cannot reach `foldUsage`'s sums either. */
 const isFiniteOrNull = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v));
 
@@ -78,6 +78,25 @@ const isFiniteOrNull = (v: unknown): boolean => v === null || (typeof v === 'num
  */
 export function isRunVerification(v: unknown): v is RunVerification {
   return isObject(v) && isString(v.cmd) && typeof v.ok === 'boolean' && isString(v.tail);
+}
+
+/**
+ * The stage stamps `orchestrate.mjs` writes: the known stages whose stamp is text, and `{}` for anything that is not an object. Every duration on the Runs page
+ * walks this map with `Object.entries`, which throws on `undefined` and walks a string character by character. Exported for the same second reader and the same
+ * reason as `isRunVerification` above (#885).
+ */
+export function readStageAt(raw: unknown): Partial<Record<RunStage, string>> {
+  const stageAt: Partial<Record<RunStage, string>> = {};
+  if (!isObject(raw)) return stageAt;
+  for (const [key, value] of Object.entries(raw)) {
+    if (isRunStage(key) && isString(value)) stageAt[key] = value;
+  }
+  return stageAt;
+}
+
+/** A count of fix loops: the page sums it over a run's items, so one item without it turns the run's total into `NaN`. */
+export function isFixLoops(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
 }
 
 // A runtime copy of `RunSessionUsage['kind']`, which the type annotation checks member by member but not for completeness — a kind missing here
@@ -120,18 +139,12 @@ export function readClaimState(raw: unknown): ClaimState {
   if (!isObject(raw)) return {};
   const out: ClaimState = {};
   if (isRunStage(raw.stage)) out.stage = raw.stage;
-  if (isObject(raw.stageAt)) {
-    const stageAt: Partial<Record<RunStage, string>> = {};
-    for (const [key, value] of Object.entries(raw.stageAt)) {
-      if (isRunStage(key) && isString(value)) stageAt[key] = value;
-    }
-    out.stageAt = stageAt;
-  }
+  if (isObject(raw.stageAt)) out.stageAt = readStageAt(raw.stageAt);
   for (const key of ['worktree', 'branch', 'sessionId', 'note'] as const) {
     const value = raw[key];
     if (value === null || isString(value)) out[key] = value;
   }
-  if (typeof raw.fixLoops === 'number' && Number.isInteger(raw.fixLoops) && raw.fixLoops >= 0) out.fixLoops = raw.fixLoops;
+  if (isFixLoops(raw.fixLoops)) out.fixLoops = raw.fixLoops;
   if (Array.isArray(raw.verification)) out.verification = raw.verification.filter(isRunVerification);
   if (Array.isArray(raw.usage)) out.usage = raw.usage.filter(isRunSessionUsage);
   if (Array.isArray(raw.assumptions)) {

@@ -8,7 +8,7 @@ import { isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
 import { RUN_STALE_MS } from '../../../shared/types';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
-import { isRunVerification } from './remote-runs.util';
+import { isFixLoops, isObject, isRunVerification, isString, readStageAt } from './remote-runs.util';
 import { StartingRunsService } from './starting-runs.service';
 import { WatchdogStateService } from './watchdog-state.service';
 
@@ -98,8 +98,8 @@ function isPlausibleRun(value: unknown): value is OrchestratorRun {
  * render history helps nobody and a single bad byte on disk must not 500 an
  * entire project's run list.
  *
- * Applied at every site that hands a parsed run file back to a caller, with
- * `sanitizeQueue` beside it — `runs()`'s own inline loop, and `readOneRun()` further down in this file
+ * Applied at every site that hands a parsed run file back to a caller, through
+ * `sanitizeRun` below — `runs()`'s own inline loop, and `parseOneRun()` further down in this file
  * (shared by `archive()` and `archivedRun()`) — rather than folded
  * into `isPlausibleRun` itself: that guard's job is "safe enough to read the
  * handful of fields this service touches directly," not "every field is
@@ -153,21 +153,54 @@ function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
 }
 
 /**
- * The queue's half of the same degrade-don't-throw reading, applied beside `sanitizeMergeFields` at the same two sites (#349). `isPlausibleRun` checks only
- * that `queue` is an array, so a hand-edited or pre-`verification` run file could hand `toArchiveEntry` an item with no `verification` array — a TypeError out
- * of `archive()`, a 500 for the whole Archive page rather than a skip of one file — and hand `run-detail.ts` the same item in the browser, where
- * `q.verification.length` throws instead. Here every run that leaves this service has a queue of plain objects whose `verification` is an array of
- * well-formed rows: a non-object entry is dropped, a non-array `verification` becomes `[]`, and a row failing `isRunVerification` — the predicate the remote
- * path already filters with — is filtered out. Not folded into `isPlausibleRun` for the reason above: one bad queue item must not hide the whole run.
+ * The queue's half of the same degrade-don't-throw reading (#349, #885). `isPlausibleRun` checks only that `queue` is an array, so a hand-edited run file, or
+ * one written before a field existed, could hand a reader an item short of a field it dereferences: `toArchiveEntry` threw on a missing `verification`, a 500
+ * for the whole Archive page, and in the browser `run-stats.ts` walks `stageAt` with `Object.entries`, `RunDetail` reads `questions.length` and `run-detail.ts`
+ * sums `fixLoops` — one bad item there took every other run off the page. Repaired here rather than in those readers, so each of them is covered and none needs
+ * a check of its own.
+ *
+ * Every item that leaves this service is an object with a text `id` and a text `stage`; one without either is dropped, because no row can be keyed or placed
+ * without them. A stage NAME this build does not know stays: the page prints it as a word without a tone, and hiding a newer driver's item would lose more.
+ * A missing `title` is the `id`, a missing `stageAt`, `verification` or `questions` is empty, a missing `fixLoops` is 0, and a malformed member of any of them
+ * is dropped alone. `usage` is NOT defaulted: absent there means the run predates cost recording, and `[]` would say it had been measured. The other fields are
+ * read through `??`; `test/orchestrator/orchestrator-archive.test.ts` removes each one in turn and states its answer. Not folded into `isPlausibleRun` for the
+ * reason above: one bad queue item must not hide the whole run.
  */
 function sanitizeQueue(run: OrchestratorRun): OrchestratorRun {
   const queue: unknown[] = run.queue;
   return {
     ...run,
     queue: queue
-      .filter((item): item is OrchestratorRun['queue'][number] => typeof item === 'object' && item !== null && !Array.isArray(item))
-      .map((item) => ({ ...item, verification: Array.isArray(item.verification) ? item.verification.filter(isRunVerification) : [] }))
+      .filter((item): item is OrchestratorRun['queue'][number] => isObject(item) && isString(item.id) && isString(item.stage))
+      .map((item) => ({
+        ...item,
+        title: isString(item.title) ? item.title : item.id,
+        fixLoops: isFixLoops(item.fixLoops) ? item.fixLoops : 0,
+        stageAt: readStageAt(item.stageAt),
+        verification: Array.isArray(item.verification) ? item.verification.filter(isRunVerification) : [],
+        questions: Array.isArray(item.questions) ? item.questions.filter(isString) : []
+      }))
   };
+}
+
+/**
+ * `attention`, held to the same rule (#885): the Runs list and the detail sheet both read `attention.length` and then each entry's three texts, so an entry
+ * missing one is dropped and a run without the array has none. `kind` is any text, not one of the three known kinds, for the reason an unknown stage stays
+ * above.
+ */
+function sanitizeAttention(run: OrchestratorRun): OrchestratorRun {
+  const attention: unknown = run.attention;
+  return {
+    ...run,
+    attention: Array.isArray(attention)
+      ? attention.filter((a): a is OrchestratorRun['attention'][number] => isObject(a) && isString(a.id) && isString(a.kind) && isString(a.detail))
+      : []
+  };
+}
+
+/** The one repair every parsed run file goes through before a caller sees it, so the two sites that hand one back cannot repair different fields. */
+function sanitizeRun(run: OrchestratorRun): OrchestratorRun {
+  return sanitizeAttention(sanitizeQueue(sanitizeMergeFields(run)));
 }
 
 /**
@@ -281,7 +314,7 @@ function parseOneRun(text: string, label: string): OrchestratorRun | null {
     console.warn(`orchestrator: ${label} parsed but is not a run, skipping`);
     return null;
   }
-  return sanitizeQueue(sanitizeMergeFields(parsed));
+  return sanitizeRun(parsed);
 }
 
 /** A run file that could not be read or did not parse: `null`, with a warning unless it is the absence an `expectMiss` caller asked about. */
@@ -447,7 +480,7 @@ export class OrchestratorService {
         continue;
       }
 
-      const run = sanitizeQueue(sanitizeMergeFields(parsed));
+      const run = sanitizeRun(parsed);
       const fresh = run.status === 'running' && Date.now() - Date.parse(run.updatedAt) < RUN_STALE_MS;
       const pastRuns = countPastRuns(join(dir, 'runs'));
       // `annotate()` returns undefined for every run but the crashed one
@@ -617,7 +650,8 @@ export class OrchestratorService {
   }
 
   /**
-   * One run file, verbatim (tails included) — the detail pane's data source
+   * One run file, in full (tails included) and repaired like every run this
+   * service hands out (`sanitizeRun`) — the detail pane's data source
    * (Task 2), the companion to archive() above: that method lists every run
    * with tails stripped so the payload scales with run count, this one
    * fetches a single run in full for the one entry a user actually opens.

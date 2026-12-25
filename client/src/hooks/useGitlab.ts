@@ -13,9 +13,19 @@ import type { GitlabPayload } from '../../../shared/types';
  */
 export const GITLAB_CLIENT_POLL_MS = 30_000;
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/**
+ * The fields this route has always sent and a surface dereferences: the Sources row switches on `state`, reads `user === null` and then `.username`, and walks
+ * the two lists; the delivery index maps each MR's `keys` and names its repo by `project`. An answer without one is no older API but a foreign or damaged one,
+ * so it is a failed read, which every surface already draws. A field added after the route shipped belongs in `withOlderApiDefaults` instead, and
+ * `test/gitlab/gitlab-context.test.tsx` removes each field of the payload in turn and states which of the two it is (#885).
+ */
 function isPayload(data: unknown): data is GitlabPayload {
-  const d = data as { status?: unknown; jiraProjects?: unknown; mrs?: unknown } | null;
-  return typeof d === 'object' && d !== null && typeof d.status === 'object' && d.status !== null && typeof d.jiraProjects === 'object' && Array.isArray(d.mrs);
+  if (!isObject(data) || !isObject(data.status) || !isObject(data.jiraProjects) || !Array.isArray(data.mrs)) return false;
+  const { state, user, foundHosts, problems } = data.status;
+  if (typeof state !== 'string' || !(user === null || isObject(user)) || !Array.isArray(foundHosts) || !Array.isArray(problems)) return false;
+  return data.mrs.every((mr: unknown) => isObject(mr) && typeof mr.project === 'string' && Array.isArray(mr.keys));
 }
 
 async function fetchGitlab(signal?: AbortSignal): Promise<GitlabPayload> {
@@ -26,19 +36,20 @@ async function fetchGitlab(signal?: AbortSignal): Promise<GitlabPayload> {
   }
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/gitlab response');
-  return withReviewDefaults(data);
+  return withOlderApiDefaults(data);
 }
 
 /**
- * Fills the two fields the CodeRabbit review added (`GitlabMr.review`, `GitlabProjectView.repos`) where an API one release older leaves them out — a client
- * rebuilt against a stack that is not yet, or the reverse mid-`docker:sync`. `reviewState` dereferences `review`, so a missing one is not "no review" but a
- * throw inside one MR chip that takes the whole Jira section down with it (/ui-verify, 2026-11-13). `null` and `[]` are exactly what a current API sends for
- * "nothing read yet" and "no candidate repo", so every reader already draws them: no review word, no review button.
+ * Fills every field added since the route shipped (`GitlabMr.review`, `.changes` and `.headSha`, `GitlabProjectView.repos`) where an older API leaves it out —
+ * a client rebuilt against a stack that is not yet, or the reverse mid-`docker:sync`. `reviewState` dereferences `review` and `changesPhrase` dereferences
+ * `changes`, so a missing one is not "no review" but a throw inside one MR chip that takes the whole Jira section down with it (/ui-verify, 2026-11-13; #885).
+ * A missing `headSha` throws nowhere, but `samePush` asks `!== null` and would lapse every ignored pipeline step. `null` and `[]` are exactly what a current
+ * API sends for "nothing read yet" and "no candidate repo", so every reader already draws them: no review word, no review button, no file count.
  */
-function withReviewDefaults(data: GitlabPayload): GitlabPayload {
+function withOlderApiDefaults(data: GitlabPayload): GitlabPayload {
   const jiraProjects: GitlabPayload['jiraProjects'] = {};
   for (const [key, views] of Object.entries(data.jiraProjects)) jiraProjects[key] = views.map((v) => (Array.isArray(v.repos) ? v : { ...v, repos: [] }));
-  return { ...data, jiraProjects, mrs: data.mrs.map((mr) => (mr.review === undefined ? { ...mr, review: null } : mr)) };
+  return { ...data, jiraProjects, mrs: data.mrs.map((mr) => ({ ...mr, review: mr.review ?? null, changes: mr.changes ?? null, headSha: mr.headSha ?? null })) };
 }
 
 /**

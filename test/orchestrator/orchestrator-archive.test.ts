@@ -5,13 +5,18 @@ import { HttpException } from '@nestjs/common';
 
 import type { RemoteRunsService } from '../../server/src/orchestrator/remote-runs.service';
 import type { RemoteStartingService } from '../../server/src/orchestrator/remote-starting.service';
+import { runDetailModel } from '../../client/src/lib/run-detail';
+import { aggregateRuns } from '../../client/src/lib/run-stats';
+import { groupByDay, mergeRuns, queueCounts, sortByStartedAtDesc } from '../../client/src/lib/runs-list';
 import { OrchestratorController } from '../../server/src/orchestrator/orchestrator.controller';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
 import type { SettingsRepository } from '../../server/src/settings/settings.repository';
 import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
-import type { OrchestratorRun, RunQueueItem, RunVerification } from '../../shared/types';
+import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
+import type { OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunVerification } from '../../shared/types';
+import { DAMAGED_RUNS, without } from '../helpers/damaged-runs';
 import { runStateDir, writeRunFile } from '../helpers/store';
 
 // Same layout orchestrate.mjs's own projectDir()/runFilePath() write: <root>/<encodeURIComponent(absolute project path)>/run.json, plus a sibling runs/
@@ -517,6 +522,176 @@ describe('a queue item without a well-formed verification array', () => {
   it('drops a null queue entry and renders the rest', async () => {
     writeRunFile(orchHome, project, { ...makeRun({ project }), queue: [null, queueItem({ id: 'bug-9' })] });
     expect((await service.archive()).runs[0].queue.map((q) => q.id)).toEqual(['bug-9']);
+  });
+});
+
+// #885: #349's repair stopped at `verification`, so a run file short of any other field a client reader dereferences still went out as it was — one item with
+// no `stageAt` failed the whole Runs history. Both halves below read the file through the service, the way the archive list and the opened run do.
+describe('a run file short of a field a reader dereferences (#885)', () => {
+  let tmpRoot: string;
+  let orchHome: string;
+  const env = { ...process.env };
+  let service: OrchestratorService;
+  const project = '/abs/project-damaged';
+  const NOW = Date.parse('2026-08-31T10:00:00Z');
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-archive-damaged-'));
+    orchHome = join(tmpRoot, 'orchestrator');
+    process.env.BM_ORCH_HOME = orchHome;
+    service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  /** What `archive()` lists for `run`: its rows without their tails, plus `current`. */
+  function listed(run: OrchestratorRun): Record<string, unknown> {
+    return { ...run, queue: run.queue.map((q) => ({ ...q, verification: q.verification.map(({ cmd, ok }) => ({ cmd, ok })) })), current: false };
+  }
+
+  it.each(DAMAGED_RUNS)('$name is repaired in the list and in the opened run', async ({ damage, repaired }) => {
+    const runId = 'run-20260831-211011';
+    const run = makeRun({ project, runId, queue: [queueItem(), queueItem({ id: 'bug-2' })] });
+    writeArchived(orchHome, project, `${runId}.json`, damage(run));
+    expect((await service.archive()).runs).toEqual([listed(repaired(run))]);
+    expect(service.archivedRun(project, runId)).toEqual(repaired(run));
+  });
+
+  it('a healthy run beside a damaged one is handed on byte for byte', async () => {
+    const healthy = makeRun({ project: '/abs/project-healthy', runId: 'run-20260831-084003', attention: [{ id: 'bug-1', kind: 'parked', detail: 'why' }] });
+    writeArchived(orchHome, healthy.project, `${healthy.runId}.json`, healthy);
+    const damagedId = 'run-20260831-211011';
+    writeArchived(orchHome, project, `${damagedId}.json`, DAMAGED_RUNS[0].damage(makeRun({ project, runId: damagedId })));
+
+    const { runs } = await service.archive();
+    expect(runs).toHaveLength(2);
+    expect(JSON.stringify(runs.find((r) => r.runId === healthy.runId))).toBe(JSON.stringify(listed(healthy)));
+    expect(JSON.stringify(service.archivedRun(healthy.project, healthy.runId))).toBe(JSON.stringify(healthy));
+  });
+
+  // `Required`, so a field added to either type — an optional one too — does not compile until it is in the fixture, and the tables below then ask what a file
+  // without it answers.
+  const COMPLETE_ITEM: Required<RunQueueItem> = {
+    ...queueItem({ note: 'merged clean', assumptions: [{ question: 'q', answer: 'a' }], questions: ['why?'], fixLoops: 1 }),
+    usage: [
+      {
+        kind: 'execute',
+        sessionId: 'session-1',
+        model: 'claude',
+        endedAt: '2026-08-31T08:50:00Z',
+        costUsd: 1,
+        turns: 2,
+        inputTokens: 3,
+        outputTokens: 4,
+        cacheReadTokens: 5,
+        cacheCreationTokens: 6,
+        durationMs: 7
+      }
+    ],
+    claim: { commentId: 1 },
+    claimBilled: { ms: 1, tokens: 1 }
+  };
+  const COMPLETE_RUN: Required<OrchestratorRun> = {
+    ...makeRun({ project, runId: 'run-20260831-211011', attention: [{ id: 'bug-1', kind: 'parked', detail: 'why' }], queue: [COMPLETE_ITEM] }),
+    unpausedAt: '2026-08-31T09:00:00Z',
+    baseTree: { path: '/abs/project-damaged', created: false },
+    driver: { sessionId: 'driver-1', at: '2026-08-31T08:40:03Z' },
+    reviewConfig: DEFAULT_REVIEW_CONFIG
+  };
+
+  /**
+   * What a file without the field answers: `value` — the server fills it in; `refused` — the item, or the run, is not handed on at all; `absent` — the key
+   * stays missing, with the reason no reader minds.
+   */
+  type Answer = { value: unknown } | 'refused' | { absent: string };
+
+  const ITEM_ANSWERS: Record<keyof RunQueueItem, Answer> = {
+    id: 'refused',
+    stage: 'refused',
+    title: { value: COMPLETE_ITEM.id },
+    stageAt: { value: {} },
+    verification: { value: [] },
+    questions: { value: [] },
+    fixLoops: { value: 0 },
+    sessionId: { absent: 'run-detail reads it as `?? null`' },
+    pid: { absent: 'its one reader is the tool; the type says absent and null mean the same' },
+    worktree: { absent: 'no client reader' },
+    branch: { absent: 'drawn as `row.branch ?? backlog/<id>`' },
+    permissionMode: { absent: 'no client reader' },
+    note: { absent: 'no client reader dereferences it' },
+    assumptions: { absent: 'run-detail reads it as `?? []`' },
+    usage: { absent: 'absent is a value: the run predates cost recording, and a default would draw it as measured' },
+    claim: { absent: 'optional: a files run has none' },
+    claimBilled: { absent: 'optional: only a re-claimed item has one' }
+  };
+
+  const RUN_ANSWERS: Record<keyof OrchestratorRun, Answer> = {
+    runId: 'refused',
+    project: 'refused',
+    status: 'refused',
+    updatedAt: 'refused',
+    queue: 'refused',
+    attention: { value: [] },
+    mergeMode: { value: 'merge' },
+    mergeModeEffective: { value: 'merge' },
+    mergeModeNote: { value: null },
+    base: { value: 'main' },
+    prTarget: { value: null },
+    prUrl: { value: null },
+    startedAt: { absent: 'every reader parses it, and an unparseable stamp already sorts last and draws no clock' },
+    maxItems: { absent: 'no reader dereferences it' },
+    questionMode: { absent: 'absent means `park`' },
+    unpausedAt: { absent: 'optional: only an unpaused run has one' },
+    baseTree: { absent: 'optional: only a run that merged has one' },
+    driver: { absent: 'optional: an older run has none' },
+    reviewConfig: { absent: 'optional: absent draws `Reviewer: default`' }
+  };
+
+  /** Everything the Runs page derives from one run, at each of the three tiers the detail sheet reads: the list's entry, the fetched file, the live poll. */
+  function readEverywhere(summary: OrchestratorArchiveRun, detail: OrchestratorRun): void {
+    const live = { ...detail, fresh: false, pastRuns: 0, pauseRequested: false, stopRequested: false };
+    const inputs = [
+      { summary, live: null, fetchedRun: null },
+      { summary, live: null, fetchedRun: detail },
+      { summary, live, fetchedRun: null }
+    ];
+    for (const input of inputs) expect(Number.isFinite(runDetailModel(input, NOW, 'UTC').fixLoopsTotal)).toBe(true);
+    expect(Object.values(aggregateRuns([summary], NOW)).some(Number.isNaN)).toBe(false);
+    expect(groupByDay(sortByStartedAtDesc(mergeRuns([summary], [live], [])), 'UTC')).toHaveLength(1);
+    expect(queueCounts(summary).total).toBe(summary.queue.length);
+  }
+
+  function readBack(content: unknown): Promise<{ summary: OrchestratorArchiveRun | undefined; detail: OrchestratorRun | null }> {
+    writeArchived(orchHome, project, `${COMPLETE_RUN.runId}.json`, content);
+    return service.archive().then(({ runs }) => ({ summary: runs[0], detail: service.archivedRun(project, COMPLETE_RUN.runId) }));
+  }
+
+  it.each(Object.keys(COMPLETE_ITEM) as (keyof RunQueueItem)[])('a queue item without `%s` has a defined answer and throws in no reader', async (key) => {
+    const { summary, detail } = await readBack({ ...COMPLETE_RUN, queue: [without(COMPLETE_ITEM, key)] });
+    if (summary === undefined || detail === null) throw new Error('one bad item must not hide its run');
+    const answer = ITEM_ANSWERS[key];
+    if (answer === 'refused') expect(detail.queue).toEqual([]);
+    else if ('value' in answer) expect(detail.queue[0][key]).toEqual(answer.value);
+    else expect(detail.queue[0]).not.toHaveProperty(key);
+    readEverywhere(summary, detail);
+  });
+
+  it.each(Object.keys(COMPLETE_RUN) as (keyof OrchestratorRun)[])('a run without `%s` has a defined answer and throws in no reader', async (key) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { summary, detail } = await readBack(without(COMPLETE_RUN, key));
+    warn.mockRestore();
+    const answer = RUN_ANSWERS[key];
+    if (answer === 'refused') {
+      expect([summary, detail]).toEqual([undefined, null]);
+      return;
+    }
+    if (summary === undefined || detail === null) throw new Error(`a run without ${key} must still be listed`);
+    if ('value' in answer) expect(detail[key]).toEqual(answer.value);
+    else expect(detail).not.toHaveProperty(key);
+    readEverywhere(summary, detail);
   });
 });
 

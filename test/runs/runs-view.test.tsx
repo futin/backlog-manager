@@ -1,13 +1,16 @@
 /**
  * @jest-environment jsdom
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { act, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { DAMAGED_RUNS } from '../helpers/damaged-runs';
 import { settle } from '../helpers/settle';
+import { writeRunFile } from '../helpers/store';
 
 import {
   fetchAgentsStatus,
@@ -48,6 +51,9 @@ import type {
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { usageHoldChipText } from '../../client/src/lib/usage-hold';
+import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
+import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -3220,5 +3226,68 @@ describe('RunsView · the usage-limit hold (#628)', () => {
     // The detail head draws `RunControls` for the selected run; give it the agents answer it waits on before asserting an absence.
     await waitFor(() => expect(fetchAgentsStatus).toHaveBeenCalled());
     expect(screen.queryByTestId('run-controls-resume')).toBeNull();
+  });
+});
+
+/**
+ * #885 — one run file short of a field used to take the whole section with it: the list folds every run it was handed, so the healthy ones left the page too.
+ * The payload here is the server's own answer over files on disk, never a hand-written repaired one: the repair lives there, and a fixture that already had it
+ * would draw whatever the server did.
+ */
+describe('a damaged run file, read through the server', () => {
+  let orchHome: string;
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    orchHome = mkdtempSync(join(tmpdir(), 'bm-runs-view-damaged-'));
+    process.env.BM_ORCH_HOME = orchHome;
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(orchHome, { recursive: true, force: true });
+  });
+
+  const HEALTHY: OrchestratorRun = {
+    ...RUN_DONE_ALPHA,
+    queue: [
+      liveQueueItem('bug-1', 'parked', { stageAt: { pending: '2026-08-31T07:00:00.000Z', parked: '2026-08-31T07:05:00.000Z' } }),
+      liveQueueItem('a-4', 'merged', { fixLoops: 2 })
+    ],
+    // Names the item every case damages: the detail reads an item's `questions` only under its attention entry.
+    attention: [{ id: 'bug-1', kind: 'parked', detail: 'needs a look' }]
+  };
+  const DAMAGED: OrchestratorRun = { ...HEALTHY, runId: 'run-20260831-090000', project: '/abs/damaged' };
+  const CASES = [
+    ...DAMAGED_RUNS,
+    // Kept rather than dropped, so what a newer driver's stage does to the page is this suite's to prove. The page always drew it; the case holds it to that.
+    {
+      name: 'an item at a stage this build does not know',
+      damage: (r: OrchestratorRun) => ({ ...r, queue: r.queue.map((q) => ({ ...q, stage: 'teleporting' })) }),
+      repaired: (r: OrchestratorRun) => r
+    }
+  ];
+
+  it.each(CASES)('$name: every run is listed and the damaged one opens as its repaired self', async ({ damage, repaired }) => {
+    writeRunFile(orchHome, HEALTHY.project, HEALTHY);
+    writeRunFile(orchHome, RUN_DONE_BETA.project, RUN_DONE_BETA);
+    writeRunFile(orchHome, DAMAGED.project, damage(DAMAGED));
+    const service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    const { runs } = await service.archive();
+    mockFetchArchivedRun.mockImplementation((project: string, runId: string) => Promise.resolve(service.archivedRun(project, runId)));
+
+    await renderRunsView(runs);
+    for (const { runId } of [HEALTHY, RUN_DONE_BETA, DAMAGED]) expect(screen.getByTestId(`runs-row-${runId}`)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId(`runs-row-${DAMAGED.runId}`));
+    await waitFor(() => expect(mockFetchArchivedRun).toHaveBeenCalledWith(DAMAGED.project, DAMAGED.runId));
+    await settle();
+    expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
+
+    const want = repaired(DAMAGED);
+    const rows = [...screen.getByTestId('run-detail-items').children];
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(want.queue.map((q) => `run-detail-item-${q.id}`));
+    rows.forEach((row, i) => expect(row.querySelector('.run-drawer-item-title')).toHaveTextContent(want.queue[i].title));
+    expect(screen.getByTestId('run-detail-chip-fixloops')).toHaveTextContent(`${want.queue.reduce((n, q) => n + q.fixLoops, 0)} fix loops`);
+    expect(screen.queryAllByTestId('run-detail-attention-bug-1')).toHaveLength(want.attention.length);
   });
 });

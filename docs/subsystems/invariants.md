@@ -83,7 +83,7 @@ re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12
 `cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
 while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
 earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
-file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, verbatim,
+file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, in full,
 fresh) nor `localRunIds()` (names only) reads it.
 
 **Only directories under `orchHome()` are project dirs** (#761). Since #628 the usage holds (`usage-hold*.json` and, for a moment, a temp file) live in

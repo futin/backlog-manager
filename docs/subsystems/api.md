@@ -527,7 +527,12 @@ A read-only view of the orchestrator's run-state directory:
   request, each archived `runs/*.json` parsed once per `(mtimeMs, size)` and `stat`ed per request (#761).
   Project dirs under `orchHome()` are found by directory type (`projectDirNames`), so the `usage-hold*.json` files beside them and their temp files are never
   read as a project.
-- `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
+- `GET /api/orchestrator/archive/run` — one run file, tails included, gated by an id pattern and an allowlist built the same way item bodies are.
+
+Every local run file these routes read leaves the service repaired, never refused (`sanitizeRun`, #349, #885): a queue item without a text `id` and `stage` is
+dropped, the fields the pages dereference (`title`, `stageAt`, `fixLoops`, `verification`, `questions`, the run's `attention`) get a default when absent, and a
+malformed member of one is dropped alone. A field whose absence means something (`usage`, `assumptions`, `questionMode`) stays absent. So one damaged run file
+costs its own bad entries, and not the other runs on the page.
 
 `orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),
