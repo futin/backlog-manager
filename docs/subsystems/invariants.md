@@ -68,7 +68,8 @@ identical in shape whether the file is `run.json` or `runs/<runId>.json`), so th
 "one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
 service, because a tail is roughly 90% of a run file's bytes — a real 19KB file is mostly test output — and `archive()` has to hold every run a project has ever
 produced in one response rather than just its current one; `archivedRun(project, runId)` exists for the one run a reader actually opens, and serves that file
-verbatim, tail included. Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
+in full, tail included, repaired by `sanitizeRun`.
+Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
 not shaped like a run id, closing off traversal before the first `path.join`, and `encodeURIComponent(project)` is then checked for string equality against an
 entry `projectDirNames(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
 unregistered project path is never joined into a probe, only compared against names the filesystem already listed. Every failure this can produce — a malformed
@@ -3169,7 +3170,7 @@ instead of failing to compile.
 
 **`status === 'running'` is not sufficient on its own, because a crashed run keeps it forever.** `init` refuses to overwrite a run file already at that status,
 fresh or stale — recovery is `--resume`/`--abort` only, per "One run per project, checked twice" — so `status` alone cannot separate a run being worked from one
-whose process died days ago. `GET /api/orchestrator/archive` serves that frozen file verbatim, reaching this function through the one door the `status` gate
+whose process died days ago. `GET /api/orchestrator/archive` serves that frozen `status`, reaching this function through the one door the `status` gate
 left open, and via `sumStageTotals` the wide tile summing every run in scope. When this was found the LIVE path could not reach that door, because `RunsView`'s
 merge dropped un-fresh entries and `pickAuthority` could never pick one; bug-29 removed that filter, so a stale-but-arriving live entry is now exactly what this
 function receives during a long review or merge. That changed nothing about the fix and everything about how load-bearing it is — the door is now the main one

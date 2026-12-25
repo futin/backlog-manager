@@ -529,10 +529,20 @@ A read-only view of the orchestrator's run-state directory:
   read as a project.
 - `GET /api/orchestrator/archive/run` — one run file, tails included, gated by an id pattern and an allowlist built the same way item bodies are.
 
-Every local run file these routes read leaves the service repaired, never refused (`sanitizeRun`, #349, #885): a queue item without a text `id` and `stage` is
-dropped, the fields the pages dereference (`title`, `stageAt`, `fixLoops`, `verification`, `questions`, the run's `attention`) get a default when absent, and a
-malformed member of one is dropped alone. A field whose absence means something (`usage`, `assumptions`, `questionMode`) stays absent. So one damaged run file
-costs its own bad entries, and not the other runs on the page.
+A damaged entry never gets a plausible run refused: these routes hand every local run on through `sanitizeRun` (#349, #885). Plausible means valid JSON with a
+text `runId`, `project`, `status` and `updatedAt` and a `queue` array (`isPlausibleRun`); a file short of that is skipped with a warning, and `/archive/run`
+answers 404 for it. In a plausible run:
+
+- a queue item without a text `id` and `stage` is dropped;
+- `title`, `stageAt`, `fixLoops`, `verification`, `questions` and the run's `attention` get a default when absent or malformed, and a malformed member of one
+  is dropped alone;
+- `usage` and `assumptions` lose their malformed members, and those two, `branch`, `sessionId`, `startedAt` and `unpausedAt` are left out when the value itself
+  is malformed. Absent, they stay absent, because absent means "not recorded" and an empty list would mean "recorded, empty";
+- an `attention` entry without a text `id` and `kind` is dropped. One short only of its `detail` stays and says `no readable detail in the run file`, because
+  the entry can be the only sign on the page that a person is wanted;
+- the merge fields, `base`, `prTarget`, `prUrl` and `reviewConfig` are resolved by `sanitizeMergeFields`.
+
+The other fields pass through unchecked, because no page prints or walks them. So a damaged entry costs itself, and not the other runs on the page.
 
 `orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),

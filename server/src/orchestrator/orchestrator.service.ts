@@ -8,7 +8,7 @@ import { isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
 import { RUN_STALE_MS } from '../../../shared/types';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
-import { isFixLoops, isObject, isRunVerification, isString, readStageAt } from './remote-runs.util';
+import { isFixLoops, isObject, isRunAssumption, isRunSessionUsage, isRunVerification, isString, readStageAt } from './remote-runs.util';
 import { StartingRunsService } from './starting-runs.service';
 import { WatchdogStateService } from './watchdog-state.service';
 
@@ -162,9 +162,18 @@ function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
  * Every item that leaves this service is an object with a text `id` and a text `stage`; one without either is dropped, because no row can be keyed or placed
  * without them. A stage NAME this build does not know stays: the page prints it as a word without a tone, and hiding a newer driver's item would lose more.
  * A missing `title` is the `id`, a missing `stageAt`, `verification` or `questions` is empty, a missing `fixLoops` is 0, and a malformed member of any of them
- * is dropped alone. `usage` is NOT defaulted: absent there means the run predates cost recording, and `[]` would say it had been measured. The other fields are
- * read through `??`; `test/orchestrator/orchestrator-archive.test.ts` removes each one in turn and states its answer. Not folded into `isPlausibleRun` for the
- * reason above: one bad queue item must not hide the whole run.
+ * is dropped alone.
+ *
+ * `usage`, `assumptions`, `branch` and `sessionId` are repaired only when PRESENT. Absent stays absent: a missing `usage` means the run predates cost
+ * recording, and `[]` would say it had been measured; the other three are read through `??`. Present and malformed is what threw: `foldUsage` reads each
+ * entry's `costUsd` for every row of the list, so one `null` in one item's `usage` took the whole section down and one `{}` made the run's cost `NaN`; the
+ * opened run prints both halves of an assumption, and `branch` inside its merge command, where an object is a React crash. An array keeps the members that pass
+ * the predicate the remote path holds a claim comment to; any other malformed value leaves the key absent, which is what each reader already takes for "not
+ * recorded".
+ *
+ * The rest of an item (`pid`, `worktree`, `permissionMode`, `note`, `claim`, `claimBilled`) passes through as it is, because no page prints or walks it.
+ * `test/orchestrator/orchestrator-archive.test.ts` removes each field in turn and states its answer, and `test/runs/runs-view.test.tsx` draws the page with
+ * each one malformed. Not folded into `isPlausibleRun` for the reason above: one bad queue item must not hide the whole run.
  */
 function sanitizeQueue(run: OrchestratorRun): OrchestratorRun {
   const queue: unknown[] = run.queue;
@@ -173,7 +182,7 @@ function sanitizeQueue(run: OrchestratorRun): OrchestratorRun {
     queue: queue
       .filter((item): item is OrchestratorRun['queue'][number] => isObject(item) && isString(item.id) && isString(item.stage))
       .map((item) => ({
-        ...item,
+        ...withoutMalformedOptionals(item),
         title: isString(item.title) ? item.title : item.id,
         fixLoops: isFixLoops(item.fixLoops) ? item.fixLoops : 0,
         stageAt: readStageAt(item.stageAt),
@@ -183,24 +192,57 @@ function sanitizeQueue(run: OrchestratorRun): OrchestratorRun {
   };
 }
 
+/** The present-only half of `sanitizeQueue`. Assigned in place on a copy, never rebuilt from parts, so a healthy item keeps its keys in the file's order. */
+function withoutMalformedOptionals(item: OrchestratorRun['queue'][number]): OrchestratorRun['queue'][number] {
+  const out: Record<string, unknown> = { ...item };
+  for (const [key, isMember] of [['usage', isRunSessionUsage], ['assumptions', isRunAssumption]] as const) {
+    const value = out[key];
+    if (Array.isArray(value)) out[key] = value.filter(isMember);
+    else delete out[key];
+  }
+  for (const key of ['branch', 'sessionId'] as const) {
+    if (out[key] !== null && !isString(out[key])) delete out[key];
+  }
+  return out as unknown as OrchestratorRun['queue'][number];
+}
+
+/** What an attention entry says when its own text cannot be read. A statement about the file and nothing more: the reason is lost, so none is given. */
+const NO_ATTENTION_DETAIL = 'no readable detail in the run file';
+
 /**
- * `attention`, held to the same rule (#885): the Runs list and the detail sheet both read `attention.length` and then each entry's three texts, so an entry
- * missing one is dropped and a run without the array has none. `kind` is any text, not one of the three known kinds, for the reason an unknown stage stays
- * above.
+ * `attention`, held to the same rule (#885): the Runs list and the detail sheet both read `attention.length` and then print each entry's three texts, so a run
+ * without the array has none, and an entry without a text `id` or `kind` is dropped, because it names nothing a person could look at.
+ *
+ * An entry short only of its `detail` STAYS, with `NO_ATTENTION_DETAIL` in its place. The item's stage does not always repeat what the entry says: `abort`
+ * files a `parked` entry about an item it leaves staged `dispatched` or `branched`, so dropping it would leave nothing on the page saying a person is wanted.
+ * `kind` is any text, not one of the three known kinds, for the reason an unknown stage stays above.
  */
 function sanitizeAttention(run: OrchestratorRun): OrchestratorRun {
   const attention: unknown = run.attention;
   return {
     ...run,
     attention: Array.isArray(attention)
-      ? attention.filter((a): a is OrchestratorRun['attention'][number] => isObject(a) && isString(a.id) && isString(a.kind) && isString(a.detail))
+      ? attention
+          .filter((a): a is OrchestratorRun['attention'][number] => isObject(a) && isString(a.id) && isString(a.kind))
+          .map((a) => (isString(a.detail) ? a : { ...a, detail: NO_ATTENTION_DETAIL }))
       : []
   };
 }
 
+/**
+ * The two stamps `isPlausibleRun` does not ask for. Absent, every reader copes: an unparseable `startedAt` sorts last and draws no clock, and most runs have no
+ * `unpausedAt`. But `Date.parse` converts an object to text first, and throws on one that will not convert (`{"toString": 1}`), so a stamp that is not text is
+ * removed and reads as absent (#885).
+ */
+function sanitizeStamps(run: OrchestratorRun): OrchestratorRun {
+  const out: Record<string, unknown> = { ...run };
+  for (const key of ['startedAt', 'unpausedAt'] as const) if (!isString(out[key])) delete out[key];
+  return out as unknown as OrchestratorRun;
+}
+
 /** The one repair every parsed run file goes through before a caller sees it, so the two sites that hand one back cannot repair different fields. */
 function sanitizeRun(run: OrchestratorRun): OrchestratorRun {
-  return sanitizeAttention(sanitizeQueue(sanitizeMergeFields(run)));
+  return sanitizeAttention(sanitizeQueue(sanitizeMergeFields(sanitizeStamps(run))));
 }
 
 /**

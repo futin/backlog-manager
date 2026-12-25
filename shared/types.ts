@@ -2713,12 +2713,13 @@ export interface RunQueueItem {
    *
    * OPTIONAL, and it is the first field on this interface that is: every run
    * file written before this task exists on disk right now and is served
-   * verbatim by both archive endpoints, so the client must read a missing
+   * without the key by both archive endpoints, so the client must read a missing
    * key as "this run predates the feature" rather than as an empty run. That
    * is also why it is not `[]`-defaulted anywhere on the way through — the
    * distinction between "no sessions recorded" and "recorded nothing" is the
    * one the Runs view renders (absent usage renders nothing, never `$0.00`),
-   * and a default at the seam would erase it before the view could ask.
+   * and a default at the seam would erase it before the view could ask. The
+   * server does drop a malformed entry, and the key when it is no array (#885).
    */
   usage?: RunSessionUsage[];
   /**
@@ -2736,7 +2737,7 @@ export interface RunQueueItem {
    * exactly once, in the comment.
    *
    * Optional for the reason `usage` above is: every run file already on disk
-   * predates it, and both archive endpoints serve those verbatim.
+   * predates it, and both archive endpoints leave an absent one absent.
    */
   claim?: { commentId: number };
   /**
@@ -2780,7 +2781,8 @@ export const RUN_STALE_MS = 15 * 60 * 1000;
 /**
  * The orchestrator's run-state file for one project, as written by
  * `orchestrate.mjs` (Task 3) at `~/.backlog-manager/orchestrator/<project
- * key>/run.json` and read back by the server and client unmodified — this
+ * key>/run.json`. The server hands it on with its damaged entries repaired
+ * (`sanitizeRun`, docs/subsystems/api.md) and otherwise as written — this
  * app never writes one. `status` mirrors the run file's own lifecycle, not
  * any one item's: `running` until every queued item has left the pipeline
  * (merged or otherwise), then `done`; `aborted`/`failed` record how a
@@ -2930,7 +2932,7 @@ export interface OrchestratorRun {
    *
    * A run file written before this field existed simply lacks it, and absent
    * means `park` — the mode whose behaviour those runs actually had. The
-   * archive endpoints serve run files verbatim, so tolerating that absence is
+   * archive endpoints leave the key absent, so tolerating that absence is
    * a display concern in `RunDetail`, not a migration.
    */
   questionMode: QuestionMode;
@@ -2944,7 +2946,7 @@ export interface OrchestratorRun {
    * renders it. It is declared here because the run file is a contract shared
    * with `shared/types.ts` (the tool's own key-set test asserts `init`'s
    * output against this repo's fixture), and because the archive endpoints
-   * serve run files verbatim — a field the type did not know about would be
+   * pass this field on unchecked — a field the type did not know about would be
    * dropped from nothing, but would also be invisible to anyone reading this
    * declaration to find out what a run file contains.
    *
@@ -3029,7 +3031,7 @@ export interface OrchestratorRunsPayload {
    *
    * **A separate top-level array, deliberately NOT a `status: 'starting'`
    * member of `runs` above.** `OrchestratorRun` is documented (its own
-   * comment) as a verbatim read of a file `orchestrate.mjs` wrote, and
+   * comment) as a read of a file `orchestrate.mjs` wrote, and
    * `runs` is iterated by `aggregateRuns` (client/src/lib/run-stats.ts), by
    * `ArchiveView` and by `RunsView`. A synthetic member of that array would
    * reach every one of those consumers plus every `RunStage`/`RunStatus`

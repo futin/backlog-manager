@@ -9,6 +9,7 @@ import { bandDelivery, deliveryIndex, deliveryLook, deliveryNext, deliveryShown,
 import { ignoreHolds } from '../../client/src/lib/ignored-steps';
 import { changesPhrase, reviewChangesBlock, reviewRowText } from '../../client/src/lib/review-copy';
 import { gitlabLines, gitlabTone } from '../../client/src/lib/service-status';
+import { pollAge } from '../../client/src/lib/tracker';
 import { daysAgoStamp } from '../helpers/dates';
 import type { GitlabMr, GitlabPayload, GitlabProjectView, GitlabStatus, JiraIssue } from '../../shared/types';
 
@@ -184,7 +185,10 @@ describe('a payload one field short', () => {
     return seen;
   }
 
-  /** Every derivation a surface draws from the payload, run for its throw alone: what each one says is pinned by its own suite. */
+  /**
+   * The exported derivations the surfaces draw from the payload, run for their throw alone: what each one says is pinned by its own suite. `pollAge` stands for
+   * the Delivery pane's own `stepWords`, which is private and hands it the created and merged stamps.
+   */
   function draw(payload: GitlabPayload): void {
     const index = deliveryIndex(payload);
     deliveryShown(payload);
@@ -196,6 +200,8 @@ describe('a payload one field short', () => {
     expect(gitlabLines(payload.status, now)).toEqual(expect.any(Array));
     for (const mr of payload.mrs) {
       mrRepo(mr, index);
+      pollAge(mr.createdAt, now);
+      if (mr.mergedAt !== null) pollAge(mr.mergedAt, now);
       deliveryLook(mr, now);
       deliveryNext(mr, now, undefined);
       reviewRowText(mr.review, now);
@@ -237,9 +243,9 @@ describe('a payload one field short', () => {
     draft: { reads: 'read as a truth value' },
     sourceBranch: { reads: 'compared and printed, never dereferenced' },
     targetBranch: { reads: 'a grouping key and a printed word' },
-    createdAt: { reads: 'no surface reads it' },
+    createdAt: { reads: 'parsed; an unparseable stamp draws no age under Pushed and MR open (`stepWords`)' },
     updatedAt: { reads: 'parsed; an unparseable stamp sorts last and draws no age' },
-    mergedAt: { reads: 'no surface reads it' },
+    mergedAt: { reads: 'parsed; an unparseable stamp draws no age under Merged (`stepWords`)' },
     headSha: { value: null },
     pipeline: { reads: 'a switch whose default is "open, no pipeline"' },
     keys: 'malformed',

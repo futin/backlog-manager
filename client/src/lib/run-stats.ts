@@ -150,7 +150,7 @@ export function itemStageSpans(item: Pick<RunQueueItem, 'stageAt'>): StageSpan[]
  * `status: "running"` FOREVER. `orchestrate.mjs init` refuses to overwrite
  * one, fresh or stale — recovery is `--resume`/`--abort` only, this repo's
  * own "One run per project, checked twice" invariant — and `GET
- * /api/orchestrator/archive` serves that frozen file verbatim. Since bug-29
+ * /api/orchestrator/archive` serves that frozen `status` as it is. Since bug-29
  * the live poll's merge hands it over too — `RunsView` no longer drops a
  * stale entry, because a `running` run in a long review or merge step is
  * still recording real stage stamps and the 5s poll is still delivering

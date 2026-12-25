@@ -106,9 +106,10 @@ const USAGE_NUMBERS = ['costUsd', 'turns', 'inputTokens', 'outputTokens', 'cache
 
 /**
  * The shape `orchestrate.mjs usage` writes. Every number field must be PRESENT — a finite number or `null` — because `foldUsage` tells "not measured" from
- * "measured" by `!== null`, so an absent `costUsd` (`undefined`) slipped past that test and turned the whole run's cost into `NaN` (#342).
+ * "measured" by `!== null`, so an absent `costUsd` (`undefined`) slipped past that test and turned the whole run's cost into `NaN` (#342). Exported for the
+ * same second reader as `isRunVerification` above (#885): a local file's `usage` reaches the same `foldUsage`.
  */
-function isRunSessionUsage(v: unknown): v is RunSessionUsage {
+export function isRunSessionUsage(v: unknown): v is RunSessionUsage {
   if (!isObject(v)) return false;
   if (!USAGE_KINDS.has(v.kind)) return false;
   if (v.sessionId !== null && !isString(v.sessionId)) return false;
@@ -118,6 +119,11 @@ function isRunSessionUsage(v: unknown): v is RunSessionUsage {
   if (v.loop !== undefined && !(typeof v.loop === 'number' && Number.isInteger(v.loop) && v.loop >= 0)) return false;
   if (v.peakContextTokens !== undefined && !isFiniteOrNull(v.peakContextTokens)) return false;
   return true;
+}
+
+/** The pair `orchestrate.mjs assume` writes. The run detail sheet prints both halves as text, for a local run (`sanitizeQueue`, #885) as for a remote one. */
+export function isRunAssumption(v: unknown): v is RunQueueItem['assumptions'][number] {
+  return isObject(v) && isString(v.question) && isString(v.answer);
 }
 
 /**
@@ -147,9 +153,7 @@ export function readClaimState(raw: unknown): ClaimState {
   if (isFixLoops(raw.fixLoops)) out.fixLoops = raw.fixLoops;
   if (Array.isArray(raw.verification)) out.verification = raw.verification.filter(isRunVerification);
   if (Array.isArray(raw.usage)) out.usage = raw.usage.filter(isRunSessionUsage);
-  if (Array.isArray(raw.assumptions)) {
-    out.assumptions = raw.assumptions.filter((a): a is { question: string; answer: string } => isObject(a) && isString(a.question) && isString(a.answer));
-  }
+  if (Array.isArray(raw.assumptions)) out.assumptions = raw.assumptions.filter(isRunAssumption);
   return out;
 }
 

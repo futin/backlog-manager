@@ -177,7 +177,9 @@ describe('fetchers', () => {
     await expect(fetchTicks()).rejects.toThrow('malformed /api/ticks response');
   });
 
-  const PROJECT_WITHOUT: Record<'root' | 'name' | 'lock' | 'recent', 'malformed'> = {
+  /** The keys of `T` that are not optional — so a required field added to a project row needs an answer here, as one added to `TickConfig` does above. */
+  type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+  const PROJECT_WITHOUT: Record<RequiredKeys<TickProject>, 'malformed'> = {
     root: 'malformed',
     name: 'malformed',
     lock: 'malformed',

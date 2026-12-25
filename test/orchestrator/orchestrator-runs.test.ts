@@ -275,6 +275,17 @@ describe('GET /api/orchestrator/runs', () => {
     expect(archive.body.runs.map((r: OrchestratorRun) => r.project).sort()).toEqual([healthy.project, run.project].sort());
   });
 
+  // #885: the route parses both stamps when a control request for the run is on disk, and `Date.parse` throws on an object that will not convert to text. That
+  // was a 500 for every project's run, and only while somebody was asking one of them to pause.
+  it('answers 200 for a run whose stamps will not convert to text while a pause request for it is on disk', async () => {
+    const updatedAt = new Date().toISOString();
+    writeRunFile(orchHome, fixture.project, { ...fixture, updatedAt, startedAt: { toString: 1 }, unpausedAt: { toString: 1 } });
+    writeControl(fixture.project, { kind: 'pause', project: fixture.project, runId: fixture.runId, requestedAt: updatedAt });
+    const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    // With no readable start the request cannot be shown to be newer than it, which is what an absent stamp has always answered.
+    expect(res.body.runs[0]).toMatchObject({ runId: fixture.runId, pauseRequested: false, stopRequested: false });
+  });
+
   // spec P4/P5. The two PR fields are read at the same two sites as the merge fields and degrade the same way — a reading of a run that already happened, so
   // a bad byte becomes `null` rather than a 500 — but `prUrl` is held to `isPrUrl` and not just `typeof === 'string'`, because the client renders it as an href.
   describe('prTarget and prUrl', () => {

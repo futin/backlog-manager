@@ -18,8 +18,9 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /**
  * The fields this route has always sent and a surface dereferences: the Sources row switches on `state`, reads `user === null` and then `.username`, and walks
  * the two lists; the delivery index maps each MR's `keys` and names its repo by `project`. An answer without one is no older API but a foreign or damaged one,
- * so it is a failed read, which every surface already draws. A field added after the route shipped belongs in `withOlderApiDefaults` instead, and
- * `test/gitlab/gitlab-context.test.tsx` removes each field of the payload in turn and states which of the two it is (#885).
+ * so it is a failed read, which every surface already draws. A field added after the route shipped belongs in `withOlderApiDefaults` instead — or, when its
+ * absence is itself the right answer, nowhere, as `GitlabStatus.interval` is — and `test/gitlab/gitlab-context.test.tsx` removes each field of the payload in
+ * turn and states which of the two it is (#885).
  */
 function isPayload(data: unknown): data is GitlabPayload {
   if (!isObject(data) || !isObject(data.status) || !isObject(data.jiraProjects) || !Array.isArray(data.mrs)) return false;
@@ -40,11 +41,14 @@ async function fetchGitlab(signal?: AbortSignal): Promise<GitlabPayload> {
 }
 
 /**
- * Fills every field added since the route shipped (`GitlabMr.review`, `.changes` and `.headSha`, `GitlabProjectView.repos`) where an older API leaves it out —
+ * Fills the fields added since the route shipped (`GitlabMr.review`, `.changes` and `.headSha`, `GitlabProjectView.repos`) where an older API leaves them out —
  * a client rebuilt against a stack that is not yet, or the reverse mid-`docker:sync`. `reviewState` dereferences `review` and `changesPhrase` dereferences
  * `changes`, so a missing one is not "no review" but a throw inside one MR chip that takes the whole Jira section down with it (/ui-verify, 2026-11-13; #885).
  * A missing `headSha` throws nowhere, but `samePush` asks `!== null` and would lapse every ignored pipeline step. `null` and `[]` are exactly what a current
  * API sends for "nothing read yet" and "no candidate repo", so every reader already draws them: no review word, no review button, no file count.
+ *
+ * `GitlabStatus.interval` (#548) is the one later field deliberately NOT filled: `GitlabSyncGroup` draws no card while it is absent, and any value put here
+ * would show an interval the server never named, on a control that then writes to an API without the route.
  */
 function withOlderApiDefaults(data: GitlabPayload): GitlabPayload {
   const jiraProjects: GitlabPayload['jiraProjects'] = {};
