@@ -401,6 +401,17 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     const keep = payload.runs.filter((run) => run.status === 'running' || run.status === 'paused').map((run) => run.runId);
     this.state.prune(new Set(keep));
 
+    // #878 — the `disabled` line's condition ends when spawning reads enabled, whatever the run is doing at that moment. So the flag is cleared here, for every
+    // entry that is kept, and not in `visit()`: that returns early for a fresh or a stopped run and never sees a paused one, and a switch-on during any of those
+    // would leave the next switch-off silent.
+    const spawning = this.state.spawningEnabled(config);
+    if (spawning) {
+      for (const runId of keep) {
+        const entry = this.state.entry(runId);
+        if (entry) entry.disabledLogged = false;
+      }
+    }
+
     if (running.length === 0) {
       // The `idle` event marks the TRANSITION, not the condition: a sweeper
       // that is already idle and is ticked again (a stray `tick()`, a
@@ -424,7 +435,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // off this sweep spawns nothing whatever a hold says, so the read would be a dashboard call bought for no decision, and the `disabled` line is the one a
     // person needs. What is read is handed to the state service, which is how the runs route serves it without making a dashboard call of its own
     // (`orchestrator/` cannot inject this `agents/` service).
-    const holds = this.state.spawningEnabled(config) ? await SweepHolds.start(this.usageHold, this.state, Date.now()) : null;
+    const holds = spawning ? await SweepHolds.start(this.usageHold, this.state, Date.now()) : null;
     if (holds === null) this.state.setHeldRuns([]);
 
     for (const run of running) {
@@ -566,9 +577,6 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    counters cannot be one), and so one re-entry: raising the field
     //    revives a stalled run exactly as it revives an exhausted one.
     const enabled = this.state.spawningEnabled(config);
-    // #878 — the `disabled` line's condition ends here, before the branch rather than past it like the other two guards: a run that is exhausted or stalled
-    // never gets past the branch, and switching the watchdog off again is news for it as well.
-    if (enabled) entry.disabledLogged = false;
     const exhausted = watchdogExhausted(entry.attempts, config.maxAttempts);
     const failing = watchdogFailing(entry.consecutiveFailures, config.maxAttempts);
     if (watchdogStoodDown({ enabled, exhausted, failing })) {

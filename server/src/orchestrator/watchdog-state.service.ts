@@ -154,7 +154,7 @@ export interface WatchdogEntry {
    * fact the strip has to be able to say.
    */
   stalledLogged: boolean;
-  /** The once-per-condition guard for the `disabled` line, cleared by any crashed sweep that reads spawning as enabled, a stood-down run's included (#878). */
+  /** The once-per-condition guard for the `disabled` line, cleared by any sweep that reads spawning as enabled, whether the run is crashed, fresh or paused (#878). */
   disabledLogged: boolean;
   /**
    * bug-39 — the once-per-condition guard for the `stopped` line, exactly

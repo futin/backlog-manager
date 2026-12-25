@@ -139,7 +139,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `exhausted` (whose line would read "exhausted after 0 attempts"). `consecutiveFailures` is zeroed by anything proving the refusals are over: a spawn that
   started a session, the run heartbeating again (on the `fresh` branch itself, NOT inside the `recovered` guard, which needs a spawn that started a
   session), and `noteBoardResume`. The `fresh` branch ends the whole crash (#878): `lastError`, `heldLogged` and `heldResumePending` go too, and `recovered` is
-  logged once per spawn that worked, behind `awaitingRecovery`. `disabledLogged` clears wherever spawning reads enabled; `stoppedLogged` never does.
+  logged once per spawn that worked, behind `awaitingRecovery`. `disabledLogged` clears in `sweep()`, not `visit()`, for every
+  kept entry (fresh and paused runs too) when spawning reads enabled; `stoppedLogged` never does.
   Raising "Give up after" revives a stalled run exactly as it revives an exhausted one. A usage-limit hold (#628) is the rung after the
   stand-down ladder and before grace: `sweep()` builds one `SweepHolds`, only when a run is running and `spawningEnabled`, which reads
   `UsageHoldService.current()` once per Claude ACCOUNT and stores each meter half in `WatchdogStateService.setMeterHold` for the runs route (fresh for

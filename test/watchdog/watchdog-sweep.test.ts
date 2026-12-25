@@ -1215,11 +1215,12 @@ describe('watchdog sweeper', () => {
       awaitingRecovery: false,
       heldLogged: false,
       heldResumePending: false,
-      // Conditions a heartbeat does not end: the cap is still spent, the switch still off, the stop still asked for. `stalledLogged` is cleared by the ladder,
+      // Over because this sweep reads the switch as on, not because of the heartbeat.
+      disabledLogged: false,
+      // Conditions a heartbeat does not end: the cap is still spent, the stop still asked for. `stalledLogged` is cleared by the ladder,
       // on the first crashed sweep that is not standing down.
       exhaustedLogged: true,
       stalledLogged: true,
-      disabledLogged: true,
       stoppedLogged: true
     });
   });
@@ -1254,6 +1255,35 @@ describe('watchdog sweeper', () => {
     await svc().tick();
     expect(kinds('exhausted')).toHaveLength(1);
     await writeConfig({ enabled: false });
+    await svc().tick();
+
+    expect(kinds('disabled')).toHaveLength(2);
+  });
+
+  it.each([
+    ['fresh', () => freshRun(projectPath)],
+    ['paused', () => crashedRun(projectPath, { status: 'paused' })]
+  ])('logs disabled again when the switch was on only while the run was %s', async (_state, between) => {
+    stubDashboard();
+    await createApp();
+
+    await writeConfig({ enabled: false });
+    writeRun(crashedRun(projectPath));
+    await svc().tick();
+    expect(kinds('disabled')).toHaveLength(1);
+    // Still off: coming back is not a switch-on, so the same outage of the watchdog stays one line.
+    writeRun(between());
+    await svc().tick();
+    writeRun(crashedRun(projectPath));
+    await svc().tick();
+    expect(kinds('disabled')).toHaveLength(1);
+
+    writeRun(between());
+    await writeConfig({ enabled: true });
+    await svc().tick();
+    await writeConfig({ enabled: false });
+    await svc().tick();
+    writeRun(crashedRun(projectPath));
     await svc().tick();
 
     expect(kinds('disabled')).toHaveLength(2);
