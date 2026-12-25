@@ -674,7 +674,8 @@ timer and re-arms at 15 s. For each live link with a session id: a `working` or 
 first such tick at any age, and so does no row once the link is older than `JIRA_LIVE_GRACE_MS` (2 min) — the grace covers absence only, so the Run gate opens
 the tick the row first reads Quiet — and the link ends — `idle`, or `gone` when the list has no row — once the mark is `JIRA_QUIET_MS`
 (2 min) old. A list of 50 rows is full and proves nothing about an absent session, which stays live for the 8-hour backstop. An ended link whose row is
-`working` or `question` again is re-attached on its own entry. One `setTimeout`, armed after `confirm` and at boot and pending only while some link is live or
+`working` or `question` again is re-attached on its own entry, unless the row is `stopping` or the link ended after the list read began — a Stop that landed
+during the read, which the next tick judges on new rows. One `setTimeout`, armed after `confirm` and at boot and pending only while some link is live or
 Setup maps a repo; an unreadable list (`markUnreachable`) or agents off leaves the store as it was. Its comment holds the long form.
 
 ### The client half of Run (phase 5b)
