@@ -9,11 +9,15 @@ import { ItemsModule } from '../../server/src/items/items.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { deriveRemoteRuns } from '../../server/src/orchestrator/remote-runs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import type { RegistryService } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { RECONCILE_GRACE_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { renderClaim } from '../../server/src/tracker/claim';
+import { parseClaim, renderClaim } from '../../server/src/tracker/claim';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
+import { ISSUE_COMMENTS_READ, listServer } from '../helpers/github-lists';
+import type { ListServer } from '../helpers/github-lists';
+import { fakeSyncStore } from '../helpers/tracker-sync';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
@@ -334,5 +338,80 @@ describe('the repo-wide stream', () => {
     await sweep();
     const reads = gh.calls.filter((c) => c.url.includes('/issues/comments?'));
     expect(reads.at(-1)?.url).not.toContain(encodeURIComponent('2099-01-01T00:00:00Z'));
+  });
+});
+
+/** #876: page 1's ETag of a long comment list, and a reconcile answer that is older than a write of this server. Driven through `listServer`, whose ETag covers
+ *  one page as GitHub's is assumed to; `FakeGithub`'s digests the whole list, which is the very thing these cases cannot assume. */
+describe('a long comment list and a late reconcile answer (#876)', () => {
+  const OLD = '2026-09-22T20:00:00Z';
+  const row = (id: number, body: string, updated = OLD): Record<string, unknown> => ({
+    id,
+    issue_url: `https://api.github.com/repos/${FAKE_REPO}/issues/5`,
+    html_url: `https://github.com/${FAKE_REPO}/issues/5#issuecomment-${id}`,
+    created_at: OLD,
+    updated_at: updated,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    body
+  });
+  const released = { at: OLD, reason: 'done', by: 'mac-driver' };
+
+  function over(lists: ListServer): TrackerPollerService {
+    const registry = { load: () => ({ projects: [{ name: 'gamma', path: trackerPath, createdAt: OLD }] }) } as unknown as RegistryService;
+    return new TrackerPollerService(registry, new GithubClient(lists.fetch), fakeSyncStore().repo);
+  }
+  const ids = (p: TrackerPollerService): number[] => [...p.comments(FAKE_REPO)].map((c) => c.id).sort((a, b) => a - b);
+
+  it('an issue with 101 comments: a comment the repo-wide read cached is still there after the reconcile', async () => {
+    const lists = listServer();
+    const rows = [row(1000, renderClaim(record())), ...Array.from({ length: 100 }, (_, i) => row(1001 + i, 'talk'))];
+    lists.repoComments = [...rows] as never;
+    lists.issueComments = [...rows] as never;
+    const p = over(lists);
+    await p.tick();
+    expect(ids(p)).toHaveLength(101);
+
+    // Well past the grace, so only the list itself can say it exists; page 1 of that list has not changed.
+    const late = row(1200, 'parked question', '2026-09-22T20:30:00Z');
+    lists.repoComments.push(late as never);
+    lists.issueComments.push(late as never);
+    await p.tick();
+    expect(ids(p)).toContain(1200);
+    p.disarm();
+  });
+
+  it.each([
+    ['a newer stamp', '2026-09-22T20:30:00Z'],
+    ['the same stamp', OLD]
+  ])('a claim released while the reconcile read was out stays released: %s', async (_name, updated) => {
+    const lists = listServer();
+    lists.repoComments = [row(1000, renderClaim(record()))] as never;
+    lists.issueComments = [row(1000, renderClaim(record()))] as never;
+    const p = over(lists);
+    const { reached, release } = lists.hold(ISSUE_COMMENTS_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbComment(FAKE_REPO, row(1000, renderClaim(record({ released })), updated) as never);
+    release();
+    await tick;
+    const [claim] = [...p.comments(FAKE_REPO)];
+    expect(parseClaim(claim, p.writerLookup(FAKE_REPO))?.released).toEqual(released);
+    p.disarm();
+  });
+
+  it('a claim deleted while the reconcile read was out is not put back', async () => {
+    const lists = listServer();
+    lists.repoComments = [row(1000, renderClaim(record())), row(1001, renderClaim(record({ session: 'loser' })))] as never;
+    lists.issueComments = [...lists.repoComments];
+    const p = over(lists);
+    const { reached, release } = lists.hold(ISSUE_COMMENTS_READ);
+    const tick = p.tick();
+    await reached;
+    p.forgetComment(FAKE_REPO, 1001);
+    release();
+    await tick;
+    expect(ids(p)).toEqual([1000]);
+    p.disarm();
   });
 });

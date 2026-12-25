@@ -4111,9 +4111,9 @@ followed `Link` and the comments read did not, so a claim past the first page wa
 clocks, but not the fact that each stream's listing is eventually consistent. On 2026-09-29 another machine's groom promoted brickwright#22 into #28 and
 closed #22 eighteen seconds later; one poll here got #22's close and #27 but not #28 yet, the mark moved to #22's stamp, and every later `since` excluded #28 —
 the board lacked it for hours while #27 and #29 on either side of it showed, and only a restart's full read would have brought it back. The overlap
-re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request is a function of the mark
-alone, never of the clock, a quiet repo re-sends the same URL and its ETag still earns a `304`. The mark itself stays the newest stamp the list returned; only
-the request moves back.
+re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request stays the same while the mark
+does, a quiet repo re-sends the same URL and its ETag still earns a `304` — as long as those minutes fit one page; the longer case is under #876 below. The
+mark itself stays the newest stamp the list returned; only the request moves back.
 
 **A `200` whose body cannot be read is a failed read, and its ETag is never kept (#865).** Both streams used to store the ETag before a row was read and to take
 an unreadable page as an empty one. The mark had not moved, so the next tick sent the same URL with that ETag, got a `304`, and a cold board stayed empty with
@@ -4132,6 +4132,26 @@ alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke 
 
 `test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
 is absorbed.
+
+**An ETag is kept only for a list that fits one page with room left on it (#876).** GitHub's ETag covers the page it came with. Page 1's was stored for the
+whole list, so while page 1 stood still a `304` hid every change on page 2; a page of exactly 100 rows has the same hole, because row 101 lands on a page the
+ETag never covered. All three list reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is then read in full. PR rows
+move the issues mark for the same reason a full page matters: they come back in the issues list, and a hundred of them newer than the newest issue made every
+tick read the same full page again.
+
+Moving the mark is not enough when a hundred rows or more changed within the overlap of each other, as a bulk relabel or an import does: the overlap brings
+them all back, a list that long has no ETag, and with nothing else changing the mark never moves, so every tick paid for the whole list, about 480 requests an
+hour per stream at 15 s. So the overlap is dropped once it has done its work (`heldMark`): when such a list is read in full five minutes or more after its mark
+was first held, a lagging row would have appeared, and later reads ask from one second past the mark, the first stamp not yet read. Not from the mark itself,
+because `since` is inclusive and a bulk edit can put every row under one stamp. The five minutes run on this machine's clock from when it first held the mark,
+not from GitHub's stamp, so clock skew cannot shorten them. A burst therefore costs full reads for about five minutes, then `304`s; the next change moves the
+mark and brings the overlap back.
+
+**An answer sent for before a write never undoes that write (#876).** Reads and this server's own writes share the maps, and an answer already on its way
+when a claim, a move or a delete landed used to be put in over it: a held item drew as free, or a deleted claim came back, until something else changed.
+`upsertNewer` compares GitHub's `updated_at` first, and on a tie, which is common because the stamp is whole seconds, keeps a copy written here after the
+request was sent. The order comes from a counter rather than the clock, since two events in one millisecond, or a clock stepped back, have no order there.
+Only the PR index compares the stamp alone: nothing here writes a PR row.
 
 **A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
 cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was

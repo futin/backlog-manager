@@ -189,7 +189,7 @@ its repo joins a running sweep only when that sweep syncs the repo (`sweepRun`),
 floored on that repo's own last sync (`lastSyncAt`), never on the last sweep's end — a sweep that skipped the repo as not due used to answer it `done` with
 nothing read (#712); then
 `PullRequestsService.refreshNow` re-reads those repos' PR lists — an unnamed press each only past `PR_TTL_MS`, a press naming its repo that one at once,
-inside its TTL, through the same `dueAt` an update-branch uses, unless a read has started since the press (#505) — and the route answers the
+inside its TTL, through the same list of due times (`dueAt`) an update-branch adds to, unless a read has started since the press (#505) — and the route answers the
 `GET /api/trackers` payload. 400 for a
 `repo` that fails `isRepo`, 409 `{ error: 'GitHub is not being polled' }` with nothing armed, 404 for a repo no registered GitHub project is connected to,
 429 `{ error: 'rate limited', retryAt }` for a named repo still asleep (the later of its two sleeps); a 401, a 5xx or a transport failure inside the sweep is
@@ -218,7 +218,7 @@ below); the stamp's grammar and its privacy rule are in [skills.md](skills.md#th
   whose path ends at that field — then each refused row's `checks` is `unknown` (never `none`: the commit may well have checks) and GitHub's sentence is
   `checksDetail`, set or cleared by every successful list read; any other error, or that one beside another, fails the read as before. A refused row's
   checks are then read over REST from what a fine-grained token CAN be granted — `Actions: Read-only` and `Commit statuses: Read-only` — by
-  `PullRequestsService.checksFromActions` (the first refused row alone, then the rest up to `ACTIONS_CONCURRENCY` at a time, a limit met mid-way stopping every row not yet sent): the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
+  `PullRequestsService.checksFromActions` (the first refused row alone, then the rest up to `ACTIONS_CONCURRENCY` at a time, a limit, a missing permission, a timed-out request or 20 s since the start stopping every row not yet sent, #876): the head's workflow runs, the jobs of the newest run per (workflow, event), and its combined status, tallied by
   `actionsChecks` in `latestChecks`' terms; it spends the `rest` pool and keeps its sleeps, a head with nothing on it stays `unknown` (another app's checks
   are invisible there), and `checksDetail` clears once every refused row was answered (lookout, 2026-12-04). Each head's last answer is memoised per repo
   (#709, ETag-conditional reads — [tracker.md](../../.claude/rules/tracker.md)), so a head nothing happened to answers two `304`s. Until 2026-11-02 the

@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
 import { claimsByIssue, writerLogins, type WriterLookup } from './claim';
-import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
+import { GithubClient, LIST_PAGE_SIZE, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
 import { TrackerSyncRepository } from './tracker-sync.repository';
@@ -127,8 +127,11 @@ export const RECONCILE_GRACE_MS = 10_000;
  * do the same: `absorbIssue` moves no mark (#852).
  *
  * Asking from `mark - overlap` re-reads the last few minutes on every tick, which costs nothing the cache notices: it upserts by number (and comments by
- * id), and the URL stays the same while the mark does, so a quiet repo still answers `304` to the ETag. Five minutes is far past any replication lag seen,
- * and the mark itself is still the newest stamp the list returned — only the REQUEST moves back.
+ * id), and the URL stays the same while the mark does, so a quiet repo whose last few minutes fit one page still answers `304` to the ETag. Five minutes is
+ * far past any replication lag seen, and the mark itself is still the newest stamp the list returned — only the REQUEST moves back.
+ *
+ * A hundred rows or more inside the overlap have no ETag to send (`wholeListEtag`), so they are read in full, and billed, at every sync — but only until the
+ * mark has been held this long, when `heldMark` drops the overlap for that mark (#876).
  */
 export const SINCE_OVERLAP_MS = 5 * 60_000;
 
@@ -167,9 +170,9 @@ export const PULL_BASE_RETRY_MS = WRITER_RETRY_MS;
 /**
  * Whether a request refused at `refusedAt` is still held off: the one home of the rule that a request the poller makes beside its two list reads is not
  * repeated every 15 seconds while it is being refused (#595, #867). `null` or `undefined` — never refused — is not held off. The viewer read keeps its own
- * pace (`IDENTITY_RETRY_MS`), because it is per token rather than per repo.
+ * pace (`IDENTITY_RETRY_MS`), because it is per token rather than per repo. Exported for the PR cache's `ACTIONS_RETRY_MS`, the same rule (#876).
  */
-function heldOff(refusedAt: number | null | undefined, holdMs: number, now: number): boolean {
+export function heldOff(refusedAt: number | null | undefined, holdMs: number, now: number): boolean {
   return refusedAt !== null && refusedAt !== undefined && now - refusedAt < holdMs;
 }
 
@@ -187,12 +190,45 @@ export function permissionVerdict(res: GithubResponse<{ permission?: string }>):
   return permission === 'admin' || permission === 'write' || permission === 'maintain';
 }
 
-/** The `since` one incremental read sends for a stored mark: `null` (a first, full read) stays `null`, anything else is moved back by the overlap. A mark
- *  that does not parse is sent as-is rather than dropped, so a surprise from GitHub degrades to the old behaviour instead of to a full re-read per tick. */
-export function sinceFor(mark: string | null): string | null {
+/** How long one stream has stood at one mark, and whether everything up to it is known to be read — see `heldMark`. */
+interface HeldMark {
+  mark: string;
+  /** This machine's clock when a finished read first left the stream at `mark`. */
+  heldSince: number;
+  settled: boolean;
+}
+
+/**
+ * What one stream knows about its mark after a read that reached the list's last page (#876). `askedAt` is this machine's clock when the read was sent, `whole`
+ * whether the list was one an ETag can speak for (`wholeListEtag`).
+ *
+ * The mark SETTLES when a list too long for an ETag is read in full `SINCE_OVERLAP_MS` or more after the mark was first held: any row the listing was still
+ * missing has shown up by then, so the overlap has done its work. Without this, 150 issues relabelled at once were two billed requests per tick for as long as
+ * nothing else changed. A list an ETag covers never settles: its re-read is a free `304`, and there is nothing to save.
+ *
+ * Both times are this machine's own, never GitHub's stamp against our clock: a clock a few minutes ahead would otherwise drop the overlap while a row was
+ * still lagging, and that row would stay missing until a restart. A mark that moves starts over, with the overlap back.
+ */
+function heldMark(prior: HeldMark | null, mark: string | null, askedAt: number, whole: boolean): HeldMark | null {
+  if (mark === null) return null;
+  if (prior === null || prior.mark !== mark) return { mark, heldSince: Date.now(), settled: false };
+  if (prior.settled || whole || askedAt - prior.heldSince < SINCE_OVERLAP_MS) return prior;
+  return { ...prior, settled: true };
+}
+
+/**
+ * The `since` one incremental read sends for a stored mark: `null` (a first, full read) stays `null`, a mark that has settled (`heldMark`) is asked from one
+ * second past itself, anything else is moved back by the overlap. One second is the resolution of GitHub's stamps and `since` is inclusive, so that is the
+ * first moment a change can carry that has not been read; asking from the mark itself would bring back every row that shares its stamp, which after a bulk
+ * edit can be the whole list. A mark that does not parse is sent as-is rather than dropped, so a surprise from GitHub degrades to the old behaviour instead
+ * of to a full re-read per tick.
+ */
+export function sinceFor(mark: string | null, held: HeldMark | null = null): string | null {
   if (mark === null) return null;
   const at = Date.parse(mark);
-  return Number.isNaN(at) ? mark : new Date(at - SINCE_OVERLAP_MS).toISOString();
+  if (Number.isNaN(at)) return mark;
+  const settled = held !== null && held.settled && held.mark === mark;
+  return new Date(settled ? at + 1000 : at - SINCE_OVERLAP_MS).toISOString();
 }
 
 /**
@@ -213,6 +249,50 @@ export function keepsBody(body: string | null | undefined): boolean {
  *  `issue_url`, `created_at` and the id are what the per-issue reconcile and `commentsHwm` run on, and the login is what `writerLogins` reads. */
 function cachedComment(comment: GithubComment): GithubComment {
   return keepsBody(comment.body) ? comment : { ...comment, body: '' };
+}
+
+/**
+ * The ETag a later sync may send for this list, given the list's FIRST page: that page's own when it was the whole list and had room left on it, else `null`
+ * (#876). An ETag speaks for the page it came with, and a `304` to it is read as "the whole list is as it was" — which page 1 cannot say about a page 2, nor a
+ * full page 1 about the page that starts with the next row. A longer list is therefore read in full at the next sync. For the two repo-wide lists that ends:
+ * the mark moves past what was read, and when a hundred rows or more changed so close together that the overlap still brings them all back, `heldMark` drops
+ * the overlap once the mark has stood for `SINCE_OVERLAP_MS`. The one place an ETag is taken off a list answer (`test/guards/poller-cache-writes.test.ts`).
+ */
+function wholeListEtag(first: GithubResponse<unknown[]>): string | null {
+  return first.next === null && Array.isArray(first.data) && first.data.length < LIST_PAGE_SIZE ? first.etag : null;
+}
+
+/**
+ * Put one row GitHub answered into a cache, unless the cache already holds something newer (#876). `sentAt` is when the request was sent and `writes` when a
+ * write of this server last touched each key (both `TrackerPollerService.moment` numbers): an answer is GitHub's state from when it was asked, so one that was
+ * in flight across a write carries the state from before it, and storing it put a closed issue back on the board as open until the next sync.
+ *
+ * The copy with the newer `updated_at` stays. GitHub's stamps have one-second resolution, so two copies with EQUAL stamps are ordered by when they were asked
+ * for: the cached one stays when a write put it there after this request was sent. A key such a write REMOVED (`forgetComment`) is not put back whatever the
+ * stamp, because the answer cannot know about the removal. A write goes through here as well, with the present moment, so nothing is ever "since" it.
+ *
+ * The one place a row enters `issues`, `comments` or `pulls` (`test/guards/poller-cache-writes.test.ts`).
+ */
+function upsertNewer<T>(
+  cache: Map<number, T>,
+  key: number,
+  incoming: T,
+  stampOf: (row: T) => unknown,
+  sentAt: number,
+  writes?: ReadonlyMap<number, number>
+): void {
+  const writtenSince = (writes?.get(key) ?? 0) > sentAt;
+  const cached = cache.get(key);
+  if (cached === undefined) {
+    if (!writtenSince) cache.set(key, incoming);
+    return;
+  }
+  const held = stampOf(cached);
+  const got = stampOf(incoming);
+  const comparable = typeof held === 'string' && typeof got === 'string';
+  if (comparable && held > got) return;
+  if (writtenSince && !(comparable && got > held)) return;
+  cache.set(key, incoming);
 }
 
 /** How many stamps `RepoState.bodyStamps` keeps per issue (bug #234). A groom's read-to-write window spans its own claim writes plus whatever else touches
@@ -250,6 +330,8 @@ interface PullEntry {
   mergedAt: string | null;
   /** The row's `closed_at` (falling back to `mergedAt`) — `null` while open. Orders the referencing PRs so the LATEST one closed decides (`decidingPull`). */
   closedAt: string | null;
+  /** The row's `updated_at`, so an older copy never replaces a newer one (`upsertNewer`). */
+  updatedAt: string;
   /** `pullRefs(body)`: the issues this PR says it is for. */
   refs: readonly number[];
 }
@@ -383,7 +465,14 @@ interface RepoState {
    *  loser THIS process deleted, and the per-issue reconcile in `syncRepo`,
    *  for every other machine's (bug-55). */
   comments: Map<number, GithubComment>;
-  /** The newest issue `updated_at` the repo-wide LIST read has returned, sent (less the overlap) as the next ISSUES poll's `since`. `null` before the first
+  /**
+   * When a write of this server last touched each issue and each comment — a `TrackerPollerService.moment` number, a deleted comment's removal included. What
+   * tells `upsertNewer` that an answer was asked for before the write the cache already holds (#876). Emptied once a sync has absorbed its last list answer:
+   * syncs of a repo run one after another, so no answer older than that is still to come, and the maps never outgrow one sync's writes.
+   */
+  issueWrites: Map<number, number>;
+  commentWrites: Map<number, number>;
+  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
    *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
    *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
@@ -406,12 +495,16 @@ interface RepoState {
    * this one moves only from what the comments responses themselves return.
    */
   commentsHwm: string | null;
+  /** How long each stream has stood at its mark, which is what lets a long list drop the overlap (`heldMark`, #876). Set only by a read that reached the
+   *  list's last page; `null` before the first. */
+  issuesHeld: HeldMark | null;
+  commentsHeld: HeldMark | null;
   issuesEtag: string | null;
   commentsEtag: string | null;
   /**
    * The per-issue reconcile's memory (bug-55): for each issue it re-checked on
-   * the last tick, the ETag of that issue's comment list and the ids the list
-   * held. The ids are what make a `304` usable rather than merely cheap — it
+   * the last tick, the ETag of that issue's comment list (`null` for a list of
+   * more than one page, `wholeListEtag`) and the ids the list held. The ids are what make a `304` usable rather than merely cheap — it
    * means "the list is still exactly THIS", so the reconcile runs against the
    * remembered list instead of being skipped, and a comment the cache gained
    * from elsewhere since (a grace-kept one, or one the repo-wide read caught
@@ -448,7 +541,9 @@ interface RepoState {
   /**
    * The PRs the issues endpoint returned, by number — a slim index, never a second copy of the rows (#411). The issues read has always carried every PR in
    * the repo and `absorbIssues` dropped them; this keeps three facts from each so the `in-review` label can be lifted by derivation once the work it guards
-   * has landed. Upserted like `issues`, so `since`'s inclusive re-send moves an entry from open to merged; the hwm rule is untouched (a PR moves no mark).
+   * has landed. Upserted like `issues`, so `since`'s inclusive re-send moves an entry from open to merged; a PR row moves `hwm` as an
+   * issue row does (#876): the list is oldest first, so a mark moved by a row never passes one that was not read, and a repo whose newest hundred rows are PRs
+   * would otherwise ask for all of them again at every sync.
    */
   pulls: Map<number, PullEntry>;
   /**
@@ -517,6 +612,17 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private sweepRun: ReadonlySet<string> | null = null;
 
   private readonly repos = new Map<string, RepoState>();
+
+  /** The last `moment` handed out. */
+  private lastMoment = 0;
+
+  /**
+   * The next number of a count that orders this server's list requests and its writes — what `upsertNewer` compares (#876). A count and not a clock reading:
+   * a request and a write in one millisecond must still have an order, and a wall clock stepped back must not make a write look older than the read before it.
+   */
+  private moment(): number {
+    return ++this.lastMoment;
+  }
 
   /**
    * The authenticated login, for the Sources card's GitHub row, and the
@@ -911,13 +1017,18 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * The high-water mark is deliberately NOT moved, on a cold repo or a warm one (#852). The mark says the LIST has been read up to there, and one written
    * issue proves nothing about the others. The next read asks from the old mark, returns this issue with whatever else changed, and the upsert absorbs it.
    *
+   * The moment is remembered, so a list answer that was already in flight when this write landed does not put the older copy back (`upsertNewer`, #876).
+   *
    * `polledAt` is deliberately NOT moved: nothing was polled. The board's age
    * line answers "when did we last read this repo", and a write is not a read —
    * moving it would report a freshness the other 99 issues in the cache do not
    * have.
    */
   absorbIssue(repo: string, issue: GithubIssue): void {
-    this.storeIssues(this.stateOf(repo), [issue]);
+    const state = this.stateOf(repo);
+    const at = this.moment();
+    this.storeIssues(state, [issue], at);
+    state.issueWrites.set(issue.number, at);
   }
 
   /**
@@ -935,9 +1046,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   /** The comment half of the same absorption: a claim this process just posted
    *  or edited is in the cache before the request that made it returns, so the
    *  next board read maps the item as claimed. Keyed by comment id, so an edit
-   *  replaces rather than duplicates — the same upsert `syncRepo` does. */
+   *  replaces rather than duplicates — the same upsert `syncRepo` does, and
+   *  remembered as `absorbIssue` remembers its write. */
   absorbComment(repo: string, comment: GithubComment): void {
-    this.stateOf(repo).comments.set(comment.id, cachedComment(comment));
+    const state = this.stateOf(repo);
+    const at = this.moment();
+    this.storeComment(state, comment, at);
+    state.commentWrites.set(comment.id, at);
   }
 
   /**
@@ -952,10 +1067,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * (bug-55) — so this is no longer the only thing standing between a deleted
    * claim and a permanent ghost. It stays as the zero-latency path for the
    * deletion this process made itself: the next board read is right at once,
-   * not after the next poll.
+   * not after the next poll. The removal is remembered like a write, so a list
+   * sent before it does not bring the comment back (#876).
    */
   forgetComment(repo: string, commentId: number): void {
-    this.repos.get(repo)?.comments.delete(commentId);
+    const state = this.repos.get(repo);
+    if (state === undefined) return;
+    state.comments.delete(commentId);
+    state.commentWrites.set(commentId, this.moment());
   }
 
   /**
@@ -1147,8 +1266,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         issues: new Map(),
         bodyStamps: new Map(),
         comments: new Map(),
+        issueWrites: new Map(),
+        commentWrites: new Map(),
         hwm: null,
         commentsHwm: null,
+        issuesHeld: null,
+        commentsHeld: null,
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
@@ -1195,7 +1318,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // `syncing…`, not an empty board, because `sweep()` puts every repo of the run in `owed` first. Declined: cold-syncing repos concurrently (GitHub's REST
     // guidance is one token's requests in series, and a secondary limit sleeps every repo) and a page cap (it breaks the Done column and the claim-counter
     // seeding #712 protects). The one way out left is a cache that survives a restart — a separate project, with no backlog item filed for it here.
-    const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm), etag: state.issuesEtag });
+    let sentAt = this.moment();
+    let askedAt = Date.now();
+    const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm, state.issuesHeld), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 
     if (first.status === 304) {
@@ -1217,21 +1342,23 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       state.detail = null;
     } else if (first.status === 200) {
       let page = first;
-      // The first page's ETag is the one worth keeping: it belongs to the URL
-      // this poller will re-request next tick. A later page's ETag names a URL
-      // nobody asks for twice. Stored after the LAST page is absorbed (#865):
+      // Only the first page's ETag could be worth keeping, since a later
+      // page's names a URL nobody asks for twice — and it is kept only when
+      // that page was the whole list (`wholeListEtag`, #876). Stored after the LAST page is absorbed (#865):
       // a sync that fails part-way returns above it, so the ETag stays the one
       // from the last sync whose every row this cache holds.
       for (;;) {
-        this.absorbIssues(state, page.data ?? []);
+        this.absorbIssues(state, page.data ?? [], sentAt);
         pages++;
         if (page.next === null) break;
+        sentAt = this.moment();
         const nextPage = await this.client.page<GithubIssue[]>(page.next, { token });
         if (this.handleFailure(state, nextPage)) return;
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
-      state.issuesEtag = first.etag;
+      state.issuesEtag = wholeListEtag(first);
+      if (page.next === null) state.issuesHeld = heldMark(state.issuesHeld, state.hwm, askedAt, state.issuesEtag !== null);
       state.polledAt = new Date().toISOString();
       state.access = 'ok';
       state.detail = null;
@@ -1257,20 +1384,24 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // more than a hundred comments newer than the mark would otherwise land
     // only its first page, and the claim the CLI needs is as likely to be on
     // the second as on the first.
-    const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm), etag: state.commentsEtag });
+    sentAt = this.moment();
+    askedAt = Date.now();
+    const comments = await this.client.comments(repo, { token, since: sinceFor(state.commentsHwm, state.commentsHeld), etag: state.commentsEtag });
     if (this.handleFailure(state, comments)) return;
     if (comments.status === 200) {
       let page = comments;
       for (;;) {
-        this.absorbComments(state, page.data ?? []);
+        this.absorbComments(state, page.data ?? [], sentAt);
         if (page.next === null) break;
+        sentAt = this.moment();
         const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
         if (this.handleFailure(state, nextPage)) return;
         if (nextPage.status !== 200) break;
         page = nextPage;
       }
-      // After the last page, as the issues ETag is.
-      state.commentsEtag = comments.etag;
+      // After the last page, and only for a one-page list, as the issues ETag is.
+      state.commentsEtag = wholeListEtag(comments);
+      if (page.next === null) state.commentsHeld = heldMark(state.commentsHeld, state.commentsHwm, askedAt, state.commentsEtag !== null);
     }
 
     // The permission verdicts the trust rule needs (#595), before the reconcile, which picks the issues to re-read from the claims that parse — and a
@@ -1283,6 +1414,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // been recorded as this repo's `access` — and a rate-limited repo must not
     // go on to spend requests on labels either.
     if (!(await this.reconcileClaimedIssues(repo, token, state))) return;
+
+    // Every list answer of this sync is in, so no copy older than a remembered write can still arrive — see `RepoState.issueWrites`.
+    state.issueWrites.clear();
+    state.commentWrites.clear();
 
     // After the reconcile, for the same reason: `false` here means a limit, recorded as `access`, and a limited repo must not spend requests on labels either.
     // Any other failed PR read is that PR's alone (#421), so the labels below are still reached.
@@ -1310,7 +1445,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * **Cost.** Only issues with an unreleased claim are asked about, so a repo
    * with nothing running costs zero extra requests, and each re-check is
    * conditional on the last one's ETag, so a quiet held issue is a `304` —
-   * which GitHub does not count against the hourly budget. The spec's
+   * which GitHub does not count against the hourly budget. An issue with a
+   * hundred comments or more has no ETag to send (`wholeListEtag`, #876) and is
+   * read in full each tick while it is held: page 1 answering `304` said
+   * nothing about the newest comments, which are on the last page, and the
+   * remembered ids then deleted them from the cache. The spec's
    * two-requests-per-tick arithmetic (`TRACKER_POLL_MS`) is therefore unchanged
    * for everything but the budget-free `304`s and the tick after a claim moves.
    *
@@ -1320,8 +1459,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * is eventually consistent, and a claim this process absorbed a second ago
    * may not be in a list made now.
    *
-   * **Upsert without the mark.** Every listed comment is written into the
-   * cache, as `absorbComments` does, but `commentsHwm` is NOT moved: it belongs
+   * **Upsert without the mark.** Every listed comment goes through the cache's
+   * one upsert, as `absorbComments`' do, so a claim released or deleted here
+   * while this read was out stays that way (#876); but `commentsHwm` is NOT moved: it belongs
    * to the repo-wide stream alone, and the task-46 incident that field's doc
    * describes is exactly what a mark shared between two streams re-opens.
    *
@@ -1345,10 +1485,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
     for (const number of claimed) {
       const prior = state.issueChecks.get(number);
-      const sentAt = Date.now();
+      const askedAtMs = Date.now();
+      let sentAt = this.moment();
       const first = await this.client.issueComments(repo, number, { token, etag: prior?.etag ?? null });
 
-      let listed: GithubComment[] = [];
+      // Each comment with the moment its own page was asked for.
+      const listed: { comment: GithubComment; sentAt: number }[] = [];
       let check: { etag: string | null; ids: ReadonlySet<number> };
       if (first.status === 304) {
         // An ETag is only ever sent from a remembered check, so `prior` is
@@ -1365,8 +1507,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         let page = first;
         let complete = true;
         for (;;) {
-          if (Array.isArray(page.data)) listed.push(...page.data);
+          for (const comment of Array.isArray(page.data) ? page.data : []) if (typeof comment?.id === 'number') listed.push({ comment, sentAt });
           if (page.next === null) break;
+          sentAt = this.moment();
           const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
           if (this.handleFailure(state, nextPage)) return false;
           if (nextPage.status !== 200) {
@@ -1376,15 +1519,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
           page = nextPage;
         }
         if (!complete) continue;
-        listed = listed.filter((c) => typeof c?.id === 'number');
-        check = { etag: first.etag, ids: new Set(listed.map((c) => c.id)) };
+        check = { etag: wholeListEtag(first), ids: new Set(listed.map((l) => l.comment.id)) };
       }
 
       // `claimsFor`'s membership rule — the `issue_url` SUFFIX, so #31 never
       // matches #310 — over every cached comment, claim or not: an attention
       // comment on a deleted issue is as gone as a claim on it.
       const suffix = `/issues/${number}`;
-      const young = sentAt - RECONCILE_GRACE_MS;
+      const young = askedAtMs - RECONCILE_GRACE_MS;
       for (const comment of [...state.comments.values()]) {
         if (typeof comment.issue_url !== 'string' || !comment.issue_url.endsWith(suffix)) continue;
         if (check.ids.has(comment.id)) continue;
@@ -1392,7 +1534,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (Date.parse(comment.created_at) > young) continue;
         state.comments.delete(comment.id);
       }
-      for (const comment of listed) state.comments.set(comment.id, cachedComment(comment));
+      for (const row of listed) this.storeComment(state, row.comment, row.sentAt);
       state.issueChecks.set(number, check);
     }
     return true;
@@ -1442,14 +1584,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     return true;
   }
 
-  /** Store one page of the repo-wide list read and move the high-water mark to its newest issue. `syncRepo`'s alone: the mark is a claim about the list, so
-   *  a write's response goes through `storeIssues` instead (#852). A pull request moves no mark. */
-  private absorbIssues(state: RepoState, issues: GithubIssue[]): void {
-    this.storeIssues(state, issues);
+  /** Store one page of the repo-wide list read, asked for at `sentAt`, and move the high-water mark to its newest row, issue or pull request (#876).
+   *  `syncRepo`'s alone: the mark is a claim about the list, so a write's response goes through `storeIssues` instead (#852). */
+  private absorbIssues(state: RepoState, issues: GithubIssue[], sentAt: number): void {
+    this.storeIssues(state, issues, sentAt);
     // See the comments read for why this is a guard and not a `?? []`.
     if (!Array.isArray(issues)) return;
     for (const issue of issues) {
-      if (issue.pull_request !== undefined && issue.pull_request !== null) continue;
       if (typeof issue.updated_at === 'string' && (state.hwm === null || issue.updated_at > state.hwm)) {
         state.hwm = issue.updated_at;
       }
@@ -1457,8 +1598,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /** Upsert by issue number, dropping pull requests into the index, and move no mark. `since` is INCLUSIVE, so the newest issue comes back on the next
-   *  poll too — which is exactly why this is an upsert into a Map keyed by number and never an append. */
-  private storeIssues(state: RepoState, issues: GithubIssue[]): void {
+   *  poll too — which is exactly why this is an upsert into a Map keyed by number and never an append. Which copy stays is `upsertNewer`'s to say. */
+  private storeIssues(state: RepoState, issues: GithubIssue[], sentAt: number): void {
     // See the comments read for why this is a guard and not a `?? []`.
     if (!Array.isArray(issues)) return;
     for (const issue of issues) {
@@ -1466,16 +1607,19 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       // the mapper: here so the cache does not grow a copy of every PR in the
       // repo, there so no other reader of the cache has to remember.
       if (issue.pull_request !== undefined && issue.pull_request !== null) {
-        // Not an item — but the review lift's evidence (#411), so four facts are kept in the PR index before the row is dropped.
+        // Not an item — but the review lift's evidence (#411), so five facts are kept in the PR index before the row is dropped.
         if (typeof issue.number === 'number') {
           const open = issue.state === 'open';
           const mergedAt = typeof issue.pull_request.merged_at === 'string' ? issue.pull_request.merged_at : null;
           const closedAt = open ? null : typeof issue.closed_at === 'string' ? issue.closed_at : mergedAt;
-          state.pulls.set(issue.number, { open, mergedAt, closedAt, refs: pullRefs(issue.body) });
+          const entry: PullEntry = { open, mergedAt, closedAt, updatedAt: issue.updated_at, refs: pullRefs(issue.body) };
+          // No write times: this server never writes a PR through the issues API, so the stamps alone decide.
+          upsertNewer(state.pulls, issue.number, entry, (p) => p.updatedAt, sentAt);
         }
         continue;
       }
-      state.issues.set(issue.number, issue);
+      upsertNewer(state.issues, issue.number, issue, (i) => i.updated_at, sentAt, state.issueWrites);
+      // Recorded for a copy the cache did not take as well: it is still a body GitHub had under that stamp, which is all this record says.
       recordBodyStamp(state, issue);
     }
   }
@@ -1492,14 +1636,19 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * throw killed the loop outright). Every other failure in this file is a value
    * the board renders; this one must be too.
    */
-  private absorbComments(state: RepoState, comments: GithubComment[]): void {
+  private absorbComments(state: RepoState, comments: GithubComment[], sentAt: number): void {
     if (!Array.isArray(comments)) return;
     for (const comment of comments) {
-      state.comments.set(comment.id, cachedComment(comment));
+      this.storeComment(state, comment, sentAt);
       if (typeof comment.updated_at === 'string' && (state.commentsHwm === null || comment.updated_at > state.commentsHwm)) {
         state.commentsHwm = comment.updated_at;
       }
     }
+  }
+
+  /** Upsert one comment by id, trimmed to what the cache holds, and move no mark — the comments' `storeIssues`. */
+  private storeComment(state: RepoState, comment: GithubComment, sentAt: number): void {
+    upsertNewer(state.comments, comment.id, cachedComment(comment), (c) => c.updated_at, sentAt, state.commentWrites);
   }
 
   /** True while either sleep — the hourly limit's reset or a secondary limit's backoff — is still ahead. */
