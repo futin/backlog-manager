@@ -56,6 +56,17 @@ export function newestAge(rows: readonly Pick<ServiceRow, 'polledAt'>[], now: nu
 export const TONE_WORD: Record<StateTone, string> = { green: 'on time', amber: 'late', red: 'down', grey: 'not polled yet' };
 
 /**
+ * The word for a whole service. Grey has three causes and `serviceTone` drops the `off` rows before it looks, so the tone alone cannot tell them apart: a repo
+ * polled for weeks and then switched off read `not polled yet` (#884). `words` is the caller's own vocabulary for the tones — the Sources card says
+ * `connected` where the pills say `on time`.
+ */
+export function serviceWord(tone: StateTone, rows: readonly Pick<ServiceRow, 'interval'>[], words: Record<StateTone, string> = TONE_WORD): string {
+  if (tone !== 'grey') return words[tone];
+  if (rows.length === 0) return 'nothing connected';
+  return rows.every((r) => r.interval === 'off') ? 'sync off' : words.grey;
+}
+
+/**
  * Which access states count as "up" — reachable, if perhaps behind. A `Record` over each union rather than a `!==` chain, so a member added to or renamed in
  * `GithubAccess`/`JiraAccess` (`shared/types.ts`) fails typecheck here until its row is written, instead of quietly reading as down (#778).
  */

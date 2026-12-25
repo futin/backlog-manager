@@ -72,6 +72,20 @@ describe('useNow', () => {
     expect(result.current).toBe(Date.parse('2026-08-28T12:01:00Z'));
   });
 
+  // A background tab's timers are throttled and a suspended machine's stop, so coming back to the tab is a moment the clock must be read again.
+  it('reads the clock again on window focus while enabled, and never while disabled', () => {
+    const on = renderHook(() => useNow(true, 3_600_000));
+    const off = renderHook(() => useNow(false));
+
+    jest.setSystemTime(Date.parse('2026-08-28T12:10:00Z'));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(on.result.current).toBe(Date.parse('2026-08-28T12:10:00Z'));
+    expect(off.result.current).toBe(Date.parse('2026-08-28T12:00:00Z'));
+  });
+
   it('clears its timer on unmount', () => {
     const { unmount } = renderHook(() => useNow(true, 60_000));
     expect(jest.getTimerCount()).toBe(1);

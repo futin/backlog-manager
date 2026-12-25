@@ -27,13 +27,18 @@
  * and `stop` retires every read in flight: a late answer neither writes nor re-arms. `supersede(delay)` is for an answer that arrived some other way — a
  * write whose response carries the payload: it retires the reads in flight, so an older GET cannot land over it, and re-aims the timer from that answer.
  *
+ * Why `reload` returns a promise (#884). A save whose control must stay shut until the screen shows the new value has to know when that value landed. The
+ * promise resolves once a read AT LEAST AS NEW as the one it started has written, answer or failure: a superseded read writes nothing, so its caller waits for
+ * the read that replaced it. `stop` and `supersede` resolve it too, since nothing it waited for is coming. It never rejects; a failure is `onFailure`'s to say.
+ *
  * Pure of React on purpose: it is tested directly (`test/board/newest-read-poll.test.ts`) with fake timers and tasks the test settles by hand.
  */
 import { deadline, POLL_FETCH_TIMEOUT_MS, timeoutError } from './http';
 
 export interface NewestReadPoll {
-  /** Ask now: clear the timer and the park, retire every read in flight, and start a new one. A no-op while stopped. */
-  reload: () => void;
+  /** Ask now: clear the timer and the park, retire every read in flight, and start a new one. A no-op while stopped. Resolves, never rejects, once the
+   *  newest read has written its outcome — see "Why `reload` returns a promise" in the header. */
+  reload: () => Promise<void>;
   /** Mounted (or enabled): `reload` and timers are allowed. Starts no read itself — the shell asks once, right after. */
   start: () => void;
   /** Unmounted (or disabled): clears the timer and the park, and retires every read in flight. */
@@ -64,6 +69,14 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
   let parked = false;
   // The newest read's sequence number. Bumped by every reload, by supersede and by stop — each of which retires the reads before it.
   let latest = 0;
+  // Every `reload` caller still waiting for an outcome. All of them go at once: only the newest read ever writes, so whatever writes answers every caller.
+  let waiting: (() => void)[] = [];
+
+  const settled = (): void => {
+    const done = waiting;
+    waiting = [];
+    for (const resolve of done) resolve();
+  };
 
   const clearTimer = (): void => {
     if (timer !== null) clearTimeout(timer);
@@ -81,15 +94,16 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
         parked = true;
         return;
       }
-      reload();
+      void reload();
     }, ms);
   };
 
-  const reload = (): void => {
-    if (!active) return;
+  const reload = (): Promise<void> => {
+    if (!active) return Promise.resolve();
     clearTimer();
     parked = false;
     const seq = ++latest;
+    const outcome = new Promise<void>((resolve) => waiting.push(resolve));
     const current = (): boolean => active && seq === latest;
     // `timeoutMs` 0 is no deadline: the task still gets a signal, one that never aborts.
     const limit = timeoutMs > 0 ? deadline(timeoutMs) : null;
@@ -113,12 +127,15 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
         limit?.clear();
         if (!current()) return;
         arm(opts.onAnswer(data));
+        settled();
       })
       .catch((e: unknown) => {
         limit?.clear();
         if (!current()) return;
         arm(opts.onFailure(e));
+        settled();
       });
+    return outcome;
   };
 
   return {
@@ -131,16 +148,18 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
       clearTimer();
       parked = false;
       latest += 1;
+      settled();
     },
     wake() {
       if (!parked) return;
       parked = false;
-      reload();
+      void reload();
     },
     supersede(delayMs) {
       latest += 1;
       parked = false;
       arm(delayMs);
+      settled();
     }
   };
 }

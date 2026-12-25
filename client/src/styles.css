@@ -4638,6 +4638,7 @@ button.rail-count { cursor: pointer }
    item modal's title, 12/400 --ink3, the sub-line ink this design already uses
    for anything that is context rather than content (§8.1). The band's matching
    clause left for the shell's tracker chip (the tracker strip spec, §6). */
+.item-body-notice { margin: 0 0 12px; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--ink2) }
 .item-body-tracker { margin: -4px 0 12px; font-size: 12px; font-weight: 400; color: var(--ink3) }
 
 /* ProgressRow — §7's progress row: name + value, a 10 px bar, a caption under.

@@ -2,7 +2,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES, dashboardHostProblem, dashboardNameProblem } from '../../../../shared/types';
+import {
+  DASHBOARD_ACCOUNT_MAX,
+  DASHBOARD_LABEL_MAX,
+  DASHBOARD_MAX_REMOTES,
+  dashboardHostProblem,
+  dashboardNameProblem,
+  dashboardOrigin,
+  dashboardUrlProblem
+} from '../../../../shared/types';
 import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
 import { isAccountId } from '../../settings/home-account.util';
 
@@ -34,8 +42,8 @@ export const DEFAULT_THRESHOLD = 80;
 
 export const STRATEGIES: readonly string[] = ['prefer', 'headroom', 'runway'];
 export const HOME_ID = 'home';
-// The lengths, the remote cap and the name and machine-name rules are `DASHBOARD_*` and `dashboard*Problem` in `shared/types.ts` (#778, #824), because the
-// Settings sheet enforces them too.
+// The lengths, the remote cap and the name, machine-name and URL rules are `DASHBOARD_*` and `dashboard*Problem` in `shared/types.ts` (#778, #824, #884),
+// because the Settings sheet enforces them too.
 
 /** The first-boot import's source: `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
 export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -61,17 +69,6 @@ export function normaliseOrder(order: unknown, ids: readonly string[]): string[]
   }
   for (const id of [HOME_ID, ...ids]) if (!out.includes(id)) out.push(id);
   return out;
-}
-
-// A URL string as its http(s) origin (path, query and fragment dropped), else null. `new URL` throws on a string with no scheme or with whitespace in the host.
-function originOf(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  try {
-    const u = new URL(v);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
-  } catch {
-    return null;
-  }
 }
 
 // Absent, `null`, or a string of only whitespace: the shape a cleared form field arrives in, and the cue for `validateEntry` to store a default.
@@ -105,10 +102,10 @@ export function validateEntry(body: unknown): DashboardEntry | string {
   const name = typeof body.name === 'string' ? body.name : '';
   const nameProblem = dashboardNameProblem(name);
   if (nameProblem !== null) return nameProblem;
-  const url = originOf(body.url);
-  if (url === null) return 'url must be an http(s) origin';
-  const bmUrl = isBlank(body.bmUrl) ? defaultBoardUrl(url) : originOf(body.bmUrl);
-  if (bmUrl === null) return 'bmUrl must be an http(s) origin';
+  const url = dashboardOrigin(body.url);
+  if (url === null) return dashboardUrlProblem('url', body.url)!;
+  const bmUrl = isBlank(body.bmUrl) ? defaultBoardUrl(url) : dashboardOrigin(body.bmUrl);
+  if (bmUrl === null) return dashboardUrlProblem('bmUrl', body.bmUrl)!;
   const host = isBlank(body.host) ? name : typeof body.host === 'string' ? body.host : '';
   const hostProblem = dashboardHostProblem(host);
   if (hostProblem !== null) return hostProblem;

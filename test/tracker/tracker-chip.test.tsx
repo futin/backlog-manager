@@ -155,6 +155,15 @@ describe('the GitHub pill', () => {
     expect(chip()).toHaveAccessibleName('GitHub: not polled yet');
   });
 
+  // Every row off is not "never polled": both repos here carry a real stamp, and nothing is asked of them any more (#884).
+  it('is grey and named sync off when every repo is off, polled or not', () => {
+    const { update } = renderChip(payload([row({ interval: 'off', polledAt: ago(60_000) }), beta({ interval: 'off', polledAt: ago(60_000) })]));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('GitHub: sync off');
+    update(payload([row({ interval: 'off', polledAt: null }), beta({ polledAt: null })]));
+    expect(chip()).toHaveAccessibleName('GitHub: not polled yet');
+  });
+
   it('ignores an off repo when judging late', () => {
     renderChip(payload([row(), beta({ interval: 'off', polledAt: ago(86_400_000) })]));
     expect(dotTone()).toBe('green');

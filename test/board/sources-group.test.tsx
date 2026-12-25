@@ -369,9 +369,24 @@ describe('the status pills', () => {
     expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['down', 'red']);
   });
 
-  it('draws GitHub grey before any repo has been polled', async () => {
+  it('draws GitHub grey `not polled yet` before any repo has been polled', async () => {
     await renderCard();
-    expect(toneOf('GitHub')).toBe('grey');
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['not polled yet', 'grey']);
+  });
+
+  // A repo polled an hour ago and then switched off was reported as never polled (#884).
+  it('says `sync off` when every repo or board is off, and `nothing connected` with none', async () => {
+    const polledAt = new Date(Date.now() - 3_600_000).toISOString();
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [{ ...jiraBoard('b_00000001'), interval: 'off', polledAt }] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['sync off', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['sync off', 'grey']);
+    cleanup();
+
+    payload = { platforms: [TOKEN], projects: [beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['nothing connected', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['nothing connected', 'grey']);
   });
 
   it('draws Jira green when configured and polled, grey `not configured` otherwise', async () => {

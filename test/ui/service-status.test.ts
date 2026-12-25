@@ -1,4 +1,4 @@
-import { githubDown, jiraDown, newestAge, serviceTone, type ServiceRow } from '../../client/src/lib/service-status';
+import { githubDown, jiraDown, newestAge, serviceTone, serviceWord, TONE_WORD, type ServiceRow } from '../../client/src/lib/service-status';
 import type { SyncInterval } from '../../shared/types';
 
 const NOW = Date.parse('2026-09-18T12:00:00Z');
@@ -74,5 +74,23 @@ describe('down', () => {
     expect(jiraDown('rate-limited')).toBe(false);
     expect(jiraDown('unauthorized')).toBe(true);
     expect(jiraDown('unreachable')).toBe(true);
+  });
+});
+
+describe('serviceWord', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  it.each<[string, ServiceRow[], string]>([
+    ['no row', [], 'nothing connected'],
+    ['every row off, though polled', [{ interval: 'off', polledAt: at }, { interval: 'off', polledAt: null }], 'sync off'],
+    ['one live row never polled', [{ interval: 'off', polledAt: at }, { interval: '1m', polledAt: null }], 'not polled yet'],
+    ['a row with no interval of its own, never polled', [{ interval: null, polledAt: null }], 'not polled yet']
+  ])('names the grey of %s', (_name, rows, word) => {
+    expect(serviceWord('grey', rows)).toBe(word);
+  });
+
+  it('gives every other tone the caller’s own word, whatever the rows say', () => {
+    expect(serviceWord('red', [])).toBe('down');
+    const polled: ServiceRow[] = [{ interval: '1m', polledAt: at }];
+    expect(serviceWord('green', polled, { ...TONE_WORD, green: 'connected' })).toBe('connected');
   });
 });

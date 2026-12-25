@@ -29,6 +29,7 @@ export function homeOffer(patch: Partial<MachineOffer> = {}): MachineOffer {
     reason: null,
     usage: usage(28, 9),
     usageAgeMs: 12_000,
+    maxPermission: 'acceptEdits',
     // Home's own offer carries lists too, and `lockedFor` ignores them — a home sheet is never narrowed.
     models: ['opus', 'sonnet', 'haiku', 'fable'],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -47,6 +48,8 @@ export function proOffer(patch: Partial<MachineOffer> = {}): MachineOffer {
     reason: null,
     usage: usage(12, 5),
     usageAgeMs: 40_000,
+    // Above Home's, so a sheet that still read Home's ceiling on Pro would offer too little and one that ignored Pro's own would pass by luck.
+    maxPermission: 'auto',
     models: ['opus', 'sonnet'],
     efforts: ['low', 'high'],
     ...patch

@@ -570,6 +570,83 @@ function doubleClick(el: HTMLElement): void {
   });
 }
 
+/**
+ * #884 — an item re-groomed while its modal is open. The line above the body ages the poll, so the body under it has to be the one that poll brought; and an
+ * approval has to be for the text on screen.
+ */
+describe('ItemModal body follows the item', () => {
+  const HELD: BacklogItem = { ...ITEM, id: '#41', path: 'gh:futin/x#41', source: 'github', url: 'https://github.com/futin/x/issues/41', updated: '2026-12-01T10:00:00Z', planReview: true };
+  const NEWER: BacklogItem = { ...HELD, updated: '2026-12-01T10:05:00Z' };
+  const NOTE = 'the plan changed while this was open';
+  type Served = { ok: boolean; text: string; hash: string };
+  let served: () => Promise<Served>;
+  let posts: unknown[];
+
+  beforeEach(() => {
+    posts = [];
+    served = () => Promise.resolve({ ok: true, text: 'the first plan', hash: 'h1' });
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ id: '#41', planReview: false }) } as Response);
+      }
+      return served().then((s) => ({ ok: s.ok, status: s.ok ? 200 : 502, headers: { get: () => s.hash }, text: () => Promise.resolve(s.text) }) as unknown as Response);
+    }) as jest.Mock;
+  });
+
+  const modal = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onApproved={() => {}} />;
+
+  it('swaps in a changed body, says so, and closes an open approval question', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    expect(screen.getByTestId('plan-approve-confirm')).toBeInTheDocument();
+
+    let release!: (s: Served) => void;
+    served = () => new Promise((resolve) => (release = resolve));
+    rerender(modal(NEWER));
+    // The old text stays while the new one is out: a label change would otherwise blink the whole body.
+    expect(screen.getByText('the first plan')).toBeInTheDocument();
+    await act(async () => release({ ok: true, text: 'the second plan', hash: 'h2' }));
+
+    expect(await screen.findByText('the second plan')).toBeInTheDocument();
+    expect(screen.queryByText('the first plan')).toBeNull();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-approve-confirm')).toBeNull();
+  });
+
+  it('says nothing and keeps the question when the item moved but its body did not', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    rerender(modal(NEWER));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.getByTestId('plan-approve-confirm')).toBeInTheDocument();
+  });
+
+  it('approves the text on screen by its hash', async () => {
+    render(modal(HELD));
+    await screen.findByText('the first plan');
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
+    await waitFor(() => expect(posts).toEqual([{ project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' }]));
+  });
+
+  it('keeps the old text when the re-read fails, and says it may be out of date', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    served = () => Promise.resolve({ ok: false, text: '', hash: '' });
+    rerender(modal(NEWER));
+    expect(await screen.findByText('this item changed and its text could not be read again — what is below may be out of date')).toBeInTheDocument();
+    expect(screen.getByText('the first plan')).toBeInTheDocument();
+  });
+});
+
 describe('ItemModal issue link', () => {
   beforeEach(() => {
     global.fetch = jest.fn(() => Promise.resolve({ ok: true, text: () => Promise.resolve('body') } as Response)) as jest.Mock;

@@ -1036,6 +1036,40 @@ describe('BoardView', () => {
     expect(screen.getByText('recent bug')).toBeInTheDocument();
   });
 
+  // The window moves under an open tab. No live card and no tracker here, so the board's fast clocks are both off and only the slow one can notice (#884).
+  describe('while the page is open', () => {
+    const almostStale = (): BacklogItem => fakeItem({ id: 'bug-9', title: 'nearly stale bug', updated: new Date(Date.now() - 30 * 86_400_000 + 1_800_000).toISOString() });
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    it('drops a bug that turns stale, on the hourly tick', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+      stubItems([almostStale(), fakeItem({ id: 'bug-8', title: 'recent bug', updated: FRESH_STAMP })]);
+      await renderBoard();
+      expect(screen.getByText('nearly stale bug')).toBeInTheDocument();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_600_000);
+      });
+      expect(screen.queryByText('nearly stale bug')).not.toBeInTheDocument();
+      expect(screen.getByText('recent bug')).toBeInTheDocument();
+    });
+
+    it('drops it on a window focus, without waiting for the tick', async () => {
+      stubItems([almostStale(), fakeItem({ id: 'bug-8', title: 'recent bug', updated: FRESH_STAMP })]);
+      await renderBoard();
+      expect(screen.getByText('nearly stale bug')).toBeInTheDocument();
+      const later = Date.now() + 3_600_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => later);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      await waitFor(() => expect(screen.queryByText('nearly stale bug')).not.toBeInTheDocument());
+      expect(screen.getByText('recent bug')).toBeInTheDocument();
+    });
+  });
+
   // The exemption the design argues for at length: a task is committed work,
   // so one rotting for months is a fact to be made to look at rather than one
   // to tidy away. It keeps its column and says so on its face.

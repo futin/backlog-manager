@@ -4,7 +4,7 @@ import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../lib/agents';
 import { HOME_MACHINE, NO_MACHINE_TEXT, OFFERS_FAILED_TEXT, defaultMachine, lockedFor, narrowTo, showsPicker } from '../lib/dashboards';
 import { useOffers } from './useOffers';
 import { useSettings } from './useSettings';
-import type { MachineOffer, ProjectOffers } from '../../../shared/types';
+import type { MachineOffer, PermissionMode, ProjectOffers } from '../../../shared/types';
 
 type Option = { value: string; label: string };
 
@@ -22,6 +22,9 @@ export interface RunOnState {
    *  and for a remote that gave none — read `remote` to tell the two apart, and never fall back to `linkBase` for a remote (#849). */
   linkBase: string | null;
   lock: { prOnly: boolean; models: string[]; efforts: string[] };
+  /** The picked machine's own permission ceiling: a remote's off its offer, Home's as the caller passed it. The one value a sheet cuts its permission modes
+   *  with (`modesUpTo` for the options, `clampMode` for what is shown and sent) — two dashboards are configured apart, so Home's says nothing about a remote's. */
+  ceiling: PermissionMode | null;
   /** The values the selects show and a request sends — narrowed when a remote is picked, the person's own on home. */
   model: string;
   setModel: (m: string) => void;
@@ -63,10 +66,14 @@ export interface RunOnState {
  * remote's select keeps a "default" option ahead of its own list for `''` to be drawn as. A person who never chose an effort launches on Pro and on home
  * alike with no `effort` in the body.
  *
+ * **The permission ceiling is the picked machine's (#884).** `homeCeiling` is what the sheet already holds for Home, from the plan or the agents status, and
+ * stands for every entry of this machine, which shares Home's dashboard; a remote's comes with its offer. The mode itself stays the sheet's state and is only
+ * clamped in render, so a pick above a remote's ceiling comes back whole on Home.
+ *
  * A failed offers read with nothing to show is home: the sheet then does exactly what it did before the picker existed, and says so (`OFFERS_FAILED_TEXT`).
  * Blocking the launch on it would make the board's only launch path depend on a fan-out to machines that have nothing to do with a local run.
  */
-export function useRunOn(project: string): RunOnState {
+export function useRunOn(project: string, homeCeiling: PermissionMode | null): RunOnState {
   const { settings } = useSettings();
   const { offers, error } = useOffers(project);
   const [picked, setPicked] = useState<string | null>(null);
@@ -105,6 +112,7 @@ export function useRunOn(project: string): RunOnState {
     label: remote ? offer.label : null,
     linkBase: remote ? offer.url : null,
     lock,
+    ceiling: remote ? offer.maxPermission : homeCeiling,
     model: shownModel,
     setModel,
     effort: shownEffort,

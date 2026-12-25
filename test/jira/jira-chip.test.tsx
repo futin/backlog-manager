@@ -141,6 +141,17 @@ describe('the Jira pill', () => {
     expect(dotTone()).toBe('green');
   });
 
+  it('names its grey: sync off with every board off, nothing connected with no board, not polled yet before the first sweep', () => {
+    const { update } = renderChip(status({ boards: [board({ interval: 'off', polledAt: ago(60_000) })] }));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('Jira: sync off');
+    update(status({ boards: [] }));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('Jira: nothing connected');
+    update(status({ boards: [board({ polledAt: null })] }));
+    expect(chip()).toHaveAccessibleName('Jira: not polled yet');
+  });
+
   it('is amber while rate-limited, and past twice a board’s own interval; a 5m board four minutes old is on time', () => {
     const { update } = renderChip(status({ access: 'rate-limited' }));
     expect(dotTone()).toBe('amber');

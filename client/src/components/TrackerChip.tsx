@@ -9,7 +9,7 @@ import { useTrackersContext } from '../hooks/TrackersContext';
 import { useNow } from '../hooks/useNow';
 import { useSweep } from '../hooks/useSweep';
 import { useTimeZone } from '../hooks/TimeZoneContext';
-import { TONE_WORD, fastestInterval, githubDown, newestAge, serviceTone } from '../lib/service-status';
+import { fastestInterval, githubDown, newestAge, serviceTone, serviceWord } from '../lib/service-status';
 import { accessReason, hasTracker, pollAge, resetClock } from '../lib/tracker';
 import type { Section } from '../lib/sections';
 import type { TrackerPlatform, TrackerProjectRow } from '../../../shared/types';
@@ -23,7 +23,7 @@ import type { TrackerPlatform, TrackerProjectRow } from '../../../shared/types';
  * same whichever section is open, so `App` renders this once, in the strip (or the rail bar below 700 px), from the shell's one `useTrackers`.
  *
  * **The button names the pill.** `StatusPill` is a span with no name of its own (the dot and word would otherwise be read twice), so this button carries
- * `GitHub: <on time|late|down>` and NOT the age: `pollAge` prints whole seconds under a minute and `useNow` ticks at 1 s, and a screen reader
+ * `GitHub: <on time|late|down|sync off>` and NOT the age: `pollAge` prints whole seconds under a minute and `useNow` ticks at 1 s, and a screen reader
  * re-announces a focused element whose name changes (#230 kept the old chip's name static for the same reason). The age stays visible; the popover has it.
  *
  * **The popover is `ui/Popover`'s, and so is its dismissal.** Escape and click-outside, and the phone shape, are there; what stays here is the section-change
@@ -73,7 +73,7 @@ export function TrackerChip({ section, onOpenSettings }: { section: Section; onO
         data-testid="tracker-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`GitHub: ${TONE_WORD[tone]}`}
+        aria-label={`GitHub: ${serviceWord(tone, githubRows)}`}
         onClick={() => setOpen((o) => !o)}
       >
         <StatusPill tone={tone} word="GitHub" age={age} />

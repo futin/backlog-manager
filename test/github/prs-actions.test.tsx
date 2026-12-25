@@ -435,7 +435,7 @@ describe('PrActions — blocked halves and the why-line', () => {
 });
 
 describe('PrActions — auto-merge and Update branch', () => {
-  it('while checks run, the main half arms with the default method; a repo allowing no method reads Blocked first (spec §4.2 order) and its menu still arms with no method', async () => {
+  it('while checks run, the main half arms with the default method; a repo allowing no method reads Blocked and sends nothing', async () => {
     const user = userEvent.setup();
     render(<Harness rows={[x5({ checks: 'pending' }), y6({ checks: 'pending' }, { methods: [] })]} />);
     expect(main('futin/x#5')).toHaveAccessibleName('Auto-merge #5');
@@ -444,20 +444,31 @@ describe('PrActions — auto-merge and Update branch', () => {
     expect(main('futin/y#6')).toHaveAttribute('title', 'no merge method allowed');
     await user.click(main('futin/y#6'));
     expect(posts).toEqual([{ url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: true, method: 'squash' } }]);
-    await pick(user, 'futin/y#6', 'Enable auto-merge');
-    expect(posts[1]).toEqual({ url: '/api/prs/auto-merge', body: { repo: 'futin/y', number: 6, enable: true } });
     expect(screen.queryByTestId('pr-merge-confirm')).not.toBeInTheDocument();
   });
 
-  it('Enable auto-merge arms a passing PR with the default method, and sends no method when the repo allows none', async () => {
+  it('Enable auto-merge arms a passing PR with the default method', async () => {
     const user = userEvent.setup();
-    render(<Harness rows={[x5(), y6({}, { methods: [] })]} />);
+    render(<Harness rows={[x5()]} />);
     await pick(user, 'futin/x#5', 'Enable auto-merge');
-    await pick(user, 'futin/y#6', 'Enable auto-merge');
-    expect(posts).toEqual([
-      { url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: true, method: 'squash' } },
-      { url: '/api/prs/auto-merge', body: { repo: 'futin/y', number: 6, enable: true } }
-    ]);
+    expect(posts).toEqual([{ url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: true, method: 'squash' } }]);
+  });
+
+  // #884: `POST /api/prs/auto-merge` answers an enable without a method with a 400, so the row must say why instead of sending one.
+  it('on a repo without a merge method, Enable auto-merge is disabled with the reason and sends nothing; an armed PR there can still be disarmed', async () => {
+    const user = userEvent.setup();
+    const armed = { method: 'squash' as const, enabledAt: '2026-10-29T11:00:00Z' };
+    render(<Harness rows={[y6({}, { methods: [] }), x5({ autoMerge: armed }, { methods: [] })]} />);
+    await user.click(more('futin/y#6'));
+    const row = within(menu('futin/y#6')).getByRole('button', { name: 'Enable auto-merge' });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+    expect(description(row)).toHaveTextContent(/^no merge method allowed$/);
+    await user.click(row);
+    expect(posts).toEqual([]);
+    await user.keyboard('{Escape}');
+
+    await pick(user, 'futin/x#5', 'Disable auto-merge');
+    expect(posts).toEqual([{ url: '/api/prs/auto-merge', body: { repo: 'futin/x', number: 5, enable: false } }]);
   });
 
   it('an armed PR reads Auto-merge on #5, enabled, disarms with one POST even with failing checks, and the menu row reads Disable auto-merge', async () => {

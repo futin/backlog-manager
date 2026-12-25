@@ -26,9 +26,18 @@ import type { BacklogItem } from '../../../../shared/types';
  *
  * Drawn only for an item `awaitsPlanReview` answers true for — open and carrying the mark, the rule the band chip counts and the Board's `Awaiting review`
  * filter narrows by; anything else renders nothing, so the modal can mount it unconditionally.
+ *
+ * **An approval is for the text on screen** (#884). `bodyHash` names it, goes out with the write, and the server refuses when the issue has another body by
+ * then. A hash that changes while the question is open closes the question: it was asked about a plan that is no longer the one shown.
  */
-export function PlanApprove({ item, onApproved }: { item: BacklogItem; onApproved?: () => void }) {
+export function PlanApprove({ item, bodyHash = null, onApproved }: { item: BacklogItem; bodyHash?: string | null; onApproved?: () => void }) {
   const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
+  // Compared during render, not in an effect: an effect would paint one frame of the old question over the new text, and that frame can be clicked.
+  const [askedOf, setAskedOf] = useState(bodyHash);
+  if (askedOf !== bodyHash) {
+    setAskedOf(bodyHash);
+    if (stage === 'confirm') setStage('idle');
+  }
   // The in-flight guard, `busy` and the refusal's message are `useAction`'s (#286), as they are for ClaimRelease beside it.
   const { busy, error, run } = useAction();
 
@@ -47,7 +56,7 @@ export function PlanApprove({ item, onApproved }: { item: BacklogItem; onApprove
   // The confirm closes at once and the chip comes back disabled while the request is out; a refusal lands back at `idle` with the message under the chip.
   const accept = (): void => {
     setStage('idle');
-    run(() => approvePlan(item.projectPath, item.id), {
+    run(() => approvePlan(item.projectPath, item.id, bodyHash ?? undefined), {
       onSuccess: () => {
         setStage('done');
         onApproved?.();

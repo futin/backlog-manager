@@ -35,7 +35,10 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   `runnerFix`) so the label lands in the write that wrote the plan: in `create`'s own request, and in `body` as a label call on the same chain — an ADD after
   the `ifUpdatedAt` check and BEFORE the patch, CHECKED, a failure refused with nothing written, the patch's response (which then carries the label) absorbed
   so `show --json` sees the mark at once; a REMOVAL after the patch, checked (a 404 is success), then the issue re-read into the cache. Never `labels` in the
-  PATCH, which replaces the set and would race the claim's and the queue's labels. The `plan-review` route re-reads and absorbs too.
+  PATCH, which replaces the set and would race the claim's and the queue's labels. The `plan-review` route re-reads and absorbs too, and takes an optional
+  `ifBodyHash` (#884; blank or a non-string is a 400, never "absent"): the issue is read fresh inside the chain first, and a body with another `bodyHash` is a 409
+  `#<n> changed since you read it` with no label touched. `GET /api/items/body` names the text it served in `x-bm-body-hash` (`BODY_HASH_HEADER`), the value the
+  board's Approve plan sends back.
   Its label is `PLAN_REVIEW_LABEL` (`tracker/labels.ts`), the eleventh.
   The two READS beside them are unguarded like every other GET: `GET /api/items/claim`, which exists because `start` and `stop` are two processes, and
   `GET /api/items/held` (`localHold`, `items/held.util.ts`), which reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the Lift review

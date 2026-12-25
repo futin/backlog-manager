@@ -196,6 +196,7 @@ describe('GET /api/dashboards/offers', () => {
           reason: null,
           usage: null,
           usageAgeMs: null,
+          maxPermission: 'auto',
           models: [...MODELS],
           efforts: [...EFFORTS]
         }
@@ -235,6 +236,33 @@ describe('GET /api/dashboards/offers', () => {
     expect(byId(body, 'home')).toMatchObject({ offered: true, reason: null, usage: { fiveHour: { pct: 10 }, week: { pct: 20 } } });
     // Prefer order defaults to home first, and home is under 80% on both windows.
     expect(body.suggestion).toEqual({ machine: 'home', reason: 'Prefer order: Home comes first under 80% on both windows', basis: 'usage' });
+  });
+
+  // #884: the sheets offer the modes the PICKED machine can run, and a ceiling of Home's says nothing about Pro's.
+  it("carries each machine's own permission ceiling, as its own health answered it", async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await stub({
+      '/api/health': { ...HEALTH, spawnMaxPermission: 'acceptEdits' },
+      '/api/configs': { projects: [{ dirName: '-p0', path: REMOTE_PATH }] },
+      '/api/account': ACCOUNT(5, 5),
+      '/api/usage/profile': PROFILE()
+    });
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const body = await offers(tracker);
+    expect(byId(body, 'home')).toMatchObject({ offered: true, maxPermission: 'auto' });
+    expect(byId(body, 'Pro')).toMatchObject({ offered: true, maxPermission: 'acceptEdits' });
+    // The ceiling comes off the status the offer was judged from: one health read a machine, as before.
+    expect(proDash.seen.filter((r) => r.path === '/api/health')).toHaveLength(1);
+  });
+
+  it('answers a null ceiling for a machine it cannot offer', async () => {
+    const home = await homeDashboard(tracker);
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: await deadUrl(), bmUrl: board.url }]);
+    expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, maxPermission: null });
   });
 
   // #849: the launch sheet links a remote session to that machine's own dashboard. Home's address is Docker-internal, so it is never offered.

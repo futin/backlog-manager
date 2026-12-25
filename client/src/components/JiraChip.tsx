@@ -15,7 +15,7 @@ import { useTimeZone } from '../hooks/TimeZoneContext';
 import { JIRA_BOARD_KEY, accessPhrase, boardsByName, pickBoard } from '../lib/jira-boards';
 import { failurePhrase } from '../lib/jira-copy';
 import { initialsOf } from '../lib/jira';
-import { TONE_WORD, fastestInterval, jiraDown, newestAge, serviceTone } from '../lib/service-status';
+import { fastestInterval, jiraDown, newestAge, serviceTone, serviceWord } from '../lib/service-status';
 import { checkedAge, mentionsCheckGate } from '../lib/jira-mentions';
 import { sweepJiraMentions } from '../lib/jira-api';
 import { pollAge, polledPhrase } from '../lib/tracker';
@@ -114,7 +114,7 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
         data-testid="jira-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Jira: ${TONE_WORD[tone]}`}
+        aria-label={`Jira: ${serviceWord(tone, data.boards)}`}
         onClick={() => setOpen((o) => !o)}
       >
         <StatusPill tone={tone} word="Jira" age={age} />

@@ -71,6 +71,8 @@ function isProjectOffers(data: unknown): data is ProjectOffers {
       typeof m.offered === 'boolean' &&
       Array.isArray(m.models) &&
       Array.isArray(m.efforts) &&
+      // Checked rather than defaulted: a missing ceiling read as `null` would offer a remote `plan` alone, as if its dashboard had said so.
+      (m.maxPermission === null || typeof m.maxPermission === 'string') &&
       (m.usage === null || (typeof m.usage === 'object' && isWindow(m.usage.fiveHour) && isWindow(m.usage.week)))
   );
 }

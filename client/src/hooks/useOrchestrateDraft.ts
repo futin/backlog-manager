@@ -105,7 +105,6 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   // only when the pick differs from it (`buildStartRequest`).
   const { seed: reviewSeed, pick: review, setPick: setReview } = useReviewPick(true);
   const [reviewLimitInvalid, setReviewLimitInvalid] = useState(false);
-  const allowedModes = modesUpTo(spawnMaxPermission);
   // Same rule LaunchSheet's own defaultMode gets from the server
   // (`clampMode('auto', status.spawnMaxPermission)`, agents.service.ts's
   // `plan()`) — restated here as the same client-side call rather than a
@@ -114,10 +113,9 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   // high" always lands on the same rung this way, whether it runs on the
   // server for a per-item plan or here for a whole project.
   //
-  // The pick is stored and the sent value derived in render, `mergeMode`'s pattern below (#306): seeded once, `mode` would keep a pick above a ceiling that
+  // The pick is stored and the sent value derived in render (below `runOn`, whose ceiling clamps it), `mergeMode`'s pattern below (#306): seeded once, `mode` would keep a pick above a ceiling that
   // dropped while the sheet was open — sent with Start and refused by the server — and clamping it into state would lose the pick when the ceiling rose again.
   const [pickedMode, setMode] = useState<PermissionMode>(clampMode('auto', spawnMaxPermission));
-  const mode: PermissionMode = clampMode(pickedMode, spawnMaxPermission);
   // Seeded from Settings and nowhere else — same invariant, same fields,
   // same reasoning as LaunchSheet's identical two lines (see that file's own
   // comment): a sticky per-launch pick is exactly the failure mode a stored
@@ -128,7 +126,11 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   //
   // Both live in `useRunOn` now (multi-dashboard task 9): picking a remote machine narrows them to its lists and writes the narrowed value back, which is
   // state the hook owns. Still seeded from Settings and from nowhere else.
-  const runOn = useRunOn(project);
+  const runOn = useRunOn(project, spawnMaxPermission);
+  // The PICKED machine's ceiling, not Home's (#884): a remote's dashboard is configured apart, so Home's could offer a mode the remote clamps or hide one it
+  // runs. On home `runOn.ceiling` is `spawnMaxPermission` itself, so a home sheet offers and sends what it always did.
+  const allowedModes = modesUpTo(runOn.ceiling);
+  const mode: PermissionMode = clampMode(pickedMode, runOn.ceiling);
   const { model, effort } = runOn;
   /**
    * The merge-mode picker (Task 8; design §2.2) — seeded from Settings and

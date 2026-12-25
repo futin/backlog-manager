@@ -17,8 +17,8 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  *
  * **The one control is each repo's sync interval** (#17; §8.6's pill, as the Display rows draw it). It is how often THIS machine asks GitHub, so it
  * belongs to the machine and not the repo — the `trackerSync` collection, written by `POST /api/trackers/sync` alone — which is why the page's band carries
- * the `this machine` pill and why a host card may sit on a source page at all (Jira › Setup is the precedent). The pill shows the server's answer after a
- * refetch, never the value clicked, and a refusal (turning a repo off under a live run) keeps the old value selected with the server's sentence in place of
+ * the `this machine` pill and why a host card may sit on a source page at all (Jira › Setup is the precedent). The pill moves once the server took the
+ * write, never on the click alone, and a refusal (turning a repo off under a live run) keeps the old value selected with the server's sentence in place of
  * the row's `<repo>` hint until the next pick for that repo. Two checkouts of one repo share the key, so both rows move — which is why the hint is the repo:
  * it names the setting, and the project name beside it names the checkout.
  *
@@ -26,7 +26,8 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  */
 export function GithubSyncGroup() {
   const { data, loading, error, saveInterval, refusals } = useTrackersContext();
-  // One save in flight per repo: the pill is disabled until its answer lands, so a second click cannot race the first one's refetch.
+  // One save in flight per repo: `saveInterval` resolves only once its refetch has settled (#884), so the pill is disabled until then and a second click
+  // is never compared with the interval from before the first.
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   const save = (repo: string, interval: SyncInterval): void => {
     setSaving((prev) => new Set(prev).add(repo));
