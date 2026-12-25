@@ -172,8 +172,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   first such tick and ends the link (`idle`, or `gone` for no row) once that mark is `JIRA_QUIET_MS` (2 min) old, so a session is Quiet for two minutes after
   every finished turn, not only its first; a full 50-row list proves nothing about an absent session, which stays live for the backstop. A `starting` entry is
   never judged, and a verdict applies only to its own `(key, sessionId)`. Then C5: an ENDED link whose row is `working` or `question` again is re-attached —
-  its own entry re-opened, the 8-hour clock restarted — so history does not grow. The edge runs agents → jira and never back: `jira/` imports nothing from
-  `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
+  its own entry re-opened, the 8-hour clock restarted — so history does not grow, but only when `worksAgain` holds: the row is not `stopState: 'stopping'`, and
+  the link ended before the tick's list read began (an `expired` end is exempt, being about the link's age). A later or same-millisecond end waits for the next
+  tick's rows, so a Stop landing during the read stands; `endReason: 'stopped'` alone never bars a re-attach (#863). The edge runs agents → jira and never
+  back: `jira/` imports nothing from `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
   while the store does not. Why:
   [invariants.md](docs/subsystems/invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it)
 - **`review` is a third built-in action, and it is built from the GitLab cache, never from the request's spelling.** `parseJiraAction` / `parseJiraActionParam`
