@@ -90,8 +90,8 @@ stop, and say that a `pr` groom takes one item per session.
   before the next `start`. A marker taken early locks an item nobody is working on, and on a tracker project it goes stale after 15 minutes.
 - **Every item gets the full procedure of its verdict, and a plan as deep as it would get alone**: the same headings, `file:line` references, exact test cases
   and `## Verify` lines. If the later items would come out thinner, stop after the one in hand and name the ids that are left.
-- **The trigger confirms Promote and Plan the fix for every item it covers, never a Reject.** Leave an item that should be rejected, or whose shape only the
-  user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end.
+- **The trigger confirms Promote and Plan the fix for every item it covers, but never a Reject it did not ask for.** Leave an item that you think should be
+  rejected, or whose shape only the user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end.
 - **After a context compaction, trust the store and not the summary.** Run `board` again to see what is done, and before a promote check that no task from that
   item exists yet.
 
