@@ -3,7 +3,7 @@ import { pickAuthority } from './run-authority';
 import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip, STAGE_TONE } from './run-stage';
 import { formatTurns, formatUsd, runUsageTotals, runWallMs } from './run-stats';
 import { isCrashed } from './run-watchdog';
-import { formatClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
+import { formatClock, formatDatedClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
 import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionUsage, RunStage, RunWatchdog } from '../../../shared/types';
 
 /**
@@ -337,10 +337,12 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
   // reading here freezes itself on a dead heartbeat, and adding one that does
   // not would take that saving straight back). A fixed stamp is a fact that
   // never goes stale, and the Board strip is one click away for the age.
+  // The clock names its day once that is not `now`'s (#883): a crashed run waits
+  // for a person, often past midnight, and a bare `09:12` reads as this morning.
   // Read off `live`, never `authority`: an archive record carries no `fresh`
   // field, so it has no heartbeat to be judged crashed on.
   const crashed = live !== null && isCrashed(live);
-  const lastHeartbeat = crashed && live !== null ? formatClock(live.updatedAt, zone) : null;
+  const lastHeartbeat = crashed && live !== null ? formatDatedClock(live.updatedAt, now, zone) : null;
 
   // task-27. Off `source` — `authority` is the same object narrowed to
   // `RunFields`, which names no queue — so this total comes from the same

@@ -1,4 +1,4 @@
-import { MONTHS } from './item-age';
+import { MONTHS } from './time-zone';
 import { lastTouched } from './item-touched';
 import { zonedParts } from './time-zone';
 import type { BacklogItem } from '../../../shared/types';

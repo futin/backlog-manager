@@ -376,8 +376,8 @@ export function RunDetail({
         // narrow cell of a wrapping facts grid is not readable, and the
         // `status` fact says `crashed` in its chip either way, so the box
         // keeps the sentence and the fact keeps the word. The Live row carries
-        // the age; this line carries a fixed stamp, which is a fact that never
-        // goes stale — and no interval is installed for a crashed run.
+        // the age; this line carries a fixed stamp that names its day when that
+        // is not today (#883), so it cannot be misread — and no interval is installed for a crashed run.
         <div className="run-detail-crashed" data-testid="run-detail-crashed">
           {/* Null-tolerant, matching the facts above: a run whose `updatedAt`
               will not parse is exactly the run the server already reads as

@@ -3,7 +3,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
@@ -64,6 +64,79 @@ describe('SectionBoundary', () => {
     );
     expect(screen.getByText('board')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  /* #883: Runs, Jira and Settings switch their pages without a remount, so one page that threw kept its message over every sibling page until a reload. The
+     reset is a prop rather than a React key because a key remounts healthy children too, and a Jira page switch must keep its open modal. */
+  describe('resetKey', () => {
+    const Throws = (): never => {
+      throw new Error('render throw');
+    };
+
+    it('clears the failure when the key changes, and draws the new child', () => {
+      const { rerender } = render(
+        <SectionBoundary resetKey="runs:watchdog">
+          <Throws />
+        </SectionBoundary>
+      );
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+
+      rerender(
+        <SectionBoundary resetKey="runs:runs">
+          <p>history</p>
+        </SectionBoundary>
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByText('history')).toBeInTheDocument();
+    });
+
+    it('keeps the failure while the key is unchanged', () => {
+      const { rerender } = render(
+        <SectionBoundary resetKey="runs:watchdog">
+          <Throws />
+        </SectionBoundary>
+      );
+      rerender(
+        <SectionBoundary resetKey="runs:watchdog">
+          <p>history</p>
+        </SectionBoundary>
+      );
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(screen.queryByText('history')).toBeNull();
+    });
+
+    it('shows the failure again when the next page throws too', () => {
+      const { rerender } = render(
+        <SectionBoundary resetKey="runs:watchdog">
+          <Throws />
+        </SectionBoundary>
+      );
+      rerender(
+        <SectionBoundary resetKey="runs:ticks">
+          <Throws />
+        </SectionBoundary>
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent('this section failed to load');
+    });
+
+    it('leaves a healthy child mounted, its state kept, when the key changes', async () => {
+      function Counter() {
+        const [n, setN] = useState(0);
+        return <button onClick={() => setN(n + 1)}>{`count ${n}`}</button>;
+      }
+      const { rerender } = render(
+        <SectionBoundary resetKey="jira:board">
+          <Counter />
+        </SectionBoundary>
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'count 0' }));
+      rerender(
+        <SectionBoundary resetKey="jira:sessions">
+          <Counter />
+        </SectionBoundary>
+      );
+      expect(screen.getByRole('button', { name: 'count 1' })).toBeInTheDocument();
+    });
   });
 });
 

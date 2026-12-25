@@ -85,26 +85,33 @@ describe('tickStrip', () => {
   const many = (n: number, outcome = 'ok'): TickProject => proj('p', { recent: Array.from({ length: n }, (_, i) => ({ ...entry(i * HOUR, outcome), id: `t${i}` })) });
 
   it('takes the newest twelve of fifty, oldest first, so the last cell is the newest entry', () => {
-    const cells = tickStrip(many(50), 'UTC');
+    const cells = tickStrip(many(50), NOW, 'UTC');
     expect(cells).toHaveLength(12);
     expect(cells[11].title).toContain('execute t0 ');
     expect(cells[0].title).toContain('execute t11 ');
   });
 
   it('draws only as many cells as there are entries', () => {
-    expect(tickStrip(many(3), 'UTC')).toHaveLength(3);
-    expect(tickStrip(many(0), 'UTC')).toEqual([]);
+    expect(tickStrip(many(3), NOW, 'UTC')).toHaveLength(3);
+    expect(tickStrip(many(0), NOW, 'UTC')).toEqual([]);
   });
 
   it('maps ok and failed to their tones and everything else to other', () => {
     const p = proj('p', { recent: [entry(3 * HOUR, 'skipped'), entry(2 * HOUR, 'failed'), entry(1 * HOUR, 'ok')] });
-    expect(tickStrip(p, 'UTC').map((c) => c.tone)).toEqual(['ok', 'failed', 'other']);
+    expect(tickStrip(p, NOW, 'UTC').map((c) => c.tone)).toEqual(['ok', 'failed', 'other']);
   });
 
   it('titles a cell `<clock> · <kind> <id> · <outcome>`', () => {
     const at = '2026-11-05T19:45:00.000Z';
     const p = proj('p', { recent: [{ at, id: '#49', kind: 'execute', outcome: 'ok', reason: '' }] });
-    expect(tickStrip(p, 'UTC')[0].title).toBe('19:45 · execute #49 · ok');
+    expect(tickStrip(p, Date.parse('2026-11-05T21:00:00.000Z'), 'UTC')[0].title).toBe('19:45 · execute #49 · ok');
+  });
+
+  it('dates a cell that is not from today, so twelve cells spread over a month do not all read as this morning’s', () => {
+    const at = '2026-11-05T19:45:00.000Z';
+    const p = proj('p', { recent: [{ at, id: '#49', kind: 'execute', outcome: 'ok', reason: '' }] });
+    expect(tickStrip(p, Date.parse('2026-11-08T12:00:00.000Z'), 'UTC')[0].title).toBe('Thu 19:45 · execute #49 · ok');
+    expect(tickStrip(p, Date.parse('2026-11-30T12:00:00.000Z'), 'UTC')[0].title).toBe('5 nov 19:45 · execute #49 · ok');
   });
 });
 

@@ -1,5 +1,5 @@
 import { PIPELINE_STAGES, RUN_CLAIMED_STAGES, RUN_STALE_MS } from '../../../shared/types';
-import { formatZonedClock } from './time-zone';
+import { formatZonedClock, zonedDatedClock } from './time-zone';
 import type { MergeMode, OrchestratorRun, RunQueueItem, RunStage } from '../../../shared/types';
 
 /**
@@ -198,11 +198,24 @@ function pad2(n: number): string {
  * locale default would render `9:59 AM` on one machine and `09:59` on
  * another, and this prints into a mono column where a variable-width reading
  * breaks the alignment it exists to have.
+ *
+ * It names no day, so it is only for a stamp inside something that already does (#883) — a run's own detail. Anything else takes `formatDatedClock` below;
+ * `test/guards/one-home.test.ts` holds the list of files allowed to call this one.
  */
 export function formatClock(iso: string | undefined, zone: string): string | null {
   const at = parseStamp(iso);
   if (at === null) return null;
   return formatZonedClock(at, zone);
+}
+
+/**
+ * `formatClock` for a stamp that may not be from today: `09:12`, `Mon 09:12` or `12 oct 09:12`, read against `now` (`zonedDatedClock` holds the rule). `null`
+ * for a stamp that will not parse, as `formatClock` answers, so each surface keeps its own word for a missing time.
+ */
+export function formatDatedClock(iso: string | undefined, now: number, zone: string): string | null {
+  const at = parseStamp(iso);
+  if (at === null) return null;
+  return zonedDatedClock(at, now, zone);
 }
 
 /** The run fields these derivations read — a structural subset of the board's own run payload. */

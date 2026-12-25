@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -10,7 +10,8 @@ import { TickMonitor } from '../../client/src/components/runs/TickMonitor';
 import type { TickProject, TickRecentEntry, TicksPayload } from '../../shared/types';
 
 /**
- * `TickMonitor` (tick-breaker spec, "Client") driven standalone: it owns `useTicks({ live: true })` and takes no props, so the only seam is `fetch`. The stub
+ * `TickMonitor` (tick-breaker spec, "Client") driven standalone: it owns `useTicks({ live: true })` and its one prop is where the policy chip goes, so the only
+ * seam is `fetch`. The stub
  * rejects every url but the two it knows, so a request to anything else is a bug in the component, not in the fixture. The clock is pinned with fake timers
  * and every fixture time is `NOW − n`, never a literal date (the repo's jsdom-fixture rule): the 24 h figure reads the same clock the assertion runs under.
  */
@@ -118,8 +119,49 @@ describe('TickMonitor', () => {
     await renderMonitor(payload([HALTED, QUIET]));
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Runs · Ticks');
     expect(screen.getByTestId('tick-band-sub')).toHaveTextContent('1 halted · 2 with tick history');
-    expect(screen.getByTestId('tick-policy-link')).toHaveTextContent('Policy in Settings ›');
-    expect(screen.getByTestId('tick-policy-link')).toHaveAttribute('title', 'Settings › Backlog tick');
+  });
+
+  // #883: the chip was drawn with no callback for months — a control that looked pressable and did nothing. It is now drawn only when it can act.
+  it('calls onOpenTickSettings from the policy chip, and draws no chip without it', async () => {
+    const onOpenTickSettings = jest.fn();
+    stubFetch(payload([QUIET]));
+    const { unmount } = render(<TickMonitor onOpenTickSettings={onOpenTickSettings} />);
+    await flush();
+
+    const chip = screen.getByTestId('tick-policy-link');
+    expect(chip).toHaveTextContent('Policy in Settings ›');
+    expect(chip).toHaveAttribute('title', 'Runs › Settings › Backlog tick');
+    fireEvent.click(chip);
+    expect(onOpenTickSettings).toHaveBeenCalledTimes(1);
+    unmount();
+
+    await renderMonitor(payload([QUIET]));
+    expect(screen.queryByTestId('tick-policy-link')).toBeNull();
+  });
+
+  /* #883: ticks run at most a few times a day and the page keeps fifty of them, so most stamps on it are not today's. NOW is Thursday 22 Oct, 08:00 in the
+     pinned New York zone: three days back is Monday, three weeks back is past the weekday names. */
+  it('names the day of every stamp that is not from today', async () => {
+    const DAY = 24 * HOUR;
+    const old = project({
+      halted: true,
+      streak: 3,
+      haltedSince: ago(3 * DAY),
+      recent: [entry({ at: ago(3 * DAY), id: 'bug-9', outcome: 'failed' }), entry({ at: ago(21 * DAY), id: 'bug-8', outcome: 'ok' })],
+      lastDecide: { at: ago(2 * DAY), caps: { planReview: 1, maxPlans: 2, openPrs: 1, maxPrs: 3 } } as TickProject['lastDecide']
+    });
+    await renderMonitor(payload([old]));
+
+    const row = screen.getByTestId('tick-row');
+    expect(row).toHaveTextContent('since Mon 08:00');
+    expect(row).toHaveTextContent('last tick Mon 08:00 · execute bug-9 → failed');
+    expect(screen.getByTestId('tick-row-caps')).toHaveTextContent('as of Tue 08:00');
+    expect([...screen.getByTestId('tick-strip').children].map((cell) => cell.getAttribute('title'))).toEqual([
+      '1 oct 08:00 · execute bug-8 · ok',
+      'Mon 08:00 · execute bug-9 · failed'
+    ]);
+    const times = [...screen.getByTestId('tick-events').querySelectorAll('time')].map((t) => t.textContent);
+    expect(times).toEqual(['Mon 08:00', '1 oct 08:00']);
   });
 
   it('prints no halted half in the band when nothing is halted', async () => {

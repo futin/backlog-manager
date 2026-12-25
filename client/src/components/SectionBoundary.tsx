@@ -8,12 +8,16 @@ import { Component, type ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
+  /** What is on screen — section plus page. A change clears a failure; it never remounts healthy children, which a React `key` would. */
+  resetKey?: string;
   /** Injected by the jsdom suite; jsdom's `location.reload` is not configurable. */
   onReload?: () => void;
 }
 
 interface State {
   failed: boolean;
+  /** The `resetKey` `failed` was last judged under, kept in state because that is the only place `getDerivedStateFromProps` can compare against. */
+  resetKey: string | undefined;
 }
 
 /**
@@ -22,12 +26,18 @@ interface State {
  * before it gets here, by `installPreloadReload` (lib/preload-reload.ts) reloading the page once; what reaches this boundary is the case a reload did
  * not cure, or a render throw inside a section. Either way the rail stays up, so the reader can still switch sections, and the well says what happened.
  *
- * App keys it by section, so switching to another section clears the failure instead of carrying one section's fallback onto the next.
+ * App hands it `resetKey`, the section plus its page, so switching to another section or page clears the failure instead of carrying one page's fallback onto
+ * the next (#883: Runs, Jira and Settings used to be reset by section alone). Derived during render rather than in `componentDidUpdate`, so the new page is
+ * drawn in the same commit and the old page's message never flashes over it. A new page that throws sets `failed` again under the new key, so nothing loops.
  */
 export class SectionBoundary extends Component<Props, State> {
-  state: State = { failed: false };
+  state: State = { failed: false, resetKey: this.props.resetKey };
 
-  static getDerivedStateFromError(): State {
+  static getDerivedStateFromProps(props: Props, state: State): State | null {
+    return props.resetKey === state.resetKey ? null : { failed: false, resetKey: props.resetKey };
+  }
+
+  static getDerivedStateFromError(): Partial<State> {
     return { failed: true };
   }
 

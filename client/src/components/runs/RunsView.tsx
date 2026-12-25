@@ -715,11 +715,11 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
       .join(' · ') || undefined;
 
   if (mode === 'ticks') {
-    // The third page, and the first that needs nothing from this component: it reads `GET /api/ticks` through its own hook and takes no props, so
-    // switching to it adds one request and hands it no run.
+    // The third page, and the first that needs no run from this component: it reads `GET /api/ticks` through its own hook, so switching to it adds one
+    // request. The one thing handed over is where its policy chip goes — the Settings page below, a mode of this same component (#883).
     return (
       <div className="board runs-board">
-        <TickMonitor />
+        <TickMonitor onOpenTickSettings={() => setStoredMode('settings')} />
       </div>
     );
   }

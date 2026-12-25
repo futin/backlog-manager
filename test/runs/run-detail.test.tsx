@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 
 import { fetchArchivedRun } from '../../client/src/lib/agents';
 import { RunDetail } from '../../client/src/components/runs/RunDetail';
-import { formatClock, formatSpanCompact } from '../../client/src/lib/run-time';
+import { formatClock, formatDatedClock, formatSpanCompact } from '../../client/src/lib/run-time';
 import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunStage, VerificationSummary } from '../../shared/types';
 
 /**
@@ -1120,10 +1120,11 @@ describe('RunDetail · crashed marker', () => {
     // A clock stamp rather than "no heartbeat for 46m" on purpose: an age has
     // to tick, and this pane installs no interval for a crashed run (`useNow`
     // is gated on freshness) precisely because every other reading on it
-    // freezes itself on a dead heartbeat.
+    // freezes itself on a dead heartbeat. The stamp names its day (#883): a
+    // run that died yesterday must not read as one that beat this morning.
     render(<RunDetail summary={primarySummary()} live={crashedLive()} {...CONTROL_PROPS} />);
 
-    expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent(`last heartbeat ${formatClock('2026-09-01T09:30:00.000Z', ZONE)}`);
+    expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent(`last heartbeat ${formatDatedClock('2026-09-01T09:30:00.000Z', Date.now(), ZONE)}`);
     expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent('every stage below is last reported, not current');
   });
 

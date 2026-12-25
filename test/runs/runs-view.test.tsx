@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { act, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { settle } from '../helpers/settle';
 
 import {
   fetchAgentsStatus,
@@ -33,6 +34,7 @@ import type {
   OrchestratorArchiveRun,
   OrchestratorRun,
   OrchestratorRunsPayload,
+  TicksPayload,
   RemoteStarting,
   RunQueueItem,
   RunSessionUsage,
@@ -98,6 +100,13 @@ jest.mock('../../client/src/lib/agents', () => ({
     }
   }
 }));
+
+/*
+  #883: the Ticks page's read, for the one case that opens it. `lib/ticks` unwraps through the mocked `lib/agents` module above (`unwrap` is `undefined` here),
+  so the fetcher is replaced and the module's derivations stay real. It rejects by default, which is what every pre-existing case already saw.
+*/
+const mockTicks = jest.fn<Promise<TicksPayload>, []>(() => Promise.reject(new Error('no ticks in this suite')));
+jest.mock('../../client/src/lib/ticks', () => ({ ...jest.requireActual('../../client/src/lib/ticks'), fetchTicks: () => mockTicks() }));
 
 /*
   Multi-dashboard task 10: `RunsView` reads the dashboards view for the machine labels. The real hook reaches `fetch` through the mocked `lib/agents` module above
@@ -1918,6 +1927,26 @@ describe('RunsView history paging (task-16)', () => {
     await screen.findByTestId('watchdog-phase');
     await userEvent.click(screen.getByTestId('watchdog-policy-link'));
     expect(onOpenWatchdogSettings).toHaveBeenCalledTimes(1);
+  });
+
+  // #883: the Ticks page's chip needs nothing from App — both pages are this component's own, so it switches its mode.
+  it('opens Runs › Settings from the Ticks page’s policy chip', async () => {
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('ticks'));
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+    const ticks: TicksPayload = {
+      config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' },
+      projects: []
+    };
+    // Once for the page and once for the Settings card behind the click; the default takes over again for the next case.
+    mockTicks.mockResolvedValueOnce(ticks).mockResolvedValueOnce(ticks);
+    render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
+
+    await userEvent.click(await screen.findByTestId('tick-policy-link'));
+
+    expect(await screen.findByTestId('runs-settings')).toHaveTextContent('Backlog tick');
+    expect(screen.queryByTestId('tick-monitor')).toBeNull();
+    await settle();
   });
 
   // settings-by-product task 2: the fourth page. A band titled Settings, four cards each naming its own scope, and nothing of the run list on it.

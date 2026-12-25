@@ -2151,9 +2151,9 @@ export interface StopResult {
    * never-claimed one after it — so a clean sweep and a
    * `files` project — which has no label to sweep — answer the same shape they
    * always did. A failure here is a warning and never fails the stop: the label
-   * is advisory, and the `--abort` session the stop spawns repeats the sweep, so
-   * whatever this one left behind is finished by a session that is already
-   * coming.
+   * is advisory, and the `--abort` session the stop spawns repeats the sweep.
+   * With `abortRefused` set no such session is coming, so the board then names
+   * these ids beside the refusal and leaves the labels to a person (#883).
    */
   unqueueFailed?: string[];
 }

@@ -171,6 +171,25 @@ describe('the section rail', () => {
     }
   });
 
+  // #883: the pages of Settings share one view, so the boundary's key never changes between them — only the page `App` hands it as `resetKey` does.
+  it('clears a failure on a switch between two pages of ONE section, which share a view', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockSettingsThrows = true;
+    try {
+      storeSection('settings');
+      render(<App />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('this section failed to load');
+
+      mockSettingsThrows = false;
+      await userEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Dashboards' }));
+      expect(await screen.findByText('settings stub')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      mockSettingsThrows = false;
+      quiet.mockRestore();
+    }
+  });
+
   /*
     The pre-Board name `projects`, and anything else that is not a section, is a provisional landing (source-sections spec, Fallback): nothing is marked
     and no section is drawn until the projects answer, which settles it on the first drawn source row — Files here — rather than on a blank main area.

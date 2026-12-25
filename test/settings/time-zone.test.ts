@@ -4,13 +4,16 @@ import {
   readableZone,
   startOfZonedDay,
   timeZoneOptions,
+  withinZonedWeek,
   zoneOffsetLabel,
+  zonedDatedClock,
   zonedDayClock,
   zonedDayStart,
   zonedParts
 } from '../../client/src/lib/time-zone';
 import { usageHoldChipText } from '../../client/src/lib/usage-hold';
 import { resetClockText } from '../../client/src/lib/dashboards';
+import { formatDatedClock } from '../../client/src/lib/run-time';
 
 /**
  * The zone helper every board reading goes through (#241). Every case names its zone, so nothing here depends on the `TZ` the run happens under — the
@@ -65,6 +68,45 @@ describe('formatZonedClock', () => {
 });
 
 // #822: the one home of the today-or-weekday split three surfaces wrote by hand. 2027-01-15 is a Friday.
+/**
+ * #883: the clock for a stamp that may be days old. Its first caller printed a halt from last week as a bare `20:15`, the reading today's ticks have. Read in
+ * Berlin (UTC+2 on these days) against stamps late in the UTC evening, so a helper that split the days in UTC names the wrong one in every case but the last.
+ */
+describe('zonedDatedClock', () => {
+  // Thursday 22 Oct 2026, 14:00 in Berlin.
+  const now = at('2026-10-22T12:00:00Z');
+  const berlin = (iso: string): string => zonedDatedClock(at(iso), now, 'Europe/Berlin');
+
+  it('prints the bare clock for today, and today is the zone’s: 22:30 UTC on the 21st is already the 22nd', () => {
+    expect(berlin('2026-10-21T22:30:00Z')).toBe('00:30');
+    expect(zonedDatedClock(at('2026-10-21T22:30:00Z'), now, 'UTC')).toBe('Wed 22:30');
+  });
+
+  it('names the weekday three days back', () => {
+    expect(berlin('2026-10-18T22:30:00Z')).toBe('Mon 00:30');
+  });
+
+  it('names the weekday up to six days back, and the date from the seventh, where that weekday’s name would be today’s', () => {
+    expect(berlin('2026-10-15T22:30:00Z')).toBe('Fri 00:30');
+    expect(berlin('2026-10-15T21:30:00Z')).toBe('15 oct 23:30');
+  });
+
+  it('prints the date three weeks back', () => {
+    expect(berlin('2026-10-01T07:12:00Z')).toBe('1 oct 09:12');
+  });
+
+  it('withinZonedWeek is the one boundary: midnight of the sixth day back is inside, the instant before it is not', () => {
+    expect(withinZonedWeek(at('2026-10-15T22:00:00Z'), now, 'Europe/Berlin')).toBe(true);
+    expect(withinZonedWeek(at('2026-10-15T21:59:59Z'), now, 'Europe/Berlin')).toBe(false);
+  });
+
+  it('formatDatedClock is the same reading off a stamp, null when it will not parse', () => {
+    expect(formatDatedClock('2026-10-18T22:30:00Z', now, 'Europe/Berlin')).toBe('Mon 00:30');
+    expect(formatDatedClock('not-a-date', now, 'Europe/Berlin')).toBeNull();
+    expect(formatDatedClock(undefined, now, 'Europe/Berlin')).toBeNull();
+  });
+});
+
 describe('zonedDayClock', () => {
   const now = at('2027-01-15T06:00:00Z');
 
