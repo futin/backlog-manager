@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
-import { sweepDeadRoots } from './test-tmpdir.mjs'
+import { sweepDeadRoots, testConcurrency } from './test-tmpdir.mjs'
 
 // #243, node-runner half: `test:skills` runs through scripts/test-tmpdir.mjs, which points TMPDIR at one root for the run and removes it afterwards. These
 // cases guard that the redirect reaches a test file, that the sweep only takes dead runs' roots, and that the launcher leaves nothing behind.
@@ -23,6 +23,10 @@ test('sweepDeadRoots removes a dead pid root and keeps a live one and an unrelat
   for (const name of [`bm-nodetest-${dead}-a`, `bm-nodetest-${process.pid}-b`, 'bm-registry-c']) fs.mkdirSync(path.join(base, name))
   sweepDeadRoots(base)
   assert.deepEqual(fs.readdirSync(base).sort(), [`bm-nodetest-${process.pid}-b`, 'bm-registry-c'])
+})
+
+test('testConcurrency is four at most, and cores minus one below that', () => {
+  assert.deepEqual([16, 5, 4, 2, 1].map(testConcurrency), [4, 4, 3, 1, 1])
 })
 
 // Without NODE_TEST_CONTEXT: this file itself runs as a node:test child, and an inherited value makes the nested runner speak the parent protocol on stdout

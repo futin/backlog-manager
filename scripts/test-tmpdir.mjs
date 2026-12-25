@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `node scripts/test-tmpdir.mjs <test files…>` — runs `node --test` on those files with `TMPDIR` pointed at one directory for the whole run, and removes
-// that directory when the run ends (#243). `test:skills` is the only caller.
+// that directory when the run ends (#243). It also caps how many files run at once. `test:skills` is the only caller.
 //
 // The skill and script suites call `fs.mkdtempSync(path.join(os.tmpdir(), …))` throughout and did not reliably remove what they made; together with the
 // jest side that filled `/tmp`'s inode budget on 2026-10-03 and broke every `Bash` call on the machine with `ENOSPC`. Pointing `TMPDIR` at one root fixes
@@ -38,12 +38,21 @@ export function sweepDeadRoots(base) {
   }
 }
 
+// Node's default is one test file per core minus one, 15 on a 16-core machine, and unattended sessions run this suite beside each other's. Four at most, the
+// same cap as `maxWorkers` in jest.config.ts; a machine with fewer cores keeps node's own default.
+export function testConcurrency(cores = os.availableParallelism()) {
+  return Math.min(4, Math.max(1, cores - 1))
+}
+
 function main(files) {
   const base = os.tmpdir()
   sweepDeadRoots(base)
   const root = fs.mkdtempSync(path.join(base, `${PREFIX}${process.pid}-`))
   try {
-    const run = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', env: { ...process.env, TMPDIR: root, BM_NODETEST_TMP_ROOT: root } })
+    const run = spawnSync(process.execPath, ['--test', `--test-concurrency=${testConcurrency()}`, ...files], {
+      stdio: 'inherit',
+      env: { ...process.env, TMPDIR: root, BM_NODETEST_TMP_ROOT: root },
+    })
     if (run.error) console.error(`test-tmpdir: could not run node --test — ${run.error.message}`)
     return run.status ?? 1
   } finally {
