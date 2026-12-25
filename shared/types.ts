@@ -3155,13 +3155,19 @@ export interface DashboardEntry {
   accountId?: string;
   models?: string[];
   efforts?: string[];
+  /**
+   * The entry's off switch: `false` is off and absent is on, so an entry nobody switched off is stored as it always was. Off means the offers, the machines
+   * read and a launch never contact it, while everything stored on it stays and a Stop still reaches it. Written by `POST /entries/enabled` alone.
+   */
+  enabled?: false;
 }
 
 /**
  * What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a
- * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it.
+ * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it. The off switch is not here: a save
+ * keeps the stored one, so an edit never switches a dashboard back on.
  */
-export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId'> & { bmUrl?: string; host?: string; accountId?: string | null };
+export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> & { bmUrl?: string; host?: string; accountId?: string | null };
 
 /** This machine's own presentation: everything optional, and home's URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, never in the file. */
 export interface HomeEntry {
@@ -3325,9 +3331,9 @@ export interface DashboardsView {
   /**
    * `local` is whether the entry is on this machine (judged now, never stored): a local entry reads Home's token (`tokenVar` is `BM_AGENTS_TOKEN`) and
    * `accountId` is its pick; on every other entry `accountId` is `null`. `account` is present only when it is a label worth showing — beside an `accountId` on
-   * a local entry, and only with no `accountId` stored on a remote.
+   * a local entry, and only with no `accountId` stored on a remote. `enabled` is the off switch as a plain boolean, always sent.
    */
-  dashboards: Array<Omit<DashboardEntry, 'accountId'> & { local: boolean; accountId: string | null; tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
+  dashboards: Array<Omit<DashboardEntry, 'accountId' | 'enabled'> & { enabled: boolean; local: boolean; accountId: string | null; tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
   order: string[];
   strategy: SuggestStrategy;
   threshold: number;

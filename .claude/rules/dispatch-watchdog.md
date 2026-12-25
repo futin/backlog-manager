@@ -150,10 +150,10 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** The document `dashboards`
   of the `settings` collection (`DashboardsRepository`, `server/src/agents/dashboards/dashboards.repository.ts`) holds the raw object `{ home?: { label?,
   account?, accountId?, models?, efforts? }, dashboards: [{
-  name, url, bmUrl, host, account?, accountId?, models?, efforts? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
+  name, url, bmUrl, host, account?, accountId?, models?, efforts?, enabled? }], order?, strategy?, threshold? }`; `~/.backlog-manager/settings/dashboards.json` (`$BM_DASHBOARDS_FILE`)
   is only the first-boot import's source, renamed `.migrated-<ISO>` once imported, and one that does not parse or is not a JSON object is REFUSED (retried at every boot, writes 503
   `<file> cannot be imported: <reason> — fix the file and restart; nothing was written`). `DashboardsRepository.update` is the only write, behind `POST
-  /api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
+  /api/dashboards/entries`, `/entries/delete`, `/entries/enabled`, `/home` and `/settings`, each a read-modify-write of its own field family and each behind `SameOriginPostGuard`;
   it is a compare-and-set on the document's `rev`, so two families saved at once both land (a lost race re-applies once, a second loss is a 409 `settings changed
   while saving — try again; nothing was written`). A machine id is `home` or an entry's `name`, local or remote (`^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never
   `home` — `dashboardNameProblem`, and `dashboardHostProblem` for the machine name — at most `DASHBOARD_MAX_REMOTES` = 8, all `shared/types.ts`, which the Settings sheet reads too). Reading has three outcomes: `stored`, `default` (no document — home only, no remote, no picker anywhere, and `GET
@@ -177,6 +177,14 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   takes no account text` for a non-null `account` on a local entry, 400 `accountId is only for an entry on this machine's dashboard` for a non-null `accountId`
   on any other. The reader keeps every row whatever its `accountId` (a malformed one is dropped as a key); a non-local row's stored `accountId` is ignored, not
   dropped, and hides its text `account` while it is stored. A remote's `Machine.accountId` is always `null`.
+  **An entry stored `enabled: false` is OFF, and only that literal is**: absent is on, any other value is dropped as a key and the row kept. `POST
+  /entries/enabled` (`{ name, enabled }`) is the key's one writer — `true` removes it, writing the state it has is a 200, no outbound call; 400 `bad body`,
+  `name must be a string` or `enabled must be true or false`, 404 `no dashboard named "<name>"` — and `POST /entries` ignores a sent `enabled` and keeps the
+  stored one through an edit and a rename. The view carries `enabled` on every entry; `Machine.off` carries it on the server, `false` for home, and is never
+  `cfg.enabled`, which is `BM_AGENTS`. `machines()`, `machine(id)` and `byHost()` still return an off machine; the readers skip it: the offers filter it out
+  before judging anything (home alone left is the home-only answer, no usage read), `MachinesService` leaves it out of the answer, and `resolveMachine` answers a
+  dispatch or orchestrate 409 `<label> is turned off in Settings › Dashboards` before any outbound call. Stop and release reach it as before. A local entry has
+  the key too.
   **A request without `machine`, or with `machine: "home"`, is a home launch, and with nothing picked its spawn body is
   byte for byte what it was before accounts.** A remote launch (`dispatch`
   and `orchestrate` alike; `DashboardsService.machines()` resolves the id, an id it does not know is a `400`) is accepted for a GitHub tracker project only,
@@ -191,7 +199,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   Every NEW outbound read of a remote (offers, usage, board, status), and of home's account list, is held to 5 s (`OFFERS_TIMEOUT_MS`, `USAGE_TIMEOUT_MS`,
   `BOARD_TIMEOUT_MS`, `ACCOUNTS_TIMEOUT_MS`); home keeps
   its 4 s health and 15 s management budgets, and spawn and stop keep 10 s. `GET /api/dashboards/machines` (`MachinesService`, read-only, unguarded, always a
-  200) is the Settings › Dashboards page's read, beside the four POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the other entries —
+  200) is the Settings › Dashboards page's read, beside the five POSTs and the offers: `{ machines: MachineStatus[] }`, home first and then the other entries that are on —
   local ones among them, with Home's health and their own account's usage — in
   stored order (an unavailable database is home alone). Per machine it makes `/api/health` and nothing else (never `/api/configs`; home's 4 s budget, a remote's 5 s),
   then usage only when that answer says `enabled && reachable` — so `BM_AGENTS` off makes no outbound call at all, home included. Unlike the offers, it reads

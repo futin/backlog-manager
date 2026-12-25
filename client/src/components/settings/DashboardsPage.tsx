@@ -6,13 +6,14 @@ import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useMachines } from '../../hooks/useMachines';
 import { useMountedRef } from '../../hooks/useMountedRef';
-import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, statusFor } from '../../lib/dashboards';
+import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, setEntryEnabled, statusFor } from '../../lib/dashboards';
 import { dispatchDotTone } from '../../../../shared/agent';
 import { DASHBOARD_MAX_REMOTES, type DashboardsView } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
 import { Sheet } from '../ui/Sheet';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { Switch } from '../ui/Switch';
 import { DashboardDetail } from './DashboardDetail';
 import { DashboardSheet } from './DashboardSheet';
 import { DashboardsList, type ListMachine } from './DashboardsList';
@@ -42,6 +43,11 @@ import { SuggestCard } from './SuggestCard';
  * area says `checking…` until that answer lands, so a slow or dead remote can never hold the page hostage. The answer is matched to the list by machine id
  * (`statusFor`) and its own order is ignored — the list is `machineIds(view)`, always — so a machine the view lacks is never drawn and one the answer lacks
  * reads as not answered yet. The browser still never talks to a dashboard: the server makes every one of those calls.
+ *
+ * **Each remote has a switch, and "off" is read from the view, never from the machines read.** Off, the server neither asks the machine anything nor offers
+ * it, so one that is down stops costing every launch sheet a timeout; what is stored on it, its place in the order included, stays. `answerFor` is the one
+ * place the two reads meet: it hands out no answer for a machine that is off, so an answer taken just before the switch cannot draw a health or a usage the
+ * page no longer asks for. Home has no switch — `BM_AGENTS` is Home's, and it turns the whole feature off.
  *
  * **Selection is page state, never stored.** `wanted` is the id the person last picked (or moved, or saved through the sheet); `pickSelected` draws it while
  * it is listed and the first machine otherwise, so a reorder keeps the selection on the machine rather than on the position, a rename through Edit follows
@@ -153,11 +159,13 @@ export function DashboardsPage() {
   const remotes = new Map(view.dashboards.map((d) => [d.name, d]));
   const ids = machineIds(view);
   const selected = pickSelected(ids, wanted);
+  const isOff = (id: string): boolean => remotes.get(id)?.enabled === false;
+  const answerFor = (id: string) => (isOff(id) ? null : statusFor(machines, id));
 
   // One row per id, every value picked by name. Home's health is `useAgents`' status — the one its status line reads; a remote's is the machines read's.
   const rows: ListMachine[] = ids.map((id, at) => {
     const remote = id === HOME_MACHINE ? null : (remotes.get(id) as Remote);
-    const health = remote === null ? status : statusFor(machines, id);
+    const health = remote === null ? status : answerFor(id);
     return {
       id,
       label: remote === null ? view.home.label : remote.name,
@@ -165,8 +173,9 @@ export function DashboardsPage() {
       // A second entry of this machine wears Home's `this machine` pill: the list says where a machine is, and it is here.
       home: remote === null || remote.local,
       account: remote === null ? view.home.account : (remote.account ?? null),
+      off: isOff(id),
       tone: dispatchDotTone(health) ?? undefined,
-      usage: statusFor(machines, id)?.usage ?? null
+      usage: answerFor(id)?.usage ?? null
     };
   });
 
@@ -220,6 +229,16 @@ export function DashboardsPage() {
     }
     return (
       <>
+        {id !== HOME_MACHINE && (
+          // Keyed by machine: one element reused across them would slide its thumb on a mere selection, as if it had been pressed.
+          <Switch
+            key={id}
+            label={`Use ${label}`}
+            checked={!isOff(id)}
+            disabled={locked}
+            onChange={(on) => write('list', () => setEntryEnabled(id, on))}
+          />
+        )}
         <Chip size={28} variant="flat" aria-label={`Move ${label} up`} disabled={locked || at === 0} onClick={() => move(id, -1)}>
           ↑
         </Chip>
@@ -292,7 +311,7 @@ export function DashboardsPage() {
           home={view.home}
           remote={currentRemote}
           agents={status}
-          status={statusFor(machines, selected)}
+          status={answerFor(selected)}
           controls={controlsFor(selected, current.label)}
           notice={noticeFor('list')}
         />

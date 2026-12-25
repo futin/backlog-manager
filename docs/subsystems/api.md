@@ -417,8 +417,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 #### `agents/dashboards/` — the machine list and where a launch goes
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
-`efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
-`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace an entry), `/entries/delete`, `/home` (home's label, account, models and efforts) and
+`efforts`, and `enabled`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
+`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Five POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace an entry), `/entries/delete`, `/entries/enabled` (switch an entry off or on), `/home` (home's label, account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
 (`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. Each entry is marked `local`
 when its `url` is Home's own dashboard (`isThisMachine`, `shared/local-dashboard.ts`), and carries `accountId`, its pick, `null` for none and always for a
@@ -426,6 +426,13 @@ remote. A local entry is this machine with another account: it launches by Home'
 is Home's, and `/entries` takes `accountId` on it by `/home`'s rules below, plus `400 a dashboard on this machine picks its account; it takes no account text`;
 `accountId` on any other entry is `400 accountId is only for an entry on this machine's dashboard`. The file's rules are in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
+
+`POST /api/dashboards/entries/enabled` with `{ name, enabled }` switches one entry off or on and makes no outbound call. An entry that is off is never contacted
+by the offers, the machines read or a launch, so a machine that is down costs none of them its timeout; it keeps everything stored on it, its place in the order
+and its slot under the cap. Writing the state it already has is a `200`. The refusals: `400 bad body`, `400 name must be a string`, `400 enabled must be true or
+false`, `404 no dashboard named "<name>"`. It is the only way to change the state: `/entries` ignores an `enabled` it is sent and keeps the stored one, so saving
+an edit never switches a machine back on. A launch that names a machine that is off is a `409 <label> is turned off in Settings › Dashboards`; stopping and
+releasing work already running there goes through as before. Home has no such switch — `BM_AGENTS` is Home's.
 
 `GET /api/dashboards/accounts` answers `HomeAccounts { accounts, defaultId }` — the Claude accounts the home dashboard knows, for the Home sheet's select, each
 `{ id, name, plan, signedIn, fiveHourPct, weekPct }` and nothing else the dashboard sends: no e-mail, no folder, no URL. Read-only, unguarded, held to 5 s,
@@ -439,7 +446,7 @@ no `accountId` asks the dashboard nothing, so a label or model edit saves while 
 the id as `account`, and one the dashboard refuses for that account is a `409 <name>: <the dashboard's sentence>`, never retried without it. A dashboard from
 before accounts ignores the key and runs the launch on its own login.
 
-`GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
+`GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project — of those that are switched on — in prefer order, each with `offered` (and, when not, the one
 reason), its usage, what it can run and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
 entry, whose link is the browser's own `linkBase` — plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a
 machine that cannot be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
@@ -456,7 +463,7 @@ the dashboard's list is `null`; a dashboard with no account list has one account
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
-to ask the offers about. Home first, then the remotes in stored order; read-only and unguarded, and a `200` because an
+to ask the offers about. Home first, then the entries that are on in stored order — one that is off is not asked and is not in the answer; read-only and unguarded, and a `200` because an
 unreachable machine is `reachable: false` with its error, never an error — but it answers 503 while the dashboards store is unavailable (or a refused import's copy). It carries no URL and no token: a `MachineStatus` is built field by field. Each
 machine is asked `GET /api/health` only (never `/api/configs`, so a remote's dot never depends on a project) within home's 4 s budget or a remote's 5 s, and its
 usage — the same 60 s cache the offers share, 5 s budget — only when that answer says `enabled && reachable`, so `BM_AGENTS` off makes no outbound call at all,

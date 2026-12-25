@@ -353,11 +353,13 @@ with it), Jira's while configured.
 beside `DashboardDetail`, folding to one column at 1100 px. The detail also states, for a remote, its Board and the `BM_MACHINE_NAME` a claim's `host` must
 equal. Home's detail also carries the dispatch status line (`DispatchStatus.tsx`, read by `useAgents`, so it draws even while the list has not loaded) and the
 `Setting it up` steps while it is unhealthy. **Two reads, and neither waits on the other.** `useDashboards` reads the file once on mount (no poll, no focus
-trigger: the file changes only when a person edits it) and every write — `POST /api/dashboards/entries`, `/entries/delete`, `/home`, `/settings` — answers the
+trigger: the file changes only when a person edits it) and every write — `POST /api/dashboards/entries`, `/entries/delete`, `/entries/enabled`, `/home`, `/settings` — answers the
 whole fresh view, which the page draws rather than an optimistic copy. `useMachines` reads `GET /api/dashboards/machines` — health and usage per machine, up to
 two outbound budgets on the server — on mount, on focus, every minute through `useRefreshing`, and at once after each write; the dots stay quiet and the meters
 absent (`checking…`) until it answers, so a slow or dead remote can never hold the config. Its answer is matched to the list by machine id and its own order
-ignored; a failed read keeps the previous answer. Selection is page state, never stored. **A token is never on the page in any form**: the payload carries
+ignored; a failed read keeps the previous answer. **Each machine but Home has a switch, and "off" is read from the view, never from the machines read**: a
+machine that is off is missing from that answer, or still in one taken a moment before, so the page gives neither its health nor its usage to the dot, the meters
+or the status line while the view says off, and says `checking…` after switching it on until the next answer holds it. Selection is page state, never stored. **A token is never on the page in any form**: the payload carries
 `tokenSet` and the env var's name, and the fact says `✓ set` or `not set — needed only if that dashboard does not trust this machine` (a tailnet-trusting
 dashboard takes a call with no token, so unset is the common case, not a fault); there is no field to type one into, because the env var is the only place the
 server reads it from. Add and Edit open `DashboardSheet` (a `FormSheet`) rather than a form in place; Edit Home reads `GET /api/dashboards/accounts` once as it
@@ -434,7 +436,7 @@ in flight at most and the card always shows the server's answer. An `unreadable`
 write over it (409).
 
 Settings writes to the server in seven places: GitHub › Settings' sync picker (#17), the `Backlog tick` card, the `Time zone` card (#241), the `Reviewer` card
-(#507), the `Orchestrator plugins` card (#625), the Dashboards page's four `POST /api/dashboards/*` writes, and the watchdog card — four knobs in the `watchdog`
+(#507), the `Orchestrator plugins` card (#625), the Dashboards page's five `POST /api/dashboards/*` writes, and the watchdog card — four knobs in the `watchdog`
 setting in MongoDB rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
 writes, it can be refused: a rejected `POST /api/agents/watchdog/config` renders one red line in its own row directly under the control it was refused for,
 while every knob keeps showing the value the server actually holds. That is a separate hook field (`saveError`) from the failed-GET `error`, because a failed

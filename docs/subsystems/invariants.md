@@ -2343,10 +2343,10 @@ own live-run gate first and an entry the sweep would have retired but no read ha
 machine ("home", id `home`, the dashboard `BM_AGENTS_URL` names) or on another machine's dashboard (a "remote", id = its `name`).
 The `dashboards` document of the `settings` collection (read per call and cached nowhere; `~/.backlog-manager/settings/dashboards.json`, `$BM_DASHBOARDS_FILE` to
 override, is only the first-boot import's source) lists the remotes and carries the person's own presentation: `{ home?, dashboards: [{ name, url, bmUrl, host,
-account?, accountId?, models?, efforts? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
+account?, accountId?, models?, efforts?, enabled? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
 difference that matters: NO skill and no tool reads it. The server writes it (`DashboardsRepository.update`, the only write path, behind `POST
-/api/dashboards/entries`, `/entries/delete`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
-decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the four POSTs are guarded like every other agents POST and
+/api/dashboards/entries`, `/entries/delete`, `/entries/enabled`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
+decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the five POSTs are guarded like every other agents POST and
 why a name is held to `^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never `home`, at most eight.
 
 **A file that cannot be imported is never replaced, and no document is the product as it was.** NO document (a fresh install, or a store imported from a missing
@@ -2354,7 +2354,7 @@ file) is `source: "default"`: home alone, no remote, and every surface the featu
 no machine picker, and a request without `machine` is the launch it has always been, byte for byte. That is the promise the whole feature is built around: a
 person who never saves a machine never sees it. A file that cannot be IMPORTED — text that is not JSON, or JSON that is not a plain object (`tick.json`'s
 strictness: a hand-edit in flight is not "no machines") — is left where it is and untouched, the import is retried at every boot, and the store answers
-`unavailable` until it is fixed: the stop-side callers (`homeAloneWhileDown`) read home only and ignore every remote it might have held, while `GET /api/dashboards`, the offers, machines and every launch route answer 503 with the refusal copy (`DashboardsService.stored()`), and the four POSTs answer 503 `<file> cannot be
+`unavailable` until it is fixed: the stop-side callers (`homeAloneWhileDown`) read home only and ignore every remote it might have held, while `GET /api/dashboards`, the offers, machines and every launch route answer 503 with the refusal copy (`DashboardsService.stored()`), and the five POSTs answer 503 `<file> cannot be
 imported: <reason> — fix the file and restart; nothing was written`. The same `unavailable` is an unreachable Mongo, where the launch routes and the POSTs answer
 503 `database unavailable` and the stop-side callers carry on as home alone. The stop is the point: importing a bad file as empty would turn a stray comma into "no
 remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the stored value no longer says. A readable file is read forgivingly entry by entry — an
@@ -2381,6 +2381,15 @@ family (an entry, the home block, the strategy), so editing one machine never fo
 silently drop the other's family, a lost race now re-reads and re-applies once, and a second loss answers 409 `settings changed while saving — try again; nothing was
 written`. The document never holds anything a machine owns: a remote's `host` is the value that machine's claims carry (its `BM_MACHINE_NAME`), recorded here only
 so a stop after a restart can route by it.
+
+**An entry can be switched off, and off means the server does not ask it anything.** Every machine is judged by asking it, and the answer waits for the slowest:
+one laptop that was shut held every launch sheet and the Settings page for the full 5 s budget, and the only way out was Remove, which forgets the entry's URL,
+account, models and place in the order. So the off entry is dropped before the first call, not marked after it. Three choices follow. *Stop and release still
+reach it*, because switching a machine off says "start nothing new there"; the sessions already running there are still this board's, and hiding them from Stop
+would strand them. *The key has one writer*, `/entries/enabled`, and the edit route ignores it, because the edit sheet sends a whole entry it read some time
+ago: if that carried the key, saving a new label would quietly switch a machine back on. *It is not `cfg.enabled`*, which is `BM_AGENTS` — the whole feature
+off, with its own words and setup steps on every surface; folding the two would tell a person to set an environment variable for a switch they had pressed
+themselves. Nothing switches a machine off or on but a person: skipping one automatically after a timeout would hide a machine that had just come back.
 
 ## A dashboard entry at Home's own address is this machine with another account
 

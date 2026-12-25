@@ -13,7 +13,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
  * The selected machine's detail on Settings › Dashboards (spec 2026-10-23 "The page" › Detail; a `Sheet`, `.claude/DESIGN.md` §8.2 and §8.6, with §7's
- * micro-labels for the model and effort pills). Top to bottom: the head (the list row's identity, then the page's ↑ ↓ Edit Remove or the Remove `Confirm`),
+ * micro-labels for the model and effort pills). Top to bottom: the head (the list row's identity, then the page's switch and ↑ ↓ Edit Remove, or the Remove `Confirm`),
  * the `list`-scope refusal, the status line, the two usage windows, the Models and Efforts the machine may run, and the facts.
  *
  * **Two sources, never mixed in one reading.** Home's status line and setup steps read `useAgents` — the same status Home's dot reads, so a green dot can
@@ -23,6 +23,9 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * **A remote's line is Home's ladder itself** (`AgentsStatusLines`, one component for both): `off`, `unreachable — <the server's error>`, `connected` with
  * the gaps that stop a launch or `· spawn on`, then the ceiling. Never a project count — the machines read does not carry `projectPaths`, so the ladder drops
  * that rung, and a line that drew `0 projects` would be a reading nobody took.
+ *
+ * **A machine that is switched off has one status line and no usage block.** The server asks it nothing, so there is no reading to draw: `checking…` would
+ * promise an answer that is not coming, and an older answer would describe a machine this board no longer talks to. The config half stays as it is.
  *
  * **Models and efforts are facts, so they are `Pill`s, not `Chip`s** (the clickable primitive): every member of `MODELS` / `EFFORTS`, the allowed ones in
  * the normal look and the rest `off`, titled `not run on <label>`. "Allowed" is `ticked` — an empty list means "no narrowing", every member. Home's are drawn
@@ -107,7 +110,7 @@ export function DashboardDetail({
   agents: AgentsStatus | null;
   /** This machine's entry in the machines read; `null` before it lands or when the answer lacks the machine. */
   status: MachineStatus | null;
-  /** The head's right side: the page's ↑ ↓ Edit Remove, or the Remove `Confirm` in their place. */
+  /** The head's right side: the page's switch and ↑ ↓ Edit Remove, or the Remove `Confirm` in their place. */
   controls: ReactNode;
   /** The `list`-scope refusal row, or nothing. */
   notice: ReactNode;
@@ -133,13 +136,15 @@ export function DashboardDetail({
         <p className="dash-page-status set-hint">
           {/* A span of its own so `checking…` sits in an element, as Home's does behind its `dispatch` word. */}
           <span>
-            <AgentsStatusLines status={status} />
+            {machine.off ? 'turned off — not contacted, and not offered for launches' : <AgentsStatusLines status={status} />}
           </span>
         </p>
       )}
-      <div className="dash-page-usage">
-        <Usage status={status} now={now} />
-      </div>
+      {!machine.off && (
+        <div className="dash-page-usage">
+          <Usage status={status} now={now} />
+        </div>
+      )}
       <dl className="dash-page-facts set-hint">
         <dt>Models</dt>
         <dd>

@@ -39,6 +39,11 @@ export interface Machine {
   accountId: string | null;
   models: string[];
   efforts: string[];
+  /**
+   * Switched off in Settings › Dashboards: the offers, the machines read and a launch leave it alone. The list keeps it, because a Stop has to reach a session
+   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine. Always false for Home, which has no switch.
+   */
+  off: boolean;
   cfg: AgentsConfig;
   bmUrl: string | null;
 }
@@ -108,6 +113,7 @@ export class DashboardsService {
       accountId: file?.home?.accountId ?? null,
       models: file?.home?.models ?? [...MODELS],
       efforts: file?.home?.efforts ?? [...EFFORTS],
+      off: false,
       cfg: homeCfg,
       bmUrl: null
     };
@@ -122,6 +128,7 @@ export class DashboardsService {
           accountId: d.accountId ?? null,
           models: d.models ?? [...MODELS],
           efforts: d.efforts ?? [...EFFORTS],
+          off: d.enabled === false,
           // Home's own cfg, token included: it IS Home's dashboard, and its `BM_AGENTS_TOKEN_<NAME>` is never read — a stale one left in the env must not
           // send health and usage reads to Home with the wrong bearer.
           cfg: homeCfg,
@@ -137,6 +144,7 @@ export class DashboardsService {
         accountId: null,
         models: d.models ?? [...MODELS],
         efforts: d.efforts ?? [...EFFORTS],
+        off: d.enabled === false,
         // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
         // goes without `Authorization`, as home's does today when `BM_AGENTS_TOKEN` is unset. Trimmed like home's, so a stray newline in an export is no header.
         cfg: { enabled: homeCfg.enabled, url: d.url, token: (env[tokenVar(d.name)] ?? '').trim() },
@@ -202,11 +210,13 @@ export class DashboardsService {
       dashboards: remotes.map((m, i) => {
         // The stored row, minus the two account keys: which of them the view shows is the locality rule's (`accountLabel`), never the raw spread's — a remote's
         // stored `accountId` (left there when Home moved away) must not reach the sheet as if it were a pick.
-        const { account: _account, accountId: _accountId, ...row } = value.dashboards[i] as DashboardEntry;
+        // `enabled` leaves the spread too: it is stored as `false` or not at all, and the view always says which.
+        const { account: _account, accountId: _accountId, enabled, ...row } = value.dashboards[i] as DashboardEntry;
         const account = accountLabel(value.dashboards[i], m.home);
         return {
           ...row,
           ...(account !== undefined ? { account } : {}),
+          enabled: enabled !== false,
           local: m.home,
           accountId: m.home ? m.accountId : null,
           tokenVar: m.home ? ('BM_AGENTS_TOKEN' as const) : tokenVar(m.id),
@@ -243,7 +253,8 @@ export class DashboardsService {
     // "Account default" must be able to say "no pick" while "absent" keeps the stored one. The check is an outbound call, so it runs BEFORE `edit` — the
     // compare-and-set's mutate must stay pure (it may run twice).
     const pick = !local || sent.accountId === undefined ? undefined : sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
-    const { account: _text, accountId: _id, ...bare } = valid;
+    // A sent `enabled` is dropped: the switch's one writer is `setEntryEnabled`, and a sheet opened before the switch moved must not put the old state back.
+    const { account: _text, accountId: _id, enabled: _enabled, ...bare } = valid;
     return this.edit((cur, raw) => {
       const list = cur.dashboards;
       const target = typeof replaces === 'string' ? replaces : valid.name;
@@ -251,11 +262,13 @@ export class DashboardsService {
       // Absent keeps the pick of the row this save replaces — and only a real pick: a text `account` with no `accountId` beside it was never one.
       const kept = pick === undefined && local && at >= 0 && list[at].accountId !== undefined ? { id: list[at].accountId, name: list[at].account } : null;
       const chosen = pick ?? kept;
+      // An entry that is off stays off through an edit or a rename: the row is rebuilt from the body here, so the stored switch has to be carried over.
+      const switched: DashboardEntry = at >= 0 && list[at].enabled === false ? { ...bare, enabled: false } : bare;
       const entry: DashboardEntry = !local
-        ? { ...bare, ...(valid.account !== undefined ? { account: valid.account } : {}) }
+        ? { ...switched, ...(valid.account !== undefined ? { account: valid.account } : {}) }
         : chosen !== null
-          ? { ...bare, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
-          : bare;
+          ? { ...switched, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
+          : switched;
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
       // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);
@@ -309,6 +322,28 @@ export class DashboardsService {
           dashboards.map((d) => d.name)
         )
       };
+    });
+  }
+
+  /**
+   * The off switch, and its only writer. It changes one key of the raw row the view drew — `enabled: false` for off, no key for on — so an unknown key, an
+   * invalid row and a shadowed duplicate all stay as they were. Nothing is asked of the machine itself: the switch exists for one that does not answer, and
+   * a save that waited on it would be the very stall it removes. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
+   */
+  async setEntryEnabled(body: unknown): Promise<DashboardsView> {
+    if (!isPlainObject(body)) throw bad('bad body');
+    const { name, enabled } = body;
+    if (typeof name !== 'string') throw bad('name must be a string');
+    if (typeof enabled !== 'boolean') throw bad('enabled must be true or false');
+    return this.edit((cur, raw) => {
+      if (!cur.dashboards.some((d) => d.name === name)) throw new HttpException({ error: `no dashboard named "${name}"` }, 404);
+      const at = keptRowAt(raw, name);
+      const dashboards = rawRows(raw).map((r, i) => {
+        if (i !== at || !isPlainObject(r)) return r;
+        const { enabled: _was, ...row } = r;
+        return enabled ? row : { ...row, enabled: false };
+      });
+      return { ...raw, dashboards };
     });
   }
 

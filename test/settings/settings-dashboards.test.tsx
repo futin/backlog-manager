@@ -49,6 +49,7 @@ const PRO: DashboardsView['dashboards'][number] = {
   efforts: ['low', 'medium'],
   tokenVar: 'BM_AGENTS_TOKEN_PRO',
   tokenSet: false,
+  enabled: true,
   local: false,
   accountId: null
 };
@@ -62,6 +63,7 @@ const MAX: DashboardsView['dashboards'][number] = {
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   tokenVar: 'BM_AGENTS_TOKEN_MAX',
   tokenSet: true,
+  enabled: true,
   local: false,
   accountId: null
 };
@@ -132,15 +134,16 @@ const HEALTHY: AgentsStatus = {
 
 /**
  * `get` answers the read (`'reject'` for a failed one); `post` answers a write by route name and parsed body, defaulting to the same view; `machines`
- * answers the health/usage read (`'pending'` for one that never answers); `agents` answers Home's dispatch report; `accounts` answers the Home sheet's
+ * answers the health/usage read (`'pending'` for one that never answers, a function for an answer that changes between reads), and a `post` of `'pending'`
+ * leaves the write in flight; `agents` answers Home's dispatch report; `accounts` answers the Home sheet's
  * account list, by default the answer of a dashboard that has none, which keeps the sheet's text field.
  */
 function stubFetch(
   opts: {
     get?: DashboardsView | 'reject';
-    post?: (route: string, body: Record<string, unknown>) => Answer | undefined;
+    post?: (route: string, body: Record<string, unknown>) => Answer | 'pending' | undefined;
     agents?: AgentsStatus;
-    machines?: MachinesStatus | 'pending';
+    machines?: MachinesStatus | 'pending' | (() => MachinesStatus | 'pending');
     accounts?: HomeAccounts | 'pending' | 'reject';
   } = {}
 ): jest.Mock {
@@ -150,7 +153,7 @@ function stubFetch(
     // The Home detail's dispatch line (`useAgents`), answered healthy unless a case says otherwise.
     if (url.endsWith('/api/agents/status')) return respond(200, opts.agents ?? HEALTHY);
     if (url.endsWith('/api/dashboards/machines')) {
-      const machines = opts.machines ?? MACHINES;
+      const machines = typeof opts.machines === 'function' ? opts.machines() : (opts.machines ?? MACHINES);
       return machines === 'pending' ? new Promise<Response>(() => {}) : respond(200, machines);
     }
     if (url.endsWith('/api/dashboards/accounts')) {
@@ -162,6 +165,7 @@ function stubFetch(
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       const answer = opts.post?.(route, body) ?? { status: 200, body: get === 'reject' ? viewOf() : get };
+      if (answer === 'pending') return new Promise<Response>(() => {});
       return respond(answer.status, answer.body);
     }
     if (get === 'reject') return Promise.reject(new Error('dashboards unreachable'));
@@ -1266,6 +1270,143 @@ describe('DashboardsPage', () => {
     });
   });
 
+  // A dashboard that is off is never asked by the server, so the page says so from its own view: the machines read either lacks the machine or, for one read
+  // around the switch, still carries the answer taken while it was on.
+  describe('switching a dashboard off and on', () => {
+    const PRO_OFF = { ...PRO, enabled: false };
+    const OFF_VIEW = viewOf({ dashboards: [PRO_OFF, MAX] });
+    const OFF_LINE = 'turned off — not contacted, and not offered for launches';
+    const WITHOUT_PRO: MachinesStatus = { machines: MACHINES.machines.filter((m) => m.machine !== 'Pro') };
+
+    const statusLine = () => detail().querySelector('.dash-page-status')?.textContent;
+
+    /** Pro drawn as off, on its row and in the detail — the same reading whatever the machines read says. */
+    function expectProOff() {
+      expect(within(rowOf('Pro')).getByText('off')).toHaveClass('ui-pill');
+      expect(toneOf(rowOf('Pro'))).toBeNull();
+      expect(metersOf(rowOf('Pro'))).toEqual([]);
+      expect(toneOf(detail())).toBeNull();
+      expect(statusLine()).toBe(OFF_LINE);
+      expect(detail().querySelector('.dash-page-usage')).toBeNull();
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toHaveAttribute('aria-checked', 'false');
+    }
+
+    it('draws a switch, on, in a dashboard’s detail and none in Home’s', async () => {
+      stubFetch();
+      await renderSettled();
+      expect(detailName()).toBe('Home');
+      expect(screen.queryByRole('switch')).toBeNull();
+      await select('Pro');
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toHaveAttribute('aria-checked', 'true');
+      expect(within(rowOf('Pro')).queryByText('off')).toBeNull();
+    });
+
+    it('posts the entry’s name and state once, and draws the answered view', async () => {
+      const fn = stubFetch({ post: () => ({ status: 200, body: OFF_VIEW }) });
+      await renderSettled();
+      await select('Pro');
+      const max = rowOf('Max').outerHTML;
+      await userEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      await waitFor(() => expect(within(rowOf('Pro')).getByText('off')).toBeInTheDocument());
+      expect(posts(fn)).toEqual([{ route: 'entries/enabled', body: { name: 'Pro', enabled: false } }]);
+      expectProOff();
+      expect(rowOf('Max').outerHTML).toBe(max);
+      // What is stored stays on the page: the account on the row, the facts in the detail.
+      expect(within(rowOf('Pro')).getByText('Pro plan')).toBeInTheDocument();
+      expect(factOf('Board')).toHaveTextContent('http://pro.local:4322');
+    });
+
+    it('draws off from the view while the machines read never answers', async () => {
+      stubFetch({ get: OFF_VIEW, machines: 'pending' });
+      await renderPage();
+      await select('Pro');
+      expectProOff();
+    });
+
+    it('draws off from the view over a machines answer that still holds the machine healthy with usage', async () => {
+      stubFetch({ get: OFF_VIEW });
+      await renderPage();
+      await waitFor(() => expect(metersOf(rowOf('Home'))).toEqual(['5 h 12%', 'week 30%']));
+      await select('Pro');
+      expectProOff();
+    });
+
+    // One element reused across machines would slide its thumb from one's state to the next's, as if the person had just pressed it.
+    it('draws a switch of its own for each machine, so selecting another never plays the toggle', async () => {
+      stubFetch({ get: OFF_VIEW });
+      await renderPage();
+      await select('Pro');
+      const pro = screen.getByRole('switch', { name: 'Use Pro' });
+      await select('Max');
+      expect(screen.getByRole('switch', { name: 'Use Max' })).not.toBe(pro);
+    });
+
+    // jsdom lays nothing out, so the space between the row's two pills is held in the stylesheet: without it they touch and read as one word.
+    it('keeps the account’s pill and the off pill apart', () => {
+      const css = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/styles.css'), 'utf8') as string;
+      expect(css.match(/^\.dash-page-account \{([^}]*)\}/m)?.[1]).toMatch(/gap: 6px 8px/);
+    });
+
+    it('says checking… from switching on until the next machines read lands', async () => {
+      let reads = 0;
+      const fn = stubFetch({
+        get: OFF_VIEW,
+        machines: () => (reads++ === 0 ? WITHOUT_PRO : 'pending'),
+        post: () => ({ status: 200, body: viewOf() })
+      });
+      await renderPage();
+      await waitFor(() => expect(metersOf(rowOf('Home'))).toEqual(['5 h 12%', 'week 30%']));
+      await select('Pro');
+      await userEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Use Pro' })).toHaveAttribute('aria-checked', 'true'));
+      expect(posts(fn)).toEqual([{ route: 'entries/enabled', body: { name: 'Pro', enabled: true } }]);
+      expect(within(rowOf('Pro')).queryByText('off')).toBeNull();
+      expect(statusLine()).toBe('checking…');
+      expect(within(detail()).getByText('checking…', { selector: '.dash-page-usage *' })).toBeInTheDocument();
+      expect(machineReads(fn)).toBe(2);
+    });
+
+    it('gives way to the Remove question, and is back after Keep', async () => {
+      stubFetch();
+      await renderPage();
+      await select('Pro');
+      await userEvent.click(screen.getByRole('button', { name: 'Remove Pro' }));
+      expect(screen.queryByRole('switch')).toBeNull();
+      await userEvent.click(screen.getByTestId('dashboard-delete-Pro-dismiss'));
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toBeInTheDocument();
+    });
+
+    it('leaves a machine that is off movable, editable and removable', async () => {
+      const fn = stubFetch({ get: OFF_VIEW });
+      await renderPage();
+      await select('Pro');
+      for (const name of ['Move Pro up', 'Move Pro down', 'Edit Pro', 'Remove Pro']) expect(screen.getByRole('button', { name })).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: 'Move Pro up' }));
+      await waitFor(() => expect(posts(fn)).toHaveLength(1));
+      expect(posts(fn)[0].body).toEqual({ order: ['Pro', 'home', 'Max'] });
+    });
+
+    it('shows a refusal in the server’s words under the head and keeps the switch as it was', async () => {
+      stubFetch({ post: () => ({ status: 503, body: { error: 'database unavailable' } }) });
+      await renderPage();
+      await select('Pro');
+      await userEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      expect(await within(detail()).findByRole('alert')).toHaveTextContent('database unavailable');
+      expect(screen.getByRole('switch', { name: 'Use Pro' })).toHaveAttribute('aria-checked', 'true');
+      expect(within(rowOf('Pro')).queryByText('off')).toBeNull();
+    });
+
+    it('is disabled while a save is in flight, and a second press sends nothing', async () => {
+      const fn = stubFetch({ post: () => 'pending' });
+      await renderPage();
+      await select('Pro');
+      await userEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Use Pro' })).toBeDisabled());
+      await userEvent.click(screen.getByRole('switch', { name: 'Use Pro' }));
+      expect(posts(fn)).toHaveLength(1);
+    });
+  });
+
   // An entry at Home's own address is this machine with another Claude account (spec "The sheet", "The list"): its sheet picks the account from Home's list
   // and hides the fields nothing reads, and the list tags it the way it tags Home.
   describe('an entry on this machine', () => {
@@ -1286,6 +1427,7 @@ describe('DashboardsPage', () => {
       efforts: [],
       tokenVar: 'BM_AGENTS_TOKEN',
       tokenSet: true,
+      enabled: true,
       local: true,
       accountId: 'b-2'
     };

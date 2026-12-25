@@ -20,7 +20,7 @@ import { makeRegistry } from '../helpers/store';
 import type { DashboardsView, HomeUsageReading } from '../../shared/types';
 
 /**
- * `GET /api/dashboards` and its four guarded POSTs end to end through a real `AppModule`, over the `dashboards` settings document — each case seeds it (`writeFixture`, applied once the app is
+ * `GET /api/dashboards` and its five guarded POSTs end to end through a real `AppModule`, over the `dashboards` settings document — each case seeds it (`writeFixture`, applied once the app is
  * up) after a reset, because the suite file's cases share one database. `BM_DASHBOARDS_FILE` points at a path that does not exist, so no real file is ever imported. The two tokens below are the values the leak assertion
  * greps for: they are set in the environment, so a response that so much as echoed `process.env` would carry them (Review Focus 3).
  */
@@ -322,6 +322,107 @@ describe('the dashboards settings routes', () => {
       await createApp();
       expect((await post('/entries/delete', { name: 'Ghost' }).expect(404)).body.error).toBe('no dashboard named "Ghost"');
       expect((await post('/entries/delete', { name: 3 }).expect(400)).body.error).toBe('name must be a string');
+    });
+  });
+
+  describe('POST /entries/enabled', () => {
+    const studio = { name: 'Studio', url: 'http://studio:4173', bmUrl: 'http://studio:4322', host: 'studio-mini' };
+    const rows = async (): Promise<unknown[]> => (await onDisk()).dashboards;
+    const flags = (body: DashboardsView): Record<string, boolean> => Object.fromEntries(body.dashboards.map((d) => [d.name, d.enabled]));
+
+    it('the view says which entries are on: the stored false is off, no key is on', async () => {
+      writeFixture({ dashboards: [{ ...pro, enabled: false }, studio] });
+      expect(flags(await get())).toEqual({ Pro: false, Studio: true });
+    });
+
+    it('switches one entry off and on again, answering the fresh view and storing no key for on', async () => {
+      writeFixture({ dashboards: [pro, studio], order: ['Studio', 'Pro', 'home'] });
+      await createApp();
+      const off = await post('/entries/enabled', { name: 'Pro', enabled: false }).expect(200);
+      expect(flags(off.body)).toEqual({ Pro: false, Studio: true });
+      expect(off.body.order).toEqual(['Studio', 'Pro', 'home']);
+      expect(await rows()).toEqual([{ ...pro, enabled: false }, studio]);
+
+      const on = await post('/entries/enabled', { name: 'Pro', enabled: true }).expect(200);
+      expect(flags(on.body)).toEqual({ Pro: true, Studio: true });
+      expect(await rows()).toEqual([pro, studio]);
+    });
+
+    it('writing the state an entry already has is a 200 that changes nothing', async () => {
+      writeFixture({ dashboards: [pro, { ...studio, enabled: false }] });
+      await createApp();
+      await post('/entries/enabled', { name: 'Pro', enabled: true }).expect(200);
+      const res = await post('/entries/enabled', { name: 'Studio', enabled: false }).expect(200);
+      expect(flags(res.body)).toEqual({ Pro: true, Studio: false });
+      expect(await rows()).toEqual([pro, { ...studio, enabled: false }]);
+    });
+
+    it('changes the one key on the raw row: an unknown key, an invalid row of the same name and a shadowed duplicate stay as they were (#349)', async () => {
+      // First by name but not the row the view drew: a writer that looked the name up in the raw rows would switch this one and leave the machine on.
+      const broken = { name: 'Pro', url: 'not a url' };
+      const shadowed = { ...pro, name: 'pro', host: 'shadow' };
+      writeFixture({ dashboards: [broken, { ...pro, note: 'mine' }, shadowed] });
+      await createApp();
+      await post('/entries/enabled', { name: 'Pro', enabled: false }).expect(200);
+      expect(await rows()).toEqual([broken, { ...pro, note: 'mine', enabled: false }, shadowed]);
+    });
+
+    it.each<[string, unknown, number, string]>([
+      ['a body that is no object', [], 400, 'bad body'],
+      ['a name that is no string', { name: 3, enabled: false }, 400, 'name must be a string'],
+      ['no enabled', { name: 'Pro' }, 400, 'enabled must be true or false'],
+      ['a string enabled', { name: 'Pro', enabled: 'false' }, 400, 'enabled must be true or false'],
+      ['a null enabled', { name: 'Pro', enabled: null }, 400, 'enabled must be true or false'],
+      ['an unknown name', { name: 'Ghost', enabled: false }, 404, 'no dashboard named "Ghost"'],
+      ['the name in another case', { name: 'pro', enabled: false }, 404, 'no dashboard named "pro"']
+    ])('refuses %s and writes nothing', async (_label, body, status, error) => {
+      writeFixture({ dashboards: [pro] });
+      await createApp();
+      expect((await post('/entries/enabled', body).expect(status)).body.error).toBe(error);
+      expect(await rows()).toEqual([pro]);
+    });
+
+    it('asks nothing of any machine, in either direction: the one being switched off is the one that does not answer', async () => {
+      writeFixture({ dashboards: [pro] });
+      await createApp();
+      const fetchMock = jest.spyOn(globalThis, 'fetch');
+      try {
+        await post('/entries/enabled', { name: 'Pro', enabled: false }).expect(200);
+        await post('/entries/enabled', { name: 'Pro', enabled: true }).expect(200);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
+
+    it('an entry that is off keeps its place: it counts toward the cap and can be moved in the order', async () => {
+      const eight = Array.from({ length: 8 }, (_, i) => ({ name: `M${i}`, url: `http://m${i}:4173`, bmUrl: `http://m${i}:4322`, host: `m${i}` }));
+      writeFixture({ dashboards: eight.map((d, i) => (i === 3 ? { ...d, enabled: false } : d)) });
+      await createApp();
+      expect((await post('/entries', { entry: pro }).expect(400)).body.error).toBe('at most 8 dashboards');
+      const order = ['M3', 'home', ...eight.map((d) => d.name).filter((n) => n !== 'M3')];
+      const moved = await post('/settings', { order }).expect(200);
+      expect(moved.body.order).toEqual(order);
+      expect(flags(moved.body).M3).toBe(false);
+    });
+
+    it('an edit and a rename keep an entry off, whatever `enabled` the body carries: the switch has one writer', async () => {
+      writeFixture({ dashboards: [{ ...pro, enabled: false }, studio] });
+      await createApp();
+      const edited = await post('/entries', { entry: { ...pro, url: 'http://pro-mac:5000', enabled: true } }).expect(200);
+      expect(edited.body.dashboards[0].url).toBe('http://pro-mac:5000');
+      expect(flags(edited.body)).toEqual({ Pro: false, Studio: true });
+      const renamed = await post('/entries', { entry: { ...pro, name: 'Max' }, replaces: 'Pro' }).expect(200);
+      expect(flags(renamed.body)).toEqual({ Max: false, Studio: true });
+    });
+
+    it('a sent enabled: false switches off neither a new entry nor one that is on', async () => {
+      writeFixture({ dashboards: [pro] });
+      await createApp();
+      await post('/entries', { entry: { ...studio, enabled: false } }).expect(200);
+      const res = await post('/entries', { entry: { ...pro, enabled: false } }).expect(200);
+      expect(flags(res.body)).toEqual({ Pro: true, Studio: true });
+      expect(await rows()).toEqual([pro, studio]);
     });
   });
 

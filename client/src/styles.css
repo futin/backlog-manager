@@ -2444,7 +2444,7 @@ button.rail-count { cursor: pointer }
    The rows stand straight on the well, each its own white card — no enclosing Sheet, which had left them no fill of their own (ui-verify 2026-11-05). */
 .dash-page-row[aria-pressed="true"] { background: var(--strip); border-color: var(--ink); box-shadow: inset 0 0 0 .5px var(--ink) }
 .dash-page-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0 }
-.dash-page-account { margin-left: auto; display: inline-flex }
+.dash-page-account { margin-left: auto; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px }
 .dash-page-order {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; font-size: 11px; font-weight: 600; color: var(--ink2);
   border: 1px solid var(--hairline2); border-radius: 6px; font-variant-numeric: tabular-nums

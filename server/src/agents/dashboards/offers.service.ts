@@ -52,7 +52,10 @@ export class OffersService {
     const repo = this.repoOf(project);
     // The machines that can run it: every machine for a tracker project; for a files project only this machine's — Home and each entry at Home's own address, which
     // run the project in the same checkout with a different account. A remote is never one: its session writes items through its own board.
-    const runners = repo === null ? machines.filter((m) => m.home) : machines;
+    // One switched off in Settings is no runner either, and goes before anything is asked: a single machine that never answers holds the whole sheet for the
+    // full timeout, which is what the switch is for.
+    const on = machines.filter((m) => !m.off);
+    const runners = repo === null ? on.filter((m) => m.home) : on;
 
     if (runners.length === 1) {
       const home = runners[0];
