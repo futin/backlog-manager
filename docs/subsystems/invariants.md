@@ -5225,6 +5225,11 @@ it could not clear come back in `StopResult.unqueueFailed`, and the spawned `--a
 spawns only after it and each removal is bounded only by the client's 10 s deadline: an id not confirmed in time — and every never-claimed id after it — is
 reported in `unqueueFailed` like a refused one, and the abandoned removal may still land, harmlessly, since a removal is idempotent.
 
+**What an absent `unqueueFailed` does not say.** It lists what the sweep asked about and could not confirm, so a missing list is not proof that every label is
+gone (#883). The claim swap ignores the result of its own `removeLabel`, because failing there would report a won claim as lost; when GitHub refuses that one
+call the claimed item keeps the label, and both this sweep and the driver's skip claimed items. A project with no item writer (unregistered, or a marker the
+server cannot use) is asked about nothing. The label is advisory, so either case leaves a wrong hint on a card and never blocks work.
+
 **Why stale is drawn, not hidden.** A crashed run, a run on another machine that died without its Stop, or a label added by hand all leave the label on the
 issue with no live run behind it. Hiding the strip then would make the board disagree with GitHub's own issue list, which still shows the label, and would
 hide the one thing a reader can act on — remove the label, or Stop the crashed run when it is this machine's. So `queuedReading` (`client/src/lib/tracker.ts`)

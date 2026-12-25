@@ -122,6 +122,8 @@ export function RunControls({
    * #883 — `StopResult.unqueueFailed` from the same click: the items whose `orchestrator:queued` label the stop could not remove. Kept only when the abort was
    * refused. A started `--abort` session repeats that sweep, so its list would name labels that are about to go; with no session nothing else is coming, and
    * the labels are the reader's to clear. Component state for `abortNote`'s reason: no poll can re-supply it.
+   *
+   * An empty list draws nothing and proves nothing: `StopResult.unqueueFailed` names the labels the stop asked about, and it does not ask about every one.
    */
   const [stillQueued, setStillQueued] = useState<string[]>([]);
   /**

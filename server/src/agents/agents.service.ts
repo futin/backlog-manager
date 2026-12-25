@@ -1837,12 +1837,16 @@ export class AgentsService {
    *
    * **Never-claimed is `claim === undefined`.** An item with a claim has had
    * its label swapped for `in-progress` by the claim itself (§3.3), and one
-   * that is being worked right now is not this sweep's to write to.
+   * that is being worked right now is not this sweep's to write to. The swap
+   * does not check its own removal (`GithubSource.claim`), so a claimed item
+   * can still carry the label, and this sweep neither clears nor lists it.
    *
    * **Through the item writer, never `GithubClient`.** The per-item lock and
    * the refusal mapping live in the source, and a second route to GitHub from
    * this module would be a second copy of both. A `files` project has no writer
-   * and no label, so it returns before anything is asked.
+   * and no label, so it returns before anything is asked. A tracker project that
+   * is no longer registered, or whose marker cannot be used, has no writer
+   * either, and its labels stay where they are without being listed (#883).
    *
    * Sequential, not parallel: every removal lands on its own item's chain
    * anyway, and one request at a time is the kinder shape against a rate limit

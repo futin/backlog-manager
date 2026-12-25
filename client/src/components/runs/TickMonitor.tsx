@@ -22,10 +22,10 @@ const TICK_COLUMN_KEYS = TABLE_COLUMNS['runs-ticks'].map((tableColumn) => tableC
  * (`Runs · Ticks`, the `section · destination` convention the rail's tree sets), three figures, a sheet of per-project rows and a sheet of activity. It reads
  * what the breaker has decided, per project, and carries the ONE write the breaker needs a person for: Reset.
  *
- * Its one prop is where the policy chip goes, unlike `WatchdogMonitor`'s runs, because nothing here joins another payload: `useTicks({ live: true })` is the
- * only source, and it mounts only while this page is open, so the 15 s poll runs exactly while someone is looking. `streak`, `halted` and `haltedSince` arrive
- * already derived by the server (the breaker rule lives in `tick-breaker.util.ts` and nowhere on the client), so no row below recomputes a verdict — it prints
- * one.
+ * Its one prop is where the policy chip goes. Unlike `WatchdogMonitor` it takes no runs, because nothing here joins another payload: `useTicks({ live: true })`
+ * is the only source, and it mounts only while this page is open, so the 15 s poll runs exactly while someone is looking. `streak`, `halted` and `haltedSince`
+ * arrive already derived by the server (the breaker rule lives in `tick-breaker.util.ts` and nowhere on the client), so no row below recomputes a verdict — it
+ * prints one.
  *
  * Why Reset lives on this page and the policy does not: the threshold is edited in Runs › Settings › Backlog tick, and a second editor for the same number is a
  * second thing to keep in agreement, so the band carries a flat `Policy in Settings ›` chip that opens that page through

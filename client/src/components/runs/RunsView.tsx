@@ -518,8 +518,11 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // A clock tick while a usage-limit hold is on (#628), for one job: re-render this view so the hold pill drops once `until` passes. The runs poll is armed
   // only while a run is `running`, and a hold can outlive every running run (the tick and the meter hold too), so without this a pill could keep saying
   // "held until" a time already behind the reader until something else re-rendered the page. The value is unused — the render reads `Date.now()` below, the
-  // one clock every derivation here shares — and with no hold `useNow(false)` installs no interval at all.
-  useNow(usageHold !== null, 15_000);
+  // one clock every derivation here shares — and with neither reason `useNow(false)` installs no interval at all.
+  //
+  // A crashed run is the second reason (#883). Its row says `no heartbeat for <age>` and dates the last resume attempt against that same clock, and the runs
+  // poll re-renders the page only when an answer LANDS: with the API down every poll fails, and both readings would stand still past midnight.
+  useNow(usageHold !== null || liveRuns.some(isCrashed), 15_000);
   // Multi-dashboard task 10: the remotes' names, for a remote row's machine and a remote launch's `Starting on <machine>`. `null` until the first answer, which
   // both read as "no remote owns it" — a raw host or machine id is printed rather than nothing.
   const { view: dashboards } = useDashboards();

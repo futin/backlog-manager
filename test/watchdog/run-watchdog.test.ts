@@ -3,7 +3,7 @@ import { isCrashed } from '../../shared/agent';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { RunWatchdog, WatchdogEventKind, WatchdogStatus } from '../../shared/types';
 
-/** `now` and the zone `watchdogClause` takes as arguments (#241); only the spawn-clock case reads either. */
+/** `now` and the zone `watchdogClause` takes as arguments (#241); only the spawn-clock cases read either. */
 const NOW = Date.parse('2026-09-03T16:00:00Z');
 const ZONE = 'America/New_York';
 
@@ -83,6 +83,15 @@ describe('watchdogClause', () => {
     // A literal now: the zone is an argument (#241), so the reading no longer depends on the zone the suite runs under. 15:14Z is 11:14 in New York in
     // September (EDT, UTC−4).
     expect(clause).toBe('watchdog: attempt 1/2 spawned 11:14');
+  });
+
+  // #883: a usage-limit hold or a stop on file keeps the sweeper from spawning again, so the last attempt can be from another day. NOW is Thursday 12:00 in
+  // New York.
+  it.each([
+    ['last night', '2026-09-03T03:40:00Z', 'Wed 23:40'],
+    ['two weeks ago', '2026-08-20T15:14:00Z', '20 aug 11:14']
+  ])('names the day of an attempt from %s', (_when, lastSpawnAt, clock) => {
+    expect(watchdogClause(watchdog({ attempts: 1, lastSpawnAt }), NOW, ZONE)).toBe(`watchdog: attempt 1/2 spawned ${clock}`);
   });
 
   it('reads "resume failed: <lastError>" when the last attempt was refused', () => {

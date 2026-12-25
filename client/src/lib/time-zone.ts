@@ -165,7 +165,8 @@ export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as con
  * people cannot talk about. Lowercase to sit with the mono meta line it prints into rather than shouting over it.
  *
  * Moved here from `item-age.ts` (#883), beside the weekday names, because `zonedDatedClock` below needs it and that file reads this one. `item-age.ts`'s card
- * dates, `item-month.ts`'s Archive subheaders and `jira-list.ts`'s Started column read it from here, so the locale decision above is stated once.
+ * dates, `item-month.ts`'s Archive subheaders, `jira-list.ts`'s Started column and `run-stats.ts`'s day headings read it from here, so the locale decision
+ * above is stated once.
  */
 export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
 

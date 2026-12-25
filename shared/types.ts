@@ -2154,6 +2154,10 @@ export interface StopResult {
    * is advisory, and the `--abort` session the stop spawns repeats the sweep.
    * With `abortRefused` set no such session is coming, so the board then names
    * these ids beside the refusal and leaves the labels to a person (#883).
+   *
+   * Absent is NOT proof that every label is gone. The sweep asks only about never-claimed items, and a claim's own removal of the label is not
+   * checked, so a claimed item can still carry it; and a tracker project the server has no writer for (unregistered, or a marker it cannot use) is
+   * never asked about at all.
    */
   unqueueFailed?: string[];
 }

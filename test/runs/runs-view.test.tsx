@@ -2667,6 +2667,54 @@ describe('RunsView · shape D (task-38)', () => {
     expect(screen.getByTestId(`runs-row-${RUN_LIVE.runId}`)).toHaveTextContent('crashed');
   });
 
+  // #883: the polls after the first one FAIL, so nothing but the page's own clock can re-render the row. Without it the attempt keeps reading as today's after
+  // midnight for as long as the API is down.
+  it('dates a crashed run’s last resume attempt once midnight passes, with every later poll failing', async () => {
+    jest.useFakeTimers();
+    try {
+      // 23:59 on Wednesday in New York.
+      jest.setSystemTime(new Date('2026-09-03T03:59:00Z'));
+      const crashed: OrchestratorRunsPayload['runs'][number] = {
+        ...LIVE_RUNS[0],
+        fresh: false,
+        watchdog: {
+          enabled: true,
+          attempts: 1,
+          maxAttempts: 2,
+          lastSpawnAt: '2026-09-03T03:40:00Z',
+          lastSessionId: 'sess-1',
+          lastError: null,
+          exhausted: false,
+          failures: 0,
+          failing: false
+        }
+      };
+      mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+      mockRuns.mockRejectedValue(new Error('API down'));
+      mockRuns.mockResolvedValueOnce({ runs: [crashed], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+      (fetchTimeZone as jest.Mock).mockResolvedValue({ timeZone: ZONE });
+
+      render(
+        <TimeZoneProvider>
+          <OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>
+        </TimeZoneProvider>
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      const line = () => screen.getByTestId(`runs-live-crashed-${crashed.runId}`).textContent ?? '';
+      expect(line()).toContain('watchdog: attempt 1/2 spawned 23:40');
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(mockRuns.mock.calls.length).toBeGreaterThan(1);
+      expect(line()).toContain('watchdog: attempt 1/2 spawned Wed 23:40');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   /**
    * The History row's status WORD. A dot alone cannot tell `done`, `aborted`
    * and `failed` apart, and three colours of the same dot is the encoding §5

@@ -1,5 +1,5 @@
 import { isCompletedStage, isTerminalStage, itemDurationMs, runIsLive } from './run-time';
-import { WEEKDAYS, zonedParts } from './time-zone';
+import { MONTHS, WEEKDAYS, zonedParts } from './time-zone';
 import { PIPELINE_STAGES } from '../../../shared/types';
 import type { OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionUsage, RunStage } from '../../../shared/types';
 
@@ -682,17 +682,6 @@ export function dayKey(iso: string, zone: string): string | null {
   const p = zonedParts(at, zone);
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
 }
-
-/**
- * Hardcoded rather than a locale's own date string, matching `time-zone.ts`'s own
- * `MONTHS` array and its stated reason: the Runs section is a shared view of
- * one project's shared run history, and a label that reads `mon 1 sep` on
- * one machine and `lun 1 sept.` on another (locale-default French) is a date
- * two people looking at the same run cannot talk about. A second, separate
- * array from that one rather than an import of it, though the twelve strings
- * are identical.
- */
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
  * The run list's day-group heading: `mon 1 sep`, lowercase, shared zone — the
