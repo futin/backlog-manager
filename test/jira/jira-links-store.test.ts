@@ -19,6 +19,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { JiraLink } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
+import { mongoProxy, setGeneralLimit } from '../helpers/mongo-proxy';
 import { makeRegistry } from '../helpers/store';
 
 /**
@@ -311,4 +312,36 @@ describe('after a lost volume (bug #757)', () => {
     jest.spyOn(app.get(JiraLinksRepository), 'upsertLinks').mockRejectedValue(new Error('boom'));
     await expect(live.resync()).rejects.toThrow('boom');
   });
+
+  // The limit goes through five calls before the driver sees it, so this asks the driver: a write slower than the general limit lands only if it arrived.
+  it('a resend slower than the general limit lands with the limit it is given, and a live write keeps the general one (#879)', async () => {
+    const proxy = await mongoProxy(freshUrl());
+    const restoreLimit = setGeneralLimit(1_000);
+    try {
+      const { app, live, conn } = await build(proxy.url);
+      await readyStore(app, 'jira-links');
+      addBranch(live, 'PAY-1', 'sess-a');
+      addBranch(live, 'PAY-9', 'sess-sup');
+      live.unlink('PAY-9', 'sess-sup');
+      live.markNeverLink('PAY-6', 'sess-never');
+      await live.settled();
+      expect(live.saveError()).toBeNull();
+      await conn.model(JIRA_LINK_MODEL).deleteMany({});
+      await conn.model(JIRA_LINK_PAIR_MODEL).deleteMany({});
+
+      proxy.slow('update', 1_500);
+      await live.resync(20_000);
+      expect((await links(conn)).map((l) => l.key)).toEqual(['PAY-1']);
+      expect(await pairs(conn, 'suppressed')).toHaveLength(1);
+      expect(await pairs(conn, 'neverLink')).toHaveLength(1);
+
+      addBranch(live, 'PAY-2', 'sess-b');
+      await live.settled();
+      expect(live.saveError()).not.toBeNull();
+    } finally {
+      restoreLimit();
+      await Promise.all(apps.splice(0).map((a) => a.close()));
+      await proxy.close();
+    }
+  }, 30_000);
 });

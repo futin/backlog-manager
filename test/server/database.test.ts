@@ -1,18 +1,20 @@
 import { Controller, Get } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { getConnectionToken } from '@nestjs/mongoose';
+import { InjectConnection, getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import { mongo } from 'mongoose';
 import type { Connection } from 'mongoose';
 import request from 'supertest';
 
 import { DatabaseModule } from '../../server/src/database/database.module';
-import { DatabaseUnavailableError, asUnavailable } from '../../server/src/database/database-unavailable.error';
+import { DatabaseUnavailableError, asUnavailable, isDriverUnavailable } from '../../server/src/database/database-unavailable.error';
 import { DEFAULT_MONGO_URL, mongoUrl } from '../../server/src/database/mongo-url.util';
 import { HealthController } from '../../server/src/health/health.controller';
 import { listenLoopback } from '../helpers/app';
 import { testMongoUrl, withMongoDown } from '../helpers/mongo';
+import { mongoProxy } from '../helpers/mongo-proxy';
+import type { MongoProxy } from '../helpers/mongo-proxy';
 
 /** A route that does nothing but let the error propagate — the filter, not the route, owns the 503. */
 @Controller('api/boom')
@@ -23,10 +25,20 @@ class BoomController {
   }
 }
 
+/** A route on top of a real read, as every store's route is. */
+@Controller('api/read')
+class ReadController {
+  constructor(@InjectConnection() private readonly connection: Connection) {}
+  @Get()
+  async read(): Promise<{ found: boolean }> {
+    return { found: (await asUnavailable(() => this.connection.collection('silent').findOne({}))) !== null };
+  }
+}
+
 async function build(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule],
-    controllers: [HealthController, BoomController]
+    controllers: [HealthController, BoomController, ReadController]
   }).compile();
   const app = moduleRef.createNestApplication();
   await app.init();
@@ -71,6 +83,19 @@ describe('asUnavailable', () => {
   ])('turns a server state-change refusal (%i %s) into DatabaseUnavailableError', async (code, codeName) => {
     const refusal = new mongo.MongoServerError({ message: codeName, code, codeName });
     await expect(asUnavailable(() => Promise.reject(refusal))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  it('counts an operation that ran out of time as unavailable (#879)', async () => {
+    const late = new mongo.MongoOperationTimeoutError('Timed out during socket read');
+    expect(isDriverUnavailable(late)).toBe(true);
+    await expect(asUnavailable(() => Promise.reject(late))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  // The driver wraps whatever ended a bulk write in a `MongoBulkWriteError`, so the outage is one level down there and the outer class says nothing.
+  it('looks inside a bulk write error: an outage in it is an outage, a duplicate key in it is not', async () => {
+    const wrap = (cause: Error) => new mongo.MongoBulkWriteError(cause as never, {} as never);
+    expect(isDriverUnavailable(wrap(new mongo.MongoOperationTimeoutError('Timed out')))).toBe(true);
+    expect(isDriverUnavailable(wrap(new mongo.MongoServerError({ message: 'E11000 duplicate key', code: 11000 })))).toBe(false);
   });
 
   it('passes any other server error through unchanged: a duplicate key is the query, not the connection', async () => {
@@ -164,4 +189,36 @@ describe('with Mongo unreachable at boot', () => {
     }
     expect(db).toBe('connected');
   }, 15_000);
+});
+
+describe('with a Mongo that is connected and answers nothing (#879)', () => {
+  const saved = process.env.BM_MONGO_URL;
+  let app: INestApplication;
+  let proxy: MongoProxy;
+  beforeAll(async () => {
+    proxy = await mongoProxy(testMongoUrl());
+    process.env.BM_MONGO_URL = proxy.url;
+    app = await build();
+    await app.get<Connection>(getConnectionToken()).asPromise();
+  });
+  afterAll(async () => {
+    proxy.resume();
+    await app.close();
+    await proxy.close();
+    process.env.BM_MONGO_URL = saved;
+  });
+
+  it('through a silent proxy, a read ends as DatabaseUnavailableError and a route on top answers 503, both in under 8 seconds', async () => {
+    const connection = app.get<Connection>(getConnectionToken());
+    const read = () => asUnavailable(() => connection.collection('silent').findOne({}));
+    // The proxy forwards: the pool holds a live connection, so what goes quiet below is an operation, not a connect.
+    expect(await read()).toBeNull();
+    proxy.silence();
+    const started = Date.now();
+    const [direct, route] = await Promise.all([read().catch((e: unknown) => e), request(app.getHttpServer()).get('/api/read')]);
+    expect(Date.now() - started).toBeLessThan(8_000);
+    expect(direct).toBeInstanceOf(DatabaseUnavailableError);
+    expect(route.status).toBe(503);
+    expect(route.body).toEqual({ error: 'database unavailable' });
+  }, 60_000);
 });

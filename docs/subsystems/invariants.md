@@ -4002,9 +4002,13 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 
 **The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
-the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of hanging, and a connect attempt gives up after two seconds. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
-unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work through an outage; the
-abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
+the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of
+hanging, and a connect attempt gives up after two seconds. A Mongo that is connected and answers nothing (a paused container, a full disk) is the third state,
+and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every operation has five seconds in all (`timeoutMS`), retry
+included, and ends in the same 503; only the import's own long work has a minute. The rule for what that failure means is one sentence: a read that GATES a
+write, a spawn or an outbound call fails closed — 503 `database unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a
+missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work through an outage; the abort's and release's dashboard read
+falls back to home alone, but on a tracker project both are still gated by the sync read (503).
 
 **Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
 secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
@@ -4027,8 +4031,9 @@ since the loss, which are newer than any copy and are kept (#757). A volume lost
 restart: a ready store whose `migrations` row is gone is re-imported (tier 2), or re-sent whole from its memory and recorded `restored` (tier 1), because by then
 the copy is older than what the server has accepted since. The pass looks for those missing rows BEFORE it rebuilds the indexes and closes each lost tier-2
 store there (#807): the rebuild walks every model of every store, and while it ran a still-open store answered defaults off the empty database and took writes
-that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. An entry with no usable identity goes raw to
-`importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
+that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. That look is one read, and it can fail on a
+connection that stays up; the pass then arms the retry, because no other step would notice an empty database behind stores that all say ready (#879). An entry
+with no usable identity goes raw to `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 

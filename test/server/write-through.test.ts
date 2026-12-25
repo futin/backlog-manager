@@ -18,14 +18,14 @@ function deferred(): { promise: Promise<void>; resolve(): void; reject(e: Error)
   return { promise, resolve, reject };
 }
 
-function harness(opts: { upsert?: (items: Doc[]) => Promise<void>; remove?: (keys: string[]) => Promise<void> } = {}) {
+function harness(opts: { upsert?: (items: Doc[], timeoutMS?: number) => Promise<void>; remove?: (keys: string[]) => Promise<void> } = {}) {
   const upserts: Doc[][] = [];
   const removes: string[][] = [];
   const wt = new WriteThrough<Doc>({
     key: (d) => d.id,
-    upsert: async (items) => {
+    upsert: async (items, timeoutMS) => {
       upserts.push(items);
-      await opts.upsert?.(items);
+      await opts.upsert?.(items, timeoutMS);
     },
     remove: async (keys) => {
       removes.push(keys);
@@ -376,5 +376,38 @@ describe('WriteThrough overlapping flights', () => {
     await wt.flush();
     expect(wt.dirtyCount()).toBe(0);
     expect(upserts.at(-1)).toEqual([{ id: 'a', v: 2 }]);
+  });
+});
+
+describe('WriteThrough.resend (#879)', () => {
+  it('sends the whole state again with its own limit, and only its batches carry it', async () => {
+    const limits: Array<number | undefined> = [];
+    const { wt, upserts } = harness({ upsert: async (_items, timeoutMS) => void limits.push(timeoutMS) });
+    const state = [{ id: 'a', v: 1 }, { id: 'b', v: 1 }];
+    wt.sync(state);
+    await wt.flush();
+    await wt.resend(state, 60_000);
+    wt.sync([{ id: 'a', v: 2 }, { id: 'b', v: 1 }]);
+    await wt.flush();
+    expect(upserts).toEqual([state, state, [{ id: 'a', v: 2 }]]);
+    expect(limits).toEqual([undefined, 60_000, undefined]);
+  });
+
+  it('rejects when the batch fails, keeps every item dirty, and the next live write is back on the ordinary limit', async () => {
+    const limits: Array<number | undefined> = [];
+    let fail = true;
+    const { wt } = harness({
+      upsert: async (_items, timeoutMS) => {
+        limits.push(timeoutMS);
+        if (fail) throw new Error('boom');
+      }
+    });
+    await expect(wt.resend([{ id: 'a', v: 1 }], 60_000)).rejects.toThrow('boom');
+    expect(wt.dirtyCount()).toBe(1);
+    fail = false;
+    await wt.flush();
+    expect(limits).toEqual([60_000, undefined]);
+    expect(wt.dirtyCount()).toBe(0);
+    wt.dispose();
   });
 });

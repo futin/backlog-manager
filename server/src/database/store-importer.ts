@@ -27,9 +27,10 @@ export interface StoreImporter {
   /**
    * Tier 1 only: re-sends the whole of memory to Mongo, resolving once it landed; called when the store's record vanished under a running server. Required
    * beside `load` (`MigrationService.register` refuses a store with one and not the other): without it a tier-1 store whose volume was lost would take the
-   * tier-2 repair, and the re-import's `load` would replace the memory that is the truth with a stale `.migrated-*` copy.
+   * tier-2 repair, and the re-import's `load` would replace the memory that is the truth with a stale `.migrated-*` copy. `timeoutMS` is how long each of its
+   * writes may take (`MIGRATION_TIMEOUT_MS`): a whole store in one bulk write is the server's own long work, not a request somebody waits on.
    */
-  resync?(): Promise<void>;
+  resync?(timeoutMS: number): Promise<void>;
   /** Tier 1 only: empties that memory — `resetStore` in tests re-imports into a clean slate. */
   clearMemory?(): void;
   /**

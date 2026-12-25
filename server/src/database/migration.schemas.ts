@@ -56,9 +56,8 @@ export async function recordUnplaced(
 ): Promise<number> {
   if (rows.length === 0) return 0;
   const at = new Date().toISOString();
-  await connection.model<ImportUnplacedDoc>(UNPLACED_MODEL).insertMany(
-    rows.map((r) => ({ store, entry: r.entry, reason: r.reason, at })),
-    { session }
-  );
+  const model = connection.model<ImportUnplacedDoc>(UNPLACED_MODEL);
+  // One at a time, not `insertMany`: the driver refuses a bulk write inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`).
+  for (const r of rows) await model.create([{ store, entry: r.entry, reason: r.reason, at }], { session });
   return rows.length;
 }

@@ -70,7 +70,7 @@ export class JiraMentionsStore {
         this.list = [];
         this.drafts = [];
       },
-      resync: () => this.resync()
+      resync: (timeoutMS) => this.resync(timeoutMS)
     });
   }
 
@@ -78,12 +78,12 @@ export class JiraMentionsStore {
    * Mongo lost the store's documents while the server ran (`MigrationService.resendLost`): sends every dismissal and every draft memory holds, as upserts with
    * no removes. Each list goes through its own write chain, so the resend never interleaves with a live save, and it reads memory when its turn comes — a
    * dismissal queued before it is in what it sends, one queued after it sends its own document. A failure rejects (the repair then records nothing and retries)
-   * and changes no memory.
+   * and changes no memory. `timeoutMS` is the resend's own limit, for these two writes only.
    */
-  async resync(): Promise<void> {
+  async resync(timeoutMS?: number): Promise<void> {
     await Promise.all([
-      this.queued('dismissals', () => this.send(() => this.repo.writeDismissals(this.list, []))),
-      this.queued('drafts', () => this.send(() => this.repo.writeDrafts(this.drafts, [])))
+      this.queued('dismissals', () => this.send(() => this.repo.writeDismissals(this.list, [], [], timeoutMS))),
+      this.queued('drafts', () => this.send(() => this.repo.writeDrafts(this.drafts, [], timeoutMS)))
     ]);
   }
 

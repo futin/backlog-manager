@@ -2,7 +2,8 @@ import { DatabaseUnavailableError } from './database-unavailable.error';
 
 export interface WriteThroughOptions<T> {
   key(t: T): string;
-  upsert(items: T[]): Promise<void>;
+  /** `timeoutMS` is set only for the batches of a `resend`; without it the call keeps the connection's own limit. */
+  upsert(items: T[], timeoutMS?: number): Promise<void>;
   remove(keys: string[]): Promise<void>;
 }
 
@@ -48,6 +49,8 @@ export class WriteThrough<T> {
    */
   private unrecorded: { error: Error; at: string } | null = null;
   private disposed = false;
+  /** Set while a `resend` runs: the limit its batches carry. */
+  private resendLimit: number | undefined;
 
   constructor(private readonly opts: WriteThroughOptions<T>) {}
 
@@ -110,6 +113,22 @@ export class WriteThrough<T> {
     if (this.disposed && this.dirtyCount() > 0) throw new DatabaseUnavailableError();
   }
 
+  /**
+   * Sends the caller's WHOLE state again, because Mongo lost it: nothing counts as sent any more (`prime([])`), so every current item is dirty. Resolves once
+   * all of it landed and rejects when an attempt failed, as `flush` does. `timeoutMS` is for this call's batches only — a whole store in one write may take
+   * longer than the limit a single live change keeps — and a batch retried later by the timer is back on the ordinary one.
+   */
+  async resend(current: T[], timeoutMS?: number): Promise<void> {
+    this.resendLimit = timeoutMS;
+    try {
+      this.prime([]);
+      this.sync(current);
+      await this.flush();
+    } finally {
+      this.resendLimit = undefined;
+    }
+  }
+
   dirtyCount(): number {
     const { upserts, removes } = this.diff();
     return upserts.length + removes.length;
@@ -162,7 +181,10 @@ export class WriteThrough<T> {
         // either present or gone, so one diff never holds both operations for the same key.
         if (upserts.length > 0) {
           attempting = upserts.map((u) => u.key);
-          await this.opts.upsert(upserts.map((u) => u.item));
+          await this.opts.upsert(
+            upserts.map((u) => u.item),
+            this.resendLimit
+          );
           for (const u of upserts) this.sent.set(u.key, u.json);
         }
         if (removes.length > 0) {

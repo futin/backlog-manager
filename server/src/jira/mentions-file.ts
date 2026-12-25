@@ -135,6 +135,6 @@ export function placeMentionsFile(raw: unknown, file: string = jiraMentionsFile(
 export interface MentionsMemory {
   fill(dismissed: JiraDismissal[], drafts: JiraDraftEntry[]): void;
   clear(): void;
-  resync(): Promise<void>;
+  resync(timeoutMS?: number): Promise<void>;
 }
 
