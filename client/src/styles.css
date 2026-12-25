@@ -4998,7 +4998,8 @@ button.rail-count { cursor: pointer }
   flex: none; font-family: inherit; font-size: 13px; line-height: 1; color: var(--ink3);
   background: none; border: none; padding: 4px; cursor: pointer;
 }
-.ui-form-sheet-close:hover { color: var(--ink) }
+.ui-form-sheet-close:hover:not(:disabled) { color: var(--ink) }
+.ui-form-sheet-close:disabled { cursor: default; opacity: .45 }
 /* The stepper sits ON a hairline (§8.7) — one rule under it, none above: the
    head it follows is already told apart by its type size. */
 .ui-form-sheet-steps { padding: 0 20px 10px; border-bottom: 1px solid var(--hairline) }

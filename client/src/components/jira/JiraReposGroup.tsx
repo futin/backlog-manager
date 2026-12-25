@@ -288,10 +288,12 @@ function RepoRow({
 
 /**
  * One path's two fields (see the group's header), each under its name — `Base branch` and `Branch name` — with the default said in the placeholder after
- * the value an empty field means: the refs read's `defaultBase` when it lists one, else just `(default)`, and `{key}-{slug} (default)` for the pattern. The
- * drafts are this row's state, seeded from the stored values at mount and set to what was SENT after a landed save (so a trimmed ` develop ` reads `develop`
- * again); the row is keyed on project + path, and only a path's first row draws the fields, so another path's never inherit them. `Save` is off until a draft differs from what is stored, trimmed, and a
- * refused save leaves the drafts as typed.
+ * the value an empty field means: the refs read's `defaultBase` when it lists one, else just `(default)`, and `{key}-{slug} (default)` for the pattern. A
+ * field is a draft only once it is touched: `null` is untouched and shows what is stored NOW, so a value another browser saved while this page is open is
+ * followed, and `Save` — which always sends both — sends that one rather than a copy taken at mount (#880). A landed save makes both untouched again; what it
+ * sent is shown until the status answers anew, or the old values would flash back under a `Save` that is live again. The row is keyed
+ * on project + path, and only a path's first row draws the fields, so another path's never inherit them. `Save` is off until a draft differs from what is
+ * stored, trimmed, and a refused save leaves the drafts as typed.
  */
 function RepoDefaults({
   path,
@@ -309,8 +311,19 @@ function RepoDefaults({
   const mounted = useMountedRef();
   const listId = useId();
   const shown = displayPath(path, home);
-  const [base, setBase] = useState(stored?.base ?? '');
-  const [pattern, setPattern] = useState(stored?.namePattern ?? '');
+  const { data } = useJiraContext();
+  const latestData = useRef(data);
+  latestData.current = data;
+  const [baseDraft, setBaseDraft] = useState<string | null>(null);
+  const [patternDraft, setPatternDraft] = useState<string | null>(null);
+  // What the last landed save sent, standing in for `stored` while the context still holds the `data` object that was on screen when it landed (the group's
+  // #587 test: a new object is a new answer).
+  const [sent, setSent] = useState<{ against: JiraStatusPayload | null; base: string | null; namePattern: string | null } | null>(null);
+  const current = sent !== null && sent.against === data ? sent : { base: stored?.base ?? null, namePattern: stored?.namePattern ?? null };
+  const base = baseDraft ?? current.base ?? '';
+  const pattern = patternDraft ?? current.namePattern ?? '';
+  // Typed back to what is stored is untouched again, so the field goes on following it.
+  const touch = (typed: string, storedValue: string | null): string | null => (typed === (storedValue ?? '') ? null : typed);
   // The refs are read ONCE per mount of this row (deps: the path), so a status reload — a save, a focus, the poll — never costs the host a git call.
   const refs = useFetched(() => fetchJiraRefs(path, null), [path]);
   const listed = refs.status === 'ok' && refs.value !== null && refs.value.available ? refs.value : null;
@@ -323,7 +336,7 @@ function RepoDefaults({
 
   const sentBase = base.trim() === '' ? null : base.trim();
   const sentPattern = pattern.trim() === '' ? null : pattern.trim();
-  const changed = sentBase !== (stored?.base ?? null) || sentPattern !== (stored?.namePattern ?? null);
+  const changed = sentBase !== current.base || sentPattern !== current.namePattern;
   const problem = sentPattern === null ? null : patternProblem(sentPattern);
   // Prefixed with the field's name, as the server's 400 is, because the base's own rule reads as nothing on its own (`is a branch name, without origin/`).
   const baseProblem = sentBase === null ? null : defaultBaseProblem(sentBase);
@@ -331,8 +344,9 @@ function RepoDefaults({
   function save(): void {
     onSave(path, sentBase, sentPattern, () => {
       if (!mounted.current) return;
-      setBase(sentBase ?? '');
-      setPattern(sentPattern ?? '');
+      setSent({ against: latestData.current, base: sentBase, namePattern: sentPattern });
+      setBaseDraft(null);
+      setPatternDraft(null);
     });
   }
 
@@ -348,7 +362,7 @@ function RepoDefaults({
           list={listed === null ? undefined : listId}
           value={base}
           disabled={busy}
-          onChange={(e) => setBase(e.target.value)}
+          onChange={(e) => setBaseDraft(touch(e.target.value, current.base))}
         />
       </div>
       {listed !== null && (
@@ -367,7 +381,7 @@ function RepoDefaults({
           placeholder="{key}-{slug} (default)"
           value={pattern}
           disabled={busy}
-          onChange={(e) => setPattern(e.target.value)}
+          onChange={(e) => setPatternDraft(touch(e.target.value, current.namePattern))}
         />
       </div>
       <Chip size={28} disabled={busy || !changed} aria-label={`Save defaults for ${shown}`} onClick={save}>

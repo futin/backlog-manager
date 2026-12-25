@@ -134,7 +134,8 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * - **`Edit`** opens `SkillEditor` in the row's place — inline, not the mock's sheet: a head naming the skill and `Esc cancels`, name (focused on open), template, a `Group` toggle, `Model` and `Effort` selects (first option `Settings default`, with the hint `preselected on Run · still
  *   changeable there`), `Save` / `Cancel`. Save is an
  *   update (the id keeps the skill's place); a group change moves it to the other segment, which the card does not follow. A refusal shows in the alert row
- *   and the editor stays. One editor at a time, and Escape cancels it through `useDialogEscape` (see `SkillEditor`).
+ *   and the editor stays. One editor at a time, and Escape cancels it through `useDialogEscape` (see `SkillEditor`) — except
+ *   while a write is out, when Escape and the Run | Review switch are held as `Cancel` is: either would unmount the draft its refusal has to land on (#880).
  * - **Run's hint** names the six placeholders and says what the list does NOT do: a skill has to exist in the repo or the Claude install, and this list only
  *   names it. A second line says what the last three are: `{branch}` and `{base}` are the choice made on Run, `{worktree}` is the path the board EXPECTS the
  *   tree at — the one `jira.mjs worktree` prints, once the tree exists, is the one that counts. A template that points at nothing is refused by Claude when the
@@ -431,6 +432,7 @@ export function JiraSkillsGroup() {
           label="Skill group"
           value={shown}
           options={GROUP_OPTIONS.map((o) => ({ value: o.value, label: o.label, count: counts[o.value] }))}
+          disabled={busy}
           onChange={show}
         />
       </div>
@@ -540,7 +542,8 @@ function skillLimitWhy(name: string, prompt: string): string | null {
  * The inline editor (spec §2 — inline, not the mock's sheet): drawn in place of the row it edits, the add row's two fields pre-filled, a `Group` toggle with
  * Review's sub-line while Review is pressed, the `Model` and `Effort` selects, then `Save` / `Cancel`. Its own component so its draft lives and dies with it — a cancelled edit leaves nothing
  * behind for the next one — and so `useDialogEscape` is called exactly while it is open: Escape has one owner (bug-23), and this editor joins the stack as
- * `ui/Confirm` does, a non-dialog entry with no listener of its own, cancelling itself and nothing under it.
+ * `ui/Confirm` does, a non-dialog entry with no listener of its own, cancelling itself and nothing under it. While `busy` its close does nothing, so the press
+ * is absorbed and the draft is still there for a refusal (#880).
  */
 function SkillEditor({
   skill,
@@ -557,7 +560,7 @@ function SkillEditor({
   const [prompt, setPrompt] = useState(skill.prompt);
   const [group, setGroup] = useState<JiraSkillGroup>(skill.group === 'review' ? 'review' : 'run');
   const [pair, setPair] = useState(() => knownPair(skill));
-  useDialogEscape(onCancel);
+  useDialogEscape(busy ? () => undefined : onCancel);
   // Focus lands in the editor on open, so a keyboard user is already inside it (Escape works from the first keypress) and the page does not stay put on a
   // button that no longer exists.
   const nameRef = useRef<HTMLInputElement>(null);
@@ -637,7 +640,8 @@ function ModelEffortFields({
 
 /**
  * A built-in's editor: the skill editor's head (`Editing <label>`, `Esc cancels`), then the two selects and `Save` / `Cancel` — no name, template or group, since
- * a built-in's wording and place are code. The editor's one Escape owner is the `useDialogEscape` call here, as in `SkillEditor`: only one editor is ever open.
+ * a built-in's wording and place are code. The editor's one Escape owner is the `useDialogEscape` call here, as in `SkillEditor`, held while
+ * `busy` in the same way: only one editor is ever open.
  */
 function ModelEffortEditor({
   title,
@@ -653,7 +657,7 @@ function ModelEffortEditor({
   onCancel: () => void;
 }) {
   const [pair, setPair] = useState(() => knownPair(initial));
-  useDialogEscape(onCancel);
+  useDialogEscape(busy ? () => undefined : onCancel);
   return (
     <div className="set-row set-row-stacked jira-skill-add jira-skill-edit">
       <div className="jira-skill-edit-head">

@@ -419,6 +419,33 @@ describe('useJiraBoard', () => {
     expect(boardFetch).toHaveBeenCalledTimes(1);
   });
 
+  // #880: nothing asked again after a failed first read, so an API restart left an `off` board empty until a remount.
+  it('an off board whose first two reads fail is read again on the timer, and has no timer once one succeeds', async () => {
+    const failed = (): Promise<Response> => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response);
+    boardFetch.mockImplementationOnce(failed).mockImplementationOnce(failed);
+    render(<BoardProbe id="b_1" interval="off" />);
+    await flush();
+    expect(screen.getByTestId('b')).toHaveTextContent('empty|null|false|true');
+    await advance(BOARD_TRACKER_POLL_MS);
+    expect(boardFetch).toHaveBeenCalledTimes(2);
+    await advance(BOARD_TRACKER_POLL_MS);
+    expect(boardFetch).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('b')).toHaveTextContent('B_1-1|stamp|false|false');
+    await advance(10 * 60_000);
+    expect(boardFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('an off board read once keeps no timer when a later read fails', async () => {
+    render(<BoardProbe id="b_1" interval="off" />);
+    await flush();
+    boardFetch.mockImplementation(() => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response));
+    await act(async () => screen.getByRole('button', { name: 'reload' }).click());
+    await flush();
+    expect(screen.getByTestId('b')).toHaveTextContent('B_1-1|stamp|false|true');
+    await advance(10 * 60_000);
+    expect(boardFetch).toHaveBeenCalledTimes(2);
+  });
+
   it('fetches nothing for a null id', async () => {
     render(<BoardProbe id={null} interval="1m" />);
     await flush();

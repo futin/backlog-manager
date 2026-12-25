@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -70,6 +70,34 @@ describe('FormSheet', () => {
     await userEvent.keyboard('{Escape}');
 
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  // #880. The dialog below is what proves the press is absorbed: an entry that left the stack while busy would hand Escape to it.
+  it('while busy, Escape, the scrim and ✕ close neither it nor the dialog below', async () => {
+    const below = jest.fn();
+    const onClose = jest.fn();
+    const tree = (busy: boolean) => (
+      <>
+        <FormSheet label="below" title="below" footer={null} onClose={below}>
+          fields
+        </FormSheet>
+        <FormSheet label="edit" title="edit" footer={null} busy={busy} onClose={onClose}>
+          fields
+        </FormSheet>
+      </>
+    );
+    const { rerender } = render(tree(true));
+    const close = within(screen.getByRole('dialog', { name: 'edit' })).getByRole('button', { name: 'close' });
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(document.querySelectorAll('.ui-form-sheet-scrim')[1] as HTMLElement);
+    expect(close).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(below).not.toHaveBeenCalled();
+
+    rerender(tree(false));
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(below).not.toHaveBeenCalled();
   });
 
   it('takes the full-screen shape from useNarrow, the same one place the modal reads it', () => {

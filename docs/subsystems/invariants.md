@@ -2579,7 +2579,8 @@ The third entry that is not a dialog is the Skills card's inline editor (`SkillE
 `Edit` swaps a row, in place, for its fields pre-filled with a Group toggle and `Save` / `Cancel`, and the editor calls `useDialogEscape(onCancel)` for exactly
 as long as it is mounted — so Escape cancels the edit and nothing under it (the issue modal), and the editor binds no listener of its own. `Cancel` and Escape
 are the same function: both close the editor and clear the card's alert row, because a refusal shown there belonged to the edit that is gone and would otherwise
-speak about nothing on screen. It is a component of its own so that its draft, like its place on the stack, lives and dies with it.
+speak about nothing on screen. While a write is out neither works: the editor's close does nothing, though its entry still absorbs the press, and the group
+switch is disabled, for the reason below. It is a component of its own so that its draft, like its place on the stack, lives and dies with it.
 
 The fourth entry that is not a dialog is the Jira Board's drag (`JiraDragEscape`, `components/jira/JiraDragEscape.tsx`, Jira board drag-and-drop spec §4.6). dnd-kit
 ends a drag on Escape through its own listeners — the keyboard sensor's cancel code, the pointer and touch sensors' `keydown` — and has no imperative cancel, so the
@@ -2587,6 +2588,13 @@ stack cannot end a drag itself; what it can do is make sure the same press close
 and its close does nothing: dnd-kit cancels the drag and the press stops there, instead of also closing a dialog, a sheet or a popover under the board. It comes off
 one macrotask AFTER the drag ends, never in the dispatch that ended it — dnd-kit's listener and the stack's `window` listener see the one Escape in an order neither
 controls, and unmounting on the drag's end would let the stack find the entry beneath on top and close it too. Still ten dialogs counted.
+
+**A form is not closed over its own write (#880).** The Skills editors, the board sheet and the Dashboards sheet used to close on Escape with the save still out.
+A save that was then refused had no form left to say so on: the typed draft was gone, and a closed form reads as a stored one. So `FormSheet` takes `busy`, and
+while it is true Escape, the scrim and ✕ do nothing; the two inline editors do the same. The entry stays on the stack with an empty close rather than leaving
+it, or the press would reach whatever sits underneath. Nobody is locked in: every write ends at `WRITE_FETCH_TIMEOUT_MS`. The three launch sheets do not pass
+it, on purpose: a start can take many seconds, and the session it starts shows on the board without the sheet. `test/guards/one-home.test.ts` holds that list,
+so a new sheet has to choose.
 
 Ranking is by **mount order**, a contract and not an accident: the entry's position is fixed for the dialog's mounted lifetime (registration effect keyed on
 `[]`, `onClose` read through a ref rewritten every render), because every call site passes an inline arrow and an effect keyed on `[onClose]` would re-push the
@@ -5669,7 +5677,7 @@ server's clock (the soonest syncing board's `polledAt` plus its interval plus `u
 `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
 git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
-server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
+server clock to chase and IS built on `useCoalescedFetch`; it is armed while its board syncs, and for an `off` board only until its first successful read (#880). Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
 `useNewestReadPoll` both subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is heard.
 
 **The exceptions share one scheduler, not one hand copy each (#822).** `useTrackers`, `useJira` and `useJiraMentions` each carried the same timer ref,

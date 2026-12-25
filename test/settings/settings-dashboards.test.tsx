@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -1172,6 +1172,34 @@ describe('DashboardsPage', () => {
       await userEvent.click(document.querySelector('.ui-form-sheet-scrim') as HTMLElement);
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(posts(fn)).toHaveLength(0);
+    });
+
+    it.each([
+      ['a remote’s', 'Add dashboard', 'Name'],
+      ['Home’s', 'Edit Home', 'Label']
+    ])('#880: %s sheet ignores Escape, the scrim and ✕ while its save is out, and shows the refusal over what was typed', async (_who, open, field) => {
+      const fn = stubFetch();
+      let land: (r: Promise<Response>) => void = () => undefined;
+      global.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'POST' ? new Promise<Response>((r) => (land = r)) : fn(input, init)) as typeof fetch;
+      await renderPage();
+      await userEvent.click(screen.getByRole('button', { name: open }));
+      const typed = screen.getByRole('textbox', { name: field });
+      await userEvent.clear(typed);
+      await userEvent.type(typed, 'Team');
+      if (field === 'Name') await userEvent.type(screen.getByRole('textbox', { name: 'Dashboard URL' }), 'http://team:4310');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await userEvent.keyboard('{Escape}');
+      await userEvent.click(document.querySelector('.ui-form-sheet-scrim') as HTMLElement);
+      expect(screen.getByRole('button', { name: 'close' })).toBeDisabled();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+      await act(async () => land(respond(503, { error: 'settings are not available' })));
+      expect(await screen.findByRole('alert')).toHaveTextContent('settings are not available');
+      expect(screen.getByRole('textbox', { name: field })).toHaveValue('Team');
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
 
     it('closes the sheet once the server stores the entry, and draws the answer', async () => {

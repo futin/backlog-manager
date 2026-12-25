@@ -162,3 +162,52 @@ describe('one home per copied behaviour (#658)', () => {
     expect([...inSource, ...inCss]).toEqual([]);
   });
 });
+
+/**
+ * #880: a form sheet closed while its save was in flight took the typed draft with it, so the refusal landed on nothing. `FormSheet` holds itself open while
+ * `busy`, but only for a composer that passes it. The rule here makes that a decision: every `FormSheet` passes `busy`, or is listed with its reason. Read
+ * from source because a sheet that forgets renders exactly like one that does not until a save is refused.
+ */
+describe('every FormSheet holds itself open during its write (#880)', () => {
+  /** A start can take many seconds, the person may want to go on working, and the started session shows on the board without the sheet. */
+  const STARTS = 'a launch sheet stays closable while its start runs; the session shows on the board';
+  const CLOSABLE: Readonly<Record<string, string>> = {
+    'client/src/components/board/LaunchSheet.tsx': STARTS,
+    'client/src/components/board/OrchestrateSheet.tsx': STARTS,
+    'client/src/components/jira/JiraLaunchSheet.tsx': STARTS
+  };
+
+  /** The text of each `<FormSheet …>` opening tag. Walks the braces, because a prop's value holds JSX and arrows whose `>` does not end the tag. */
+  function openings(code: string): string[] {
+    return [...code.matchAll(/<FormSheet\b/g)].map((m) => {
+      let depth = 0;
+      let own = '';
+      for (let i = m.index + m[0].length; i < code.length; i++) {
+        const c = code[i];
+        if (c === '}') depth--;
+        // Only the tag's own attributes: a `busy=` inside the footer's JSX is another component's prop.
+        if (depth === 0) {
+          if (c === '>') return own;
+          own += c;
+        }
+        if (c === '{') depth++;
+      }
+      return own;
+    });
+  }
+
+  const sheets = sourceFiles(join(CLIENT, 'components')).flatMap((file) =>
+    openings(stripComments(readFileSync(file, 'utf8'))).map((tag) => ({ file: rel(file), busy: /\sbusy=/.test(tag) }))
+  );
+
+  it('passes busy, or is a listed launch sheet', () => {
+    expect(sheets.length).toBeGreaterThan(0);
+    const silent = sheets.filter((s) => !s.busy && CLOSABLE[s.file] === undefined).map((s) => `${s.file} draws a FormSheet without busy`);
+    expect(silent).toEqual([]);
+  });
+
+  it('lists no exception that no longer needs one', () => {
+    const stale = Object.keys(CLOSABLE).filter((file) => !sheets.some((s) => s.file === file && !s.busy));
+    expect(stale).toEqual([]);
+  });
+});

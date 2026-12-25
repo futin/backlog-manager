@@ -32,6 +32,7 @@ import { Modal } from '../ui/Modal';
 import { InitialsDisc } from '../ui/PersonMark';
 import { Select } from '../ui/Select';
 import { JiraReplyEditor } from './JiraReplyEditor';
+import { dropReply, keepReply, keptReply } from './keptReplies';
 import { OpenChip } from './SessionOpen';
 
 /** Where the opened ticket stands in the page's latest answer: still waiting, dismissed, or gone from both (answered, or aged out of the window). */
@@ -101,6 +102,7 @@ interface PostedReply {
  * - **posted** (local, dropped by a step to another ticket) — the reply joins the thread as `You · just now`, and the footer says it left the list with
  *   `View in Jira` (the server's `posted.url`) and, when there is one, `Next mention` (the walk's step, `onNext`). The ticket is `gone` from the answer by then,
  *   so the posted line wins over the gone footer.
+ * An edited reply outlives the dialog (#880): `DraftReply` keeps it in `keptReplies.ts`, in memory, until it is posted, discarded or typed back to the draft.
  * The page's hook re-reads every `JIRA_REPLY_REREAD_MS` while any ticket has a session (`useJiraMentions`), which is what moves these states; nothing here
  * polls.
  */
@@ -272,6 +274,15 @@ export function JiraMentionModal({
         <span className="jira-mention-foot-acts">{sessionActs}</span>
       </div>
     );
+  // Post and Discard end the ticket's kept edit, and only when the server took them: a refused post keeps the words. Dropped in the call itself rather than in
+  // `write`'s `onOk`, which is skipped once the dialog has closed or stepped on, and a posted reply must not come back as an edit then either.
+  const settlesReply =
+    <W extends JiraMentionsWrite>(call: () => Promise<W>): (() => Promise<W>) =>
+    async () => {
+      const outcome = await call();
+      if (outcome.ok) dropReply(issue.key);
+      return outcome;
+    };
   const draftBox = (draft: JiraMentionDraft) => (
     <DraftReply
       key={issue.key}
@@ -289,9 +300,9 @@ export function JiraMentionModal({
       }}
       canRedraft={repo !== null}
       refused={refused}
-      onDiscard={() => write(onDiscard)}
+      onDiscard={() => write(settlesReply(onDiscard))}
       onPost={(text) =>
-        write(() => onPost(text), {
+        write(settlesReply(() => onPost(text)), {
           onOk: (outcome) => {
             if (outcome.posted !== undefined) setPosted({ ...outcome.posted, to: to?.name ?? null, text, at: new Date(now).toISOString() });
           }
@@ -595,10 +606,10 @@ function SessionChip({
 }
 
 /**
- * The draft box. The textarea is LOCAL state seeded from the draft: a newer draft (a new `at`) replaces the text only while the person has not edited it;
- * once they have, their words stay and `A newer draft arrived · Use it` offers the swap. Keyed on the ticket by its caller, so a step to another ticket
- * starts from that ticket's draft. Post is refused for a blank text and past `JIRA_REPLY_MAX_CHARS` (the server's own cap, which it re-checks), and a refused
- * post keeps the text — the box stays mounted because the draft does.
+ * The draft box. The textarea is LOCAL state seeded from the ticket's kept edit (`keptReplies.ts`, #880) when there is one for this draft, else from the draft:
+ * a newer draft (a new `at`) replaces the text only while the person has not edited it; once they have, their words stay and `A newer draft arrived · Use it`
+ * offers the swap. Keyed on the ticket by its caller, so a step to another ticket starts from that ticket's draft. Post is refused for a blank text and past
+ * `JIRA_REPLY_MAX_CHARS` (the server's own cap, which it re-checks), and a refused post keeps the text — the box stays mounted because the draft does.
  *
  * `Open editor` opens the same text large in `JiraReplyEditor` (spec 2026-11-18-jira-reply-markdown). The editor is this box's child and owns nothing: the
  * text, the newer-draft offer and the busy flag stay here, so both edit one text and the editor goes whenever the box does. Its DOM is portalled into the
@@ -635,13 +646,19 @@ function DraftReply({
   onDiscard: () => void;
   onPost: (text: string) => void;
 }) {
-  const [seed, setSeed] = useState({ at: draft.at, text: draft.text });
-  const [text, setText] = useState(draft.text);
+  const [restored] = useState(() => keptReply(issueKey, draft.at));
+  const [seed, setSeed] = useState(restored?.seed ?? { at: draft.at, text: draft.text });
+  const [text, setText] = useState(restored?.text ?? draft.text);
   const edited = text !== seed.text;
   if (draft.at !== seed.at && !edited) {
     setSeed({ at: draft.at, text: draft.text });
     setText(draft.text);
   }
+  // Every change is written as it is made, not on the way out: the box has no say in how it is unmounted. Unedited is nothing to keep.
+  useEffect(() => {
+    if (edited) keepReply(issueKey, draft.at, { seed, text });
+    else dropReply(issueKey);
+  }, [issueKey, draft.at, seed, text, edited]);
   const newer = draft.at !== seed.at;
   const useNewer = () => {
     setSeed({ at: draft.at, text: draft.text });
