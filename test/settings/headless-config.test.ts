@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -104,12 +104,25 @@ describe('/api/settings/headless', () => {
   it('answers the defaults with no file', async () => {
     const res = await get();
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ config: defaults, source: 'default' });
+    expect(res.body).toEqual({ config: defaults, source: 'default', error: null });
   });
 
-  it('answers the defaults marked unreadable over a garbage file', async () => {
+  // `file` is the BM_HEADLESS_FILE override here, so the answer names the file in force and not the documented default (#884).
+  it('answers the defaults marked unreadable over a garbage file, naming that file and the reason', async () => {
     writeFileSync(file, '{nope');
-    expect((await get()).body).toEqual({ config: defaults, source: 'unreadable' });
+    const { body } = await get();
+    expect(body).toEqual({ config: defaults, source: 'unreadable', error: expect.any(String) });
+    expect(body.error.startsWith(`${file}: not valid JSON (`)).toBe(true);
+  });
+
+  it('names the member of a file that is JSON and not a config, and the reason a file cannot be opened', async () => {
+    writeFileSync(file, '{"enabled":true,"plugins":"hand edited"}');
+    expect((await get()).body.error).toBe(`${file}: invalid headless config: plugins`);
+    rmSync(file);
+    mkdirSync(file);
+    const { body } = await get();
+    expect(body.source).toBe('unreadable');
+    expect(body.error).toMatch(/: cannot be read \(EISDIR/);
   });
 
   it('stores a valid config and answers it, duplicates dropped', async () => {
@@ -117,7 +130,7 @@ describe('/api/settings/headless', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual(valid);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(valid);
-    expect((await get()).body).toEqual({ config: valid, source: 'file' });
+    expect((await get()).body).toEqual({ config: valid, source: 'file', error: null });
   });
 
   it('refuses an invalid body with a 400 naming the member, and leaves the file byte-identical', async () => {

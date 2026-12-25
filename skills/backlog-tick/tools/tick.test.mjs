@@ -687,6 +687,49 @@ test('origin/HEAD names the default base when there is one', async (t) => {
   assert.equal(v.args, 'bug-1 --finish pr [backlog-tick]');
 });
 
+// #886: a base that is not a local branch used to read as "no ready bug or task" on a files project, and hand out an execute that could only stop on a tracker.
+const NO_BASE = (base) => `base ${base} is not a local branch — pass --base, or run git remote set-head origin -a`;
+
+test('files: a base that is not a local branch is idle and names it, and --base with the real one executes', async (t) => {
+  const fx = project(t);
+  item(fx, 'task-1', TASK_READY);
+  commitAll(fx.root);
+  git(fx.root, 'branch', '-q', '-m', 'main', 'trunk');
+  const v = await decide(fx);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, `nothing to do: ${NO_BASE('main')}; no ungroomed bug or refactor`);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+  const right = await decide(fx, ['--base', 'trunk', '--dry-run']);
+  assert.equal(right.verdict, 'execute');
+  assert.equal(right.args, 'task-1 --finish pr --base trunk [backlog-tick]');
+});
+
+test('files: a base that is not a local branch still grooms, with the reason in its text', async (t) => {
+  const fx = project(t);
+  item(fx, 'task-1', TASK_READY);
+  item(fx, 'bug-2', BUG_RAW);
+  commitAll(fx.root);
+  const v = await decide(fx, ['--base', 'nope', '--dry-run']);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.reason, `groom bug-2 (execute: ${NO_BASE('nope')})`);
+});
+
+test('tracker: a base that is not a local branch gives no execute, takes no lock and holds own-item grooms', async (t) => {
+  const fx = project(t, { tracker: true });
+  const ready = apiItem(fx, 12);
+  const none = await decideTracker(fx, [ready], ['--base', 'nope']);
+  assert.equal(none.verdict, 'idle');
+  assert.equal(none.reason, `nothing to do: ${NO_BASE('nope')}; no ungroomed bug or refactor`);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+  // An own item's plan carries no mark, so with execute blocked nothing would bound the pile; an outsider's is still groomed.
+  const own = await decideTracker(fx, [ready, OWN_BUG(fx)], ['--base', 'nope', '--dry-run']);
+  assert.equal(own.verdict, 'idle');
+  assert.equal(own.reason, `nothing to do: ${NO_BASE('nope')}; own-item grooms wait while execute is capped`);
+  const theirs = await decideTracker(fx, [ready, apiItem(fx, 5, { groomed: false })], ['--base', 'nope', '--dry-run']);
+  assert.equal(theirs.verdict, 'groom');
+  assert.equal(theirs.id, '#5');
+});
+
 test('record hashes at the lock\'s base', async (t) => {
   const fx = project(t);
   twoBases(fx, BUG_READY, BUG_READY.replace('the real fix', 'the develop fix'));
@@ -2369,4 +2412,72 @@ test('tracker: forget with a local record and a forgotten shared one posts nothi
   const r = await withApi(routes, (port) => tick(fx, ['forget', '12'], { port }));
   assert.equal(r.status, 0, r.stderr);
   assert.equal(posts.length, 0);
+});
+
+// #886: a tick the dashboard killed never reaches `record`, so the recovery that records its failure publishes it too.
+const killedLock = (over = {}) => ({ ...staleLock('execute', '#12'), bootedAt: BOOT_A, ...over });
+
+test('tracker: a recovered killed tick is published on the issue, with the hash record would have used', async (t) => {
+  const fx = project(t, { tracker: true });
+  writeLockFile(fx, killedLock());
+  const posts = [];
+  const v = await withApi(publishRoutes(fx, posts), (port) => decide(fx, [], { port }));
+  assert.equal(v.verdict, 'recover');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.project, fx.root);
+  assert.equal(posts[0].body.id, '#12');
+  const json = outcomeJson(posts[0].body.body);
+  assert.deepEqual(
+    { v: json.v, outcome: json.outcome, kind: json.kind, hash: json.hash, reason: json.reason },
+    { v: 1, outcome: 'failed', kind: 'execute', hash: contentHash(SHARED_BODY), reason: 'killed at timeout' },
+  );
+  assert.equal(readJson(fx.stateFile).items['#12'].hash, json.hash);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+});
+
+test('tracker: a recovery publishes nothing on a dry run, a peek, a body it cannot read, or an API that restarted under the tick', async (t) => {
+  const posts = [];
+  for (const args of [['--dry-run'], ['--peek']]) {
+    const fx = project(t, { tracker: true });
+    writeLockFile(fx, killedLock());
+    const v = await withApi(publishRoutes(fx, posts), (port) => decide(fx, args, { port }));
+    assert.equal(v.verdict, 'recover');
+    assert.equal(posts.length, 0, args[0]);
+  }
+  const unread = project(t, { tracker: true });
+  writeLockFile(unread, killedLock());
+  const routes = { ...publishRoutes(unread, posts), '/api/items/body': { status: 500, body: { error: 'boom' } } };
+  assert.equal((await withApi(routes, (port) => decide(unread, [], { port }))).verdict, 'recover');
+  assert.equal(posts.length, 0, 'no hash');
+  const restarted = project(t, { tracker: true });
+  writeLockFile(restarted, killedLock({ bootedAt: BOOT_B }));
+  assert.equal((await withApi(publishRoutes(restarted, posts), (port) => decide(restarted, [], { port }))).verdict, 'recover');
+  assert.equal(posts.length, 0, 'restarted');
+  // the local record does not change with it: still failed, still hashed
+  const rec = readJson(restarted.stateFile).items['#12'];
+  assert.equal(rec.outcome, 'failed');
+  assert.equal(rec.reason, 'killed at timeout');
+  assert.equal(rec.hash, contentHash(SHARED_BODY));
+});
+
+test('files: a recovery publishes nothing, even with the API up', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-3', BUG_RAW);
+  writeLockFile(fx, { ...staleLock('groom', 'bug-3'), bootedAt: BOOT_A });
+  const posts = [];
+  assert.equal((await withApi(publishRoutes(fx, posts, { items: [] }), (port) => decide(fx, [], { port }))).verdict, 'recover');
+  assert.equal(posts.length, 0);
+});
+
+test('tracker: a refused publish leaves the recover verdict and exit 0, with one warning', async (t) => {
+  const fx = project(t, { tracker: true });
+  writeLockFile(fx, killedLock());
+  const posts = [];
+  const r = await withApi(publishRoutes(fx, posts, { status: 500 }), (port) => tick(fx, ['decide'], { port }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.v.verdict, 'recover');
+  assert.equal(posts.length, 1);
+  assert.equal(r.stderr, 'tick.mjs: could not publish the failure of #12 to the tracker (500); other machines may run it again\n');
+  assert.equal(readJson(fx.stateFile).items['#12'].outcome, 'failed');
+  assert.equal(fs.existsSync(fx.lockFile), false);
 });

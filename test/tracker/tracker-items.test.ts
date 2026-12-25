@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +19,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
-import { TICK_OUTCOME_MARKER } from '../../shared/types';
+import { BODY_HASH_HEADER, TICK_OUTCOME_MARKER } from '../../shared/types';
 import type { ItemsIndex, ProjectSummary, TrackersPayload } from '../../shared/types';
 
 /**
@@ -228,6 +229,12 @@ describe('both adapters in one payload', () => {
     const filePath = index.items.find((i) => i.source === 'files')?.path as string;
     const fromDisk = await request(app.getHttpServer()).get('/api/items/body').query({ path: filePath }).expect(200);
     expect(fromDisk.text).toContain('## Symptom');
+  });
+
+  // #884: the hash an approval sends back (`ItemPlanReviewRequest.ifBodyHash`) — of exactly the text served.
+  it('names the body it served by its sha256 in a header', async () => {
+    const res = await request(app.getHttpServer()).get('/api/items/body').query({ path: 'gh:futin/x#31' }).expect(200);
+    expect(res.headers[BODY_HASH_HEADER]).toBe(createHash('sha256').update(res.text).digest('hex'));
   });
 
   it('404s a URN whose repo nobody is connected to, without touching the files allowlist', async () => {

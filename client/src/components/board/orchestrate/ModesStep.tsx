@@ -163,7 +163,10 @@ export function ModesStep({ draft }: StepProps) {
 
       {/* The setup hint (§6) — shown only under `merge` mode, and only
           once the check has actually come back uncovered (brief cases
-          4/5/6/7 above). States the missing path as FACT and the
+          4/5/6/7 above). States as FACT only what the check knows —
+          that none of the three files it read covers every merge command
+          of the run, never that one named file has no rule, which a
+          narrower rule in it would make untrue (#884) — and the
           effect as a LIKELIHOOD, the same two-part shape
           `dispatchGate`'s own reason string uses (shared/agent.ts) and
           for the same reason: no reader of this sentence is closer to
@@ -187,11 +190,11 @@ export function ModesStep({ draft }: StepProps) {
       {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (
         <div className="sheet-note orchestrate-merge-hint">
           <p>
-            <code>{project}/.claude/settings.local.json</code> has no <code>git merge</code> allow rule. This is the per-user file, so the rule stays
-            out of the shared <code>settings.json</code> your team commits — put it there instead if you want everyone to inherit it. The run may still
-            merge without one, but not reliably — the auto-mode classifier's verdict on that exact command varies between runs. Add this to the file,
+            No settings file allows every <code>git merge</code> command this run uses. The run may still merge without one, but not reliably — the
+            auto-mode classifier's verdict on that exact command varies between runs. Add this to <code>{project}/.claude/settings.local.json</code>,
             creating it if it does not exist yet (or merge the two entries into an existing <code>permissions.allow</code> list rather than replacing
-            it):
+            it). This is the per-user file, so the rule stays out of the shared <code>settings.json</code> your team commits — put it there instead if you
+            want everyone to inherit it:
           </p>
           <pre className="orchestrate-merge-hint-json">{mergeAllowSnippet(project)}</pre>
         </div>

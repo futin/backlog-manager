@@ -312,4 +312,55 @@ describe('createNewestReadPoll', () => {
     jest.advanceTimersByTime(10_000);
     expect(h.task.calls).toBe(1);
   });
+
+  // #884: a save waits for the read that shows its value.
+  describe('the promise reload() returns', () => {
+    function watch(p: Promise<void>): { done: boolean } {
+      const seen = { done: false };
+      void p.then(() => (seen.done = true));
+      return seen;
+    }
+
+    it('resolves after the answer is written, and after a failure is', async () => {
+      const h = harness();
+      const first = watch(h.poll.reload());
+      await flush();
+      expect(first.done).toBe(false);
+      h.task.resolve(0, 'a');
+      await flush();
+      expect(h.answers).toEqual(['a']);
+      expect(first.done).toBe(true);
+      const second = watch(h.poll.reload());
+      h.task.reject(1);
+      await flush();
+      expect(h.failures).toHaveLength(1);
+      expect(second.done).toBe(true);
+    });
+
+    it('waits for the newer read when its own is superseded', async () => {
+      const h = harness();
+      const first = watch(h.poll.reload());
+      const second = watch(h.poll.reload());
+      h.task.resolve(0, 'old');
+      await flush();
+      expect(first.done).toBe(false);
+      h.task.resolve(1, 'new');
+      await flush();
+      expect([first.done, second.done]).toEqual([true, true]);
+    });
+
+    it('resolves on stop(), on supersede() and while stopped, so no caller waits for ever', async () => {
+      const h = harness();
+      const superseded = watch(h.poll.reload());
+      h.poll.supersede(null);
+      // Before `stop()`, which would resolve it too and hide a `supersede` that did not.
+      await flush();
+      expect(superseded.done).toBe(true);
+      const stopped = watch(h.poll.reload());
+      h.poll.stop();
+      const idle = watch(h.poll.reload());
+      await flush();
+      expect([superseded.done, stopped.done, idle.done]).toEqual([true, true, true]);
+    });
+  });
 });

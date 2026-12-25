@@ -113,7 +113,7 @@ import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey
 import { offBoardIssue, offBoardLaneIssues } from '../../client/src/lib/jira-list';
 import { elapsedSince, formatCreated } from '../../client/src/lib/item-age';
 import { JIRA_POLL_MS } from '../../shared/types';
-import type { JiraBoard, JiraBoardStatus, JiraIssue, JiraLiveSession, JiraRepoRefs, JiraSessionsPayload, JiraSkill, JiraStatusPayload } from '../../shared/types';
+import type { JiraBoard, JiraBoardStatus, JiraIssue, JiraIssueDetail, JiraLiveSession, JiraRepoRefs, JiraSessionsPayload, JiraSkill, JiraStatusPayload } from '../../shared/types';
 import { daysAgoStamp } from '../helpers/dates';
 
 /**
@@ -1559,6 +1559,13 @@ describe('jiraWritesStand', () => {
     expect(jiraWritesStand('transition: Jira refused it — the assign stands')).toBe(true);
   });
 
+  // #877: a spawn nobody knows the outcome of ends in advice, so the sentence the reader looks for is no longer the last one.
+  it('is true when the advice about a session that may have started follows it, and false for the advice alone', () => {
+    const advice = ' — a session may have started; look for it in the dashboard before you start another';
+    expect(jiraWritesStand(`spawn timed out — the Jira writes stand${advice}`)).toBe(true);
+    expect(jiraWritesStand(`spawn timed out${advice}`)).toBe(false);
+  });
+
   it('is false for a refusal before any write, however it is worded', () => {
     expect(jiraWritesStand('transition not offered')).toBe(false);
     expect(jiraWritesStand('PAY-131 already has a live Run session')).toBe(false);
@@ -1641,6 +1648,72 @@ describe('the branch choice wire', () => {
     await expect(fetchJiraWorktrees()).rejects.toThrow(/^malformed response$/);
     html();
     await expect(fetchJiraSessions(false)).rejects.toThrow(/^malformed response$/);
+  });
+
+  /**
+   * The detail's field table (#885): every field of `JiraIssueDetail`, removed one at a time from a complete answer. A field is either refused at the entrance
+   * or named here with the reason no render needs it, and `Record<keyof …>` over the type makes a field added later say which before this suite compiles. The
+   * ticket body reads `assignee === null` and then `.name`, `transitions.length`, `labels.map`: an absent one threw in the render and took the page down.
+   */
+  describe('fetchJiraDetail, one field short', () => {
+    const detail = (over: Partial<JiraIssueDetail> = {}): JiraIssueDetail => ({
+      ...issue({
+        priority: 'High',
+        assignee: { accountId: 'a1', name: 'Ada' },
+        reporter: 'Grace',
+        parent: { key: 'PAY-9', summary: 'Refunds', type: null, status: null },
+        labels: ['x'],
+        sprint: 'Sprint 7',
+        resolved: daysAgoStamp(1)
+      }),
+      description: 'words',
+      children: [],
+      transitions: [{ id: '2', name: 'Go', to: { name: 'Doing', category: 'indeterminate' } }],
+      boards: [],
+      session: null,
+      ...over
+    });
+    const WITHOUT: Record<keyof JiraIssueDetail, 'malformed' | { reads: string }> = {
+      key: 'malformed',
+      id: { reads: 'nothing draws the numeric id' },
+      url: 'malformed',
+      summary: 'malformed',
+      project: 'malformed',
+      type: 'malformed',
+      status: 'malformed',
+      priority: 'malformed',
+      assignee: 'malformed',
+      reporter: 'malformed',
+      parent: 'malformed',
+      subtasks: { reads: 'the detail draws its own `children`, never the count' },
+      labels: 'malformed',
+      sprint: 'malformed',
+      created: 'malformed',
+      updated: 'malformed',
+      resolved: 'malformed',
+      description: 'malformed',
+      children: 'malformed',
+      transitions: 'malformed',
+      boards: 'malformed',
+      session: { reads: 'the live session is read from the sessions payload, never off the detail' }
+    };
+
+    it.each(Object.entries(WITHOUT))('without `%s`', async (key, expected) => {
+      const body = { ...detail() } as Record<string, unknown>;
+      delete body[key];
+      answer(200, body);
+      if (expected === 'malformed') await expect(fetchJiraDetail('PAY-1')).rejects.toThrow(/^malformed response$/);
+      else await expect(fetchJiraDetail('PAY-1')).resolves.toEqual(body);
+    });
+
+    it('takes a complete detail, and one whose nullable fields are all null', async () => {
+      const full = detail();
+      answer(200, full);
+      await expect(fetchJiraDetail('PAY-1')).resolves.toEqual(full);
+      const bare = detail({ priority: null, assignee: null, reporter: null, parent: null, sprint: null, resolved: null });
+      answer(200, bare);
+      await expect(fetchJiraDetail('PAY-1')).resolves.toEqual(bare);
+    });
   });
 
   describe('fetchJiraTransitions', () => {

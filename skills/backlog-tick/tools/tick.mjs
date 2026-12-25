@@ -26,9 +26,9 @@
 //     install is a copy of whatever shipped, and a prune of one skill must never break another (CLAUDE.md Invariants). Every borrowed rule is a TWIN with a
 //     comment naming its original, in `tick-lib.mjs` or below.
 //   - **It never writes outside `tickHome()` — save one API write on a tracker project.** The lock, `state.json` and `last-decide.json` are
-//     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed` and `forget` POST one comment to the issue through
-//     `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine run the same failed item again. Nothing else
-//     in this file writes, through the API or otherwise.
+//     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed`, the recovery of a killed tick (`recover`, #886) and
+//     `forget` POST one comment to the issue through `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine
+//     run the same failed item again. Nothing else in this file writes, through the API or otherwise.
 //
 // Async on purpose, and safe to end with `process.exitCode = await main(...)` for the reason `backlog.mjs` and `jira.mjs` give (the skill-CLI exit invariant):
 // every `fetch` is awaited to completion with `connection: close`, its timeout is an `AbortSignal.timeout` (an unref'd timer), and every child is `spawnSync`,
@@ -300,10 +300,19 @@ async function apiPost(route, body, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-// Publish one tick outcome on a tracker issue (#835). Answers the `apiPost` result; the caller decides what a failure means — `record` warns and keeps its
-// exit, because the local record already stands, while `forget` fails, because a person who asked for a retry everywhere did not get one.
+// Publish one tick outcome on a tracker issue (#835). Answers the `apiPost` result; the caller decides what a failure means — `publishFailure` warns, because
+// the local record already stands, while `forget` fails, because a person who asked for a retry everywhere did not get one.
 function publishTickOutcome({ root }, id, record) {
   return apiPost('/api/items/comment', { project: root, id, body: renderTickOutcome({ v: 1, ...record, host: hostIdentity(), at: new Date().toISOString() }) });
+}
+
+// #835: a tracker failure is published on the issue, so every other machine's `decide` skips it too. Only a `failed` WITH a hash — the record that skips
+// something; a hashless one (the body could not be read) skips nothing here either. A publish that does not land costs the other machines one re-run, not
+// this record, so it is one warning and the caller's answer and exit code stand. Its two callers are `cmdRecord` and `recover`.
+async function publishFailure(ctx, id, { kind, hash, reason }) {
+  if (!ctx.tracker || hash === undefined) return;
+  const posted = await publishTickOutcome(ctx, id, { outcome: 'failed', kind, hash, reason });
+  if (!posted.ok) process.stderr.write(`tick.mjs: could not publish the failure of ${id} to the tracker (${posted.status}); other machines may run it again\n`);
 }
 
 function parseJson(text) {
@@ -602,11 +611,16 @@ async function cmdDecide(argv) {
     ? mine.filter((it) => it.status === 'open' && it.planReview === true).length
     : itemsOnDisk(root, ALL_SECTIONS).filter((it) => awaitsReview(readText(it.file) ?? '')).length;
 
-  // 5. Execute, when the review pile has room.
+  // 5. Execute, when the review pile has room — and only from a base that is a local branch (#886), because that is what execute's worktree is cut from. Asked
+  // here and not left to the candidates: against a missing base every files item reads as uncommitted, which came out as "no ready bug or task", and a tracker
+  // item's execute was handed out only to stop on it and be recorded, and published, as the item's own failure. Said before the PR caps, which clear by
+  // themselves: this one waits for a person. A groom needs no base, so step 6 still runs.
   caps.openPrs = openExecutePrs(root);
+  const baseIsLocal = branchExists(root, base);
   let executeWhy;
   let pick = null;
-  if (caps.openPrs === null) executeWhy = 'cannot count open PRs';
+  if (!baseIsLocal) executeWhy = `base ${base} is not a local branch — pass --base, or run git remote set-head origin -a`;
+  else if (caps.openPrs === null) executeWhy = 'cannot count open PRs';
   else if (caps.openPrs >= caps.maxPrs) executeWhy = `${caps.openPrs} open execute PRs (cap ${caps.maxPrs})`;
   else {
     pick = tracker ? await trackerExecuteCandidate(ctx, mine, state) : filesExecuteCandidate(ctx, base, state);
@@ -638,11 +652,12 @@ async function cmdDecide(argv) {
   // `maxPlans` — that count reads the mark — so the pile cap alone would let a tick whose execute is capped groom one own item per tick with no bound,
   // stacking plans nobody executes. Hence the throttle: own items are groomed only while execute is NOT capped, i.e. step 5 counted the open PRs, found room
   // and simply had nothing ready (`ownAllowed`). A failed or untrustworthy count (`openPrs === null`) throttles too: it is the same "cannot prove room" that
-  // stops execute. What it does NOT guarantee: one unexecuted own plan at most. A tick that grooms one is followed by a tick that may execute it — or may
-  // not (the plan fails its own gates, execute is skipped by a failure record), and then the next uncapped tick grooms another. It bounds the pile by the
-  // execute cap's own cadence, not by a count. And `maxPlans` still blocks own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says
-  // a person is behind on review, and adding even unmarked plans then only adds to what they will find (spec, autopilot decision 4).
-  const ownAllowed = caps.openPrs !== null && caps.openPrs < caps.maxPrs;
+  // stops execute; so does a base that is no local branch, since nothing can execute until a person fixes it. What it does NOT guarantee: one unexecuted own
+  // plan at most. A tick that grooms one is followed by a tick that may execute it — or may not (the plan fails its own gates, execute is skipped by a failure
+  // record), and then the next uncapped tick grooms another. It bounds the pile by the execute cap's own cadence, not by a count. And `maxPlans` still blocks
+  // own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says a person is behind on review, and adding even unmarked plans then only
+  // adds to what they will find (spec, autopilot decision 4).
+  const ownAllowed = baseIsLocal && caps.openPrs !== null && caps.openPrs < caps.maxPrs;
   let groomWhy;
   let groom = null;
   if (caps.planReview >= caps.maxPlans) groomWhy = `${caps.planReview} plans awaiting review (cap ${caps.maxPlans})`;
@@ -685,7 +700,7 @@ function recordCaps(dir, verdict, caps, now) {
 function act(dir, ctx, base, now, opts, caps, say, unit) {
   if (!opts.dryRun) {
     // The base COMMIT, not its name (tick-state.mjs's `Lock`): `record` and a recovery hash the blob at the commit `decide` read, so an item committed between
-    // the two cannot make a failure look like one on the new text.
+    // the two cannot make a failure look like one on the new text. The name alone is left only for a groom whose base is no local branch, which hashes no blob.
     const lock = { host: os.hostname(), verdict: { kind: unit.kind, id: unit.id }, base: commitOf(ctx.root, base) ?? base, at: new Date(now).toISOString() };
     // The API's boot stamp as this tick saw it (tracker projects only, and only when the server sent one) — identity, never ordering: see `environmentOf`.
     if (typeof ctx.bootedAt === 'string') lock.bootedAt = ctx.bootedAt;
@@ -880,6 +895,11 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
 // `stop` asks the skill to run `backlog.mjs stop <id> --abandon`, and is true only where the marker is provably the dead tick's own: a files project, a groom
 // verdict, and the item in the main checkout carrying `started:` with `phase: groom`. An execute's marker lives in its own `.worktrees/execute-<id>`, which
 // the busy scan skips; a tracker claim goes stale on its own and the next `start` retires it.
+//
+// On a tracker project the failure is also PUBLISHED on the issue (#886), as `record` publishes one: a killed session never reaches `record`, so without this
+// every other machine picked the same unchanged item and burned a whole job timeout on it. After the claim is dropped, so a slow API holds no lock, and not
+// when `environmentOf` answers something — the API went away under the killed tick, so the item may not be at fault, and one machine's guess must not skip it
+// on all of them. The local record is the same either way: a `killed at timeout` counts here whatever killed it.
 async function recover(ctx, dir, snap, dryRun) {
   const v = snap.lock && snap.lock.verdict;
   const usable = v && typeof v.id === 'string' && v.id !== '' && (v.kind === 'execute' || v.kind === 'groom');
@@ -901,16 +921,19 @@ async function recover(ctx, dir, snap, dryRun) {
   if (!dryRun) {
     const claimed = claimStaleLock(dir, snap.raw);
     if (claimed === null) return { verdict: 'busy', reason: 'another tick' };
+    const reason = 'killed at timeout';
+    let hash;
     try {
       const base = typeof snap.lock.base === 'string' && snap.lock.base !== '' ? snap.lock.base : defaultBase(ctx.root);
-      const hash = await hashFor(ctx, kind, id, base);
-      recordOutcome(dir, id, { outcome: 'failed', kind, reason: 'killed at timeout', at: new Date().toISOString(), ...(hash === undefined ? {} : { hash }) });
+      hash = await hashFor(ctx, kind, id, base);
+      recordOutcome(dir, id, { outcome: 'failed', kind, reason, at: new Date().toISOString(), ...(hash === undefined ? {} : { hash }) });
     } catch (e) {
       // Nothing was recorded: put the lock back, so the next tick tries the recovery again rather than losing it.
       restoreClaim(dir, claimed);
       throw e;
     }
     dropClaim(claimed);
+    if (ctx.tracker && hash !== undefined && (await environmentOf(snap.lock)) === null) await publishFailure(ctx, id, { kind, hash, reason });
   }
   return { verdict: 'recover', reason: `recovered a killed ${kind} on ${id}`, extra: { id, stop } };
 }
@@ -948,7 +971,8 @@ function requireProject() {
 }
 
 // Did the stack go away under the tick that holds `lock`? `null` = no proof (the outcome stays whatever the session said); otherwise the kind, as the
-// text after `environment: `. Called only for a tracker `failed` whose lock is ours — an `ok` and a files project never reach the API from `record`.
+// text after `environment: `. Called only for a tracker `failed` whose lock is ours — an `ok` and a files project never reach the API from `record` — and
+// for a tracker recovery, over the killed tick's own lock.
 //
 //   - health unreachable, non-2xx or not JSON → `api down`;
 //   - lock and answer both carry a string `bootedAt` and the two differ → `api restarted at <the answer's>`;
@@ -1009,13 +1033,8 @@ async function cmdRecord(argv) {
 
   const released = releaseLock(dir, id);
   process.stdout.write(`recorded ${id} ${outcome} (${kind})${released ? '; lock released' : ''}\n`);
-  // #835: a tracker failure is published on the issue, so every other machine's `decide` skips it too. Only a `failed` WITH a hash — the record that skips
-  // something; a hashless one (the body could not be read) skips nothing here either, and `released`/`ok` are not failures. A publish that does not land
-  // costs the other machines one re-run, not this record, so it warns and leaves the exit code alone.
-  if (ctx.tracker && outcome === 'failed' && hash !== undefined) {
-    const posted = await publishTickOutcome(ctx, id, { outcome: 'failed', kind, hash, reason });
-    if (!posted.ok) process.stderr.write(`tick.mjs: could not publish the failure of ${id} to the tracker (${posted.status}); other machines may run it again\n`);
-  }
+  // `released` and `ok` are not failures, so only this outcome is published.
+  if (outcome === 'failed') await publishFailure(ctx, id, { kind, hash, reason });
   if (environment !== null) process.stderr.write(`tick.mjs: recorded ${id} released, not failed — ${environment}, so the item is not at fault and runs again\n`);
   // Exit 3 when the lock names ANOTHER id (I3 of the final review). The record above stands — it is the outcome the caller saw — and the lock stays, because
   // it may be a live tick's. But the usual way here is the skill recording the wrong id: a promote prints a new task id, and recording that one left the

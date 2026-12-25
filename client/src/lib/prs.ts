@@ -124,9 +124,10 @@ export function updateBlock(pr: PullRequestRow, repo: PrRepoView, updating: bool
  * one must stay possible whatever the PR has become since and after somebody turns the repo setting off, or a PR would be left armed with no way to take it
  * back from this page. So an armed PR answers `sync off` or nothing — `sync off` blocks both directions, as it blocks every write.
  *
- * An unarmed PR is asked in `mergeBlock`'s own order — draft, conflicting, failing checks — and the repo's setting last, so the two keys agree on which
- * reason a person should fix first: arming a draft, a conflicting or a failing PR is refused because GitHub would not merge it as things stand and the key
- * would lie. The repo setting is the one reason that is not about the PR, which is why it is the last thing said.
+ * An unarmed PR is asked in `mergeBlock`'s own order — draft, conflicting, failing checks, no merge method — and the repo's auto-merge setting last, so the
+ * two keys agree on which reason a person should fix first: arming a draft, a conflicting or a failing PR is refused because GitHub would not merge it as
+ * things stand and the key would lie. A repo that allows no method cannot be armed at all — an enable needs one and the server refuses a request without it
+ * (#884) — and turning the setting on would not help, so it is said before the setting, which is the one reason `mergeBlock` does not share.
  */
 export function autoMergeBlock(pr: PullRequestRow, repo: PrRepoView): string | null {
   if (repo.syncOff !== null) return 'sync off';
@@ -134,6 +135,7 @@ export function autoMergeBlock(pr: PullRequestRow, repo: PrRepoView): string | n
   if (pr.draft) return 'draft';
   if (pr.mergeable === 'conflicting') return 'conflicts';
   if (pr.checks === 'failure') return 'checks failing';
+  if (repo.methods.length === 0) return 'no merge method allowed';
   if (!repo.autoMergeAllowed) return 'auto-merge not enabled on the repo';
   return null;
 }
@@ -163,7 +165,7 @@ export const REPO_REASONS: ReadonlySet<string> = new Set([
 
 /**
  * The reasons the row writes under its keys, in key order — Merge's, auto-merge's, Update's — each once, so a sync-off repo, which blocks all three, says
- * `sync off` a single time. It reads the three blocks and never the repo's own fields, so it says exactly what the keys' titles say: a draft PR on a repo with no merge
+ * `sync off` a single time, and so does a repo with no merge method, which stops both Merge and auto-merge. It reads the three blocks and never the repo's own fields, so it says exactly what the keys' titles say: a draft PR on a repo with no merge
  * method has `draft` on Merge, which is not on the line, and the line is empty rather than telling a second story about a key that already has one.
  *
  * `updating…` is dropped when the row's last outcome is the `updating` one: that outcome line already says it, and two copies of one word on a row read as two

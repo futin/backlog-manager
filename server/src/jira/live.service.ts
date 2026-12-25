@@ -6,7 +6,7 @@ import { WriteThrough } from '../database/write-through';
 
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import type { RunBlockPhrase } from '../../../shared/jira-sessions';
-import { jiraSessionName } from '../../../shared/types';
+import { jiraSessionName, RUN_STALE_MS } from '../../../shared/types';
 import type { DashboardRow, JiraEndReason, JiraLink, JiraLiveSession, JiraMentionReplySession, JiraSaveError } from '../../../shared/types';
 import { JiraLinksRepository, linkId } from './links.repository';
 import type { LoadedLinks, SeqPair } from './links.repository';
@@ -35,6 +35,8 @@ interface Starting {
   repo: string;
   /** `Date.now()` at `reserve`, in ms. */
   startedAt: number;
+  /** Set by `keepUnanswered` (#877): the spawn failed without saying whether it started a session, so the entry stands for `RUN_STALE_MS` and no longer. */
+  unanswered?: true;
 }
 
 /** A Jira page whose last read is this recent counts as open: the reconciler then ticks every 15 s instead of every 60 s (spec §6). Inclusive at the edge. */
@@ -61,8 +63,8 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
  * dashboard's session id; `reserve` is a synchronous check-and-set, so two concurrent dispatches for the same key cannot both pass it, and it ignores `branch`
  * and `manual` links, which the user started outside this board. `get`, `snapshot`, `confirmed` and `hasConfirmed` read the `run` entries alone, for the same reason: their readers (the gate, Stop's
  * starting check, the run chip) are about the Run on the key, and a detected branch link showing through them would block a Run or offer a Stop that is not
- * the board's to give. `release` undoes a reserve whose spawn failed and refuses to touch a confirmed entry — a late failure path must never drop a session
- * that did start.
+ * the board's to give. `release` undoes a reserve whose spawn started nothing and refuses to touch a confirmed entry — a late failure path must never drop a
+ * session that did start. `keepUnanswered` is the other failure (#877): a spawn that never said what it did keeps its key for `RUN_STALE_MS`.
  *
  * The dashboard rows the reconciler last read live here too, in memory only (`setRows`, `rowFor`, `reachable`), with the time a Jira page was last read
  * (`notePageRead`, `pageOpen`), which sets the reconciler's pace. None of it is persisted: it is a cache of the dashboard's state, never a link.
@@ -76,9 +78,9 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
  * The 8-hour backstop is applied lazily at the top of every call rather than by a timer: there is nothing to arm, and no call can observe an expired entry.
  *
  * Eviction at the cap is oldest-first by `startedAt` but NEVER takes a `starting` entry (plan ruling R6): a starting key has a spawn in flight that will
- * `confirm` or `release` it, and evicting it would let a second dispatch pass the gate while the first is still launching. When every entry is starting,
- * `reserve` returns false instead — the caller reads that as "busy", the same as a duplicate. An evicted entry is not deleted: it ends as `expired`, so it
- * keeps its line in the history like any other session that outlived what the reconciler could see.
+ * `confirm`, `release` or `keepUnanswered` it, and evicting it would let a second dispatch pass the gate while the first is still launching. When every entry
+ * is starting, `reserve` returns false instead — the caller reads that as "busy", the same as a duplicate. An evicted entry is not deleted: it ends as
+ * `expired`, so it keeps its line in the history like any other session that outlived what the reconciler could see.
  */
 @Injectable()
 export class JiraLiveService implements OnModuleDestroy {
@@ -108,19 +110,19 @@ export class JiraLiveService implements OnModuleDestroy {
   ) {
     this.linkWrites = new WriteThrough<JiraLink>({
       key: (l) => linkId(l.key, l.sessionId as string),
-      upsert: (items) => this.logged(() => this.repo.upsertLinks(items)),
+      upsert: (items, timeoutMS) => this.logged(() => this.repo.upsertLinks(items, timeoutMS)),
       remove: (ids) => this.logged(() => this.repo.removeLinks(ids))
     });
     const pairs = (kind: JiraPairKind): WriteThrough<SeqPair> =>
       new WriteThrough<SeqPair>({
         key: (p) => linkId(p.key, p.sessionId),
-        upsert: (items) => this.logged(() => this.repo.upsertPairs(kind, items)),
+        upsert: (items, timeoutMS) => this.logged(() => this.repo.upsertPairs(kind, items, timeoutMS)),
         remove: (ids) => this.logged(() => this.repo.removePairs(kind, ids))
       });
     this.pairWrites = { suppressed: pairs('suppressed'), neverLink: pairs('neverLink') };
     // The import's step 5 fills memory from Mongo (and `resetStore` empties it) through these two hooks: the service is built before any module init, so the
     // repository's importer always finds them bound.
-    this.repo.bind({ fill: (state) => this.fill(state), clear: () => this.clear(), resync: () => this.resync() });
+    this.repo.bind({ fill: (state) => this.fill(state), clear: () => this.clear(), resync: (timeoutMS) => this.resync(timeoutMS) });
   }
 
   /** Whether the link store has loaded from Mongo. Until it has, memory is empty and is NOT the truth: nothing that reads or changes it may run. */
@@ -239,9 +241,15 @@ export class JiraLiveService implements OnModuleDestroy {
     this.persist();
   }
 
-  /** Drops a `starting` Run or reply — the spawn failed — of that `kind` only. A confirmed one, and any `branch`/`manual` link, is left alone. */
+  /** Drops a `starting` Run or reply — its launch started nothing — of that `kind` only. A confirmed one, and any `branch`/`manual` link, is left alone. */
   release(key: string, kind: 'run' | 'reply' = 'run'): void {
     this.reservations(kind).delete(key);
+  }
+
+  /** The other end of a failed launch (#877): nobody can say whether its session started, so the key stays `starting` for `RUN_STALE_MS` (`expire`). */
+  keepUnanswered(key: string, kind: 'run' | 'reply' = 'run'): void {
+    const reserved = this.reservations(kind).get(key);
+    if (reserved !== undefined) reserved.unanswered = true;
   }
 
   /** The key's reply draft in flight: the starting reservation (no session id yet), else the newest live `reply` link, else `null`. */
@@ -574,12 +582,15 @@ export class JiraLiveService implements OnModuleDestroy {
 
   /**
    * The 8-hour backstop: a live entry strictly older than the TTL ends as `expired` (an exactly-8-hour-old one is still live, one millisecond more is not), and
-   * a `starting` one is dropped — it never reached the file, and its spawn will find the key free.
+   * a `starting` one is dropped — it never reached the file, and its spawn will find the key free. An unanswered one is dropped at `RUN_STALE_MS` instead
+   * (#877): no spawn is left to confirm it, and a session that did come up has shown itself on the dashboard long before.
    */
   private expire(): void {
     const now = Date.now();
     const cutoff = now - JIRA_LIVE_TTL_MS;
-    for (const map of [this.starting, this.startingReply]) for (const [key, s] of map) if (s.startedAt < cutoff) map.delete(key);
+    for (const map of [this.starting, this.startingReply]) {
+      for (const [key, s] of map) if (s.unanswered === true ? now - s.startedAt >= RUN_STALE_MS : s.startedAt < cutoff) map.delete(key);
+    }
     let changed = false;
     for (const l of this.entries) {
       // The clock restarts at a re-attach: an entry the dashboard shows working again has just proved it is not the stale thing the backstop is for.
@@ -627,9 +638,14 @@ export class JiraLiveService implements OnModuleDestroy {
   }
 
   private mirror(): void {
-    this.linkWrites.sync(this.entries.filter((l) => l.sessionId !== null));
+    this.linkWrites.sync(this.savedLinks());
     this.pairWrites.suppressed.sync(this.suppressed);
     this.pairWrites.neverLink.sync(this.neverLink);
+  }
+
+  /** A link is saved under its session id, so one that has none yet is memory only. */
+  private savedLinks(): JiraLink[] {
+    return this.entries.filter((l) => l.sessionId !== null);
   }
 
   /**
@@ -651,16 +667,17 @@ export class JiraLiveService implements OnModuleDestroy {
 
   /**
    * Mongo lost the store's documents while the server ran (`MigrationService.resendLost`): memory is still the truth, but every write-through's `sent` snapshot
-   * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `prime([])` empties that snapshot — every current document is
-   * dirty again — and `mirror` hands each write-through the whole state to send. Awaited with `Promise.all`, not `settled()`'s `allSettled`: a failure must
-   * reach the repair, which records the store only once the resend landed. A flight already running when `prime` empties `sent` re-adds its keys on success,
-   * so the worst a race costs is one duplicate upsert of an identical document.
+   * claims Mongo holds what it held before, so `diff` would only ever send what changes next. `resend` marks that whole snapshot unknown — every current
+   * document is dirty again, and a remove still owed stays owed — and sends the whole state in one upsert with `timeoutMS` to land in. Awaited with
+   * `Promise.all`, not `settled()`'s `allSettled`: a failure must reach the repair, which records the store only once the resend landed. A flight already
+   * running when `resend` marks `sent` records its own keys on success, so the worst a race costs is one duplicate upsert of an identical document.
    */
-  async resync(): Promise<void> {
-    this.linkWrites.prime([]);
-    for (const wt of Object.values(this.pairWrites)) wt.prime([]);
-    this.mirror();
-    await Promise.all([this.linkWrites.flush(), ...Object.values(this.pairWrites).map((w) => w.flush())]);
+  async resync(timeoutMS?: number): Promise<void> {
+    await Promise.all([
+      this.linkWrites.resend(this.savedLinks(), timeoutMS),
+      this.pairWrites.suppressed.resend(this.suppressed, timeoutMS),
+      this.pairWrites.neverLink.resend(this.neverLink, timeoutMS)
+    ]);
   }
 
   /** `resetStore`'s memory half: Mongo is emptied right after, so the write-throughs start from an empty known state too. */

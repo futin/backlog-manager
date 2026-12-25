@@ -237,7 +237,9 @@ describe('BoardView: card live strips', () => {
     // proving the marker actually reacts to fresh data going stale under it
     // rather than merely being correct on first paint.
     stub([{ ...fixture, project: '/abs/alpha', fresh: false, pastRuns: 0, pauseRequested: false, stopRequested: false }], [fakeItem({})]);
-    window.dispatchEvent(new Event('focus'));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
 
     await waitFor(() => {
       const stillThere = screen.getByText('wire the heartbeat').closest('.board-card') as HTMLElement;

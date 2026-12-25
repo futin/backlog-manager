@@ -159,6 +159,59 @@ describe('GitHub › Settings: the sync card', () => {
     expect(selected('alpha')).toBe('1m');
   });
 
+  // #884: the pill came back at the POST's answer, still showing the old value, so a pick of that old value in the gap was dropped as "no change".
+  it('shows the saved value, disabled, between the POST’s answer and the refetch', async () => {
+    await renderPage();
+    const base = global.fetch as jest.Mock;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/trackers' ? held.then(() => base(input, init)) : base(input, init)
+    ) as jest.Mock;
+
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '5m' }));
+    await waitFor(() => expect(selected('alpha')).toBe('5m'));
+    for (const b of within(pillOf('alpha')).getAllByRole('button')) expect(b).toBeDisabled();
+
+    release();
+    await waitFor(() => expect(within(pillOf('alpha')).getByRole('button', { name: '1m' })).toBeEnabled());
+    expect(selected('alpha')).toBe('5m');
+  });
+
+  it('keeps the saved value when the refetch fails, so picking the old one sends a request', async () => {
+    rows = [row(), row({ name: 'gamma', path: '/abs/gamma', repo: 'futin/y' }), files];
+    await renderPage();
+    const base = global.fetch as jest.Mock;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/trackers' ? Promise.reject(new Error('down')) : base(input, init)
+    ) as jest.Mock;
+
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '5m' }));
+    await waitFor(() => expect(within(pillOf('alpha')).getByRole('button', { name: '1m' })).toBeEnabled());
+    expect(selected('alpha')).toBe('5m');
+    // The saved value goes into this repo's rows and no other's.
+    expect(selected('gamma')).toBe('1m');
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '1m' }));
+    await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', interval: '5m' }, { repo: 'futin/x', interval: '1m' }]));
+  });
+
+  // The write may have landed with nothing left to say so: the pill still reads the old value, and picking it must reach the server.
+  it('sends the drawn value too when the last write never answered and the refetch failed', async () => {
+    await renderPage();
+    const base = global.fetch as jest.Mock;
+    let dead = true;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (dead ? Promise.reject(new Error('down')) : base(input, init))) as jest.Mock;
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '5m' }));
+    await within(rowOf('alpha')).findByText('the server did not answer — the change may or may not be saved');
+    await waitFor(() => expect(within(pillOf('alpha')).getByRole('button', { name: '1m' })).toBeEnabled());
+    expect(selected('alpha')).toBe('1m');
+
+    dead = false;
+    await userEvent.click(within(pillOf('alpha')).getByRole('button', { name: '1m' }));
+    await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ repo: 'futin/x', interval: '1m' }]));
+    await waitFor(() => expect(hintOf('alpha')).toBe('futin/x'));
+  });
+
   it('leaves the old value selected on a 409 and shows the refusal in place of the repo hint', async () => {
     answerPost = () => ({ status: 409, body: { error: 'sync cannot be turned off while a run is running in guide-manager (run r1)' } });
     await renderPage();

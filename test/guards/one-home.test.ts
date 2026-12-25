@@ -51,6 +51,19 @@ type Rule = {
 const RULES: readonly Rule[] = [
   { what: 'the JSON POST init', home: 'client/src/lib/http.ts', scope: 'client/src', needles: ["method: 'POST'"] },
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
+  // #884: a tone alone cannot say why it is grey (never polled, switched off, nothing connected), so indexing the table skips `serviceWord`'s answer.
+  { what: 'the word for a whole service', home: null, scope: 'client/src', needles: ['TONE_WORD['], use: 'serviceWord in client/src/lib/service-status.ts' },
+  // The Sources card's own table, by the two tones that have a list of rows behind them. Never a bare `CARD_WORD[`: GitLab's pill has no such list — its state
+  // is the server's — and indexes the table by right.
+  {
+    what: 'the word for a whole service on the Sources card',
+    home: null,
+    scope: 'client/src',
+    needles: ['CARD_WORD[githubTone', 'CARD_WORD[jiraTone'],
+    use: 'serviceWord(tone, rows, unread, CARD_WORD)'
+  },
+  // #884: a plan's modes are Home's ladder. Drawn as the options of a sheet whose pick can be another machine, they offer what that machine clamps.
+  { what: 'the modes a launch sheet offers', home: null, scope: 'client/src', needles: ['plan.allowedModes'], use: "modesUpTo(runOn.ceiling), the picked machine's" },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
   {
     what: 'the review button label',
@@ -160,5 +173,81 @@ describe('one home per copied behaviour (#658)', () => {
     const css = stripComments(readFileSync(STYLES, 'utf8'));
     const inCss = OLD.filter((c) => css.includes(`.${c}`)).map((c) => `client/src/styles.css styles .${c}; style .ui-issue-type / .ui-person-av`);
     expect([...inSource, ...inCss]).toEqual([]);
+  });
+
+  /*
+    #884: `not polled yet` was the word for every grey service, so a repo polled for weeks and then switched off read as never polled. For a whole service it
+    stands in `service-status.ts` alone, where `serviceWord` picks between the grey causes; the other files say it about ONE row, whose own `polledAt` is null.
+  */
+  const NOT_POLLED: Record<string, string> = {
+    'client/src/lib/service-status.ts': "the service's word, behind serviceWord",
+    'client/src/lib/tracker.ts': "one row's poll sentence",
+    'client/src/components/TrackerChip.tsx': "one repo's row in the popover",
+    'client/src/components/jira/JiraSetupView.tsx': "one board's row on Setup"
+  };
+
+  it('not polled yet is a service word in service-status.ts only; the other listed files say it once, about one row (#884)', () => {
+    const found = sourceFiles(CLIENT).flatMap((file) => {
+      const n = stripComments(readFileSync(file, 'utf8')).split('not polled yet').length - 1;
+      return n === 0 ? [] : [`${rel(file)}: ${n}`];
+    });
+    expect(found.sort()).toEqual(
+      Object.keys(NOT_POLLED)
+        .map((file) => `${file}: 1`)
+        .sort()
+    );
+  });
+
+  /*
+    #884: both launch sheets cut a remote machine's permission modes at Home's ceiling. A sheet with a machine picker reads `runOn.ceiling`, which follows the
+    pick; the Jira sheet has no picker and runs on Home, so its `ceiling` is Home's.
+  */
+  it("modesUpTo is called with the picked machine's ceiling only (#884)", () => {
+    const calls = ['components', 'hooks'].flatMap((dir) => sourceFiles(join(CLIENT, dir))).flatMap((file) => {
+      const code = stripComments(readFileSync(file, 'utf8'));
+      return [...code.matchAll(/\bmodesUpTo\(([^)]*)\)/g)].map((m) => `${rel(file)}: ${m[1].trim()}`);
+    });
+    expect(calls.sort()).toEqual([
+      'client/src/components/board/LaunchSheet.tsx: runOn.ceiling',
+      'client/src/components/jira/JiraLaunchSheet.tsx: ceiling',
+      'client/src/hooks/useOrchestrateDraft.ts: runOn.ceiling'
+    ]);
+  });
+
+  /*
+    #883: `formatClock` prints a bare `09:12`, which reads as today's whatever day it is from, so four surfaces printed yesterday's stamps as this morning's.
+    `formatDatedClock` names the day. The files below may still call a bare one, each for its reason, and the COUNT is pinned rather than the file alone: a
+    second stamp added to a listed file is a new reading that owes its own answer to "could this be from another day?". `formatZonedClock` is the same bare
+    reading one layer down, so it has its own list; without it, a stamp could skip the day through that door and pass.
+  */
+  const BARE_CLOCKS: Record<string, Record<string, { calls: number; why: string }>> = {
+    formatClock: {
+      'client/src/lib/run-time.ts': { calls: 3, why: 'the definition, and two stage stamps of one run item, under a head whose run id carries the date' },
+      'client/src/lib/run-detail.ts': { calls: 2, why: "the facts strip's started and finished clocks, in the same dated run detail" },
+      'client/src/components/runs/StageTrack.tsx': { calls: 1, why: "an item's terminal stamp, in the same dated run detail" }
+    },
+    formatZonedClock: {
+      'client/src/lib/time-zone.ts': { calls: 3, why: 'the definition, and the clock half of the two readings that name the day' },
+      'client/src/lib/run-time.ts': { calls: 1, why: 'the body of formatClock, whose own callers are listed above' },
+      'client/src/lib/jira-sessions.ts': { calls: 1, why: "the History fold's last end, printed right after its date" },
+      'client/src/components/jira/JiraSessionCard.tsx': { calls: 1, why: "a session's start, printed right before its age" },
+      'client/src/lib/tracker.ts': { calls: 1, why: "GitHub's rate-limit reset, ahead of now and within the hour" },
+      'client/src/lib/sweep.ts': { calls: 1, why: "the end of a 429's wait, ahead of now" },
+      'client/src/lib/jira-mentions.ts': { calls: 1, why: "the end of a 429's wait, drawn only while it is ahead of now" }
+    }
+  };
+
+  it.each(Object.entries(BARE_CLOCKS))('%s is a bare clock: only the listed files call it, anywhere else formatDatedClock is the home (#883)', (fn, bare) => {
+    const found: Record<string, number> = {};
+    for (const file of sourceFiles(CLIENT)) {
+      const n = stripComments(readFileSync(file, 'utf8')).match(new RegExp(`\\b${fn}\\(`, 'g'))?.length ?? 0;
+      if (n > 0) found[rel(file)] = n;
+    }
+    const wrong = [...new Set([...Object.keys(found), ...Object.keys(bare)])].flatMap((file) => {
+      const allowed = bare[file]?.calls ?? 0;
+      const n = found[file] ?? 0;
+      return n === allowed ? [] : [`${file} has ${n} ${fn}( where ${allowed} is allowed; use formatDatedClock in client/src/lib/run-time.ts`];
+    });
+    expect(wrong).toEqual([]);
   });
 });

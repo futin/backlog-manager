@@ -143,13 +143,24 @@ export async function failureOf(res: Response): Promise<string> {
 }
 
 /**
- * The shape guard the detail is read through (`isJiraStatusPayload`'s role and reason): the three fields a render MAPS or READS without a null-safe
- * expression. A body missing one would throw inside a render and React would unmount the whole page under the modal or sheet, so it is a failed read.
+ * The shape guard the detail is read through (`isJiraStatusPayload`'s role and reason): every field of the detail a render reads. One it dereferences
+ * (`transitions.length`, `labels.map`, `assignee === null` and then `.name`) would throw when absent, and React would unmount the whole page under the modal or
+ * sheet; one it only compares with `null` would draw an empty cell as if Jira had said so. Either way the body is a failed read. `mapJiraIssue` always sends
+ * every field, so no real answer is refused. A field added to the detail is added here, or named in `test/jira/jira-lib.test.ts`'s table with the reason no
+ * render needs it — `id`, `subtasks` and `session` today (#885).
  */
 export function isIssueDetail(value: unknown): value is JiraIssueDetail {
   if (typeof value !== 'object' || value === null) return false;
   const d = value as Record<string, unknown>;
-  return typeof d.description === 'string' && Array.isArray(d.children) && Array.isArray(d.boards);
+  const text = (v: unknown): boolean => typeof v === 'string';
+  const present = (v: unknown): boolean => typeof v === 'object' && v !== null;
+  return (
+    [d.key, d.url, d.summary, d.created, d.updated, d.description].every(text) &&
+    [d.priority, d.reporter, d.sprint, d.resolved].every((v) => v === null || text(v)) &&
+    [d.project, d.type, d.status].every(present) &&
+    [d.assignee, d.parent].every((v) => v === null || present(v)) &&
+    [d.labels, d.children, d.transitions, d.boards].every(Array.isArray)
+  );
 }
 
 /**

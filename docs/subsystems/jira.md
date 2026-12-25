@@ -444,7 +444,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   presses in one tick share one sweep. It waits for that sweep and the mentions check behind it at most `JIRA_SAVE_SWEEP_WAIT_MS` and then answers the status as
   it stands, the sweep running on — so a Jira that stalls between requests never holds the press open (#586).
 - **The chip and the Sources card's Jira row.** `JiraChip` (`components/JiraChip.tsx`) sits beside `TrackerChip` in the one home `App` picks with `useNarrow` —
-  the strip at desktop width, the rail bar's `chipSlot` below 700 px — and wears its `.tracker-chip*` classes; it draws only while configured. Its popover is a
+  the strip at desktop width, the rail bar's `chipSlot` below 700 px — and wears its `.tracker-chip*` classes; it draws only while configured. While
+  `configUnreadable` is set its name is `Jira: settings unreadable` and the popover says why, as the empty board list proves nothing then (#884). Its popover is a
   330 px `Popover` with a `Sync now` head button (`POST /api/jira/sweep`, site-wide — a spec §5 deviation from the per-board sweep), a `Jira setup ↗` link and a
   `Calls` figure; each board's row carries its `polled … · every …` line (`polledPhrase`, built inline in `JiraChip`) and a sync icon that posts
   `POST /api/jira/boards/sweep`, and the row for the board or Mentions page on screen is marked (`data-here`). The in-flight set and each board's last refusal
@@ -495,10 +496,14 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
   CLI runs in a mapped repository where `pnpm run dev` means something else — and `6` the API took the request and did not answer within 90 s
   (`BM_API_TIMEOUT_MS`, `backlog.mjs`'s deadline): a read says `nothing was written`, a write that it may have landed, with `jira.mjs show <KEY>` to run first.
 - **`worktree`** is git only and so the exception to every line above: it works with the stack down and exits `0`, `1` or `4` — git refused, or a re-check
-  stopped the Run (a New branch that exists, a Continue branch the mapped checkout holds or that has diverged), and nothing changed — never `2`, `3`, `5` or `6`. It
+  stopped the Run (a New branch that exists, a Continue branch the mapped checkout holds or that has diverged), and nothing changed, unless the sentence ends
+  `left behind: …` with the command that clears it — never `2`, `3`, `5` or `6`. It
   fetches with `GIT_TERMINAL_PROMPT=0` (one retry, only when git names a lock), enters a tree that already holds the branch or makes one at
   `<repo>/.worktrees/<branch with / as ->`, fast-forwards only a clean tree, and for a tree it made writes `.worktrees/` and `node_modules` to `info/exclude`
-  and links `node_modules`. It never runs `--force`, `-D`, `prune` or `reset`. Its Table A and B are copies of `shared/jira-branch.ts`'s
+  and links `node_modules`. When `worktree add` fails it looks at what is there (#886): a clean tree on the branch means only the repo's `post-checkout` hook
+  failed, so the Run goes on with a note; no tree means the branch this call made is deleted at the commit it was made from, so the same Start works again;
+  anything else is left in place and named. A branch that existed before the call is never deleted.
+  It never runs `--force`, `-D`, `prune` or `reset`. Its Table A and B are copies of `shared/jira-branch.ts`'s
   ([invariants](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-one-hand-kept-copy)); the commands and the JSON are `SKILL.md`'s.
 
 ## Run (phase 5a)
@@ -590,7 +595,8 @@ else a 400 from the controller before any write) skips the composition and is sp
 the workspace. The dashboard runs a `desktop` launch's first turn headless and then hands it to the app (`claude://resume`), answering an id like any other,
 so it confirms and reconciles the same way — the reconciler drops it once that turn ends. A dashboard from before the hand-over answers `{ surface:
 'desktop' }` with no id: the key is released and the answer is `{ surface: 'desktop', assigned, transitioned, session: null }`. Everything that can be
-refused is refused before the first write; any failure after the reservation releases it. The branch choice is parsed by the controller (`parseBranchChoice`, a
+refused is refused before the first write; any failure after the reservation releases it, save a spawn whose outcome is unknown, which keeps the key for 15
+minutes (below the status table). The branch choice is parsed by the controller (`parseBranchChoice`, a
 400), and the repo's refs are read and judged (`resolveWorkspace`, a 409) after the mapping check and BEFORE `live.reserve`, so a refused choice has reserved
 nothing and written nothing.
 
@@ -606,6 +612,10 @@ nothing and written nothing.
 A failure after a write landed keeps its status and says the write stands: `— the assign stands` after a failed transition, `— the Jira writes stand` after a
 failed spawn. The write is not undone, and the sentence says so rather than inviting a retry as though it were.
 
+A spawn that timed out, lost its connection or answered with no session id may have started a session (#877). It is still a 502, its sentence ends `— a session
+may have started; look for it in the dashboard before you start another`, and the key stays reserved for 15 minutes (`RUN_STALE_MS`), so a second Start in that
+time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
+
 ### The review action
 
 `{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row's review split (the review row), never from `Run
@@ -618,10 +628,10 @@ review always continues one), and the half the cache still derives (`reviewState
 the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no finding text, and tells the session to use the `mr-review-loop` skill.
 
 Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
-checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch) exists, and `session` when a live link is on that branch — judged by its
-dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the path) when a fresh row places it, else by its stored branch and
-repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every
-review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
+checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch, and held for `RUN_STALE_MS` after a spawn whose outcome is unknown) exists, and
+`session` when a live link is on that branch — judged by its dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the
+path) when a fresh row places it, else by its stored branch and repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no
+longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
 ([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
 branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
 (409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add

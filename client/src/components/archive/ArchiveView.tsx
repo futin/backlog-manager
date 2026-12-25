@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { useAgents } from '../../hooks/useAgents';
 import { useBoard } from '../../hooks/useBoard';
-import { useNow } from '../../hooks/useNow';
+import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
 import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useSettings } from '../../hooks/useSettings';
@@ -166,14 +166,14 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
   // Fail-open on a stale stored project, same as the Board — `failOpenProject` (lib/item-surface.ts) owns why; the answer feeds the chip, count and line.
   const projectValue = failOpenProject(registered, project, ALL);
 
-  /* `useNow(false)`: this surface can never hold a live card — an in-progress
+  /* The slow clock: this surface can never hold a live card — an in-progress
      item is never stale (item-stale.ts sequences that rule ahead of the
      arithmetic) and an out-of-scope one is never in progress at all — so there
-     is no elapsed reading here to go stale between events, and installing a
-     minute timer would be a wakeup forever to re-render identical output. The
-     hook still hands back a `Date.now()`, which is what the staleness
-     comparison below needs. */
-  const now = useNow(false);
+     is no elapsed reading here for a minute timer to keep right. The staleness
+     comparison below does age, though: a tab left open for two days judged
+     every refetched item by the instant it was mounted, so a bug that passed
+     the window in the meantime stayed out of Archive (#884). */
+  const now = useNow(true, SLOW_CLOCK_MS);
 
   /*
    * Archive's contents, before the toolbar narrows them.

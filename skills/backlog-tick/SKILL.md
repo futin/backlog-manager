@@ -54,12 +54,15 @@ On `execute` and `groom` it has taken the lock; from here to step 3 the lock is 
   `last-decide.json`, the caps `decide` saw, which the board reads to say why grooming waits — it is not a lock and needs no release. `idle` covers `halted` —
   the breaker has stopped this project after N failures in a row — an unreadable `tick.json`, and `held: Claude usage limit until <time>`, the usage
   limit of the Claude account this tick runs on not yet reset, and `held: five-hour usage <n>% ≥ <cap>%[ until <time>]`, that account's five-hour window at or
-  over the usage cap (no fresh reading never holds); each is the `reason` as printed, with nothing to run. On a tracker project it also covers a cache the server has not filled yet
+  over the usage cap (no fresh reading never holds), and `base <name> is not a local branch — …`, which holds every execute until a person runs the command it
+  names; each is the `reason` as printed, with nothing to run. On a tracker project it also covers a cache the server has not filled yet
   — `tracker not polled yet: <repo>`, `tracker <access>: <detail>`, or `tracker cache holds no items for <repo> (polled <time>)` — which is what a server
   restart looks like for a minute or so; the next scheduled tick is the retry, and nothing here waits for it.
 - **`recover`** — a killed tick's lock was cleared and its failure recorded. When `stop` is `true`, run
   `node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop '<id>' --abandon` to clear the dead groom's `started:` marker. The final message is the
-  `reason` plus one line saying whether the marker was cleared. Done; do not `record`.
+  `reason` plus one line saying whether the marker was cleared. On a tracker project the tool has also published the failure on the issue,
+  unless the API was down or had restarted under the killed tick; a `could not publish` line on stderr is a warning to report, not a failure. Done; do not
+  `record`.
 - **`execute` or `groom`** — invoke the skill named in `skill` through the Skill tool as `backlog-manager:<skill>` (plugin skills need the `plugin:skill` form;
   prefix it unless `skill` already carries one), with `args` EXACTLY as printed — the `[backlog-tick]` marker at its end is what tells that skill nobody is
   there. Run it to its end in this session, then go to step 3. If the Skill tool itself errors, that is a `failed` outcome with the error as the reason.
@@ -105,7 +108,8 @@ On a tracker project the tool may record a `failed` as `released` when the API w
 choose — the tool proves it, and a `released` item is simply offered again; `forget` is still how a person clears any other environment failure.
 A `failed` groom also keeps that item off the execute queue until its content changes, since its plan may be one nobody reviewed; once a person has reviewed
 it, `tick.mjs forget '<id>'` makes the item eligible again.
-On a tracker project a `failed` record is also published on the issue, so every machine's tick skips the item until its body changes, and `forget` clears it
+On a tracker project a `failed` record — a recovered killed tick's included — is also published on the issue,
+so every machine's tick skips the item until its body changes, and `forget` clears it
 for every machine; a `could not publish` line from `record` is a warning, not a failure of this step — report it in the final message and carry on.
 A halted project is reset on the board (Runs › Ticks), not by `forget`, which only clears one item.
 

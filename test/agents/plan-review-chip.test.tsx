@@ -169,7 +169,7 @@ describe('BoardView and plan review', () => {
               : url.includes('/api/items/body')
                 ? null
                 : { items, errors: [] };
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload), text: () => Promise.resolve('## Plan\n\nthe plan') } as Response);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload), headers: { get: () => 'h1' }, text: () => Promise.resolve('## Plan\n\nthe plan') } as unknown as Response);
     }) as unknown as typeof fetch;
   });
   afterEach(() => {
@@ -192,7 +192,7 @@ describe('BoardView and plan review', () => {
     await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
 
     await waitFor(() => expect(screen.getByTestId('plan-approved')).toBeInTheDocument());
-    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/alpha', id: '#41', planReview: false } }]);
+    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' } }]);
     // The re-read landed: the band has nothing to say, the card offers execute again, and the modal's chip no longer gives the plan-review reason.
     await waitFor(() => expect(screen.queryByTestId('plan-review-chip')).toBeNull());
     expect(screen.queryByTestId('review-plan')).toBeNull();

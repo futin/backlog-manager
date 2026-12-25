@@ -4,6 +4,7 @@ import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/comm
 import { AgentsService } from './agents.service';
 import { readDriverAccount, type DriverAccount } from './dashboard-sessions.util';
 import { message, readAgentsConfig } from './config.util';
+import { spawnOutcomeUnknown } from './spawn-outcome.util';
 import { OrchestratorService } from '../orchestrator/orchestrator.service';
 import { WatchdogConfigRepository } from '../orchestrator/watchdog-config.repository';
 import { watchdogEnvOff } from '../orchestrator/watchdog-config.util';
@@ -783,7 +784,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // unhandled promise rejection that takes the whole chain down with it,
       // and the sweeper would then stop watching precisely because something
       // went wrong — the failure mode it exists to prevent, one level up.
-      // `attempts` is untouched: a refused spawn started no session.
+      // `attempts` is untouched: a refused spawn started no session, and one whose outcome is unknown (#877) is counted as a refusal, because the counter that
+      // stands a run down must not be moved by a session nobody can name. The line says which: `no session started` would send its reader away from the very
+      // session the error tells them to look for.
       //
       // bug-35 — but it is not untracked either, and the event says which of
       // the two counters moved. "(not counted)" on its own was true and
@@ -797,7 +800,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       this.push(
         run,
         'failed',
-        `resume failed: ${entry.lastError} (${entry.consecutiveFailures}/${maxAttempts} in a row; no session started, so the attempt cap is untouched)`
+        `resume failed: ${entry.lastError} (${entry.consecutiveFailures}/${maxAttempts} in a row; ` +
+          `${spawnOutcomeUnknown(e) ? 'counted as a refusal' : 'no session started'}, so the attempt cap is untouched)`
       );
     }
   }

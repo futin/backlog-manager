@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import ts from 'typescript';
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -303,6 +303,37 @@ describe('ArchiveView', () => {
     expect(within(card).getByRole('button', { name: 'groom' })).toHaveAttribute('aria-disabled', 'false');
   });
 
+  // The window moves under an open tab: the clock has to be read again with no remount, by its own slow tick and by a focus (#884).
+  describe('an item that turns stale while the page is open', () => {
+    // Half an hour short of the 30-day window, so it is on the Board at mount and Archive's one hour later.
+    const almostStale = (): BacklogItem => fakeItem({ id: 'bug-5', title: 'nearly stale bug', updated: new Date(Date.now() - 30 * 86_400_000 + 1_800_000).toISOString() });
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    it('arrives on the hourly tick', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+      await renderArchive([almostStale()]);
+      expect(screen.queryByText('nearly stale bug')).not.toBeInTheDocument();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_600_000);
+      });
+      expect(within(column('Bugs')).getByText('nearly stale bug')).toBeInTheDocument();
+    });
+
+    it('arrives on a window focus, without waiting for the tick', async () => {
+      await renderArchive([almostStale()]);
+      expect(screen.queryByText('nearly stale bug')).not.toBeInTheDocument();
+      const later = Date.now() + 3_600_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => later);
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(await screen.findByText('nearly stale bug')).toBeInTheDocument();
+    });
+  });
+
   it('renders no done item in any column, however old', async () => {
     // Done is not stale — it is finished. `isStale` answers false for it, so it
     // is in neither surface's columns and is reachable only through the Board's
@@ -489,7 +520,9 @@ describe('ArchiveView', () => {
     expect(document.querySelector('.item-body-title')).toHaveTextContent('stale bug');
 
     stubItems(ITEMS.map((i) => (i.id === 'bug-1' ? { ...i, title: 'renamed bug' } : i)));
-    window.dispatchEvent(new Event('focus'));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
 
     // The card proves the refetch landed, so a modal still on `stale bug` is the snapshot and not a payload that never arrived.
     await within(column('Bugs')).findByText('renamed bug');
@@ -760,7 +793,7 @@ describe('ArchiveView item modal writes', () => {
     itemReads = 0;
     let current = before;
     const answer = (payload: unknown): Promise<Response> =>
-      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload), text: () => Promise.resolve('the plan body') } as Response);
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(payload), headers: { get: () => 'h1' }, text: () => Promise.resolve('the plan body') } as unknown as Response);
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === 'POST') {
@@ -803,7 +836,7 @@ describe('ArchiveView item modal writes', () => {
 
     await waitFor(() => expect(document.querySelector('.board-card')).toBeNull());
     expect(within(modal).getByTestId('plan-approved')).toHaveTextContent('plan approved');
-    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/ghproj', id: '#41', planReview: false } }]);
+    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/ghproj', id: '#41', planReview: false, ifBodyHash: 'h1' } }]);
     expect(itemReads).toBe(readsBefore + 1);
   });
 

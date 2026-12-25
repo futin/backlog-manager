@@ -1,6 +1,6 @@
 import { unwrap } from './agents';
 import { sendJson } from './http';
-import { formatClock } from './run-time';
+import { formatDatedClock } from './run-time';
 import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
 /**
@@ -14,7 +14,7 @@ const DAY_MS = 24 * 3_600_000;
 /**
  * `unwrap`'s `as T` only promises a shape; this makes it true for the fields the Ticks page and the Settings card dereference — the same posture
  * `isWatchdogStatus` takes, and for the same reason: `useTicks` caches the payload in state, so a bad one would lie to every reader for as long as it sticks.
- * Checked at the field level (config's three numbers and its source, each project's identity, `lock` present, `recent` an array), not every entry's own
+ * Checked at the field level (every field `TickConfig` requires, each project's identity, `lock` present, `recent` an array), not every entry's own
  * keys — nothing here branches on an entry beyond `at`/`outcome`, and the derivations below tolerate an `at` that does not parse.
  */
 function isTicksPayload(data: unknown): data is TicksPayload {
@@ -25,6 +25,8 @@ function isTicksPayload(data: unknown): data is TicksPayload {
   if (typeof c.haltAfter !== 'number' || typeof c.maxPlans !== 'number' || typeof c.maxPrs !== 'number') return false;
   // The server always sends the flag; a payload without a boolean one is a stale or foreign server, and a toggle bound to `undefined` would lie.
   if (typeof c.lowRiskAutoMerge !== 'boolean') return false;
+  // `null` is "no usage hold" and the card asks `maxUsage !== null`, so an absent one drew the hold as switched on, with no value to show (#885).
+  if (c.maxUsage !== null && typeof c.maxUsage !== 'number') return false;
   if (!(c.source === 'default' || c.source === 'file' || c.source === 'unreadable')) return false;
   if (!Array.isArray(p.projects)) return false;
   return p.projects.every(
@@ -143,14 +145,15 @@ export const TICK_STRIP_CELLS = 12;
  * The strip beside a project's name (spec §4.7): its newest `TICK_STRIP_CELLS` ticks, oldest on the LEFT so a failing streak reads as a red run ending at
  * the right edge. `recent` arrives newest-first, so the slice takes from the front and the result is reversed. A project with three ticks draws three cells —
  * never padded with placeholders, because an empty cell would read as a tick that did nothing. `ok` and `failed` are the two outcomes the breaker reads;
- * anything else (`skipped`, `idle`, a value a future `tick.mjs` writes) is `other`. The title is the hover text: `<clock> · <kind> <id> · <outcome>`.
+ * anything else (`skipped`, `idle`, a value a future `tick.mjs` writes) is `other`. The title is the hover text: `<clock> · <kind> <id> · <outcome>`,
+ * the clock naming its day against `now` once it is not today's (#883): twelve ticks can span weeks.
  */
-export function tickStrip(p: TickProject, zone: string): { tone: 'ok' | 'failed' | 'other'; title: string }[] {
+export function tickStrip(p: TickProject, now: number, zone: string): { tone: 'ok' | 'failed' | 'other'; title: string }[] {
   return p.recent
     .slice(0, TICK_STRIP_CELLS)
     .reverse()
     .map((e) => ({
       tone: e.outcome === 'ok' ? 'ok' : e.outcome === 'failed' ? 'failed' : 'other',
-      title: `${formatClock(e.at, zone) ?? '—:—'} · ${e.kind} ${e.id} · ${e.outcome}`
+      title: `${formatDatedClock(e.at, now, zone) ?? '—:—'} · ${e.kind} ${e.id} · ${e.outcome}`
     }));
 }

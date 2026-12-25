@@ -39,7 +39,7 @@ export function useHeadlessSetting(): HeadlessSettingState {
       setSaveError(null);
       try {
         const fresh = await updateHeadlessSetting(config);
-        if (mountedRef.current) setSaved({ config: fresh, source: 'file' });
+        if (mountedRef.current) setSaved({ config: fresh, source: 'file', error: null });
       } catch (e) {
         if (mountedRef.current) setSaveError(e instanceof Error ? e.message : 'failed to save the plugin list');
       } finally {

@@ -17,12 +17,14 @@ import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { COMMIT_RULE, DEFAULT_MODEL, DEFAULT_REVIEW_CONFIG, finishClause } from '../../shared/agent';
+import { CLAIM_HEARTBEAT_SKEW_MS } from '../../server/src/tracker/claim';
 import { RUN_STALE_MS, type ClaimRecord } from '../../shared/types';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Multi-dashboard task 5 — `POST /api/agents/dispatch` with a `machine`. Driven end to end through a real `AppModule`: GitHub is the in-memory fake (so the
@@ -62,7 +64,10 @@ interface Stub {
 const servers: Server[] = [];
 const dirs: string[] = [];
 
-/** A route's answer is its JSON body (200), or a bare status code. Every request is recorded, its body included, once it has been read in full. */
+/**
+ * A route's answer is its JSON body (200), a bare status code, or a function that answers by hand — how a case parks a spawn. Every request is recorded, its
+ * body included, once it has been read in full.
+ */
 async function stub(routes: Record<string, unknown>): Promise<Stub> {
   const seen: Seen[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -74,6 +79,10 @@ async function stub(routes: Record<string, unknown>): Promise<Stub> {
       const answer = routes[path];
       if (answer === undefined) {
         res.writeHead(404).end();
+        return;
+      }
+      if (typeof answer === 'function') {
+        (answer as (res: ServerResponse) => void)(res);
         return;
       }
       if (typeof answer === 'number') {
@@ -460,6 +469,32 @@ describe('POST /api/agents/dispatch with a machine', () => {
       expect((await runsRead()).remoteStarting).toEqual([]);
     });
 
+    /* #877 — the remote twin of the home case in tracker-dispatch.test.ts: the floor was read before the comments were, and last week's claim by the same
+       machine arrives on the next sweep. Both ends of a spawn mark the entry, so both are asked. */
+    for (const [label, answer, status] of [
+      ['whose spawn answered with its session', { sessionId: 'sess-pro' }, 201],
+      ['whose spawn nobody knows the outcome of', { ok: true }, 502]
+    ] as const) {
+      it(`a launch on Pro ${label}: an older claim by Pro the cache had not seen does not end it, its own does`, async () => {
+        pro = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] }, '/api/spawn': answer });
+        await start();
+        const groom = (machine?: string) =>
+          post({ itemPath: urn(32), action: 'groom', prompt: 'Groom #32. ' + COMMIT_RULE, permissionMode: 'acceptEdits', ...(machine ? { machine } : {}) });
+        await groom('Pro').expect(status);
+
+        const old = NOW_ISO(-3_600_000);
+        gh.claim(proClaim({ session: 'last-week', at: old, heartbeat: old, released: { at: old, reason: 'done', by: 'last-week' } }), 32, 101);
+        await sync();
+        await groom().expect(409, { error: '#32 is already starting on Pro' });
+        expect((await runsRead()).remoteStarting).toHaveLength(1);
+        expect(spawnsOf(home)).toEqual([]);
+
+        gh.claim(proClaim(), 32, 102);
+        await sync();
+        await groom().expect(201, { sessionId: 'sess-home' });
+      });
+    }
+
     it('a capture on Pro marks no entry: it files a new item and never claims the one it was launched from', async () => {
       await start();
       await post({ itemPath: urn(33), action: 'capture', prompt: 'Capture from #33.', permissionMode: 'acceptEdits', machine: 'Pro' }).expect(201);
@@ -518,6 +553,52 @@ describe('POST /api/agents/dispatch with a machine', () => {
     expect(sent.prompt).toContain('--review-small-max-lines 300`');
   });
 
+  /* #877 — the remote half of the item reservation. `remoteStarting` is written once the spawn has answered, so before it two clicks inside one spawn both
+     went out. Both spawns are parked, so the second launch is always inside the first one's window; one of the pair is home's, because the item is what is
+     taken and not the machine. */
+  for (const [label, second] of [
+    ['both to Pro', { base: 'main', machine: 'Pro' }],
+    ['one to Pro and one to home', {}]
+  ] as const) {
+    it(`two dispatches of one item at once, ${label}: one spawn, and the other a 409`, async () => {
+      const parked: ServerResponse[] = [];
+      const park = (res: ServerResponse): void => void parked.push(res);
+      pro = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] }, '/api/spawn': park });
+      home = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: '-local-bm', path: trackerPath }] }, '/api/spawn': park });
+      process.env.BM_AGENTS_URL = home.url;
+      gitInit();
+      await start();
+      const first = execute({ base: 'main', machine: 'Pro' }).then((r) => r);
+      await waitUntil(() => parked.length === 1);
+
+      await execute(second).expect(409, { error: '#31 is already starting' });
+      expect([...spawnsOf(pro), ...spawnsOf(home)]).toHaveLength(1);
+
+      parked[0].writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessionId: 'sess-pro' }));
+      expect((await first).status).toBe(201);
+    });
+  }
+
+  it('a launch on Pro asks Pro alone, and never for its usage: home and a third machine hear nothing', async () => {
+    gitInit();
+    const third = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [] }, '/api/account': ACCOUNT, '/api/usage/profile': PROFILE });
+    process.env.BM_AGENTS_TOKEN_MINI = 'tok-mini';
+    await start();
+    await readyStore(app!, 'dashboards', {
+      dashboards: [
+        { name: 'Pro', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'] },
+        { name: 'Mini', url: third.url, bmUrl: third.url, host: 'mini' }
+      ]
+    });
+
+    await execute({ base: 'main', machine: 'Pro' }).expect(201);
+
+    expect(spawnsOf(pro)).toHaveLength(1);
+    expect(pro.seen.map((r) => r.path).filter((p) => p === '/api/account' || p === '/api/usage/profile')).toEqual([]);
+    expect(home.seen).toEqual([]);
+    expect(third.seen).toEqual([]);
+  });
+
   it('groom and capture on Pro: the groom ends on the in-place clause (the commit rule), capture on its own text; no base, no 400', async () => {
     await start();
     await post({ itemPath: urn(32), action: 'groom', prompt: 'Groom #32. ' + COMMIT_RULE, permissionMode: 'acceptEdits', machine: 'Pro' }).expect(201);
@@ -532,11 +613,11 @@ describe('RemoteStartingService', () => {
   const PRO = { id: 'Pro', host: 'pro-mac' };
   const T0 = Date.parse('2026-10-23T10:00:00.000Z');
   const none = { claimsOn: () => [], remoteRuns: [] };
-  const by = (host: string | null, commentId: number) => ({ commentId, host });
+  const by = (host: string | null, commentId: number) => ({ commentId, host, at: '2026-10-23T10:00:01.000Z' });
 
   it('an item entry: listed, blocks the item on any machine, and dies when a claim by its host above the floor is on the item', () => {
     const s = new RemoteStartingService();
-    s.markItem('/p', '#31', PRO, 100, T0);
+    s.markItem('/p', '#31', PRO, 100, T0, T0);
     expect(s.itemBlock('/p', '#31', T0 + 1)).toEqual({
       kind: 'dispatch',
       project: '/p',
@@ -554,13 +635,30 @@ describe('RemoteStartingService', () => {
 
   it('a claim by its host at or below the floor does not retire an item entry — it was on the issue before the launch', () => {
     const s = new RemoteStartingService();
-    s.markItem('/p', '#31', PRO, 100, T0);
+    s.markItem('/p', '#31', PRO, 100, T0, T0);
     expect(s.list({ nowMs: T0 + 1, claimsOn: () => [by('pro-mac', 99), by('pro-mac', 100), by(null, 101)], remoteRuns: [] })).toHaveLength(1);
+  });
+
+  /* #877 — the floor is read from a cache that holds no comments right after a boot, so an old claim can turn up above it. Its age tells it apart; the five
+     minutes are for the other machine's clock, which is the one that stamped it. */
+  it('a claim above the floor retires an item entry only when it was made since the launch, less the clock skew allowed', () => {
+    const s = new RemoteStartingService();
+    // The spawn's answer took ten seconds: the claim is measured from when the launch was sent, not from when it was recorded.
+    s.markItem('/p', '#31', PRO, 0, T0, T0 + 10_000);
+    const madeAt = (at: string) => () => [{ commentId: 101, host: 'pro-mac', at }];
+    const early = new Date(T0 - CLAIM_HEARTBEAT_SKEW_MS - 1).toISOString();
+    for (const at of [early, 'not a date']) {
+      expect(s.itemBlock('/p', '#31', T0 + 10_001, madeAt(at))).not.toBeNull();
+      expect(s.list({ nowMs: T0 + 10_001, claimsOn: madeAt(at), remoteRuns: [] })).toHaveLength(1);
+    }
+    const allowed = new Date(T0 - CLAIM_HEARTBEAT_SKEW_MS).toISOString();
+    expect(s.itemBlock('/p', '#31', T0 + 10_001, madeAt(allowed))).toBeNull();
+    expect(s.list({ nowMs: T0 + 10_001, claimsOn: madeAt(allowed), remoteRuns: [] })).toEqual([]);
   });
 
   it('any entry is gone at RUN_STALE_MS + 1, and still there at RUN_STALE_MS', () => {
     const s = new RemoteStartingService();
-    s.markItem('/p', '#31', PRO, 0, T0);
+    s.markItem('/p', '#31', PRO, 0, T0, T0);
     s.markProject('/p', PRO, T0);
     expect(s.itemBlock('/p', '#31', T0 + RUN_STALE_MS)).not.toBeNull();
     expect(s.list({ nowMs: T0 + RUN_STALE_MS, ...none })).toHaveLength(2);

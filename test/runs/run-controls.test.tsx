@@ -1,6 +1,9 @@
 /**
  * @jest-environment jsdom
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
@@ -419,6 +422,31 @@ describe('RunControls — the crashed run', () => {
 
     expect(agents.pauseOrchestrate).toHaveBeenCalledTimes(1);
   });
+
+  /* #883: `resumeControl` carries the error node inside its own span, so a branch that draws a Resume must not draw a second copy beside it. The paused branch
+     already knew that; this one printed the sentence twice. Both requests are driven, because the two copies came from two places and either one alone could be
+     the copy that is dropped. */
+  it('renders a failed resume once, beside the Resume it came from', async () => {
+    agents.resumeOrchestrate.mockRejectedValueOnce(new Error('dashboard down'));
+    render(<RunControls run={crashedRun()} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    await userEvent.click(screen.getByTestId('run-controls-resume'));
+
+    await waitFor(() => expect(screen.getAllByTestId('run-controls-error')).toHaveLength(1));
+  });
+
+  it('renders a failed stop once, with or without a Resume beside it', async () => {
+    for (const gate of [OPEN_GATE, { canResume: false, blockedReason: null }]) {
+      agents.stopOrchestrate.mockRejectedValueOnce(new Error('dashboard down'));
+      const { unmount } = render(<RunControls run={crashedRun()} gate={gate} resuming={false} onChanged={jest.fn()} />);
+
+      await userEvent.click(screen.getByTestId('run-controls-stop'));
+      await userEvent.click(screen.getByTestId('run-controls-stop-confirm-accept'));
+
+      await waitFor(() => expect(screen.getAllByTestId('run-controls-error')).toHaveLength(1));
+      unmount();
+    }
+  });
 });
 
 /**
@@ -581,6 +609,32 @@ describe('RunControls — the stop', () => {
       }
     });
 
+    /* #883: the Resume's word is about a RESUME. `busy` alone cannot tell which of the four requests is out, so a pending stop used to read `Resuming…` — the
+       opposite of what the person had just asked for. The chip stays, held, and a click on it sends nothing. */
+    it('keeps the Resume chip, held, while a stop is in flight', async () => {
+      agents.stopOrchestrate.mockImplementation(() => new Promise<void>(() => {}));
+      renderControls(paused);
+
+      await openConfirm();
+      await userEvent.click(screen.getByTestId('run-controls-stop-confirm-accept'));
+
+      expect(screen.queryByText('Resuming…')).toBeNull();
+      const resume = screen.getByTestId('run-controls-resume');
+      expect(resume).toHaveAttribute('aria-disabled', 'true');
+      await userEvent.click(resume);
+      expect(agents.resumeOrchestrate).not.toHaveBeenCalled();
+    });
+
+    it('reads Resuming… while a resume of its own is in flight', async () => {
+      agents.resumeOrchestrate.mockImplementation(() => new Promise<void>(() => {}));
+      renderControls(paused);
+
+      await userEvent.click(screen.getByTestId('run-controls-resume'));
+
+      expect(screen.getByTestId('run-controls-resuming')).toHaveTextContent('Resuming…');
+      expect(screen.queryByTestId('run-controls-resume')).toBeNull();
+    });
+
     it('says a parked item keeps its worktree and branch', async () => {
       renderControls({
         ...paused,
@@ -630,6 +684,57 @@ describe('RunControls — the stop', () => {
     rerender(<RunControls run={runFor({ status: 'running', fresh: true, stopRequested: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
 
     await waitFor(() => expect(screen.getByTestId('run-controls-abort-refused')).toHaveTextContent('--abort'));
+  });
+
+  /**
+   * #883: a stop also sweeps the `orchestrator:queued` labels, and names the items it could not clear. The `--abort` session repeats that sweep, so the list is
+   * only news when no session started: then nothing else is coming, and the labels are the reader's to remove.
+   */
+  it('names the items still labelled queued when no abort session started', async () => {
+    agents.stopOrchestrate.mockResolvedValueOnce({ stopRequested: true, abortSession: null, abortRefused: 'agents are off', unqueueFailed: ['31', '32'] });
+    const { rerender } = render(<RunControls run={runFor({ status: 'running', fresh: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    await openConfirm();
+    await userEvent.click(screen.getByTestId('run-controls-stop-confirm-accept'));
+    rerender(<RunControls run={runFor({ status: 'running', fresh: true, stopRequested: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByTestId('run-controls-unqueue-failed')).toHaveTextContent('#31, #32 still carry orchestrator:queued'));
+    expect(screen.getByTestId('run-controls-abort-refused')).toHaveTextContent('agents are off');
+  });
+
+  it('names one item in the singular', async () => {
+    agents.stopOrchestrate.mockResolvedValueOnce({ stopRequested: true, abortSession: null, abortRefused: 'agents are off', unqueueFailed: ['31'] });
+    const { rerender } = render(<RunControls run={runFor({ status: 'running', fresh: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    await openConfirm();
+    await userEvent.click(screen.getByTestId('run-controls-stop-confirm-accept'));
+    rerender(<RunControls run={runFor({ status: 'running', fresh: true, stopRequested: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByTestId('run-controls-unqueue-failed')).toHaveTextContent('#31 still carries orchestrator:queued'));
+  });
+
+  // jsdom has no layout, so this reads the rule itself: the head's right column never shrinks, and an uncapped id list widened the page at 390 px.
+  it('draws a stopped run’s sentences in a capped column that wraps', () => {
+    render(<RunControls run={runFor({ status: 'running', fresh: true, stopRequested: true })} gate={OPEN_GATE} resuming={false} onChanged={jest.fn()} />);
+
+    expect(screen.getByTestId('run-controls-stop-note').parentElement).toHaveClass('run-controls-stopped');
+    const css = readFileSync(join(__dirname, '../../client/src/styles.css'), 'utf8');
+    expect(css).toMatch(/\.run-controls-stopped \{[^}]*max-width: 20ch/);
+    expect(css).toMatch(/\.run-controls-stopped > \* \{[^}]*flex: 0 1 auto/);
+  });
+
+  it('names none when the abort session started, since that session repeats the sweep', async () => {
+    agents.stopOrchestrate.mockResolvedValueOnce({ stopRequested: true, abortSession: 's-1', abortRefused: null, unqueueFailed: ['31', '32'] });
+    const onChanged = jest.fn();
+    const { rerender } = render(<RunControls run={runFor({ status: 'running', fresh: true })} gate={OPEN_GATE} resuming={false} onChanged={onChanged} />);
+
+    await openConfirm();
+    await userEvent.click(screen.getByTestId('run-controls-stop-confirm-accept'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('stop'));
+    rerender(<RunControls run={runFor({ status: 'running', fresh: true, stopRequested: true })} gate={OPEN_GATE} resuming={false} onChanged={onChanged} />);
+
+    expect(screen.getByTestId('run-controls-stop-note')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-controls-unqueue-failed')).toBeNull();
   });
 
   /* bug-19's layer 1 again, over the branch bug-39 added and on the control bug-53 moved it to: the guard is `act`'s, so an accept that dispatched

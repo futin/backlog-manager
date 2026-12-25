@@ -4,11 +4,12 @@ import { basename, dirname, join } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import type { Connection, Model } from 'mongoose';
+import type { Connection, Model, mongo } from 'mongoose';
 
 import { DatabaseUnavailableError, asUnavailable, isDriverUnavailable } from './database-unavailable.error';
 import { MIGRATION_MODEL, UNPLACED_MODEL } from './migration.schemas';
 import type { ImportUnplacedDoc, MigrationDoc } from './migration.schemas';
+import { MIGRATION_TIMEOUT_MS } from './mongo-url.util';
 import type { ParseResult, StoreImporter, StoreName } from './store-importer';
 
 interface StoreState {
@@ -57,6 +58,15 @@ function failureCopy(store: StoreName, reason: string): string {
 }
 
 /**
+ * `createIndexes` options that give each index build `MIGRATION_TIMEOUT_MS`. Mongoose hands the driver only the options of the index itself and drops a
+ * `timeoutMS` passed to `createIndexes` without a word, so the limit rides on every index of the list, which is `toCreate`: the schema's own indexes otherwise.
+ */
+function withIndexLimit(model: Model<any>): mongo.CreateIndexesOptions {
+  const toCreate = model.schema.indexes().map(([fields, options]) => [fields, { ...options, timeoutMS: MIGRATION_TIMEOUT_MS }]);
+  return { toCreate } as mongo.CreateIndexesOptions;
+}
+
+/**
  * Imports each store's JSON file into Mongo once, and is the gate every store asks before it reads or writes (spec "First-boot import").
  *
  * A store is READY only after its import is settled (a `migrations` row exists) and, for tier 1, its collections are loaded into memory. Until then
@@ -80,6 +90,11 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   private retryAttempt = 0;
   /** The last index build failed: no store records a failure for that, so the retry condition needs it on its own. */
   private indexesFailed = false;
+  /**
+   * The last read of the import records failed, so which ready store lost its data is not known. No store records that either, and nothing else in the pass
+   * need notice: the index build can succeed over an empty database, and a ready store is not imported.
+   */
+  private detectionFailed = false;
   private destroyed = false;
 
   constructor(
@@ -186,9 +201,17 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
    * "Failing" is any store still not ready and not refused — not only one carrying `failure`. An outage error with the connection still up (a primary
    * stepping down, which `isDriverUnavailable` reads as unavailable) leaves no `failure` copy, yet no `connected` event follows it either. A tier-1 store whose
    * resend after a lost volume failed is failing too, though it stays ready (`resyncPending`): its record is still missing, so the retried pass finds it again.
+   *
+   * Two failures belong to no store, and count on their own: an index build that did not finish (`indexesFailed`) and a read of the import records that did
+   * not (`detectionFailed`). With every store ready, a pass that ended in either looks clean by the stores alone, and a wiped database would stay unnoticed
+   * until the next `connected` event. Both count whatever the error was, an outage included, because an operation can run out of time on a connection that
+   * never drops; one that did drop arms nothing here anyway.
    */
   private scheduleRetry(): void {
-    const failing = this.indexesFailed || [...this.stores.values()].some((s) => (!s.ready && s.refusal === undefined) || s.resyncPending !== false);
+    const failing =
+      this.indexesFailed ||
+      this.detectionFailed ||
+      [...this.stores.values()].some((s) => (!s.ready && s.refusal === undefined) || s.resyncPending !== false);
     if (!failing) {
       this.retryAttempt = 0;
       return;
@@ -263,7 +286,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     } catch (err) {
       this.log.warn(`index build failed, stores stay unavailable: ${err instanceof Error ? err.message : String(err)}`);
       const down = this.isOutage(err);
-      this.indexesFailed = !down;
+      this.indexesFailed = true;
       // The tier-2 stores the detection just closed are not ready, so they get this copy too and stay closed until a pass gets through.
       for (const state of all) if (!down && !state.ready) state.failure = failureCopy(state.importer.store, 'its indexes could not be built');
       // The tier-1 stores it found keep serving from memory, but their resend never ran: owed, so `scheduleRetry` and the next pass see it.
@@ -305,16 +328,24 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
    * ready. A watchdog sweep then read `enabled: true` off a default, and a Settings save wrote a `rev: 1` document over defaults that step 2 went on to keep
    * INSTEAD of the copy. It can run first because it only reads `migrations`, and a find on a collection the wipe took answers an empty list.
    *
+   * A read that fails says nothing about any store, so none is touched: `detectionFailed` makes `scheduleRetry` run the pass again, and that one asks again.
+   *
    * A database dropped with no disconnect sends no `connected` and is not seen here; step 2 still protects the next boot from it.
    */
   private async detectLost(all: StoreState[]): Promise<StoreState[]> {
     const ready = all.filter((s) => s.ready);
-    if (ready.length === 0) return [];
+    if (ready.length === 0) {
+      this.detectionFailed = false;
+      return [];
+    }
     let recorded: Set<string>;
     try {
       recorded = new Set((await this.migrations.find({}, { _id: 1 }).lean()).map((d) => String(d._id)));
+      this.detectionFailed = false;
     } catch (err) {
-      // Nothing is known about the records, so nothing is repaired; the imports below meet the same fault and report it their own way.
+      // Nothing is known about the records, so nothing is repaired in this pass. Nothing below reports it either: a ready store is not imported, and the index
+      // build may well succeed. The flag is what brings a second look, for an outage too: it can end with the connection still up, and then no event follows.
+      this.detectionFailed = true;
       this.log.warn(`could not read the import records: ${err instanceof Error ? err.message : String(err)}`);
       return [];
     }
@@ -346,7 +377,7 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
       const { importer } = state;
       const store = importer.store;
       try {
-        await importer.resync?.();
+        await importer.resync?.(MIGRATION_TIMEOUT_MS);
         await this.record(store, { status: 'restored', from: null, imported: 0, unplaced: 0 });
         state.resyncPending = false;
       } catch (err) {
@@ -362,14 +393,10 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
 
   private async buildIndexes(states: StoreState[]): Promise<void> {
     // The migrations collections first: transactions cannot create a collection on every server version we meet, so each exists before any write.
-    await this.migrations.createCollection();
-    await this.unplaced.createCollection();
-    await this.unplaced.createIndexes();
-    for (const { importer } of states) {
-      for (const model of importer.models()) {
-        await model.createCollection();
-        await model.createIndexes();
-      }
+    await this.migrations.createCollection({ timeoutMS: MIGRATION_TIMEOUT_MS });
+    for (const model of [this.unplaced, ...states.flatMap(({ importer }) => importer.models())] as Model<any>[]) {
+      await model.createCollection({ timeoutMS: MIGRATION_TIMEOUT_MS });
+      await model.createIndexes(withIndexLimit(model));
     }
   }
 
@@ -497,14 +524,20 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     from: string | null
   ): Promise<{ imported: number; unplaced: number }> {
     let counts = { imported: 0, unplaced: 0 };
-    await this.connection.transaction(async (session) => {
-      counts = await importer.write(raw, session);
-      await this.migrations.replaceOne(
-        { _id: importer.store },
-        { _id: importer.store, status, at: new Date().toISOString(), from, ...counts },
-        { upsert: true, session }
-      );
-    });
+    // One limit for the whole transaction, retries and commit included; every operation inside takes what is left of it. Typed here because Mongoose declares
+    // the option object without `timeoutMS` and hands it to the driver's `withTransaction` whole, which reads it.
+    const limit: mongo.TransactionOptions & { timeoutMS: number } = { timeoutMS: MIGRATION_TIMEOUT_MS };
+    await this.connection.transaction(
+      async (session) => {
+        counts = await importer.write(raw, session);
+        await this.migrations.replaceOne(
+          { _id: importer.store },
+          { _id: importer.store, status, at: new Date().toISOString(), from, ...counts },
+          { upsert: true, session }
+        );
+      },
+      limit
+    );
     return counts;
   }
 

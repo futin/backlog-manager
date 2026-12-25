@@ -68,7 +68,8 @@ identical in shape whether the file is `run.json` or `runs/<runId>.json`), so th
 "one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
 service, because a tail is roughly 90% of a run file's bytes — a real 19KB file is mostly test output — and `archive()` has to hold every run a project has ever
 produced in one response rather than just its current one; `archivedRun(project, runId)` exists for the one run a reader actually opens, and serves that file
-verbatim, tail included. Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
+in full, tail included, repaired by `sanitizeRun`.
+Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
 not shaped like a run id, closing off traversal before the first `path.join`, and `encodeURIComponent(project)` is then checked for string equality against an
 entry `projectDirNames(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
 unregistered project path is never joined into a probe, only compared against names the filesystem already listed. Every failure this can produce — a malformed
@@ -83,7 +84,7 @@ re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12
 `cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
 while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
 earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
-file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, verbatim,
+file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, in full,
 fresh) nor `localRunIds()` (names only) reads it.
 
 **Only directories under `orchHome()` are project dirs** (#761). Since #628 the usage holds (`usage-hold*.json` and, for a moment, a temp file) live in
@@ -334,6 +335,12 @@ is trusted only under `trustedAssociation`, so an outsider's comment cannot skip
 publish that does not land costs the other machines one re-run, which is today's behaviour, so `record` warns and keeps its exit rather than failing a
 session whose outcome is already recorded.
 
+**A killed tick's failure is published by the tick that recovers it (#886).** The killed session is the one that never reaches `record`, so its failure — a
+whole job timeout, the most expensive kind — was the one the other machines never heard of. `recover` therefore publishes `killed at timeout` by `record`'s
+rules: only with a hash, and a refused post is a warning. It holds back in one more case, when health is down or its `bootedAt` is not the dead lock's: the API
+went away under that tick, so the kill may be the stack's fault, and a wrong local record costs one machine a `forget` while a published one skips the item
+everywhere. The local record is written either way, because a recovery that forgot the item would pick it straight up again.
+
 ## `~/.backlog-manager/pr-resolve/` has exactly one writer, and the server only reads it
 
 **pr-resolve** (spec: [2026-11-17-pr-conflict-resolve-design.md](../superpowers/specs/2026-11-17-pr-conflict-resolve-design.md)). Another directory under
@@ -375,6 +382,13 @@ quietly, so every failure is a cap: no `gh`, a non-zero exit, output that does n
 been cut) reads `cannot count open PRs` and execute is skipped, never assumed zero. The lock is the other half: `decide` writes it only on `execute` or `groom`,
 so an `idle` or `busy` tick — and every `--dry-run` and `--peek` — leaves nothing behind that could block the next one, and `record` releases it. It closes the window
 between a tick choosing an item and the skill writing its `started:` marker or claim.
+
+**Why the base is checked before an execute is offered (#886).** An execute cuts its worktree from the base, and `decide` falls back to `main` when
+`refs/remotes/origin/HEAD` is unset — a branch a `master` repo does not have. A files project then found no committed item at that base and said `no ready bug
+or task`, which was false and named nothing to fix; a tracker project was worse, handing out an execute that could only stop, and recording and publishing that
+stop as the item's own failure. So a base that is not a local branch is a reason of its own, said ahead of the PR caps because those clear by themselves and
+this waits for a person. It never blocks a groom of somebody else's item, which reads no base; it does hold own-item grooms, whose plans would pile up with
+nothing to execute them.
 
 **Why `released` exists.** An API restart in the middle of a tick (a deploy, a crash) must not burn the item: the session's `record … failed` is the stack's
 fault, and a `failed` would skip the item until its content changes. The tool therefore proves it from the boot stamp, by identity — the lock's `bootedAt`
@@ -674,7 +688,8 @@ stop's `requestedAt` and would retire it without a word. Where it differs: it th
 standing down on it and `abort` will already take the lease on the strength of it, so the refusal rides back in `abortRefused` naming the one command a person
 can run instead. A 5xx here would tell a caller the stop did not land when the half that matters did. The tracker queue sweep that runs between the two
 halves (the orchestrator:queued spec, §3.1) is a third outcome held to the same rule: a refused label removal — or one not confirmed within the sweep's
-5 s budget — adds its id to an optional `unqueueFailed` and the stop proceeds, because the label is advisory and the `--abort` session repeats the sweep.
+5 s budget — adds its id to an optional `unqueueFailed` and the stop proceeds, because the label is advisory and the `--abort` session repeats the sweep. When
+that session was refused nothing repeats it, so the board names the ids still carrying the label under the refusal (#883).
 
 **A stop cannot be withdrawn, so it asks first (bug-53).** The route's `cancel: true` was copied from pause's along with the rest of its shape, and the board
 drew it as a `Cancel stop` chip — but a pause is a REQUEST the run honours at the next boundary, so withdrawing it genuinely returns the run to where it was,
@@ -2204,9 +2219,16 @@ every time a sender was added.
 That starting lock had a gap of its own until #719: the controller writes the `starting` entry (and, for a remote launch, `remoteStarting.markProject`) only
 after `orchestrate()` resolves, and `orchestrate()` awaits the dashboard's project map, the id and base proofs and the spawn itself after its locks — a window
 of hundreds of milliseconds to seconds in which two quick clicks, or two tabs, both passed every check and spawned two drivers, the second dying at `init`'s
-exit `4` with a "go to `--resume`" message about a run that never crashed. `AgentsService.orchestrateSpawning` closes it with the shape `resumeSpawnAt` and
-pr-resolve's reservation already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock
-methods as part of the refusal they already throw, and deleted in a `finally` on every exit, so a refusal or a failed spawn never leaves the project blocked.
+exit `4` with a "go to `--resume`" message about a run that never crashed. A reservation closes it with the shape `resumeSpawnAt` and pr-resolve's
+already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock methods as part of the
+refusal they already throw, and deleted in a `finally` on every exit, so a refusal never leaves the project blocked — and a spawn whose outcome is unknown
+leaves it to the starting entry instead ([below](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)).
+
+Home's half of it lives in `StartingRunsService` since #877, and a remote's in `AgentsService.remoteOrchestrateSpawning`. The reason is `POST
+/api/trackers/sync`: it refuses `off` while a run is live or starting on the repo, and with the reservation private to `agents/`, which `orchestrator/` cannot
+import, an `off` inside the spawn was accepted and left a run draining a repo whose every write is then refused. The two sides look in opposite orders — the
+sync route checks before and after its write, `orchestrate()` reads the setting again once its reservation stands — so whichever came first, one of them sees
+the other.
 
 ## A board-started run is visible before its run file exists
 
@@ -2240,7 +2262,8 @@ that started after the mark, which is rule 1's half of the same argument. The ac
 Rule 3 used to be a render-time filter in `BoardView` guarding one thing (two strips for one project); it is server-side because the four gates below all need
 it and the server's own lock can read it from nowhere else.
 
-It is `mark`ed from `AgentsController` **after** the awaited spawn, beside `arm()` and for the same layering reason, so a failed spawn leaves no ghost; `runs()`
+It is `mark`ed from `AgentsController` **after** the awaited spawn, beside `arm()` and for the same layering reason, so a spawn that started nothing leaves no
+ghost (one that may have started a run is marked all the same, #877); `runs()`
 calls the pure `list()` and `OrchestratorController.runs()` calls the mutating `sweep()`, the same pure/mutating seam `annotate()`/`observe()` already keep,
 both deferring to one shared predicate. Correctness never depends on the sweep — `list` re-applies all three rules every call, so an unswept map leaks at most
 one entry per project and never lies, which is what makes `AgentsService`'s own direct `runs()` calls safe without one. There is no exception to that since
@@ -2328,8 +2351,10 @@ for the minutes before its claim shows.
 
 An entry dies on the first of: a claim by the entry's `host` (a copy of the machine's `host` taken at mark time, because the machine list is re-read per request
 and an entry edited away must not be answered for by a lookup made later) is on the item, live or released, with a comment id above the entry's floor — the
-highest claim comment id the tracker cache held for the issue at mark time; a remote run of that project on that host started at or after `requestedAt`; or
-`RUN_STALE_MS`. The floor is what keeps an earlier session's claim from reading as this launch's landing. Released counts because a release edits the comment
+highest claim comment id the tracker cache held for the issue at mark time — and made since the launch was sent, less `CLAIM_HEARTBEAT_SKEW_MS` (five minutes,
+because the stamp is the other machine's clock); a remote run of that project on that host started at or after `requestedAt`; or
+`RUN_STALE_MS`. The floor is what keeps an earlier session's claim from reading as this launch's landing, and the instant does the same when the floor was read
+from a cache that had no comments yet, as after a boot. Released counts because a release edits the comment
 and never deletes it, and a groom claims and releases inside one or two poll intervals: when the rule needed the claim LIVE, a sweep that missed that window
 left the entry to age out, and for those 15 minutes it refused the item's natural next step, the execute of the item just groomed. A capture is never marked,
 because it files a new item and never claims the one it was launched from, so nothing but age could retire its entry. Only `list`, which holds the remote runs,
@@ -2403,12 +2428,12 @@ changes the answer without a migration. An entry that stops being local keeps it
 back if the address matches again; while it is stored, its text `account` is not shown either, since that text was the pick's name, not a label.
 
 **It is Home in every branch but its account.** `Machine.home` already decided launch path, finish mode, offers and stop routing, so a local entry is
-`home: true` with its own id and `accountId` and Home's url, token and cfg. Three places then had to stop reading "home" as "the id `home`": the
-between-clicks reservation (`spawningKey`, #719) must be shared by every entry of this machine or two clicks on two cards start two runs of one project; the
+`home: true` with its own id and `accountId` and Home's url, token and cfg. Three places then had to stop reading "home" as "the id `home`": the between-clicks
+reservation (`StartingRunsService.reserve`, #719) must be shared by every entry of this machine or two clicks on two cards start two runs of one project; the
 dispatch record stores `home` so Stop works with the database down and after the entry is deleted; and a run whose driver cannot be placed resumes on Home's
 pick, never a second entry's, because the record does not say which card launched it. The client's origin and claim joins skip local entries for the same
-reason: a claim or PR made on this machine carries Home's `BM_MACHINE_NAME`, and labelling it with a second entry's name would point at a machine that does
-not exist.
+reason: a claim or PR made on this machine carries Home's `BM_MACHINE_NAME`, and labelling it with a second entry's name would point at a machine that does not
+exist.
 
 **The account is a pick, never text.** `POST /entries` takes `accountId` on a local entry by `POST /home`'s rules and refuses free text there, because a
 typed name would be a label no launch runs on; it refuses `accountId` on a remote, whose account belongs to another machine's dashboard. An absent key keeps
@@ -2457,8 +2482,8 @@ since neither reads a model from its request (#640) — because a bare `claude -
 orchestrator's execute sessions were running on a different model from the driver the board launched. `backlog-orchestrate`'s dispatch lines and the reviewer
 agent carry the same value literally, since neither can import from `shared/`; `test/agents/default-model.test.ts` holds them to the constant. Remembering the _last pick_ stays rejected: a sticky `max` from last week quietly spending on a trivial
 groom is the failure a per-launch control exists to prevent, and a default you set once in a row you can go and read is the opposite arrangement. Permission
-mode deliberately has no stored default — it comes from the server's `plan.defaultMode` and is clamped to the host ceiling, and a remembered mode would fight
-that ladder. That server-side default is `auto`, because a dispatched session runs unattended: nobody is necessarily at the terminal a permission prompt would
+mode deliberately has no stored default — it comes from the server's `plan.defaultMode` and is clamped to the ceiling of the machine the launch is for
+(home's, or the remote offer's `maxPermission`, #884), and a remembered mode would fight that ladder. That server-side default is `auto`, because a dispatched session runs unattended: nobody is necessarily at the terminal a permission prompt would
 appear on. What a lower rung actually costs is worth stating precisely, because the earlier wording here ("a session that stops on its first unapprovable tool
 call and silently does nothing") was half right, and half right is worse than wrong. Measured against CLI 2.1.250: it does _not_ stop and it does _not_ do
 nothing. A refused call returns an ordinary `tool_result` with `is_error: true`, the session reads it and **improvises around the refusal**, and the run still
@@ -2631,6 +2656,31 @@ renders the chip in exactly one. Two mounted chips would be two one-second `useN
 would make "the topmost entry is the only one that closes" depend on which copy happened to mount last. A change of home remounts the chip, which is also what
 closes an open popover instead of leaving it anchored to a chip that moved.
 
+## A spawn whose outcome is unknown keeps its reservation
+
+Every launch takes a reservation before it calls the dashboard, so that a second click inside the spawn is refused, and every one of them used to drop it
+whenever the call threw. That is right for a failure that proves nothing started and wrong for the rest (#877). The spawn call has ten seconds; a loaded
+dashboard answers later than that, with the session already up. The board then said the launch had failed, the reservation was gone, and the natural next click
+started a second session on the same item, a second driver on the same run, or a second pusher on the same pull request.
+
+So the one method that makes the call, `AgentsService.launch()`, says which of the two it was. A non-2xx answer is the dashboard refusing, and a connection that
+was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
+is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
+the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
+phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five callers decide on it, and a reworded sentence must not change what they decide.
+
+Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
+that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
+while the call is still timing out. The claim must also have been made since the launch, because the floor comes from the poller's cache, and
+right after a boot that cache holds no comments: an old claim arriving on the next sweep would read as the new session's. Home's own item reservation has one
+more end: an item whose next step has changed lets go too, because a files item has no claims, and a groom that did land would otherwise leave its own item
+refused for the whole wait. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the place to
+look, and the alternative was two sessions.
+
+The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
+starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
+work.
+
 ## A resume is serialized at three layers
 
 bug-19. On 2026-09-05 two live sessions held one crashed run (`run-20260905-113818`) inside one afternoon, in two different shapes, and earlier that day three
@@ -2659,9 +2709,9 @@ details:
   returns — could never fix from where it stands.
 - **`RUN_STALE_MS`, not a new number.** The question is "is a resume session believed to be alive in this run", and this app computes liveness once. A resumed
   session that has not heartbeated in fifteen minutes is dead by the app's own definition and a second resume is then right.
-- **Cleared when the spawn throws.** A spawn that threw started no session; keeping the stamp would silence the board's only resume control for a quarter of an
-  hour because the dashboard was briefly down. Grace still covers the failure case, and is untouched — grace is a backoff (write-only from a board click, read
-  only by the sweeper), this is a lock.
+- **Cleared when the spawn started no session, kept when nobody can say** (#877). After a refusal or a connection never made, keeping the stamp would silence
+  the board's only resume control for a quarter of an hour because the dashboard was briefly down. Grace still covers the failure case, and is untouched — grace
+  is a backoff (write-only from a board click, read only by the sweeper), this is a lock.
 - **Its own code, never `RUN_IN_PROGRESS_CODE`.** That code means "a run is alive for this project, right now", which is false here: the run is crashed and a
   resume is on its way. Both callers treat that code as a silent success, which is the wrong reaction to being told to wait. The lock's 409 was uncoded until
   #268 gave it `RESUME_LOCKED_CODE`, because the watchdog has to tell "wait" apart from "refused" (next paragraph).
@@ -3133,7 +3183,7 @@ instead of failing to compile.
 
 **`status === 'running'` is not sufficient on its own, because a crashed run keeps it forever.** `init` refuses to overwrite a run file already at that status,
 fresh or stale — recovery is `--resume`/`--abort` only, per "One run per project, checked twice" — so `status` alone cannot separate a run being worked from one
-whose process died days ago. `GET /api/orchestrator/archive` serves that frozen file verbatim, reaching this function through the one door the `status` gate
+whose process died days ago. `GET /api/orchestrator/archive` serves that frozen `status`, reaching this function through the one door the `status` gate
 left open, and via `sumStageTotals` the wide tile summing every run in scope. When this was found the LIVE path could not reach that door, because `RunsView`'s
 merge dropped un-fresh entries and `pickAuthority` could never pick one; bug-29 removed that filter, so a stale-but-arriving live entry is now exactly what this
 function receives during a long review or merge. That changed nothing about the fix and everything about how load-bearing it is — the door is now the main one
@@ -3967,9 +4017,13 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 
 **The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
-the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of hanging, and a connect attempt gives up after two seconds. The rule for what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database
-unavailable`, nothing done — and a read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work through an outage; the
-abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
+the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of
+hanging, and a connect attempt gives up after two seconds. A Mongo that is connected and answers nothing (a paused container, a full disk) is the third state,
+and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every operation has five seconds in all (`timeoutMS`), retry
+included, and ends in the same 503; only `MigrationService`'s own long work (collections and indexes, the import, a tier-1 resend) has a minute. The rule for
+what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database unavailable`, nothing done — and a
+read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work
+through an outage; the abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
 
 **Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
 secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
@@ -3992,8 +4046,9 @@ since the loss, which are newer than any copy and are kept (#757). A volume lost
 restart: a ready store whose `migrations` row is gone is re-imported (tier 2), or re-sent whole from its memory and recorded `restored` (tier 1), because by then
 the copy is older than what the server has accepted since. The pass looks for those missing rows BEFORE it rebuilds the indexes and closes each lost tier-2
 store there (#807): the rebuild walks every model of every store, and while it ran a still-open store answered defaults off the empty database and took writes
-that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. An entry with no usable identity goes raw to
-`importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
+that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. That look is one read, and it can fail on a
+connection that stays up; the pass then arms the retry, because no other step would notice an empty database behind stores that all say ready (#879). An entry
+with no usable identity goes raw to `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 
@@ -4148,8 +4203,9 @@ missing until the next restart, with access `ok` and a fresh age. A mark says "t
 rule is not "unless cold": a cold read that failed part-way has already set a mark, and a write before the retry must not push it past the unread pages.
 
 **A deletion is invisible to that stream, so every claimed issue is reconciled on its own (bug-55).** `since` returns what was created or edited, and a
-deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covered the one deletion the protocol makes — a loser removing
-its own claim — but only on the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
+deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covers the only deletion the protocol makes — a `claim` call
+removing the comment it posted itself, a race loser's or, since #866, one whose second list and release both failed — but only on
+the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
 both times the loser's deleted claim stayed in the WINNER's cache as a `running`, `fresh` remote run, an `executing` card and the answer `GET /api/items/claim`
 gave, until the process restarted. Each tick now re-reads the comments of every issue the cache holds an unreleased claim on — conditionally, so a quiet held
 issue is a budget-free `304`, and not at all when nothing is held — and a cached comment on that issue the list does not carry is dropped, unless it is younger
@@ -4513,10 +4569,13 @@ dashboard — because a session the server knows nothing current about may be mi
 to prevent. A review does not use the quiet check: it is judged by where the key's sessions are (amended 2026-11-30,
 [review-gate-mr-changes](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
 is no reason to hold a review. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until the 8-hour
-backstop; `release` touches a `starting` entry and nothing else, so a late failure path can never drop a session that did start, and a Start whose own `reserve`
+backstop, with one exception: a spawn whose outcome is unknown may have started a session, so its key stays `starting` for `RUN_STALE_MS`
+([why](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)); `release` touches a `starting` entry and nothing else, so a late failure path can never drop
+a session that did start, and a Start whose own `reserve`
 was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`, never deleted
-— it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, and ending it would let a
-second dispatch pass the gate while the first is still launching. When every slot is starting, `reserve` refuses and the caller says the store is busy. The
+— it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, or its outcome is
+unknown and `RUN_STALE_MS` will, and ending it would let a second dispatch pass the gate while the first is still launching. When every slot is starting,
+`reserve` refuses and the caller says the store is busy. The
 8-hour backstop is strict and lazy: a live link whose later of `startedAt` and its last re-attach is strictly older than `JIRA_LIVE_TTL_MS` is ended `expired`
 (never deleted, so it keeps its line in the history) at the top of every call, with no timer — it is the backstop for a session nobody stopped and the
 reconciler could not judge, and a stale `starting` reservation is dropped by the same check. A link that has ended stays ended: a late `confirm` for it does not
@@ -4665,11 +4724,14 @@ it gates and maps through the same exported
 `writable` and `answer`, carries the same class
 guard, and its release goes through `ItemWriter.release` on the same per-URN chain. Two proofs, one per case: a session THIS server dispatched (an in-memory
 `DispatchRecordsService` entry — lost on restart on purpose, like a starting run) is stopped through the dashboard first, and only a 200 or the `no live
-session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's session list to
-report it neither `working` nor `question` — absent from the list is refused, because not found is not the same as not running. A claim with no record on a
+session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's one row for it
+to report it neither `working` nor `question` — a session it does not know is refused, because not found is not the same as not running. The row and not the
+list, whose cap could leave out the very session the claim names (#877). A claim with no record on a
 configured remote's `host` takes both in turn (#862): that machine's dashboard is asked to stop the session, and a 200 releases, but its `no live session` is
-also what it says of a session typed at its own terminal and still working, so the 404 releases only once that dashboard's own list passes the second proof.
-Before #862 the 404 alone released, and the item could be dispatched a second time under a running session. A run-held claim, live or
+also what it says of a session typed at its own terminal and still working, so the 404 releases only once that dashboard's own row passes the second proof.
+Before #862 the 404 alone released, and the item could be dispatched a second time under a running session. Two dashboards may run on one computer under one
+`host`, this server's own Home among them, and the claim names only the computer: every one of them is asked, one that stopped it releases, and otherwise every
+one has to pass the second proof (#877). A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
 
@@ -4703,8 +4765,8 @@ never that a PR is open — nothing here asked GitHub — and a leftover branch 
 branch leaves neither name, so its item has no guard until the PR merges. A tracker item is not asked: a person clears its
 label after a closed PR without being asked to delete a branch.
 
-**The eleventh write route is `plan-review` (backlog-tick), and it is `review`'s twin.** `POST /api/items/plan-review`, body `{ project, id, planReview }`, adds
-or removes the `plan-review` label — the eleventh tracker label — with the class guard, the `writerFor` gate, the per-URN chain, a literal boolean or a 400, and
+**The eleventh write route is `plan-review` (backlog-tick), and it is `review`'s twin.** `POST /api/items/plan-review`, body `{ project, id, planReview,
+ifBodyHash? }`, adds or removes the `plan-review` label — the eleventh tracker label — with the class guard, the `writerFor` gate, the per-URN chain, a literal boolean or a 400, and
 a removal's 404 answered as success. The label exists because a tick's groom writes a plan nobody has read, and to every other gate a groomed item reads ready:
 without a mark the board's Run, the server's `plan`/`dispatch` and the orchestrator's queue would each execute it. A literal boolean for `review`'s reason, with
 a sharper edge: coercing `'false'` to truthy would add the hold somebody was trying to lift, and coercing `'true'` the other way would leave an unreviewed plan
@@ -4716,9 +4778,12 @@ tick needs because it reads the item back at once. A REMOVAL stays after the pat
 because neither label endpoint answers the issue. Not `labels` in the PATCH: that replaces the set and would race a claim's `in-progress` and the driver's
 `orchestrator:queued`. This route only moves the label, so it has no order to keep; it re-reads after a landed change too.
 The body route ADDs it with `true` and removes it with `false`, but only as part of a plan write; approval on its own is this route with `false`, said once, in
-one place (`backlog.mjs plan-review <id> on|off`). Every per-item gate reads the mapped `planReview` flag through one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
-`shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a `plan-review: true` frontmatter
-line instead, so this route, like `review`, is tracker-only.
+one place (`backlog.mjs plan-review <id> on|off`). The board's Approve plan is the same call plus `ifBodyHash` (#884): the hash of the body on screen, checked
+against a fresh read inside the chain, because the board's copy is up to a poll old and a plan re-groomed in that window would be approved unread. The CLI sends
+none and is not checked, which is why the board must never send none: it would approve unread. `PlanApprove` holds its chip until the modal shows a text whose
+hash the server named, and says why. Every per-item gate reads the mapped `planReview` flag through one sentence, `this plan awaits review`
+(`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
+`plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
 
 **Beside the eleven there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
 item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as
@@ -4767,7 +4832,8 @@ text, because finding text is a stranger's and the session reads it itself throu
 a caller cannot point a session at an MR the poller does not hold.
 
 Two reviews on one branch would answer the same findings twice and commit over each other, so dispatch refuses a second one: `branchHolds` (memory only, keyed
-`<main checkout>\0<branch>`, taken synchronously with `live.reserve`, released on a failed spawn and on a desktop launch that answered no id), any live link on
+`<main checkout>\0<branch>`, taken synchronously with `live.reserve`, released on a failed spawn and on a desktop launch that answered no id, and held for
+`RUN_STALE_MS` after a spawn whose outcome is unknown), any live link on
 the branch of any `how` — judged by the row it is on now, else the branch it started on (review-gate-mr-changes spec §3) — and any live dashboard row on
 it. A session on the branch does not refuse `Request review` outright: it makes it trigger-only (post the trigger, touch no git, take no hold), the one review
 that cannot be a second pusher. The links and the rows can be 15 to 60 s old; the spec accepts that, because the cost of a second session slipping through that
@@ -4909,6 +4975,22 @@ and `claim` used to drop the comment from the cache without reading it — leavi
 released, so every later claimant lost to a session that had already given up, for up to `CLAIM_STALE_MS`. A 2xx or a 404 forgets the comment; anything else
 edits `released: { reason: 'lost' }` into it; and when that fails too the cache keeps it, because GitHub does. `newestClaim` skips a `lost` claim: its counters
 are the seed it was posted with, and as the highest id it would hide everything the winner billed afterwards.
+
+**A claimant whose second list fails releases its comment as `lost` too (#866).** It does not know whether it won, and its caller is told it holds nothing. The
+comment used to stay live on purpose, on the argument that fifteen minutes of self-healing beats a delete that can be wrong — but for those fifteen minutes
+every session that asked for the item lost to one that had given up. The release answers both: the record stays, and nobody is blocked. It covers every failed
+second read (a 5xx, a limit, an unreadable page, a claimant whose write access could not be checked). When the edit fails the comment is deleted instead: a
+missing record costs less than a live claim nobody holds.
+
+**When GitHub takes neither, the claim stays live, and the refusal says so (#866).** A rate limit refuses the list, the edit and the delete alike, and then this
+server has nothing left to send: the next claimant loses to that comment until `CLAIM_STALE_MS` after it was posted. No retry is kept for later, because the
+limit's reset can be further away than the stale window that ends the claim anyway, and a retry held in memory dies with the process. So the sentence the caller
+gets names the comment, the session it reads as held by and the time it goes stale. That session is its holder, so its own `release` clears it sooner.
+
+**A comment list that could not be read is not an empty one (#866).** The reconcile deletes what a list lacks and the claim protocol decides from what it lacks,
+so both used to turn an unreadable `200` into "no comments": a live claim left the cache, and `claim` could have won an item somebody held. The reconcile now
+skips the issue for that tick, and `allComments` refuses with `upstream`. `GithubClient.list` hides such a page from both already (#865); the two checks stand
+beside the decisions they protect, and `test/guards/unread-list.test.ts` fails when either goes or a third loop is written the old way.
 
 **Who may release: the holder always, the RUN that owns the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is
 dead.** The last clause is the same rule seen from the other side. A
@@ -5160,10 +5242,16 @@ and at `--abort`. A pause keeps it: a paused run still plans those items.
 session would leave the whole queue labelled for that session — the opposite of what a stop says, which is that the plan is off. A dead driver reads nothing
 at all. The server holds the token and can read the run file's queue, so `AgentsService.stop` sweeps every never-claimed item itself, through the item writer
 (never `GithubClient` directly, so the per-item lock and the refusal mapping stay in `items/`), before the abort spawns. The sweep never fails the stop: the ids
-it could not clear come back in `StopResult.unqueueFailed`, and the spawned `--abort` sweeps again as the backstop — idempotent by the route's 404 rule. A
+it could not clear come back in `StopResult.unqueueFailed`, and the spawned `--abort` sweeps again as the backstop — idempotent by the route's 404 rule. With
+`abortRefused` set there is no such session, so `RunControls` names those ids to the person instead (#883). A
 `files` project has no writer, so its stop asks nothing. The sweep is held to a 5 s budget for the whole queue (`UNQUEUE_BUDGET_MS`, #708), because the abort
 spawns only after it and each removal is bounded only by the client's 10 s deadline: an id not confirmed in time — and every never-claimed id after it — is
 reported in `unqueueFailed` like a refused one, and the abandoned removal may still land, harmlessly, since a removal is idempotent.
+
+**What an absent `unqueueFailed` does not say.** It lists what the sweep asked about and could not confirm, so a missing list is not proof that every label is
+gone (#883). The claim swap ignores the result of its own `removeLabel`, because failing there would report a won claim as lost; when GitHub refuses that one
+call the claimed item keeps the label, and both this sweep and the driver's skip claimed items. A project with no item writer (unregistered, or a marker the
+server cannot use) is asked about nothing. The label is advisory, so either case leaves a wrong hint on a card and never blocks work.
 
 **Why stale is drawn, not hidden.** A crashed run, a run on another machine that died without its Stop, or a label added by hand all leave the label on the
 issue with no live run behind it. Hiding the strip then would make the board disagree with GitHub's own issue list, which still shows the label, and would
@@ -5251,7 +5339,8 @@ and its counters are carried forward by the ordinary seed. Three things this is 
 
 - it never drops the caller's own comment, which carries the same `runId` and would otherwise take itself out of the race;
 - it never matches a claim with **no `run`** — a hand `backlog.mjs start` is somebody working the item at a terminal, and a run has no standing to evict them;
-- it never deletes. The only thing this protocol ever deletes is a loser's own comment, seconds after posting it.
+- it never deletes. The protocol only ever deletes a comment the same `claim` call posted seconds earlier: a race loser's, or one whose second list failed and
+  whose release as `lost` failed after it (#866). So a comment that is gone does not prove its session lost a race.
 
 ### Ids, and the outcome file
 
@@ -5398,10 +5487,17 @@ it names the backlog-manager checkout the two commands belong to.
 **`jira.mjs worktree` is the one exception** (Jira repo/branch, spec §6). It makes no API call at all — it is git only (`fetch`, `worktree add`, a
 `merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
 codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
-it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed. The exception is
+it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed, or the sentence names
+what was left behind and the command that clears it. The exception is
 the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first git-writing
 command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`, no merge
 but `--ff-only`.
+
+**A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
+checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
+repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note, and a
+branch with no tree is deleted — only one this call made, and only through `update-ref -d <ref> <commit>`, which refuses if it has moved. Everything else is
+somebody's possible work: nothing is deleted, and the refusal prints the command for a person to run.
 
 **`review <id> on|off` is a plain tracker verb, not an exception.** It sets the `in-review` label through `POST /api/items/review`: API only, exit `5` with the
 stack down, and refused in a files project, which has no label to carry. There is no local-file verb left in `backlog.mjs` — `config`, which read and wrote a

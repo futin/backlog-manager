@@ -358,9 +358,10 @@ interface RepoState {
    *
    *  Filled by the repository-wide `since` read, which can ADD and EDIT but
    *  never delete: a deleted comment is simply not mentioned by any later
-   *  response. Deletions reach this map two ways — `forgetComment`, for the
-   *  loser THIS process deleted, and the per-issue reconcile in `syncRepo`,
-   *  for every other machine's (bug-55). */
+   *  response. Deletions reach this map two ways — `forgetComment`, for a
+   *  claim THIS process posted and deleted itself (a race loser's, or one whose
+   *  second list and release both failed, #866), and the per-issue reconcile in
+   *  `syncRepo`, for every other machine's (bug-55). */
   comments: Map<number, GithubComment>;
   /** The newest issue `updated_at` the repo-wide LIST read has returned, sent (less the overlap) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
@@ -917,12 +918,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * Drop one comment from the cache — the deletion half, for the ONE thing the
-   * protocol deletes: a claim that lost the race, seconds after posting it.
+   * protocol deletes: a claim its own `claim` call retires, seconds after posting it.
    *
    * The poller's repository-wide comment read is conditional and incremental
    * (`since` plus an ETag), so a comment that no longer exists is never
    * mentioned again by any later response. The per-issue reconcile in
-   * `syncRepo` catches that within a tick for ANY deletion — including a loser
+   * `syncRepo` catches that within a tick for ANY deletion — including a claim
    * deleted by another machine's server, which never reaches this method
    * (bug-55) — so this is no longer the only thing standing between a deleted
    * claim and a permanent ghost. It stays as the zero-latency path for the
@@ -1305,6 +1306,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * transferred, so its comments are gone too, and it reconciles as an empty
    * list. (Every other `404` in this file means the REPO is unreadable, which
    * the repo-wide reads that just succeeded rule out.)
+   *
+   * **Unread is not empty (#866).** A page whose `data` is not an array says nothing about which comments exist, so it ends the read like a page that did not
+   * answer `200`: the issue is skipped this tick, nothing is deleted, and `issueChecks` keeps the last good read's ETag and ids, so the next tick asks again.
+   * Counted as empty it deleted a live claim, and the board showed an item a session was working on as free. The client answers `status: 0` for such a page
+   * already (#865); the check stands here too because this is where the delete is.
    */
   private async reconcileClaimedIssues(repo: string, token: string, state: RepoState): Promise<boolean> {
     const claimed: number[] = [];
@@ -1338,7 +1344,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         let page = first;
         let complete = true;
         for (;;) {
-          if (Array.isArray(page.data)) listed.push(...page.data);
+          // Unread, not empty (#866): what this page would have listed is unknown, so nothing may be deleted for being absent from it.
+          if (!Array.isArray(page.data)) {
+            complete = false;
+            break;
+          }
+          listed.push(...page.data);
           if (page.next === null) break;
           const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
           if (this.handleFailure(state, nextPage)) return false;

@@ -134,7 +134,9 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   the Run's choice against the fresh refs, enters or makes the tree at `<repo>/.worktrees/<branch with / as ->`, fast-forwards a clean tree with `--ff-only`,
   writes `.worktrees/` and `node_modules` to `info/exclude` and links `node_modules` for a tree it made, and prints one JSON line
   (`{ worktree, branch, created, notes }`). It never runs `--force`, `-D`, `prune` or `reset`. Exit `0`, `1` usage, or `4` — git refused, or a re-check
-  stopped the Run, and nothing changed — never `2`, `3`, `5` or `6`.
+  stopped the Run, and nothing changed — never `2`, `3`, `5` or `6`. A failed `worktree add` is settled from what is in the repo (#886): a complete tree whose
+  `post-checkout` hook failed is used, with a note; a branch the add made and left without a tree is deleted, so a retry works; anything else stays, and the
+  sentence names it and the command that clears it.
 - `skills/backlog-retro/tools/retro.mjs` — `backlog-retro`'s own CLI, and the only writer of `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`). It is the one
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
@@ -346,8 +348,15 @@ comment (`renderTickOutcome`, `tick-lib.mjs`: the marker, a fenced `{ v: 1, outc
 `/api/items/comment`; the server's poller keeps that comment's body (`keepsBody`), `parseTickOutcome` reads it under the one trust rule, and `mapIssue` puts the
 newest one on the row as `tickOutcome: { outcome, kind, hash?, at, host }`. `decide` runs `isSkipped` over it beside the local record — same hash rule, same
 kind rule — and never copies it into `state.json`, so it never reaches the breaker. `forget` posts `forgotten` (no hash, so it skips nothing; the newer comment
-wins) when the row's record is `failed`. A refused publish from `record` warns and keeps the exit; a refused `forgotten` is exit 1. `host` is `BM_MACHINE_NAME`,
+wins) when the row's record is `failed`. The recovery of a killed tick publishes its `killed at timeout` the same way (#886), because the killed session never
+reached `record`; it stays local when the API went away under that tick (the boot-stamp test above), since the item may not be at fault.
+A refused publish from `record` warns and keeps the exit; a refused `forgotten` is exit 1. `host` is `BM_MACHINE_NAME`,
 else `<user>@<host>`, `hostIdentity`'s rule, because the comment is public on a public repository.
+
+**An execute needs a base that is a local branch (#886).** Execute cuts its worktree from the base, so with one that is missing — a clone whose
+`refs/remotes/origin/HEAD` is unset and whose default branch is not `main`, or a mistyped `--base` — `decide` offers no execute and says `base <name> is not a
+local branch — pass --base, or run git remote set-head origin -a`. Grooms still run, with that reason in their text; own-item grooms wait, as they do whenever
+execute is capped.
 
 **Unattended means a gate.** A groom a tick runs lands the plan in the same write as the `plan-review` mark (a label, or a `plan-review: true` frontmatter
 line), and every gate that could execute the item refuses it with `this plan awaits review` until a person removes the mark — `backlog.mjs plan-review <id>

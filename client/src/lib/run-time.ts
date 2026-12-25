@@ -1,5 +1,5 @@
 import { PIPELINE_STAGES, RUN_CLAIMED_STAGES, RUN_STALE_MS } from '../../../shared/types';
-import { formatZonedClock } from './time-zone';
+import { formatZonedClock, zonedDatedClock } from './time-zone';
 import type { MergeMode, OrchestratorRun, RunQueueItem, RunStage } from '../../../shared/types';
 
 /**
@@ -198,11 +198,24 @@ function pad2(n: number): string {
  * locale default would render `9:59 AM` on one machine and `09:59` on
  * another, and this prints into a mono column where a variable-width reading
  * breaks the alignment it exists to have.
+ *
+ * It names no day, so it is only for a stamp inside something that already does (#883) — a run's own detail. Anything else takes `formatDatedClock` below;
+ * `test/guards/one-home.test.ts` holds the list of files allowed to call this one.
  */
 export function formatClock(iso: string | undefined, zone: string): string | null {
   const at = parseStamp(iso);
   if (at === null) return null;
   return formatZonedClock(at, zone);
+}
+
+/**
+ * `formatClock` for a stamp that may not be from today: `09:12`, `Mon 09:12` or `12 oct 09:12`, read against `now` (`zonedDatedClock` holds the rule). `null`
+ * for a stamp that will not parse, as `formatClock` answers, so each surface keeps its own word for a missing time.
+ */
+export function formatDatedClock(iso: string | undefined, now: number, zone: string): string | null {
+  const at = parseStamp(iso);
+  if (at === null) return null;
+  return zonedDatedClock(at, now, zone);
 }
 
 /** The run fields these derivations read — a structural subset of the board's own run payload. */
@@ -325,6 +338,19 @@ export function freshnessFraction(updatedAt: string, now: number): number | null
 export function runClockMs(run: Pick<OrchestratorRun, 'status' | 'updatedAt'>, now: number): number | null {
   if (runIsLive(run, now)) return now;
   return parseStamp(run.updatedAt);
+}
+
+/**
+ * The instant to measure a run's durations at once the SERVER has called it crashed: `now`, but never earlier than its heartbeat's stale line, so
+ * `runIsLive` above says no for it whatever this browser's clock says (#883).
+ *
+ * `fresh` is judged on the API host's clock and `runIsLive` on the browser's. A browser some minutes behind therefore still finds a crashed run's heartbeat
+ * recent, and a caller whose clock keeps moving would tick that run's elapsed time and open stage on, then jump them back to the heartbeat when the browser
+ * reaches the line. An unreadable heartbeat returns `now` as it is: `runIsLive` is already false for one.
+ */
+export function crashedNow(updatedAt: string, now: number): number {
+  const updated = parseStamp(updatedAt);
+  return updated === null ? now : Math.max(now, updated + RUN_STALE_MS);
 }
 
 /**

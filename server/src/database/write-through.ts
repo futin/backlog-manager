@@ -2,7 +2,8 @@ import { DatabaseUnavailableError } from './database-unavailable.error';
 
 export interface WriteThroughOptions<T> {
   key(t: T): string;
-  upsert(items: T[]): Promise<void>;
+  /** `timeoutMS` is set only for the one batch that carries a `resend`'s whole state; without it the call keeps the connection's own limit. */
+  upsert(items: T[], timeoutMS?: number): Promise<void>;
   remove(keys: string[]): Promise<void>;
 }
 
@@ -48,6 +49,8 @@ export class WriteThrough<T> {
    */
   private unrecorded: { error: Error; at: string } | null = null;
   private disposed = false;
+  /** The limit a `resend` asked for, until the batch that carries its whole state takes it (`drain`). */
+  private resendLimit: number | undefined;
 
   constructor(private readonly opts: WriteThroughOptions<T>) {}
 
@@ -110,6 +113,27 @@ export class WriteThrough<T> {
     if (this.disposed && this.dirtyCount() > 0) throw new DatabaseUnavailableError();
   }
 
+  /**
+   * Sends the caller's WHOLE state again, because Mongo lost it: what Mongo holds for any key is now UNKNOWN, so every current item is dirty. The keys stay in
+   * `sent`, never `prime([])`: a key memory has dropped is there only because its remove is still owed, and Mongo can hold that document in spite of the loss
+   * (it was written to the new, empty volume before this call, then its remove failed). Forgetting it would resolve over a document that loads at the next
+   * boot.
+   *
+   * Resolves once all of it landed and rejects when an attempt failed, as `flush` does. `timeoutMS` is for the one upsert that carries the whole state, which
+   * may take longer than the limit a single live change keeps; the removes, a change synced meanwhile and a batch retried later by the timer are on the
+   * ordinary one.
+   */
+  async resend(current: T[], timeoutMS?: number): Promise<void> {
+    this.resendLimit = timeoutMS;
+    try {
+      for (const key of this.sent.keys()) this.sent.set(key, WriteThrough.UNKNOWN);
+      this.sync(current);
+      await this.flush();
+    } finally {
+      this.resendLimit = undefined;
+    }
+  }
+
   dirtyCount(): number {
     const { upserts, removes } = this.diff();
     return upserts.length + removes.length;
@@ -162,7 +186,13 @@ export class WriteThrough<T> {
         // either present or gone, so one diff never holds both operations for the same key.
         if (upserts.length > 0) {
           attempting = upserts.map((u) => u.key);
-          await this.opts.upsert(upserts.map((u) => u.item));
+          // Taken once: the first upsert after `resend` set it is the one with the whole state, and whatever this drain sends next is a live change.
+          const limit = this.resendLimit;
+          this.resendLimit = undefined;
+          await this.opts.upsert(
+            upserts.map((u) => u.item),
+            limit
+          );
           for (const u of upserts) this.sent.set(u.key, u.json);
         }
         if (removes.length > 0) {

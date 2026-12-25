@@ -369,6 +369,7 @@ export interface BacklogItem {
   filedByUs?: true;
   /**
    * The newest tick outcome a repo writer PUBLISHED on this TRACKER item's issue (#835) — a `TICK_OUTCOME_MARKER` comment `tick.mjs record … failed` posts,
+   * or `decide` when it recovers a killed tick (#886),
    * and `tick.mjs forget` answers with a `forgotten` one. Tick records are per machine (`~/.backlog-manager/tick/`), while a tracker project's queue is shared
    * through the issue, so without this a failure one machine recorded was re-run by every other machine ticking the same project, on the same bytes.
    *
@@ -2151,9 +2152,13 @@ export interface StopResult {
    * never-claimed one after it — so a clean sweep and a
    * `files` project — which has no label to sweep — answer the same shape they
    * always did. A failure here is a warning and never fails the stop: the label
-   * is advisory, and the `--abort` session the stop spawns repeats the sweep, so
-   * whatever this one left behind is finished by a session that is already
-   * coming.
+   * is advisory, and the `--abort` session the stop spawns repeats the sweep.
+   * With `abortRefused` set no such session is coming, so the board then names
+   * these ids beside the refusal and leaves the labels to a person (#883).
+   *
+   * Absent is NOT proof that every label is gone. The sweep asks only about never-claimed items, and a claim's own removal of the label is not
+   * checked, so a claimed item can still carry it; and a tracker project the server has no writer for (unregistered, or a marker it cannot use) is
+   * never asked about at all.
    */
   unqueueFailed?: string[];
 }
@@ -2709,12 +2714,13 @@ export interface RunQueueItem {
    *
    * OPTIONAL, and it is the first field on this interface that is: every run
    * file written before this task exists on disk right now and is served
-   * verbatim by both archive endpoints, so the client must read a missing
+   * without the key by both archive endpoints, so the client must read a missing
    * key as "this run predates the feature" rather than as an empty run. That
    * is also why it is not `[]`-defaulted anywhere on the way through — the
    * distinction between "no sessions recorded" and "recorded nothing" is the
    * one the Runs view renders (absent usage renders nothing, never `$0.00`),
-   * and a default at the seam would erase it before the view could ask.
+   * and a default at the seam would erase it before the view could ask. The
+   * server does drop a malformed entry, and the key when it is no array (#885).
    */
   usage?: RunSessionUsage[];
   /**
@@ -2732,7 +2738,7 @@ export interface RunQueueItem {
    * exactly once, in the comment.
    *
    * Optional for the reason `usage` above is: every run file already on disk
-   * predates it, and both archive endpoints serve those verbatim.
+   * predates it, and both archive endpoints leave an absent one absent.
    */
   claim?: { commentId: number };
   /**
@@ -2776,7 +2782,8 @@ export const RUN_STALE_MS = 15 * 60 * 1000;
 /**
  * The orchestrator's run-state file for one project, as written by
  * `orchestrate.mjs` (Task 3) at `~/.backlog-manager/orchestrator/<project
- * key>/run.json` and read back by the server and client unmodified — this
+ * key>/run.json`. The server hands it on with its damaged entries repaired
+ * (`sanitizeRun`, docs/subsystems/api.md) and otherwise as written — this
  * app never writes one. `status` mirrors the run file's own lifecycle, not
  * any one item's: `running` until every queued item has left the pipeline
  * (merged or otherwise), then `done`; `aborted`/`failed` record how a
@@ -2926,7 +2933,7 @@ export interface OrchestratorRun {
    *
    * A run file written before this field existed simply lacks it, and absent
    * means `park` — the mode whose behaviour those runs actually had. The
-   * archive endpoints serve run files verbatim, so tolerating that absence is
+   * archive endpoints leave the key absent, so tolerating that absence is
    * a display concern in `RunDetail`, not a migration.
    */
   questionMode: QuestionMode;
@@ -2940,7 +2947,7 @@ export interface OrchestratorRun {
    * renders it. It is declared here because the run file is a contract shared
    * with `shared/types.ts` (the tool's own key-set test asserts `init`'s
    * output against this repo's fixture), and because the archive endpoints
-   * serve run files verbatim — a field the type did not know about would be
+   * pass this field on unchecked — a field the type did not know about would be
    * dropped from nothing, but would also be invisible to anyone reading this
    * declaration to find out what a run file contains.
    *
@@ -3025,7 +3032,7 @@ export interface OrchestratorRunsPayload {
    *
    * **A separate top-level array, deliberately NOT a `status: 'starting'`
    * member of `runs` above.** `OrchestratorRun` is documented (its own
-   * comment) as a verbatim read of a file `orchestrate.mjs` wrote, and
+   * comment) as a read of a file `orchestrate.mjs` wrote, and
    * `runs` is iterated by `aggregateRuns` (client/src/lib/run-stats.ts), by
    * `ArchiveView` and by `RunsView`. A synthetic member of that array would
    * reach every one of those consumers plus every `RunStage`/`RunStatus`
@@ -3269,6 +3276,10 @@ export interface MachineOffer {
   reason: string | null;
   usage: MachineUsage | null;
   usageAgeMs: number | null;
+  /** The highest permission mode this machine's dashboard grants a session it spawns, off the health answer the offer was judged from; `null` when the machine
+   *  is not offered or its health named none. A launch sheet offers a remote's modes up to THIS and never up to Home's: the two dashboards are configured
+   *  apart, and the remote one clamps whatever is above its own (#884). */
+  maxPermission: PermissionMode | null;
   models: string[];
   efforts: string[];
 }
@@ -3294,7 +3305,8 @@ export interface ProjectOffers {
  * the three, and the sheet only learned about the other two from the 400 after Save.
  *
  * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
- * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save.
+ * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save. Since #884 the two URLs have theirs as well,
+ * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
@@ -3317,6 +3329,25 @@ export function dashboardNameProblem(name: string): string | null {
 /** Why `host` cannot be a machine name, or `null`. An empty one is a problem here; that a BLANK field means "use the name" is each caller's own rule. */
 export function dashboardHostProblem(host: string): string | null {
   return host.length < 1 || host.length > DASHBOARD_HOST_MAX || /\s/.test(host) ? `host must be 1–${DASHBOARD_HOST_MAX} characters with no whitespace` : null;
+}
+
+/** A URL string as its http(s) origin (path, query and fragment dropped), else `null`. `new URL` throws on a string with no scheme or with whitespace in the host. */
+export function dashboardOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why `value` cannot be an entry's Dashboard URL (`url`) or Board URL (`bmUrl`), or `null`. The key is a parameter because both keys have the same rule and the
+ * sentence names the one that broke it. That a BLANK Board URL means "the default" is each caller's own rule, as it is for the machine name.
+ */
+export function dashboardUrlProblem(key: 'url' | 'bmUrl', value: unknown): string | null {
+  return dashboardOrigin(value) === null ? `${key} must be an http(s) origin` : null;
 }
 
 /**
@@ -3376,9 +3407,10 @@ export interface StartingRun {
    *  `OrchestratorRun.project` and `RegistryProject.path` carry, which is
    *  what lets eviction be a plain string compare against a real run. */
   project: string;
-  /** ISO timestamp of the moment the spawn RESOLVED (not of the request):
-   *  a spawn that throws never records anything, so this always names an
-   *  instant at which a session really was on its way. */
+  /** ISO timestamp of the moment the spawn SETTLED (not of the request). A
+   *  spawn known to have started nothing records nothing; one whose outcome
+   *  is unknown (a timeout, a dropped connection, no session id) is recorded
+   *  too, because its session may well be on its way (#877). */
   requestedAt: string;
 }
 
@@ -3876,9 +3908,10 @@ export interface ClaimRecord {
    *  comment a permanent record of one session's work rather than a mutable
    *  flag. `by` is the session that released it, which is NOT always the
    *  holder: a dead claim may be retired by whoever next contests the issue,
-   *  with `reason: 'stale'`. `reason: 'lost'` is a race loser retiring its own
-   *  comment because GitHub refused the delete (#807): no work, so its counters
-   *  are never read as the item's. */
+   *  with `reason: 'stale'`. `reason: 'lost'` is a `claim` call retiring its own
+   *  comment — a race loser whose delete GitHub refused (#807), or a call whose
+   *  second list failed (#866): no work, so its counters are never read as the
+   *  item's. */
   released?: { at: string; reason: string; by: string };
   /**
    * Which orchestrator run holds this claim (task-47, spec §7.1).
@@ -4372,7 +4405,20 @@ export interface ItemReviewResult {
 export interface ItemPlanReviewRequest extends ItemWriteRequest {
   id: string;
   planReview: boolean;
+  /**
+   * The sha256 of the body the caller read, as `GET /api/items/body` named it in `BODY_HASH_HEADER` (#884). With it the server reads the issue fresh and
+   * answers 409 when the body is another one by now, so an approval lifts the hold on the plan that was read and on no other. Absent means no check: the
+   * CLI's `plan-review` sends none, and the board never leaves it out (`PlanApprove` offers no approval without one).
+   */
+  ifBodyHash?: string;
 }
+
+/**
+ * The response header `GET /api/items/body` names its body's sha256 in (#884) — sent back as `ItemPlanReviewRequest.ifBodyHash`. The server hashes and not
+ * the browser, because `crypto.subtle` does not exist on a page served over plain HTTP, which is how a tailnet phone opens the board. Lower case, as Node
+ * reads header names.
+ */
+export const BODY_HASH_HEADER = 'x-bm-body-hash';
 
 /** What `plan-review` answers on success: the item and the mark as it now stands. */
 export interface ItemPlanReviewResult {
@@ -4512,11 +4558,13 @@ export interface HeadlessConfig {
 
 /**
  * `GET /api/settings/headless`: the config in force and where it came from — `file`, `default` (no file yet) or `unreadable` (a file that exists but is not
- * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it).
+ * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it). `error` is
+ * `<file>: <reason>` for an unreadable file and `null` otherwise: the path is `BM_HEADLESS_FILE`'s when that is set, which only the server knows (#884).
  */
 export interface HeadlessSetting {
   config: HeadlessConfig;
   source: 'file' | 'default' | 'unreadable';
+  error: string | null;
 }
 
 /**

@@ -196,6 +196,7 @@ describe('GET /api/dashboards/offers', () => {
           reason: null,
           usage: null,
           usageAgeMs: null,
+          maxPermission: 'auto',
           models: [...MODELS],
           efforts: [...EFFORTS]
         }
@@ -235,6 +236,41 @@ describe('GET /api/dashboards/offers', () => {
     expect(byId(body, 'home')).toMatchObject({ offered: true, reason: null, usage: { fiveHour: { pct: 10 }, week: { pct: 20 } } });
     // Prefer order defaults to home first, and home is under 80% on both windows.
     expect(body.suggestion).toEqual({ machine: 'home', reason: 'Prefer order: Home comes first under 80% on both windows', basis: 'usage' });
+  });
+
+  // #884: the sheets offer the modes the PICKED machine can run, and a ceiling of Home's says nothing about Pro's.
+  it("carries each machine's own permission ceiling, as its own health answered it", async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await stub({
+      '/api/health': { ...HEALTH, spawnMaxPermission: 'acceptEdits' },
+      '/api/configs': { projects: [{ dirName: '-p0', path: REMOTE_PATH }] },
+      '/api/account': ACCOUNT(5, 5),
+      '/api/usage/profile': PROFILE()
+    });
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const body = await offers(tracker);
+    expect(byId(body, 'home')).toMatchObject({ offered: true, maxPermission: 'auto' });
+    expect(byId(body, 'Pro')).toMatchObject({ offered: true, maxPermission: 'acceptEdits' });
+    // The ceiling comes off the status the offer was judged from: one health read a machine, as before.
+    expect(proDash.seen.filter((r) => r.path === '/api/health')).toHaveLength(1);
+  });
+
+  it('answers a null ceiling for a machine it cannot offer', async () => {
+    const home = await homeDashboard(tracker);
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: await deadUrl(), bmUrl: board.url }]);
+    expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, maxPermission: null });
+  });
+
+  // Its health did answer `auto`, but a ceiling beside `offered: false` would be one nobody can launch under.
+  it('answers a null ceiling for Home too, when its dashboard is up but does not list the project', async () => {
+    const home = await homeDashboard('/somewhere/else');
+    process.env.BM_AGENTS_URL = home.url;
+    await start(null);
+    expect(byId(await offers(tracker), 'home')).toMatchObject({ offered: false, maxPermission: null });
   });
 
   // #849: the launch sheet links a remote session to that machine's own dashboard. Home's address is Docker-internal, so it is never offered.
@@ -571,7 +607,7 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro')).toMatchObject({ offered: false, reason: 'futin/backlog-manager is not registered on Pro' });
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({
+    await expect(app!.get(OffersService, { strict: false }).judge(tracker, proM)).resolves.toEqual({
       reason: 'futin/backlog-manager is not registered on Pro'
     });
   });
@@ -584,7 +620,7 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     expect(byId(await offers(tracker), 'Pro').offered).toBe(true);
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(app!.get(OffersService, { strict: false }).remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
+    await expect(app!.get(OffersService, { strict: false }).judge(tracker, proM)).resolves.toMatchObject({ path: REMOTE_PATH });
   });
 
   it('a board whose /api/projects body is not an array → board unreachable, answered no project list', async () => {
@@ -616,21 +652,19 @@ describe('GET /api/dashboards/offers', () => {
     await request(app!.getHttpServer()).get('/api/dashboards/offers').expect(400);
   });
 
-  it('remotePath: the board path for a registered repo, the reason otherwise, and the project itself on home', async () => {
+  it('judge: the board path and the status it was judged by for a registered repo, the reason otherwise', async () => {
     const home = await homeDashboard(tracker);
     const proDash = await proDashboard();
     const board = await proBoard();
     process.env.BM_AGENTS_URL = home.url;
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
-    const machines = await app!.get(DashboardsService, { strict: false }).machines();
-    const [homeM, proM] = machines;
-    await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ path: REMOTE_PATH });
-    await expect(svc.remotePath(tracker, homeM)).resolves.toEqual({ path: tracker });
-    await expect(svc.remotePath(files, proM)).resolves.toEqual({ reason: `Pro runs tracker projects only — ${files} is files-backed` });
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
+    await expect(svc.judge(tracker, proM)).resolves.toMatchObject({ path: REMOTE_PATH, status: { enabled: true, reachable: true } });
+    await expect(svc.judge(files, proM)).resolves.toEqual({ reason: `Pro runs tracker projects only — ${files} is files-backed` });
   });
 
-  it('remotePath: sync off is a reason, not a path', async () => {
+  it('judge: sync off is a reason, not a path', async () => {
     const home = await homeDashboard(tracker);
     const proDash = await proDashboard();
     const board = await proBoard([boardEntry({ interval: 'off' })]);
@@ -638,6 +672,24 @@ describe('GET /api/dashboards/offers', () => {
     await start([{ url: proDash.url, bmUrl: board.url }]);
     const svc = app!.get(OffersService, { strict: false });
     const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
-    await expect(svc.remotePath(tracker, proM)).resolves.toEqual({ reason: 'sync is off for futin/backlog-manager on Pro' });
+    await expect(svc.judge(tracker, proM)).resolves.toEqual({ reason: 'sync is off for futin/backlog-manager on Pro' });
+  });
+
+  // #877 — a launch knows its machine, so it pays for that machine alone: `list` asks every dashboard, and for its usage, which ranks a picker and gates
+  // nothing.
+  it('judge asks the one machine it is given and never for its usage, where the picker asks both for both', async () => {
+    const home = await homeDashboard(tracker);
+    const proDash = await proDashboard();
+    const board = await proBoard();
+    process.env.BM_AGENTS_URL = home.url;
+    await start([{ url: proDash.url, bmUrl: board.url }]);
+    const proM = (await app!.get(DashboardsService, { strict: false }).machines())[1];
+    home.seen.length = 0;
+    await app!.get(OffersService, { strict: false }).judge(tracker, proM);
+    expect(home.seen).toEqual([]);
+    expect(askedForUsage(proDash)).toBe(false);
+    await offers(tracker);
+    expect(home.seen).not.toEqual([]);
+    expect(askedForUsage(proDash)).toBe(true);
   });
 });

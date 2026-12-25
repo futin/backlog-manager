@@ -26,7 +26,7 @@ export function readMark(raw: unknown): JiraMentionMarkDoc | null {
 export interface MarksMemory {
   fill(marks: JiraMentionMarkDoc[]): void;
   clear(): void;
-  resync(): Promise<void>;
+  resync(timeoutMS?: number): Promise<void>;
 }
 
 /**
@@ -73,7 +73,7 @@ export class JiraMentionsRepository implements OnModuleInit {
         this.memory?.fill(loaded.dismissed, loaded.drafts);
         this.marks?.fill(loaded.marks);
       },
-      resync: () => this.resync(),
+      resync: (timeoutMS) => this.resync(timeoutMS),
       clearMemory: () => {
         this.memory?.clear();
         this.marks?.clear();
@@ -84,10 +84,11 @@ export class JiraMentionsRepository implements OnModuleInit {
 
   /**
    * The store's record vanished under a running server (`MigrationService.resendLost`): re-sends the dismissals and drafts memory holds, and the poller's
-   * marks, resolving once all of it landed and rejecting when any part did not — the repair records the store only after this resolves.
+   * marks, resolving once all of it landed and rejecting when any part did not — the repair records the store only after this resolves. `timeoutMS` reaches each
+   * of the three writes, whose methods below take it for this caller alone: a live write leaves it out and keeps the connection's limit.
    */
-  async resync(): Promise<void> {
-    await Promise.all([this.memory?.resync(), this.marks?.resync()]);
+  async resync(timeoutMS?: number): Promise<void> {
+    await Promise.all([this.memory?.resync(timeoutMS), this.marks?.resync(timeoutMS)]);
   }
 
   /** Every document that passes its validator, per-entry like the file did: a bad one is skipped with one warning and the rest load. */
@@ -110,28 +111,34 @@ export class JiraMentionsRepository implements OnModuleInit {
    * deletes every document of a ticket, whatever its id: a Restore's, because Mongo can hold a dismissal memory never did (a dismiss whose write committed
    * but answered 503 — the store's header allows it), and removing only the ids memory knew would leave that one to hide the mention again after a restart.
    */
-  async writeDismissals(upserts: JiraDismissal[], removeIds: string[], removeKeys: string[] = []): Promise<void> {
+  async writeDismissals(upserts: JiraDismissal[], removeIds: string[], removeKeys: string[] = [], timeoutMS?: number): Promise<void> {
     if (upserts.length === 0 && removeIds.length === 0 && removeKeys.length === 0) return;
-    await this.dismissals.bulkWrite([
-      ...upserts.map((d) => ({ replaceOne: { filter: { commentId: d.commentId }, replacement: d, upsert: true } })),
-      ...removeIds.map((commentId) => ({ deleteOne: { filter: { commentId } } })),
-      ...removeKeys.map((key) => ({ deleteMany: { filter: { key } } }))
-    ]);
+    await this.dismissals.bulkWrite(
+      [
+        ...upserts.map((d) => ({ replaceOne: { filter: { commentId: d.commentId }, replacement: d, upsert: true } })),
+        ...removeIds.map((commentId) => ({ deleteOne: { filter: { commentId } } })),
+        ...removeKeys.map((key) => ({ deleteMany: { filter: { key } } }))
+      ],
+      { timeoutMS }
+    );
   }
 
-  async writeDrafts(upserts: JiraDraftEntry[], removeKeys: string[]): Promise<void> {
+  async writeDrafts(upserts: JiraDraftEntry[], removeKeys: string[], timeoutMS?: number): Promise<void> {
     if (upserts.length === 0 && removeKeys.length === 0) return;
-    await this.drafts.bulkWrite([
-      ...upserts.map((d) => ({ replaceOne: { filter: { key: d.key }, replacement: d, upsert: true } })),
-      ...removeKeys.map((key) => ({ deleteOne: { filter: { key } } }))
-    ]);
+    await this.drafts.bulkWrite(
+      [
+        ...upserts.map((d) => ({ replaceOne: { filter: { key: d.key }, replacement: d, upsert: true } })),
+        ...removeKeys.map((key) => ({ deleteOne: { filter: { key } } }))
+      ],
+      { timeoutMS }
+    );
   }
 
-  async upsertMarks(items: JiraMentionMarkDoc[]): Promise<void> {
+  async upsertMarks(items: JiraMentionMarkDoc[], timeoutMS?: number): Promise<void> {
     if (items.length === 0) return;
     await this.markDocs.bulkWrite(
       items.map((m) => ({ replaceOne: { filter: { key: m.key }, replacement: m, upsert: true } })),
-      { ordered: false }
+      { ordered: false, timeoutMS }
     );
   }
 
@@ -140,20 +147,14 @@ export class JiraMentionsRepository implements OnModuleInit {
     await this.markDocs.deleteMany({ key: { $in: keys } });
   }
 
-  /** The marks were memory only in the file, so the import has none to carry: dismissals and drafts, and a record of every entry it could not place. */
+  /**
+   * The marks were memory only in the file, so the import has none to carry: dismissals and drafts, and a record of every entry it could not place.
+   * One document per call, not a `bulkWrite`: the driver refuses one inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`).
+   */
   private async importFile(placed: PlacedMentions, session: ClientSession): Promise<{ imported: number; unplaced: number }> {
-    if (placed.dismissed.length > 0) {
-      await this.dismissals.bulkWrite(
-        placed.dismissed.map((d) => ({ replaceOne: { filter: { commentId: d.commentId }, replacement: d, upsert: true } })),
-        { session, ordered: false }
-      );
-    }
-    if (placed.drafts.length > 0) {
-      await this.drafts.bulkWrite(
-        placed.drafts.map((d) => ({ replaceOne: { filter: { key: d.key }, replacement: d, upsert: true } })),
-        { session, ordered: false }
-      );
-    }
+    const opts = { upsert: true, session };
+    for (const d of placed.dismissed) await this.dismissals.replaceOne({ commentId: d.commentId }, d, opts);
+    for (const d of placed.drafts) await this.drafts.replaceOne({ key: d.key }, d, opts);
     return {
       imported: placed.dismissed.length + placed.drafts.length,
       unplaced: await recordUnplaced(this.connection, 'jira-mentions', placed.unplaced, session)

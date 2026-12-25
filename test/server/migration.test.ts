@@ -16,9 +16,12 @@ import { DatabaseUnavailableError, asUnavailable } from '../../server/src/databa
 import { MIGRATION_MODEL, UNPLACED_MODEL, recordUnplaced } from '../../server/src/database/migration.schemas';
 import type { MigrationDoc } from '../../server/src/database/migration.schemas';
 import { MigrationService } from '../../server/src/database/migration.service';
+import { MIGRATION_TIMEOUT_MS } from '../../server/src/database/mongo-url.util';
 import type { StoreImporter } from '../../server/src/database/store-importer';
 import { listenLoopback } from '../helpers/app';
 import { resetStore, seedStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
+import { mongoProxy, setGeneralLimit } from '../helpers/mongo-proxy';
+import type { MongoProxy } from '../helpers/mongo-proxy';
 import { waitUntil } from '../helpers/wait-until';
 
 interface Entry {
@@ -68,7 +71,7 @@ interface BuildOpts {
    * Makes the store tier 1: `load` fills `Built.memory` from the collection and `resync` re-sends all of it. `resyncError.message` set makes `resync` reject for
    * as long as the case leaves it set. `onResync` runs at the start of each `resync`, before it writes anything.
    */
-  tier1?: { resyncError?: { message: string | null }; onResync?: () => Promise<void> };
+  tier1?: { resyncError?: { message: string | null }; onResync?: (timeoutMS?: number) => Promise<void> };
 }
 
 const UNREACHABLE = 'mongodb://127.0.0.1:1/x?directConnection=true';
@@ -108,8 +111,8 @@ async function build(opts: BuildOpts = {}): Promise<Built> {
           loads++;
           memory.splice(0, memory.length, ...(await fake.find().sort({ key: 1 }).lean()).map((d) => ({ key: d.key, value: d.value })));
         },
-        resync: async () => {
-          await opts.tier1?.onResync?.();
+        resync: async (timeoutMS) => {
+          await opts.tier1?.onResync?.(timeoutMS);
           if (opts.tier1?.resyncError?.message) throw new Error(opts.tier1.resyncError.message);
           for (const e of memory) await fake.updateOne({ key: e.key }, { $set: { value: e.value } }, { upsert: true });
         }
@@ -833,6 +836,198 @@ describe('MigrationService repairs a ready store whose record vanished under a r
       models: () => []
     };
     expect(() => b.mig.register(importer)).toThrow("store 'watchdog' has load() but no resync()");
+  });
+});
+
+/** #879: the one read that finds a lost volume can itself fail, and nothing else in the pass notices. */
+describe('MigrationService retries a detection that could not read the records', () => {
+  /** An error the retry may not mistake for an outage: the server answered, and said no. */
+  const refused = () => new mongo.MongoServerError({ message: 'Executor error during find command', code: 96, codeName: 'OperationFailed' });
+  type Svc = { retryDelayMs(attempt: number): number; retryTimer: NodeJS.Timeout | undefined };
+  let delay: jest.SpyInstance<number, [number]>;
+  beforeEach(() => {
+    delay = jest.spyOn(MigrationService.prototype as unknown as Svc, 'retryDelayMs').mockReturnValue(20);
+  });
+  afterEach(() => {
+    delay.mockRestore();
+  });
+  const timer = (b: Built) => (b.mig as unknown as Svc).retryTimer;
+
+  /** Boots the store ready with every pass settled, then makes the next `times` reads of `migrations` fail and counts the `connected` events from there. */
+  async function readyThenUnreadable(opts: BuildOpts, times: number): Promise<{ b: Built; find: jest.SpyInstance; connected: () => number }> {
+    const b = await build(opts);
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    delay.mockClear();
+    let connected = 0;
+    b.connection.on('connected', () => connected++);
+    const find = jest.spyOn(b.connection.model<MigrationDoc>(MIGRATION_MODEL), 'find');
+    for (let i = 0; i < times; i++) {
+      find.mockImplementationOnce(() => {
+        throw refused();
+      });
+    }
+    return { b, find, connected: () => connected };
+  }
+
+  it('tier 2: the first read of the records fails, a retry is armed, and it imports the lost store again with no second connected event', async () => {
+    const { b, connected } = await readyThenUnreadable({ text: JSON.stringify([{ key: 'a', value: 1 }]) }, 1);
+    const copy = migratedCopy(b);
+    await loseVolume(b);
+    await withMongoDown(b.app, async () => undefined);
+    await until(async () => (await row(b)) !== null && b.mig.isReady('timezone'), 8_000);
+    expect(delay).toHaveBeenCalledTimes(1);
+    expect(await entries(b)).toEqual([['a', 1]]);
+    expect(await row(b)).toMatchObject({ status: 'imported', from: copy });
+    expect(connected()).toBe(1);
+  });
+
+  it('tier 1: the first read of the records fails, a retry is armed, and it re-sends memory with no second connected event', async () => {
+    const { b, connected } = await readyThenUnreadable({ tier1: {} }, 1);
+    await loseVolume(b);
+    await withMongoDown(b.app, async () => undefined);
+    await until(async () => (await row(b)) !== null, 8_000);
+    expect(delay).toHaveBeenCalledTimes(1);
+    expect(await entries(b)).toEqual([
+      ['a', 1],
+      ['b', 2]
+    ]);
+    expect(await row(b)).toMatchObject({ status: 'restored' });
+    expect(connected()).toBe(1);
+  });
+
+  it('an outage error counts too: the connection never drops, so no connected event would bring the next read', async () => {
+    const { b, find } = await readyThenUnreadable({ text: JSON.stringify([{ key: 'a', value: 1 }]) }, 0);
+    find.mockImplementationOnce(() => {
+      throw new mongo.MongoServerError({ message: 'PrimarySteppedDown', code: 189, codeName: 'PrimarySteppedDown' });
+    });
+    await loseVolume(b);
+    await b.mig.run();
+    expect(delay).toHaveBeenCalledTimes(1);
+    await until(async () => (await row(b)) !== null, 8_000);
+    expect(await entries(b)).toEqual([['a', 1]]);
+  });
+
+  it('a second failed read waits longer, and a read that succeeds leaves no timer and starts the count again', async () => {
+    const { b, find } = await readyThenUnreadable({}, 2);
+    await b.mig.run();
+    await until(() => find.mock.calls.length >= 3, 8_000);
+    await b.mig.settled();
+    expect(delay.mock.calls.map(([attempt]) => attempt)).toEqual([0, 1]);
+    expect(timer(b)).toBeUndefined();
+    find.mockImplementationOnce(() => {
+      throw refused();
+    });
+    await b.mig.run();
+    expect(delay.mock.calls.map(([attempt]) => attempt)).toEqual([0, 1, 0]);
+  });
+
+  it('no record is missing when the retry reads them: no store is closed, imported or re-sent', async () => {
+    const onResync = jest.fn(async () => undefined);
+    const { b, find } = await readyThenUnreadable({ tier1: { onResync } }, 1);
+    const before = await row(b);
+    await b.mig.run();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    await until(() => find.mock.calls.length >= 2, 8_000);
+    await b.mig.settled();
+    expect(b.mig.isReady('timezone')).toBe(true);
+    expect(onResync).not.toHaveBeenCalled();
+    expect(b.write).toHaveBeenCalledTimes(1);
+    expect(b.loads()).toBe(1);
+    expect(await row(b)).toEqual(before);
+    expect(timer(b)).toBeUndefined();
+  });
+
+  it('an index build that ran out of time with every store ready is retried: no store carries that failure and the connection never dropped', async () => {
+    const { b } = await readyThenUnreadable({}, 0);
+    await b.fake.collection.dropIndex('key_1');
+    jest.spyOn(b.fake, 'createIndexes').mockRejectedValueOnce(new mongo.MongoOperationTimeoutError('Timed out during socket read'));
+    await b.mig.run();
+    expect(delay).toHaveBeenCalledTimes(1);
+    await until(async () => (await b.fake.collection.indexes()).some((i) => i.name === 'key_1'), 8_000);
+  });
+});
+
+/**
+ * #879: the general limit on every operation (`timeoutMS`) is for a request that somebody waits on. Building an index and importing a file may take longer on a
+ * healthy Mongo, so they carry a limit of their own — and whether that limit ARRIVES at the driver is what these cases ask, by making the general one shorter
+ * than the work. Mongoose drops an option it does not know without a word.
+ */
+describe('MigrationService work outlives the general operation limit', () => {
+  const GENERAL_MS = 1_000;
+  const SLOW_MS = 1_500;
+
+  /** Boots through a proxy that holds every `command` longer than the general limit allows, and returns once the boot's passes are done. */
+  async function bootSlow(commands: string[]): Promise<{ b: Built; proxy: MongoProxy; undo: () => Promise<void> }> {
+    const proxy = await mongoProxy(freshUrl());
+    for (const command of commands) proxy.slow(command, SLOW_MS);
+    const restoreLimit = setGeneralLimit(GENERAL_MS);
+    const undo = async (): Promise<void> => {
+      restoreLimit();
+      // The app before the proxy: closing a client whose server is already gone waits for nothing useful.
+      await Promise.all(apps.splice(0).map((a) => a.close()));
+      await proxy.close();
+    };
+    try {
+      const b = await build({ url: proxy.url, text: JSON.stringify([{ key: 'a', value: 1 }, { value: 'no key' }]) });
+      await b.connection.asPromise();
+      await b.mig.run();
+      return { b, proxy, undo };
+    } catch (err) {
+      await undo();
+      throw err;
+    }
+  }
+
+  it('the general limit does cut an ordinary operation off, so the cases below prove something', async () => {
+    const { b, proxy, undo } = await bootSlow([]);
+    try {
+      proxy.slow('find', SLOW_MS);
+      await expect(b.fake.findOne().lean().exec()).rejects.toBeInstanceOf(mongo.MongoOperationTimeoutError);
+    } finally {
+      await undo();
+    }
+  }, 30_000);
+
+  it.each([
+    ['creating a collection', 'create'],
+    ['an index build', 'createIndexes']
+  ])('%s that takes longer than the general limit finishes, and the store opens', async (_what, command) => {
+    const { b, proxy, undo } = await bootSlow([command]);
+    try {
+      expect(proxy.slowed(command)).toBeGreaterThan(0);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('index build failed'))).toEqual([]);
+      expect(b.mig.isReady('timezone')).toBe(true);
+      expect((await b.fake.collection.indexes()).map((i) => i.name)).toContain('key_1');
+    } finally {
+      await undo();
+    }
+  }, 60_000);
+
+  it('an import that takes longer than the general limit finishes, its unplaced rows included', async () => {
+    const { b, proxy, undo } = await bootSlow(['update', 'insert']);
+    try {
+      expect(proxy.slowed('update')).toBeGreaterThan(0);
+      expect(proxy.slowed('insert')).toBeGreaterThan(0);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('import did not finish'))).toEqual([]);
+      expect(b.mig.isReady('timezone')).toBe(true);
+      expect(await entries(b)).toEqual([['a', 1]]);
+      expect(await row(b)).toMatchObject({ status: 'imported', imported: 1, unplaced: 1 });
+      expect(await b.connection.model(UNPLACED_MODEL).countDocuments({ store: 'timezone' })).toBe(1);
+    } finally {
+      await undo();
+    }
+  }, 60_000);
+
+  it('a resend is handed the same longer limit', async () => {
+    const onResync = jest.fn(async (_timeoutMS?: number) => undefined);
+    const b = await build({ tier1: { onResync } });
+    await b.mig.whenReady('timezone');
+    await b.mig.run();
+    await loseVolume(b);
+    await b.mig.run();
+    expect(onResync).toHaveBeenCalledWith(MIGRATION_TIMEOUT_MS);
+    expect(MIGRATION_TIMEOUT_MS).toBe(60_000);
   });
 });
 

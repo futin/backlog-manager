@@ -438,21 +438,12 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     // Without a repository (a suite on a bare client) the marks are memory only and a flush has nothing to wait for.
     this.marks = new WriteThrough<JiraMentionMarkDoc>({
       key: (m) => m.key,
-      upsert: (items) => this.loggedMarks(() => repo?.upsertMarks(items) ?? Promise.resolve()),
+      upsert: (items, timeoutMS) => this.loggedMarks(() => repo?.upsertMarks(items, timeoutMS) ?? Promise.resolve()),
       remove: (keys) => this.loggedMarks(() => repo?.removeMarks(keys) ?? Promise.resolve())
     });
-    // The import's step 5 fills the maps from Mongo (and `resetStore` empties them) through these hooks; the poller is built before any module init.
-    repo?.bindMarks({ fill: (docs) => this.fillMarks(docs), clear: () => this.fillMarks([]), resync: () => this.resyncMarks() });
-  }
-
-  /**
-   * Mongo lost the marks while the server ran (`MigrationService.resendLost`): `prime([])` empties the write-through's snapshot of what Mongo holds, so every
-   * current mark is dirty again, and the flush resolves once all of them landed — or rejects, which the repair needs to see.
-   */
-  private async resyncMarks(): Promise<void> {
-    this.marks.prime([]);
-    this.syncMarks();
-    await this.marks.flush();
+    // The import's step 5 fills the maps from Mongo (and `resetStore` empties them) through these hooks; the poller is built before any module init. `resync` is
+    // Mongo losing the marks while the server ran (`MigrationService.resendLost`): every current mark goes again, and a failure rejects for the repair to see.
+    repo?.bindMarks({ fill: (docs) => this.fillMarks(docs), clear: () => this.fillMarks([]), resync: (timeoutMS) => this.marks.resend(this.markDocs(), timeoutMS) });
   }
 
   /** Replaces both mark maps with what Mongo holds and tells the write-through that is what it holds, so the first sync sends only what changes after. */

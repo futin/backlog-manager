@@ -309,6 +309,8 @@ export class ItemsWriteController {
    *
    * `planReview` must be a literal boolean, a 400 otherwise, for `review`'s reason: coercing `'false'` to truthy would add the hold somebody was trying to
    * lift, and coercing `'true'` the other way would leave an unreviewed plan looking approved.
+   *
+   * `ifBodyHash` (#884) is optional and a non-empty string or a 400: a blank one dropped as absent would skip the very check its caller asked for.
    */
   @Post('plan-review')
   async planReview(@Body() body: Unchecked<ItemPlanReviewRequest> | undefined): Promise<ItemPlanReviewResult> {
@@ -317,9 +319,10 @@ export class ItemsWriteController {
     const id = required(raw.id, 'id');
     if (typeof raw.planReview !== 'boolean') throw new HttpException({ error: 'planReview must be a boolean' }, 400);
     const planReview = raw.planReview;
+    const ifBodyHash = optional(raw.ifBodyHash, 'ifBodyHash');
 
     const w = writable(this.items.writerFor(project));
-    return answer(await w.writer.planReview(w.project, w.marker, { project, id, planReview }));
+    return answer(await w.writer.planReview(w.project, w.marker, { project, id, planReview, ifBodyHash }));
   }
 }
 

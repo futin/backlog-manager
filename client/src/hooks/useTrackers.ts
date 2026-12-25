@@ -58,7 +58,9 @@ export interface TrackersState {
   reload: () => void;
   /**
    * GitHub › Settings' one write (#17): `POST /api/trackers/sync`, then a refetch, so the picker shows the value the SERVER now reads rather than the one
-   * clicked. Resolves on every outcome and never throws — a refusal is a reading for the card, not an exception for its click handler.
+   * clicked. Resolves on every outcome and never throws — a refusal is a reading for the card, not an exception for its click handler. After a write the
+   * server took, and after one it never answered, it resolves only once that refetch has settled (#884), so a control disabled for the save's length is
+   * never judged against the value from before it.
    */
   saveInterval: (repo: string, interval: SyncInterval) => Promise<void>;
   /** The last refused `saveInterval` per repo — the answer's own `error`, shown as that repo's row hint — cleared by the next pick for that repo, or by a
@@ -151,9 +153,16 @@ export function useTrackers(): TrackersState {
   );
 
   /*
-   * Refetch on success, and ONLY on success: the refetch is what moves the pill, and a refusal must leave the old value selected with the reason beside it —
-   * a refetch there would clear the reason before anyone read it. `reload` is also what re-aims the schedule, which matters here: turning the last repo
-   * back on from `off` is the one moment a card with no timer needs one again.
+   * Refetch once the server took the write, and once it never answered — never after a refusal, which must leave the old value selected with the reason
+   * beside it and has nothing to find out. `reload` is also what re-aims the schedule, which matters here: turning the last repo back on from `off` is the
+   * one moment a card with no timer needs one again.
+   *
+   * A 2xx puts the saved interval into the held payload at once (#884). The server has confirmed it, so this is not the clicked value drawn on hope, and the
+   * next answer replaces the payload whole, so a server that kept something else still wins. Without it, a refetch that failed would leave the old interval
+   * drawn as current, and picking that old value again would be dropped as "no change" while the server ran the new one.
+   *
+   * No answer is not "no change" (#818's write deadline, `lib/http.ts`): the write may have landed. So the reason says that, and the refetch decides — one
+   * that shows the interval moved clears the reason in `onAnswer`, one that shows the old value keeps it.
    */
   const saveInterval = useCallback(
     async (repo: string, interval: SyncInterval): Promise<void> => {
@@ -167,11 +176,18 @@ export function useTrackers(): TrackersState {
       try {
         res = await sendJson('/api/trackers/sync', { repo, interval });
       } catch {
-        refuse('the server did not answer — nothing was changed');
+        refuse('the server did not answer — the change may or may not be saved');
+        await reload();
         return;
       }
       if (res.ok) {
-        reload();
+        if (mounted.current) {
+          setState((prev) => ({
+            ...prev,
+            data: prev.data && { ...prev.data, projects: prev.data.projects.map((p) => (p.repo === repo ? { ...p, interval } : p)) }
+          }));
+        }
+        await reload();
         return;
       }
       const body: unknown = await res.json().catch(() => null);

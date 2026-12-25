@@ -5,7 +5,7 @@ import { useBoard } from '../../hooks/useBoard';
 import { useTicks } from '../../hooks/useTicks';
 import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
-import { useNow } from '../../hooks/useNow';
+import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
 import { machineLabelByHost, remoteHostsOf } from '../../lib/dashboards';
 import { startingOnForItem } from '../../lib/remote-starting';
 import { hasTracker, queuedReading, remoteBadge, syncOffReason, trackerLine } from '../../lib/tracker';
@@ -341,11 +341,11 @@ export default function BoardView({ source }: { source: SourceSection }) {
      see its own comment for why that is not just an ordering convenience. */
   const matched = all.filter(matches);
 
-  /* One clock for the whole board, and only while something needs one. A live
-     card's elapsed reading is the only thing here that goes stale with no event
+  /* One clock for the whole board, a minute's only while something needs one. A live
+     card's elapsed reading is the only thing here that goes stale by the minute with no event
      at all — `20m` is wrong sixty seconds later whether or not anyone touches
      the tab, and the item fetches only refresh on mount and focus. Gated on the
-     rendered items so a board with nothing live installs no interval; passed
+     rendered items so a board with nothing live wakes once an hour; passed
      down as a value so the cards stay pure and their tests never have to fake a
      timer.
 
@@ -389,7 +389,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
      poll-age lines left for the shell's tracker chip (the tracker strip spec,
      §6), and this arm stays anyway: the modal's age is still read off `now`. */
   const tracked = hasTracker(projects);
-  const now = useNow(hasLive || tracked, tracked ? 5_000 : 60_000);
+  /* Neither reason leaves the slow clock, never a stopped one: the staleness split below ages on every board, and a Files board with nothing live used to
+     judge it by the instant the tab was opened (#884). */
+  const now = useNow(true, tracked ? 5_000 : hasLive ? 60_000 : SLOW_CLOCK_MS);
 
   /* Task 5: the Board/Archive split. Everything the toolbar matched, minus the
      open refactors, ideas and bugs nobody has touched inside the window — those
