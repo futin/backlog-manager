@@ -123,7 +123,8 @@ paths: ["server/src/tracker/**"]
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. **The Jira board caches are the second**
   (`JiraPollerService`, `server/src/jira/poller.service.ts`): in memory, one `JiraBoardCache` per board, lost on restart, replaced whole by a sweep or not at
   all — a whole-board failure keeps the last good list and its `polledAt` — and that `polledAt` rides on every board in `GET /api/jira` and on `GET
-  /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached. **The PR cache is
+  /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached, save the prompt
+  preview's minute-old ticket (`jira.md`). **The PR cache is
   the third** (`PullRequestsService`, `server/src/tracker/pulls.service.ts`): in memory, per DISTINCT repo, lost on restart, and ON DEMAND — no timer, interval
   or sweep; a read happens only inside `GET /api/prs` (or the hub's `prs` tile, same `list()`), a write's re-read or `readOne` (the resolve route's one-PR read, spliced like a re-read) — served while younger than `PR_TTL_MS` (60 s), with one in-flight read per repo
   shared by concurrent callers. `polledAt` moves on a successful read only; a failure keeps the last rows and sets `access`/`detail` from `failureVerdict`.

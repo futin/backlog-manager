@@ -589,6 +589,22 @@ describe('the branch choice', () => {
   });
 });
 
+describe('a dispatch after a preview (#882)', () => {
+  it('reads the ticket fresh, though the preview before it was answered from one read', async () => {
+    await build();
+    const sent = stubDashboard();
+    const query = new URLSearchParams({ key: 'PAY-1', action: 'context', repo: REPO, mode: 'none' });
+    const preview = () => request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200);
+    const reads = () => fake.calls.filter((c) => c.method === 'GET' && c.url.includes('/issue/PAY-1?')).length;
+    await preview();
+    await preview();
+    expect(reads()).toBe(1);
+    await post({ ...BODY, ...NONE, action: 'context', assign: false, transitionId: null }).expect(200);
+    expect(sent.spawns).toHaveLength(1);
+    expect(reads()).toBe(2);
+  });
+});
+
 describe('Start', () => {
   it('assign → transition → spawn, in that order, then the key is live and confirmed', async () => {
     await build();

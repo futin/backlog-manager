@@ -103,7 +103,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira/issue/:key/transitions` | `JiraIssueTransitions` `{ key, status, transitions }`, read fresh in ONE Jira call (`issue/{key}?fields=status&expand=transitions`) — the board drag's read; 400 bad key, 503, then the detail's failure mapping |
 | `GET /api/jira/search?q=`         | ≤ 20 issues for the roots picker; `q` required (400), trimmed, blank → `[]` with no call, over 100 characters → 400            |
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
-| `GET /api/jira/statuses?board=`   | `{ statuses: { name, category }[] }` — the Status filter's catalogue: `project/{key}/statuses` for every project the board's cached issues and roots name (≤ 10), limited to the issue types on the board (all while it holds none), each project cached in memory for an hour (`JIRA_STATUSES_TTL_MS`), a project's 403/404 kept as empty; 404 `unknown board` for a missing, malformed or unknown id |
+| `GET /api/jira/statuses?board=`   | `{ statuses: { name, category }[] }` — the Status filter's catalogue: `project/{key}/statuses` for every project the board's cached issues and roots name (≤ 10), limited to the issue types on the board (all while it holds none), each project cached in memory for an hour (`JIRA_STATUSES_TTL_MS`), a project's 403/404 kept as empty, and reads at once sharing one Jira call per project; 404 `unknown board` for a missing, malformed or unknown id |
 | `GET /api/jira/jql/check?jql=`    | `{ ok: true, count }` or `{ ok: false, message }` (Jira rejected it — still a 200); `jql` required, over 2 000 characters → 400  |
 | `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half&mrUrl&mrSource&mrTarget` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` for `action=review`, the iid a string here; a skill takes the five `mrProject`, `mrIid`, `mrUrl`, `mrSource`, `mrTarget` and no `half`). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or skill:<id>`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, for a skill 400 `half is the review bot's only` and, when any `mr*` key is sent, 400 `mr must be { project, iid, url, source, target }`, for `action=reply` 400 `a reply takes mode none, no assign, no transition and no edited prompt` (`REPLY_SHAPE_ERROR`, when the branch fields are wider than mode `none`), the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503 (not configured, or `database unavailable`), 400 `unknown skill <id>` and a skill's group/MR pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`), the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path) — for `action=reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`) — the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
 | `GET /api/jira/refs?repo&key`     | `JiraRepoRefs` for one mapped repo, as of its last fetch. 400 `repo is required`, 400 `invalid issue key` (`key` is optional), 503 (not configured, or `database unavailable`), 400 `<repo> is not mapped`; an unreadable repo is a 200 with `available: false` and its reason |
@@ -262,9 +262,21 @@ re-created under the same id starts cold.
 
 **The cache.** `Map<boardId, { issues, polledAt, truncated, failures }>`, in memory, lost on restart; a board removed from the settings is pruned on the next
 sweep, unless they are unreadable. Since phase 3 the one other thing that changes a cache between sweeps is an issue write's splice — one issue replaced in
-place, `polledAt` unmoved — and the sweep that follows keeps the newer copy (above). The issue detail, the roots search, the project list and the JQL check are fresh reads, never cached. The Jira board
+place, `polledAt` unmoved — and the sweep that follows keeps the newer copy (above). The issue detail, the roots search, the project list and the JQL check are
+fresh reads, never cached — with one reader of an older detail, the prompt preview (below). The Jira board
 caches are the second cache in this server whose age is a rendered value; that widened rule's mechanism stays in `.claude/rules/tracker.md` beside the
 tracker cache's, which this doc points to rather than restates.
+
+**The two reads that are shared (#882).** Neither has a rendered age, and both live in `JiraPollerService`'s memory only.
+
+- _A project's statuses._ Opening a board asks for its catalogue twice, the second time when the first `polledAt` lands. `boardStatuses` keeps the read that is
+  out per project, and a second call waits for it instead of asking Jira again. The answer and the failure are both shared; the entry goes when the read
+  settles, so the next call after a failure asks again. The hour-long store is unchanged.
+- _A preview's ticket._ `issueDetail` always asks Jira and leaves its last good answer behind, per ticket, for `JIRA_PREVIEW_TTL_MS` (60 s) and at most
+  `JIRA_PREVIEW_CAP` (20) tickets, oldest out. Only `GET /api/jira/prompt` reads it (`issueDetailForPreview`), and it also joins a read of the ticket that is
+  already out. `GET /api/jira/issue/:key` and the dispatch never do: what a person opens and what a session is started on are read fresh. An assign, a move or
+  a reply through this app drops the ticket's entry whatever Jira answered, because a write that got no answer may have landed, and a read begun before the
+  write is not remembered after it. A failure is never remembered. A remembered ticket is served inside a 429 window too, since it sends nothing.
 
 ## Mentions (Jira mentions phase 1, [spec](../superpowers/specs/2026-11-16-jira-mentions-design.md))
 
@@ -528,7 +540,8 @@ reply or skill:<id>` (the route's own spelling — `dispatch-jira` says `{ skill
 `review` `mr must be { project, iid }` then `half must be request, fix or trigger`, for a skill `half is the review bot's only` then, once any `mr*` key is
 sent, `mr must be { project, iid, url, source, target }`, for `reply` `a reply takes mode none, no assign, no transition and no edited prompt`
 (`REPLY_SHAPE_ERROR`); the branch choice's 400s; 503 not configured; 503 `database unavailable` for unreadable Jira settings; 400 `unknown skill <id>`, then a skill's group/MR
-pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`); the issue read through §8's mapping; 400 `<repo> is not
+pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`); the issue read through §8's mapping (the one route that may
+answer from a ticket up to a minute old, [the two reads that are shared](#the-poller)); 400 `<repo> is not
 mapped to <PROJECT>` — for `reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`); the refs' 409s; 400 `prompt too long`. The
 `mr` and `half` 400s only shape the query and ask GitLab nothing (the dispatch is what checks the MR against the cache). The repo is normalised as
 `parseReposWrite` stored it (`~` expanded, one trailing slash dropped).
@@ -787,9 +800,10 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   Continue, while either switch is on, a Target field (`the repository's default` when empty), seeded from the repo's default base: the branch the work lands
   in, so it names the base the review diffs against as well as the MR's target (#567). The choice rides both the preview (`fetchJiraPrompt`) and Start
   (`branchDispatchFields`).
-  Typing waits (final review, I1): every preview is an issue read (three Jira calls) and a refs read, so an edit inside one mode is asked about only once it has
-  stood still for `PREVIEW_SETTLE_MS` (350 ms), while the first ready choice, an action change and a mode switch go at once. Until the preview for the CURRENT
-  choice has landed, Start and Copy prompt are disabled (`the prompt has not loaded`), so Start never sends a choice other than the one previewed.
+  Typing waits (final review, I1): every preview is a refs read, and an issue read (three Jira calls) unless the server remembers the ticket (#882), so an edit
+  inside one mode is asked about only once it has stood still for `PREVIEW_SETTLE_MS` (350 ms), while the first ready choice, an
+  action change and a mode switch go at once. Until the preview for the CURRENT choice has landed, Start and Copy prompt are disabled (`the prompt has not
+  loaded`), so Start never sends a choice other than the one previewed.
 - **The card's worktree chip.** `JiraBoardView` reads `GET /api/jira/worktrees` once on mount and again only when the SET of live keys changes — not a poller —
   and `ticketWorktrees(key, payload)` picks the trees on a branch that carries the key, never a repo's own tree. One tree draws its branch name, more draw `N
   worktrees`; a failed read draws nothing. A Start's own tree is cut later, by the session, so its chip appears on the next change of live keys or a remount.

@@ -535,6 +535,104 @@ describe('the check line', () => {
   });
 });
 
+/*
+  #882: a search or a check nobody waits for any more is ABORTED, not left to finish into a guard. `hang` is a request that settles the way a browser's does
+  once its signal fires — it rejects with an `AbortError` — so a case sees both halves: the signal went off, and the rejection it causes says nothing on screen.
+*/
+describe('#882: a request the sheet no longer needs is aborted', () => {
+  const hang = (): Promise<Response> =>
+    new Promise((_resolve, reject) => {
+      const signal = sent[sent.length - 1].init?.signal;
+      signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+    });
+  const signalOf = (url: string): AbortSignal | null | undefined => sent.find((s) => s.url === url)?.init?.signal;
+  const tick = (ms: number): Promise<void> =>
+    act(async () => {
+      jest.advanceTimersByTime(ms);
+    });
+
+  async function openSheet(): Promise<HTMLElement> {
+    await renderSetup();
+    const dialog = await openNew();
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ Custom JQL' }));
+    jest.useFakeTimers();
+    return dialog;
+  }
+  const typeSearch = (value: string): boolean => fireEvent.change(screen.getByRole('textbox', { name: 'Search issues' }), { target: { value } });
+  const typeJql = (value: string): boolean => fireEvent.change(screen.getByRole('textbox', { name: 'JQL' }), { target: { value } });
+
+  it('a changed search aborts the one that is out, says nothing about it, and draws the newest answer', async () => {
+    searchAnswer = (q) => (q === 'pay' ? hang() : answer([issue('PAY-2', 'Payouts')]));
+    const dialog = await openSheet();
+    typeSearch('pay');
+    await tick(500);
+    expect(signalOf('/api/jira/search?q=pay')?.aborted).toBe(false);
+
+    typeSearch('payo');
+    // Flush the rejection the abort caused, still inside the new text's debounce: nothing may have been drawn for it.
+    await tick(1);
+    expect(signalOf('/api/jira/search?q=pay')?.aborted).toBe(true);
+    expect(dialog.querySelector('.jira-sheet-error')).toBeNull();
+
+    await tick(500);
+    const matches = screen.getByRole('dialog', { name: 'Matches' });
+    expect(within(matches).getAllByRole('button').map((b) => b.textContent)).toEqual([expect.stringContaining('PAY-2')]);
+    expect(signalOf('/api/jira/search?q=payo')?.aborted).toBe(false);
+  });
+
+  it('a cleared search field aborts the one that is out', async () => {
+    searchAnswer = hang;
+    const dialog = await openSheet();
+    typeSearch('pay');
+    await tick(500);
+    typeSearch('');
+    await tick(1);
+    expect(signalOf('/api/jira/search?q=pay')?.aborted).toBe(true);
+    expect(dialog.querySelector('.jira-sheet-error')).toBeNull();
+  });
+
+  it('a changed JQL aborts the check that is out, which leaves the line at `checking…` and shows no error, and the newest answer is drawn', async () => {
+    checkAnswer = (jql) => (jql === 'pro' ? hang() : answer({ ok: true, count: 2 }));
+    const dialog = await openSheet();
+    typeJql('pro');
+    await tick(500);
+    expect(signalOf('/api/jira/jql/check?jql=pro')?.aborted).toBe(false);
+
+    typeJql('project = PAY');
+    await tick(1);
+    expect(signalOf('/api/jira/jql/check?jql=pro')?.aborted).toBe(true);
+    expect(dialog.querySelector('.jira-sheet-check')).toHaveTextContent('checking…');
+    expect(dialog.querySelector('.jira-sheet-check.bad')).toBeNull();
+
+    await tick(500);
+    expect(dialog.querySelector('.jira-sheet-check')).toHaveTextContent('2 issues match');
+  });
+
+  it('a removed query row aborts its check', async () => {
+    checkAnswer = hang;
+    const dialog = await openSheet();
+    typeJql('pro');
+    await tick(500);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove query Custom query' }));
+    await tick(1);
+    expect(signalOf('/api/jira/jql/check?jql=pro')?.aborted).toBe(true);
+  });
+
+  it('closing the sheet aborts both the search and the JQL check that are out', async () => {
+    searchAnswer = hang;
+    checkAnswer = hang;
+    const dialog = await openSheet();
+    typeSearch('pay');
+    typeJql('pro');
+    await tick(500);
+    expect([signalOf('/api/jira/search?q=pay')?.aborted, signalOf('/api/jira/jql/check?jql=pro')?.aborted]).toEqual([false, false]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await tick(1);
+    expect(screen.queryByRole('dialog', { name: 'New board' })).toBeNull();
+    expect([signalOf('/api/jira/search?q=pay')?.aborted, signalOf('/api/jira/jql/check?jql=pro')?.aborted]).toEqual([true, true]);
+  });
+});
+
 describe('the board sheet — edit, save, delete', () => {
   it('Save POSTs the board as JSON with its id, and the stored query ids on the rows that came from it', async () => {
     await renderSetup();

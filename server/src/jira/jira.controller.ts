@@ -34,10 +34,10 @@ import { unwrapJira } from './unwrap.util';
 
 /**
  * The ten read routes under `/api/jira` (Jira phase 1, phase 5's `/prompt`, the repo/branch work's `/refs` and `/worktrees`, and the sessions page's `/sessions`; spec §5, errors per §8).
- * Every one answers from the poller's cache or status, or from ONE fresh read the
- * poller performs for it — never from a call this file makes, so the 429 window, the boot's missing `cloudId` and the 401 bookkeeping have one home
- * (`JiraPollerService.gate` / `routeFailed`) and a route cannot forget them. There is no POST here: the board and repository writes live in
- * `jira-write.controller.ts` (phase 2), and the dispatch route is `AgentsModule`'s (phase 5).
+ * Every one answers from the poller's cache or status, or from ONE fresh read the poller performs for it (`/prompt` and `/statuses` may reuse the last one) —
+ * never from a call this file makes, so the 429 window, the boot's missing `cloudId` and the 401 bookkeeping have one home (`JiraPollerService.gate` /
+ * `routeFailed`) and a route cannot forget them. There is no POST here: the board and repository writes live in `jira-write.controller.ts` (phase 2), and the
+ * dispatch route is `AgentsModule`'s (phase 5).
  *
  * The order inside every method is the same, and it is part of the contract: validate the parameter (400, or 404 for a board id that cannot be one of
  * ours), THEN refuse when Jira is not configured (503), THEN ask the poller. A malformed request is wrong whatever the environment, so it must not read as
@@ -228,6 +228,9 @@ export class JiraController {
    * are read only for a mode that names a branch, after the mapping check, so a repo that is not this project's is never handed to git; the repo's stored base
    * is looked up as `/refs` looks it up.
    *
+   * The issue read is the one in this file that may be up to a minute old (`issueDetailForPreview`, #882): the sheet asks for a preview per action and per
+   * settled edit, and the text takes only the key, its URL and the project. `GET issue/:key` and the dispatch still read fresh.
+   *
    * The mapping is keyed by the detail's `project.key`, not the key's prefix: the detail is read anyway, and it is what Jira says the project is. The repo is
    * normalised exactly as `parseReposWrite` stored it (`~` expanded, one trailing slash dropped), so a path typed either way finds its entry, while the
    * sentence quotes the repo AS SENT — the caller recognises its own spelling. A repo that cannot be normalised matches nothing; it is the same 400, not a
@@ -288,7 +291,7 @@ export class JiraController {
     const config = await this.config.read();
     const composeAction: JiraComposeAction =
       review !== null ? { kind: 'review', half: review.half, mr: review.mr } : resolveJiraActionOrThrow(action, config.skills, skillMr);
-    const detail = unwrapJira(await this.poller.issueDetail(key));
+    const detail = unwrapJira(await this.poller.issueDetailForPreview(key));
     // A reply's repo may be mapped to ANY project (most mentioned tickets live in unmapped ones) — the dispatch's rule through the same helper. No open-mention
     // gate here: the preview only reads, and the dispatch is what refuses a key with nothing to answer.
     let normalised: string | null;
