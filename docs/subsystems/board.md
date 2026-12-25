@@ -178,11 +178,12 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    render, never stored resolved). The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
 3. **Modes.** Six pickers — permission mode, model, effort, merge mode, question mode, base branch. Four of the six seed from Settings: model and effort off the
    same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge and question mode off the two orchestrator defaults. The other two
-   deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the dashboard
-   reports. **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
+   deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked
+   machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
    names one experiment's branch, so a stored one would outlive that experiment and silently send a later run onto a stale feature branch. Its options come from
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
-   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check`, and, for a non-`main` base, a note
+   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when no settings file allows every git merge
+   command the run uses, and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
    before any run and so before any base exists, calls the same function with `null` and gets `Merge into the base branch`; `null` there means "no base is
@@ -193,10 +194,11 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
 
 **Run on, when more than one machine can take the launch.** `components/ui/RunOn.tsx` draws one toggle card per machine at the top of both the launch sheet and
 Orchestrate step 3, and nothing below two machines, so a files project or a setup with no remote is the sheet it always was. A machine the server did not offer
-is drawn disabled with its reason in the card. `useRunOn(project)` owns the state: one `GET /api/dashboards/offers?project=` per sheet open (`useOffers`), the
+is drawn disabled with its reason in the card. `useRunOn(project, homeCeiling)` owns the state: one `GET /api/dashboards/offers?project=` per sheet open (`useOffers`), the
 pick held as `null` until a person clicks and otherwise derived from the offers (`defaultMachine` — the suggestion, else the first offered, else home), so a
 sheet that opens before the answer lands is on home and moves to the suggestion when it arrives, and a person who has already clicked is never moved. A remote
-pick LOCKS Finish and Merge mode to `pr` (the controls read as PR with the reason beside them) and narrows model and effort to the machine's lists, each select
+pick LOCKS Finish and Merge mode to `pr` (the controls read as PR with the reason beside them) and narrows model and effort to the machine's lists and the
+permission mode to that machine's `maxPermission` (none named reads as `plan`; the pick itself is kept, so going back to home restores it, #884), each select
 keeping its "default" option first; a narrowed-away model or effort shows the Settings default (or the first listed) and switching back to home restores the
 Settings default — not the person's pre-lock pick — while Finish and Merge are derived and come back for free. `''`, the "default", is never narrowed: it goes
 out as no key on every machine, and the server fills a remote's model from that machine's list and sends no effort at all (final-review I4). The button reads
@@ -205,6 +207,10 @@ to show is home, with a warning note (`OFFERS_FAILED_TEXT`), because blocking a 
 path depend on them. The launched panel's link goes to the machine the launch was sent to, recorded at the send: home (a second entry of this machine included)
 through Settings' `linkBase` as `open in dashboard ↗`, a remote through its offer's `url` as `open in <label>'s dashboard ↗`, and a remote with no `url` shows
 the session id and no link (#849). Jira's launch sheet has no picker: its Start stays home-only ([jira.md](jira.md)).
+
+The item modal reads its body again whenever the item's `updated` moves (`useItemBody`, #884), keeping the text on screen until the new one lands: a different
+text draws `the plan changed while this was open`, and a failed re-read keeps the old text under a line saying it may be out of date. Nothing retries a failed
+read while the item stays still, so both failures, that one and a first read with no text to show, draw `Read again`.
 
 Both sheets, the item modal and the other overlays are on the Escape stack (`useDialogEscape`, called by `Modal` and `FormSheet`, and by `ReleasesDrawer` itself
 since its shell is ui-kit's, #298); `ui/Confirm` (bug-53), `ui/Popover` and the Jira Skills card's inline editor join it while drawn without being dialogs. The
@@ -216,7 +222,8 @@ full list, the ranking and the reasons are [the rule file](../../.claude/rules/b
 An open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings → General → Board → Archive after`) leaves it for
 Archive on its own. "Touched" is the `updated:` stamp every `start`/`stop` writes, falling back to the last commit that touched the item file, and to `created`
 only when git can answer neither — that middle rung is there because a groom session which edits an item through the editor rather than through the CLI leaves
-the frontmatter silent.
+the frontmatter silent. The window is judged against a clock that ticks at least hourly and on window focus (`SLOW_CLOCK_MS`, `hooks/useNow.ts`), so a tab left
+open for days still ages its items (#884).
 
 So the first load after upgrading moves genuinely old, never-touched items off the Board. Nothing is lost: grooming one refreshes the stamp and it is back at
 the next load. Two things outrank the arithmetic outright — an item a skill session is working right now, and an item a live orchestrator run has claimed —
@@ -355,7 +362,10 @@ connected by committing `backlog/source.json`, so what the card offers instead o
 copyable text, with the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its two
 links, `GitHub › Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`), each drawn only while the section it opens is
 drawn — GitHub's while the rail's projects answer draws its row (`useProjectsContext().drawn`, not the tracker counts, a separate fetch that can be out of step
-with it), Jira's while configured.
+with it), Jira's while configured. An empty list is not always none, so `serviceWord` takes the reason one may be unread (#884): the Jira pill says `settings
+unreadable` while `configUnreadable` is set, with the reason in the row's hint in place of `0 boards`, and the GitHub pill `marker unreadable` when no GitHub
+repo is known but some project's `backlog/source.json` cannot be read. An unreadable registry is a 503, so GitHub's row is `unavailable` then. GitLab's pill
+reads its server's `state` and counts nothing.
 
 **Dashboards** is the one page that writes the machine list (`DashboardsPage`, drawn to `.claude/DESIGN.md` §8.6): the Suggest card, then `DashboardsList`
 beside `DashboardDetail`, folding to one column at 1100 px. The detail also states, for a remote, its Board and the `BM_MACHINE_NAME` a claim's `host` must
@@ -395,7 +405,8 @@ since the source-sections change it lives on **GitHub › Settings** (`GithubSet
 or some repo's checks. It is a host card on a page outside Settings, which the scope rule allows: the control governs one source, so it lives in that source's
 section ([invariants.md](invariants.md#a-sources-own-settings-page-may-hold-a-host-card)). The interval is how often THIS machine asks GitHub, so it is the
 machine's, in the database's `trackerSync` collection. `useTrackers().saveInterval` posts `POST /api/trackers/sync` and refetches, so the pill shows the
-server's value, never the one clicked; a refusal (turning a repo off under a live or paused run) keeps the old value selected and puts the server's sentence in
+server's value, never the one clicked: a 2xx puts the saved interval in the held payload, the refetch replaces it, and the pill is disabled until that refetch
+has settled (#884). A write with no answer says `the server did not answer — the change may or may not be saved` and refetches too, so the next read decides. A refusal (turning a repo off under a live or paused run) keeps the old value selected and puts the server's sentence in
 the row's hint until the next pick for that repo or a read in which its interval has moved — not any read, which would wipe it within a second. Two checkouts of
 one repo are one key, so both rows move.
 
@@ -440,7 +451,7 @@ The `Orchestrator plugins` card (`HeadlessPluginsGroup`, #625), Runs › Setting
 plugins in orchestrator sessions` switch, the kept plugins as chips (`backlog-manager` first and locked, since the tool keeps it whatever the list says) and an
 add field checked against `HEADLESS_PLUGIN_SHAPE` before anything is sent. It reads and writes `settings/headless.json` through `GET`/`POST
 /api/settings/headless` (`useHeadlessSetting`); unlike the Reviewer it keeps no optimistic copy — its controls are disabled while a save is out, so one POST is
-in flight at most and the card always shows the server's answer. An `unreadable` answer disables every control and names the file, because the server refuses to
+in flight at most and the card always shows the server's answer. An `unreadable` answer disables every control and draws the server's `error` (`<file>: <reason>`, `BM_HEADLESS_FILE`'s path when set), because the server refuses to
 write over it (409).
 
 Settings writes to the server in seven places: GitHub › Settings' sync picker (#17), the `Backlog tick` card, the `Time zone` card (#241), the `Reviewer` card
@@ -462,7 +473,8 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   whole tracker, so it is drawn once — in the strip above the well (`.topstrip`), or, below 700 px where the strip does not exist, in the phone bar through
   `SideRail`'s `chipSlot`; `App` builds the one element and hands it to exactly one of the two homes. It is drawn only while `hasTracker` finds a github row in
   `/api/trackers`. Tone is `serviceTone` (grey while no sync-on repo has been polled, amber while one is `rate-limited` or polled more than twice its interval
-  ago, red when `githubDown`, green on time); its accessible name is `GitHub: on time|late|down`, no age. Clicking opens `TrackerPopover` (`ui/Popover`): `Sync
+  ago, red when `githubDown`, green on time); its accessible name is `GitHub: on time|late|down`, or for a grey pill `sync off` (every repo off) or
+  `not polled yet` (`serviceWord`, #884), no age. Clicking opens `TrackerPopover` (`ui/Popover`): `Sync
   now` (`POST /api/github/sweep`), a per-repo sync icon (`POST /api/github/sweep { repo }`), each repo's `polled 12 s ago` line and access sentence, or the
   `BM_GITHUB_TOKEN` note when no token is set. A row the server's running sweep still owes (`row.syncing`) reads `syncing…`, and while any does `Sync now` and
   every icon are disabled with the title `a sync is running` and `useTrackers` re-reads at its one-second floor, so the sweep lands row by row. Each repo runs
@@ -586,7 +598,10 @@ follows:
 **A plan that awaits review is something to act on, on the card and in the modal** (#367). Given `onReview` (`ItemCard` passes its own `onOpen`),
 `DispatchButton` draws `Review plan` in place of the disabled chip when the plan-review rung speaks alone, and a click opens the item; the modal's own chip
 stays the disabled one. Under it the modal draws `PlanApprove`: on a tracker item a confirm-gated `Approve plan` posting `planReview: false` to `POST
-/api/items/plan-review` (`approvePlan`) and then re-reading (`onApproved`); on a files item no request, only a `Copy prompt` (`planApprovePrompt`), because the
+/api/items/plan-review` (`approvePlan`) with the hash of the body on screen as `ifBodyHash`, so a plan edited since is refused (#884), and then re-reading
+(`onApproved`). The board never approves a body it has not shown: with no hash — the read is out, it failed, or the answer named none — the chip is disabled
+over a sentence that says why and names the way on (`Read again`, or `backlog.mjs plan-review '<id>' off`), until a read brings one. On a files item no request,
+only a `Copy prompt` (`planApprovePrompt`), because the
 board never writes item files. So the modal reflects the approval, `BoardView` hands it the FRESH item — found in the payload by project and id during render,
 the click's snapshot only when the payload no longer has it — never an effect that calls `setOpen`; `ArchiveView` derives its open item the same way (#350),
 both through `freshOpenItem` (`client/src/lib/item-surface.ts`, #739). The band adds `PlanReviewChip`: `N plans awaiting review`, with the tick's `--max-plans`
@@ -697,7 +712,7 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `lib/newest-read-poll.ts` and `hooks/useNewestReadPoll.ts` (#822) — the scheduling `useTrackers`, `useJira` and `useJiraMentions` share: reads that may
   overlap, a sequence number per read so only the newest writes, one timer aimed by the delay each answer's (or failure's) handler returns, `null` for none,
   the #758 deadline, the hidden-tab park with `wake()` on `visibilitychange`, the window-focus refetch, an `enabled` gate (the mentions provider's) and
-  `supersede(delay)` for a write's answer that replaces the data and retires older reads. Each hook keeps its read, payload guard, state and `nextDelay`.
+  `supersede(delay)` for a write's answer that replaces the data and retires older reads. `reload()` resolves once the newest read's answer is written (#884). Each hook keeps its read, payload guard, state and `nextDelay`.
 - `hooks/useJira.ts` and `hooks/useJiraBoard.ts` (Jira phase 2) — the shell's one `GET /api/jira` instance, provided by `JiraProvider`
   (`hooks/JiraContext.tsx`) on `useTrackers`' shape, and the Jira Board page's issue list on `useCoalescedFetch`; both are described in
   [jira.md](jira.md#the-client-phase-2-the-modals-controls-phase-3).

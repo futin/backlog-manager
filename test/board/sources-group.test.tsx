@@ -369,9 +369,39 @@ describe('the status pills', () => {
     expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['down', 'red']);
   });
 
-  it('draws GitHub grey before any repo has been polled', async () => {
+  it('draws GitHub grey `not polled yet` before any repo has been polled', async () => {
     await renderCard();
-    expect(toneOf('GitHub')).toBe('grey');
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['not polled yet', 'grey']);
+  });
+
+  // A repo polled an hour ago and then switched off was reported as never polled (#884).
+  it('says `sync off` when every repo or board is off, and `nothing connected` with none', async () => {
+    const polledAt = new Date(Date.now() - 3_600_000).toISOString();
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [{ ...jiraBoard('b_00000001'), interval: 'off', polledAt }] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['sync off', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['sync off', 'grey']);
+    cleanup();
+
+    payload = { platforms: [TOKEN], projects: [beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['nothing connected', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['nothing connected', 'grey']);
+    cleanup();
+
+    // One of each, so a pill that read the other service's list would show it.
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), pillOf('Jira')]).toEqual(['sync off', 'nothing connected']);
+  });
+
+  // An empty list that means "could not be read" is not one that means "none".
+  it('says what could not be read when the list is empty for that reason', async () => {
+    payload = { platforms: [TOKEN], projects: [gamma, beta] };
+    await renderCard(jiraStatus({ boards: [], configUnreadable: 'database unavailable' }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['marker unreadable', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['settings unreadable', 'grey']);
+    expect(linesOf('Jira')).toEqual(['configured · acme.atlassian.net · settings cannot be read — database unavailable']);
   });
 
   it('draws Jira green when configured and polled, grey `not configured` otherwise', async () => {

@@ -432,7 +432,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   presses in one tick share one sweep. It waits for that sweep and the mentions check behind it at most `JIRA_SAVE_SWEEP_WAIT_MS` and then answers the status as
   it stands, the sweep running on — so a Jira that stalls between requests never holds the press open (#586).
 - **The chip and the Sources card's Jira row.** `JiraChip` (`components/JiraChip.tsx`) sits beside `TrackerChip` in the one home `App` picks with `useNarrow` —
-  the strip at desktop width, the rail bar's `chipSlot` below 700 px — and wears its `.tracker-chip*` classes; it draws only while configured. Its popover is a
+  the strip at desktop width, the rail bar's `chipSlot` below 700 px — and wears its `.tracker-chip*` classes; it draws only while configured. While
+  `configUnreadable` is set its name is `Jira: settings unreadable` and the popover says why, as the empty board list proves nothing then (#884). Its popover is a
   330 px `Popover` with a `Sync now` head button (`POST /api/jira/sweep`, site-wide — a spec §5 deviation from the per-board sweep), a `Jira setup ↗` link and a
   `Calls` figure; each board's row carries its `polled … · every …` line (`polledPhrase`, built inline in `JiraChip`) and a sync icon that posts
   `POST /api/jira/boards/sweep`, and the row for the board or Mentions page on screen is marked (`data-here`). The in-flight set and each board's last refusal

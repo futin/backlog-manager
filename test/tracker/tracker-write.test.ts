@@ -17,7 +17,7 @@ import { FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
-import { CLAIM_STALE_MS } from '../../shared/types';
+import { BODY_HASH_HEADER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
 
 /**
@@ -906,6 +906,58 @@ describe('plan-review', () => {
     const noId = await post('plan-review', { project: trackerPath, planReview: true }).expect(400);
     expect(noId.body.error).toMatch(/id/);
     expect(gh.calls).toEqual([]);
+  });
+
+  // #884: an approval says WHICH text was read, so one given over an older plan does not lift the hold on a newer one.
+  describe('ifBodyHash', () => {
+    const held = { labels: [{ name: 'type:bug' }, { name: 'plan-review' }], body: 'the new plan' };
+
+    it('is a 409 when the issue no longer has the body that was read, and the label stays', async () => {
+      gh.issue(held);
+      await sync();
+      const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the old plan') }).expect(409);
+      expect(res.body.error).toBe('#31 changed since you read it');
+      expect(gh.matching('/labels/plan-review', 'DELETE')).toHaveLength(0);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toContain('plan-review');
+    });
+
+    it('judges a FRESH read, not the cache: an edit made since the last poll is refused too', async () => {
+      gh.issue({ ...held, body: 'the old plan' });
+      await sync();
+      gh.issues.get(31)!.body = 'the new plan';
+      await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the old plan') }).expect(409);
+      // The refusal's own read is in the cache, so the modal's next body read is the text the person has to look at — no poll in between.
+      const res = await request(app.getHttpServer()).get('/api/items/body').query({ path: 'gh:futin/x#31' }).expect(200);
+      expect(res.text).toBe('the new plan');
+      expect(res.headers[BODY_HASH_HEADER]).toBe(bodyHash('the new plan'));
+    });
+
+    it('refuses when the fresh read fails, with the label untouched: a check that could not be made is not one that passed', async () => {
+      gh.issue(held);
+      await sync();
+      gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+      const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the new plan') });
+      expect(res.status).toBe(502);
+      expect(gh.matching('/labels/plan-review', 'DELETE')).toHaveLength(0);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toContain('plan-review');
+    });
+
+    it('removes the label when the hash is of the body the issue has', async () => {
+      gh.issue(held);
+      await sync();
+      await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the new plan') }).expect(201);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toEqual(['type:bug']);
+    });
+
+    it('400s a blank or non-string hash, reaching GitHub not at all — never read as "no hash given"', async () => {
+      gh.issue(held);
+      await sync();
+      for (const ifBodyHash of ['', 7]) {
+        const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash }).expect(400);
+        expect(res.body.error).toMatch(/ifBodyHash/);
+      }
+      expect(gh.calls).toEqual([]);
+    });
   });
 
   it('is refused for a files project the way review is, and makes no request', async () => {

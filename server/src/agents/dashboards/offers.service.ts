@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { projectDispatchGate } from '../../../../shared/agent';
-import type { AgentsStatus, MachineOffer, MachineUsage, ProjectOffers } from '../../../../shared/types';
+import type { AgentsStatus, MachineOffer, MachineUsage, PermissionMode, ProjectOffers } from '../../../../shared/types';
 import { ItemsService } from '../../items/items.service';
 import { isRepo } from '../../tracker/github.client';
 import { DashboardStatusService, type StatusBudget } from '../dashboard-status.service';
@@ -15,7 +15,8 @@ import { UsageService } from './usage.service';
 export const OFFERS_TIMEOUT_MS = 5_000;
 export const REMOTE_BUDGET: StatusBudget = { healthMs: OFFERS_TIMEOUT_MS, managementMs: OFFERS_TIMEOUT_MS };
 
-type Judged = { reason: string | null };
+/** One machine's verdict, and its own permission ceiling when it is offered — read off the status the verdict was made from, so no second request asks. */
+type Judged = { reason: string | null; maxPermission: PermissionMode | null };
 
 /** What a remote launch needs of the machine it goes to, or why the machine is not offered. `status` is the reading `path` was judged against. */
 export type RemoteJudgement = { path: string; status: AgentsStatus } | { reason: string };
@@ -62,8 +63,7 @@ export class OffersService {
 
     if (runners.length === 1) {
       const home = runners[0];
-      const { reason } = await this.judgeHome(project, home);
-      const offer = toOffer(home, reason, null, null);
+      const offer = toOffer(home, await this.judgeHome(project, home), null, null);
       // `suggest` with no usage anywhere is exactly the default pick, worded by its one home rather than by a second copy of the sentence here.
       const candidates = [{ machine: home.id, label: home.label, usage: null }];
       const suggestion = offer.offered ? suggest({ candidates, order, strategy, threshold, homeOffered: true }) : null;
@@ -73,9 +73,9 @@ export class OffersService {
     const judged = await Promise.all(
       runners.map(async (m) => {
         // `repo` is non-null whenever a remote is a runner: a files project's runners are all `home`.
-        const reason = m.home ? (await this.judgeHome(project, m)).reason : reasonOf(await this.judgeRemote(project, repo as string, m));
-        const read = reason === null ? await this.usage.read(m, nowMs) : { usage: null, ageMs: null };
-        return toOffer(m, reason, read.usage, read.ageMs);
+        const verdict = m.home ? await this.judgeHome(project, m) : judgedOf(await this.judgeRemote(project, repo as string, m));
+        const read = verdict.reason === null ? await this.usage.read(m, nowMs) : { usage: null, ageMs: null };
+        return toOffer(m, verdict, read.usage, read.ageMs);
       })
     );
     // `settings().order` is complete (the reader appends every configured machine it lacks), so the fallback rank only guards a machine added between reads.
@@ -109,7 +109,8 @@ export class OffersService {
   /** Rungs 1 and 5 — home has no board. Home's dashboard is read with home's own budgets and cache, the same reads `GET /api/agents/status` makes. */
   private async judgeHome(project: string, home: Machine): Promise<Judged> {
     const status = await this.status.statusOf(home.cfg);
-    return { reason: gateReason(status, home.label, project) };
+    const reason = gateReason(status, home.label, project);
+    return { reason, maxPermission: reason === null ? status.spawnMaxPermission : null };
   }
 
   private async judgeRemote(project: string, repo: string, m: Machine): Promise<RemoteJudgement> {
@@ -166,11 +167,11 @@ function gateReason(status: AgentsStatus, label: string, path: string): string |
   return gate.reason;
 }
 
-function reasonOf(judged: RemoteJudgement): string | null {
-  return 'reason' in judged ? judged.reason : null;
+function judgedOf(judged: RemoteJudgement): Judged {
+  return 'reason' in judged ? { reason: judged.reason, maxPermission: null } : { reason: null, maxPermission: judged.status.spawnMaxPermission };
 }
 
-function toOffer(m: Machine, reason: string | null, usage: MachineUsage | null, usageAgeMs: number | null): MachineOffer {
+function toOffer(m: Machine, { reason, maxPermission }: Judged, usage: MachineUsage | null, usageAgeMs: number | null): MachineOffer {
   return {
     machine: m.id,
     label: m.label,
@@ -182,6 +183,7 @@ function toOffer(m: Machine, reason: string | null, usage: MachineUsage | null, 
     reason,
     usage,
     usageAgeMs,
+    maxPermission,
     models: m.models,
     efforts: m.efforts
   };

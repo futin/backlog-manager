@@ -1,6 +1,15 @@
 import type { StateTone } from './tones';
 import { pollAge } from './tracker';
-import { DEFAULT_SYNC_INTERVAL, SYNC_INTERVALS, type GithubAccess, type GitlabStatus, type JiraAccess, type SyncInterval } from '../../../shared/types';
+import {
+  DEFAULT_SYNC_INTERVAL,
+  SYNC_INTERVALS,
+  type GithubAccess,
+  type GitlabStatus,
+  type JiraAccess,
+  type JiraStatusPayload,
+  type SyncInterval,
+  type TrackerProjectRow
+} from '../../../shared/types';
 
 /**
  * What the shell's two status pills (GitHub, Jira) say, in one place so the pill's dot, its accessible name and the popover cannot disagree about "late".
@@ -54,6 +63,43 @@ export function newestAge(rows: readonly Pick<ServiceRow, 'polledAt'>[], now: nu
 
 /** The word a screen reader hears for a tone — the pill's dot never carries the state on colour alone. */
 export const TONE_WORD: Record<StateTone, string> = { green: 'on time', amber: 'late', red: 'down', grey: 'not polled yet' };
+
+/**
+ * The word for a whole service. Grey has four causes and `serviceTone` drops the `off` rows before it looks, so the tone alone cannot tell them apart: a repo
+ * polled for weeks and then switched off read `not polled yet` (#884). `words` is the caller's own vocabulary for the tones — the Sources card says
+ * `connected` where the pills say `on time`.
+ *
+ * `unread` is the fourth: an EMPTY list is not always a count of none. It is the word for whatever fills the list and could not be read (`jiraUnread`,
+ * `githubUnread`), or `null` when it was read. Required, so a caller has to say which; read only where the list is empty, because rows that are there speak for
+ * themselves. It changes the word and never the tone: nothing can be judged late or down off a list nobody could read, so grey stays the honest colour.
+ *
+ * GitLab has no list here. Its card reads the state the server decided (`gitlabTone`), and its grey idle word, `not polled yet`, claims nothing about a count.
+ */
+export function serviceWord(
+  tone: StateTone,
+  rows: readonly Pick<ServiceRow, 'interval'>[],
+  unread: string | null,
+  words: Record<StateTone, string> = TONE_WORD
+): string {
+  if (tone !== 'grey') return words[tone];
+  if (rows.length === 0) return unread ?? 'nothing connected';
+  return rows.every((r) => r.interval === 'off') ? 'sync off' : words.grey;
+}
+
+/**
+ * Jira's `unread`. The boards live in the server's settings store while the credentials are in its environment, so with the store down `GET /api/jira` still
+ * answers 200, configured, with an empty board list and the reason in `configUnreadable`.
+ */
+export const jiraUnread = (status: Pick<JiraStatusPayload, 'configUnreadable'>): string | null =>
+  (status.configUnreadable ?? null) === null ? null : 'settings unreadable';
+
+/**
+ * GitHub's `unread`. An unreadable REGISTRY never gets here (`GET /api/trackers` is a 503, and the card says `unavailable`), and a store that is down only
+ * costs the rows their stored intervals. What an answered payload can hide is one project's `backlog/source.json`: a marker this build cannot read makes the
+ * row `unsupported`, not `github`, so it is missing from the GitHub rows whatever it was meant to say.
+ */
+export const githubUnread = (projects: readonly Pick<TrackerProjectRow, 'source'>[]): string | null =>
+  projects.some((p) => p.source === 'unsupported') ? 'marker unreadable' : null;
 
 /**
  * Which access states count as "up" — reachable, if perhaps behind. A `Record` over each union rather than a `!==` chain, so a member added to or renamed in

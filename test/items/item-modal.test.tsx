@@ -8,6 +8,7 @@ import '@testing-library/jest-dom';
 import { ItemModal } from '../../client/src/components/board/ItemModal';
 import { renderMarkdown } from '../../client/src/lib/markdown';
 import { buildProjectHues } from '../../client/src/lib/project-hue';
+import { BODY_HASH_HEADER } from '../../shared/types';
 import type { BacklogItem } from '../../shared/types';
 
 const ITEM: BacklogItem = {
@@ -569,6 +570,166 @@ function doubleClick(el: HTMLElement): void {
     el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
 }
+
+/**
+ * #884 — an item re-groomed while its modal is open. The line above the body ages the poll, so the body under it has to be the one that poll brought; and an
+ * approval has to be for the text on screen.
+ */
+describe('ItemModal body follows the item', () => {
+  const HELD: BacklogItem = { ...ITEM, id: '#41', path: 'gh:futin/x#41', source: 'github', url: 'https://github.com/futin/x/issues/41', updated: '2026-12-01T10:00:00Z', planReview: true };
+  const NEWER: BacklogItem = { ...HELD, updated: '2026-12-01T10:05:00Z' };
+  const NOTE = 'the plan changed while this was open';
+  type Served = { ok: boolean; text: string; hash: string | null };
+  let served: () => Promise<Served>;
+  let posts: unknown[];
+
+  beforeEach(() => {
+    posts = [];
+    served = () => Promise.resolve({ ok: true, text: 'the first plan', hash: 'h1' });
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ id: '#41', planReview: false }) } as Response);
+      }
+      // Only the one header, by its own name: a read that asked for another would otherwise still find the hash here.
+      const headers = (s: Served) => ({ get: (name: string) => (name === BODY_HASH_HEADER ? s.hash : null) });
+      return served().then((s) => ({ ok: s.ok, status: s.ok ? 200 : 502, headers: headers(s), text: () => Promise.resolve(s.text) }) as unknown as Response);
+    }) as jest.Mock;
+  });
+
+  const modal = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onApproved={() => {}} />;
+
+  it('swaps in a changed body, says so, and closes an open approval question', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    expect(screen.getByTestId('plan-approve-confirm')).toBeInTheDocument();
+
+    let release!: (s: Served) => void;
+    served = () => new Promise((resolve) => (release = resolve));
+    rerender(modal(NEWER));
+    // The old text stays while the new one is out: a label change would otherwise blink the whole body.
+    expect(screen.getByText('the first plan')).toBeInTheDocument();
+    await act(async () => release({ ok: true, text: 'the second plan', hash: 'h2' }));
+
+    expect(await screen.findByText('the second plan')).toBeInTheDocument();
+    expect(screen.queryByText('the first plan')).toBeNull();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-approve-confirm')).toBeNull();
+
+    // A heartbeat after that brings the second text again. The note is about this opening of the modal, so it stays.
+    served = () => Promise.resolve({ ok: true, text: 'the second plan', hash: 'h2' });
+    rerender(modal({ ...NEWER, updated: '2026-12-01T10:06:00Z' }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('says nothing and keeps the question when the item moved but its body did not', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    rerender(modal(NEWER));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.getByTestId('plan-approve-confirm')).toBeInTheDocument();
+  });
+
+  it('approves the text on screen by its hash', async () => {
+    render(modal(HELD));
+    await screen.findByText('the first plan');
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
+    await waitFor(() => expect(posts).toEqual([{ project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' }]));
+  });
+
+  it('keeps the old text when the re-read fails, and says it may be out of date', async () => {
+    const { rerender } = render(modal(HELD));
+    await screen.findByText('the first plan');
+    served = () => Promise.resolve({ ok: false, text: '', hash: '' });
+    rerender(modal(NEWER));
+    expect(await screen.findByText('this item changed and its text could not be read again — what is below may be out of date')).toBeInTheDocument();
+    expect(screen.getByText('the first plan')).toBeInTheDocument();
+
+    // The server refuses this text's hash once the issue has moved on, so the newer text must be reachable without waiting for the item to move again.
+    served = () => Promise.resolve({ ok: true, text: 'the second plan', hash: 'h2' });
+    await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
+    expect(await screen.findByText('the second plan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Read again' })).toBeNull();
+  });
+
+  // The board never sends an approval for a body it has not shown. Each hold says why, and lets go on a later read.
+  describe('holds Approve plan while there is no plan on screen to approve', () => {
+    const hold = () => screen.getByTestId('plan-approve-hold');
+
+    async function approveNow(): Promise<void> {
+      await userEvent.click(screen.getByTestId('plan-approve'));
+      await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
+    }
+
+    it('while the first read is out', async () => {
+      let release!: (s: Served) => void;
+      served = () => new Promise((resolve) => (release = resolve));
+      render(modal(HELD));
+      expect(screen.getByText('loading…')).toBeInTheDocument();
+      expect(screen.getByTestId('plan-approve')).toBeDisabled();
+      expect(hold()).toHaveTextContent('Waiting for the plan’s text — there is nothing to approve yet.');
+      expect(screen.getByTestId('plan-approve')).toHaveAccessibleDescription(hold().textContent as string);
+
+      await act(async () => release({ ok: true, text: 'the first plan', hash: 'h1' }));
+      expect(screen.getByTestId('plan-approve')).toBeEnabled();
+      expect(screen.queryByTestId('plan-approve-hold')).toBeNull();
+    });
+
+    it('after the first read failed, until Read again brings the text', async () => {
+      served = () => Promise.resolve({ ok: false, text: '', hash: null });
+      render(modal(HELD));
+      expect(await screen.findByText('item file unavailable')).toBeInTheDocument();
+      expect(screen.getByTestId('plan-approve')).toBeDisabled();
+      expect(hold()).toHaveTextContent('The plan’s text could not be read, so there is nothing to approve yet — press Read again.');
+
+      served = () => Promise.resolve({ ok: true, text: 'the first plan', hash: 'h1' });
+      await userEvent.click(screen.getByRole('button', { name: 'Read again' }));
+      expect(await screen.findByText('the first plan')).toBeInTheDocument();
+      expect(screen.queryByText('item file unavailable')).toBeNull();
+      expect(posts).toEqual([]);
+      await approveNow();
+      await waitFor(() => expect(posts).toEqual([{ project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' }]));
+    });
+
+    it.each([
+      ['no hash header', null],
+      ['a blank one', '']
+    ])('when the text came with %s, naming the way to approve it, until an answer carries one', async (_name, hash) => {
+      served = () => Promise.resolve({ ok: true, text: 'the first plan', hash });
+      const { rerender } = render(modal(HELD));
+      await screen.findByText('the first plan');
+      expect(screen.getByTestId('plan-approve')).toBeDisabled();
+      expect(hold()).toHaveTextContent(
+        "The server did not say which text this is, so the board cannot approve it. Open the item again to re-read it, or run backlog.mjs plan-review '#41' off in this project."
+      );
+
+      served = () => Promise.resolve({ ok: true, text: 'the first plan', hash: 'h1' });
+      rerender(modal(NEWER));
+      await waitFor(() => expect(screen.getByTestId('plan-approve')).toBeEnabled());
+      expect(screen.queryByTestId('plan-approve-hold')).toBeNull();
+    });
+
+    it('draws no hold for an item with no plan to approve, whatever its body did', async () => {
+      served = () => Promise.resolve({ ok: false, text: '', hash: null });
+      render(modal({ ...HELD, planReview: undefined }));
+      expect(await screen.findByText('item file unavailable')).toBeInTheDocument();
+      expect(screen.queryByTestId('plan-approve-hold')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Read again' })).toBeInTheDocument();
+    });
+  });
+});
 
 describe('ItemModal issue link', () => {
   beforeEach(() => {

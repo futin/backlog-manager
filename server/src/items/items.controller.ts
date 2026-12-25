@@ -2,6 +2,8 @@ import { Controller, Get, HttpException, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 
 import { ItemsService } from './items.service';
+import { bodyHash } from '../tracker/poller.service';
+import { BODY_HASH_HEADER } from '../../../shared/types';
 import type { ClaimResult, ItemHeld, ItemsIndex, ProjectSummary, UncommittedItems } from '../../../shared/types';
 
 /**
@@ -130,6 +132,9 @@ export class ItemsController {
    * text/plain, not JSON: the payload IS the Markdown, and wrapping it would
    * make the client unwrap it. 404 covers missing param, unregistered path,
    * and non-.md alike — the caller has no business learning which.
+   *
+   * `BODY_HASH_HEADER` names the text served (#884), so an approval can say which plan was read (`ItemPlanReviewRequest.ifBodyHash`). `bodyHash` is the
+   * writer's own function, over the same string: a tracker body is served as GitHub's `body`, `null` as `''`, which is how `bodyHash` reads it too.
    */
   @Get('items/body')
   async body(@Query('path') path: string | undefined, @Res() res: Response): Promise<void> {
@@ -138,6 +143,6 @@ export class ItemsController {
       res.status(404).send('not found');
       return;
     }
-    res.type('text/plain; charset=utf-8').send(body);
+    res.type('text/plain; charset=utf-8').set(BODY_HASH_HEADER, bodyHash(body)).send(body);
   }
 }

@@ -3273,6 +3273,10 @@ export interface MachineOffer {
   reason: string | null;
   usage: MachineUsage | null;
   usageAgeMs: number | null;
+  /** The highest permission mode this machine's dashboard grants a session it spawns, off the health answer the offer was judged from; `null` when the machine
+   *  is not offered or its health named none. A launch sheet offers a remote's modes up to THIS and never up to Home's: the two dashboards are configured
+   *  apart, and the remote one clamps whatever is above its own (#884). */
+  maxPermission: PermissionMode | null;
   models: string[];
   efforts: string[];
 }
@@ -3298,7 +3302,8 @@ export interface ProjectOffers {
  * the three, and the sheet only learned about the other two from the 400 after Save.
  *
  * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
- * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save.
+ * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save. Since #884 the two URLs have theirs as well,
+ * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
@@ -3321,6 +3326,25 @@ export function dashboardNameProblem(name: string): string | null {
 /** Why `host` cannot be a machine name, or `null`. An empty one is a problem here; that a BLANK field means "use the name" is each caller's own rule. */
 export function dashboardHostProblem(host: string): string | null {
   return host.length < 1 || host.length > DASHBOARD_HOST_MAX || /\s/.test(host) ? `host must be 1–${DASHBOARD_HOST_MAX} characters with no whitespace` : null;
+}
+
+/** A URL string as its http(s) origin (path, query and fragment dropped), else `null`. `new URL` throws on a string with no scheme or with whitespace in the host. */
+export function dashboardOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why `value` cannot be an entry's Dashboard URL (`url`) or Board URL (`bmUrl`), or `null`. The key is a parameter because both keys have the same rule and the
+ * sentence names the one that broke it. That a BLANK Board URL means "the default" is each caller's own rule, as it is for the machine name.
+ */
+export function dashboardUrlProblem(key: 'url' | 'bmUrl', value: unknown): string | null {
+  return dashboardOrigin(value) === null ? `${key} must be an http(s) origin` : null;
 }
 
 /**
@@ -4378,7 +4402,20 @@ export interface ItemReviewResult {
 export interface ItemPlanReviewRequest extends ItemWriteRequest {
   id: string;
   planReview: boolean;
+  /**
+   * The sha256 of the body the caller read, as `GET /api/items/body` named it in `BODY_HASH_HEADER` (#884). With it the server reads the issue fresh and
+   * answers 409 when the body is another one by now, so an approval lifts the hold on the plan that was read and on no other. Absent means no check: the
+   * CLI's `plan-review` sends none, and the board never leaves it out (`PlanApprove` offers no approval without one).
+   */
+  ifBodyHash?: string;
 }
+
+/**
+ * The response header `GET /api/items/body` names its body's sha256 in (#884) — sent back as `ItemPlanReviewRequest.ifBodyHash`. The server hashes and not
+ * the browser, because `crypto.subtle` does not exist on a page served over plain HTTP, which is how a tailnet phone opens the board. Lower case, as Node
+ * reads header names.
+ */
+export const BODY_HASH_HEADER = 'x-bm-body-hash';
 
 /** What `plan-review` answers on success: the item and the mark as it now stands. */
 export interface ItemPlanReviewResult {
@@ -4518,11 +4555,13 @@ export interface HeadlessConfig {
 
 /**
  * `GET /api/settings/headless`: the config in force and where it came from — `file`, `default` (no file yet) or `unreadable` (a file that exists but is not
- * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it).
+ * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it). `error` is
+ * `<file>: <reason>` for an unreadable file and `null` otherwise: the path is `BM_HEADLESS_FILE`'s when that is set, which only the server knows (#884).
  */
 export interface HeadlessSetting {
   config: HeadlessConfig;
   source: 'file' | 'default' | 'unreadable';
+  error: string | null;
 }
 
 /**

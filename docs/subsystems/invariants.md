@@ -2468,8 +2468,8 @@ since neither reads a model from its request (#640) — because a bare `claude -
 orchestrator's execute sessions were running on a different model from the driver the board launched. `backlog-orchestrate`'s dispatch lines and the reviewer
 agent carry the same value literally, since neither can import from `shared/`; `test/agents/default-model.test.ts` holds them to the constant. Remembering the _last pick_ stays rejected: a sticky `max` from last week quietly spending on a trivial
 groom is the failure a per-launch control exists to prevent, and a default you set once in a row you can go and read is the opposite arrangement. Permission
-mode deliberately has no stored default — it comes from the server's `plan.defaultMode` and is clamped to the host ceiling, and a remembered mode would fight
-that ladder. That server-side default is `auto`, because a dispatched session runs unattended: nobody is necessarily at the terminal a permission prompt would
+mode deliberately has no stored default — it comes from the server's `plan.defaultMode` and is clamped to the ceiling of the machine the launch is for
+(home's, or the remote offer's `maxPermission`, #884), and a remembered mode would fight that ladder. That server-side default is `auto`, because a dispatched session runs unattended: nobody is necessarily at the terminal a permission prompt would
 appear on. What a lower rung actually costs is worth stating precisely, because the earlier wording here ("a session that stops on its first unapprovable tool
 call and silently does nothing") was half right, and half right is worse than wrong. Measured against CLI 2.1.250: it does _not_ stop and it does _not_ do
 nothing. A refused call returns an ordinary `tool_result` with `is_error: true`, the session reads it and **improvises around the refusal**, and the run still
@@ -4745,8 +4745,8 @@ never that a PR is open — nothing here asked GitHub — and a leftover branch 
 branch leaves neither name, so its item has no guard until the PR merges. A tracker item is not asked: a person clears its
 label after a closed PR without being asked to delete a branch.
 
-**The eleventh write route is `plan-review` (backlog-tick), and it is `review`'s twin.** `POST /api/items/plan-review`, body `{ project, id, planReview }`, adds
-or removes the `plan-review` label — the eleventh tracker label — with the class guard, the `writerFor` gate, the per-URN chain, a literal boolean or a 400, and
+**The eleventh write route is `plan-review` (backlog-tick), and it is `review`'s twin.** `POST /api/items/plan-review`, body `{ project, id, planReview,
+ifBodyHash? }`, adds or removes the `plan-review` label — the eleventh tracker label — with the class guard, the `writerFor` gate, the per-URN chain, a literal boolean or a 400, and
 a removal's 404 answered as success. The label exists because a tick's groom writes a plan nobody has read, and to every other gate a groomed item reads ready:
 without a mark the board's Run, the server's `plan`/`dispatch` and the orchestrator's queue would each execute it. A literal boolean for `review`'s reason, with
 a sharper edge: coercing `'false'` to truthy would add the hold somebody was trying to lift, and coercing `'true'` the other way would leave an unreviewed plan
@@ -4758,9 +4758,12 @@ tick needs because it reads the item back at once. A REMOVAL stays after the pat
 because neither label endpoint answers the issue. Not `labels` in the PATCH: that replaces the set and would race a claim's `in-progress` and the driver's
 `orchestrator:queued`. This route only moves the label, so it has no order to keep; it re-reads after a landed change too.
 The body route ADDs it with `true` and removes it with `false`, but only as part of a plan write; approval on its own is this route with `false`, said once, in
-one place (`backlog.mjs plan-review <id> on|off`). Every per-item gate reads the mapped `planReview` flag through one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
-`shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a `plan-review: true` frontmatter
-line instead, so this route, like `review`, is tracker-only.
+one place (`backlog.mjs plan-review <id> on|off`). The board's Approve plan is the same call plus `ifBodyHash` (#884): the hash of the body on screen, checked
+against a fresh read inside the chain, because the board's copy is up to a poll old and a plan re-groomed in that window would be approved unread. The CLI sends
+none and is not checked, which is why the board must never send none: it would approve unread. `PlanApprove` holds its chip until the modal shows a text whose
+hash the server named, and says why. Every per-item gate reads the mapped `planReview` flag through one sentence, `this plan awaits review`
+(`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
+`plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
 
 **Beside the eleven there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
 item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as

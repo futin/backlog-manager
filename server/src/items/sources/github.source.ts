@@ -1129,6 +1129,11 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Unlike `queue` (and `review`'s add), a landed change is followed by a re-read of the issue into the poller's cache, so the board's Run and `show --json` see the
    * hold (or the approval) at once rather than a poll interval later — the same reason `patchBody` absorbs its own `plan-review` change. A failed
    * re-read is not a refusal: the label write landed, and the next poll catches the cache up.
+   *
+   * With `ifBodyHash` (#884) the issue is read fresh first, inside this same chain, and a body that is not the one the caller read is a 409 with no label
+   * touched — `patchBody`'s refusal and its reason: the board's copy is up to a poll old, and approving it would approve a plan nobody has read. The fresh
+   * copy is absorbed either way, so the board's next read shows the text the refusal is about. A failed read refuses too: a check that could not be made
+   * is not one that passed.
    */
   async planReview(
     project: RegistryProject,
@@ -1143,6 +1148,17 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
 
     return this.writeChain(project, issueUrn(repo, number), async () => {
+      if (req.ifBodyHash !== undefined) {
+        const fresh = await this.client.issue(repo, number, { token });
+        if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+        this.poller.absorbIssue(repo, fresh.data);
+        if (bodyHash(fresh.data.body) !== req.ifBodyHash) {
+          return {
+            ok: false as const,
+            refusal: { refused: 'conflict' as const, error: `#${number} changed since you read it`, updatedAt: fresh.data.updated_at }
+          };
+        }
+      }
       const res = req.planReview
         ? await this.client.addLabels(repo, number, [PLAN_REVIEW_LABEL], { token })
         : await this.client.removeLabel(repo, number, PLAN_REVIEW_LABEL, { token });

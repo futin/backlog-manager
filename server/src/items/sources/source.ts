@@ -249,8 +249,9 @@ export interface ItemWriter {
   review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<ItemReviewResult>>;
 
   /**
-   * Add or remove `plan-review` (the eleventh write route; backlog-tick). `review`'s twin, for the same reasons: it reads nothing first, a closed issue is
-   * not refused, and a removal that 404s is success — the caller's contract is "the label is not there".
+   * Add or remove `plan-review` (the eleventh write route; backlog-tick). `review`'s twin, for the same reasons: a closed issue is not refused, and a
+   * removal that 404s is success — the caller's contract is "the label is not there". It reads nothing first either, unless the caller sends `ifBodyHash`
+   * (#884), which is a question about the issue's body as it is now.
    */
   planReview(project: RegistryProject, marker: SourceMarker, req: ItemPlanReviewRequest): Promise<WriteOutcome<ItemPlanReviewResult>>;
 

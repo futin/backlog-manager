@@ -16,7 +16,7 @@ mentions' reply comment) are calls, not files.
 `GET /api/items` — the whole index, every registered project scanned fresh on each request (each item file re-read only when its stat moved, #747; a status directory that cannot be listed is one path-prefixed scan error and the scan moves on, never a 500 for every project, #736); every row carries a `source` naming the adapter that produced it.
 `GET /api/projects` — one row per registered project, with open-item counts, a `missing` flag for a project whose `backlog/` disappeared, and that project's
 `source`. `GET /api/items/body?path=` — one item's Markdown body, resolved through an allowlist built from the registry, so a path outside every registered
-project's `backlog/` 404s. `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
+project's `backlog/` 404s; its `x-bm-body-hash` header is the sha256 of the text served, so an approval can say which plan was read (#884). `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
 `resolveBaseBranch` as the orchestrate route proves its own; absent, blank or `main` all mean `main`, anything else unproven is a 400 — #254; `main` below
 reads as that base), so the Orchestrate sheet can flag the
 rows whose bytes on disk are not the bytes a run will read: `{ paths, absent, known }`, where `absent` is the subset of `paths` that `main` does not hold at all
@@ -67,7 +67,7 @@ Ten POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin
 | `comment`   | `project, id, body`                                       | appends a comment                                                                                                                                    | 201 `{ commentId, url }`                       |
 | `queue`     | `project, id, queued`                                     | adds (`true`) or removes (`false`) `orchestrator:queued` (task-52); `queued` must be a literal boolean or a 400, and a removal's GitHub 404 is SUCCESS — every `false` caller is a sweep | 201 `{ id, queued }`                           |
 | `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (execute `pr` mode, decision 9); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
-| `plan-review` | `project, id, planReview`                               | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan | 201 `{ id, planReview }` |
+| `plan-review` | `project, id, planReview, ifBodyHash?`                  | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan. `ifBodyHash` (#884) is the hash of the body the caller read (`GET /api/items/body`'s `x-bm-body-hash`): the issue is read fresh first, and another body is a 409 with no label touched; absent checks nothing (the CLI's request; the board always sends it), blank or a non-string is a 400 | 201 `{ id, planReview }` / 409 `{ updatedAt }` |
 
 Every one carries `@UseGuards(SameOriginPostGuard)`, imported from `server/src/origin.guard.ts` — these create and close issues with a credential
 the browser never sees, which is
@@ -108,7 +108,7 @@ worktree already holds this item` (`executeHeldBlock`, an uncoded 409 from
 
 `plan-review` is the label a tick's unattended groom leaves on the plan it writes, and it is read as exclusion exactly as `in-review` is: `plan`/`dispatch`
 refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `inReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it
-`ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` is the one caller of the route, and `off` is how a person approves.
+`ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` are the route's two callers, and `off` is how a person approves.
 
 `unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
 (`trustedAssociation`, `tracker/claim.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
@@ -452,7 +452,8 @@ the id as `account`, and one the dashboard refuses for that account is a `409 <n
 before accounts ignores the key and runs the launch on its own login.
 
 `GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project — of those that are switched on — in prefer order, each with `offered` (and, when not, the one
-reason), its usage, what it can run and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
+reason), its usage, what it can run — the models, the efforts and `maxPermission`, the highest permission mode its dashboard allows, `null` when it is not
+offered or named none — and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
 entry, whose link is the browser's own `linkBase` — plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a
 machine that cannot be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
@@ -658,7 +659,7 @@ reads nor writes. Not an outbound-calling module.
 
 `GET /api/settings/headless` answers the plugin allowlist an orchestrator run's per-item sessions are launched with (#625; `shared/types.ts`'s
 `HeadlessSetting`): `config: { enabled, plugins }` plus `source` — `file`, `default` (no file: `DEFAULT_HEADLESS_PLUGINS`, `backlog-manager` and `superpowers`,
-switched on) or `unreadable` (the file exists but does not parse or fails `parseHeadlessConfig`; the defaults are shown, and runs trim nothing). It reads
+switched on) or `unreadable` (the file exists but does not parse or fails `parseHeadlessConfig`; the defaults are shown, and runs trim nothing), and `error`: `<file>: <reason>` for an unreadable file, else `null`. It reads
 `~/.backlog-manager/settings/headless.json` (`$BM_HEADLESS_FILE` to override) fresh on every call through `readHeadless`, which never throws. The server is
 not the file's only reader: `orchestrate.mjs headless-settings <id>` reads the same path, honouring the same variable, at every per-item launch, and writes the
 one settings file that session is handed (`skills/backlog-orchestrate/references/rationale.md`, "Why a per-item session loads only an allowlist of plugins").

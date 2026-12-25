@@ -1331,6 +1331,12 @@ describe('OrchestrateSheet', () => {
     // — case 5 below is the mirror case (waiting for something to stay
     // ABSENT), which `findBy` cannot prove and is handled differently.
     expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
+    // #884: the check reads three files and answers `covered: false` only when none covers every command, so the hint states that — never that one file has
+    // no rule, which is untrue of a settings.local.json holding a narrower one — and names the per-user file only as the place to add the rule.
+    const hint = document.querySelector('.orchestrate-merge-hint p')?.textContent ?? '';
+    expect(hint).toContain('No settings file allows every git merge command this run uses.');
+    expect(hint).toContain('/abs/alpha/.claude/settings.local.json');
+    expect(hint).not.toMatch(/has no git merge allow rule/);
     expect(screen.getByText('git merge')).toBeInTheDocument();
     // Both rules of the pair (#269): the -C one, naming this project's own path, covers a real merge; the other the -C-less probe.
     const json = document.querySelector('.orchestrate-merge-hint-json')?.textContent ?? '';
@@ -1977,6 +1983,47 @@ describe('OrchestrateSheet', () => {
         base: 'main',
         machine: 'Pro'
       });
+    });
+
+    // #884: Home's ceiling says nothing about Pro's. The seed (`auto`) and the pick stay the person's; what the select shows and Start sends is what Pro can run.
+    it("offers a remote machine's own permission modes and sends one it can run, giving Home its own back", async () => {
+      const machines = [homeOffer({ maxPermission: 'bypassPermissions' }), proOffer({ maxPermission: 'acceptEdits' })];
+      const calls = stubOrchestrate(OK, covered, 'ok', { ...proSuggested(), machines });
+      await renderSheet({ spawnMaxPermission: 'bypassPermissions' });
+      await toModes();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('acceptEdits');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('auto');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Pro\b/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'acceptEdits' });
+    });
+
+    // The sheet already holds Home's ceiling, from the agents status it is redrawn on; the offer's copy is as old as the offers read.
+    it('takes Home’s ceiling from the sheet and never from Home’s own offer', async () => {
+      stubOrchestrate(OK, covered, 'ok', { ...proSuggested(), machines: [homeOffer({ maxPermission: 'plan' }), proOffer()] });
+      await renderSheet({ spawnMaxPermission: 'bypassPermissions' });
+      await toModes();
+      await userEvent.click(await screen.findByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+    });
+
+    it('offers a mode above Home’s ceiling on a machine that runs it', async () => {
+      const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
+      await renderSheet({ spawnMaxPermission: 'acceptEdits' });
+      await toModes();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto']);
+      await userEvent.selectOptions(screen.getByLabelText('Permission mode'), 'auto');
+      await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'auto' });
     });
 
     it('puts the group above every other field of the step', async () => {

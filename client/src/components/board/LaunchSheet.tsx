@@ -24,7 +24,7 @@ import { RunOn } from '../ui/RunOn';
 import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { Switch } from '../ui/Switch';
-import { finishClause } from '../../../../shared/agent';
+import { clampMode, finishClause, modesUpTo } from '../../../../shared/agent';
 import type { BacklogItem, ExecuteFinish, ItemDispatchResult, LaunchSurface, PermissionMode } from '../../../../shared/types';
 
 /**
@@ -64,7 +64,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   const planError =
     fetchedPlan.status === 'failed' ? (fetchedPlan.error instanceof Error ? fetchedPlan.error.message : String(fetchedPlan.error)) : null;
   const [prompt, setPrompt] = useState('');
-  const [mode, setMode] = useState<PermissionMode>('plan');
+  const [pickedMode, setMode] = useState<PermissionMode>('plan');
   // '' is the "default" option: no flag, so the CLI's own default stands.
   //
   // Seeded from Settings, and from nowhere else. The sheet still does not
@@ -78,7 +78,11 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   //
   // Both live in `useRunOn` now: picking a remote machine narrows them to its lists and writes the narrowed value back, which is state the hook owns. They are
   // still seeded from Settings and from nowhere else.
-  const runOn = useRunOn(item.projectPath);
+  //
+  // `allowedModes` is the ladder up to Home's ceiling, so its last entry IS that ceiling; `null` before the plan lands, when nothing below is drawn. The mode
+  // shown and sent is the pick clamped to the PICKED machine's ceiling (#884), derived rather than written back, so Home gets the pick back whole.
+  const runOn = useRunOn(item.projectPath, plan?.allowedModes.at(-1) ?? null);
+  const mode = clampMode(pickedMode, runOn.ceiling);
   const { model, setModel, effort, setEffort } = runOn;
   const [remoteControl, setRemoteControl] = useState(true);
   // The finish pick, seeded from Settings and from nowhere else, for the same reason as model/effort above — once per fetched plan, from the default for
@@ -408,14 +412,14 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
               <span className="set-name">Permission mode</span>
               {/* The 36 px family (§8.2/§8.6), one component per control, so
                   this sheet cannot drift from a Settings row about what a
-                  select looks like. Only what the host's ceiling can actually
-                  deliver: offering a mode the dashboard would clamp is a
+                  select looks like. Only what the picked machine's ceiling can
+                  actually deliver: offering a mode the dashboard would clamp is a
                   promise this app cannot keep. */}
               <Select<PermissionMode>
                 label="Permission mode"
                 value={mode}
                 onChange={setMode}
-                options={plan.allowedModes.map((m) => ({ value: m, label: m }))}
+                options={modesUpTo(runOn.ceiling).map((m) => ({ value: m, label: m }))}
                 disabled={desktop}
               />
             </label>

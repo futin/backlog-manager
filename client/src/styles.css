@@ -4640,6 +4640,13 @@ button.rail-count { cursor: pointer }
    clause left for the shell's tracker chip (the tracker strip spec, §6). */
 .item-body-tracker { margin: -4px 0 12px; font-size: 12px; font-weight: 400; color: var(--ink3) }
 
+/* What happened to the body's text while the modal was open (#884): it changed, or could not be read again. --ink2 at 13, a step above the poll-age line, since
+   it is about the plan being read and not only its age. `Read again` sits under it, on the left like the sentence it answers — and in the middle when there is
+   no text at all, under `.drawer-empty`'s centred line. */
+.item-body-notice { margin: 0 0 12px; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--ink2) }
+.item-body-again { margin: 0 0 12px }
+.item-body-again-only { text-align: center }
+
 /* ProgressRow — §7's progress row: name + value, a 10 px bar, a caption under.
    The track is flat --steel with no hatch and the fill carries it (§2). */
 .ui-progress { display: flex; flex-direction: column; gap: 6px; min-width: 0 }

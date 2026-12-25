@@ -8,6 +8,7 @@ import '@testing-library/jest-dom';
 import { DashboardsPage } from '../../client/src/components/settings/DashboardsPage';
 import { resetClockText, usagePercent, usageTone } from '../../client/src/lib/dashboards';
 import { MODELS } from '../../shared/agent';
+import { BAD_DASHBOARD_URLS } from '../helpers/bad-dashboard-urls';
 import type { AgentsStatus, DashboardsView, HomeAccounts, MachinesStatus, MachineStatus, MachineUsage } from '../../shared/types';
 
 /**
@@ -1050,17 +1051,17 @@ describe('DashboardsPage', () => {
     });
 
     it('shows a 400’s message inline, keeps the form and what was typed, and changes nothing else', async () => {
-      const fn = stubFetch({ post: () => ({ status: 400, body: { error: 'url must be an http(s) origin' } }) });
+      const fn = stubFetch({ post: () => ({ status: 400, body: { error: 'a dashboard named "team" already exists' } }) });
       await renderPage();
       await openAdd();
       await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Team');
-      await userEvent.type(screen.getByRole('textbox', { name: 'Dashboard URL' }), 'ftp://team');
+      await userEvent.type(screen.getByRole('textbox', { name: 'Dashboard URL' }), 'http://team:4310');
       await userEvent.type(screen.getByRole('textbox', { name: 'Board URL' }), 'http://team:4322');
       await userEvent.type(screen.getByRole('textbox', { name: 'Machine name' }), 'team-mac');
       await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-      expect(await screen.findByRole('alert')).toHaveTextContent('url must be an http(s) origin');
-      expect(screen.getByRole('textbox', { name: 'Dashboard URL' })).toHaveValue('ftp://team');
+      expect(await screen.findByRole('alert')).toHaveTextContent('a dashboard named "team" already exists');
+      expect(screen.getByRole('textbox', { name: 'Dashboard URL' })).toHaveValue('http://team:4310');
       expect(names()).toEqual(['Home', 'Pro', 'Max']);
       expect(rowOf('Home')).toHaveAttribute('aria-pressed', 'true');
       expect(posts(fn)).toHaveLength(1);
@@ -1134,11 +1135,58 @@ describe('DashboardsPage', () => {
         expect(posts(fn)).toHaveLength(0);
       });
 
+      // #884: the URL rule, which the sheet did not know: `pro.tailnet.ts.net:4173` enabled Save and came back a 400.
+      it.each(BAD_DASHBOARD_URLS)('holds Save on the Dashboard URL %s and posts nothing', async (value) => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        expect(save()).toBeEnabled();
+        fireEvent.change(field('Dashboard URL'), { target: { value } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText('url must be an http(s) origin')).toBeInTheDocument();
+        fireEvent.click(save());
+        expect(posts(fn)).toHaveLength(0);
+      });
+
+      it.each(BAD_DASHBOARD_URLS)('holds Save on the Board URL %s, and not on a blank one', async (value) => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        fireEvent.change(field('Board URL'), { target: { value } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText('bmUrl must be an http(s) origin')).toBeInTheDocument();
+        fireEvent.click(save());
+        expect(posts(fn)).toHaveLength(0);
+        fireEvent.change(field('Board URL'), { target: { value: '  ' } });
+        expect(save()).toBeEnabled();
+      });
+
       it('asks for a blank Name rather than quoting the rule at it', async () => {
         await openWithUrl();
         expect(save()).toBeDisabled();
         expect(screen.getByText('needs a Name and a Dashboard URL')).toBeInTheDocument();
         expect(screen.queryByText(NAME_RULE)).toBeNull();
+      });
+
+      it('asks for the Dashboard URL when only a Name is there', async () => {
+        stubFetch();
+        await renderPage();
+        await openAdd();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        expect(save()).toBeDisabled();
+        expect(screen.getByText('needs a Name and a Dashboard URL')).toBeInTheDocument();
+        expect(screen.queryByText('url must be an http(s) origin')).toBeNull();
+      });
+
+      // A machine reached on this computer has no board of its own to name: its Board URL field is not drawn, so what was typed there may not hold Save.
+      it('drops a bad Board URL once the Dashboard URL is this machine’s own', async () => {
+        const fn = await openWithUrl();
+        fireEvent.change(field('Name'), { target: { value: 'Team' } });
+        fireEvent.change(field('Board URL'), { target: { value: BAD_DASHBOARD_URLS[0] } });
+        expect(save()).toBeDisabled();
+        fireEvent.change(field('Dashboard URL'), { target: { value: 'http://localhost:4310' } });
+        expect(save()).toBeEnabled();
+        await userEvent.click(save());
+        await waitFor(() => expect(posts(fn)).toHaveLength(1));
+        expect(posts(fn)[0].body).toEqual({ entry: { name: 'Team', url: 'http://localhost:4310' } });
       });
 
       it('judges what it sends, so spaces around a name and a blank Machine name still save', async () => {

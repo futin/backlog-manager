@@ -141,6 +141,30 @@ describe('the Jira pill', () => {
     expect(dotTone()).toBe('green');
   });
 
+  it('names its grey: sync off with every board off, nothing connected with no board, not polled yet before the first sweep', () => {
+    const { update } = renderChip(status({ boards: [board({ interval: 'off', polledAt: ago(60_000) })] }));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('Jira: sync off');
+    update(status({ boards: [] }));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('Jira: nothing connected');
+    update(status({ boards: [board({ polledAt: null })] }));
+    expect(chip()).toHaveAccessibleName('Jira: not polled yet');
+  });
+
+  // The server answers 200 with no boards while its settings store is down: the boards may well be there, so neither the name nor the popover may count none.
+  it('says the settings are unreadable, on the pill and in the popover, rather than that nothing is connected or syncing', async () => {
+    renderChip(status({ boards: [], configUnreadable: 'database unavailable' }));
+    expect(dotTone()).toBe('grey');
+    expect(chip()).toHaveAccessibleName('Jira: settings unreadable');
+    await user.click(chip());
+    const pop = screen.getByRole('dialog', { name: 'Jira' });
+    expect(within(pop).getByText('Jira settings cannot be read — database unavailable')).toBeInTheDocument();
+    expect(within(pop).getByText('settings unreadable')).toBeInTheDocument();
+    expect(pop).not.toHaveTextContent('sync off');
+    expect(pop).not.toHaveTextContent('not yet');
+  });
+
   it('is amber while rate-limited, and past twice a board’s own interval; a 5m board four minutes old is on time', () => {
     const { update } = renderChip(status({ access: 'rate-limited' }));
     expect(dotTone()).toBe('amber');

@@ -388,10 +388,14 @@ export async function abortClaim(project: string, id: string): Promise<ItemAbort
  * TRACKER item. `abortClaim`'s shape and its reasons: the route, its guard and the GitHub write (with the cache re-read) are the server's, and `unwrap` turns
  * a refusal — a files project, a sync-off repo — into an `ApiError` carrying the server's own sentence. A files item never reaches this: the board writes no
  * item file, so its approval is a copied prompt (`planApprovePrompt`, `lib/plan-review.ts`).
+ *
+ * `ifBodyHash` (#884) is the hash the body came with (`BODY_HASH_HEADER`), so the server refuses an approval of a plan that has changed since it was read.
+ * Required here though the route takes a request without it: the route's other caller is the CLI, where a person names the item themselves, while the board
+ * only ever approves the text it is showing. With no hash there is no such text, and `PlanApprove` holds its chip.
  */
-export async function approvePlan(project: string, id: string): Promise<ItemPlanReviewResult> {
+export async function approvePlan(project: string, id: string, ifBodyHash: string): Promise<ItemPlanReviewResult> {
   return unwrap<ItemPlanReviewResult>(
-    await sendJson('/api/items/plan-review', { project, id, planReview: false } satisfies ItemPlanReviewRequest)
+    await sendJson('/api/items/plan-review', { project, id, planReview: false, ifBodyHash } satisfies ItemPlanReviewRequest)
   );
 }
 

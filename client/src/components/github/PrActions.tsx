@@ -10,7 +10,7 @@ import { resolveBlock } from '../../lib/pr-resolve';
 import { defaultMethod, prKey } from '../../lib/prs';
 import { setAutoMerge, updateBranch } from '../../lib/prs-api';
 import type { DispatchGate } from '../../../../shared/agent';
-import type { MergeMethod, PrAutoMergeRequest, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../../../shared/types';
+import type { MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../../../shared/types';
 
 /** The main half's mark per move: a merge-shaped move draws the merge glyph, arming the clock, updating the up arrow, a resolve the robot (the menu's own). */
 const MOVE_GLYPH: Record<NextMoveKind, GlyphName> = {
@@ -67,8 +67,8 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  *
  * **Merge merges.** The main half and a method row call `onMerge` with a method — the main half with the repo's default, a row with its own — and the page
  * runs the merge at once (spec §4.3) — no Confirm: the method is the question, and the split or the row already named it. Auto-merge and Update do not ask: arming is undone by the same action, and an
- * update-branch is GitHub merging base into head, which the next push or merge simply includes. Arming uses the repo's default method, leaving `method` out of
- * the request entirely when the repo allows none.
+ * update-branch is GitHub merging base into head, which the next push or merge simply includes. Arming uses the repo's default method; a repo
+ * that allows none cannot be armed (`autoMergeBlock`), since the server refuses an enable without a `method` — disarming there still works.
  *
  * **The sub-lines are the row's.** `PrRow` draws the why-line, resolve line and outcome line under the whole row (`PrSubLines`); the strip draws none, so
  * no layout can stack a reason twice.
@@ -143,11 +143,14 @@ export function PrActions({
 
   const arm = (): void => {
     const target = { repo: repo.repo, number: pr.number };
+    if (armed) {
+      void onWrite(() => setAutoMerge({ ...target, enable: false }));
+      return;
+    }
+    // `autoMergeBlock` disables the row on a repo with no method, so this is never null here; the guard keeps a future reorder from sending an enable the
+    // server answers with a 400, as `onMain`'s does for a merge.
     const method = defaultMethod(repo.methods);
-    // Built rather than spread with `method: method ?? undefined`, so a repo that allows no method sends a request with no `method` key at all — what the
-    // server's request shape says, rather than relying on the serializer to drop an `undefined`.
-    const body: PrAutoMergeRequest = armed ? { ...target, enable: false } : method === null ? { ...target, enable: true } : { ...target, enable: true, method };
-    void onWrite(() => setAutoMerge(body));
+    if (method !== null) void onWrite(() => setAutoMerge({ ...target, enable: true, method }));
   };
   const update = (): void => void onWrite(() => updateBranch({ repo: repo.repo, number: pr.number, headSha: pr.headSha }));
 

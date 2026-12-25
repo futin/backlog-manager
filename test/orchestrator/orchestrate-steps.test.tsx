@@ -61,6 +61,7 @@ const homeRunOn: RunOnState = {
   label: null,
   linkBase: null,
   lock: { prOnly: false, models: [], efforts: [] },
+  ceiling: 'acceptEdits',
   model: '',
   setModel: () => {},
   effort: '',

@@ -3,6 +3,7 @@ import { isInProgress, isLiveWork } from '../../lib/item-progress';
 import { renderMarkdown } from '../../lib/markdown';
 import { claimReading } from '../../lib/tracker';
 import type { ProjectHues } from '../../lib/project-hue';
+import { Chip } from '../ui/Chip';
 import { Dot } from '../ui/Dot';
 import { Fact } from '../ui/Fact';
 import { Modal } from '../ui/Modal';
@@ -10,7 +11,7 @@ import { ClaimRelease } from './ClaimRelease';
 import { DispatchButton } from './DispatchButton';
 import { PlanApprove } from './PlanApprove';
 import { ReviewLift } from './ReviewLift';
-import { useFetched } from '../../hooks/useFetched';
+import { useItemBody } from '../../hooks/useItemBody';
 import type { AgentsStatus, BacklogItem } from '../../../../shared/types';
 
 /**
@@ -52,7 +53,9 @@ const NO_REMOTE_HOSTS: ReadonlySet<string> = new Set();
  *
  * The body is fetched on open rather than carried in the index: the index is
  * refetched on every window focus, and shipping every body every time would
- * make that refresh pay for content nobody is looking at.
+ * make that refresh pay for content nobody is looking at. `useItemBody` reads
+ * it again when the item's `updated` moves (#884), because `trackerLine` ages
+ * the poll and the text under it has to be the one that poll brought.
  */
 export function ItemModal({
   item,
@@ -119,18 +122,7 @@ export function ItemModal({
    *  remotes. */
   remoteHosts?: ReadonlySet<string>;
 }) {
-  // Keyed on the path: opening another item reads pending — no body — on the very render that carries it, never the previous item's text
-  // (`useFetched`). A non-OK answer throws, so it lands as failed.
-  const fetchedBody = useFetched(
-    () =>
-      fetch(`/api/items/body?path=${encodeURIComponent(item.path)}`).then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.text();
-      }),
-    [item.path]
-  );
-  const body = fetchedBody.value;
-  const failed = fetchedBody.status === 'failed';
+  const { body, hash, failed, changed, outdated, readAgain } = useItemBody(item);
 
   /* The shared predicate, not a local copy of its two conditions — see
      item-progress.ts for why it is two and not one. This modal and the card
@@ -156,6 +148,14 @@ export function ItemModal({
      hand-builds every link/image tag with its
      href/src escaped — see its header. */
   const html = body === null ? '' : renderMarkdown(body);
+
+  // Drawn by both failures, each under the sentence that reports it: nothing else asks again until the item moves, and an approval waits on the text (or,
+  // with an older text on screen, on the one the server would compare it with).
+  const again = (
+    <Chip size={28} onClick={readAgain}>
+      Read again
+    </Chip>
+  );
 
   const facts = (
     <div className="item-facts">
@@ -238,7 +238,7 @@ export function ItemModal({
         </div>
       )}
       {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
-      {onApproved && <PlanApprove item={item} onApproved={onApproved} />}
+      {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
       {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
     </div>
   );
@@ -249,9 +249,23 @@ export function ItemModal({
       {/* Between the title and the body, so it reads as a statement about what
           follows rather than as one more fact in the left column. */}
       {trackerLine && <p className="item-body-tracker">{trackerLine}</p>}
+      {changed && (
+        <p className="item-body-notice" role="status">
+          the plan changed while this was open
+        </p>
+      )}
+      {outdated && (
+        <p className="item-body-notice" role="status">
+          this item changed and its text could not be read again — what is below may be out of date
+        </p>
+      )}
+      {outdated && <div className="item-body-again">{again}</div>}
       <div className="item-body">
         {failed ? (
-          <div className="drawer-empty">item file unavailable</div>
+          <>
+            <div className="drawer-empty">item file unavailable</div>
+            <div className="item-body-again item-body-again-only">{again}</div>
+          </>
         ) : body === null ? (
           <div className="drawer-empty">loading…</div>
         ) : (

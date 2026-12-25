@@ -5,6 +5,7 @@ import {
   tokenVar,
   validateEntry
 } from '../../server/src/agents/dashboards/dashboards-file.util';
+import { BAD_DASHBOARD_URLS } from '../helpers/bad-dashboard-urls';
 
 const entry = (name: string, extra: Record<string, unknown> = {}) => ({
   name,
@@ -167,6 +168,10 @@ describe('validateEntry', () => {
   });
   it('reserves home in any case', () => {
     expect(validateEntry({ ...entry('Pro'), name: 'HOME' })).toBe('name "home" is reserved');
+  });
+  it.each(BAD_DASHBOARD_URLS)('rejects %p as a url and as a board url, in the sentences the sheet shows', (bad) => {
+    expect(validateEntry({ ...entry('Pro'), url: bad })).toBe('url must be an http(s) origin');
+    expect(validateEntry({ ...entry('Pro'), bmUrl: bad })).toBe('bmUrl must be an http(s) origin');
   });
   it('rejects a non-http(s) url', () => {
     expect(validateEntry({ ...entry('Pro'), url: 'ftp://a' })).toBe('url must be an http(s) origin');

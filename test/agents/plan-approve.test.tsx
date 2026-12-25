@@ -48,6 +48,8 @@ const FILES: BacklogItem = {
   source: 'files',
   url: null
 };
+/** The body the modal has on screen: an approval goes out only for one, by its hash (#884). */
+const SHOWN = { body: 'the plan', hash: 'h1', failed: false };
 const HUES = buildProjectHues([{ name: 'alpha', path: '/abs/alpha', createdAt: '2026-08-26T00:00:00.000Z' }]);
 
 let answer: { status: number; body: unknown };
@@ -68,7 +70,7 @@ beforeEach(() => {
 describe('PlanApprove, tracker item', () => {
   it('asks before it posts, then posts planReview false, notes the approval and asks the board to re-read', async () => {
     const onApproved = jest.fn();
-    render(<PlanApprove item={TRACKER} onApproved={onApproved} />);
+    render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={onApproved} />);
 
     expect(screen.getByTestId('plan-approve').textContent).toBe('Approve plan');
     await userEvent.click(screen.getByTestId('plan-approve'));
@@ -79,13 +81,13 @@ describe('PlanApprove, tracker item', () => {
 
     await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
     await waitFor(() => expect(screen.getByTestId('plan-approved').textContent).toBe('plan approved'));
-    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/alpha', id: '#41', planReview: false } }]);
+    expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' } }]);
     expect(onApproved).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('plan-approve')).toBeNull();
   });
 
   it('puts the chip back and posts nothing when the confirm is dismissed', async () => {
-    render(<PlanApprove item={TRACKER} onApproved={() => {}} />);
+    render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={() => {}} />);
     await userEvent.click(screen.getByTestId('plan-approve'));
     await userEvent.click(screen.getByTestId('plan-approve-confirm-dismiss'));
     expect(screen.queryByTestId('plan-approve-confirm')).toBeNull();
@@ -96,7 +98,7 @@ describe('PlanApprove, tracker item', () => {
   it('prints the server’s refusal verbatim, brings the chip back and does not re-read', async () => {
     answer = { status: 409, body: { error: 'sync is off for futin/x' } };
     const onApproved = jest.fn();
-    render(<PlanApprove item={TRACKER} onApproved={onApproved} />);
+    render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={onApproved} />);
     await userEvent.click(screen.getByTestId('plan-approve'));
     await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
     await waitFor(() => expect(screen.getByTestId('plan-approve-error').textContent).toBe('sync is off for futin/x'));
@@ -110,7 +112,7 @@ describe('PlanApprove, tracker item', () => {
       posts.push({ url, body: JSON.parse(String(init?.body)) });
       return new Promise<Response>(() => {});
     }) as jest.Mock;
-    render(<PlanApprove item={TRACKER} onApproved={() => {}} />);
+    render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={() => {}} />);
     await userEvent.click(screen.getByTestId('plan-approve'));
     const accept = screen.getByTestId('plan-approve-confirm-accept');
     act(() => {
@@ -120,12 +122,28 @@ describe('PlanApprove, tracker item', () => {
     expect(posts).toHaveLength(1);
   });
 
+  // The states themselves are item-modal.test.tsx's, off a real read; here, that a chip already on screen shuts when the text goes, and a question with it.
+  it.each([
+    ['the read is out', { body: null, hash: null, failed: false }],
+    ['the read failed', { body: null, hash: null, failed: true }],
+    ['the text has no hash', { body: 'the plan', hash: null, failed: false }]
+  ])('shuts an open question and the chip when %s', async (_label, plan) => {
+    const { rerender } = render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={() => {}} />);
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    rerender(<PlanApprove plan={plan} item={TRACKER} onApproved={() => {}} />);
+    expect(screen.queryByTestId('plan-approve-confirm')).toBeNull();
+    expect(screen.getByTestId('plan-approve')).toBeDisabled();
+    expect(screen.getByTestId('plan-approve-hold')).not.toBeEmptyDOMElement();
+    await userEvent.click(screen.getByTestId('plan-approve'));
+    expect(posts).toEqual([]);
+  });
+
   it.each([
     ['carries no mark', { ...TRACKER, planReview: undefined }],
     ['is done', { ...TRACKER, status: 'done' as const }],
     ['is terminal', { ...TRACKER, status: 'terminal' as const }]
   ])('draws nothing for an item that %s', (_label, item) => {
-    const { container } = render(<PlanApprove item={item} onApproved={() => {}} />);
+    const { container } = render(<PlanApprove plan={SHOWN} item={item} onApproved={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });
 });
@@ -145,7 +163,7 @@ describe('PlanApprove, files item', () => {
     const writeText = jest.fn(() => Promise.resolve());
     clipboard(writeText);
     jest.useFakeTimers();
-    render(<PlanApprove item={FILES} onApproved={() => {}} />);
+    render(<PlanApprove plan={SHOWN} item={FILES} onApproved={() => {}} />);
 
     expect(screen.getByText('Approve from a Claude session — the board never writes item files.')).toBeInTheDocument();
     expect(screen.queryByTestId('plan-approve')).toBeNull();
@@ -167,14 +185,14 @@ describe('PlanApprove, files item', () => {
 
   it('draws the prompt for selection by hand when there is no clipboard', async () => {
     clipboard(undefined);
-    render(<PlanApprove item={FILES} onApproved={() => {}} />);
+    render(<PlanApprove plan={SHOWN} item={FILES} onApproved={() => {}} />);
     await userEvent.click(screen.getByTestId('plan-approve-copy'));
     expect(screen.getByTestId('plan-approve-prompt').textContent).toBe(PROMPT);
   });
 
   it('draws the prompt for selection by hand when the clipboard refuses the write', async () => {
     clipboard(jest.fn(() => Promise.reject(new Error('denied'))));
-    render(<PlanApprove item={FILES} onApproved={() => {}} />);
+    render(<PlanApprove plan={SHOWN} item={FILES} onApproved={() => {}} />);
     await userEvent.click(screen.getByTestId('plan-approve-copy'));
     await waitFor(() => expect(screen.getByTestId('plan-approve-prompt').textContent).toBe(PROMPT));
     expect(screen.getByTestId('plan-approve-copy').textContent).toBe('Copy prompt');

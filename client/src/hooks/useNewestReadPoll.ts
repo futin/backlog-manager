@@ -50,7 +50,7 @@ export function useNewestReadPoll<T>(
   useEffect(() => {
     if (!enabled) return;
     poll.start();
-    poll.reload();
+    void poll.reload();
     const onVisibility = (): void => {
       if (!pageHidden()) poll.wake();
     };

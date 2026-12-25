@@ -86,10 +86,12 @@ export async function updateReviewSetting(config: ReviewConfig): Promise<ReviewC
 export async function fetchHeadlessSetting(): Promise<HeadlessSetting> {
   const data = await unwrap<unknown>(await fetch('/api/settings/headless'));
   if (typeof data !== 'object' || data === null) throw new Error('malformed /api/settings/headless response');
-  const { config, source } = data as Record<string, unknown>;
+  const { config, source, error } = data as Record<string, unknown>;
   const parsed = parseHeadlessConfig(config);
   if (!parsed.ok || (source !== 'file' && source !== 'default' && source !== 'unreadable')) throw new Error('malformed /api/settings/headless response');
-  return { config: parsed.config, source };
+  // The card prints `error` for an unreadable file, so an answer without the key is refused here rather than drawn as a warning with nothing in it.
+  if (error !== null && typeof error !== 'string') throw new Error('malformed /api/settings/headless response');
+  return { config: parsed.config, source, error };
 }
 
 /**

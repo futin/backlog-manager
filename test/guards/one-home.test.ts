@@ -51,6 +51,19 @@ type Rule = {
 const RULES: readonly Rule[] = [
   { what: 'the JSON POST init', home: 'client/src/lib/http.ts', scope: 'client/src', needles: ["method: 'POST'"] },
   { what: 'the clipboard write', home: 'client/src/hooks/useCopy.ts', scope: 'client/src', needles: ['navigator.clipboard'] },
+  // #884: a tone alone cannot say why it is grey (never polled, switched off, nothing connected), so indexing the table skips `serviceWord`'s answer.
+  { what: 'the word for a whole service', home: null, scope: 'client/src', needles: ['TONE_WORD['], use: 'serviceWord in client/src/lib/service-status.ts' },
+  // The Sources card's own table, by the two tones that have a list of rows behind them. Never a bare `CARD_WORD[`: GitLab's pill has no such list — its state
+  // is the server's — and indexes the table by right.
+  {
+    what: 'the word for a whole service on the Sources card',
+    home: null,
+    scope: 'client/src',
+    needles: ['CARD_WORD[githubTone', 'CARD_WORD[jiraTone'],
+    use: 'serviceWord(tone, rows, unread, CARD_WORD)'
+  },
+  // #884: a plan's modes are Home's ladder. Drawn as the options of a sheet whose pick can be another machine, they offer what that machine clamps.
+  { what: 'the modes a launch sheet offers', home: null, scope: 'client/src', needles: ['plan.allowedModes'], use: "modesUpTo(runOn.ceiling), the picked machine's" },
   // The ternary IS the copy: `reviewHalfLabel` (`lib/review-copy.ts`) spells it as a branch, so no file may carry it, its home included.
   {
     what: 'the review button label',
@@ -160,6 +173,45 @@ describe('one home per copied behaviour (#658)', () => {
     const css = stripComments(readFileSync(STYLES, 'utf8'));
     const inCss = OLD.filter((c) => css.includes(`.${c}`)).map((c) => `client/src/styles.css styles .${c}; style .ui-issue-type / .ui-person-av`);
     expect([...inSource, ...inCss]).toEqual([]);
+  });
+
+  /*
+    #884: `not polled yet` was the word for every grey service, so a repo polled for weeks and then switched off read as never polled. For a whole service it
+    stands in `service-status.ts` alone, where `serviceWord` picks between the grey causes; the other files say it about ONE row, whose own `polledAt` is null.
+  */
+  const NOT_POLLED: Record<string, string> = {
+    'client/src/lib/service-status.ts': "the service's word, behind serviceWord",
+    'client/src/lib/tracker.ts': "one row's poll sentence",
+    'client/src/components/TrackerChip.tsx': "one repo's row in the popover",
+    'client/src/components/jira/JiraSetupView.tsx': "one board's row on Setup"
+  };
+
+  it('not polled yet is a service word in service-status.ts only; the other listed files say it once, about one row (#884)', () => {
+    const found = sourceFiles(CLIENT).flatMap((file) => {
+      const n = stripComments(readFileSync(file, 'utf8')).split('not polled yet').length - 1;
+      return n === 0 ? [] : [`${rel(file)}: ${n}`];
+    });
+    expect(found.sort()).toEqual(
+      Object.keys(NOT_POLLED)
+        .map((file) => `${file}: 1`)
+        .sort()
+    );
+  });
+
+  /*
+    #884: both launch sheets cut a remote machine's permission modes at Home's ceiling. A sheet with a machine picker reads `runOn.ceiling`, which follows the
+    pick; the Jira sheet has no picker and runs on Home, so its `ceiling` is Home's.
+  */
+  it("modesUpTo is called with the picked machine's ceiling only (#884)", () => {
+    const calls = ['components', 'hooks'].flatMap((dir) => sourceFiles(join(CLIENT, dir))).flatMap((file) => {
+      const code = stripComments(readFileSync(file, 'utf8'));
+      return [...code.matchAll(/\bmodesUpTo\(([^)]*)\)/g)].map((m) => `${rel(file)}: ${m[1].trim()}`);
+    });
+    expect(calls.sort()).toEqual([
+      'client/src/components/board/LaunchSheet.tsx: runOn.ceiling',
+      'client/src/components/jira/JiraLaunchSheet.tsx: ceiling',
+      'client/src/hooks/useOrchestrateDraft.ts: runOn.ceiling'
+    ]);
   });
 
   /*
