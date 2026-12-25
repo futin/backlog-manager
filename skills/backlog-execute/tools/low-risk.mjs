@@ -1,7 +1,8 @@
 // backlog-execute's low-risk diff classifier. After execute opens a PR with `--low-risk-auto-merge`, it runs `low-risk.mjs --base <base>` in its tree and only
-// a verdict of `lowRisk: true` lets it arm GitHub auto-merge. The rules are the spec's "The classifier"
-// (docs/superpowers/specs/2026-11-24-execute-low-risk-auto-merge-design.md) and must hold on ANY registered project, so nothing here reuses
-// `scripts/ci-scope.mjs`, whose prefixes are this repo's. They are constants, not per-project configuration.
+// a verdict of `lowRisk: true` lets it arm GitHub auto-merge. The rule is LISTED OR REFUSED (#911): every file must be a kind this file names — docs, tests or
+// patch source (`kindOf`) — and a path that is none of them refuses the whole change, so a path nobody thought of costs a person one click instead of merging
+// unseen. The lasting description is docs/subsystems/skills.md. The rules must hold on ANY registered project, so nothing here reuses `scripts/ci-scope.mjs`,
+// whose prefixes are this repo's. They are constants, not per-project configuration.
 //
 // Exit codes: 0 for either verdict (a git failure is a `lowRisk: false` verdict whose reason is git's error, never a crash), 2 for a usage error.
 //
@@ -20,32 +21,49 @@ const PATCH_MAX_LINES = 40;
 
 const DOC_EXTENSIONS = new Set(['.md', '.mdx', '.markdown', '.rst', '.adoc']);
 const DOC_BASENAME = /^(readme|license|changelog|notice|authors|contributing)(\.txt)?$/i;
-// Markdown that is behaviour, never docs (still patch-eligible: not on the deny list).
+// Markdown that is behaviour, never docs (still patch-eligible: `isPatchSource`).
 const AGENT_INSTRUCTIONS = /^(claude|agents|gemini)\.md$/i;
+
+// Extensions and special names compare in any case, the names below through a lower-cased path. TEST_DIRS and TEST_NAME are the exception, on purpose: a file
+// read as a test has no size limit, so reading MORE spellings as tests would accept what the patch limits refuse.
+const SOURCE_EXTENSIONS = new Set([
+  '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.css', '.scss', '.less', '.py', '.rb', '.go', '.rs', '.java', '.kt',
+  '.scala', '.php', '.cs', '.swift', '.dart', '.ex', '.exs', '.c', '.h', '.cc', '.cpp', '.hpp',
+]);
 
 // A test file is a test only when it is not a runner config, and not harness: both change how many suites run, not what one of them asserts. Harness has no
 // name to match on — this repo's jest setup files are `test/helpers/env.ts` and `act-guard.ts` — so it is whatever source sits under a test dir WITHOUT a test
 // name (#806). A suite whose runner goes by directory alone (`__tests__/foo.js`) reads as harness too; that costs it auto-merge above the patch limits, never
-// the reverse. Anything under a test dir that is not source — a fixture, a snapshot — is test data and stays a test.
+// the reverse. Test DATA is a listed data extension inside a listed data directory (a `.snap` anywhere below a test dir), not "whatever is not source": that
+// let `tests/run.sh` and `test/tsconfig.json` through at any size (#911).
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec']);
 const TEST_NAME = /\.(test|spec)\.|_test\.|^test_[^/]*\./;
-const SOURCE_EXTENSIONS = new Set([
-  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rb', '.go', '.rs', '.java', '.kt', '.php', '.cs', '.swift',
-]);
-const RUNNER_CONFIG = /^((jest|vitest|playwright)\.config\..*|pytest\.ini|conftest\.py)$/;
+const DATA_DIRS = new Set(['fixtures', '__fixtures__', '__snapshots__', 'testdata', 'test-data', 'snapshots', 'golden']);
+// The two data directories whose name says "test" with no test dir above them.
+const OWN_DATA_DIRS = new Set(['__snapshots__', 'testdata']);
+const DATA_EXTENSIONS = new Set(['.json', '.jsonl', '.txt', '.csv', '.xml', '.html', '.svg', '.yml', '.yaml', '.snap']);
 
-// Basenames denied at any depth: manifests, lockfiles, CI and container config.
+// Source that steers a tool instead of being the product is never patch source: a test runner's or build tool's config by name, any `.config.` / `.setup.`
+// name or dotfile, and whatever sits below a dot directory or one of STEERING_DIRS. A file at the repository root is one too, whatever its name — that is
+// where the next `gulpfile.js` will be.
+const RUNNER_CONFIG =
+  /^((jest|vitest|playwright)\.config\..*|pytest\.ini|conftest\.py|setup\.py|noxfile\.py|gulpfile\..*|gruntfile\..*|.*\.gradle\.kts)$/i;
+const STEERING_NAME = /^\.|\.(config|setup)\./i;
+const STEERING_DIRS = new Set(['scripts', 'bin', 'ci']);
+
+// The deny list runs before the kinds and only gives well-known names the clearer reason; safety rests on `kindOf`, so a name missing here is still refused
+// unless it is a listed kind. Basenames denied at any depth: manifests, lockfiles, CI and container config.
 const DENY_BASENAME = [
-  /^(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|pyproject\.toml|poetry\.lock)$/,
-  /^requirements.*\.txt$/,
-  /^Gemfile/,
-  /^composer\./,
-  /^\.gitlab-ci\.yml$/,
-  /^Dockerfile/,
-  /^docker-compose.*\.yml$/,
+  /^(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|pyproject\.toml|poetry\.lock)$/i,
+  /^requirements.*\.txt$/i,
+  /^Gemfile/i,
+  /^composer\./i,
+  /^\.gitlab-ci\.yml$/i,
+  /^Dockerfile/i,
+  /^docker-compose.*\.yml$/i,
 ];
 // Matched against any path segment, directory or file.
-const DENY_SEGMENT = [/^migrations$/, /^migrate$/, /^\.env/];
+const DENY_SEGMENT = [/^migrations$/i, /^migrate$/i, /^\.env/i];
 // Matched against the first segment only: `docs/skills/x.md` is documentation, `skills/x` is a skill. `backlog` is here because the store holds config as
 // well as items — `backlog/verify.json` (the commands every run verifies with) and `backlog/source.json` (where the items live) change how later runs behave.
 // Item files never reach this check: `isBookkeeping` removes them first, so whatever is left under `backlog/` is config or store furniture (its README
@@ -60,7 +78,7 @@ function isDenied(file) {
   const segments = file.split('/');
   const base = segments[segments.length - 1];
   return (
-    DENY_TOP.has(segments[0]) ||
+    DENY_TOP.has(segments[0].toLowerCase()) ||
     DENY_BASENAME.some((re) => re.test(base)) ||
     segments.some((segment) => DENY_SEGMENT.some((re) => re.test(segment)))
   );
@@ -69,18 +87,43 @@ function isDenied(file) {
 function isDocs(file) {
   const segments = file.split('/');
   const base = segments[segments.length - 1];
-  if (segments[0] === 'agents' && segments.length > 1) return false;
+  if (segments[0].toLowerCase() === 'agents' && segments.length > 1) return false;
   if (AGENT_INSTRUCTIONS.test(base)) return false;
-  return DOC_EXTENSIONS.has(path.extname(base).toLowerCase()) || DOC_BASENAME.test(base);
+  return DOC_EXTENSIONS.has(extensionOf(base)) || DOC_BASENAME.test(base);
 }
 
-function isTest(file) {
-  const segments = file.split('/');
-  const base = segments[segments.length - 1];
-  if (RUNNER_CONFIG.test(base)) return false;
-  if (TEST_NAME.test(base)) return true;
-  const inTestDir = segments.slice(0, -1).some((segment) => TEST_DIRS.has(segment));
-  return inTestDir && !SOURCE_EXTENSIONS.has(path.extname(base).toLowerCase());
+const extensionOf = (base) => path.extname(base).toLowerCase();
+
+// 'tests' for a suite or its data, 'patch' for test data that may only ride under the patch limits, null for anything else.
+function testKind(file) {
+  const dirs = file.split('/');
+  const base = dirs.pop();
+  if (RUNNER_CONFIG.test(base)) return null;
+  const extension = extensionOf(base);
+  if (SOURCE_EXTENSIONS.has(extension)) return TEST_NAME.test(base) ? 'tests' : null;
+  if (!DATA_EXTENSIONS.has(extension)) return null;
+  const testDir = dirs.findIndex((dir) => TEST_DIRS.has(dir));
+  if (testDir !== -1 && (extension === '.snap' || dirs.slice(testDir + 1).some((dir) => DATA_DIRS.has(dir.toLowerCase())))) return 'tests';
+  // Outside a test dir only a test name (a jest snapshot beside its suite) lifts the size limits: other data there was held to patch's limits before the list
+  // existed, and the list may only narrow.
+  if (dirs.some((dir) => OWN_DATA_DIRS.has(dir.toLowerCase()))) return TEST_NAME.test(base) ? 'tests' : 'patch';
+  return null;
+}
+
+// The agent instruction files are eligible at the repository root too, which is where they live; the steering directories hold for them like for any source.
+function isPatchSource(file) {
+  const dirs = file.split('/');
+  const base = dirs.pop();
+  if (dirs.some((dir) => dir.startsWith('.') || STEERING_DIRS.has(dir.toLowerCase()))) return false;
+  if (AGENT_INSTRUCTIONS.test(base) || /^agents\/[^/]+\.md$/i.test(file)) return true;
+  if (dirs.length === 0 || STEERING_NAME.test(base) || RUNNER_CONFIG.test(base)) return false;
+  return SOURCE_EXTENSIONS.has(extensionOf(base));
+}
+
+// The one place a path becomes eligible: 'docs', 'tests', 'patch', or null for a path on no list, which refuses the change.
+function kindOf(file) {
+  if (isDocs(file)) return 'docs';
+  return testKind(file) ?? (isPatchSource(file) ? 'patch' : null);
 }
 
 // The store's leaf directories, where item files live. Mirrors `LEAF_DIRS` in `skills/backlog/tools/backlog.mjs` — copied, not imported, because a skill's
@@ -112,7 +155,8 @@ function isItemFile(file) {
 const isBookkeeping = (entry) => isItemFile(entry.path) && (entry.oldPath === undefined || isItemFile(entry.oldPath));
 
 // Pure. `entries` is `{ status, path, oldPath?, oldMode, newMode, added, deleted }` with `added`/`deleted` null for a binary file. Checks run RULE-major, not
-// file-major, in the spec's order, so the reason always names the first failing RULE: binary, status, mode kind, mode change, deny, then the category rules.
+// file-major, so the reason always names the first failing RULE, in this order: binary, status, mode kind, mode change, deny, not listed, then the category
+// rules.
 export function classify(entries) {
   const list = entries.filter((entry) => !isBookkeeping(entry));
   if (list.length === 0) return verdict(false, null, 'empty diff', 0, 0);
@@ -150,8 +194,12 @@ export function classify(entries) {
 
   for (const entry of list) if (isDenied(entry.path)) return no(`${entry.path} is never low-risk`);
 
-  if (list.every((entry) => isDocs(entry.path))) return verdict(true, 'docs', 'documentation only', files, lines);
-  if (list.every((entry) => isDocs(entry.path) || isTest(entry.path))) return verdict(true, 'tests', 'tests only', files, lines);
+  const kinds = list.map((entry) => kindOf(entry.path));
+  const unlisted = kinds.indexOf(null);
+  if (unlisted !== -1) return no(`${list[unlisted].path} is not on the low-risk list`);
+
+  if (kinds.every((kind) => kind === 'docs')) return verdict(true, 'docs', 'documentation only', files, lines);
+  if (kinds.every((kind) => kind !== 'patch')) return verdict(true, 'tests', 'tests only', files, lines);
 
   const added = list.find((entry) => entry.status === 'A');
   if (added) return no(`${added.path} added`);

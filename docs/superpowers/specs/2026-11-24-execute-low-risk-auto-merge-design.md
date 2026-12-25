@@ -111,6 +111,9 @@ match as any path segment.
 
 The deny list is checked **before** the docs and tests rules — that order is part of the contract.
 
+Narrowed by #911: a file is one of the listed kinds or the change is refused, so "any kind" under patch and "every file under a test directory" under tests no
+longer hold. The current rule is in [skills.md](../../subsystems/skills.md).
+
 The `reason` names the first failing rule. Rules checked in this order, first failure wins: `empty diff`; a binary file → `<path> is binary`; any status
 other than `M`/`A` → `<path> deleted` (`D`), `<old> renamed` (`R`), `<old> copied` (`C`), `<path> changed type` (`T`), `<path> unmerged` (`U`) or
 `<path>: status <X>` for anything else; a non-regular mode → `<path> is a submodule` (`160000`) / `<path> is a symlink` (`120000`); a mode change →
