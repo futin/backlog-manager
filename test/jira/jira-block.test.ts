@@ -161,6 +161,17 @@ describe('renderTicketBlock', () => {
       expect(text).not.toContain('more');
       expect(text.split('\n').filter((l) => l.startsWith('- PAY-'))).toHaveLength(30);
     });
+
+    it.each([
+      [true, 'Subtasks (200+):', '+170+ more'],
+      [false, 'Subtasks (200):', '+170 more'],
+      [undefined, 'Subtasks (200):', '+170 more']
+    ])('a list of 200 with childrenTruncated %s reads %s and %s (#881)', (childrenTruncated, head, more) => {
+      const lines = renderTicketBlock(detail({ children: kids(200), childrenTruncated, description: 'D' })).split('\n');
+      const at = lines.indexOf(head);
+      expect(at).toBeGreaterThan(0);
+      expect(lines.slice(at + 1)).toEqual([...kids(30).map((_, i) => `- PAY-${200 + i} Child ${i} · To Do · —`), more, '']);
+    });
   });
 
   describe('the omitted-content note', () => {

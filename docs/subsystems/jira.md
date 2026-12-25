@@ -99,7 +99,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/jira`                   | `JiraStatusPayload`, from memory, the env and the stored Jira settings — no outbound call; 200 with `configured: false` when unconfigured     |
 | `GET /api/jira/boards/:id/issues` | `{ issues, polledAt }` from the cache; 404 `unknown board` for an id that is not a `b_` id or not in the settings               |
-| `GET /api/jira/issue/:key`        | `JiraIssueDetail`, read fresh (issue, children — the first 200, `childrenTruncated` when Jira had more — transitions); `?format=text` → the ticket block as `text/plain`; 400 bad key/format |
+| `GET /api/jira/issue/:key`        | `JiraIssueDetail`, read fresh (issue, children — the first 200, `childrenTruncated` when Jira had more — transitions); `?format=text` → the ticket block as `text/plain` (a cut list reads `Subtasks (200+):` and `+170+ more`); 400 bad key/format |
 | `GET /api/jira/issue/:key/transitions` | `JiraIssueTransitions` `{ key, status, transitions }`, read fresh in ONE Jira call (`issue/{key}?fields=status&expand=transitions`) — the board drag's read; 400 bad key, 503, then the detail's failure mapping |
 | `GET /api/jira/search?q=`         | ≤ 20 issues for the roots picker; `q` required (400), trimmed, blank → `[]` with no call, over 100 characters → 400            |
 | `GET /api/jira/projects`          | every project the credentials see, `{ key, name }[]` sorted by key, paged by `startAt`                                          |
@@ -801,7 +801,8 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   live session, titled `a session is running on <KEY>`.
 - **Setup's per-path worktrees** (M7, final review). Card and modal find a tree by the key its branch carries, so a Continue on a key-less branch (`develop`,
   `hotfix/login`) makes a tree neither ever shows. `JiraReposGroup` therefore reads the same route — on mount, and again only when the set of mapped paths or
-  of live keys (`liveTicketKeys`: every live link plus the `starting` reservations) changes — and lists under each distinct path's first row every tree it has open beside its own checkout (`repoWorktrees`), ticket or not, with
+  of live keys (`liveTicketKeys`: every live link, the `starting` reservations, and a confirmed `status.live` entry whose session the sessions payload does not link yet; a
+  terminal session nothing has linked is in none of them, so its tree reads `idle`) changes — and lists under each distinct path's first row every tree it has open beside its own checkout (`repoWorktrees`), ticket or not, with
   the modal's own row (`JiraWorktreeRow`) and its copy-only `Remove`; `treeLiveKey` disables a row a live key's branch is on. The launch sheet says a Continue
   on such a branch (`continueOffTicket`) in one note, `this tree won't show on the card — it's listed under the repo in Setup`; it refuses nothing.
 

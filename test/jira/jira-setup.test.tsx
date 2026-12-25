@@ -1378,6 +1378,8 @@ describe('the Repositories card — a path\'s worktrees', () => {
       ['a `branch` session', {}, loaded(link({ how: 'branch' })), true],
       ['a `manual` session', {}, loaded(link({ how: 'manual' })), true],
       ['a `starting` reservation, which has no link yet', { 'PAY-1': { ...run, sessionId: null, starting: true } }, loaded(), true],
+      ['a confirmed Run the sessions payload does not hold yet', { 'PAY-1': run }, loaded(), true],
+      ['a confirmed Run beside an older ended session of the ticket', { 'PAY-1': { ...run, sessionId: 's2' } }, loaded(ended), true],
       ['an ended session, even while the status still names it', { 'PAY-1': run }, loaded(ended), false],
       ['the `live` map alone, before the sessions load', { 'PAY-1': run }, null, true],
       ['neither, before the sessions load', {}, null, false]
