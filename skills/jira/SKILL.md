@@ -117,11 +117,15 @@ It prints one JSON line:
 `"worktree"` is the real path — work there and only there, even when the prompt expected another one. `"created"` is `new` (a new branch), `attached` (an
 existing local branch), `tracked` (a local branch made from `origin/<branch>`) or `entered` (a tree already held it). `"notes"` lists what did not go as
 planned without stopping the run; report each one. A fast-forward reads `fast-forwarded 1 commit` or `fast-forwarded 3 commits`; a dirty tree reads
-`behind origin by 3, not fast-forwarded: uncommitted changes`; a failed fetch reads `fetch failed: <git's sentence> — using refs as of last fetch`.
+`behind origin by 3, not fast-forwarded: uncommitted changes`; a failed fetch reads `fetch failed: <git's sentence> — using refs as of last fetch`; a repo
+whose own `post-checkout` hook failed reads `post-checkout hook failed: <what it printed> — the worktree is complete`: work in the tree, but whatever the hook
+sets up may be missing.
 
 It never runs `--force`, `-D`, `prune` or `reset`, and never merges except `--ff-only`. A refusal is exit `4` with one sentence — `PAY-131-x exists — Start
 again with Continue`, `… is checked out in the mapped checkout … — a worktree cannot take it`, `… has diverged from origin/… — never reset, never merged` —
-and nothing was changed: report it and stop, never pick another branch.
+and nothing was changed: report it and stop, never pick another branch. The one exception names itself: when git failed half-way and left something that is
+not safe to delete, the sentence ends `— left behind: <the path and the branch>; \`<command>\` clears what this call made`. Report it whole, and do not run
+that command unless the person asks: it throws away whatever the tree holds.
 
 ## Exit codes
 
@@ -131,7 +135,7 @@ and nothing was changed: report it and stop, never pick another branch.
 | `1`  | Usage: a missing argument, a flag, or a key that is not one. Nothing was sent. | Fix the command; check the key's spelling.                                                     |
 | `2`  | The server refused the request (a 4xx).       | Report its sentence. For a transition, run `transitions` and choose again, or ask the person.                 |
 | `3`  | Jira, or the server, could not do it (a 5xx). | Report the server's sentence: it says whether to wait (`retry after <time>`) or to fix the credentials.        |
-| `4`  | `worktree` only: git refused, or a re-check stopped the Run; nothing changed. | Report the sentence and stop. Never work on another branch or in the mapped checkout instead. |
+| `4`  | `worktree` only: git refused, or a re-check stopped the Run; nothing changed, unless the sentence says `left behind:`. | Report the sentence and stop, the path, branch and command it names included. Never work on another branch or in the mapped checkout instead. |
 | `5`  | The backlog-manager API is not running (never from `worktree`). | Tell the person the stack is down: start it with `pnpm run dev` or `pnpm run docker:up` in the backlog-manager checkout. Never retry in a loop. |
 | `6`  | The API took the request and did not answer within 90 s (never from `worktree`). | Report the sentence. A read wrote nothing; after `transition` or `assign` the write may have landed — run `show <KEY>` before retrying, and never retry in a loop. |
 

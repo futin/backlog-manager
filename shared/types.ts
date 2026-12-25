@@ -369,6 +369,7 @@ export interface BacklogItem {
   filedByUs?: true;
   /**
    * The newest tick outcome a repo writer PUBLISHED on this TRACKER item's issue (#835) — a `TICK_OUTCOME_MARKER` comment `tick.mjs record … failed` posts,
+   * or `decide` when it recovers a killed tick (#886),
    * and `tick.mjs forget` answers with a `forgotten` one. Tick records are per machine (`~/.backlog-manager/tick/`), while a tracker project's queue is shared
    * through the issue, so without this a failure one machine recorded was re-run by every other machine ticking the same project, on the same bytes.
    *
