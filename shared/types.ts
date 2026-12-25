@@ -3099,8 +3099,8 @@ export interface UsageHold {
  * (task-48), for a run whose `run.json` is on some OTHER machine.
  *
  * An `OrchestratorRun` so every reader that draws a run can draw this one, plus
- * three facts the claims answer: `fresh` (the newest heartbeat in the group
- * against `RUN_STALE_MS`, as `runs` computes it from a file's `updatedAt`),
+ * three facts the claims answer: `fresh` (`running`, and the newest heartbeat in
+ * the group inside `RUN_STALE_MS`, as `runs` computes it from a file's `updatedAt`),
  * `remote: true` (the discriminator — a literal, so a narrowing reads it) and
  * `repo` (`owner/name`, the one thing a claim names that this machine's
  * `project` path does not).

@@ -711,8 +711,7 @@ function busyReason({ root, tracker, repo }, runs, mine, now) {
   }
   if (runs !== null && Array.isArray(runs.starting) && runs.starting.some((s) => s && s.project === root)) return 'orchestrator run starting';
   if (tracker && runs !== null && Array.isArray(runs.remote)) {
-    const live = runs.remote.some((r) => r && r.fresh === true && r.repo === repo && (r.status === 'running' || r.status === 'paused'));
-    if (live) return 'remote run';
+    if (runs.remote.some((r) => r && r.repo === repo && remoteRunHolds(r, now))) return 'remote run';
   }
   if (!tracker) return startedMarker(root);
   for (const it of mine) {
@@ -720,6 +719,16 @@ function busyReason({ root, tracker, repo }, runs, mine, now) {
     if (!Number.isNaN(beat) && now - beat < CLAIM_STALE_MS) return `live claim on ${it.id}`;
   }
   return null;
+}
+
+// Whether another machine's run keeps this project busy. The server's `fresh` answers for a `running` run only: a finished one is never fresh, and `paused` is
+// a finish status there (`statusOf` in server/src/orchestrator/remote-runs.util.ts, #878). A paused run is still in the pipeline and its queued items hold no
+// claim, so it is judged by the age of its last stamp instead. That is bounded, unlike a local paused run's hold, because nothing on this machine can end a
+// remote run: one abandoned while paused must not stop the ticks here for good. The window is the claim's, fifteen minutes, the same as the server's
+// `RUN_STALE_MS`. An `updatedAt` that is missing or not a date is NaN, which holds nothing.
+function remoteRunHolds(run, now) {
+  if (run.status === 'running') return run.fresh === true;
+  return run.status === 'paused' && now - Date.parse(run.updatedAt) < CLAIM_STALE_MS;
 }
 
 // Any open item with a non-empty `started:`, in the main checkout or in a linked worktree — an in-place groom or execute in a linked worktree writes its marker

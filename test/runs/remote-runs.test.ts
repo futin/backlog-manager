@@ -132,6 +132,18 @@ describe('deriveRemoteRuns', () => {
     expect(runs[0]).toMatchObject({ status: 'running', fresh: true });
   });
 
+  it.each(['done', 'failed', 'aborted', 'paused'] as const)('R-4b: a remote run finished as %s a minute after its last heartbeat is not fresh', (status) => {
+    const runs = derive([
+      claimComment(3, {
+        heartbeat: ago(2),
+        released: { at: ago(1), reason: 'aborted', by: 'd' },
+        state: { stage: 'reviewing' },
+        finished: { at: ago(1), status }
+      })
+    ]);
+    expect(runs[0]).toMatchObject({ status, fresh: false });
+  });
+
   it('R-5: two claims on one issue in one run are one queue item, from the newer claim', () => {
     const runs = derive([
       claimComment(3, { released: { at: ago(9), reason: 'resumed', by: 'd' }, state: { stage: 'dispatched' } }, 2001),
