@@ -25,10 +25,12 @@
 // The exception is `worktree` (spec §5.4 of the repo-and-branch design): git only, no request at all, so it works with the stack down. A Jira Run's spawn
 // prompt prints that command line; the session runs it in the mapped repository and then works in the tree it prints. It is the first command here that
 // writes anything, and it writes only what git does for a fetch and one `worktree add` (plus the `info/exclude` lines and a `node_modules` link for a tree it
-// made) — never `--force`, `-D`, `prune`, `reset` or a merge that is not `--ff-only`, the rule `orchestrate.mjs` keeps for its own worktrees.
+// made) — never `--force`, `-D`, `prune`, `reset` or a merge that is not `--ff-only`, the rule `orchestrate.mjs` keeps for its own worktrees. What it deletes
+// is only a branch it made itself seconds before, when the `worktree add` that made it failed and left no tree (`settleFailedAdd`, #886).
 //
 // Exit codes (spec §9): `0` success, `1` usage (including a key that is not one — nothing is sent), `2` a 4xx the server answered, `3` a 5xx (or a 2xx
-// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run, `5` the stack is not running, `6` the API took the request
+// whose body cannot be read), `4` (`worktree` only) git refused or a re-check stopped the Run — nothing changed, or the sentence names what was left behind
+// and the command that clears it — `5` the stack is not running, `6` the API took the request
 // and did not answer within the deadline (90 s, `BM_API_TIMEOUT_MS`). `worktree` exits only `0`, `1` or `4`: it makes no request, so the request codes
 // cannot arise.
 
@@ -617,9 +619,65 @@ function stop(message) {
   return new JiraCliError(message, 4)
 }
 
+// A path inside a command the refusal hands over to be run: a mapped repo's path is the one value here that can hold anything, a quote included.
+const shellQuoted = (value) => `'${value.replaceAll("'", `'\\''`)}'`
+
 /**
- * Steps 2–10. The order is the contract: every re-check (step 4) runs before any tree is made (step 6), which is what lets every exit 4 promise that
- * nothing was created — the fetch alone has moved anything, and only remote-tracking refs.
+ * What a `git worktree add` that did not exit 0 left behind (#886). A non-zero exit is not "nothing was made": git makes a `-b` branch before the checkout
+ * and keeps it when the checkout fails, and it returns the `post-checkout` hook's exit code over a tree that is complete. So the answer is read off the
+ * repo, never off the exit code. `made` is the commit the branch this call asked git to make was cut from, `null` when the branch was there already.
+ *
+ *   - the target is a worktree on the branch, and clean → only the hook failed, and a hook cannot undo a checkout: returns the note, and the run goes on;
+ *   - no tree, and this call made the branch → the branch is deleted, only while it still points at `made`, and git's own sentence is the refusal;
+ *   - anything else → nothing is deleted, and the refusal names what was left and the command that clears it.
+ */
+function settleFailedAdd(repo, target, branch, made, added) {
+  const said = gitSaid(added)
+  // Refused before git made anything, because somebody else holds the name: a tree holding the branch DETACHED mid-rebase (or mid-bisect) is invisible to
+  // `worktree list`'s `branch` lines while git still knows it owns the branch — `orchestrate.mjs` meets the same thing for a base and notes it at its own
+  // `worktree add`. Detected by the create failing, never by the scan, and said in words the session can act on.
+  const held = /(?:already used by worktree|already checked out) at '([^']*)'/.exec(said)
+  if (held) throw stop(`${branch} is held by the worktree at ${held[1]} (detached, likely mid-rebase) — finish or abort there first`)
+  // …or a second Start made the branch since the re-check. It is theirs, and so is any tree on it, even at the very commit this call would have used.
+  if (/a branch named '[^']*' already exists/.test(said)) throw stop(said)
+
+  const ref = `refs/heads/${branch}`
+  const trees = listWorktrees(repo)
+  const at = trees.find((t) => samePath(t.path, target))
+  const onDisk = lexists(target)
+  if (at?.branch === branch && onDisk) {
+    const status = git(target, 'status', '--porcelain')
+    if (status.ok && status.stdout.trim() === '') {
+      // Without git's own progress line, so a hook that printed nothing reads as its exit code and not as "Preparing worktree".
+      const stderr = added.stderr.replace(/^Preparing worktree.*$/m, '')
+      return `post-checkout hook failed: ${gitSaid({ ...added, stderr })} — the worktree is complete`
+    }
+  }
+
+  const treeLeft = at !== undefined || onDisk
+  // `update-ref -d <ref> <commit>` and not `branch -D`: git compares and deletes in one step, so a branch that moved is kept. It has no notion of a branch
+  // being checked out, hence the look for a tree holding it first. The upstream `--track` wrote goes with the branch, as `branch -D` would have done.
+  if (made !== null && !treeLeft && !trees.some((t) => t.branch === branch) && git(repo, 'update-ref', '-d', ref, made).ok) {
+    for (const key of ['remote', 'merge', 'rebase']) git(repo, 'config', '--local', '--unset', `branch.${branch}.${key}`)
+  }
+  const branchLeft = made !== null && git(repo, 'rev-parse', '--verify', '--quiet', ref).ok
+  if (!treeLeft && !branchLeft) throw stop(said)
+
+  // `--force` twice: the tree is dirty, and one whose `add` was killed is still locked too. A path that is not a worktree on this branch is not known to be
+  // this call's, so it is named and no command is offered for it.
+  const git_ = `git -C ${shellQuoted(repo)}`
+  const commands = [
+    ...(at?.branch === branch ? [`${git_} worktree remove --force --force ${shellQuoted(target)}`] : []),
+    ...(branchLeft && (!treeLeft || at?.branch === branch) ? [`${git_} branch -D ${branch}`] : []),
+  ]
+  const left = [...(treeLeft ? [`the worktree path ${target}`] : []), ...(branchLeft || treeLeft ? [`the branch ${branch}`] : [])].join(' and ')
+  throw stop(`${said} — left behind: ${left}${commands.length === 0 ? '' : `; \`${commands.join(' && ')}\` clears what this call made`}`)
+}
+
+/**
+ * Steps 2–10. The order is the contract: every re-check (step 4) runs before any tree is made (step 6), which is what lets a re-check's exit 4 promise that
+ * nothing was created — the fetch alone has moved anything, and only remote-tracking refs. A failed `worktree add` keeps the promise by undoing the branch it
+ * made, or names what it left (`settleFailedAdd`).
  */
 function cutOrEnter({ key, repo, mode, branch, base }) {
   const notes = []
@@ -718,15 +776,12 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
       add = ['worktree', 'add', '--track', '-b', branch, target, remoteRef]
       created = 'tracked'
     }
+    // The commit a branch made here starts from, read before the add: afterwards it is the proof that a leftover branch is still the one this call made.
+    // A ref that does not resolve is `null` too, so nothing is ever deleted on a guess; git refuses that add before it makes a branch.
+    const source = `${created === 'new' ? start : remoteRef}^{commit}`
+    const from = created === 'attached' ? null : git(repo, 'rev-parse', '--verify', '--quiet', source).stdout.trim() || null
     const added = git(repo, ...add)
-    if (!added.ok) {
-      // A tree holding the branch DETACHED mid-rebase (or mid-bisect) is invisible to `worktree list`'s `branch` lines while git still knows it owns the
-      // branch — `orchestrate.mjs` meets the same thing for a base and notes it at its own `worktree add`. Detected by the create failing, never by the
-      // scan, and said in words the session can act on.
-      const said = gitSaid(added)
-      const held = /(?:already used by worktree|already checked out) at '([^']*)'/.exec(said)
-      throw stop(held ? `${branch} is held by the worktree at ${held[1]} (detached, likely mid-rebase) — finish or abort there first` : said)
-    }
+    if (!added.ok) notes.push(settleFailedAdd(repo, target, branch, from, added))
     tree = target
   }
 

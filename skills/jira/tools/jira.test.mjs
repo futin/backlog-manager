@@ -1082,6 +1082,133 @@ test('worktree refuses a branch held by a tree whose directory is gone, naming t
   assert.equal(again.json.created, 'attached')
 })
 
+// #886: a `git worktree add` that fails may still have made the branch, and after a failed hook the whole tree. The fixture's own git calls run with
+// `core.hooksPath=/dev/null`, so a hook written into the mapped repo here fires for the tool's git alone.
+function postCheckoutHook(fx, script) {
+  const file = path.join(fx.repo, '.git', 'hooks', 'post-checkout')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`)
+  fs.chmodSync(file, 0o755)
+}
+
+/** `origin/main` gains a file behind a required filter whose smudge is `command` in the mapped repo, so checking out any branch cut from it runs that. */
+function requiredFilter(fx, command) {
+  git(fx.seed, 'checkout', '-q', 'main')
+  commitFile(fx.seed, '.gitattributes', '*.dat filter=boom\n')
+  commitFile(fx.seed, 'asset.dat', 'asset\n')
+  git(fx.seed, 'push', '-q', 'origin', 'main')
+  git(fx.repo, 'config', 'filter.boom.clean', 'cat')
+  git(fx.repo, 'config', 'filter.boom.required', 'true')
+  git(fx.repo, 'config', 'filter.boom.smudge', command)
+}
+
+const hasBranch = (fx, branch) => gitTry(fx.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).status === 0
+
+test('worktree new with a failing post-checkout hook keeps the finished tree and notes the hook (#886)', () => {
+  for (const [script, said] of [
+    ['echo "hook unhappy" >&2\nexit 3', 'hook unhappy'],
+    ['exit 3', 'git exited 3'],
+  ]) {
+    const fx = wtFixture()
+    postCheckoutHook(fx, script)
+    const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-hook', 'main'))
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.json.created, 'new')
+    assert.deepEqual(out.json.notes, [`post-checkout hook failed: ${said} — the worktree is complete`])
+    assert.equal(git(out.json.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), 'TIMIFY-123-hook')
+    assert.ok(fs.lstatSync(path.join(out.json.worktree, 'node_modules')).isSymbolicLink())
+    assert.equal(excludeCount(fx, '.worktrees/'), 1)
+    assert.equal(excludeCount(fx, 'node_modules'), 1)
+  }
+})
+
+test('worktree new and tracked with a failing required smudge filter leave no branch and no tree, and the retry works (#886)', () => {
+  for (const [mode, branch, base, created] of [
+    ['new', 'TIMIFY-123-filter', 'main', 'new'],
+    ['continue', 'TIMIFY-123-remote', undefined, 'tracked'],
+  ]) {
+    const fx = wtFixture()
+    requiredFilter(fx, 'false')
+    if (mode === 'continue') pushCommits(fx, branch, 1, 'main')
+    const before = worktreeList(fx)
+    const out = runWorktree(wtArgs(fx, mode, branch, base))
+    assert.equal(out.status, 4, `${mode}: ${out.stderr}`)
+    assert.match(out.stderr, /filter/)
+    assert.doesNotMatch(out.stderr, /left/, 'nothing was left, so nothing is named')
+    assert.equal(hasBranch(fx, branch), false, `${mode}: the branch this call made is gone`)
+    assert.notEqual(gitTry(fx.repo, 'config', '--get-regexp', `^branch\\.${branch}\\.`).status, 0, `${mode}: no upstream config is left`)
+    assert.equal(worktreeList(fx), before)
+    assert.equal(fs.existsSync(path.join(fx.repo, '.worktrees', branch)), false)
+
+    git(fx.repo, 'config', 'filter.boom.smudge', 'cat')
+    const again = runWorktree(wtArgs(fx, mode, branch, base))
+    assert.equal(again.status, 0, `${mode} again: ${again.stderr}`)
+    assert.equal(again.json.created, created)
+  }
+})
+
+test('worktree continue on an existing local branch with a failing add keeps the branch where it was (#886)', () => {
+  const fx = wtFixture()
+  requiredFilter(fx, 'false')
+  const tip = pushCommits(fx, 'TIMIFY-123-mine', 1, 'main')
+  localFromOrigin(fx, 'TIMIFY-123-mine')
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-mine'))
+  assert.equal(out.status, 4, out.stderr)
+  assert.doesNotMatch(out.stderr, /left/)
+  assert.equal(git(fx.repo, 'rev-parse', 'refs/heads/TIMIFY-123-mine'), tip)
+})
+
+test('worktree: a failed add that leaves a dirty tree deletes nothing and names what is left and the command that clears it (#886)', () => {
+  for (const mode of ['new', 'continue']) {
+    const fx = wtFixture()
+    const branch = `TIMIFY-123-dirty-${mode}`
+    if (mode === 'continue') git(fx.repo, 'branch', '-q', branch, 'main')
+    postCheckoutHook(fx, 'echo half > half-made.txt\nexit 3')
+    const out = runWorktree(wtArgs(fx, mode, branch, mode === 'new' ? 'main' : undefined))
+    assert.equal(out.status, 4, out.stderr)
+    const target = path.join(fx.repo, '.worktrees', branch)
+    assert.ok(fs.existsSync(path.join(target, 'half-made.txt')), 'the tree is left as it was')
+    assert.equal(hasBranch(fx, branch), true)
+    assert.ok(out.stderr.includes(target), out.stderr)
+    assert.ok(out.stderr.includes(branch), out.stderr)
+    const command = /`([^`]+)`/.exec(out.stderr)?.[1]
+    assert.ok(command, `no command named: ${out.stderr}`)
+    const cleared = spawnSync('sh', ['-c', command], { cwd: fx.root, env: GIT_ENV, encoding: 'utf8' })
+    assert.equal(cleared.status, 0, cleared.stderr)
+    assert.equal(fs.existsSync(target), false)
+    // A branch that was there before the call is not this command's to clear either.
+    assert.equal(hasBranch(fx, branch), mode === 'continue')
+  }
+})
+
+test('worktree: a branch that moved during the failed add is kept and named (#886)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-moved'
+  const first = git(fx.repo, 'rev-parse', 'origin/main')
+  // The smudge filter runs after git made the branch: it moves it, then fails the checkout.
+  requiredFilter(fx, `git update-ref refs/heads/${branch} ${first} && false`)
+  const out = runWorktree(wtArgs(fx, 'new', branch, 'main'))
+  assert.equal(out.status, 4, out.stderr)
+  assert.equal(git(fx.repo, 'rev-parse', `refs/heads/${branch}`), first)
+  assert.ok(out.stderr.includes(`left behind: the branch ${branch}`), out.stderr)
+})
+
+test('worktree: a branch somebody else made between the re-check and the add is never deleted (#886)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-race'
+  // A `git` in front of the real one that makes the branch, at the very commit this call would cut it from, just before `worktree add` runs.
+  const bin = path.join(fx.root, 'bin')
+  fs.mkdirSync(bin)
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const shim = `#!/bin/sh\ncase " $* " in *" worktree add "*) '${real}' -C '${fx.repo}' branch ${branch} origin/main ;; esac\nexec '${real}' "$@"\n`
+  fs.writeFileSync(path.join(bin, 'git'), shim)
+  fs.chmodSync(path.join(bin, 'git'), 0o755)
+  const out = runWorktree(wtArgs(fx, 'new', branch, 'main'), { PATH: `${bin}${path.delimiter}${process.env.PATH}` })
+  assert.equal(out.status, 4, out.stderr)
+  assert.match(out.stderr, /already exists/)
+  assert.equal(hasBranch(fx, branch), true)
+})
+
 test('worktree with no origin at all goes on from local refs and says so (Review Focus 2)', () => {
   const fx = wtFixture()
   git(fx.repo, 'remote', 'remove', 'origin')

@@ -335,6 +335,12 @@ is trusted only under `trustedAssociation`, so an outsider's comment cannot skip
 publish that does not land costs the other machines one re-run, which is today's behaviour, so `record` warns and keeps its exit rather than failing a
 session whose outcome is already recorded.
 
+**A killed tick's failure is published by the tick that recovers it (#886).** The killed session is the one that never reaches `record`, so its failure — a
+whole job timeout, the most expensive kind — was the one the other machines never heard of. `recover` therefore publishes `killed at timeout` by `record`'s
+rules: only with a hash, and a refused post is a warning. It holds back in one more case, when health is down or its `bootedAt` is not the dead lock's: the API
+went away under that tick, so the kill may be the stack's fault, and a wrong local record costs one machine a `forget` while a published one skips the item
+everywhere. The local record is written either way, because a recovery that forgot the item would pick it straight up again.
+
 ## `~/.backlog-manager/pr-resolve/` has exactly one writer, and the server only reads it
 
 **pr-resolve** (spec: [2026-11-17-pr-conflict-resolve-design.md](../superpowers/specs/2026-11-17-pr-conflict-resolve-design.md)). Another directory under
@@ -376,6 +382,13 @@ quietly, so every failure is a cap: no `gh`, a non-zero exit, output that does n
 been cut) reads `cannot count open PRs` and execute is skipped, never assumed zero. The lock is the other half: `decide` writes it only on `execute` or `groom`,
 so an `idle` or `busy` tick — and every `--dry-run` and `--peek` — leaves nothing behind that could block the next one, and `record` releases it. It closes the window
 between a tick choosing an item and the skill writing its `started:` marker or claim.
+
+**Why the base is checked before an execute is offered (#886).** An execute cuts its worktree from the base, and `decide` falls back to `main` when
+`refs/remotes/origin/HEAD` is unset — a branch a `master` repo does not have. A files project then found no committed item at that base and said `no ready bug
+or task`, which was false and named nothing to fix; a tracker project was worse, handing out an execute that could only stop, and recording and publishing that
+stop as the item's own failure. So a base that is not a local branch is a reason of its own, said ahead of the PR caps because those clear by themselves and
+this waits for a person. It never blocks a groom of somebody else's item, which reads no base; it does hold own-item grooms, whose plans would pile up with
+nothing to execute them.
 
 **Why `released` exists.** An API restart in the middle of a tick (a deploy, a crash) must not burn the item: the session's `record … failed` is the stack's
 fault, and a `failed` would skip the item until its content changes. The tool therefore proves it from the boot stamp, by identity — the lock's `bootedAt`
@@ -5468,10 +5481,17 @@ it names the backlog-manager checkout the two commands belong to.
 **`jira.mjs worktree` is the one exception** (Jira repo/branch, spec §6). It makes no API call at all — it is git only (`fetch`, `worktree add`, a
 `merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
 codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
-it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed. The exception is
+it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed, or the sentence names
+what was left behind and the command that clears it. The exception is
 the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first git-writing
 command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`, no merge
 but `--ff-only`.
+
+**A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
+checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
+repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note, and a
+branch with no tree is deleted — only one this call made, and only through `update-ref -d <ref> <commit>`, which refuses if it has moved. Everything else is
+somebody's possible work: nothing is deleted, and the refusal prints the command for a person to run.
 
 **`review <id> on|off` is a plain tracker verb, not an exception.** It sets the `in-review` label through `POST /api/items/review`: API only, exit `5` with the
 stack down, and refused in a files project, which has no label to carry. There is no local-file verb left in `backlog.mjs` — `config`, which read and wrote a

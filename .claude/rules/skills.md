@@ -30,7 +30,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   beside orchestrate's two, `backlog.mjs`'s and the server's: `\r\n` is `\n` before the split) by `item-reader-twin.test.ts`, which also fails on a new file
   that compares a line with `---` — a change to one copy is a change to every copy.
   It writes no git either — every git call is a read. Its ONE write outside the home is on a tracker project: `record … failed` with a hash POSTs a
-  `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), and `forget` posts `forgotten` when the
+  `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), a `recover` posts its
+  `killed at timeout` the same way (#886), and `forget` posts `forgotten` when the
   row's `tickOutcome` is `failed` (exit 1 when that post is refused, or when neither a local nor a shared record exists); `decide` skips an item whose row
   `tickOutcome` passes `isSkipped`, exactly as for a local record, and never copies it into `state.json`.
   The server reads this directory too (`GET /api/ticks`, the board's Runs › Ticks page) and writes none of it: a Reset is a stamp in `settings/tick.json`, never a
@@ -54,7 +55,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
   flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3; a groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
-  `groom/<id>` branch or `.worktrees/groom-<id>` tree exists (`groomTaken`). The mark is the label on a tracker project and a `plan-review: true`
+  `groom/<id>` branch or `.worktrees/groom-<id>` tree exists (`groomTaken`). A base that is not a local branch (`branchExists`, #886) gives no execute in either
+  source, reason `base <name> is not a local branch — pass --base, or run git remote set-head origin -a`, said before any PR cap; grooms still run, own-item
+  ones aside. The mark is the label on a tracker project and a `plan-review: true`
   frontmatter line on a files project — where an item whose frontmatter is not complete (no opening or closing `---`) counts as marked and is no candidate for
   either kind of work (#910) — written in the SAME write as the plan — `backlog.mjs body|new --plan-review`, or the frontmatter groom prints — so no
   moment exists where an approved-looking plan has no mark, and every gate refuses it with one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
@@ -62,8 +65,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write.
   The mark is written for an outsider-filed tracker item and on every files project; a groom whose verdict carries
   `planReview: false` — `args` with `--own-item` before the marker, chosen by `decide` from the API row's `filedByUs: true` — writes none, and is offered only
-  while execute is not capped (open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads `own-item grooms wait while execute is
-  capped`, and a full `maxPlans` pile blocks it like any groom. A tick never merges, never commits a groom,
+  while execute is not capped (the base a local branch, and open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads
+  `own-item grooms wait while execute is capped`, and a full `maxPlans` pile blocks it like any groom. A tick never merges, never commits a groom,
   never promotes an idea, never rejects, never asks and never leaves anything running — save an execute that carries `--low-risk-auto-merge`, which may leave an
   auto-merge armed on its own PR (GitHub merges it, not the tick) and may wait up to 45 minutes for it while holding the lock, which is why `decide` appends the
   flag only when `--lock-ttl` is at least 180. `decide --peek` runs the same ladder with dry-run's lock semantics (no
@@ -80,7 +83,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
 - **The only `started:` marker a tick clears is the one a killed tick left, identified by the verdict in its own stale lock.** A lock older than `--lock-ttl`
   (default 180 minutes) is a tick the dashboard killed; `decide` claims it (`claimStaleLock` renames it aside and owns it only if the bytes are the ones judged
-  stale, so two ticks cannot both recover), records the item `failed` — `killed at timeout` — and answers `recover`. It sets `stop: true` only where the marker
+  stale, so two ticks cannot both recover), records the item `failed` — `killed at timeout` — and answers `recover`. On a tracker project
+  it then publishes that failure on the issue as `record` does, unless it has no hash or `environmentOf` finds health down or a `bootedAt` other than the dead
+  lock's; `--dry-run` and `--peek` publish nothing, and a refused post is one stderr warning (#886). It sets `stop: true` only where the marker
   is provably its own: a FILES project, the lock's verdict a `groom`, and that id's file in the main checkout carrying `started:` with `phase: groom`. The skill
   then runs `backlog.mjs stop <id> --abandon` on that one id. A tracker claim is never cleared by a tick (it goes stale after 15 minutes and the next `start`
   retires it), an execute's marker lives in `.worktrees/execute-<id>` and a PR-mode groom's in `.worktrees/groom-<id>`, and neither is ever touched, and every
@@ -113,7 +118,11 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `worktree` is an
   API call, a refused connection is exit `5` with a sentence naming the backlog-manager checkout (it runs in a mapped repository, where `pnpm run dev` means
   something else), and its other codes are `2` (a 4xx), `3` (a 5xx) and `6` (no answer within 90 s, `backlog.mjs`'s deadline). `worktree` makes no request — git
-  only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed), never `2`, `3`, `5` or `6`. Why:
+  only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed, or
+  the sentence ends `left behind: …` with the command that clears it), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
+  code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note; no tree means the branch this call made
+  is deleted, only at the commit it was made from (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
+  deleted. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The eleven write routes refuse a `files`
   project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
