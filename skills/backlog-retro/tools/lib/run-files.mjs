@@ -92,6 +92,9 @@ function readVerification(raw) {
   });
 }
 
+// Twin: `POINTS` in shared/types.ts, a hand copy because a skill tool imports nothing from the server tree; `test/guards/item-reader-twin.test.ts` pins it.
+export const POINTS = [1, 2, 3, 5, 8, 13];
+
 function readItem(run, raw) {
   const { stages, queueWaitMin } = stageSpans(raw?.stageAt);
   return {
@@ -99,6 +102,9 @@ function readItem(run, raw) {
     project: run.project ?? null,
     id: raw?.id ?? null,
     title: raw?.title ?? null,
+    // The score the item had when its run started. `null` for not scored, for a run older than the field, and for a value off the scale: a damaged number
+    // must not open a row of its own in the points table.
+    points: POINTS.includes(raw?.points) ? raw.points : null,
     stage: raw?.stage ?? null,
     fixLoops: Number.isFinite(raw?.fixLoops) ? raw.fixLoops : 0,
     note: raw?.note ?? null,

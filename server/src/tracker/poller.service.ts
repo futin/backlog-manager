@@ -758,7 +758,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * merge into a feature branch, and a base not learned yet.
    *
    * Read by `mapIssue` through `GithubSource`, which is the whole point: the label is lifted by DERIVATION, never by a write — the server writes tracker items
-   * only through the eleven guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
+   * only through the twelve guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
    */
   reviewLifted(repo: string, number: number): boolean {
     const state = this.repos.get(repo);
@@ -1542,7 +1542,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
-   * Create whichever of the ten labels (spec §5.2, plus task-52's and the pr-mode spec's) the repo is missing, once
+   * Create whichever of the seventeen labels (`TRACKER_LABELS`, `labels.ts`) the repo is missing, once
    * per repo per process. Idempotent twice over: only the missing ones are
    * created, and a 422 from a create — another machine's poller won the race —
    * counts as success, because the label exists either way and that is the
@@ -1569,7 +1569,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // to "the container is an array": `[1]` or `[{}]` would throw on
     // `undefined.toLowerCase()` one line down, which is the same
     // throw-ends-the-sweep hazard the guard above exists for, one level in. An element this drops is a label this process cannot
-    // name, so it cannot be compared against the ten either way.
+    // name, so it cannot be compared against the seventeen either way.
     const present = new Set(
       listed.data.filter((l): l is { name: string } => typeof (l as { name?: unknown })?.name === 'string').map((l) => l.name.toLowerCase())
     );

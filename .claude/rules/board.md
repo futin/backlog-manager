@@ -285,6 +285,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Sixteen behaviours once copied by
   hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
   five from #822 and the `fetch` call itself (#915) — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+- **A points limit on the Orchestrate sheet always sends `ids`, even when every row passes it.** Without them the request is the whole queue, and an item
+  groomed a minute later joins the run above the limit. A row the limit hides, unscored ones included, is not in the run; its tick survives. The limit opens on
+  `any` and is stored nowhere. `resolveSelection` and every count take the VISIBLE queue (`splitByPoints`, `lib/orchestrate-draft.ts`).
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
 - **A dashboard entry marked `local` is this machine, never a remote.** `useRunOn` sends `machine` for every pick but Home's (`HOME_MACHINE` sends none), and a
   local pick locks nothing — Finish, Merge mode, model and effort stay as on Home. `machineLabelByHost`, `remoteHostsOf`, `resolveOrigin` and PrRow's

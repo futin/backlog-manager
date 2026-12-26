@@ -50,6 +50,15 @@ it isn't hiding anything.
 `--json` carries the same thing as `started`, the UTC timestamp the work began (`""` when
 nobody has started it; a bare `YYYY-MM-DD` on items picked up before it stamped a time).
 
+## Story points
+
+Two commands, the same in both kinds of project. `backlog-groom` runs them; run them by hand only when the user asks about or corrects a score.
+
+- `points <id> <1|2|3|5|8|13|none>` sets a bug's or a task's story points, or clears them. In a files project it rewrites the item's `points:` line and nothing
+  else, and the change stays uncommitted. Points say how much work an item is; nothing refuses an item for its score or for having none.
+- `points-refs [--unscored]` prints finished items a new plan can be compared with, up to two per score: points, id, execute tokens, title. With `--unscored` it
+  prints the items that still need a score. It writes nothing.
+
 ## In a tracker project
 
 A project whose `backlog/source.json` says `github` has **no item files**: its items are GitHub issues, and every command above routes through the
@@ -169,7 +178,7 @@ carries it (untracked or staged), a resume leaves it out of the uncommitted-chan
 marker included — still refuses.
 
 Three things do not survive the move. A body over GitHub's 65,536-character cap is cut at a `## ` heading boundary and gains a line linking the full file at
-HEAD. `tags:` live in the footer only, since the tracker's label set is a closed eleven. And the file's git history stays in the repository — the issue is dated
+HEAD. `tags:` live in the footer only, since the tracker's label set is a closed seventeen. And the file's git history stays in the repository — the issue is dated
 by its `created` frontmatter, not by the commit that filed it.
 
 ## Next

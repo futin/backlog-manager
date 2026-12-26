@@ -24,7 +24,8 @@ import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
  * The eight write routes and the claim protocol, end to end (task-46,
  * spec §6.2 and §6.3; `queue` is the orchestrator:queued spec's §2). The ninth,
  * `abort`, calls the dashboard and has its own suite, `test/tracker/tracker-abort.test.ts`;
- * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`.
+ * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`, and so are the eleventh, `plan-review`, and the
+ * twelfth, `points`.
  *
  * The network is an in-memory GitHub behind a REAL `GithubClient`
  * (`test/helpers/github.ts` — see its header for why a whole little server
@@ -1091,6 +1092,210 @@ describe('plan-review', () => {
     expect(add).toBeGreaterThanOrEqual(0);
     expect(add).toBeLessThan(del);
     expect(gh.issues.get(31)?.labels.map((l) => l.name)).not.toContain('plan-review');
+  });
+});
+
+/* =========================================================================
+ * points — the twelfth write route (story points): one of six labels, never two for long
+ * ========================================================================= */
+
+describe('points', () => {
+  const labelled = (...names: string[]): { labels: { name: string }[] } => ({ labels: names.map((name) => ({ name })) });
+  const names = (): string[] | undefined => gh.issues.get(31)?.labels.map((l) => l.name);
+  /** Every call that changed something, in order, as `add points:5` / `remove points:3` — reads are asserted apart. */
+  const writes = (): string[] =>
+    gh.calls
+      .filter((c) => c.method !== 'GET')
+      .map((c) =>
+        c.method === 'POST' && c.url.endsWith('/issues/31/labels')
+          ? `add ${((c.body as { labels: string[] }).labels ?? []).join('+')}`
+          : c.method === 'DELETE' && c.url.includes('/issues/31/labels/')
+            ? `remove ${decodeURIComponent(c.url.split('/labels/')[1])}`
+            : `${c.method} ${c.url}`
+      );
+
+  it('refuses a value off the scale, a string, a boolean and no value at all, reaching GitHub not at all', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    for (const points of [4, 0, '5', true, undefined]) {
+      const res = await post('points', { project: trackerPath, id: '#31', points }).expect(400);
+      expect(res.body).toEqual({ error: 'points must be one of 1, 2, 3, 5, 8, 13, or null' });
+    }
+    expect((await post('points', { project: trackerPath, points: 5 }).expect(400)).body.error).toMatch(/id/);
+    expect((await post('points', { id: '#31', points: 5 }).expect(400)).body.error).toMatch(/project/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it.each<{ on: string[]; points: number | null; calls: string[] }>([
+    { on: ['type:task'], points: 5, calls: ['add points:5'] },
+    { on: ['type:task', 'points:3'], points: 5, calls: ['add points:5', 'remove points:3'] },
+    { on: ['type:task', 'points:5'], points: 5, calls: [] },
+    { on: ['type:task', 'points:5', 'points:8'], points: 5, calls: ['remove points:8'] },
+    { on: ['type:task', 'points:3', 'points:8', 'points:4'], points: null, calls: ['remove points:3', 'remove points:8'] },
+    { on: ['type:task'], points: null, calls: [] }
+  ])('$on asked for $points sends $calls after one fresh read', async ({ on, points, calls }) => {
+    gh.issue(labelled(...on));
+    await sync();
+    const res = await post('points', { project: trackerPath, id: '#31', points }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points });
+    expect(writes()).toEqual(calls);
+    // One read decides, before anything is written; the second is the re-read, and only after a change.
+    expect(gh.calls[0].method).toBe('GET');
+    expect(gh.matching('/issues/31', 'GET')).toHaveLength(calls.length === 0 ? 1 : 2);
+    expect(names()?.filter((n) => n.startsWith('points:') && n !== 'points:4')).toEqual(points === null ? [] : [`points:${points}`]);
+  });
+
+  describe('only bugs and tasks', () => {
+    const REFUSED: [string, Parameters<FakeGithub['issue']>[0]][] = [
+      ['an idea', labelled('type:idea')],
+      ['a refactor', labelled('type:refactor')],
+      ['an unlabelled issue', labelled()],
+      ['a rejected bug', { ...labelled('type:bug'), state: 'closed', state_reason: 'not_planned' }]
+    ];
+
+    it.each(REFUSED)('refuses a number for %s with no label call', async (_what, over) => {
+      gh.issue(over);
+      await sync();
+      const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(409);
+      expect(res.body.error).toBe('#31 is not a bug or a task');
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(REFUSED)('clears a stray score from %s', async (_what, over) => {
+      gh.issue({ ...over, labels: [...(over?.labels ?? []), { name: 'points:5' }] });
+      await sync();
+      await post('points', { project: trackerPath, id: '#31', points: null }).expect(201);
+      expect(writes()).toEqual(['remove points:5']);
+    });
+
+    it('judges the fresh read, not the cache, both ways', async () => {
+      gh.issue(labelled('type:task'));
+      await sync();
+      gh.issues.get(31)!.labels = [{ name: 'type:idea' }];
+      await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(409);
+
+      gh.issues.get(31)!.labels = [{ name: 'type:task' }];
+      await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    });
+
+    it('scores a finished bug', async () => {
+      gh.issue({ ...labelled('type:bug'), state: 'closed', state_reason: 'completed' });
+      await sync();
+      await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(201);
+      expect(names()).toEqual(['type:bug', 'points:8']);
+    });
+  });
+
+  it('never sends the whole label set, and never the body', async () => {
+    gh.issue(labelled('type:task', 'ui', 'in-progress', 'points:3'));
+    await sync();
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(gh.matching('/issues/31', 'PATCH')).toEqual([]);
+    expect(gh.matching('/issues/31/labels', 'POST').map((c) => c.body)).toEqual([{ labels: ['points:5'] }]);
+    expect(names()).toEqual(['type:task', 'ui', 'in-progress', 'points:5']);
+  });
+
+  it('answers success when a removal 404s: somebody took the label off first', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels/', status: 404, method: 'DELETE' };
+    const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points: 5 });
+  });
+
+  it('refuses when the fresh read fails, with no label call', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(502);
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses when the add fails, and removes nothing: the old score stands', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels', status: 500, method: 'POST' };
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(502);
+    expect(writes()).toEqual(['add points:5']);
+    expect(names()).toEqual(['type:task', 'points:3']);
+  });
+
+  /* The half-landed write. The order (add, then remove) is what makes this the worst case: two scores, which the mapper reads as the higher one and
+     complains about — never an item that lost its score. */
+  it('a removal that fails after the add leaves both labels, says so in the cache, and the same request repairs it', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels/', status: 500, method: 'DELETE' };
+    await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(502);
+
+    delete process.env[GITHUB_TOKEN_ENV];
+    const index = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
+    expect(index.items.find((i) => i.id === '#31')?.points).toBe(8);
+    expect(index.errors).toContain(`gh:${REPO}#31: 2 points labels (points:3, points:8) — using points:8`);
+
+    process.env[GITHUB_TOKEN_ENV] = TOKEN;
+    gh.calls.length = 0;
+    await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(201);
+    expect(writes()).toEqual(['remove points:3']);
+    expect(names()).toEqual(['type:task', 'points:8']);
+  });
+
+  it('serves the new score on the next /api/items, with no poll tick', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect((await servedWithoutAPoll())?.points).toBe(5);
+  });
+
+  it('answers success when the re-read after a landed write fails', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    // The first GET is the read that decides, so only a failure armed once the add is under way can hit the re-read.
+    const client = app.get(GithubClient);
+    const add = client.addLabels.bind(client);
+    const spy = jest.spyOn(client, 'addLabels').mockImplementation(async (...args) => {
+      const res = await add(...args);
+      gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+      return res;
+    });
+    const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points: 5 });
+    expect(gh.failNext).toBeNull();
+    spy.mockRestore();
+  });
+
+  it('refuses a URN naming another repo, and a files project, and makes no request', async () => {
+    await post('points', { project: trackerPath, id: 'gh:other/y#31', points: 5 }).expect(404);
+    expect((await post('points', { project: filesPath, id: '#31', points: 5 }).expect(400)).body.error).toMatch(/files/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('two writes on one item never interleave their calls', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    const source = app.get(GithubSource);
+    const marker = { kind: 'github', repo: REPO };
+    const [five, eight] = await Promise.all([
+      source.points(registryEntry(), marker, { project: trackerPath, id: '#31', points: 5 }),
+      source.points(registryEntry(), marker, { project: trackerPath, id: '#31', points: 8 })
+    ]);
+    expect([five.ok, eight.ok]).toEqual([true, true]);
+    expect(writes()).toEqual(['add points:5', 'remove points:3', 'add points:8', 'remove points:5']);
+    expect(names()).toEqual(['type:task', 'points:8']);
+  });
+
+  /* `create` takes the score for `import` alone: it rides in the create call's own labels, so a scored item is never born unscored. */
+  it('create carries points in its own labels, and refuses a value off the scale with no request', async () => {
+    await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b', points: 5 }).expect(201);
+    expect((gh.matching('/issues', 'POST')[0].body as { labels: string[] }).labels).toEqual(['type:task', 'points:5']);
+
+    gh.calls.length = 0;
+    const res = await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b', points: 4 }).expect(400);
+    expect(res.body.error).toBe('points must be one of 1, 2, 3, 5, 8, 13');
+    expect(gh.calls).toEqual([]);
+
+    await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b' }).expect(201);
+    expect((gh.matching('/issues', 'POST')[0].body as { labels: string[] }).labels).toEqual(['type:task']);
   });
 });
 

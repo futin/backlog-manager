@@ -576,6 +576,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
   // without it answers.
   const COMPLETE_ITEM: Required<RunQueueItem> = {
     ...queueItem({ note: 'merged clean', assumptions: [{ question: 'q', answer: 'a' }], questions: ['why?'], fixLoops: 1 }),
+    points: 5,
     usage: [
       {
         kind: 'execute',
@@ -612,6 +613,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     id: 'refused',
     stage: 'refused',
     title: { value: COMPLETE_ITEM.id },
+    points: { absent: 'no client reader; the retro reads the file itself and takes absent for not scored' },
     stageAt: { value: {} },
     verification: { value: [] },
     questions: { value: [] },

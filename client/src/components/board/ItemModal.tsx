@@ -218,6 +218,8 @@ export function ItemModal({
         {item.executeElapsed > 0 && <Fact label="worked for">{formatSeconds(item.executeElapsed)}</Fact>}
         {item.groomTokens > 0 && <Fact label="groom tokens">{groupDigits(item.groomTokens)}</Fact>}
         {item.executeTokens > 0 && <Fact label="execute tokens">{groupDigits(item.executeTokens)}</Fact>}
+        {/* The size a groom gave the plan, beside what the work cost. Absent means nobody scored it, which is not a small score — so no line, never `0`. */}
+        {item.points !== undefined && <Fact label="points">{item.points}</Fact>}
         {/* A tracker row's `path` is a `gh:<owner>/<repo>#<n>` URN, not a file — a person cannot open it, but the issue it names has a page, so the row
             links there and says `issue`. A files row has no `url` (`BacklogItem.url`) and keeps its on-disk path as plain text. */}
         {item.url === null ? (

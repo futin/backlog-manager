@@ -124,7 +124,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   is deleted, only at the commit it was made from (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
   deleted. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
-- **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The eleven write routes refuse a `files`
+- **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The twelve write routes refuse a `files`
   project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
   only after pass 2 has rewritten every cross-link. A re-run rebuilds `old id → #n` from the `<!-- bm:imported from=<id> … -->` footer on each indexed issue and
   skips those items — the footer is on the tracker, where a crash cannot lose it, and the readable `_Imported from …_` line beside it is never parsed. Counters
@@ -152,7 +152,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `runner-fix:`'s family — a GATE, not a lifecycle key, and not a status: a files project's tick groom always writes it
   in the same write as the plan (no own-item skip there), every execute gate refuses an
   item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
-  counting, so a hand-typed `plan-review: yes` still gates. Why:
+  counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and no gate reads it: `backlog.mjs points`
+  sets, replaces or clears that one line and leaves every other byte alone (`updated:` is not restamped, so a score never brings an item back from Archive), and
+  `import` carries it through `create`. A groom sets it by the command, never by hand. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)
 - **Every skill CLI ends with `process.exitCode = main(...)`, never `process.exit(main(...))`.** Writing to a pipe is asynchronous, so `process.exit()`
   drops everything past 65,536 bytes of a `--json` payload while a `> file.json` redirect stays fine — which is why the shipped instance passed every hand

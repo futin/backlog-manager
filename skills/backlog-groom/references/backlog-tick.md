@@ -25,11 +25,14 @@ Nobody is there to answer, and an unanswered question parks the whole tick.
 - **The unattended groom writes `## Verify` too**, to SKILL.md's contract (Promote step 4): after `## Fix` on a bug, after `## Done when` on a task, in the
   same write as the plan — so the person who reads the plan also reads the checklist the execute session will prove: before executing it when the plan is
   marked, on the PR's issue when `--own-item` left it unmarked.
+- **A tick scores its plan like any groom** (`references/points.md`, "Score a plan"): `points-refs` once the plan is drafted, the `## Points` line after
+  `## Verify` in the same write, and `points <id> <n>` before `stop`. A 13 carries its suggested split on that line. A tick never runs *Score only*: the first
+  scores need a person to agree them.
 - **The sibling search applies unchanged to a bug** (SKILL.md's "Plan the fix", step 2): it asks nothing, so nothing about it is skipped here. A site left as
   `needs its own item` is listed under `## Assumptions (unattended)` too, since nobody reads the final message of a tick.
-- **Every open question you settled is listed, with the answer you chose, under a `## Assumptions (unattended)` heading** — the last heading of the body,
-  after `## Verify`. It is what the person reading the plan reads first — before executing it when marked, on the PR's issue when not. The heading is
-  always written: with no open questions and no such site it holds the single line `None.`, so a reviewer never has to wonder whether the section was forgotten.
+- **Every open question you settled is listed, with the answer you chose, under a `## Assumptions (unattended)` heading** — the last heading of the body, after
+  `## Points`. It is what the person reading the plan reads first — before executing it when marked, on the PR's issue when not. The heading is always written:
+  with no open questions and no such site it holds the single line `None.`, so a reviewer never has to wonder whether the section was forgotten.
 - A promote's `## Plan` is written straight from what you settled — the "small change" route in Promote step 2, never the "project with a written design" one
   that writes a spec and invokes `superpowers:writing-plans`. It must still be real and substantive: `backlog-execute` refuses a placeholder, and under a
   tick that refusal is a wasted PR slot.
@@ -49,7 +52,7 @@ whatever the prompt carries** — a files item has no author to trust, so a toke
 | Verdict | Files project | Tracker project |
 | --- | --- | --- |
 | Plan a bug's fix | add `plan-review: true` to the bug's own frontmatter in the same edit that fills `## Cause` and `## Fix` | `--plan-review` on the one `body` call that writes the plan |
-| Promote a refactor | the new task's printed frontmatter block is kept exactly as printed **plus** one `plan-review: true` line, in the one write that adds the five headings — carved out the way `runner-fix: true` already is in Promote step 4 | `--plan-review` on the `new tasks … --from #<n>` call |
+| Promote a refactor | the new task's printed frontmatter block is kept exactly as printed **plus** one `plan-review: true` line, in the one write that adds the six headings — carved out the way `runner-fix: true` already is in Promote step 4 | `--plan-review` on the `new tasks … --from #<n>` call |
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body /tmp/item.md --if-updated-at <updatedAt> --plan-review
