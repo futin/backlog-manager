@@ -1,6 +1,6 @@
 # Story points on groomed items
 
-Status: waiting for approval. Branch `feat/story-points`.
+Status: approved by the user on 2026-12-26 through autopilot. Branch `feat/story-points`.
 
 ## Why
 
@@ -54,18 +54,21 @@ One of 1, 2, 3, 5, 8, 13, or no points. No points means "not scored", is drawn a
 - **Tracker project:** a label, `points:1` to `points:13`. Six labels join the list in `labels.ts`, and the poller creates them as it does the others. The
   mapper consumes them, so they never show up as tags. Two points labels on one issue: the higher one counts, and the mapper reports an error for the item. Any
   other `points:` label, such as `points:4`, is not ours: the item is not scored and the label stays an ordinary tag.
-- **Files project:** a `points: 5` frontmatter line. Any other value reads as not scored.
+- **Files project:** a `points: 5` frontmatter line. Any other value reads as not scored. With two such lines the last one counts, as for every other key.
 - `BacklogItem.points` is a number, or absent when the item is not scored.
-- `import` carries a valid `points:` line over to the new issue.
+- Only bugs and tasks, open or finished, are given points. The readers show a score wherever they find one, and nothing uses it on any other item.
+- `import` carries a valid `points:` line over: the label rides in the request that creates the issue, so a stopped import has no score left to repair.
 
 ### Setting it
 
-One new command, `backlog.mjs points <id> <1|2|3|5|8|13|none>`, is the only thing of ours that writes points, in both kinds of project and on open and finished
-items alike. In a files project it rewrites the one frontmatter line and nothing else.
+One new command, `backlog.mjs points <id> <1|2|3|5|8|13|none>`, is the only thing of ours that changes points on an existing item, in both kinds of project.
+It refuses a number on an idea, a refactor or a rejected item with "<id> is not a bug or a task", exit 1; `none` is accepted on any item, so a stray score can be
+cleared. In a files project it rewrites the one frontmatter line and nothing else.
 
 In a tracker project it calls a new write route, `POST /api/items/points`, with the guards every item write has:
 
-- Body `{ project, id, points }`, where `points` is one of the six numbers or `null`. Anything else is a 400.
+- Body `{ project, id, points }`, where `points` is one of the six numbers or `null`. Anything else is a 400. A number for an issue that is not a bug or a task,
+  judged on the fresh read below, is a 409 with no label touched.
 - On the item's own write chain it reads the issue fresh, adds the wanted label, then removes every other of our six labels that the issue carries. It never
   sends a whole label set. A removal answered 404 is success.
 - If the add fails, nothing has changed. If a removal fails after the add, the answer is a refusal and the issue has two points labels, which the mapper already
@@ -86,7 +89,7 @@ files, never the idea or refactor it came from.
    closest to that value's median, so one odd item does not bend the scale. An item with no recorded tokens is used only when a value has fewer than two that
    have them; a tie goes to the newer item.
 2. Compare the plan with them on four things: files and areas touched, number of steps, how much is still unknown, and how hard the result is to prove.
-3. Write the plan with a `## Points` section as its last heading, after `## Verify`, in the same write as the plan. It is one line saying why, naming the items
+3. Write the plan with a `## Points` section right after `## Verify`, in the same write as the plan. It is one line saying why, naming the items
    it was compared with. It does not repeat the number, so an override cannot make it wrong.
 4. Run `points <id> <n>`, before the marker is released.
 5. **13 means too big.** The groom says so and suggests a split. Unattended, it writes the suggestion on that same line. The item stays executable.
@@ -107,8 +110,17 @@ If setting points fails, for example against an older server, the groom reports 
 ### Starting the scale
 
 Without scored finished items the first months would run on descriptions alone. So `/backlog-groom` gets one more job, *Score only*, run once per project and
-only when the user asks ("score the backlog"). It scores about 12 finished items spread from cheap to expensive, then the open groomed ones. The user sees the
-12 before they are written, because every later score leans on them; without a person to ask, it writes nothing.
+only when the user asks ("score the backlog"). It scores up to 12 finished items spread from cheap to expensive, then the open groomed ones. The user sees the
+finished ones before they are written, because every later score leans on them; without a person to ask, it writes nothing.
+
+`backlog.mjs points-refs --unscored` picks the items, and is read-only too. It prints two lists:
+
+- **Finished bugs and tasks without points that have recorded execute tokens**, sorted by those tokens and taken at even steps, the cheapest and the dearest
+  included. It takes as many as are missing to make 12 scored finished items, all of them when there are fewer, and none when 12 are already scored.
+- **Open groomed bugs and tasks without points**, all of them.
+
+So a second run only fills gaps and never changes a score. A project with no recorded tokens has an empty first list; its open items are then scored by the fixed
+descriptions.
 
 *Score only* runs `points` and nothing else: no marker, no `## Points` line, no body edit. In a files project the changed lines stay uncommitted, and the
 closing line says so, as it does for any groom there.
@@ -138,22 +150,22 @@ On 2026-12-26 this repo had 308 finished bugs and tasks with recorded execute to
 - **Refusals.** With a limit set, nothing visible reads "nothing in this queue is scored 5 or below. Raise the limit, or pick any." With rows visible and none
   ticked it reads "pick at least one item." Both hold back next and start, as the existing refusal does. With "any", that refusal and its text are unchanged.
 - **The order step** lists only the items in the run. Its note says that resetting leaves the run draining whatever the gate finds, which is false under a
-  limit; it then reads "the points limit already pins this run to these items. Reset only restores the queue's own order."
+  limit; the whole note is then replaced by "the points limit already pins this run to these items. Reset only restores the queue's own order."
 
 The item modal shows points beside its token counts. Cards do not.
 
 ### Checking the scale
 
 `orchestrate.mjs init` copies each item's points into the run file, so a later change does not rewrite history. It copies what the run itself reads, which in a
-files project is the committed item. `backlog-retro` adds one table over every dispatched item in the sweep: per value, the number of items, median cost and
-share that needed a fix loop. Items from older run files, and items that had no points at `init`, share one "not scored" row. If a 5 does not cost more than a
+files project is the committed item. The sheet shows the file on disk, so a score that is not committed yet filters the sheet but is recorded as not scored. `backlog-retro` adds one table over every dispatched item in the sweep: per value, the number of items, median cost and
+share that needed a fix loop. Items from older run files, and items that had no points at `init`, share one "not scored" row. An item without a recorded cost still counts as an item but is left out of the median. If a 5 does not cost more than a
 2, the table shows it.
 
 ## Constraints
 
 - Files-project frontmatter is read by hand-copied parsers in the server and the skill tools; a new key they read must be pinned by
   `test/guards/item-reader-twin.test.ts`.
-- The docs and rule files state "eleven write routes" and "eleven labels" in several places; all of them change in the same branch. So does the rule in
+- Docs, rule files, skill prose and code comments state "eleven write routes" and "eleven labels" in many places; all of them change in the same branch. So does the rule in
   `.claude/rules/skills.md` that lists which commands write which frontmatter keys.
 - Skill edits take effect only after push and `pnpm run plugin:sync`.
 
