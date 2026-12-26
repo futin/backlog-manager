@@ -135,15 +135,21 @@ test('watch exits 0 the moment a short-lived child dies, with the fixture sessio
 // way — sampled by polling run.json from a SEPARATE process while watch's
 // own blocking loop runs, since watch itself is synchronous end-to-end (see
 // orchestrate.mjs's own sleepSync comment for why that is safe here).
+// The `updatedAt` that `init` wrote is excluded: it is on disk before the watch starts, so counting it let a watch that heartbeats once pass (#924).
+// The budget is wall time (#586), so it is ten intervals long: a late wake on a slow machine still leaves room for a second tick.
 test('watch heartbeats at least twice before its budget elapses, then exits 3 with the child still alive', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-11', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
+  const file = runFile(home, project);
+  const readUpdatedAt = () => JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt;
+  const initialUpdatedAt = Date.parse(readUpdatedAt());
+
   const child = spawnChild(t, 60_000);
   const watchProc = spawn(
     'node',
-    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '300'],
+    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '1000'],
     { cwd: project, env: { ...process.env, BM_ORCH_HOME: home, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID } }
   );
   t.after(() => {
@@ -154,11 +160,14 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
     }
   });
 
-  const file = runFile(home, project);
-  const seen = new Set();
+  const heartbeats = new Set();
+  const sample = () => {
+    const updatedAt = readUpdatedAt();
+    if (Date.parse(updatedAt) > initialUpdatedAt) heartbeats.add(updatedAt);
+  };
   const poll = setInterval(() => {
     try {
-      seen.add(JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt);
+      sample();
     } catch {
       // a transient read racing writeRunAtomic's rename — try again next tick
     }
@@ -166,9 +175,12 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
 
   const [code] = await once(watchProc, 'exit');
   clearInterval(poll);
+  // One last read: a heartbeat written between the last poll and the exit still counts.
+  sample();
 
   assert.equal(code, 3);
-  assert.ok(seen.size >= 2, `expected at least two distinct heartbeats, saw ${seen.size}`);
+  assert.ok(heartbeats.size >= 2, `expected at least two distinct heartbeats from the watch itself, saw ${heartbeats.size}`);
+  assert.deepEqual([child.exitCode, child.signalCode], [null, null], 'the child died before the watch exited');
   child.kill('SIGKILL');
 });
 
