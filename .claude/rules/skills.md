@@ -123,7 +123,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note — unless the add was killed at its 300 s
   limit (#913), which is exit `4` and names the tree as left behind; no tree means the branch this call made is deleted, only at the commit it was made from
   (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
-  deleted. Why:
+  deleted. A timeout from the fast-forward on names the tree as left behind too, an `entered` one included, with no command that clears it. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The eleven write routes refuse a `files`
   project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
@@ -173,7 +173,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   verb that writes or removes a checkout (`jira.mjs`'s fast-forward too), and each call that already had one keeps its own. On expiry the runner throws the
   tool's own error, naming the command and the limit; a call site with a real failure branch passes `timeoutAsResult` (where its runner has it), reads
   `timedOut` FIRST, and says so by name — it never falls into the branch that reads a non-zero exit as a missing branch, item, tree or process.
-  `BM_SPAWN_TIMEOUT_MS` and `BM_WORKTREE_TIMEOUT_MS` shorten the two for the test suites alone. `test/guards/skill-spawn-bound.test.ts` parses every tool and
+  Prose that tells a session to run a 300 s verb asks for the Bash tool's `timeout: 600000`, or the 120 s default ends the call first; `abort`'s children share
+  420 s, then get 10 s each (`abortLimit`). `BM_SPAWN_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS` and `BM_ABORT_BUDGET_MS` shorten these for the test suites alone.
+  `test/guards/skill-spawn-bound.test.ts` parses every tool, fails on a tool the skills name or import that it did not read, and
   fails on a bare call; its one exception is `runVerifyCommand`'s in `orchestrate.mjs`, which carries its own `timeout` and a SIGKILL. Why:
   [invariants.md](docs/subsystems/invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick` and `backlog-retro` are

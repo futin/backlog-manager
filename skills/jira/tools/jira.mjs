@@ -828,17 +828,29 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
     tree = target
   }
 
+  const fastForward = { state: 'none' }
   try {
-    return finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes })
+    return finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes, fastForward })
   } catch (e) {
-    // The tree is there by now, so a git that never answered may not leave as a bare refusal: exit 4 promises "nothing changed, or `left behind:`".
-    if (!(e instanceof SpawnTimeoutError) || created === 'entered') throw e
-    throw stop(`${e.message} — left behind: the worktree path ${tree} and the branch ${branch}`)
+    // The tree is there by now, so a git that never answered may not leave as a bare refusal: exit 4 promises "nothing changed, or `left behind:`". A tree that
+    // was there before this call is exempt only until the fast-forward starts. From then on this call has written in it, and a merge killed half way leaves
+    // origin's files as uncommitted changes under the old HEAD, which the next Continue would take for the person's own work.
+    if (!(e instanceof SpawnTimeoutError) || (created === 'entered' && fastForward.state === 'none')) throw e
+    const how = {
+      none: '',
+      // No command that clears it: the reset it would take is never this tool's to offer, and the merge may have finished before its hook hung.
+      started: ` — the fast-forward was stopped part way, so the tree may hold part of origin/${branch} as uncommitted changes; look at \`git -C ${shellQuoted(tree)} status\` before anyone works there`,
+      done: ` — already fast-forwarded to origin/${branch}`,
+    }[fastForward.state]
+    throw stop(`${e.message} — left behind: the worktree path ${tree} and the branch ${branch}${how}`)
   }
 }
 
-/** Steps 7–10 of `cutOrEnter`, for a tree that exists: fast-forward it, give it its conveniences, check its branch and print the answer. */
-function finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes }) {
+/**
+ * Steps 7–10 of `cutOrEnter`, for a tree that exists: fast-forward it, give it its conveniences, check its branch and print the answer. `fastForward.state` is
+ * written for the caller's `catch`, which has to know how far the merge got: `none`, `started` (it may have written in the tree) or `done`.
+ */
+function finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes, fastForward }) {
   // 7. Fast-forward a continued branch that is strictly behind origin — only ever `--ff-only`, and only in a clean tree, since the person's uncommitted
   // work is not this tool's to carry across. Divergence was refused in step 4, before any tree existed.
   if (mode === 'continue' && hasRef(remoteRef)) {
@@ -848,7 +860,9 @@ function finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, 
       if (!status.ok || status.stdout.trim() !== '') {
         notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
       } else {
+        fastForward.state = 'started'
         const merged = gitWith({ timeout: worktreeTimeoutMs() }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
+        fastForward.state = merged.ok ? 'done' : 'none'
         const plural = behind === 1 ? '' : 's'
         notes.push(merged.ok ? `fast-forwarded ${behind} commit${plural}` : `behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
       }

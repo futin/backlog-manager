@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 // The namespace import is for exports a later case reaches for by name, so a missing export fails ITS case rather
 // than the whole file's link step.
 import * as orch from './orchestrate.mjs';
@@ -41,7 +41,7 @@ const NO_ANSWER = /did not finish within 2 s/;
  * real program. `first` is shell run before the hang, for a program that did its work and then stalled. The hang `exec`s its sleep, so the kill at the limit
  * reaches the sleep itself and leaves nothing behind.
  */
-function runHanging(fx, { program = 'git', patterns, first = ':' }, ...args) {
+function runHanging(fx, { program = 'git', patterns, first = ':', env = {} }, ...args) {
   const bin = path.join(fx.home, 'hanging-bin');
   fs.mkdirSync(bin, { recursive: true });
   const real = spawnSync('which', [program], { encoding: 'utf8' }).stdout.trim();
@@ -60,7 +60,8 @@ function runHanging(fx, { program = 'git', patterns, first = ':' }, ...args) {
       BM_MACHINE_NAME: '',
       BM_SPAWN_TIMEOUT_MS: String(LIMIT_MS),
       BM_WORKTREE_TIMEOUT_MS: String(LIMIT_MS),
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      ...env
     }
   });
 }
@@ -203,6 +204,45 @@ test('abort: a branched item whose worktree remove timed out is never told its w
   assert.match(details[0], /deliverable/);
   assert.doesNotMatch(details[0], /still removed|branch -D/);
   assert.ok(branchList(fx.project).includes('backlog/task-1'));
+});
+
+test('abort: a live pid that ps would not name in time is not "not a claude process": nothing of its item is touched, and the next one is torn down', (t) => {
+  const fx = dispatchedFixture(t, ['task-1', 'task-2']);
+  const session = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => session.kill('SIGKILL'));
+  assert.equal(run(fx.project, fx.home, 'stage', 'task-1', 'reviewing', '--pid', String(session.pid)).status, 0);
+
+  const out = runHanging(fx, { program: 'ps', patterns: ['args='] }, 'abort');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /signalled 0 live session\(s\)/);
+  assert.match(out.stdout, /removed 1 item\(s\) \(task-2\);/);
+  assert.match(out.stdout, /could not finish 1 item\(s\) before a time limit \(task-1 /);
+  process.kill(session.pid, 0);
+  assert.ok(fs.existsSync(treeOf(fx, 'task-1')), 'the worktree of a session that may be live was removed');
+  assert.deepEqual(branchList(fx.project), ['backlog/task-1', 'main']);
+  const state = readRunJson(fx);
+  assert.equal(state.status, 'aborted');
+  assert.deepEqual(
+    state.attention.map((a) => [a.id, a.kind]),
+    [['task-1', 'parked']]
+  );
+  for (const said of [NO_ANSWER, new RegExp(`pid ${session.pid} `), /NOT signalled/]) assert.match(state.attention[0].detail, said);
+  assert.ok(state.attention[0].detail.includes(treeOf(fx, 'task-1')), state.attention[0].detail);
+});
+
+test('abort: once its budget is spent a stalled remove is given ten seconds, whatever its own limit is', (t) => {
+  assert.equal(orch.abortLimit(300_000, 420_000), 300_000, 'the first stall gets the ordinary limit');
+  assert.equal(orch.abortLimit(300_000, 120_000), 120_000, 'the second gets what is left');
+  assert.equal(orch.abortLimit(300_000, -5), 10_000, 'an overspent budget still leaves a healthy tree time to go');
+  assert.equal(orch.abortLimit(2_000, 120_000), 2_000, "never more than the call's own limit");
+
+  const fx = dispatchedFixture(t, ['task-1']);
+  const env = { BM_ABORT_BUDGET_MS: '1', BM_WORKTREE_TIMEOUT_MS: '60000' };
+  const out = runHanging(fx, { patterns: ['remove --force'], env }, 'abort');
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(readRunJson(fx).status, 'aborted');
+  assert.match(readRunJson(fx).attention[0].detail, /did not finish within 10 s/);
 });
 
 test('merge-check: a timed-out show-ref is an error, not "there is no branch"', (t) => {

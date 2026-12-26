@@ -217,6 +217,11 @@ additions, and took the other abort emptying the directory for the child's work.
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" abort
 ```
 
+**Make this call with the Bash tool's `timeout: 600000`.** One stalled `git worktree remove` may take 300 s, and the default cuts the call off at 120 s. Abort
+writes its `attention` entries, releases the claims and ends the run only after the last item, so a call cut off half way does none of that and the run stays
+`running`. The tool keeps itself under the ten minutes: its teardown shares a budget of 420 s, and once that is spent every further git or `ps` gets 10 s. If the
+call is cut off all the same, run `abort` again from this session, which holds the lease.
+
 No `claim` before it, deliberately: `abort` takes the run over itself, as its first write. A crashed run's driver lease belongs to the session that died, and
 abort is the command whose whole premise is that that session is gone — so the lease may not be allowed to refuse it (a refused abort leaves the run `running`
 forever, and `init` refuses a `running` run file with exit `4`, which locks the project out of the orchestrator entirely). The first thing abort still refuses is
@@ -240,6 +245,8 @@ worktree, and its edits are not committed until the run's next step.
 - **No marker** → it tears the item down: `git worktree remove --force` on the worktree, `git branch -D` on the branch, best-effort (a worktree or branch git
   has never heard of just fails harmlessly — that is the state abort is trying to reach anyway). A removal that hits its time limit is not that case: abort
   leaves the branch, records an `attention` entry with the tree's path and the commands to finish by hand, and goes on to the next item.
+- **No marker, but its session's pid is alive and `ps` hit its limit before naming it** → it keeps **both** the worktree and the branch and signals nothing:
+  that pid may be the item's session, still writing. The `attention` entry names the pid, how to check it and what to run afterwards.
 - **No marker, but the item finished `branched`** → the worktree still goes, and the **branch is kept**. Under branch mode that branch was never merged into
   anything, so it is the only copy of that item's work; `-D` would force past git's "not fully merged" check and leave nothing to recover from. Abort records
   the kept branch in `attention` — it needs no action, it is simply waiting to be merged by hand. A `merged` item is the opposite case and keeps today's

@@ -329,7 +329,8 @@ function spawnTimeoutMs() {
 
 // The one place this file starts a program (#913), so nothing here can hang on a git that never exits. No positive `timeout` is a programming error and throws
 // before anything starts. A child past its limit is killed and throws, naming the command and the limit: its `status` is `null` and its stdout empty, which
-// `gitImportState` below would read as "nothing uncommitted" about files `import` goes on to delete. Every other result comes back untouched.
+// a caller could read as an answer. Every other result comes back untouched, a child killed by somebody else's signal included, so a caller whose empty stdout
+// means something checks the status first (`gitImportState` does).
 // `test/guards/skill-spawn-bound.test.ts` fails on a program started anywhere else in this file.
 export function runBounded(command, args, { timeout, ...options } = {}) {
   if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`)
@@ -577,6 +578,12 @@ export function backlogItemFiles(backlog) {
   return found.sort()
 }
 
+function gitReadFailed(args, out) {
+  const why = out.error?.message ?? (out.signal ? `was killed by ${out.signal}` : `exited ${out.status}`)
+  const said = (out.stderr ?? '').trim()
+  return new BacklogError(`git ${args.join(' ')} gave no answer: ${why}${said === '' ? '' : ` (${said})`} — nothing was imported`, 1)
+}
+
 // The git facts `import` refuses on, read in one place because all three of them are about the same thing: whether the files this command is about to delete are
 // recoverable from the repository afterwards.
 //
@@ -590,11 +597,19 @@ export function backlogItemFiles(backlog) {
 // `sha` and `pushed` are about the truncation link. A body over `IMPORT_BODY_CAP` keeps its first whole sections and links the rest at this exact commit, so a
 // commit no remote has is a link that 404s for everybody but this machine — and by then the file it pointed at is deleted. `branch -r --contains HEAD` is the
 // question "does some remote-tracking ref contain this commit", asked of git's own refs rather than of the network, so it costs nothing and works offline.
+//
+// Every one of these answers can be empty, and an empty one is what lets the deletion go ahead: `dirty: ''` from a `git status` the OOM killer took would delete
+// uncommitted work. So a read counts only when git exited 0, and anything else refuses the import by name.
 function gitImportState(root, files) {
-  const status = runBounded('git', ['-C', root, 'status', '--porcelain', '--', 'backlog'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+  const read = (...args) => {
+    const out = runBounded('git', ['-C', root, ...args], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+    if (out.status !== 0) throw gitReadFailed(args, out)
+    return out
+  }
+  const status = read('status', '--porcelain', '--', 'backlog')
   const dirty = (status.stdout ?? '').replace(/\n+$/, '')
 
-  const listed = runBounded('git', ['-C', root, 'ls-files', '--', 'backlog'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+  const listed = read('ls-files', '--', 'backlog')
   const tracked = new Set(
     (listed.stdout ?? '')
       .split('\n')
@@ -603,11 +618,13 @@ function gitImportState(root, files) {
   )
   const untracked = files.filter((rel) => !tracked.has(rel))
 
+  // Not `read`: here a non-zero exit is an answer, a repository with no commit yet. No exit code at all is not.
   const head = runBounded('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+  if (head.status === null) throw gitReadFailed(['rev-parse', 'HEAD'], head)
   const sha = head.status === 0 ? (head.stdout ?? '').trim() : null
   let pushed = false
   if (sha !== null) {
-    const contains = runBounded('git', ['-C', root, 'branch', '-r', '--contains', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+    const contains = read('branch', '-r', '--contains', 'HEAD')
     pushed = (contains.stdout ?? '')
       .split('\n')
       .map((line) => line.replace(/^[*+ ]+/, '').trim())

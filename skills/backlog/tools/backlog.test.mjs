@@ -7469,9 +7469,14 @@ test('the runner in backlog.mjs refuses a call without a limit, kills a late chi
 
 /** The CLI with a `git` first on PATH that hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. */
 function runWithHangingGit(dir, pattern, ...args) {
+  return runWithGitThat('exec sleep 30', dir, pattern, ...args)
+}
+
+/** As above, with any shell in place of the hang. */
+function runWithGitThat(does, dir, pattern, ...args) {
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-hanging-git-'))
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${does};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
   try {
     return runWithEnv(dir, { ...process.env, PATH: `${bin}:${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000' }, ...args)
   } finally {
@@ -7490,6 +7495,29 @@ for (const pattern of ['status --porcelain', 'ls-files', 'branch -r --contains']
     assert.deepEqual(treeSnapshot(dir), before)
   })
 }
+
+// The limit is not the only thing that kills a git: one taken by the OOM killer has a null status, no `error` and an empty stdout, and one that failed has said
+// nothing about the files either. The item is modified here, so an empty `dirty` read as "clean" would delete the only copy of the edit.
+test('import refuses when a git read is killed or fails, and never reads its empty output as "nothing uncommitted"', () => {
+  for (const [pattern, does, said] of [
+    ['status --porcelain', 'kill -9 $$', /^git status --porcelain -- backlog gave no answer: was killed by SIGKILL — nothing was imported\n$/],
+    ['status --porcelain', 'echo broken index >&2; exit 128', /^git status .* gave no answer: exited 128 \(broken index\) — nothing was imported\n$/],
+    ['ls-files', 'kill -9 $$', /^git ls-files .* was killed by SIGKILL/],
+    ['rev-parse HEAD', 'kill -9 $$', /^git rev-parse HEAD .* was killed by SIGKILL/],
+    ['branch -r --contains', 'kill -9 $$', /^git branch -r .* was killed by SIGKILL/],
+  ]) {
+    const { dir } = importFixture({ items: [TASK_ONE] })
+    if (pattern.startsWith('status')) {
+      const open = path.join(dir, 'backlog', 'tasks', 'open')
+      fs.appendFileSync(path.join(open, fs.readdirSync(open).find((f) => f.startsWith('task-1-'))), '\nnever committed\n')
+    }
+    const before = treeSnapshot(dir)
+    const out = runWithGitThat(does, dir, pattern, 'import', 'github')
+    assert.equal(out.status, 1, pattern)
+    assert.match(out.stderr, said, pattern)
+    assert.deepEqual(treeSnapshot(dir), before, pattern)
+  }
+})
 
 test('connect says the remote read timed out, not that there is no origin', () => {
   const { dir } = importFixture()

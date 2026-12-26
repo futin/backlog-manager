@@ -88,6 +88,18 @@ function limitFrom(name, fallback) {
 const spawnTimeoutMs = () => limitFrom('BM_SPAWN_TIMEOUT_MS', SPAWN_TIMEOUT_MS);
 const worktreeTimeoutMs = () => limitFrom('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS);
 
+// `abort` runs one teardown per item inside ONE Bash call, whose ceiling is 600 s, and writes what it found only once the loop is over: cut off by that
+// ceiling it records nothing, releases no claim and leaves the run `running`. So its children share a budget. Each gets its ordinary limit until the budget is
+// spent, and then ten seconds, which is still plenty for a tree that is not stalled. The three minutes left under the ceiling are for the claim releases and
+// `finish`. `BM_ABORT_BUDGET_MS` is for the suites, like the two above.
+const ABORT_BUDGET_MS = 420_000;
+const ABORT_FLOOR_MS = 10_000;
+
+const abortBudgetMs = () => limitFrom('BM_ABORT_BUDGET_MS', ABORT_BUDGET_MS);
+
+/** The limit of `abort`'s next child: `full`, or what is left of the budget, never under the floor and never over `full`. Exported for its unit case. */
+export const abortLimit = (full, remaining) => Math.min(full, Math.max(ABORT_FLOOR_MS, remaining));
+
 // `60 s` for a whole number of seconds, else `300 ms`, so a sentence never rounds the limit it reports.
 const formatLimit = (ms) => (ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
 
@@ -5783,13 +5795,13 @@ export function isZombieStatState(stat) {
 // process (state `S`/`D`, not `Z`) is indistinguishable from a live-and-
 // working one — this function answers "does the OS still consider this pid
 // occupied by a real process," not "is the claude session making progress."
-function pidAlive(pid) {
+function pidAlive(pid, timeout = spawnTimeoutMs()) {
   try {
     process.kill(pid, 0);
   } catch (e) {
     return e.code !== 'ESRCH';
   }
-  const probe = runBounded('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+  const probe = runBounded('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout }, { timeoutAsResult: true });
   if (probe.error || probe.status !== 0 || !probe.stdout) return true;
   return !isZombieStatState(probe.stdout);
 }
@@ -7457,6 +7469,8 @@ function cmdAbort() {
   const keptItemIds = [];
   // Items a git call of the teardown hit its limit on: neither removed nor kept on purpose, so in neither count.
   const unfinishedIds = [];
+  const deadline = Date.now() + abortBudgetMs();
+  const within = (full) => abortLimit(full, deadline - Date.now());
   const signalledIds = [];
 
   // #427: what the teardown below decides, collected rather than written. The teardown is all subprocesses, so it runs outside the lock (`mutateRun` forbids
@@ -7504,11 +7518,18 @@ function cmdAbort() {
          killing is a stray process a person can find and the cost of killing
          wrongly is somebody else's work.
 
+     A `ps` that hit its limit named NOTHING, so it is neither answer: the pid
+     is alive and may well be this item's session. It is not signalled, and
+     its worktree and branch are not torn down either, because a forced remove
+     under a session still writing there is the loss this whole loop exists to
+     prevent. A person gets the pid and the two commands instead (#913).
+
      `SIGTERM` for `watch`'s reason: the child owns a transcript that
      `usage`/`denials` still read. Best-effort per item — a refusal is one
      stderr line and never fails the abort, which is the same posture the
      claim release below takes, and for the same reason: `run.json` is the
      journal of record. */
+  const unidentified = new Set();
   for (const item of run.queue) {
     if (RECONCILE_TERMINAL_STAGES.has(item.stage)) continue;
     // bug-43: two sources, the log file first — see `resolveItemPid` for why
@@ -7517,8 +7538,22 @@ function cmdAbort() {
     // rather than a run with no child.
     const pid = resolveItemPid(dir, item);
     if (pid === null) continue;
-    if (!pidAlive(pid)) continue;
-    const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+    if (!pidAlive(pid, within(spawnTimeoutMs()))) continue;
+    const probeOptions = { encoding: 'utf8', timeout: within(spawnTimeoutMs()) };
+    const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], probeOptions, { timeoutAsResult: true });
+    if (probe.timedOut !== null) {
+      unidentified.add(item.id);
+      attention.push({
+        id: item.id,
+        kind: 'parked',
+        detail:
+          `abort could not tell whether pid ${pid} is this item's session: ${probe.timedOut}. It was NOT signalled and may still be running, so worktree ` +
+          `${item.worktree ?? '(none recorded)'} and branch ${item.branch ?? '(none recorded)'} were left in place. Run \`ps -o args= -p ${pid}\`; if it names ` +
+          `claude, end it with \`kill ${pid}\`. Then keep what you want from the worktree and remove it ` +
+          `(\`git -C ${projectRoot} worktree remove ${item.worktree}\`) and the branch (\`git -C ${projectRoot} branch -D ${item.branch}\`) by hand.`
+      });
+      continue;
+    }
     if (probe.error || probe.status !== 0 || !/claude/.test(probe.stdout ?? '')) continue;
     try {
       process.kill(pid, 'SIGTERM');
@@ -7590,6 +7625,12 @@ function cmdAbort() {
       continue;
     }
 
+    // After the marker cases, whose entries say what else a person has to do there. This item's own entry was written by the signal loop above.
+    if (unidentified.has(item.id)) {
+      unfinishedIds.push(item.id);
+      continue;
+    }
+
     if (KEPT_BY_ABORT_STAGES.has(item.stage)) {
       // #264 — the THIRD exemption in this function's header comment. A parked or failed item already ran `stop --keep-started`, so it has no marker
       // and would otherwise fall through to the forced teardown below, deleting the only copy of committed work that never reached the base.
@@ -7616,7 +7657,7 @@ function cmdAbort() {
       // (which only ever touch THIS item's own worktree/branch, never the
       // main tree's own working copy) simply do not carry.
       const removeArgs = ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree];
-      const removed = runBounded('git', removeArgs, { timeout: worktreeTimeoutMs() }, { timeoutAsResult: true });
+      const removed = runBounded('git', removeArgs, { timeout: within(worktreeTimeoutMs()) }, { timeoutAsResult: true });
       if (removed.timedOut !== null) {
         // Killed at its limit, so the tree may be whole, half deleted or gone, and may still hold the branch. The item is not reported as removed, its branch
         // is left alone, and the loop goes on: one stalled filesystem must not leave the other items' trees behind and the run unended.
@@ -7666,7 +7707,7 @@ function cmdAbort() {
         // was already deleted by the run itself at merge time (§9), which
         // makes this call a harmless no-op for that stage rather than a
         // second case needing its own guard.
-        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: within(spawnTimeoutMs()) }, { timeoutAsResult: true });
         if (deleted.timedOut !== null) {
           attention.push({
             id: item.id,

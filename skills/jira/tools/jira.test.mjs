@@ -1270,6 +1270,65 @@ test('worktree: a git that hangs once the tree is made is exit 4 and names the t
   assert.ok(out.stderr.includes(`the worktree path ${target} and the branch TIMIFY-123-late`), out.stderr)
 })
 
+/** A clean linked tree made by hand on `branch`, one commit behind origin: what Continue enters and fast-forwards. */
+function enteredBehind(fx, branch, pushMore = () => pushCommits(fx, branch, 1)) {
+  pushCommits(fx, branch, 1, 'main')
+  localFromOrigin(fx, branch)
+  const tree = path.join(fx.root, 'by-hand')
+  git(fx.repo, 'worktree', 'add', '-q', tree, branch)
+  const head = git(tree, 'rev-parse', 'HEAD')
+  pushMore()
+  return { tree, head }
+}
+
+test('worktree: a fast-forward killed half way in an entered tree names the tree and its partial update (#913)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-ffhang'
+  const { tree, head } = enteredBehind(fx, branch, () => {
+    git(fx.seed, 'checkout', '-q', branch)
+    commitFile(fx.seed, '.gitattributes', '*.dat filter=boom\n')
+    commitFile(fx.seed, 'asset.dat', 'asset\n')
+    git(fx.seed, 'push', '-q', 'origin', branch)
+  })
+  git(fx.repo, 'config', 'filter.boom.required', 'true')
+  git(fx.repo, 'config', 'filter.boom.clean', 'cat')
+  git(fx.repo, 'config', 'filter.boom.smudge', 'exec sleep 20')
+  const out = runWorktree(wtArgs(fx, 'continue', branch), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+  assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
+  assert.notEqual(git(tree, 'status', '--porcelain'), '', 'the fixture no longer leaves a half-written tree')
+  assert.equal(out.status, 4, out.stdout)
+  assert.match(out.stderr, /merge --ff-only .* did not finish within 2 s — left behind: /)
+  assert.ok(out.stderr.includes(`the worktree path ${fs.realpathSync(tree)} and the branch ${branch} — the fast-forward was stopped part way`), out.stderr)
+  assert.match(out.stderr, /uncommitted changes; look at `git -C .* status`/)
+  assert.doesNotMatch(out.stderr, /clears what this call made/)
+})
+
+test('worktree: a post-merge hook that hangs in an entered tree is not "nothing changed": the branch has moved (#913)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-ffhook'
+  const { tree, head } = enteredBehind(fx, branch)
+  const hook = path.join(fx.repo, '.git', 'hooks', 'post-merge')
+  fs.mkdirSync(path.dirname(hook), { recursive: true })
+  fs.writeFileSync(hook, '#!/bin/sh\nexec >/dev/null 2>&1\nexec sleep 20\n', { mode: 0o755 })
+  const out = runWorktree(wtArgs(fx, 'continue', branch), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+  assert.notEqual(git(tree, 'rev-parse', 'HEAD'), head)
+  assert.equal(out.status, 4, out.stdout)
+  assert.ok(out.stderr.includes(`left behind: the worktree path ${fs.realpathSync(tree)} and the branch ${branch}`), out.stderr)
+})
+
+test('worktree: a later git that hangs in an entered tree names the tree only when the fast-forward had changed it (#913)', () => {
+  for (const behind of [true, false]) {
+    const fx = wtFixture()
+    const branch = 'TIMIFY-123-fflate'
+    const { tree } = enteredBehind(fx, branch, behind ? undefined : () => {})
+    const out = runWorktree(wtArgs(fx, 'continue', branch), hangingGit(fx, '--abbrev-ref'))
+    assert.equal(out.status, 4, out.stdout)
+    assert.match(out.stderr, /--abbrev-ref HEAD did not finish within 2 s/)
+    if (behind) assert.ok(out.stderr.includes(`${fs.realpathSync(tree)} and the branch ${branch} — already fast-forwarded to origin/${branch}`), out.stderr)
+    else assert.doesNotMatch(out.stderr, /left behind/, 'nothing was changed, and the sentence may not say otherwise')
+  }
+})
+
 test('worktree: a branch somebody else made between the re-check and the add is never deleted (#886)', () => {
   const fx = wtFixture()
   const branch = 'TIMIFY-123-race'

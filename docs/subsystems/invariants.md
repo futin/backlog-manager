@@ -3559,12 +3559,21 @@ A site that has a real failure branch asks for the result instead and handles th
 - `orchestrate.mjs worktree` parks with "could not check that the item is in the worktree", never with "it is not there";
 - `merge-check` parks when the scan for the tree holding the base timed out, because "no tree holds it" would send it to make a second one;
 - `cleanup` keeps the branch and pages a person when a removal was killed and the directory is still there, and pages nobody when it is gone;
-- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item;
-- `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run.
+- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item; and when `ps` does not name a live pid in time, it
+  neither signals it nor removes its tree, because "not a claude process" is an answer `ps` did not give and the session may still be writing there;
+- `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run. And a
+  fast-forward killed half way names its tree as left behind even when the tree was there before the call: git has written some of origin's files under the old
+  HEAD, and the next Continue would enter that tree and take them for the person's uncommitted work.
+
+A limit is not the only thing that kills a child. One taken by the OOM killer comes back from the runner with a null status, no error and an empty stdout, so a
+caller whose empty output means something checks the status too: `backlog.mjs import` refuses unless `git status` exited 0, since "nothing uncommitted" is what
+lets it delete the item files.
 
 **The numbers.** 60 s for a local read sits inside the two-minute default of the Bash call a session runs the tool under, so the person reads the tool's
 sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
-repository's hooks, and a large healthy one takes minutes. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
+repository's hooks, and a large healthy one takes minutes. That is past the same two-minute default, so a limit there is worth something only when the session
+raises it: the prose at each such call asks for `timeout: 600000`, the most the Bash tool accepts. `abort` can stall once per item and writes its findings only
+after the last one, so two full stalls would already reach that ceiling: its teardown shares 420 s, and past that each child gets 10 s. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
 command and the plugin list keep SIGKILL, which they had chosen for their own reasons. What SIGTERM leaves open is a child that ignores it, which `spawnSync`
 goes on waiting for: accepted, because git is not one, and a SIGKILL would leave its lock files behind for every healthy-but-slow case.
 

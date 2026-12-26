@@ -504,7 +504,8 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
   and links `node_modules`. When `worktree add` fails it looks at what is there (#886): a clean tree on the branch means only the repo's `post-checkout` hook
   failed, so the Run goes on with a note — but an add killed at its 300 s limit (#913) is exit `4`, `left behind: …`, because that hook never finished; no tree
   means the branch this call made is deleted at the commit it was made from, so the same Start works again;
-  anything else is left in place and named. A branch that existed before the call is never deleted.
+  anything else is left in place and named. A branch that existed before the call is never deleted. A fast-forward killed at the same limit is exit `4` with
+  the tree named as left behind, a tree it only entered included: it may hold half of origin's files as uncommitted changes.
   It never runs `--force`, `-D`, `prune` or `reset`. Its Table A and B are copies of `shared/jira-branch.ts`'s
   ([invariants](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-one-hand-kept-copy)); the commands and the JSON are `SKILL.md`'s.
 

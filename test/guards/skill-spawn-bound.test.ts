@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import ts from 'typescript';
 
 /**
@@ -110,9 +110,33 @@ const SKILLS = join(__dirname, '..', '..', 'skills');
 function tools(): { file: string; source: string }[] {
   return readdirSync(SKILLS, { recursive: true, encoding: 'utf8' })
     .map((file) => file.split('\\').join('/'))
-    .filter((file) => /^[^/]+\/tools\/.*\.mjs$/.test(file) && !/(?:\.test|-test-lib)\.mjs$/.test(file) && !file.includes('/fixtures/'))
+    .filter((file) => /^[^/]+\/tools\/.*\.mjs$/.test(file) && !FOR_TESTS.test(file) && !file.includes('/fixtures/'))
     .map((file) => ({ file, source: readFileSync(join(SKILLS, file), 'utf8') }));
 }
+
+/** A test, or a library only tests import: it starts programs in order to hang them, so it is no tool. */
+const FOR_TESTS = /(?:\.test|-test-lib)\.mjs$/;
+
+/**
+ * The tools that `prose` (every skill's Markdown) and the scanned files themselves name but the scan did not read. This is what "the scan reached everything"
+ * rests on, and it is asked of two sources the glob has no part in: a session runs the entry points its SKILL.md names by path, and an entry point names the
+ * rest by relative path, in an `import` or a `new URL`. A count could not do it: a floor low enough not to need an edit per new tool is one a whole skill can
+ * leave under.
+ */
+function unscanned(files: { file: string; source: string }[], prose: string): string[] {
+  const scanned = new Set(files.map(({ file }) => file));
+  const named = [...prose.matchAll(/\bskills\/([\w./-]+\.mjs)\b/g)].map((match) => match[1]);
+  const imported = files.flatMap(({ file, source }) =>
+    [...source.matchAll(/(?:from |import\(|new URL\()'(\.{1,2}\/[\w./-]+\.mjs)'/g)].map((match) => posix.join(posix.dirname(file), match[1]))
+  );
+  return [...new Set([...named, ...imported])].filter((file) => !FOR_TESTS.test(file) && !scanned.has(file)).sort();
+}
+
+const skillProse = (): string =>
+  readdirSync(SKILLS, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => readFileSync(join(SKILLS, file), 'utf8'))
+    .join('\n');
 
 function offenders(files: { file: string; source: string }[], exceptions = EXCEPTIONS): string[] {
   return files.flatMap(({ file, source }) =>
@@ -162,13 +186,43 @@ describe('the scan reports a planted defect by file and line', () => {
   });
 });
 
-describe('no skill tool starts a program or sends a request without a limit', () => {
-  /* A scan that finds nothing passes vacuously, so the tools and the calls it reads are counted first. */
-  it('finds the tools, and a runner in every one that imports child_process', () => {
+describe('the scan says which tools it did not read', () => {
+  const entry = { file: 'x/tools/x.mjs', source: "import { y } from './lib/y.mjs'\nconst z = new URL('./z.mjs', import.meta.url)" };
+  const rest = [
+    { file: 'x/tools/lib/y.mjs', source: "import { x } from '../x.mjs'" },
+    { file: 'x/tools/z.mjs', source: '' }
+  ];
+  const prose = 'node "${CLAUDE_PLUGIN_ROOT}/skills/x/tools/x.mjs" go, pinned by `skills/x/tools/x.test.mjs`';
+
+  it('is content when every tool named or imported was read', () => {
+    expect(unscanned([entry, ...rest], prose)).toEqual([]);
+  });
+
+  it('names an entry point that moved out of tools/, and a library the glob no longer reaches', () => {
+    expect(unscanned(rest, prose)).toEqual(['x/tools/x.mjs']);
+    expect(unscanned([entry], prose)).toEqual(['x/tools/lib/y.mjs', 'x/tools/z.mjs']);
+  });
+
+  /* The two losses a count let through, on the real tree. */
+  it('notices the jira tool gone, and every tools/lib/ gone', () => {
     const found = tools();
-    expect(found.length).toBeGreaterThanOrEqual(15);
+    const docs = skillProse();
+    expect(unscanned(found.filter(({ file }) => !file.startsWith('jira/')), docs)).toEqual(['jira/tools/jira.mjs']);
+    expect(unscanned(found.filter(({ file }) => !file.includes('/lib/')), docs)).not.toEqual([]);
+  });
+});
+
+describe('no skill tool starts a program or sends a request without a limit', () => {
+  /* A scan that misses a tool passes over it in silence, so what it read is checked first. */
+  it('reads every tool the skills name or import, and finds a runner in every one that imports child_process', () => {
+    const found = tools();
+    const prose = skillProse();
+    /* Per skill, so that neither the scan nor the prose it is checked against can be empty unnoticed. */
+    const withTools = [...new Set(found.map(({ file }) => file.split('/')[0]))];
+    expect(withTools.filter((skill) => !new RegExp(`\\bskills/${skill}/tools/[\\w-]+\\.mjs`).test(prose))).toEqual([]);
+    expect(withTools).toContain('backlog');
+    expect(unscanned(found, prose)).toEqual([]);
     const starting = found.filter(({ source }) => /from '(?:node:)?child_process'/.test(source));
-    expect(starting.length).toBeGreaterThanOrEqual(8);
     expect(starting.filter(({ source }) => !source.includes(`function ${RUNNER}(`)).map(({ file }) => file)).toEqual([]);
   });
 
